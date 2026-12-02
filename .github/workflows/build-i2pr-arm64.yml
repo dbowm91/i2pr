@@ -11,10 +11,15 @@ name: Build i2pr arm64
 # host would need a newer glibc and would fail at exec with a version error that
 # looks like a code defect.
 #
-# Last rebuild: Plan 549 (the path in use is re-proved, transitions and gate
-# refusals are reported, and a floodfill withdrawal names its reasons) -- these
-# change what the runtime says about itself, so the artifact was rebuilt to
-# observe it, not because the wire changed.
+# Last rebuild: Plan 550 (the router runs the SSU2 three-party in-band peer test
+# in production behind the existing `ssu2.peer_test` opt-in, so the floodfill
+# host can produce corroboration class 1 in steady state instead of only inside a
+# handshake). Rebuilt to observe whether `role="Active"` holds across two
+# thirty-minute observation lifetimes; no wire change, no new operator key, no
+# new advertisement. The previous rebuild was Plan 549 (the path in use is
+# re-proved, transitions and gate refusals are reported, and a floodfill
+# withdrawal names its reasons) -- those change what the runtime says about
+# itself, so an artifact is rebuilt to observe it, not because the wire changed.
 #
 # Rebuild procedure. The artifact is pinned to the commit it was built from, so
 # a lab run against a newer `crates/` tree needs a **new** artifact -- and the
