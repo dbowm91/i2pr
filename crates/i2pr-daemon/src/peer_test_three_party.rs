@@ -421,7 +421,7 @@ impl ThreePartyPeerTest {
                     .is_err()
                     || service
                         .verify_peer_test_carrier(
-                            &block,
+                            block,
                             &sender_hash,
                             None,
                             &alice_key,
