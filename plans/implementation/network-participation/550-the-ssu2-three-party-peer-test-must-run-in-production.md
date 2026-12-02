@@ -1,0 +1,303 @@
+# Plan 550 — the SSU2 three-party peer test must run in production
+
+## 1. Objective
+
+Make the router run the **SSU2 in-band three-party peer test** in ordinary
+operation, so that reachability corroboration class 1
+(`AuthenticatedPeerObservedExternalAddress`) has a steady-state producer and the
+floodfill role stops sampling a corroboration threshold it stands on.
+
+The mechanism is already implemented, end to end, in the transport and runtime
+crates. **The daemon constructs none of it**: `Ssu2PeerRelayService` appears
+nowhere under `crates/i2pr-daemon/src/`. This plan is the wiring, plus the
+recording that makes it evidence.
+
+## 2. Why ready
+
+Plan 549 measured the consequence of the class-1 gap: on `.20` the state sat at
+exactly three supporting classes, the publication gate sampled "three or more,
+now", and the role withdrew at every class boundary — `d2f2a567`'s reasons field
+caught it as `reasons=[AddressUnqualified, ReachabilityUnconfirmed]`, which by
+construction means `publication_material` returned `None` while the state was
+`Reachable` eighteen milliseconds later
+(`plans/diagnostics/2026-11-14-path-to-live-network.md` §3).
+
+Class 1 refreshes today **only when a peer sends an SSU2 Address block**, and in
+ordinary operation that happens only inside a handshake. The reference solves
+this with the SSU2 peer test, whose messages carry the observed endpoint, and
+which `i2pr-transport-ssu2::peer_test` already implements — including the
+signature preimages, the freshness window, the result table and the bounded
+table. Nothing here is new protocol.
+
+A fourth class is the difference between a role that flaps and a role that
+holds: with four classes one expiry leaves three, and `Reachable` survives.
+
+## 3. Current implementation evidence
+
+| Piece | Location | State |
+| --- | --- | --- |
+| `PeerTestBlock` msgs 1..=7, router hash on 2/4, signature rules, **observed `endpoint` field** | `crates/i2pr-transport-ssu2/src/block.rs:1021` | complete |
+| `PeerTestTable`: `start`/`ingest`/`cancel`/`poll_expired`/`next_deadline_ms`/`test_state`; 8 global, 2 per peer, 10 s | `crates/i2pr-transport-ssu2/src/peer_test.rs:595` | complete |
+| `PEER_TEST_RESULT_TABLE` and `peer_test_result(msg4, msg5, msg7)` | the same module, `:153`, `:209` | complete |
+| `PeerTestOutcome::DirectReachabilityConfirmed { observed, … }` | the same module, `:223` | complete, **carries the observation** |
+| Out-of-session build/parse for msgs 5–7, intro-key sealed and header-protected | the same module, `:446`, `:493` | complete |
+| Signature verification, `PeerTestValidate` preimage, ±120 s freshness | the same module, `:335`, `:381`, `:418` | complete |
+| Runtime coordination: `start_peer_test`, `on_peer_test`, `check_admission`, `register_signer`, `next_deadline_ms` | `crates/i2pr-runtime/src/ssu2_peer_relay.rs:259`, `:290`, `:227`, `:210` | complete |
+| `Ssu2PeerRelayConfig { introducer_enabled }`, default false | the same file, `:79` | complete |
+| **Daemon construction** | `crates/i2pr-daemon/src/` | **absent** |
+| Inbound out-of-session `MessageType::PeerTest` dispatch to `on_peer_test` | the runtime datagram classifier | **to confirm and wire** |
+
+Plan 521's I2NP peer test (message 231) is the router-level test and is
+**untouched** by this plan; it proves a session round trip, not external
+reachability through a third party.
+
+## 4. Invariants
+
+- **One owner.** `Ssu2PeerRelayService` is constructed exactly once, in the SSU2
+  service closure, and reaches the daemon only through the existing handle.
+  Two instances would run two peer tests against the same peers.
+- **The observation is a distinct fact, and it uses the existing recorder.**
+  `DirectReachabilityConfirmed { observed }` is recorded through
+  `note_observed_external_address` — the same recorder an inbound Address block
+  uses, with the same bound-versus-observed comparison. **No new signal kind,
+  no new corroboration class, no change to the floor or the TTL.**
+- **The daemon writes no reachability of its own.** The runtime records; the
+  daemon hands it a typed outcome and an endpoint that the exchange produced.
+- **A contradiction still vetoes publication.** `AddressMismatch` and
+  `FirewalledLikely` reach the contradiction recorder; `Inconclusive` and
+  `Rejected` are **neutral** and never move the state.
+- **Charlie is never guessed.** The third peer comes from the validated NetDB
+  and must already hold a live session; the plan never dials an address it
+  inferred, and never reuses Bob as Charlie.
+- **Admission bounds hold.** An out-of-session datagram passes
+  `check_admission` **before** parsing; parse is bounded and single-block; the
+  table is 8 global and 2 per peer.
+- **Signers come from validated records.** A `PeerTestValidate` signature is
+  verified against a key registered from a **validated RouterInfo**, never from
+  the message that carries it.
+- **No new infrastructure.** No listener, no socket, no new task: the driver
+  rides the SSU2 loop and the maintenance pass that already exist.
+- **Nothing advertised.** No new operator key (the existing `ssu2.peer_test`
+  gates it), `router.version` stays `0.9.62`, the inventory stays
+  `advertised = false`, and `Cargo.toml`/`Cargo.lock` stay byte-identical.
+- **Predecessors are not rewritten.** Plan 521's guard
+  (`crates/i2pr-daemon/tests/peer_test_role_boundary.rs`, 32 rules) and Plans
+  544–549's lanes, guards and closure records stay byte-identical.
+
+## 5. Scope
+
+### 5.1 In scope
+
+1. Construct `Ssu2PeerRelayService` in the daemon's SSU2 closure with
+   `introducer_enabled: false`, and publish its counts-only snapshot.
+2. Route inbound **out-of-session** `MessageType::PeerTest` datagrams through
+   `check_admission` → `parse_out_of_session_peer_test` → `on_peer_test`.
+3. Register peer signers from validated RouterInfos, bounded.
+4. Drive `start_peer_test` on a bounded cadence, gated by the **existing**
+   `ssu2.peer_test` opt-in, with Charlie selected from the validated NetDB.
+5. Map outcomes: `DirectReachabilityConfirmed { observed }` →
+   `note_observed_external_address(observed)` **and** the typed peer-test
+   outcome; `AddressMismatch`/`FirewalledLikely` → the contradiction recorder;
+   `Inconclusive`/`Rejected` → counted, neutral.
+6. `poll_expired` on the maintenance pass, with the table's own deadline in the
+   scheduler wake computation.
+7. Lane, guard, negative controls, documentation, inventory, floor.
+8. The measurement: the role holds across two observation TTLs.
+
+### 5.2 Out of scope, with the owner named
+
+- **The relay requester** (NAT traversal, G7 in the diagnostic). The same
+  service holds it (`start_relay_request`, `on_relay_response`), but wiring it
+  is its own plan: it changes how the router *initiates* sessions, not how it
+  *proves* reachability.
+- **Retiring Plan 521's I2NP peer test.** Recorded in §7.2 as a deliberate
+  deferral with a named follow-up question.
+- Public-network admission, stock-peer qualification (Plan 493), NAT6, and any
+  advertisement decision.
+
+## 6. Required production changes
+
+### 6.1 The service is constructed once, in the SSU2 closure
+
+The daemon builds `Ssu2PeerRelayService::new(Ssu2PeerRelayConfig {
+introducer_enabled: false })` beside the SSU2 service and holds it in the same
+handle. The introducer stays behind `ssu2.introducer_service`, so this plan does
+not widen it.
+
+### 6.2 The inbound path dispatches the message type
+
+The runtime's datagram classifier already decodes `MessageType::PeerTest`; the
+change is to route that class to `on_peer_test` after admission, and to count a
+drop when admission refuses. No new parser: `parse_out_of_session_peer_test`
+already does deprotection, exact decode, version/network/type checks, AEAD open
+and single-block validation.
+
+### 6.3 The driver, and the two facts it records
+
+On the existing maintenance pass, when the table has room and the cadence is
+due, `start_peer_test` produces the outbound messages; the service stages them
+through the runtime's existing outbound datagram path. On completion the daemon
+hands the outcome to the runtime, which records **both** facts of a successful
+exchange: the round trip (class 3, through `note_peer_test_outcome`) and the
+peer's report of where it sees this router (class 1, through
+`note_observed_external_address`).
+
+## 7. Design decisions
+
+### 7.1 Class 1 from a peer test is not double counting
+
+The two records are different facts about different things: "a three-party
+exchange completed" is a statement about the **path**, and "a peer reports
+seeing me at this endpoint" is a statement about the **address**. The reference
+does both from the same exchange. The guard pins that the endpoint travels
+through `note_observed_external_address` — the Address-block recorder — so a
+reviewer can see it is the same measurement, not a fresh leniency.
+
+### 7.2 Plan 521's I2NP test stays, for now
+
+Retiring it would be a behavioural removal whose justification is "the other
+test subsumes it", and this plan cannot yet show that: the I2NP test completes
+against a **single** peer, the SSU2 one needs a third party the network may not
+have. Keeping both means a router with one peer can still corroborate class 3.
+The follow-up question is named in the handoff notes, not answered here.
+
+### 7.3 No new configuration key
+
+`ssu2.peer_test` already exists, is off by default, and is refused unless the
+SSU2 service runs. It gates this mechanism too. A second key would let an
+operator enable half a protocol.
+
+### 7.4 The gate is not to be relaxed
+
+The alternative fix — tolerate an instantaneous dip inside
+`publication_material` — is **rejected**. The gate's conservatism is deliberate:
+publication must not outlive the evidence it rests on. The reference supplies
+the fourth class; taking the class away from the model instead would be the
+same class of change Plan 521's guard exists to prevent.
+
+## 8. Work packages
+
+| WP | Deliverable |
+| --- | --- |
+| WP1 | The service constructed once in the SSU2 closure; snapshot published; signer registration from validated records |
+| WP2 | Inbound out-of-session admission and dispatch; drop counts; no new parser |
+| WP3 | The driver on the maintenance pass; outcome mapping for all five outcomes; scheduler deadline |
+| WP4 | The lane: a real three-peer exchange over UDP produces class 1 and class 3, contradiction vetoes, inconclusive is neutral |
+| WP5 | The guard: §4, one inverted probe per rule; Plan 521's guard byte-identical |
+| WP6 | Negative controls, each firing its own rule, tree restored byte-identically |
+| WP7 | Documentation, inventory surface (`advertised = false`), the 78-step floor |
+| WP8 | The measurement: the role holds across two observation TTLs on `.20` |
+
+## 9. Failure, cancellation, restart and contention
+
+- An `Inconclusive` result is **not** a failure: a network without a third peer
+  must be able to say so and change nothing.
+- A test that expires is polled out and counted; the next attempt waits for the
+  cadence, never a retry storm.
+- Cancellation is the service's; the driver holds no task of its own.
+- Shutdown refuses a new test rather than recording one.
+- Admission refuses an unauthenticated flood before any crypto or table work.
+- A refused or malformed out-of-session datagram is counted by category and
+  never logs a payload, a hash, a nonce or an endpoint.
+
+## 10. Compatibility and migration
+
+No wire change: msgs 1–7 and the out-of-session codecs already exist. No new
+operator key, no default moves, `router.version` unchanged, inventory
+unadvertised, both manifests byte-identical. The only behavioural change is that
+a router with `ssu2.peer_test = true` now also runs the three-party test — which
+is what the key was always supposed to mean.
+
+## 11. Required tests
+
+### 11.1 The lane
+
+Three runtime instances over real loopback UDP: Alice starts a test against Bob,
+Bob relays to Charlie, the exchange completes, and Alice records **both**
+classes; a control arm with no third peer records **neither** and stays where it
+was; a contradicting Charlie drives the contradiction recorder and the
+publication gate refuses.
+
+### 11.2 The guard
+
+Every §4 invariant with an inverted probe: a second service instance; a
+daemon-side signal write; a shortcut recorder instead of
+`note_observed_external_address`; a changed floor or class map; Charlie taken
+from an unvalidated source; a parse before admission; a signer taken from the
+carrying message; a new listener or task; an advertised surface; a moved
+predecessor.
+
+## 12. Exact verification commands
+
+```text
+cargo test --locked -p i2pr-transport-ssu2 --all-targets
+cargo test --locked -p i2pr-runtime --test ssu2_local -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test <lane> -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test <guard> -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test peer_test_role_boundary -- --test-threads=1
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+```
+
+plus the full routine floor with this plan's two steps appended, and
+`bash scripts/check-m12-floodfill-boundaries.sh --self-test`.
+
+## 13. Documentation updates
+
+`specs/protocols/09-ssu2.md` (the peer-test section: the in-band test now runs in
+production, and what it does to corroboration), `specs/CONFORMANCE.md`,
+`specs/QUALIFICATION-GATES.md` (a new gate section), `docs/architecture/i2pr-runtime.md`
+and `docs/architecture/i2pr-daemon.md`, `specs/support.toml` (one surface,
+`advertised = false`), `plans/registry.md` and the network-participation roadmap.
+
+## 14. Acceptance criteria and stop conditions
+
+Accepted when, on the three-host LAN with `ssu2.peer_test = true`, the floodfill
+host records `DirectReachabilityConfirmed` with an observed endpoint, its
+supporting class count reaches **four**, and `role="Active"` holds across **two**
+observation TTLs with no withdrawal — or, if it withdraws, the record names
+which class lapsed and why, with the gate's own sample line as the evidence.
+
+**Stops** if the change needs the daemon to write a reachability signal, needs
+the corroboration model changed (a floor, a class, a TTL), needs a new operator
+key for the peer test, needs Charlie inferred rather than selected from a
+validated record, or needs Plan 521's guard weakened.
+
+## 15. Closure evidence required
+
+Commits; the floor table; lane and guard rows; negative controls with the
+restoration proof; the requirement-to-evidence matrix; the invariant, failure,
+migration and security reviews; limitations and findings by severity; roadmap
+disposition; the unblock audit.
+
+## 16. Handoff notes
+
+- **The observation and the result are different facts.** Do not collapse them
+  into one record to save a line; that is the double-count this repository's
+  class design forbids.
+- **Charlie is the hard part in a small lab.** A two-peer network cannot run
+  this test, and that is a legitimate `Inconclusive`, not a reason to dial an
+  address nobody published.
+- **The open question this plan defers:** once the three-party test runs
+  reliably, does Plan 521's I2NP peer test still earn its traffic? Decide with
+  evidence from a run where both are enabled, not by argument.
+- **Before measuring**, confirm the gate's refusal line
+  (`publication_material_refused`) is present in the deployed build — Plan 549
+  §14 depends on it and the artifact carrying it was never deployed as of
+  2026-11-17.
+
+## 17. Amendment log
+
+### 17.1 — 2026-11-17, registration
+
+Registered from Plan 549's measured finding and the live-network diagnostic
+(`plans/diagnostics/2026-11-14-path-to-live-network.md` §3, §6). The scoping
+that made this a wiring plan rather than a protocol plan: the transport module
+implements the three-party test end to end — block codec with the observed
+endpoint, bounded table, signature preimages, freshness, result table,
+out-of-session build/parse — and the runtime implements the coordination
+(`Ssu2PeerRelayService`), while the daemon constructs neither. The gap is
+construction, dispatch and recording, not protocol.
+
+The alternative fork (relaxing the publication gate to tolerate an
+instantaneous dip) is **rejected** in §7.4: the gate's conservatism is
+deliberate, and the model is not the place to absorb a missing producer.
