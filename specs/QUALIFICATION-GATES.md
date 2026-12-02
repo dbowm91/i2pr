@@ -2516,6 +2516,7 @@ owns that.
 | G49.3 | a contradicting observation records no supporting corroboration and does not confirm reachability | the same lane, `a_contradicting_observation_is_the_firewalled_fact` |
 | G49.4 | three distinct runtime services complete an exchange across real loopback UDP; Bob relays, Charlie answers, and only Alice records the two classes | `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`, `three_routers_complete_one_exchange_over_udp` |
 | G49.5 | the ten structural invariants hold, and each rule reports its own violation under a mutation | `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`, `tree_satisfies_every_rule` plus ten inverted probes |
+| G49.6 | on three hosts over a real LAN, the floodfill host's own exchange confirms direct reachability and its supporting class count reaches four — and the role still withdraws with `[AddressUnqualified, ReachabilityUnconfirmed]`, which is the publication-material path and not class 1's absence | `plans/closure/network-participation/550-status.md`: 12 of 13 attempts `outcome="direct_reachability_confirmed"`, `supporting_classes=4`, 19 withdrawals over 95 minutes |
 
 The two classes place one completed exchange at `CandidateReachable`, the
 existing corroboration floor. The exchange does not provide the third

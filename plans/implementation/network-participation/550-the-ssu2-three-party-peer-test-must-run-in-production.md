@@ -458,3 +458,74 @@ inferring it from the loopback lane is the point: the loopback lane's result is
 class short of the publication gate. A loopback exchange cannot stand in for the
 LAN measurement, and saying so here is cheaper than discovering it in a closure
 review.
+
+### 17.5 — 2026-12-02, WP8 measured; what the LAN actually said
+
+This entry **supersedes §17.4's closing paragraph** ("WP8 is not done, and that
+is why this plan has no closure record"): the measurement was taken, and the
+closure record now exists.
+
+The measurement ran on the three-host LAN with `ssu2.peer_test = true` on the
+floodfill host, over two hours and eight minutes. The closure record
+(`plans/closure/network-participation/550-status.md`) carries the full
+requirement-to-evidence matrix; this entry records only what the plan itself
+got wrong.
+
+**Two of §14's three facts were met.** The floodfill host recorded 12
+`DirectReachabilityConfirmed` outcomes from 13 attempts (the 13th refused with
+`no_third_peer` before sessions had formed), first at 17:20:53 — 0.75 s after
+the attempt started — and its supporting class count reached **four** at
+17:20:08. Every attempt after the first completed within about a second of the
+600-second cadence firing, so the composition is not fragile in the small: it
+is a working production path.
+
+**The third fact was refuted, and not for the reason §14 anticipated.** The role
+was active from 17:10:52 and withdrew at 17:39:52 — one observation TTL — then
+withdrew and re-activated **19 times** in the following 95 minutes, each time
+re-activating about 30 s later. Every withdrawal carries
+`reasons=[AddressUnqualified, ReachabilityUnconfirmed]`. That pair is what
+`evaluate_normal_eligibility` produces when `readiness.material` is `None`:
+both arms are false together only when the runtime produced **no** publication
+material on that tick, which is not a statement about any one class.
+
+So §14's escape clause — name the class that lapsed and why — is only half
+satisfiable from this tree. The mechanism is nameable; the class is not,
+because the reachability tracker exposes no class composition. That is Plan
+547's Medium finding, and it is the reason this plan is closed with the residual
+still open rather than re-scoped into new work: the missing thing is an
+observability surface, not another producer.
+
+**What the measurement does establish about this plan's own claim.** Class 1 is
+no longer the missing producer. A confirmed exchange refreshed it every ten
+minutes for the whole window, the count reached four, and the class-3 round trip
+refreshed alongside it. Before this plan, the same host withdrew at the TTL
+boundary because no exchange existed to refresh either fact. The flap that
+remains is on the publication-material path and reproduces with the peer test
+running perfectly.
+
+**Two review findings changed the code before the measurement.** Both came from
+an independent review of the diff and neither was visible to the lanes as
+written:
+
+1. **Charlie attested before it verified.** The Msg 2 arm bound the role, signed
+   Msg 3 and queued it, and only then registered Alice's signing key — so a
+   helper would sign a statement about where it sees Alice on a request it had
+   never authenticated. The fix is `Ssu2RuntimeService::verify_peer_test_carrier`
+   plus a reorder: resolve Alice's key from her validated record, verify the
+   carried signature, and only then bind, sign and queue. No validated record
+   means no answer, which leaves Alice's test to expire as `Inconclusive` — the
+   honest outcome for an unverifiable request, and the reference's own
+   behaviour. The lane gained `a_helper_verifies_the_requester_before_attesting`.
+2. **R10 pinned `router.version`.** §4 says the version stays `0.9.62`, but a
+   guard on that constant fails on the next legitimate promotion, which trains
+   the next author to edit the guard. The pin was removed — the version claim is
+   checked once by diff, like the manifest bytes it sits beside — and
+   `specs/CONFORMANCE.md` now says so explicitly.
+
+Three smaller changes came from the same review: `LiveTest` no longer derives
+`Debug` (it names three peers, a nonce and an endpoint), a full signer cache is
+counted in `refused_signer` instead of returning silently, and the central
+expiry sweep now polls the peer-test table **alone**
+(`poll_expired_peer_tests`) so a nonce expired by another table cannot end a
+live exchange — the same class of defect as §17.3's second finding, found by
+review rather than by a lane.

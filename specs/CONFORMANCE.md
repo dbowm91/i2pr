@@ -5110,6 +5110,19 @@ contradiction path; the companion loopback UDP mesh proves a real three-router
 exchange and that its result is exactly two supporting classes
 (`CandidateReachable`), not the `Reachable` required for publication.
 
+The LAN measurement behind the closure record is what licenses the word
+"production" here, and it is deliberately narrow. On the three-host private LAN
+with `ssu2.peer_test = true` on the floodfill host, 12 of 13 attempts completed
+with `DirectReachabilityConfirmed`, the supporting class count reached four, and
+the floodfill role still withdrew 19 times after one clean 29-minute activation,
+always with `[AddressUnqualified, ReachabilityUnconfirmed]` -- the reason pair
+`evaluate_normal_eligibility` emits when the runtime produced no publication
+material on the evaluating tick. The class that lapsed is **not** identifiable
+from the tree, because the reachability tracker reports no class composition;
+that is a recorded open finding, not a silent success. What the measurement does
+rule out is class 1's absence: a confirmed exchange refreshed it every ten
+minutes throughout.
+
 Evidence tier: **experimental, opt-in, unadvertised local progression only**;
 no external stock-peer evidence or broader conformance claim.
 
