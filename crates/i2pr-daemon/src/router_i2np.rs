@@ -1550,6 +1550,10 @@ pub fn ssu2_runtime_config_from(
         // Plan 546: may the bound address be published? Off by default; the
         // operator's key is the only thing that widens it.
         publish_bound_address: config.publish_bound_address,
+        // Plan 550: the operator's existing `ssu2.peer_test` opt-in gates the
+        // in-band three-party peer test. No second key is added: a separate
+        // switch would let an operator enable half a protocol.
+        peer_test: config.peer_test,
         // Same posture for the controlled peer-test evidence path (Plan 283): the
         // service parses and routes peer-test datagrams but never responds on its
         // own, records nothing without a live started test, and starts tests only

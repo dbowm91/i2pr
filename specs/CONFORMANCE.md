@@ -5084,12 +5084,58 @@ protocol message, block, length or option.
 - **Observable.** `Ssu2Snapshot::path_revalidations` counts completed
   re-validations and `path_challenges` counts the datagrams; neither carries a
   peer, an address or a payload.
-- **The gap that remains.** Class 1
-  (`AuthenticatedPeerObservedExternalAddress`) still has no steady-state
-  producer, and the reference's own arrangement is that the SSU2 **in-band
-  peer test** carries the Address block in messages 6/7. i2pr's peer test is an
-  I2NP `TunnelTest` round trip, so it cannot supply that class. That is a named
-  successor, not a claim of this surface.
+- **The gap that remained at Plan 549.** Class 1
+  (`AuthenticatedPeerObservedExternalAddress`) had no steady-state producer
+  in that plan's scope. Plan 550 below adds the SSU2 in-band three-party peer
+  test as a production producer behind the existing opt-in.
 
 The lane is `crates/i2pr-runtime/tests/ssu2_path_revalidation.rs` and the guard
 is `crates/i2pr-daemon/tests/ssu2_path_revalidation_boundary.rs`.
+
+## The SSU2 in-band three-party peer test runs behind its existing opt-in (Plan 550)
+
+Plan 550 composes the existing SSU2 in-band three-party peer test into
+production operation behind `ssu2.peer_test`, the pre-existing opt-in that
+remains off by default. This is an experimental, internal, unadvertised
+surface; it does not claim full SSU2 conformance, stock-peer interoperability,
+public reachability, or production readiness. No wire behavior, new operator
+key, corroboration policy, dependency, or advertised capability is added;
+`Cargo.toml` and `Cargo.lock` remain unchanged, `router.version` remains
+`0.9.62`, and the inventory's advertised-surface count remains zero. Plan
+521's separate I2NP peer test remains the single-peer class-3 path.
+
+The evidence is local and bounded: the recording lane proves the gate's
+default-off behavior, both existing recorder facts on completion, and the
+contradiction path; the companion loopback UDP mesh proves a real three-router
+exchange and that its result is exactly two supporting classes
+(`CandidateReachable`), not the `Reachable` required for publication.
+
+Evidence tier: **experimental, opt-in, unadvertised local progression only**;
+no external stock-peer evidence or broader conformance claim.
+
+Evidence: `crates/i2pr-daemon/tests/ssu2_three_party_peer_test.rs`,
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`,
+`crates/i2pr-daemon/src/peer_test_three_party.rs`,
+`crates/i2pr-runtime/src/ssu2_runtime.rs`, and
+`crates/i2pr-runtime/src/ssu2_peer_relay.rs`.
+
+**Structural guard.** `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`
+is this plan's guard: ten rules, one per §4 invariant, each with its own
+inverted probe, plus `tree_satisfies_every_rule`. It pins a single production
+owner; class-3-then-class-1 recording through the two existing recorders; the
+five `ReachabilitySignal` variants, classes 0..=4 and the floor of 2; the
+absence of any reachability write, signal, state or policy in the daemon
+driver; `&Ssu2RuntimeService` as the only runtime authority that driver holds;
+all five typed outcomes with `Inconclusive`/`Rejected` as a no-record arm;
+helpers and signing keys read from validated `RouterInfo` records rather than
+from a message; admission before the out-of-session parser; exactly one
+caller-supplied signer reaching the single-key verifier; no task, socket or
+timer owned by the driver and exactly one `drive` call from the existing loop;
+an unadvertised inventory; no new dependency edge from either manifest; and one
+`peer_test` switch per config struct. It deliberately does **not** pin a digest
+of either manifest, or the declared router version: those are claims about this
+change, checked once by diff at handoff, and a guard that pinned them would fail
+on the next unrelated dependency bump or version promotion — which teaches the
+next author to edit the guard instead of reading it. It does **not** supersede
+`crates/i2pr-daemon/tests/peer_test_role_boundary.rs`, which is Plan 521's guard
+for the separate I2NP peer test and remains its own evidence.

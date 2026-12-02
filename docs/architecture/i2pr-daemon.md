@@ -4735,3 +4735,41 @@ inferring it would make the test compare the record with itself.
 
 The publication's task carries the endpoint and the scope in its own inputs,
 so the transport's service loop holds none of them.
+
+## The SSU2 in-band three-party peer-test driver (Plan 550)
+
+`crates/i2pr-daemon/src/peer_test_three_party.rs` defines
+`ThreePartyPeerTest`, built beside the SSU2 runtime owner from the existing
+`ssu2.peer_test` value. Its `drive` method and inbound handlers are called by
+the daemon's existing group tick and inbound path. The driver has no task,
+timer, listener or socket, and its methods take `&Ssu2RuntimeService` rather
+than `&Ssu2DaemonHandle`: it can orchestrate the exchange and request runtime
+operations, but it cannot reach daemon delivery or publication authority.
+
+The tick drains the runtime's authenticated, bounded peer-test inbox and
+passes each item to the appropriate in-session or out-of-session handler. The
+roles follow the seven existing messages: Alice signs Msgs 1 and 6; Bob
+forwards the signatures in Msgs 2 and 4 unchanged; Charlie signs Msgs 3, 5
+and 7. The signed preimage excludes the message number, so Bob needs no
+signing key. Charlie reports the datagram source he observed, not an endpoint
+Alice claimed. Peer signing keys and Charlie's out-of-session target are
+resolved from validated RouterInfo records.
+
+The driver chooses Bob from peers with live sessions and chooses a distinct
+Charlie from live-session peers whose validated record resolves the target; it
+never guesses an address. If no third peer is available, it logs and counts
+`no_third_peer` without changing reachability. A successful start sets the
+600-second interval; a refusal before start retries after 60 seconds, while
+the transport's existing 10-second table lifetime bounds an exchange. A
+completed inconclusive outcome does not reset the driver's interval to an
+earlier retry. Counters and log reasons carry no peer hash, nonce, endpoint,
+key or payload.
+
+One completed confirmation records the two runtime-owned facts described in
+the runtime deep dive: class 3 for the round trip and class 1 for the observed
+endpoint. This leaves the state at `CandidateReachable`; it does not establish
+`Reachable` or by itself publish a public address. The separate Plan 521 I2NP
+peer test remains in place for a router with only one peer. The work adds no
+wire change, dependency, operator key, or advertised capability; it is
+experimental, opt-in and unadvertised, with no stock-peer interoperability or
+production-readiness claim.

@@ -1083,6 +1083,67 @@ impl Ssu2PeerRelayService {
         self.peer_tests.lock().ok()?.test_state(nonce)
     }
 
+    /// Feeds one authenticated peer-test block to its test against **one**
+    /// caller-resolved signer key (Plan 550).
+    ///
+    /// The table-driven variant tries every registered key in hash order, which
+    /// is right for a controlled driver that registers both helpers and wrong
+    /// for production: the owner resolves the key for this exact transition
+    /// from a validated RouterInfo, so a signature that verifies under some
+    /// other peer is not evidence about the peer the test names.
+    ///
+    /// The trial-commit shape is the same one the other signer variants use, so
+    /// a failed verification leaves the live table untouched.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_peer_test_with_signer(
+        &self,
+        block: &PeerTestBlock,
+        sender_hash: &[u8; 32],
+        sender_endpoint: Ssu2Endpoint,
+        bob_hash: &[u8; 32],
+        alice_hash_for_3_4: Option<&[u8; 32]>,
+        signer: &SigningPublicKey,
+        signature: &[u8],
+        now_secs: u64,
+        now_ms: u64,
+    ) -> Result<Option<PeerTestOutcome>, i2pr_transport_ssu2::PeerTestError> {
+        use i2pr_transport_ssu2::PeerTestError;
+
+        let mut trial = self
+            .peer_tests
+            .lock()
+            .map_err(|_| PeerTestError::TooManyTests)?
+            .clone();
+        match trial.ingest(
+            block,
+            sender_hash,
+            sender_endpoint,
+            bob_hash,
+            alice_hash_for_3_4,
+            Some(signer),
+            signature,
+            now_secs,
+            now_ms,
+        ) {
+            Ok(outcome) => {
+                *self
+                    .peer_tests
+                    .lock()
+                    .map_err(|_| PeerTestError::TooManyTests)? = trial;
+                if outcome.is_some()
+                    && let Ok(mut counters) = self.counters.lock()
+                {
+                    counters.peer_test_completed = counters.peer_test_completed.saturating_add(1);
+                }
+                Ok(outcome)
+            }
+            Err(error) => {
+                self.count_rejection(&error);
+                Err(error)
+            }
+        }
+    }
+
     /// Marks one test inconclusive (third-peer refusal/timeout) without
     /// falsely confirming or denying reachability, and returns the
     /// neutral outcome for the caller to record.
@@ -1128,14 +1189,35 @@ impl Ssu2PeerRelayService {
         outcome
     }
 
-    /// Central expiry scheduler: polls every table with one call, prunes
-    /// rate windows, and counts expirations. There is no task or timer
-    /// per test/relay/tag.
-    pub fn poll_expired(&self, now_ms: u64, now_secs: u64) -> Vec<u32> {
+    /// Polls the **peer-test** table alone and counts what it expired.
+    ///
+    /// Plan 550 needs this separate from `poll_expired` because the runtime
+    /// releases exactly the nonces the peer-test table dropped from its own
+    /// production set. `poll_expired` folds five tables into one list, so a
+    /// nonce that `requester`, `introducer` or `target` expired would be
+    /// indistinguishable from a peer test that aged out -- and releasing a
+    /// live peer test's nonce stops that exchange dead.
+    pub fn poll_expired_peer_tests(&self, now_ms: u64) -> Vec<u32> {
         let mut expired = Vec::new();
         if let Ok(mut table) = self.peer_tests.lock() {
             expired.extend(table.poll_expired(now_ms));
         }
+        if !expired.is_empty()
+            && let Ok(mut counters) = self.counters.lock()
+        {
+            counters.expirations = counters.expirations.saturating_add(expired.len() as u64);
+        }
+        expired
+    }
+
+    /// Central expiry scheduler for every table **except** the peer-test
+    /// table, which `poll_expired_peer_tests` owns: prunes rate windows and
+    /// counts expirations. There is no task or timer per relay/tag/intro.
+    ///
+    /// Callers poll both, peer tests first, so that no table is polled twice
+    /// and the peer-test list stays attributable.
+    pub fn poll_expired(&self, now_ms: u64, now_secs: u64) -> Vec<u32> {
+        let mut expired = Vec::new();
         if let Ok(mut requester) = self.requester.lock() {
             expired.extend(requester.poll_expired(now_ms));
         }

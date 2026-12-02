@@ -104,15 +104,16 @@ pub use ssu2_runtime::{
     ControlledPeerTestError, KEEPALIVE_INTERVAL_MS, KEEPALIVE_TIMEOUT_INTERVALS,
     MAX_OUTSTANDING_TAG_REQUESTS, MAX_SSU2_ACTIVE_CEILING, MAX_SSU2_INBOUND_QUEUE_CEILING,
     MAX_SSU2_PENDING_CEILING, MAX_SSU2_RUNTIME_DURATION, MAX_SSU2_STAGED_BYTES_CEILING,
-    MAX_SSU2_STAGED_DATAGRAMS_CEILING, PATH_REVALIDATION_INTERVAL_MS,
-    RELAY_TAG_INTRODUCER_TTL_SECS, SSU2_BACKOFF_ENTRIES, SSU2_CACHED_TOKEN_GRACE,
-    SSU2_CONFIRMED_MTU_PAYLOAD, SSU2_DEFAULT_MTU, SSU2_LINKS_PER_PEER, SSU2_MANAGER_BYTES_PER_LINK,
-    SSU2_MANAGER_MESSAGES_PER_LINK, SSU2_MAX_DRAIN_PER_SESSION, SSU2_MAX_PATH_CANDIDATES_GLOBAL,
-    SSU2_SEND_QUEUE_BYTES, SSU2_SEND_QUEUE_MESSAGES, SSU2_TOKEN_CACHE_PEERS,
-    SSU2_TOKEN_CACHE_PER_PEER, SSU2_TOKEN_REQUEST_SOURCES, SSU2_TOKEN_REQUESTS_PER_SECOND,
-    Ssu2BindError, Ssu2DialOutcome, Ssu2DialTarget, Ssu2DialTargetError, Ssu2EstablishedLink,
-    Ssu2IdentityMaterial, Ssu2InboundBatch, Ssu2InboundHolePunch, Ssu2InboundI2np,
-    Ssu2InboundRelay, Ssu2InboundRequesterEvent, Ssu2InboundTarget, Ssu2LimitKind, Ssu2LinkHandle,
+    MAX_SSU2_STAGED_DATAGRAMS_CEILING, PATH_REVALIDATION_INTERVAL_MS, PeerTestIngressKind,
+    ProductionPeerTestError, RELAY_TAG_INTRODUCER_TTL_SECS, SSU2_BACKOFF_ENTRIES,
+    SSU2_CACHED_TOKEN_GRACE, SSU2_CONFIRMED_MTU_PAYLOAD, SSU2_DEFAULT_MTU, SSU2_LINKS_PER_PEER,
+    SSU2_MANAGER_BYTES_PER_LINK, SSU2_MANAGER_MESSAGES_PER_LINK, SSU2_MAX_DRAIN_PER_SESSION,
+    SSU2_MAX_PATH_CANDIDATES_GLOBAL, SSU2_SEND_QUEUE_BYTES, SSU2_SEND_QUEUE_MESSAGES,
+    SSU2_TOKEN_CACHE_PEERS, SSU2_TOKEN_CACHE_PER_PEER, SSU2_TOKEN_REQUEST_SOURCES,
+    SSU2_TOKEN_REQUESTS_PER_SECOND, Ssu2BindError, Ssu2DialOutcome, Ssu2DialTarget,
+    Ssu2DialTargetError, Ssu2EstablishedLink, Ssu2IdentityMaterial, Ssu2InboundBatch,
+    Ssu2InboundHolePunch, Ssu2InboundI2np, Ssu2InboundPeerTest, Ssu2InboundRelay,
+    Ssu2InboundRequesterEvent, Ssu2InboundTarget, Ssu2LimitKind, Ssu2LinkHandle,
     Ssu2NetworkCondition, Ssu2PeerTestEvidenceError, Ssu2PeerTestMessages, Ssu2PeerTestVerdict,
     Ssu2PublicationForm, Ssu2PublicationMaterial, Ssu2PublicationUnavailable, Ssu2RelayCounters,
     Ssu2RelayEvent, Ssu2RelayQueueError, Ssu2RelayRequestState, Ssu2RelayTargetError,
@@ -139,7 +140,8 @@ pub use i2pr_transport_ssu2::{
 // can inspect/evidenced-log the parsed schemes without pulling in the
 // transport crate directly.
 pub use i2pr_transport_ssu2::{
-    IntroKey, PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress, constants,
+    IntroKey, MAX_PEER_TESTS_GLOBAL, PeerTestBlock, PeerTestOutcome, PeerTestRole, PeerTestState,
+    PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress, constants, peer_test_preimage,
 };
 pub use supervisor::{
     MAX_SHUTDOWN_DEADLINE, ShutdownOutcome, ShutdownReport, Supervisor, SupervisorConfigError,

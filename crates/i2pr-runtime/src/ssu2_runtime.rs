@@ -93,6 +93,7 @@ use i2pr_transport_ssu2::{
     Ssu2Endpoint, Ssu2PublicKey, Ssu2RouterAddress, TerminateReason, TokenStore,
     build_out_of_session_peer_test, constants, parse_hole_punch, parse_out_of_session_peer_test,
     parse_session_request, parse_token_request, peer_test_conn_ids, retry_response_budget,
+    verify_peer_test_signature,
 };
 use rand_core::{OsRng, TryRngCore};
 use tokio::net::UdpSocket;
@@ -559,6 +560,16 @@ pub struct Ssu2RuntimeConfig {
     /// controlled M12 qualification path; normal operation is
     /// unchanged.
     pub controlled_peer_test: bool,
+    /// Permits the **in-band three-party peer test** (Plan 550).
+    ///
+    /// The operator's existing `ssu2.peer_test` opt-in is the only gate: a
+    /// second key would let an operator enable half a protocol. When false
+    /// (default) no production peer-test API runs, the inbound blocks keep
+    /// travelling the controlled path unchanged, and the router sends no
+    /// probe. When true, the daemon may start a test, relay one and answer
+    /// one, and the runtime surfaces every authenticated block to it without
+    /// ever interpreting the role itself.
+    pub peer_test: bool,
     /// Enables bounded, in-memory source receipts for an explicitly selected
     /// private qualification profile. Disabled for ordinary router operation.
     pub qualification_observer: bool,
@@ -1681,6 +1692,20 @@ struct ServiceState {
     /// unless the controlled driver started one through
     /// `start_controlled_peer_test`.
     controlled_test: Option<ControlledPeerTestContext>,
+    /// Plan 550: the nonces of this router's own live production peer tests.
+    ///
+    /// The transport's table owns the tests and their lifetimes; this set is
+    /// only what lets the runtime answer "is this nonce mine?" without
+    /// interpreting a role. It is bounded by the table's own global ceiling
+    /// and swept by the same central poll.
+    production_peer_tests: BTreeSet<u32>,
+    /// Plan 550: authenticated inbound peer-test blocks awaiting the owner.
+    ///
+    /// The runtime authenticates the carrier and hands the block over; the
+    /// daemon owns the seven-message orchestration and every signer key. The
+    /// queue is bounded by the transport's own global ceiling, and a full
+    /// queue drops the oldest block and counts the drop rather than growing.
+    peer_test_inbox: VecDeque<Ssu2InboundPeerTest>,
     /// Plan 535: the families this router's own bound sockets can be
     /// named for, and the time the standing fact was last asserted.
     ///
@@ -2246,6 +2271,8 @@ impl Ssu2RuntimeService {
                     explicit_bind_families: BTreeSet::new(),
                     explicit_bind_recorded_at: None,
                     controlled_test: None,
+                    production_peer_tests: BTreeSet::new(),
+                    peer_test_inbox: VecDeque::new(),
                     outstanding_tag_requests: BTreeSet::new(),
                 }),
                 peer_relay,
@@ -8003,9 +8030,22 @@ impl Ssu2RuntimeService {
                     self.note_observed_external_address_locked(state, observed);
                 }
                 SessionEvent::PeerTest(block) => {
-                    self.ingest_controlled_session_block(
-                        state, &link_id, source, &block, now_secs, now_ms,
-                    );
+                    // Plan 550: with the operator's peer-test opt-in on, the
+                    // session has already authenticated the carrier, so the
+                    // block is handed to the owner that can interpret the
+                    // role. The runtime never guesses it.
+                    if self.shared.config.peer_test {
+                        self.push_inbound_peer_test(
+                            state,
+                            PeerTestIngressKind::InSession { link_id, peer },
+                            source,
+                            block,
+                        );
+                    } else {
+                        self.ingest_controlled_session_block(
+                            state, &link_id, source, &block, now_secs, now_ms,
+                        );
+                    }
                 }
                 // Plan 490: the relay blocks are authenticated by the
                 // session before they surface here. The runtime never
@@ -8404,7 +8444,10 @@ impl Ssu2RuntimeService {
         // when permitted. Parse-only with the local intro key; wrong
         // keys and garbage fall through to the cheap-drop below, and a
         // parsed block is routed without ever emitting a response.
-        if self.shared.config.controlled_peer_test {
+        if self.shared.config.controlled_peer_test || self.shared.config.peer_test {
+            // Plan 550: admission is spent before any parsing, in both
+            // postures, so an unauthenticated flood never reaches crypto or a
+            // table.
             if !self.shared.peer_relay.check_admission(source.ip(), now_ms) {
                 self.shared
                     .counters
@@ -8416,7 +8459,18 @@ impl Ssu2RuntimeService {
             if let Ok((_, block)) =
                 parse_out_of_session_peer_test(&mut peer_probe, &self.shared.local_intro)
             {
-                self.ingest_controlled_out_of_session(&mut state, source, &block, now_secs, now_ms);
+                if self.shared.config.peer_test {
+                    self.push_inbound_peer_test(
+                        &mut state,
+                        PeerTestIngressKind::OutOfSession,
+                        source,
+                        block,
+                    );
+                } else {
+                    self.ingest_controlled_out_of_session(
+                        &mut state, source, &block, now_secs, now_ms,
+                    );
+                }
                 return batch;
             }
         }
@@ -8943,7 +8997,495 @@ impl Ssu2RuntimeService {
                 }
             }
         }
+        // Plan 550: a live peer test is a scheduler deadline like any other.
+        // Without this an idle session would sleep past the test's own expiry,
+        // and the entry would only be released when unrelated traffic happened
+        // to wake the loop.
+        //
+        // Both peer-test postures share the relay's table, so both must wake
+        // for its deadline: gating this on the production switch alone left a
+        // controlled-posture service asleep past its own table expiry.
+        if (self.shared.config.peer_test || self.shared.config.controlled_peer_test)
+            && let Some(at) = self.shared.peer_relay.next_deadline_ms()
+        {
+            earliest = earliest.min(at);
+        }
         Duration::from_millis(earliest.saturating_sub(now_ms))
+    }
+}
+
+/// One authenticated inbound peer-test block the runtime surfaced to its owner
+/// (Plan 550).
+///
+/// The runtime authenticates the carrier and applies admission; it never
+/// interprets the peer-test role. The daemon owns the seven-message
+/// orchestration and every signer key, so this type carries exactly what a
+/// decision needs and nothing about what the decision should be.
+#[derive(Clone, Debug)]
+pub struct Ssu2InboundPeerTest {
+    /// How the block reached this router.
+    pub ingress: PeerTestIngressKind,
+    /// The datagram source.
+    ///
+    /// This is the address a peer is really seen at, which is exactly what a
+    /// helper has to report back: Charlie answers with this, never with the
+    /// endpoint Alice claimed.
+    pub source: SocketAddr,
+    /// The authenticated block.
+    pub block: PeerTestBlock,
+}
+
+/// How one inbound peer-test block reached the router (Plan 550).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerTestIngressKind {
+    /// Carried as a Data block on a live session.
+    InSession {
+        /// The session link that carried it.
+        link_id: LinkId,
+        /// The authenticated session peer.
+        peer: PeerId,
+    },
+    /// Sealed out of session under this router's own introduction key.
+    OutOfSession,
+}
+
+/// Why one production peer-test operation was refused (Plan 550).
+///
+/// Count-only vocabulary: it names no peer, no address, no nonce and no key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProductionPeerTestError {
+    /// The operator did not enable ssu2.peer_test.
+    NotPermitted,
+    /// The service is shutting down.
+    Unavailable,
+    /// The role is not this router's, or the endpoint is not its own bind.
+    BindingMismatch,
+    /// A table, quota, signature or staging bound refused the operation.
+    ResourceDenied,
+    /// The peer holds no single live session to carry the block.
+    NoSession,
+    /// Messages 1-4 travel in session; messages 5-7 travel out of session.
+    WrongTransport,
+    /// The target address cannot be used.
+    InvalidTarget,
+    /// The signature a peer carried does not verify under its validated key.
+    SignatureRejected,
+}
+
+impl ProductionPeerTestError {
+    /// A stable, count-only reason key.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotPermitted => "not-permitted",
+            Self::Unavailable => "unavailable",
+            Self::BindingMismatch => "binding-mismatch",
+            Self::ResourceDenied => "resource-denied",
+            Self::NoSession => "no-session",
+            Self::WrongTransport => "wrong-transport",
+            Self::InvalidTarget => "invalid-target",
+            Self::SignatureRejected => "signature-rejected",
+        }
+    }
+}
+
+impl Ssu2RuntimeService {
+    /// Starts one production peer-test entry in the caller's role (Plan 550).
+    ///
+    /// The bindings are enforced, not advisory: the role's own hash must be
+    /// this router's, and an Alice test may only attest an endpoint this router
+    /// is actually bound to. Unlike the controlled path there is **no loopback
+    /// requirement**: production peers are not loopback, and the endpoint is
+    /// compared with the bound socket rather than with a lab assumption.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_peer_test(
+        &self,
+        nonce: u32,
+        role: PeerTestRole,
+        alice_hash: [u8; 32],
+        bob_hash: [u8; 32],
+        charlie_hash: [u8; 32],
+        alice_endpoint: Ssu2Endpoint,
+    ) -> Result<(), ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(ProductionPeerTestError::Unavailable);
+        }
+        if alice_endpoint.socket_addr().port() == 0 {
+            return Err(ProductionPeerTestError::BindingMismatch);
+        }
+        let local_hash = *self.shared.local_peer.hash().as_bytes();
+        let role_binds = match role {
+            PeerTestRole::Alice => alice_hash == local_hash,
+            PeerTestRole::Bob => bob_hash == local_hash,
+            PeerTestRole::Charlie => charlie_hash == local_hash,
+        };
+        if !role_binds {
+            return Err(ProductionPeerTestError::BindingMismatch);
+        }
+        if matches!(role, PeerTestRole::Alice) {
+            let bound = self
+                .shared
+                .sockets
+                .lock()
+                .map_err(|_| ProductionPeerTestError::Unavailable)?;
+            let endpoint = alice_endpoint.socket_addr();
+            if Some(endpoint) != bound.v4 && Some(endpoint) != bound.v6 {
+                return Err(ProductionPeerTestError::BindingMismatch);
+            }
+        }
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| ProductionPeerTestError::Unavailable)?;
+        if state.production_peer_tests.len() >= i2pr_transport_ssu2::MAX_PEER_TESTS_GLOBAL {
+            return Err(ProductionPeerTestError::ResourceDenied);
+        }
+        self.shared
+            .peer_relay
+            .start_peer_test(
+                nonce,
+                role,
+                alice_hash,
+                bob_hash,
+                charlie_hash,
+                alice_endpoint,
+                self.now_ms(),
+            )
+            .map_err(|_| ProductionPeerTestError::ResourceDenied)?;
+        state.production_peer_tests.insert(nonce);
+        Ok(())
+    }
+
+    /// Registers one peer signing key for production peer-test verification.
+    ///
+    /// The key must come from a **validated** record; the carrier of a message
+    /// never supplies its own. The registry is the service's existing bounded
+    /// one, so this adds no second table.
+    pub fn register_peer_test_signer(
+        &self,
+        peer_hash: [u8; 32],
+        key: &SigningPublicKey,
+    ) -> Result<(), ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        self.shared
+            .peer_relay
+            .register_signer(peer_hash, key.clone())
+            .map_err(|_| ProductionPeerTestError::ResourceDenied)
+    }
+
+    /// Verifies the signature a peer carried in a peer-test block.
+    ///
+    /// Plan 550: a helper answers a **claim**, so the claim is checked before
+    /// the answer is signed. Charlie receives Bob's Msg 2 carrying Alice's
+    /// signature and must verify it against Alice's key from a validated
+    /// record; a router that signed first and verified never would be
+    /// attesting to an endpoint on an unauthenticated request. The keystream
+    /// is the caller's single key for the same reason `ingest_peer_test_block`
+    /// takes one: a signature that verifies under some *other* registered peer
+    /// says nothing about this one.
+    pub fn verify_peer_test_carrier(
+        &self,
+        block: &PeerTestBlock,
+        bob_hash: &[u8; 32],
+        alice_hash: Option<&[u8; 32]>,
+        signer: &SigningPublicKey,
+        signature: &[u8],
+    ) -> Result<(), ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(ProductionPeerTestError::Unavailable);
+        }
+        verify_peer_test_signature(block, bob_hash, alice_hash, signer, signature)
+            .map_err(|_| ProductionPeerTestError::SignatureRejected)
+    }
+
+    /// Feeds one authenticated block to the table and records what it proves.
+    ///
+    /// The one supplied key is the only key tried: the owner resolved it from a
+    /// validated record for this exact transition, so a signature that verifies
+    /// under some other registered peer is not evidence about this one.
+    ///
+    /// A completed exchange produces **two distinct facts**, and both are
+    /// recorded through the recorders that already own them:
+    ///
+    /// - the round trip is a statement about the **path** and goes through
+    ///   `record_peer_test_outcome_locked` (class 3);
+    /// - the peer's report of where it sees this router is a statement about
+    ///   the **address** and goes through
+    ///   `note_observed_external_address_locked` (class 1), the same recorder an
+    ///   inbound Address block uses, with the same bound-versus-observed
+    ///   comparison.
+    ///
+    /// Nothing else is recorded: a contradiction goes to the contradiction
+    /// recorder, and an inconclusive or rejected outcome is neutral by
+    /// construction, because a network without a third peer must be able to say
+    /// so and change nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ingest_peer_test_block(
+        &self,
+        block: &PeerTestBlock,
+        sender_hash: &[u8; 32],
+        sender_endpoint: Ssu2Endpoint,
+        bob_hash: &[u8; 32],
+        alice_hash_for_3_4: Option<&[u8; 32]>,
+        signer: &SigningPublicKey,
+        signature: &[u8],
+        now_secs: u64,
+    ) -> Result<Option<PeerTestOutcome>, ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(ProductionPeerTestError::Unavailable);
+        }
+        // The table has **one** clock. `start_peer_test` stamps the creation
+        // time and the deadline from this service's own monotonic clock, so
+        // the expiry check here must read the same one. A caller-supplied
+        // wall-clock millisecond value would make every test look expired the
+        // instant it was created, and the failure would be silent because
+        // "expired" is a legal outcome.
+        let now_ms = self.now_ms();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| ProductionPeerTestError::Unavailable)?;
+        let outcome = match self.shared.peer_relay.on_peer_test_with_signer(
+            block,
+            sender_hash,
+            sender_endpoint,
+            bob_hash,
+            alice_hash_for_3_4,
+            signer,
+            signature,
+            now_secs,
+            now_ms,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                // Only a correlation the table no longer holds releases the
+                // local nonce. A bad signature must not end a live test.
+                if matches!(
+                    error,
+                    i2pr_transport_ssu2::PeerTestError::UnknownTest
+                        | i2pr_transport_ssu2::PeerTestError::Expired
+                ) {
+                    state.production_peer_tests.remove(&block.nonce());
+                }
+                return Err(ProductionPeerTestError::ResourceDenied);
+            }
+        };
+        if let Some(outcome) = outcome {
+            // The nonce is deliberately **not** released here. A terminal
+            // transport outcome is not the end of this router's own work: Bob's
+            // table completes on Msg 3 and Charlie's on Msg 6, yet Bob must
+            // still forward Msg 4 and Charlie must still answer with Msgs 5 and
+            // 7. The driver releases the nonce when its role is actually
+            // finished, through `release_peer_test`; table expiry is the
+            // backstop.
+            match outcome {
+                PeerTestOutcome::DirectReachabilityConfirmed { observed, .. } => {
+                    self.record_peer_test_outcome_locked(&mut state, outcome);
+                    self.note_observed_external_address_locked(&mut state, observed);
+                }
+                PeerTestOutcome::AddressMismatch { .. }
+                | PeerTestOutcome::FirewalledLikely { .. } => {
+                    self.record_peer_test_outcome_locked(&mut state, outcome);
+                }
+                PeerTestOutcome::Inconclusive { .. } | PeerTestOutcome::Rejected { .. } => {}
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Releases one local production peer-test nonce.
+    ///
+    /// The driver calls this when its **role** is finished, which is not the
+    /// moment the transport table completes the test: Bob's table completes on
+    /// Msg 3 but Bob still forwards Msg 4, and Charlie's completes on Msg 6 but
+    /// Charlie still answers with Msgs 5 and 7. Releasing earlier would make
+    /// those messages unstunnable, because the staging APIs refuse a nonce this
+    /// router does not own.
+    ///
+    /// Idempotent, and never touches the transport table: the table owns its own
+    /// lifetime and reaps by its own deadline.
+    pub fn release_peer_test(&self, nonce: u32) {
+        let Ok(mut state) = self.shared.state.lock() else {
+            return;
+        };
+        state.production_peer_tests.remove(&nonce);
+    }
+
+    /// Queues one in-session peer-test block toward a peer (Msgs 1-4 only).
+    ///
+    /// Requires the block's nonce to be one of this router's own live tests and
+    /// the peer to hold exactly one live session, so a block is never staged
+    /// twice or delivered on an ambiguous link.
+    pub fn queue_peer_test_block(
+        &self,
+        peer: PeerId,
+        block: PeerTestBlock,
+    ) -> Result<(), ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(ProductionPeerTestError::Unavailable);
+        }
+        if !(1..=4).contains(&block.message()) {
+            return Err(ProductionPeerTestError::WrongTransport);
+        }
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| ProductionPeerTestError::Unavailable)?;
+        if !state.production_peer_tests.contains(&block.nonce()) {
+            return Err(ProductionPeerTestError::WrongTransport);
+        }
+        let link = match state.peer_links.get(&peer) {
+            Some(links) if links.len() == 1 => links.iter().next().copied(),
+            Some(_) => return Err(ProductionPeerTestError::ResourceDenied),
+            None => return Err(ProductionPeerTestError::NoSession),
+        };
+        let Some(link) = link else {
+            return Err(ProductionPeerTestError::NoSession);
+        };
+        let Some(record) = state.active.get_mut(&link) else {
+            return Err(ProductionPeerTestError::NoSession);
+        };
+        record
+            .session
+            .queue_peer_test(block)
+            .map_err(|_| ProductionPeerTestError::NoSession)?;
+        self.shared.notify.notify_one();
+        Ok(())
+    }
+
+    /// Sends one out-of-session peer-test block (Msgs 5-7 only).
+    ///
+    /// The datagram is sealed under the receiver's introduction key and rides
+    /// the runtime's existing bounded staging queue. The connection ids are the
+    /// specification's nonce-derived pair, so the receiver needs no state to
+    /// correlate it.
+    pub fn send_peer_test_out_of_session(
+        &self,
+        target: SocketAddr,
+        receiver_intro: &i2pr_transport_ssu2::IntroKey,
+        block: PeerTestBlock,
+    ) -> Result<(), ProductionPeerTestError> {
+        if !self.shared.config.peer_test {
+            return Err(ProductionPeerTestError::NotPermitted);
+        }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(ProductionPeerTestError::Unavailable);
+        }
+        if !(5..=7).contains(&block.message()) {
+            return Err(ProductionPeerTestError::WrongTransport);
+        }
+        if target.port() == 0 || target.ip().is_unspecified() || target.ip().is_multicast() {
+            return Err(ProductionPeerTestError::InvalidTarget);
+        }
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| ProductionPeerTestError::Unavailable)?;
+        if !state.production_peer_tests.contains(&block.nonce()) {
+            return Err(ProductionPeerTestError::WrongTransport);
+        }
+        let alice_to_charlie = block.message() == 6;
+        let (dest, src) = i2pr_transport_ssu2::peer_test_conn_ids(block.nonce(), alice_to_charlie);
+        let packet_number =
+            random_u32_nonzero().map_err(|_| ProductionPeerTestError::ResourceDenied)?;
+        let datagram =
+            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
+                .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
+        if !stage_one_locked(
+            &mut state,
+            &self.shared.config.limits,
+            &self.shared.counters,
+            datagram,
+            target,
+        ) {
+            return Err(ProductionPeerTestError::ResourceDenied);
+        }
+        self.shared.notify.notify_one();
+        Ok(())
+    }
+
+    /// Returns the current state of one tracked peer test.
+    pub fn peer_test_state(&self, nonce: u32) -> Option<PeerTestState> {
+        self.shared.peer_relay.peer_test_state(nonce)
+    }
+
+    /// Returns the earliest peer-test deadline, for diagnostics.
+    pub fn peer_test_deadline_ms(&self) -> Option<u64> {
+        self.shared.peer_relay.next_deadline_ms()
+    }
+
+    /// Whether one nonce belongs to this router's own live peer test.
+    ///
+    /// A read-only routing question: it never allocates and never interprets a
+    /// role.
+    pub fn owns_peer_test(&self, nonce: u32) -> bool {
+        if !self.shared.config.peer_test {
+            return false;
+        }
+        self.shared
+            .state
+            .lock()
+            .map(|state| state.production_peer_tests.contains(&nonce))
+            .unwrap_or(false)
+    }
+
+    /// Returns this router's own bound endpoint for a family (Plan 550).
+    ///
+    /// The peer test must name the address it is testing, and it has to be able
+    /// to do so **before** reachability is proven -- so publication material is
+    /// the wrong source. This is the bound socket, read-only.
+    pub fn bound_peer_test_endpoint(&self, family: AddressFamily) -> Option<Ssu2Endpoint> {
+        self.bound_endpoint(family)
+    }
+
+    /// Takes every authenticated inbound peer-test block awaiting its owner.
+    ///
+    /// Draining is the owner's job; the runtime keeps no opinion about what the
+    /// block means.
+    pub fn take_inbound_peer_tests(&self) -> Vec<Ssu2InboundPeerTest> {
+        let Ok(mut state) = self.shared.state.lock() else {
+            return Vec::new();
+        };
+        state.peer_test_inbox.drain(..).collect()
+    }
+
+    /// Queues one authenticated block for the owner, within the bounded inbox.
+    fn push_inbound_peer_test(
+        &self,
+        state: &mut ServiceState,
+        ingress: PeerTestIngressKind,
+        source: SocketAddr,
+        block: PeerTestBlock,
+    ) {
+        if state.peer_test_inbox.len() >= i2pr_transport_ssu2::MAX_PEER_TESTS_GLOBAL {
+            state.peer_test_inbox.pop_front();
+            self.shared
+                .counters
+                .inbound_queue_drops
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        state.peer_test_inbox.push_back(Ssu2InboundPeerTest {
+            ingress,
+            source,
+            block,
+        });
     }
 }
 
@@ -9349,6 +9891,26 @@ impl Ssu2RuntimeService {
         let mut buffer = vec![0_u8; 2048];
         let local_addr = socket.local_addr().ok();
         loop {
+            // Plan 550: one central poll owns every peer-test deadline.
+            // There is no task and no timer per test; the sweep also releases
+            // the local nonces of tests the table has already dropped.
+            if self.shared.config.peer_test {
+                let now_ms = self.now_ms();
+                // Peer tests first, and alone, so that only the nonces this
+                // table dropped leave the production set: a nonce expired by
+                // `requester`, `introducer` or `target` must not end a live
+                // exchange. Expiry is the backstop for a role that never
+                // finished; the driver releases its own nonce when it does.
+                let expired_peer_tests = self.shared.peer_relay.poll_expired_peer_tests(now_ms);
+                let _ = self.shared.peer_relay.poll_expired(now_ms, wall_secs());
+                if !expired_peer_tests.is_empty()
+                    && let Ok(mut state) = self.shared.state.lock()
+                {
+                    for nonce in &expired_peer_tests {
+                        state.production_peer_tests.remove(nonce);
+                    }
+                }
+            }
             let sleep_for = self.wake_in();
             tokio::select! {
                 biased;

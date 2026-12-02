@@ -49,6 +49,7 @@ pub mod peer_pool_task;
 pub mod peer_reconcile;
 pub mod peer_test;
 pub mod peer_test_runtime;
+pub mod peer_test_three_party;
 pub mod relay_establishment;
 pub mod relay_establishment_task;
 pub mod relay_requester;
@@ -4554,6 +4555,13 @@ fn register_ssu2_service(
                     // answered exactly once.
                     let mut peer_test =
                         crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);
+                    // Plan 550: the SSU2 in-band three-party peer test. It is
+                    // the steady-state producer of corroboration class 1, and
+                    // it is gated by the **same** operator opt-in: no second
+                    // key exists, because a second key would let an operator
+                    // enable half a protocol.
+                    let mut three_party =
+                        crate::peer_test_three_party::ThreePartyPeerTest::new(ssu2_config.peer_test);
                     // Plan 521: publish the live peer-test counters so the
                     // running router's own peer-test posture is observable
                     // through the inspection plane. The counters carry
@@ -5818,6 +5826,48 @@ fn register_ssu2_service(
                                                 as u64
                                         })
                                         .unwrap_or(0);
+                                    // Plan 550: drain the authenticated peer-test
+                                    // blocks the runtime surfaced, then drive at most
+                                    // one attempt on the same bounded cadence. The
+                                    // driver holds no task and no timer of its own;
+                                    // this tick is its only scheduler.
+                                    let now_secs = now_ms / 1000;
+                                    let inbound_peer_tests =
+                                        owner.handle().service().take_inbound_peer_tests();
+                                    for ingress in inbound_peer_tests {
+                                        match ingress.ingress {
+                                            i2pr_runtime::PeerTestIngressKind::InSession {
+                                                peer,
+                                                ..
+                                            } => three_party.on_in_session_block(
+                                                &bundle,
+                                                owner.handle().service(),
+                                                bootstrap.as_deref(),
+                                                *peer.hash().as_bytes(),
+                                                ingress.source,
+                                                &ingress.block,
+                                                now_secs,
+                                            ),
+                                            i2pr_runtime::PeerTestIngressKind::OutOfSession => {
+                                                three_party.on_out_of_session_block(
+                                                    &bundle,
+                                                    owner.handle().service(),
+                                                    bootstrap.as_deref(),
+                                                    ingress.source,
+                                                    &ingress.block,
+                                                    now_secs,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    three_party.drive(
+                                        &bundle,
+                                        owner.handle().service(),
+                                        bootstrap.as_deref(),
+                                        &token,
+                                        now_secs,
+                                        now_ms,
+                                    );
                                     peer_test.drive(owner.handle(), &token, now_ms);
                                 }
                                 if let Err(error) = owner.advance_groups().await {

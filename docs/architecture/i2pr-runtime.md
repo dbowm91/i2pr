@@ -1727,6 +1727,39 @@ PathResponse only when it issued the challenge, so a re-validation costs one
 small datagram and changes no peer state. The reachability model — the classes,
 the floor of two, the contradiction floor of one, the lifetime — is untouched.
 
-`Ssu2Snapshot::path_revalidations` counts the completed probes. Class 1's
-producer is still missing: the reference supplies it through the SSU2 in-band
-peer test (messages 4–7, Address block in 6/7), which this router does not run.
+`Ssu2Snapshot::path_revalidations` counts the completed probes. At Plan 549,
+class 1's steady-state producer was still missing; Plan 550 below adds the
+in-band three-party peer test as a production producer behind the existing
+opt-in.
+
+## Production SSU2 three-party peer-test handoff (Plan 550)
+
+`Ssu2RuntimeConfig::peer_test` mirrors the daemon's existing
+`ssu2.peer_test` switch and defaults to `false`; it adds no operator key. The
+surface remains experimental, opt-in and unadvertised; `router.version` stays
+`0.9.62`, the inventory's advertised-surface count stays zero, and
+`Cargo.toml` / `Cargo.lock` are unchanged.
+When enabled, `Ssu2RuntimeService` exposes the production peer-test operations
+(`start_peer_test`, signer registration, block ingest/queue, out-of-session
+send, state/deadline queries and inbound draining). The
+`Ssu2PeerRelayService` remains constructed exactly once by the runtime service;
+the driver does not create another table owner.
+
+The runtime authenticates in-session carriers and applies admission before
+parsing out-of-session peer-test datagrams. It places typed ingress, source and
+block data in a bounded inbox; at its existing global test ceiling, a full
+inbox drops the oldest item and increments a count rather than growing. The
+runtime does not interpret the Alice/Bob/Charlie roles: the daemon drains the
+inbox, and the driver decides what each authenticated block means.
+
+The runtime holds no signing key. Each production ingest receives the signer
+key from its caller; the daemon resolves that key from a validated RouterInfo,
+never from the carrying message. On a completed `DirectReachabilityConfirmed`
+outcome, the runtime records two distinct facts through existing recorders: the
+round trip as class 3 (`PeerTestResult`) and the helper's observed endpoint as
+class 1 (`AuthenticatedPeerObservedExternalAddress`), with the existing
+bound-versus-observed comparison. Address mismatch or firewalled outcomes
+record only the class-3 contradiction; inconclusive and rejected outcomes
+record nothing. No signal kind, class, corroboration floor or observation TTL
+changes. One completed exchange therefore reaches only the two-class
+`CandidateReachable` floor, not `Reachable` or publication eligibility.

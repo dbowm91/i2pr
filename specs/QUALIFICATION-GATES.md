@@ -2500,10 +2500,48 @@ and from its deadline arm, so a cadence that never enters the `sleep_for`
 computation leaves an idle session asleep past its own probe — the exact
 dependency this plan removes.
 
-**What this surface does not settle.** Class 1
-(`AuthenticatedPeerObservedExternalAddress`) still has no steady-state
-producer; the reference supplies it through the SSU2 **in-band peer test**
-(block type 13, messages 4–7, Address block in 6/7), which i2pr does not run.
-That is a successor's scope. Nothing here is a public-network reachability
-claim, and nothing here qualifies the floodfill's serving path against stock
-peers — Plan 493 owns that.
+**What was not settled within this surface's scope.** Class 1
+(`AuthenticatedPeerObservedExternalAddress`) still had no steady-state
+producer when Plan 549 closed; Plan 550 below adds the in-band peer-test
+producer. Nothing here is a public-network reachability claim, and nothing
+here qualifies the floodfill's serving path against stock peers — Plan 493
+owns that.
+
+## 48. The SSU2 in-band three-party peer test runs in production (Plan 550)
+
+| Gate | What it proves | Evidence |
+| --- | --- | --- |
+| G49.1 | the production peer-test APIs refuse operation when the existing opt-in is off by default | `crates/i2pr-daemon/tests/ssu2_three_party_peer_test.rs`, `the_operator_gate_refuses_every_production_call_when_off` |
+| G49.2 | a completed confirmation records both existing facts: class 3 for the round trip and class 1 for the observed address, for exactly two supporting classes | the same lane, `one_exchange_records_both_facts_of_a_completed_test` |
+| G49.3 | a contradicting observation records no supporting corroboration and does not confirm reachability | the same lane, `a_contradicting_observation_is_the_firewalled_fact` |
+| G49.4 | three distinct runtime services complete an exchange across real loopback UDP; Bob relays, Charlie answers, and only Alice records the two classes | `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`, `three_routers_complete_one_exchange_over_udp` |
+| G49.5 | the ten structural invariants hold, and each rule reports its own violation under a mutation | `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`, `tree_satisfies_every_rule` plus ten inverted probes |
+
+The two classes place one completed exchange at `CandidateReachable`, the
+existing corroboration floor. The exchange does not provide the third
+supporting class required for `Reachable` or by itself authorize publication.
+A contradiction is not a supporting class; an inconclusive or rejected result
+records nothing. The operator key, wire messages, class map, floor and
+observation lifetime are unchanged, and Plan 521's separate I2NP peer test
+remains available for a router with only one peer.
+
+The daemon driver is tick-owned and adds no task, timer, listener or socket;
+the runtime authenticates and bounds inbound handoff before the daemon assigns
+roles. Bob is chosen from live-session peers; Charlie is a distinct live-session
+peer whose out-of-session target and verification key are resolved from a
+validated NetDB record, never an inferred endpoint. This gate does not claim a
+stock-peer result, public-network reachability or production readiness.
+
+**Guard.** `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`
+carries this plan's ten structural rules, one per §4 invariant, each with an
+inverted probe and a `tree_satisfies_every_rule` pass over the real tree: one
+production owner; the two existing recorders in class-3-then-class-1 order; the
+five signals, the classes 0..=4 and the floor of 2 unchanged; no reachability
+write, signal, state or policy in the driver; `&Ssu2RuntimeService` as the only
+runtime authority the driver holds; all five typed outcomes with
+`Inconclusive`/`Rejected` as a no-record arm; helpers and signing keys from
+validated `RouterInfo` records; admission before the out-of-session parser; one
+caller-supplied signer; no task, socket or timer and one `drive` call; and an
+unadvertised, unexpanded surface. Plan 521's `peer_test_role_boundary.rs`
+remains its own guard for the separate I2NP peer test and is not substituted
+here.

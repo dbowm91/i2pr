@@ -301,3 +301,160 @@ construction, dispatch and recording, not protocol.
 The alternative fork (relaxing the publication gate to tolerate an
 instantaneous dip) is **rejected** in §7.4: the gate's conservatism is
 deliberate, and the model is not the place to absorb a missing producer.
+
+### 17.2 — 2026-12-02, implementation findings that correct §3 and §6
+
+Four statements in §3 and §6 do not survive contact with the tree. They are
+recorded here rather than edited in place, because §3 is the evidence that
+existed at registration and this log is additive.
+
+1. **The service is already constructed, exactly once.** `Ssu2PeerRelayService`
+   is built by `Ssu2RuntimeService::new_with_bandwidth`
+   (`crates/i2pr-runtime/src/ssu2_runtime.rs:2193`) and held as
+   `shared.peer_relay`. "The daemon constructs none of it" is true of the
+   **driver**, not of the table: the table exists, rides the runtime's own
+   scheduler, and has **no production caller**. §4's one-owner invariant now
+   means the daemon must not build a second instance; it drives the runtime's.
+
+2. **The runtime holds no signing key.** `Ssu2IdentityMaterial` carries the
+   router hash, the static secret, the intro key and the RouterInfo, and
+   nothing else — so the runtime cannot construct a message that carries this
+   router's signature. The daemon holds `RouterIdentityBundle` at the
+   composition site (`crates/i2pr-daemon/src/lib.rs:2814`) and signs; the
+   runtime receives the signature bytes and the verifying peer's public key.
+   This mirrors the existing relay precedent
+   `on_relay_request_for_target(..., requester_signer, ...)`, where the
+   daemon resolves the signer and the runtime enforces every protocol gate.
+
+3. **`start_peer_test` does not emit messages.** It inserts a table entry and
+   returns (`crates/i2pr-transport-ssu2/src/peer_test.rs:637`), and `ingest`
+   returns an outcome rather than an action. §6.3's "start_peer_test produces
+   the outbound messages" is therefore wrong: the caller orchestrates all
+   seven messages from the table's states, exactly as the controlled driver
+   does.
+
+4. **The signature preimage excludes the message number**
+   (`crates/i2pr-transport-ssu2/src/peer_test.rs:335`). Msgs 1 and 2 share a
+   preimage, and so do Msgs 3 and 4. That is why Bob forwards Alice's and
+   Charlie's signatures verbatim and needs no key of his own — a fact §3 does
+   not state and on which the orchestration depends.
+
+Consequences for the work packages: WP1 constructs the **driver** once, beside
+the SSU2 handle, rather than a second service; WP2's dispatch surfaces the
+authenticated block to the daemon, because the runtime does not interpret
+roles; WP3's outcome recording stays in the runtime, so the daemon still writes
+no reachability of its own.
+
+### 17.3 — 2026-12-03, two production defects found by the over-UDP lane
+
+WP4's "three runtime instances over real loopback UDP" was built, and it is what
+found both of these. Neither was reachable from a lane that hand-cranked
+datagrams: both need a message to arrive, be refused, and be understood as a
+refusal.
+
+1. **The table had two clocks.** `start_peer_test` stamps `created_ms` and
+   `deadline_ms` from `Ssu2RuntimeService::now_ms` — the service's own
+   monotonic domain — while `ingest_peer_test_block` took the caller's
+   `now_ms` and compared it with that deadline. The daemon's tick passes
+   wall-clock milliseconds since the Unix epoch, so **every** production test
+   compared a 10 s deadline with 1.7e12 and was expired the instant it was
+   created. The failure is silent by construction: `Expired` is a legal
+   outcome, and the caller is expected to read it as "the test aged out". The
+   fix is that the table has **one** clock: `ingest_peer_test_block` reads
+   `self.now_ms()` and no longer takes `now_ms` at all, so a caller cannot
+   put the two domains back out of step. `now_secs` stays a parameter because
+   freshness is a wall-clock question by specification.
+
+2. **The nonce was released by the table, not by the role.** The transport marks
+   Bob's test `Completed` on Msg 3 and Charlie's on Msg 6, each with an
+   `Inconclusive` outcome (`crates/i2pr-transport-ssu2/src/peer_test.rs:919`
+   and `:932`). Releasing the local nonce on any terminal outcome therefore
+   made **Bob's Msg 4 and Charlie's Msgs 5 and 7 unstunnable**, because
+   `queue_peer_test_block` and `send_peer_test_out_of_session` refuse a nonce
+   this router does not own: the exchange stopped dead at Bob with
+   `wrong-transport`. The transport is right and the bookkeeping was wrong — a
+   terminal table outcome is not the end of the router's **work**. The runtime
+   now exposes `release_peer_test`, and the driver releases the nonce when its
+   role is actually finished: Alice on a terminal outcome, Bob after Msg 4 is
+   staged, Charlie after both answers are on the wire. Table expiry remains the
+   backstop.
+
+Both defects were invisible to the recording lane for the same reason: it drove
+Alice only, and Alice's two ingest steps both return `None`, so neither the
+clock comparison nor the release-on-outcome path was exercised.
+
+Two smaller findings, recorded so they are not re-litigated:
+
+- **A helper does not "record nothing".** A helper's own corroboration can be
+  1 before the exchange, from the handshake's Address block (Plan 527), which
+  is a legitimate class-1 record about the helper. What the exchange must not do
+  is give a helper the **second** class. The lane asserts `corroboration < 2`
+  on both helpers rather than `== 0`.
+- **The driver takes `&Ssu2RuntimeService`, not `&Ssu2DaemonHandle`.** It
+  only ever read `handle.service()`, so the narrower parameter is strictly
+  less authority — it cannot reach the delivery or publication seams — and it is
+  what makes the three-router lane possible without a test-only constructor.
+
+### 17.4 — 2026-12-03, WP4/WP5/WP7 landed; the shape of each deliverable
+
+Recorded at the point the code, the two lanes, the guard, the inventory and the
+documentation are on disk and green, with §14's measurement still outstanding.
+It corrects two more statements in §6 and §11 that the implementation did not
+follow, and it records one decision that is deliberately a weaker pin than the
+plan implies.
+
+**WP4's lane is two files, not one.** §11.1 asked for three runtime instances
+over real loopback UDP in a single lane. That lane exists
+(`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`: three
+`Ssu2RuntimeService` instances on reserved loopback ports, three `Bootstrap`
+NetDBs seeded with `ValidatedRouterInfo`, tree-shaped dials, and a pump that
+does what the daemon's maintenance tick does), and it completes in about half a
+second. Beside it sits a **recording** lane
+(`crates/i2pr-daemon/tests/ssu2_three_party_peer_test.rs`) that drives the
+runtime's recording API directly and is the arm the guard's §4 invariants are
+stated against: Msg 4 alone records nothing and leaves the test `Unknown` with
+zero corroboration; Msgs 4/5/7 produce `DirectReachabilityConfirmed` with
+corroboration exactly 2 and `CandidateReachable`; a contradicting Charlie
+produces `AddressMismatch` with corroboration 0 and never `Reachable`; and the
+gate off refuses every production call with `NotPermitted`. Splitting the two
+matters because the mesh lane proves **plumbing** (that real datagrams move
+through real code) and the recording lane proves **policy** (that the two facts
+are recorded in the right order from the right outcome); a single lane that did
+both would fail for a plumbing reason and be read as a policy regression.
+
+**WP5's guard pins behaviour, not bytes.** §11.2's list is satisfied by ten rules
+in `crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`, one per §4
+invariant, each with its own inverted probe (a mutation that the rule must
+report), plus `tree_satisfies_every_rule` over the real tree. One rule is
+deliberately **not** what the plan's prose suggests: R10 does not pin SHA-256
+digests of `crates/i2pr-daemon/Cargo.toml` and
+`crates/i2pr-runtime/Cargo.toml`. §10's "both manifests byte-identical" is a
+statement about **this** change, and a digest pin would make the next unrelated
+dependency bump break Plan 550's guard — at which point the pressure is to update
+the constant rather than to think. R10 instead pins what must stay true for
+ever: neither manifest declares a new `peer_test`-named dependency, the daemon
+does not declare `i2pr-transport-ssu2` (it reaches the transport through runtime
+re-exports), the runtime does not declare `i2pr-daemon`, the declared router
+version is still `0.9.62`, neither config struct grew a second `peer_test`
+field, and no inventory surface whose id mentions the peer test is advertised.
+The byte-identity claim itself stays where it can be checked cheaply and will not
+rot: `git diff --exit-code -- Cargo.toml Cargo.lock` in the handoff.
+
+**WP7's inventory surface is `ssu2.three-party-peer-test-production`**, with
+`advertised = false`, and `specs/support.toml`'s `ssu2.path-revalidation` note
+gained one additive sentence naming Plan 550 as the landed producer of class 1.
+The advertised-surface count is unchanged at zero.
+
+**WP8 is not done, and that is why this plan has no closure record.** §14 asks
+for the three-host LAN measurement: `ssu2.peer_test = true` on the floodfill
+host, a recorded `DirectReachabilityConfirmed`, a supporting class count of
+four, and `role="Active"` holding across two observation TTLs. Both lab hosts
+are aarch64 and the development host is x86_64, so a measurement requires an
+aarch64 artifact built from the commit under test; the lane for that is
+`.github/workflows/build-i2pr-arm64.yml`, whose artifact is pinned to the commit
+it was built from. Registering the measurement as outstanding rather than
+inferring it from the loopback lane is the point: the loopback lane's result is
+**two** supporting classes and `CandidateReachable`, which is by construction one
+class short of the publication gate. A loopback exchange cannot stand in for the
+LAN measurement, and saying so here is cheaper than discovering it in a closure
+review.
