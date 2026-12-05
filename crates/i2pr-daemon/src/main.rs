@@ -33,6 +33,29 @@ fn main() -> ProcessExitCode {
             );
             ProcessExitCode::SUCCESS
         }
+        Ok(i2pr_daemon::CommandOutcome::AnchorsVerified {
+            configured,
+            verified,
+            // The audit refuses through `DaemonError::AnchorsRefused`, so an
+            // `Ok` outcome carries no refusals by construction.
+            refusals: _,
+        }) => {
+            // Plan 551: counts and stable labels only. No path, no key, no
+            // certificate byte reaches the operator's terminal or a log.
+            println!(
+                "reseed anchors verified: {verified} of {configured} configured anchor(s) admitted"
+            );
+            if configured == 0 {
+                // An empty anchor set is *admissible and useless*: it is a
+                // valid configuration that guarantees the typed
+                // `no-peer-set` participation refusal, so say so here rather
+                // than let the operator discover it at start-up.
+                println!(
+                    "no reseed anchors are configured: the router will refuse network participation (no-peer-set) until at least one is pinned"
+                );
+            }
+            ProcessExitCode::SUCCESS
+        }
         Ok(i2pr_daemon::CommandOutcome::RunReady { config }) => {
             i2pr_daemon::initialize_logging(&config.logging);
             let result = i2pr_runtime::run_blocking(i2pr_daemon::run_daemon(config));
@@ -64,5 +87,6 @@ fn _command_name(command: &Command) -> &'static str {
         Command::CheckConfig(_) => "check-config",
         Command::Identity { .. } => "identity",
         Command::Run(_) => "run",
+        Command::ReseedAnchors { .. } => "reseed-anchors",
     }
 }

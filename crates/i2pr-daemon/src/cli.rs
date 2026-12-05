@@ -30,6 +30,31 @@ pub enum Command {
     },
     /// Validate configuration and optionally perform the future daemon startup path.
     Run(RunArgs),
+    /// Inspect the configured reseed anchors without touching the network.
+    ReseedAnchors {
+        /// Nested anchor command.
+        #[command(subcommand)]
+        command: ReseedAnchorsCommand,
+    },
+}
+
+/// Offline reseed-anchor operations.
+#[derive(Debug, Subcommand)]
+pub enum ReseedAnchorsCommand {
+    /// Verify every configured anchor against the router's own trust rules.
+    ///
+    /// This is the pre-flight an operator runs **before** `i2pr run`: it
+    /// applies exactly the rule start-up uses and reports one line per
+    /// stable refusal reason. It makes no network call and writes nothing.
+    Verify(ReseedAnchorsVerifyArgs),
+}
+
+/// Arguments for `reseed-anchors verify`.
+#[derive(Debug, Args)]
+pub struct ReseedAnchorsVerifyArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
 }
 
 /// Explicit router identity lifecycle operations.

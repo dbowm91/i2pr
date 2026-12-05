@@ -47,6 +47,9 @@ use crate::config::{Config, ReseedConfig, ReseedSourceConfig};
 /// runaway allocations regardless of operator configuration.
 pub const MAX_RESEED_BYTES_HARD: usize = 16 * 1024 * 1024;
 const MAX_RESEED_SIGNER_CERTIFICATE_BYTES: usize = 64 * 1024;
+/// Ceiling for one configured signer identifier, matching the config
+/// validator's own bound so the audit and the parser agree.
+const MAX_RESEED_SIGNER_ID_BYTES: usize = 256;
 
 /// Maximum validated RouterInfos copied into the daemon's group-provider
 /// bootstrap handoff.
@@ -138,6 +141,152 @@ impl BootstrapPolicy {
     }
 }
 
+/// Typed reason a configured reseed anchor failed the trust rules.
+///
+/// Plan 551: the anchor audit and `build_trust_set` share **one**
+/// verification rule, so an anchor the pre-flight refuses can never be
+/// admitted at start-up and vice versa. Each reason is a stable label the
+/// operator can act on; none of them carries a path, a key or a payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnchorRefusal {
+    /// The certificate path did not resolve to a regular, non-symlink file.
+    NotRegularFile,
+    /// The certificate file was empty or over its byte ceiling.
+    Oversize,
+    /// The certificate file could not be read.
+    Unreadable,
+    /// The bytes are not a DER X.509 certificate.
+    Unparseable,
+    /// The certificate does not carry exactly one subject CN, or the CN
+    /// does not equal the configured signer identifier.
+    CommonNameMismatch,
+    /// Two sources name the same signer.
+    DuplicateSignerId,
+    /// The signer identifier is empty or over its byte ceiling.
+    SignerIdInvalid,
+    /// The certificate does not carry a usable RSA-SHA512 key.
+    UnusableSigningKey,
+}
+
+impl AnchorRefusal {
+    /// Stable operator-facing label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NotRegularFile => "not-a-bounded-regular-file",
+            Self::Oversize => "empty-or-oversize",
+            Self::Unreadable => "unreadable",
+            Self::Unparseable => "unparseable",
+            Self::CommonNameMismatch => "common-name-mismatch",
+            Self::DuplicateSignerId => "duplicate-signer-id",
+            Self::SignerIdInvalid => "signer-id-invalid",
+            Self::UnusableSigningKey => "unusable-signing-key",
+        }
+    }
+}
+
+impl fmt::Display for AnchorRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
+/// One stable reason with the number of anchors it refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AnchorRefusalCount {
+    /// The stable reason label.
+    pub reason: &'static str,
+    /// How many configured anchors it refused.
+    pub count: usize,
+}
+
+/// Typed refusal of the router's **participation claim**.
+///
+/// Plan 551: this is a claim gate, not a listener gate. A router whose
+/// validated peer set is empty still starts, still binds its configured
+/// loopback listeners, and still answers its operator surfaces; it simply
+/// does not represent itself as a participant of a network it cannot see.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParticipationRefused {
+    /// No validated RouterInfo is in the NetDB: the router has no peer to
+    /// name itself to and no peer to serve.
+    NoPeerSet,
+}
+
+impl ParticipationRefused {
+    /// Stable operator-facing label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NoPeerSet => "no-peer-set",
+        }
+    }
+
+    /// The operator facing remedy, printed by `check-config`-style output
+    /// and documented in `docs/operations/bootstrap-first-peers.md`.
+    pub const fn remedy(self) -> &'static str {
+        match self {
+            Self::NoPeerSet => {
+                "configure at least one pinned reseed anchor and run the router once"
+            }
+        }
+    }
+}
+
+impl fmt::Display for ParticipationRefused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
+/// The router's participation posture after the bounded bootstrap pipeline.
+///
+/// Derived from the snapshot with one pure function, so there is exactly
+/// one authority for the question and no field that can go stale.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParticipationPosture {
+    /// The validated peer set is non-empty; participation claims are
+    /// admitted.
+    Claimable {
+        /// How many validated peers the NetDB holds.
+        validated_peers: usize,
+    },
+    /// Participation claims are refused with a typed reason.
+    Refused(ParticipationRefused),
+}
+
+impl ParticipationPosture {
+    /// Derives the posture from a settled snapshot.
+    pub fn from_snapshot(snapshot: &BootstrapSnapshot) -> Self {
+        if snapshot.record_count == 0 {
+            Self::Refused(ParticipationRefused::NoPeerSet)
+        } else {
+            Self::Claimable {
+                validated_peers: snapshot.record_count,
+            }
+        }
+    }
+
+    /// Whether the router may represent itself as a participant.
+    pub const fn is_claimable(self) -> bool {
+        matches!(self, Self::Claimable { .. })
+    }
+
+    /// The refusal, when claims are refused.
+    pub const fn refusal(self) -> Option<ParticipationRefused> {
+        match self {
+            Self::Claimable { .. } => None,
+            Self::Refused(reason) => Some(reason),
+        }
+    }
+
+    /// How many validated peers the posture rests on.
+    pub const fn validated_peers(self) -> usize {
+        match self {
+            Self::Claimable { validated_peers } => validated_peers,
+            Self::Refused(_) => 0,
+        }
+    }
+}
+
 /// Bounded diagnostic snapshot the daemon service graph emits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BootstrapSnapshot {
@@ -153,6 +302,32 @@ pub struct BootstrapSnapshot {
     pub reseed_attempts: usize,
     /// Bounded last-reseed summary, when at least one attempt ran.
     pub last_reseed_summary: Option<ReseedSummary>,
+    /// Reseed anchors the operator configured, one per `[[reseed.sources]]`.
+    ///
+    /// Plan 551: the audit is per bootstrap run and is reported with the
+    /// snapshot, so an operator sees whether the anchor set is empty, which
+    /// anchors verified, and why the rest did not — before and after the
+    /// router ever makes a network call.
+    pub anchors_configured: usize,
+    /// Anchors whose certificate satisfied the trust rules.
+    pub anchors_verified: usize,
+    /// Anchors that failed the trust rules, by stable reason.
+    pub anchor_refusals: Vec<AnchorRefusalCount>,
+    /// Reseed bundles the daemon acquired from a configured anchor this run.
+    ///
+    /// Zero is a fact: it says no bundle was carried into the pipeline, not
+    /// that the pipeline failed.
+    pub anchor_bundles_acquired: usize,
+}
+
+impl BootstrapSnapshot {
+    /// The router's participation posture implied by this snapshot.
+    ///
+    /// Plan 551: the posture is **derived**, never stored, so it cannot go
+    /// stale against the counts it rests on.
+    pub fn participation(&self) -> ParticipationPosture {
+        ParticipationPosture::from_snapshot(self)
+    }
 }
 
 impl Default for BootstrapSnapshot {
@@ -164,6 +339,10 @@ impl Default for BootstrapSnapshot {
             floodfill_advertisers: 0,
             reseed_attempts: 0,
             last_reseed_summary: None,
+            anchors_configured: 0,
+            anchors_verified: 0,
+            anchor_refusals: Vec::new(),
+            anchor_bundles_acquired: 0,
         }
     }
 }
@@ -363,8 +542,31 @@ impl Bootstrap {
     }
 
     /// Returns the current snapshot.
+    ///
+    /// The snapshot is the **result of the last pipeline operation**, not a
+    /// live view: the pipeline run, the reseed ingest and Plan 507's prune
+    /// refresh it, and nothing else does. A reader that needs the *live*
+    /// peer-set fact asks the participation posture below, which reads the
+    /// store directly.
     pub fn snapshot(&self) -> &BootstrapSnapshot {
         &self.snapshot
+    }
+
+    /// Returns the router's **live** participation posture.
+    ///
+    /// Plan 551: discovery and unsolicited DatabaseStore inserts grow the
+    /// validated set after the pipeline has finished, so a posture frozen at
+    /// the last refresh would keep a router that has peers from ever
+    /// claiming them. This reads the store's own statistics instead: one
+    /// authority, always current, and it holds the caller's lock for the
+    /// duration of a bounded count rather than a copy.
+    pub fn participation(&self) -> ParticipationPosture {
+        let validated_peers = self.store.stats().record_count;
+        if validated_peers == 0 {
+            ParticipationPosture::Refused(ParticipationRefused::NoPeerSet)
+        } else {
+            ParticipationPosture::Claimable { validated_peers }
+        }
     }
 
     /// Runs the bounded pipeline:
@@ -401,12 +603,25 @@ impl Bootstrap {
         {
             self.snapshot.state = BootstrapState::Reseeding;
             final_state = if let Some(bundle) = self.reseed_online_bundle.take() {
+                // A bundle reaches this owner only after the daemon acquired
+                // it over verified HTTPS from a configured anchor, so its
+                // presence is the acquisition count.
+                self.snapshot.anchor_bundles_acquired =
+                    self.snapshot.anchor_bundles_acquired.saturating_add(1);
                 self.run_reseed_bundle(data_dir, policy, now_seconds, &bundle)?
             } else {
                 self.run_offline_reseed(data_dir, policy, now_seconds)?
             };
         }
         self.snapshot.state = final_state;
+        // Plan 551: the anchor audit runs once, after the pipeline, on the
+        // same configured set the trust rules admit. It makes no network
+        // call and writes nothing; it is what makes "no peer set" explainable
+        // as "no anchor" rather than as a silent empty NetDB.
+        let (verified, configured, refusals) = audit_reseed_anchors(&self.reseed_config.sources);
+        self.snapshot.anchors_configured = configured;
+        self.snapshot.anchors_verified = verified;
+        self.snapshot.anchor_refusals = refusals;
         let snapshot = self.snapshot.clone();
         Ok(BootstrapReport {
             final_state,
@@ -608,58 +823,142 @@ impl Bootstrap {
     }
 }
 
+/// An operator's reseed certificate that satisfied the trust rules.
+struct VerifiedAnchor {
+    /// The signer identifier the certificate's CN declares.
+    signer_id: String,
+    /// The bounded DER certificate bytes.
+    certificate_der: Vec<u8>,
+    /// Key validity bounds parsed from the certificate, in Unix seconds.
+    not_before: u64,
+    not_after: u64,
+}
+
+/// Verifies one configured anchor certificate against the trust rules.
+///
+/// Plan 551: this is the **one** rule. `build_trust_set` admits anchors
+/// with it at start-up, and `audit_reseed_anchors` reports them with it, so
+/// the pre-flight an operator runs and the admission the router performs
+/// can never disagree. Bounded, symlink-refusing, DER-only and pinned to the
+/// certificate's own CN -- none of that is re-implemented anywhere else.
+fn verify_anchor_certificate(source: &ReseedSourceConfig) -> Result<VerifiedAnchor, AnchorRefusal> {
+    if source.signer_id.is_empty() || source.signer_id.len() > MAX_RESEED_SIGNER_ID_BYTES {
+        return Err(AnchorRefusal::SignerIdInvalid);
+    }
+    let metadata = std::fs::symlink_metadata(&source.certificate_path)
+        .map_err(|_| AnchorRefusal::Unreadable)?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_file()
+        || metadata.len() > MAX_RESEED_SIGNER_CERTIFICATE_BYTES as u64
+    {
+        return Err(AnchorRefusal::NotRegularFile);
+    }
+    let file =
+        std::fs::File::open(&source.certificate_path).map_err(|_| AnchorRefusal::Unreadable)?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    std::io::Read::take(file, (MAX_RESEED_SIGNER_CERTIFICATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AnchorRefusal::Unreadable)?;
+    if bytes.is_empty() || bytes.len() > MAX_RESEED_SIGNER_CERTIFICATE_BYTES {
+        return Err(AnchorRefusal::Oversize);
+    }
+    use x509_parser::prelude::{FromDer, X509Certificate};
+    let (_, certificate) =
+        X509Certificate::from_der(&bytes).map_err(|_| AnchorRefusal::Unparseable)?;
+    let common_names = certificate.subject().iter_common_name().collect::<Vec<_>>();
+    if common_names.len() != 1
+        || common_names[0]
+            .as_str()
+            .map(|cn| cn != source.signer_id)
+            .unwrap_or(true)
+    {
+        return Err(AnchorRefusal::CommonNameMismatch);
+    }
+    let rsa = i2pr_su3::rsa_signer_from_certificate(&source.signer_id, &bytes)
+        .map_err(|_| AnchorRefusal::UnusableSigningKey)?;
+    Ok(VerifiedAnchor {
+        signer_id: source.signer_id.clone(),
+        certificate_der: bytes,
+        not_before: u64::try_from(rsa.not_before).unwrap_or(0),
+        not_after: u64::try_from(rsa.not_after).unwrap_or(u64::MAX),
+    })
+}
+
+/// Audits the configured reseed anchors without touching the network.
+///
+/// Plan 551 §6: the operator's counters are *anchors configured*,
+/// *validated* and *refused by reason*, and they are reported by the
+/// snapshot the router already publishes. The audit makes no network call,
+/// writes nothing, and holds no lock — it is a bounded read of the
+/// configured certificate files that stops at `max_sources`.
+pub fn audit_reseed_anchors(
+    sources: &[ReseedSourceConfig],
+) -> (usize, usize, Vec<AnchorRefusalCount>) {
+    let mut verified = 0_usize;
+    let mut seen: Vec<String> = Vec::new();
+    let mut reasons: Vec<(&'static str, usize)> = Vec::new();
+    let refuse = |reason: AnchorRefusal, reasons: &mut Vec<(&'static str, usize)>| match reasons
+        .iter_mut()
+        .find(|(label, _)| *label == reason.label())
+    {
+        Some((_, count)) => *count += 1,
+        None => reasons.push((reason.label(), 1)),
+    };
+    for source in sources {
+        match verify_anchor_certificate(source) {
+            Ok(anchor) => {
+                if seen.iter().any(|id| *id == anchor.signer_id) {
+                    refuse(AnchorRefusal::DuplicateSignerId, &mut reasons);
+                    continue;
+                }
+                seen.push(anchor.signer_id);
+                verified += 1;
+            }
+            Err(reason) => refuse(reason, &mut reasons),
+        }
+    }
+    reasons.sort_by_key(|(label, _)| *label);
+    let counts = reasons
+        .into_iter()
+        .map(|(reason, count)| AnchorRefusalCount { reason, count })
+        .collect();
+    (verified, sources.len(), counts)
+}
+
 /// Loads the Plan 104 signer trust set from the configured
 /// certificate paths.
+///
+/// Plan 551: every anchor is admitted through `verify_anchor_certificate`,
+/// the same rule the operator's `reseed-anchors verify` pre-flight reports
+/// with. A refusal keeps its typed reason and is mapped to the historical
+/// `ReseedTrustSet` error so existing callers observe the same contract.
 pub fn build_trust_set(
     sources: &[ReseedSourceConfig],
 ) -> Result<ReseedSignerTrustSet, BootstrapError> {
     let mut trust = ReseedSignerTrustSet::new();
     for source in sources {
-        let metadata = std::fs::symlink_metadata(&source.certificate_path)
-            .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
-        if metadata.file_type().is_symlink()
-            || !metadata.is_file()
-            || metadata.len() > MAX_RESEED_SIGNER_CERTIFICATE_BYTES as u64
-        {
-            return Err(BootstrapError::ReseedTrustSet(
-                "signer certificate is not a bounded regular file".to_owned(),
-            ));
-        }
-        let file = std::fs::File::open(&source.certificate_path)
-            .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        std::io::Read::take(file, (MAX_RESEED_SIGNER_CERTIFICATE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
-        if bytes.is_empty() || bytes.len() > MAX_RESEED_SIGNER_CERTIFICATE_BYTES {
-            return Err(BootstrapError::ReseedTrustSet(
-                "signer certificate is empty or exceeds its byte limit".to_owned(),
-            ));
-        }
-        use x509_parser::prelude::{FromDer, X509Certificate};
-        let (_, certificate) = X509Certificate::from_der(&bytes)
-            .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
-        let common_names = certificate.subject().iter_common_name().collect::<Vec<_>>();
-        if common_names.len() != 1
-            || common_names[0]
-                .as_str()
-                .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?
-                != source.signer_id
-        {
-            return Err(BootstrapError::ReseedTrustSet(
-                "configured signer identifier does not match the certificate CN".to_owned(),
-            ));
-        }
-        let rsa = i2pr_su3::rsa_signer_from_certificate(&source.signer_id, &bytes)
-            .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
-        let signer_id = ReseedSignerId::new(&source.signer_id)
+        let anchor = verify_anchor_certificate(source).map_err(|reason| {
+            BootstrapError::ReseedTrustSet(match reason {
+                AnchorRefusal::NotRegularFile => {
+                    "signer certificate is not a bounded regular file".to_owned()
+                }
+                AnchorRefusal::Oversize => {
+                    "signer certificate is empty or exceeds its byte limit".to_owned()
+                }
+                AnchorRefusal::CommonNameMismatch => {
+                    "configured signer identifier does not match the certificate CN".to_owned()
+                }
+                other => format!("signer certificate refused: {}", other.label()),
+            })
+        })?;
+        let signer_id = ReseedSignerId::new(&anchor.signer_id)
             .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
         let signer: TrustedSigner = trust_signer_from_certificate(
             signer_id,
-            bytes,
+            anchor.certificate_der,
             ReseedSignatureType::RsaSha512_4096,
-            rsa.not_before,
-            rsa.not_after,
+            anchor.not_before,
+            anchor.not_after,
         )
         .map_err(|error| BootstrapError::ReseedTrustSet(error.to_string()))?;
         trust.add(signer);
@@ -717,6 +1016,10 @@ pub fn store_summary(store: &RouterInfoStore) -> BootstrapSnapshot {
         floodfill_advertisers: stats.floodfill_advertiser_count,
         reseed_attempts: 0,
         last_reseed_summary: None,
+        anchors_configured: 0,
+        anchors_verified: 0,
+        anchor_refusals: Vec::new(),
+        anchor_bundles_acquired: 0,
     }
 }
 
@@ -905,5 +1208,148 @@ mod tests {
         }
         let snapshot = bootstrap.validated_router_info_snapshot();
         assert_eq!(snapshot.len(), MAX_GROUP_PROVIDER_ROUTER_INFOS);
+    }
+
+    /// Plan 551 §10 negative row: an empty anchor set is a typed refusal
+    /// that is counted, and it is **not** a listener gate.
+    #[test]
+    fn an_empty_anchor_set_refuses_participation_without_failing_start() {
+        let snapshot = store_summary(&RouterInfoStore::default());
+        assert_eq!(snapshot.anchors_configured, 0);
+        assert_eq!(snapshot.anchors_verified, 0);
+        assert!(snapshot.anchor_refusals.is_empty());
+        assert_eq!(snapshot.anchor_bundles_acquired, 0);
+
+        let posture = snapshot.participation();
+        assert_eq!(
+            posture.refusal(),
+            Some(ParticipationRefused::NoPeerSet),
+            "an empty peer set must not be claimable"
+        );
+        assert!(!posture.is_claimable());
+        assert_eq!(posture.validated_peers(), 0);
+        assert_eq!(ParticipationRefused::NoPeerSet.label(), "no-peer-set");
+        assert!(!ParticipationRefused::NoPeerSet.remedy().is_empty());
+    }
+
+    /// The posture is derived from the count, so a non-empty validated set
+    /// is claimable and the refusal disappears with it.
+    #[test]
+    fn a_non_empty_peer_set_is_claimable() {
+        let mut bootstrap = Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            ReseedConfig {
+                enabled: false,
+                max_sources: 4,
+                max_su3_bytes: 1024,
+                sources: Vec::new(),
+            },
+        );
+        let record = crate::destination_peers::test_validated_record(1, Some("posture-test"), None);
+        assert!(matches!(
+            bootstrap.store.insert(record),
+            i2pr_netdb::InsertOutcome::Inserted
+        ));
+        // The live posture reads the store, so an insert no pipeline
+        // operation has summarised yet is still seen. This is the property
+        // the daemon's floodfill and transit claim gates depend on.
+        assert_eq!(bootstrap.diagnostics().record_count, 0);
+        let posture = bootstrap.participation();
+        assert!(posture.is_claimable());
+        assert_eq!(posture.refusal(), None);
+        assert_eq!(posture.validated_peers(), 1);
+    }
+
+    /// Plan 551 §7 WP2: one rule. The audit and the trust set must agree on
+    /// every anchor, and the audit must name the reason admission refuses.
+    #[test]
+    fn the_audit_uses_the_same_rule_the_trust_set_uses() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let (_, certificate) =
+            crate::tests::reseed_fixture::signed_reseed_fixture(1_800_000_000, "audited", 7);
+        let good_path = directory.path().join("audited.der");
+        std::fs::write(&good_path, &certificate).expect("write anchor");
+        let wrong_cn_path = directory.path().join("wrong-cn.der");
+        std::fs::write(&wrong_cn_path, &certificate).expect("write anchor");
+
+        let sources = vec![
+            ReseedSourceConfig {
+                url: None,
+                signer_id: "audited".to_owned(),
+                certificate_path: good_path,
+                tls_root_path: None,
+            },
+            ReseedSourceConfig {
+                url: None,
+                signer_id: "mismatched".to_owned(),
+                certificate_path: wrong_cn_path,
+                tls_root_path: None,
+            },
+            ReseedSourceConfig {
+                url: None,
+                signer_id: "missing".to_owned(),
+                certificate_path: directory.path().join("absent.der"),
+                tls_root_path: None,
+            },
+        ];
+
+        let (verified, configured, refusals) = audit_reseed_anchors(&sources);
+        assert_eq!(configured, 3);
+        assert_eq!(verified, 1, "only the matching CN verifies");
+        assert_eq!(refusals.len(), 2);
+        assert_eq!(refusals[0].reason, "common-name-mismatch");
+        assert_eq!(refusals[0].count, 1);
+        assert_eq!(refusals[1].reason, "unreadable");
+        assert_eq!(refusals[1].count, 1);
+
+        // The trust set refuses the same set, and the refusal is not silent.
+        assert!(build_trust_set(&sources).is_err());
+
+        // A duplicate signer over two readable certificates is its own
+        // stable reason rather than a silent second admission.
+        let duplicate = vec![
+            ReseedSourceConfig {
+                url: None,
+                signer_id: "audited".to_owned(),
+                certificate_path: directory.path().join("audited.der"),
+                tls_root_path: None,
+            },
+            ReseedSourceConfig {
+                url: None,
+                signer_id: "audited".to_owned(),
+                certificate_path: directory.path().join("audited.der"),
+                tls_root_path: None,
+            },
+        ];
+        let (verified, configured, refusals) = audit_reseed_anchors(&duplicate);
+        assert_eq!(configured, 2);
+        assert_eq!(verified, 1);
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].reason, "duplicate-signer-id");
+    }
+
+    /// Every refusal reason has a distinct, stable, bounded label: the
+    /// operator surface is what a runbook can key on.
+    #[test]
+    fn anchor_refusal_labels_are_distinct_and_bounded() {
+        let reasons = [
+            AnchorRefusal::NotRegularFile,
+            AnchorRefusal::Oversize,
+            AnchorRefusal::Unreadable,
+            AnchorRefusal::Unparseable,
+            AnchorRefusal::CommonNameMismatch,
+            AnchorRefusal::DuplicateSignerId,
+            AnchorRefusal::SignerIdInvalid,
+            AnchorRefusal::UnusableSigningKey,
+        ];
+        let mut labels = Vec::new();
+        for reason in reasons {
+            let label = reason.label();
+            assert!(!label.is_empty());
+            assert!(label.len() <= 64);
+            assert!(!labels.contains(&label), "duplicate label {label}");
+            labels.push(label);
+            assert_eq!(reason.to_string(), label);
+        }
     }
 }

@@ -96,7 +96,10 @@ pub use netdb_seam::{
 };
 pub use sam::{SamServiceError, SamServiceState, StreamingPools};
 
-use cli::{CheckConfigArgs, Cli, Command, IdentityCommand, RunArgs};
+use cli::{
+    CheckConfigArgs, Cli, Command, IdentityCommand, ReseedAnchorsCommand, ReseedAnchorsVerifyArgs,
+    RunArgs,
+};
 use config::Config;
 use i2pr_crypto::{OsRng, RouterIdentityBundle};
 use i2pr_netdb::{
@@ -619,6 +622,21 @@ pub enum CommandOutcome {
         /// The normalized snapshot used for execution.
         config: Config,
     },
+    /// The configured reseed anchors were audited offline.
+    ///
+    /// Plan 551: this is the operator's pre-flight. It reports the counts
+    /// and one stable reason per refusal and makes no network call. A
+    /// refusal is reported, not swallowed: the command fails with
+    /// `ExitCode::ConfigSemantic` so a script cannot mistake an unusable
+    /// anchor set for a usable one.
+    AnchorsVerified {
+        /// Anchors the operator configured.
+        configured: usize,
+        /// Anchors the trust rules admitted.
+        verified: usize,
+        /// Refusals, one per stable reason, sorted by label.
+        refusals: Vec<bootstrap::AnchorRefusalCount>,
+    },
 }
 
 /// Non-secret summary returned by identity inspection.
@@ -670,6 +688,28 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
                 return Ok(CommandOutcome::Validated { dry_run, config });
             }
             Ok(CommandOutcome::RunReady { config })
+        }
+        Command::ReseedAnchors {
+            command: ReseedAnchorsCommand::Verify(ReseedAnchorsVerifyArgs { config }),
+        } => {
+            // Plan 551: the audit runs on the **normalized** config, so it
+            // sees exactly the source set start-up will see, and it applies
+            // the same verification rule `build_trust_set` applies.
+            let config = Config::load(&config)?;
+            let (verified, configured, refusals) =
+                bootstrap::audit_reseed_anchors(&config.reseed.sources);
+            if !refusals.is_empty() {
+                return Err(DaemonError::AnchorsRefused {
+                    configured,
+                    verified,
+                    refusals,
+                });
+            }
+            Ok(CommandOutcome::AnchorsVerified {
+                configured,
+                verified,
+                refusals,
+            })
         }
     }
 }
@@ -2797,6 +2837,11 @@ struct FloodfillEvaluationContext<'a> {
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
     local_router_info: &'a tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     inspection: &'a Arc<InspectionHandles>,
+    /// Plan 551: the router's participation posture, computed once from the
+    /// settled bootstrap snapshot. `netdb_ready` is derived from it, so the
+    /// floodfill role cannot be claimed while the validated peer set is
+    /// empty.
+    participation: bootstrap::ParticipationPosture,
     /// Plan 479: shared shaper for the controlled capacity gate.
     /// `None` preserves the legacy classless controlled form.
     bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
@@ -2824,6 +2869,7 @@ async fn run_floodfill_evaluation(
         controlled_ntcp2_endpoint,
         local_router_info,
         inspection,
+        participation,
         bandwidth,
         bandwidth_share_percent,
     } = context;
@@ -2865,10 +2911,12 @@ async fn run_floodfill_evaluation(
         // may accept the runtime's answer.
         bound_address_publishable,
         wall_now_ms: now_ms,
-        // The serving NetDB is constructed with the state and the
-        // persistent cache passed revalidation in the bootstrap
-        // pipeline before the supervisor started.
-        netdb_ready: true,
+        // Plan 551: the serving NetDB passed persistence revalidation in the
+        // bootstrap pipeline **and** holds at least one validated peer. The
+        // second half is the participation precondition: a router with an
+        // empty NetDB cannot serve a floodfill request for anyone, so it may
+        // not claim the role.
+        netdb_ready: participation.is_claimable(),
         storage_ready: std::fs::metadata(data_dir).is_ok(),
         // This tick just ran the maintenance batch above.
         maintenance_ready: true,
@@ -4955,7 +5003,39 @@ fn register_ssu2_service(
                             cancellation: Some(cancellation.clone()),
                             identity: Some(bundle.as_ref()),
                         };
-                    let mut transit_owner: Option<TransitLiveOwner<ChaCha8Rng>> =
+                    // Plan 551: transit participation is a **claim** about
+                    // this router's place in the network, so it is admitted
+                    // only when the validated peer set is non-empty. The
+                    // refusal is typed, counted in the log, and not fatal:
+                    // the router keeps running and keeps every listener it
+                    // was configured to bind.
+                    let transit_participation = bootstrap
+                        .as_ref()
+                        .and_then(|handle| {
+                            handle
+                                .lock()
+                                .ok()
+                                .map(|bootstrap| bootstrap.participation())
+                        })
+                        .unwrap_or(bootstrap::ParticipationPosture::Refused(
+                            bootstrap::ParticipationRefused::NoPeerSet,
+                        ));
+                    let mut transit_owner: Option<TransitLiveOwner<ChaCha8Rng>> = if transit_config
+                        .participation
+                        && transit_participation.refusal().is_some()
+                    {
+                        let reason = transit_participation
+                            .refusal()
+                            .map(bootstrap::ParticipationRefused::label)
+                            .unwrap_or("no-peer-set");
+                        tracing::warn!(
+                            participation = "refused",
+                            reason,
+                            validated_peers = transit_participation.validated_peers(),
+                            "transit participation was requested but the validated peer set is empty; the router keeps running without transit"
+                        );
+                        None
+                    } else {
                         match crate::transit_composition::build_transit_owner(&transit_inputs) {
                             Ok(owner) => owner,
                             Err(error) => {
@@ -4966,7 +5046,8 @@ fn register_ssu2_service(
                                 );
                                 None
                             }
-                        };
+                        }
+                    };
                     // Plan 502: the participation posture is published only
                     // when the owner exists, and it carries the **service's
                     // own** volume handle. A router that installed no owner
@@ -5788,6 +5869,28 @@ fn register_ssu2_service(
                                     );
                                 }
                                 if let Some(state) = floodfill.as_mut() {
+                                    // Plan 551: the participation posture is
+                                    // sampled from the **live** bootstrap
+                                    // snapshot, not frozen at start-up, because
+                                    // discovery and unsolicited DatabaseStore
+                                    // inserts grow the validated set after
+                                    // bootstrap. The reconcile prune refreshes
+                                    // that snapshot on its own cadence, so this
+                                    // reads a settled count; the lock covers a
+                                    // copy of three integers and is never held
+                                    // across an await. A poisoned lock is
+                                    // fail-closed: no peer set, no claim.
+                                    let participation = bootstrap
+                                        .as_ref()
+                                        .and_then(|handle| {
+                                            handle
+                                                .lock()
+                                                .ok()
+                                                .map(|bootstrap| bootstrap.participation())
+                                        })
+                                        .unwrap_or(bootstrap::ParticipationPosture::Refused(
+                                            bootstrap::ParticipationRefused::NoPeerSet,
+                                        ));
                                     run_floodfill_evaluation(
                                         state,
                                         owner.handle(),
@@ -5800,6 +5903,7 @@ fn register_ssu2_service(
                                             controlled_ntcp2_endpoint,
                                             local_router_info: &local_router_info,
                                             inspection: &inspection,
+                                            participation,
                                             bandwidth: capacity_bandwidth.clone(),
                                             bandwidth_share_percent,
                                         },
@@ -6279,13 +6383,47 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         (report, bootstrap_handle) =
             bootstrap_daemon_inner(&config, now_seconds, None, Some(bundle))?;
     }
+    // Plan 551: the anchor audit and the participation posture are reported
+    // together, because either alone is unactionable. An empty peer set with
+    // an empty anchor set is "you configured nothing"; an empty peer set with
+    // a verified anchor set is "the anchor answered nothing usable".
+    let refusals = report
+        .snapshot
+        .anchor_refusals
+        .iter()
+        .map(|refusal| format!("{} x{}", refusal.reason, refusal.count))
+        .collect::<Vec<_>>()
+        .join(",");
     tracing::info!(
         state = %report.final_state,
         record_count = report.snapshot.record_count,
         floodfill_advertisers = report.snapshot.floodfill_advertisers,
         reseed_attempts = report.snapshot.reseed_attempts,
+        anchors_configured = report.snapshot.anchors_configured,
+        anchors_verified = report.snapshot.anchors_verified,
+        anchor_bundles_acquired = report.snapshot.anchor_bundles_acquired,
+        anchor_refusals = %refusals,
         "bootstrap pipeline completed"
     );
+    let participation = report.snapshot.participation();
+    match participation.refusal() {
+        // Plan 551: a claim gate, not a listener gate. The router still
+        // starts and still binds its configured loopback listeners; it does
+        // not claim to be a participant of a network it has no peer in, and
+        // every participation claim below reads this one posture.
+        Some(reason) => tracing::warn!(
+            participation = "refused",
+            reason = reason.label(),
+            remedy = reason.remedy(),
+            validated_peers = participation.validated_peers(),
+            "the router will not claim network participation until it has a peer set"
+        ),
+        None => tracing::info!(
+            participation = "claimable",
+            validated_peers = participation.validated_peers(),
+            "the validated peer set is non-empty"
+        ),
+    }
 
     let inspection = Arc::new(InspectionHandles::from_config(&config));
     let service_lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
@@ -6413,8 +6551,11 @@ mod tests {
 
     use clap::Parser;
 
+    /// Plan 551: the anchor audit's test reads the same SU3 fixture the
+    /// reseed lanes use, so the certificate the audit parses and the
+    /// certificate those lanes trust are produced by one helper.
     #[path = "support/reseed_fixture.rs"]
-    mod reseed_fixture;
+    pub(crate) mod reseed_fixture;
 
     use super::*;
     use crate::cli::{CheckConfigArgs, Command, IdentityArgs, IdentityCommand, RunArgs};
@@ -6682,6 +6823,17 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(report.snapshot.record_count, 1);
+        // Plan 551: the lane's claim is that a documented procedure reaches a
+        // non-zero validated set **without** a hand-copied record. The anchor
+        // audit says why: both configured anchors verified, one bundle was
+        // acquired from them, and no anchor was refused.
+        assert_eq!(report.snapshot.anchors_configured, 2);
+        assert_eq!(report.snapshot.anchors_verified, 2);
+        assert!(report.snapshot.anchor_refusals.is_empty());
+        assert_eq!(report.snapshot.anchor_bundles_acquired, 1);
+        assert!(report.snapshot.participation().is_claimable());
+        // The only files under the NetDB are the ones the router wrote
+        // itself: the validated cache the loader persists after ingest.
         let cache_directory = data_dir.join("netdb").join("routers");
         assert!(cache_directory.is_dir(), "validated cache persisted");
         drop(bootstrap);
@@ -6693,6 +6845,71 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(restarted.snapshot.record_count, 1);
+    }
+
+    #[test]
+    fn reseed_anchors_verify_reports_counts_and_refuses_without_failing_differently() {
+        // Plan 551: the operator's pre-flight applies the same rule start-up
+        // applies. A usable anchor set verifies; an unusable one is a
+        // semantic configuration defect with its own stable exit code.
+        let directory = tempfile::tempdir().expect("temp directory");
+        let (_, certificate) =
+            reseed_fixture::signed_reseed_fixture(1_800_000_000, "anchor", 0x551_001);
+        let anchor_path = directory.path().join("anchor.der");
+        std::fs::write(&anchor_path, &certificate).expect("write anchor");
+
+        let config_path = directory.path().join("anchors.toml");
+        let text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[[reseed.sources]]\nsigner_id = \"anchor\"\ncertificate_path = {:?}\n",
+            directory.path().join("state").to_string_lossy(),
+            anchor_path.to_string_lossy(),
+        );
+        std::fs::write(&config_path, text).expect("write config");
+
+        let outcome = execute(Cli {
+            command: Command::ReseedAnchors {
+                command: crate::cli::ReseedAnchorsCommand::Verify(
+                    crate::cli::ReseedAnchorsVerifyArgs {
+                        config: config_path.clone(),
+                    },
+                ),
+            },
+        })
+        .expect("a usable anchor set verifies");
+        match outcome {
+            CommandOutcome::AnchorsVerified {
+                configured,
+                verified,
+                refusals,
+            } => {
+                assert_eq!(configured, 1);
+                assert_eq!(verified, 1);
+                assert!(refusals.is_empty());
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        let broken_path = directory.path().join("broken.toml");
+        let text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[[reseed.sources]]\nsigner_id = \"anchor\"\ncertificate_path = {:?}\n",
+            directory.path().join("state").to_string_lossy(),
+            directory.path().join("absent.der").to_string_lossy(),
+        );
+        std::fs::write(&broken_path, text).expect("write config");
+        let error = execute(Cli {
+            command: Command::ReseedAnchors {
+                command: crate::cli::ReseedAnchorsCommand::Verify(
+                    crate::cli::ReseedAnchorsVerifyArgs {
+                        config: broken_path,
+                    },
+                ),
+            },
+        })
+        .expect_err("an unusable anchor set must fail closed");
+        assert_eq!(error.exit_code(), ExitCode::ConfigSemantic);
+        let rendered = error.to_string();
+        assert!(rendered.contains("unreadable"), "{rendered}");
+        assert!(!rendered.contains("absent.der"), "no path may leak");
     }
 
     #[test]

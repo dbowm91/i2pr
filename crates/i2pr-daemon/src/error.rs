@@ -104,6 +104,35 @@ pub enum DaemonError {
     /// Bootstrap pipeline failed.
     #[error("bootstrap pipeline failed: {0}")]
     RuntimeBootstrap(String),
+    /// One or more configured reseed anchors failed the trust rules.
+    ///
+    /// Plan 551: the operator's pre-flight reports every refusal, so the
+    /// message names counts and stable reasons and never a path, a key or a
+    /// certificate byte.
+    #[error(
+        "reseed anchors refused: {} of {} configured anchor(s) failed the trust rules ({})",
+        .configured - .verified,
+        .configured,
+        refusal_labels(.refusals)
+    )]
+    AnchorsRefused {
+        /// Anchors the operator configured.
+        configured: usize,
+        /// Anchors the trust rules admitted.
+        verified: usize,
+        /// Refusals, one per stable reason.
+        refusals: Vec<crate::bootstrap::AnchorRefusalCount>,
+    },
+}
+
+/// Renders one `label x count` pair per refusal reason, in the order the
+/// audit produced (already sorted by label).
+fn refusal_labels(refusals: &[crate::bootstrap::AnchorRefusalCount]) -> String {
+    refusals
+        .iter()
+        .map(|refusal| format!("{} x{}", refusal.reason, refusal.count))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl DaemonError {
@@ -123,6 +152,10 @@ impl DaemonError {
             Self::RuntimeShutdownTimeout => ExitCode::RuntimeShutdownTimeout,
             Self::RuntimeSupervisorFailed(_) => ExitCode::RuntimeSupervisorFailed,
             Self::RuntimeBootstrap(_) => ExitCode::RuntimeBootstrap,
+            // An anchor set that cannot be admitted is a semantic
+            // configuration defect, not a runtime failure: no network call
+            // was made and no state was written.
+            Self::AnchorsRefused { .. } => ExitCode::ConfigSemantic,
         }
     }
 }
