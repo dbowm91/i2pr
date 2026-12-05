@@ -429,20 +429,26 @@ under Key contracts for the lifecycle detail.
 
 ### The actual `pub mod` / `mod` declarations (`src/lib.rs:9`–70`)
 
-57 `pub mod` + 6 private modules + 5 `sam/` submodules:
+76 `pub mod` + 6 private modules + 5 `sam/` submodules:
 
 `pub mod` — `addressbook`, `app_gateway`, `app_manager_bridge`, `app_runtime`,
 `bootstrap`, `cli`, `config`, `console`, `control_sources`,
 `destination_peers`, `destination_streaming`, `destination_tunnels`,
 `encrypted_service_resolver`, `encrypted_target_credential`, `error`,
-`exploratory_build`, `floodfill`,
+`exploratory_build`, `exploratory_driver`, `floodfill`, `health`,
 `i2cp`, `i2pcontrol`, `i2pcontrol_dispatch`,
 `i2pcontrol_inspection`,
-`i2pcontrol_tunnels`, `inbound_dispatch`, `netdb_participation`,
+`i2pcontrol_tunnels`, `inbound_dispatch`, `introducer_request`,
+`netdb_participation`,
 `netdb_seam`, `netdb_tunnels`, `ntcp2_activation`,
 `outbound_lookup`, `outbound_secret`, `outproxy_options`, `outproxy_route`,
-`peer_test`, `router_i2np`,
-`sam`, `service_delivery`, `service_els2`, `service_generation`, `service_product`,
+`peer_pool`, `peer_pool_task`, `peer_reconcile`, `peer_test`, `peer_test_runtime`,
+`peer_test_three_party`,
+`relay_establishment`, `relay_establishment_task`, `relay_requester`,
+`relay_session_peer`, `relay_target`, `router_i2np`, `router_info_publication`,
+`router_info_publication_task`,
+`sam`, `self_publication`, `service_delivery`, `service_els2`,
+`service_generation`, `service_product`,
 `service_tunnels`, `service_tunnels_http`, `service_tunnels_http_bidir`,
 `service_tunnels_http_server`, `service_tunnels_irc_client`,
 `service_tunnels_irc_server`, `service_tunnels_socks5`, `service_tunnels_socks_irc`,
@@ -453,6 +459,14 @@ under Key contracts for the lifecycle detail.
 `transit_local`,
 `transit_owner`, `transit_participation`, `transit_volume`,
 `tunnel_liveness`, `version_eligibility`.
+
+**The count and the list were both stale before Plan 554 touched them.** They
+said 57 and omitted 16 modules that already shipped (`health`,
+`exploratory_driver`, `introducer_request`, the `peer_pool`/`peer_reconcile`
+family, the `relay_*` family, `router_info_publication*` and
+`self_publication`). Verified against
+`grep -o '^pub mod [a-z_0-9]*' crates/i2pr-daemon/src/lib.rs` on 2026-12-05; the
+private-module and `sam/` counts were correct and are unchanged.
 
 `console` and `i2pcontrol_dispatch` were added by Plans 356–358;
 `app_gateway`, `app_manager_bridge` by Plan 368 and `app_runtime` by Plan 369.
