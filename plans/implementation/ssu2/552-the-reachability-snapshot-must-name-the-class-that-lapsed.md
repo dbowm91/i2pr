@@ -1,7 +1,8 @@
 # 552 — the reachability snapshot must name the class that lapsed
 
-**Status: registered** (2026-12-05). **Subsystem:** ssu2 (reachability).
-**Classification:** capability (observability), no behaviour change to the model.
+**Status: closed** (registered 2026-12-05; implementation `aaf8349b`). **Subsystem:**
+ssu2 (reachability). **Classification:** capability (observability), no behaviour change
+to the model.
 
 Long-term references: `specs/protocols/09-ssu2.md`, `specs/CONFORMANCE.md`,
 `specs/QUALIFICATION-GATES.md`. Related ADRs: ADR 0026.

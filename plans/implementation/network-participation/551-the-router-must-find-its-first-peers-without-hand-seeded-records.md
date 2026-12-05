@@ -1,7 +1,7 @@
 # 551 — the router must find its first peers without hand-seeded records
 
-**Status: registered** (2026-12-05). **Subsystem:** network-participation.
-**Classification:** capability (bootstrap), infrastructure-adjacent.
+**Status: closed** (registered 2026-12-05; implementation `b24a3ce4`). **Subsystem:**
+network-participation. **Classification:** capability (bootstrap), infrastructure-adjacent.
 
 Long-term references: `GUARDRAILS.md`, `specs/CONFORMANCE.md`, `specs/support.toml`,
 `docs/architecture/overview.md` §6. Related ADRs: ADR 0026 (experimental progression).
