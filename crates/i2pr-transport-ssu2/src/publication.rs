@@ -438,6 +438,7 @@ mod tests {
         ReachabilitySnapshot {
             state: ReachabilityState::Reachable,
             corroboration: 3,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0111),
             expires_at: Duration::from_secs(3600),
             family: AddressFamily::Ipv4,
         }
@@ -447,6 +448,7 @@ mod tests {
         ReachabilitySnapshot {
             state: ReachabilityState::ObservedUnconfirmed,
             corroboration: 1,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0001),
             expires_at: Duration::from_secs(3600),
             family: AddressFamily::Ipv4,
         }

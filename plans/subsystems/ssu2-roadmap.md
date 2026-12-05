@@ -89,15 +89,23 @@ Report two independent closure tiers: an offline runner implementation may pass,
 
 [Plan 480](../implementation/core-router-recovery/480-ssu2-source-observer-and-plan476-executor-unblock.md) is registered/ready as the *distinct daemon/runtime observation owner* needed by the existing Plan 476 per-host local process runner. Session promotion, current authenticated peer/link generation, actual router-I2NP/NetDB product effect and correlated reply submission need source-originated bounded event receipts; aggregate Ssu2Snapshot counters and an offline fake adapter cannot establish those claims. Plan 480 is local infrastructure only, never executes two-host traffic in routine CI, and must not mark Plan 476 passed. On 480 completion, the **same Plan 476** implements process spawning, host-specific receipt collection, revocation/cancellation, and—only with separately authorized private physical host pair—the live two-way I2NP/restart/withdrawal evidence. Plan 431 external/public capability remains separately gated.
 
-### Plan 552 — the reachability snapshot must name the class that lapsed (registered 2026-12-05)
+### Plan 552 — the reachability snapshot must name the class that lapsed (closed 2026-12-05)
 
 [Plan 552](../implementation/ssu2/552-the-reachability-snapshot-must-name-the-class-that-lapsed.md)
-is registered. The tracker already computes a five-class mask internally
-(`crates/i2pr-transport/src/reachability.rs` `supporting_classes`), and `ReachabilitySnapshot`
-throws it away for a count, so a withdrawal can only print an aggregate reason pair. Plan 550
-measured 19 withdrawals it could not explain. The plan adds the mask to the snapshot and
-prints it at the refusal, with the five signal kinds, the classes, the floors and the TTL
-unchanged. It does not fix the flap and does not reopen Plan 549.
+is **closed** by [`552-status.md`](../closure/ssu2/552-status.md). The tracker already
+computed a five-class mask internally and `ReachabilitySnapshot` threw it away for a count,
+so Plan 550's nineteen withdrawals could only be reported as an aggregate reason pair.
+`ReachabilitySnapshot` now carries `supporting_classes: ReachabilityClassMask`, whose
+`count()` **is** `corroboration`; one `supporting_class_mask` pass computes both. The
+publication refusal, the reachability transition report and the floodfill-withdrawal line
+print `supporting_class_set` and `missing_classes`, and the transition dedupe key is the
+state and the class set rather than the state and the count. A live loopback lane drives
+Plan 550's exact shape (`local-configured-bind,peer-test-result`, validated path absent) and
+asserts the captured refusal names the lapsed class. The model is unchanged: five signal
+kinds, classes 0..=4, floors 2/1, the 30-minute TTL and the state lattice are pinned by a new
+guard, and the Plan 521/527/528/550 guards stay byte-identical and green. It does **not** fix
+the flap; Plan 549 owns the durable role. No configuration key, task, timer, wire or
+advertisement change; `router.version` stays `0.9.62`.
 
 ## 8. Cross-cutting requirements
 

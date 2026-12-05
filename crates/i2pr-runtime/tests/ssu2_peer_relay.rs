@@ -1252,6 +1252,7 @@ async fn publication_integration_and_privacy_over_real_udp() {
         reachability: i2pr_transport::ReachabilitySnapshot {
             state: i2pr_transport::ReachabilityState::Firewalled,
             corroboration: 2,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0011),
             expires_at: Duration::from_secs(now + 600),
             family: AddressFamily::Ipv4,
         },

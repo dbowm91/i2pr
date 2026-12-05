@@ -277,6 +277,7 @@ mod tests {
         ReachabilitySnapshot, ReachabilityState, effective_reachability, network_error_code,
         network_status_code, network_testing_flag,
     };
+    use crate::reachability::ReachabilityClassMask;
     use std::time::Duration;
 
     const ALL_STATES: [ReachabilityState; 6] = [
@@ -296,6 +297,7 @@ mod tests {
         ReachabilitySnapshot {
             state,
             corroboration: 2,
+            supporting_classes: ReachabilityClassMask::from_bits(0b0_0011),
             expires_at,
             family,
         }

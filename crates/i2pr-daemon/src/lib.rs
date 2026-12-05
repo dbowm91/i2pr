@@ -3052,10 +3052,23 @@ async fn run_floodfill_evaluation(
                     // of the other readiness inputs. The categorical reasons
                     // were already computed and stored; they are named here.
                     let status = state.status();
+                    // Plan 552: the categorical reasons say *which* gate
+                    // refused; they cannot say *which corroboration class*
+                    // lapsed, and the two candidate causes -- a peer test
+                    // that stopped arriving versus a validated path that
+                    // expired -- have opposite remedies. The snapshot is
+                    // sampled here, at the withdrawal, so the line names the
+                    // classes present at this instant rather than a replay
+                    // of the evaluation that admitted the role.
+                    let evidence = handle.service().reachability_evidence();
                     tracing::info!(
                         requested = state.intent(),
                         role = "Disabled",
                         reasons = ?status.reasons,
+                        reachability = ?evidence.state,
+                        supporting_classes = evidence.corroboration,
+                        supporting_class_set = %evidence.supporting_classes,
+                        missing_classes = %evidence.supporting_classes.missing(),
                         "floodfill advertisement withdrew"
                     );
                 }

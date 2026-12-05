@@ -719,6 +719,7 @@ fn introducer_records_feed_publication_and_expire_cleanly() {
         reachability: i2pr_transport::ReachabilitySnapshot {
             state: i2pr_transport::ReachabilityState::Reachable,
             corroboration: 3,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0111),
             expires_at: std::time::Duration::from_secs(NOW_SECS + 600),
             family: AddressFamily::Ipv4,
         },

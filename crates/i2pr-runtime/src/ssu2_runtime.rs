@@ -80,9 +80,9 @@ use i2pr_proto::{Date, Hash, Mapping, RouterAddress, RouterInfo, SigningPublicKe
 use i2pr_transport::{
     AddressFamily, CandidateDecision, ConfirmedPeerTest, DeliveryRequest, Direction,
     EncodedI2npMessage, FamilyNetworkCondition, LinkCandidate, LinkId, PeerId, PeerTestOutcomeKind,
-    PendingHandshake, ReachabilitySignal, ReachabilitySnapshot, ReachabilityState,
-    ReachabilityTracker, ResourceClass, TerminationCategory, TransportKind, TransportLimits,
-    TransportManager, effective_reachability,
+    PendingHandshake, ReachabilityClassMask, ReachabilitySignal, ReachabilitySnapshot,
+    ReachabilityState, ReachabilityTracker, ResourceClass, TerminationCategory, TransportKind,
+    TransportLimits, TransportManager, effective_reachability,
 };
 use i2pr_transport_ssu2::{
     AddressBlock, AuthenticatedSsu2Session, ClockSkewPolicy, ConfirmedParams, DeadlineKind,
@@ -1686,8 +1686,11 @@ struct ServiceState {
     ///
     /// Plan 549: a transition is reported only when it happens, so the log
     /// carries the *reason* a floodfill withdrew rather than a periodic poll.
-    /// The pair is a state label and a count: no peer, no address, no key.
-    last_logged_reachability: Option<(ReachabilityState, usize)>,
+    /// Plan 552: the key is the state and the **class set**, not the count,
+    /// so a class that lapses while another arrives -- same count, different
+    /// cause -- is still reported. The key is labels only: no peer, no
+    /// address, no key.
+    last_logged_reachability: Option<(ReachabilityState, ReachabilityClassMask)>,
     /// Single-flight controlled peer-test exchange (Plan 283): `None`
     /// unless the controlled driver started one through
     /// `start_controlled_peer_test`.
@@ -2313,6 +2316,7 @@ impl Ssu2RuntimeService {
                 return ReachabilitySnapshot {
                     state: ReachabilityState::Unknown,
                     corroboration: 0,
+                    supporting_classes: i2pr_transport::ReachabilityClassMask::EMPTY,
                     expires_at: now,
                     family: AddressFamily::Unknown,
                 };
@@ -3408,6 +3412,7 @@ impl Ssu2RuntimeService {
                 reachability: i2pr_transport::ReachabilitySnapshot {
                     state: i2pr_transport::ReachabilityState::Firewalled,
                     corroboration: 0,
+                    supporting_classes: i2pr_transport::ReachabilityClassMask::EMPTY,
                     expires_at: std::time::Duration::from_secs(0),
                     family,
                 },
@@ -3754,7 +3759,7 @@ impl Ssu2RuntimeService {
             return Err(Ssu2PublicationUnavailable::InvalidPublication);
         }
         let now = self.service_now();
-        let (reachability, corroboration, expiry, family) = {
+        let (reachability, corroboration, supporting_classes, expiry, family) = {
             let mut state = self
                 .shared
                 .state
@@ -3765,6 +3770,7 @@ impl Ssu2RuntimeService {
             (
                 snapshot.state,
                 snapshot.corroboration,
+                snapshot.supporting_classes,
                 snapshot.expires_at,
                 snapshot.family,
             )
@@ -3781,6 +3787,8 @@ impl Ssu2RuntimeService {
                 reason = "reachability_unqualified",
                 reachability = ?reachability,
                 supporting_classes = corroboration,
+                supporting_class_set = %supporting_classes,
+                missing_classes = %supporting_classes.missing(),
                 evidence_expires_in_millis = u64::try_from(
                     expiry
                         .saturating_sub(now)
@@ -3821,6 +3829,7 @@ impl Ssu2RuntimeService {
                 reachability: i2pr_transport::ReachabilitySnapshot {
                     state: reachability,
                     corroboration,
+                    supporting_classes,
                     expires_at: expiry,
                     family,
                 },
@@ -7789,7 +7798,7 @@ impl Ssu2RuntimeService {
     fn log_reachability_transition(&self, state: &mut ServiceState) {
         let now = self.service_now();
         let snapshot = state.reachability.snapshot(now);
-        let current = (snapshot.state, snapshot.corroboration);
+        let current = (snapshot.state, snapshot.supporting_classes);
         if state.last_logged_reachability == Some(current) {
             return;
         }
@@ -7808,6 +7817,8 @@ impl Ssu2RuntimeService {
             from = ?previous.map(|(state, _)| state),
             to = ?snapshot.state,
             supporting_classes = snapshot.corroboration,
+            supporting_class_set = %snapshot.supporting_classes,
+            missing_classes = %snapshot.supporting_classes.missing(),
             evidence_expires_in_millis = expires_in_millis,
             "the router's own reachability changed, so why it changed is now in the log"
         );

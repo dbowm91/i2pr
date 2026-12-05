@@ -41,6 +41,7 @@
 //! struct/enum.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use crate::snapshot::ReachabilityObservation;
@@ -401,6 +402,114 @@ struct TrackedSignal {
     observed_at: Duration,
 }
 
+/// Five-bit mask naming which corroboration classes are behind a snapshot.
+///
+/// Plan 552: the snapshot used to carry only the **count** of distinct
+/// supporting classes, so a withdrawal could say "two classes" but never
+/// **which** -- and the two causes it could not distinguish (a peer test
+/// that lapsed versus a validated path that lapsed) have opposite
+/// remedies. Bit `n` is set when a retained signal of the snapshot's
+/// family contributes corroboration class `n`. The field is a fixed
+/// five-bit value by construction, because the only builder iterates the
+/// same `[bool; 5]` the count was already derived from.
+///
+/// The mask is **evidence, not a verdict**. A class that is absent may be
+/// a class this router never had: class 1 needs a peer to send an Address
+/// block, class 0 counts only under the explicit-configuration policy,
+/// and class 4 never supports a reachability claim at all.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReachabilityClassMask(u8);
+
+impl ReachabilityClassMask {
+    /// Number of corroboration classes the model defines.
+    pub const CLASS_COUNT: u8 = 5;
+    /// No class present.
+    pub const EMPTY: Self = Self(0);
+    /// Every class present.
+    pub const ALL: Self = Self((1 << Self::CLASS_COUNT) - 1);
+
+    /// Builds a mask from the model's five-slot class vector.
+    const fn from_classes(classes: [bool; Self::CLASS_COUNT as usize]) -> Self {
+        let mut bits = 0_u8;
+        let mut index = 0;
+        while index < Self::CLASS_COUNT as usize {
+            if classes[index] {
+                bits |= 1 << index;
+            }
+            index += 1;
+        }
+        Self(bits)
+    }
+
+    /// Builds a mask from raw bits, discarding anything past the model's
+    /// five classes so a forged value cannot name a sixth.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    /// Returns the raw five-bit field.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Returns whether class `class` is present. Out-of-range classes are
+    /// never present, so the mask cannot panic on a forged value.
+    pub const fn contains(self, class: u8) -> bool {
+        class < Self::CLASS_COUNT && (self.0 & (1 << class)) != 0
+    }
+
+    /// Returns the number of present classes.
+    pub const fn count(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Returns whether no class is present.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns the classes that are **absent**.
+    ///
+    /// This names absence, not a defect. It is what makes a lapse
+    /// explainable from one line: the reader sees which corroboration the
+    /// model was missing at the evaluating instant.
+    pub const fn missing(self) -> Self {
+        Self(Self::ALL.0 & !self.0)
+    }
+
+    /// Returns the stable label for one class, or `None` past the model.
+    pub const fn class_label(class: u8) -> Option<&'static str> {
+        match class {
+            0 => Some("local-configured-bind"),
+            1 => Some("authenticated-peer-observed-address"),
+            2 => Some("validated-path"),
+            3 => Some("peer-test-result"),
+            4 => Some("relay-firewalled-signal"),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ReachabilityClassMask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_empty() {
+            return formatter.write_str("none");
+        }
+        let mut first = true;
+        for class in 0..Self::CLASS_COUNT {
+            if !self.contains(class) {
+                continue;
+            }
+            if !first {
+                formatter.write_str(",")?;
+            }
+            first = false;
+            formatter.write_str(Self::class_label(class).unwrap_or("unknown"))?;
+        }
+        Ok(())
+    }
+}
+
 /// Privacy-safe publication input: the reachability snapshot.
 ///
 /// Publication consumes this copy, never mutable packet/session state.
@@ -413,6 +522,12 @@ pub struct ReachabilitySnapshot {
     pub state: ReachabilityState,
     /// Distinct supporting signal classes behind the state.
     pub corroboration: usize,
+    /// The set of supporting classes behind `corroboration`.
+    ///
+    /// Plan 552: `corroboration` is this mask's count, so the two fields
+    /// can never disagree; the mask exists so a reader can name the class
+    /// that is present or lapsed instead of only how many there were.
+    pub supporting_classes: ReachabilityClassMask,
     /// Monotonic time the supporting evidence expires.
     pub expires_at: Duration,
     /// The most recently observed family, if any.
@@ -501,9 +616,11 @@ impl ReachabilityTracker {
             .back()
             .map(|entry| entry.signal.family())
             .unwrap_or(AddressFamily::Unknown);
+        let supporting_classes = self.supporting_class_mask();
         ReachabilitySnapshot {
             state: self.state,
-            corroboration: self.supporting_classes(),
+            corroboration: supporting_classes.count(),
+            supporting_classes,
             expires_at,
             family,
         }
@@ -569,11 +686,26 @@ impl ReachabilityTracker {
     }
 
     /// Counts distinct supporting signal classes for the latest family.
+    ///
+    /// Plan 552: the count is derived from the mask rather than computed
+    /// beside it, so the snapshot's `corroboration` and its
+    /// `supporting_classes` can never disagree. The signature is kept
+    /// because the Plan 527/528 boundary guards pin it.
     fn supporting_classes(&self) -> usize {
+        self.supporting_class_mask().count()
+    }
+
+    /// Builds the five-slot corroboration mask for the latest family.
+    ///
+    /// This is the one place the class set is computed. A signal counts
+    /// only for the latest family, only when it supports reachability, and
+    /// -- for the configured-bind class -- only under the explicit
+    /// configuration policy.
+    fn supporting_class_mask(&self) -> ReachabilityClassMask {
         let Some(latest) = self.signals.back().map(|entry| entry.signal.family()) else {
-            return 0;
+            return ReachabilityClassMask::EMPTY;
         };
-        let mut classes = [false; 5];
+        let mut classes = [false; ReachabilityClassMask::CLASS_COUNT as usize];
         for entry in &self.signals {
             if entry.signal.family() != latest || !entry.signal.supports_reachability() {
                 continue;
@@ -585,7 +717,7 @@ impl ReachabilityTracker {
             }
             classes[entry.signal.corroboration_class() as usize] = true;
         }
-        classes.iter().filter(|present| **present).count()
+        ReachabilityClassMask::from_classes(classes)
     }
 
     fn contradicting_classes(&self) -> usize {
@@ -1019,5 +1151,174 @@ mod tests {
         assert_eq!(observation.origin, AddressOrigin::Configured);
         let debug = format!("{observation:?}");
         assert!(!debug.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn model_vocabulary_and_floors_are_pinned() {
+        // Plan 552 guard: the mask observes the model, it does not change
+        // it. A sixth signal kind, a sixth class, or a different floor must
+        // fail here before it can reach a snapshot.
+        assert_eq!(MIN_CORROBORATION_FLOOR, 2);
+        assert_eq!(MIN_CONTRADICTION_FLOOR, 1);
+        assert_eq!(DEFAULT_OBSERVATION_TTL, Duration::from_secs(30 * 60));
+        assert_eq!(ReachabilityClassMask::CLASS_COUNT, 5);
+        assert_eq!(ReachabilityClassMask::ALL.bits(), 0b1_1111);
+        assert_eq!(ReachabilityClassMask::EMPTY.bits(), 0);
+
+        // Exhaustive by construction: adding a variant breaks this match
+        // (there is no wildcard arm) and fails the build.
+        let signals = [
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::AuthenticatedPeerObservedExternalAddress {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            ReachabilitySignal::RelayFirewalledSignal {
+                family: AddressFamily::Ipv4,
+            },
+        ];
+        for signal in signals {
+            let class = match signal {
+                ReachabilitySignal::LocalConfiguredBind { .. } => 0_u8,
+                ReachabilitySignal::AuthenticatedPeerObservedExternalAddress { .. } => 1,
+                ReachabilitySignal::ValidatedPath { .. } => 2,
+                ReachabilitySignal::PeerTestResult { .. } => 3,
+                ReachabilitySignal::RelayFirewalledSignal { .. } => 4,
+            };
+            assert_eq!(signal.corroboration_class(), class);
+            assert!(ReachabilityClassMask::class_label(class).is_some());
+            let seen = ReachabilityClassMask::from_classes({
+                let mut classes = [false; ReachabilityClassMask::CLASS_COUNT as usize];
+                classes[class as usize] = true;
+                classes
+            });
+            assert_eq!(seen.count(), 1);
+            assert!(seen.contains(class));
+            assert_eq!(seen.missing().count(), 4);
+        }
+        assert_eq!(ReachabilityClassMask::class_label(5), None);
+        assert!(!ReachabilityClassMask::ALL.contains(5));
+        assert_eq!(ReachabilityClassMask::EMPTY.to_string(), "none");
+    }
+
+    #[test]
+    fn snapshot_mask_is_the_count_and_names_the_set() {
+        let mut configured = configured_tracker();
+        let now = Duration::from_secs(1_000);
+        configured.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        configured.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        let snapshot = configured.snapshot(now + Duration::from_secs(1));
+        assert_eq!(snapshot.corroboration, snapshot.supporting_classes.count());
+        assert_eq!(snapshot.corroboration, 2);
+        assert!(snapshot.supporting_classes.contains(0));
+        assert!(snapshot.supporting_classes.contains(2));
+        assert!(!snapshot.supporting_classes.contains(1));
+        assert!(!snapshot.supporting_classes.contains(3));
+        assert!(
+            snapshot
+                .supporting_classes
+                .to_string()
+                .contains("validated-path")
+        );
+        assert!(
+            snapshot
+                .supporting_classes
+                .missing()
+                .to_string()
+                .contains("peer-test-result")
+        );
+
+        // An empty tracker yields the empty mask, never a fabricated class.
+        let empty = tracker();
+        let snapshot = empty.snapshot(now);
+        assert!(snapshot.supporting_classes.is_empty());
+        assert_eq!(snapshot.corroboration, 0);
+    }
+
+    #[test]
+    fn lapsed_path_class_is_named_by_the_snapshot() {
+        // Plan 550's measured shape: the configured bind (class 0) and the
+        // peer test (class 3) are present, the validated path (class 2)
+        // lapsed, so the state sits exactly at the corroboration floor.
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(2_000);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now + Duration::from_secs(1),
+        );
+        let snapshot = tracker.snapshot(now + Duration::from_secs(1));
+        assert_eq!(snapshot.state, ReachabilityState::CandidateReachable);
+        assert_eq!(snapshot.corroboration, 2);
+        assert_eq!(
+            snapshot.supporting_classes.to_string(),
+            "local-configured-bind,peer-test-result"
+        );
+        assert!(!snapshot.supporting_classes.contains(2));
+        assert!(snapshot.supporting_classes.missing().contains(2));
+    }
+
+    #[test]
+    fn equal_counts_with_different_sets_are_distinguishable() {
+        // Why the mask exists: two snapshots can carry the same count and
+        // still have opposite causes. The count alone cannot name a lapse.
+        let now = Duration::from_secs(3_000);
+        let mut path = configured_tracker();
+        path.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        path.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        let mut tested = configured_tracker();
+        tested.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tested.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now + Duration::from_secs(1),
+        );
+        let path = path.snapshot(now + Duration::from_secs(1));
+        let tested = tested.snapshot(now + Duration::from_secs(1));
+        assert_eq!(path.corroboration, tested.corroboration);
+        assert_ne!(path.supporting_classes, tested.supporting_classes);
     }
 }

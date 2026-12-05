@@ -1732,6 +1732,30 @@ class 1's steady-state producer was still missing; Plan 550 below adds the
 in-band three-party peer test as a production producer behind the existing
 opt-in.
 
+## The class set behind the count (Plan 552)
+
+`ReachabilitySnapshot::corroboration` was a count, and
+`ReachabilityClassMask` is now the set it was counting. Bit `n` names class
+`n` — configured bind, authenticated peer observation, validated path, peer
+test, relay/firewalled signal — and the count is derived from the mask, so the
+two fields can never disagree. The mask is built by the same
+`supporting_class_mask` pass that already decided which signals corroborate, so
+there is one source of truth and no second producer.
+
+The publication refusal (`transition="publication_material_refused"`), the
+reachability transition report and the daemon's floodfill-withdrawal line all
+carry `supporting_class_set` and `missing_classes` beside the existing count.
+`missing_classes` names absence, not a defect: class 0 counts only under the
+operator's explicit-bind opt-in, class 1 needs a peer to report our address, and
+class 4 never supports a claim at all.
+
+The transition report's dedupe key is now the **state and the class set**, not
+the state and the count: a class that lapses while another arrives changes the
+cause without changing the count, and a count-keyed report would have said
+nothing. The model itself — five signal kinds, five classes, the corroboration
+floor of two, the contradiction floor of one, the 30-minute lifetime — is
+unchanged; the guard in `reachability.rs` pins it.
+
 ## Production SSU2 three-party peer-test handoff (Plan 550)
 
 `Ssu2RuntimeConfig::peer_test` mirrors the daemon's existing
