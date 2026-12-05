@@ -1,6 +1,8 @@
 # 553 — NTCP2 must interoperate or be explicitly out of scope
 
-**Status: registered** (2026-12-05). **Subsystem:** ntcp2-transport.
+**Status: closed** (2026-12-05; decision + guard, no production change). **Subsystem:** ntcp2-transport.
+Closure: `plans/closure/ntcp2-transport/553-status.md`
+(`decided-ssu2-only-production-posture`).
 **Classification:** capability decision + bounded corrective.
 
 Long-term references: `specs/CONFORMANCE.md` (§ evidence tiers, NTCP2 rows),

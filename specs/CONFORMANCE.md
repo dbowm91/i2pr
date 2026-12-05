@@ -3110,8 +3110,8 @@ Each milestone should maintain an executable or machine-readable matrix similar 
 
 | Protocol | Direction/role | Java I2P | i2pd | I2P+ | Emissary/go-i2p | Evidence |
 |---|---|---:|---:|---:|---:|---|
-| NTCP2 | initiator | pending | pending | family duplicate | optional | test log/vector |
-| NTCP2 | responder | pending | pending | family duplicate | optional | test log/vector |
+| NTCP2 | initiator | not claimed | not claimed | not claimed | not claimed | SSU2-only production posture (Plan 553); no stock-interoperability evidence |
+| NTCP2 | responder | not claimed | not claimed | not claimed | not claimed | SSU2-only production posture (Plan 553); no stock-interoperability evidence |
 | NetDB lookup | requester | pending | pending | family duplicate | optional | trace/result |
 | Tunnel build | creator | pending | pending | family duplicate | optional | testnet artifact |
 | Transit tunnel | participant / IBGW / OBEP | retained/deferred | Plan 258 multicell emission retained; Plan 259 endpoint-model conclusion corrected via retained-blocked Plan 260 (creator-owned build exhibited, receipt blocked on forward/sustainability boundaries); Plan 261 B-sender topology proven through counted-id addressing, receipt blocked on the B3 self-delivery loopback boundary; Plan 262 ownership corrected with receipt proven live (diag4 `0/6/1` tuple-bound) but full matrix stopped on sustainability; Plan 263 harness landed with receipt (`0/18/1`) + multicell (max 2) re-proven on `9bd2f39a` but single-mesh two-pass stopped on sustainability; Plan 264 lane + gate landed with 5 epochs 2/2 on `6ab9dc2d` but emission epochs stopped on windows; Plan 265 executed the manifest-v5 fixed budget on `4682920e` with zero semantic contradictions and closed `ibgw-data` (4/8) + `participant-lifecycle` (5/8) while `receipt` reached 1/8; Plan 266 executed the ladder contract on `a9803ca` with zero semantic contradictions and reached `receipt` 1/8 with every rung-6 attempt an anchored accepted-id drop population; Plan 267 executed the disposition contract on `315fb0d` with zero semantic contradictions and reached `receipt` 0/8 with 427 drop rows dominated by accepted-yet-not-found with delays in minutes; Plan 268 executed the path contract on `cc9b40c` with zero semantic contradictions and closed `receipt` 3/8 with the install-path divergence falsified; full receipt-capable M11 qualification complete with exact-head ordinary CI green | family duplicate | optional | Plans 254-264 retained evidence + Plan 265 retained-blocked evidence (24 retained attempts, one qualification SHA, input-side opportunity classification, zero tolerated i2pr semantic contradictions) + Plan 266 retained-blocked evidence (8 retained attempts, ladder rows, zero semantic contradictions) + Plan 267 retained-blocked evidence (8 retained attempts, disposition/timing rows, zero semantic contradictions) + Plan 268 passed evidence (8 retained attempts, install-path rows, 3 completions, composition passed, zero semantic contradictions, exact-head CI green) |
@@ -5152,3 +5152,83 @@ on the next unrelated dependency bump or version promotion — which teaches the
 next author to edit the guard instead of reading it. It does **not** supersede
 `crates/i2pr-daemon/tests/peer_test_role_boundary.rs`, which is Plan 521's guard
 for the separate I2NP peer test and remains its own evidence.
+
+## NTCP2 is SSU2-only in production (Plan 553, decided 2026-12-05)
+
+Plan 553 ends the NTCP2 chain's ambiguity with a decision derived from its
+closure records, not from prose. **The production posture is SSU2-only.** A
+router running the default configuration -- and any router outside the two
+explicitly named NTCP2 qualification profiles -- has no NTCP2 listener, builds
+no NTCP2 address, publishes only an SSU2 address, and advertises no NTCP2
+capability. The interoperability matrix's NTCP2 rows state that no claim is
+made. That is the **posture**, not a limitation: this is a complete SSU2 router,
+and a second production transport is added when evidence for it exists, not
+before.
+
+### Why the decision is decidable
+
+| Attempt | Closure | What it proved | What it did not prove |
+| --- | --- | --- | --- |
+| 099/100 | `plans/closure/ntcp2-transport/099-status.md:15` | One forward instrumented session reached `noise_authenticated` against pinned i2pd, and the i2pd listener reported authenticating i2pr. | That i2pr observed the same stage: the dialer recorded `tcp_connected` and then `reference-events-missing`, with no shared token, so neither side owns the divergence. |
+| 424 | `plans/closure/ntcp2-transport/424-status.md:4` | The responder's terminal operation is identified (`responder_session_confirmed_read_closed`) and preserved in bounded error context. | A common cause: the pinned helper exited with `control-dialing-session-not-established` and reported no SessionRequest or SessionConfirmed milestone, so its result cannot be attributed to that read. |
+| 446 | `plans/closure/ntcp2-transport/446-status.md:5` | The pinned i2pd 2.61.0 source and executable were available and pristine, and the data-directory-before-config ordering was identified. | Any protocol evidence: the normal-daemon control never isolated its data directory, so no admissible process pair existed. |
+| 455 | `plans/closure/ntcp2-transport/455-status.md:4` | Gate A (i2pr initiator to stock NTCP2, decoded `DatabaseStore` receipt) and Gate B (stock-owned SAM workload over a four-peer NTCP2-only topology) passed. | Gate C: a stock-owned request delivered to an i2pr NTCP2 responder, and the negative matrix. |
+| 456 | `plans/closure/ntcp2-transport/456-status.md:4` | The normal daemon owns a controlled-loopback NTCP2 listener and initiator with persisted identity-bound keys and a verified signed address. | Any stock peer, public reachability, or dual-family continuity. |
+| 459 | `plans/closure/ntcp2-transport/459-status.md:4` | Controlled-loopback router-I2NP dispatch, one bounded ingress queue, and an initiator lookup with a correlated reply. | Stock-to-i2pr delivery; it is the same controlled scope. |
+| 460 | `plans/closure/ntcp2-transport/460-status.md:4` | The stock send precondition is a peer **selection**, not a transport write: pinned i2pd dials only after a normal caller selects a floodfill or transit identity. | Any reason to expect an idle stock peer to dial i2pr. |
+
+Two mechanisms were left unattributed, and neither is an i2pr wire defect: the
+post-Noise `SessionConfirmed` cross-side stage divergence (099, 424) has no
+shared correlation token, and the stock-to-i2pr direction never had a
+stock-owned send at all (446, 460). Because no **new** mechanism was
+identified, Plan 553's single-attempt work package was correctly not spent.
+
+### What the tree does
+
+- **The default configuration composes no NTCP2 owner.** The NTCP2 section's
+  `enabled` key defaults to `false` (`crates/i2pr-daemon/src/config.rs:1086`),
+  the qualification profile defaults to `disabled` (`:1090`), and the service
+  is registered only behind that switch (`crates/i2pr-daemon/src/lib.rs:1038`). The pure
+  activation gate refuses the default shape and every shape without an
+  explicit profile (`crates/i2pr-daemon/src/ntcp2_activation.rs:70`).
+- **The router's own publication path is SSU2-only.** The self-publication
+  owner builds through `build_with_ssu2_address`
+  (`crates/i2pr-daemon/src/self_publication.rs:557`), and that builder refuses
+  every non-SSU2 style with `UnqualifiedAddress`
+  (`crates/i2pr-netdb/src/local.rs:268`). The router publication owner names no
+  NTCP2 address at all (`crates/i2pr-daemon/src/router_info_publication.rs`),
+  and the plain install form refuses a record that names one
+  (`crates/i2pr-runtime/src/ssu2_runtime.rs:4958`).
+- **An NTCP2 address exists only as a qualification artifact.** It is built
+  from the listener's own endpoint
+  (`crates/i2pr-daemon/src/router_i2np.rs:1815`, refusing a non-loopback host
+  at `:1822`) or from an endpoint the profile's scope admits
+  (`:1940` and `:1949`), and no scope admits a publicly routable literal
+  (`crates/i2pr-runtime/src/ntcp2_runtime.rs:1384`: loopback only, or RFC1918
+  IPv4 only).
+- **A qualification artifact does not travel.** The private-LAN record is held
+  locally and never published to the NetDB
+  (`crates/i2pr-daemon/src/lib.rs:3373`, and the generator's own contract at
+  `crates/i2pr-daemon/src/router_i2np.rs:1917`), and the controlled-loopback
+  dual-transport record is a **local** NetDB publication the planner never
+  refloods (`crates/i2pr-daemon/src/floodfill.rs:752`).
+- **Nothing is advertised.** `router.version` stays `0.9.62`; every `ntcp2.*`
+  surface in `specs/support.toml` is `advertised = false`, and the
+  inventory's advertised-surface count remains zero.
+
+### What this posture does not claim
+
+It does not claim that NTCP2 is broken, that either pinned reference is at
+fault, or that the controlled-loopback passes generalize. It does not forbid a
+future NTCP2 production transport: it says that no such claim can be made from
+the evidence this tree holds, so no address and no capability is published.
+Stock interoperability at a stated scope needs a new plan of record with an
+authorized two-host lab, a stock-owned send that selects i2pr, and a closure
+record -- not another diagnostic attempt on unchanged inputs.
+
+**Guard.** `crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs` asserts the
+consequences above from the tree itself, each with its own inverted probe: the
+default composes no NTCP2 owner; an NTCP2 address stays inside a qualification
+profile whose scope admits no public literal; no publication path can carry one
+to a peer; and the inventory and this matrix state the posture -- `pending` is
+refused, and `passed` requires a closure record that exists on disk.
