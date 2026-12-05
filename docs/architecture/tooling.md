@@ -21,10 +21,10 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 70 | 65 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 72 | 67 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 68 | 65 top level + 3 under `scripts/interop/` |
-| Checker invocations in `ci.yml` | 43 | 41 distinct `check-*` + 2 `python3` test discoveries |
+| `check-*` on disk (all classes) | 70 | 67 top level + 3 under `scripts/interop/` |
+| Checker invocations in `ci.yml` | 45 | 43 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
@@ -41,7 +41,7 @@ from this document's roster.
 
 ## `scripts/` — guardrail shells
 
-65 `check-*` files exist on disk in `scripts/` (68 counting `scripts/interop/`),
+67 `check-*` files exist on disk in `scripts/` (70 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -85,6 +85,8 @@ counting method both numbers come from.
 | `scripts/check-floodfill-type5-serve.sh` | Plan 350 guard for the floodfill's servable record types. The bug it prevents is silent and data-only: `database_store_for_answer` and `lookup_body` each need a type-5 arm, and omitting either stores records nobody can fetch. | yes | **no** |
 | `scripts/check-ntcp2-interoperability.sh` | Plan 099 NTCP2 interoperability static boundary check, enforcing the durable invariants the retained development interop surface relies on. It enforces **no** behaviour and does not make NTCP2 an advertised transport. | yes | yes |
 | `scripts/check-tooling-inventory.py` | **Plan 372.** Derives every published inventory figure in this document from the tree — floor-step counts, `check-*` files, `ci.yml` invocations, workspace members, `rust-version`, the MSRV toolchain, fuzz targets, and the root `tests/` `.rs` count — and **fails closed** when one stops matching. Rule 3 requires every `check-*` script to have a row here, so adding a guard without documenting it is a failure. `--self-test` proves each rule rejects the violation it claims to detect. | yes | yes |
+| `scripts/check-packaging-boundary.py` | **Plan 555.** Guards the shipped install surface: `packaging/i2pr.toml.example` must parse with the daemon's own loader and must bind every listener to a literal loopback address with every listener disabled; `packaging/i2pr.service` must start an absolute binary with `--config`, carry a start limit so a configuration error is not hidden behind a restart loop, and keep its hardening keys; no packaging file may contain secret material; and `docs/operations/install-and-upgrade.md` must keep its pre-flight, health and uninstall obligations. `--self-test` is 7/7, so each rule has a negative control. | yes | yes |
+| `scripts/check-plan-registry-drift.py` | **Plan 556.** Makes three things agree: `plans/registry.md`, the closure tree under `plans/closure/`, and the advertised set in `specs/support.toml`. A registry row that says `open`/`registered` while its closure record exists fails; an advertised surface with no closure-backed evidence fails; a `support.toml` row with no surface record fails. It **fired on Plans 553 and 554** before their rows were moved, which is the guard's own negative control — the drift was real. 13 unittests in `tests/planning/test_plan_registry_drift.py`. | yes | yes |
 | `scripts/check-service-tunnel-boundaries.sh` | Plan 180 M10 runtime-neutral invariants: no Tokio/sockets in `i2pr-service-tunnels`, no Garlic/I2NP construction, single shared `run_stream_pump`, no unbounded Tokio channels, exactly one `register_service_tunnel_manager` entry point. **Plans 349–350** add positive-controlled bans on runtime/I/O ownership and all direct workspace-crate dependencies. **Rules 9–11 (Plan 343)**: the outproxy policy/route-owner pair (`i2pr-service-tunnels/src/outproxy.rs` + `i2pr-daemon/src/outproxy_route.rs`) must both exist; neither may name a clearnet socket type, resolver, or TLS-to-clearnet client (`TcpStream\|TcpListener\|UdpSocket\|to_socket_addrs\|lookup_host\|TcpSocket\|openssl\|native_tls\|reqwest\|hyper`) — `std::net::IpAddr` is deliberately *not* matched, because parsing an address is how the target grammar refuses IP literals; neither may load a plugin or spawn a process (`libloading\|dlopen\|Library::new\|Command::new\|std::process`). **Rule 10 is a positive control** requiring a local listener reference in `service_tunnels_http.rs`. | yes | yes |
 | `scripts/check-m11-transit-boundaries.sh` | Plan 264/265 M11 transit runtime-neutrality and static boundary invariants. **Plan 502** strengthens rule 10 from two text searches into a rule that guards the **installed** transit owner: the production `lib.rs` must dispatch the inbound path through `transit_composition::dispatch_transit_inbound` and must reach neither owner entry point (`handle_inbound`, `controlled_transit_disabled_probe`) directly; the composition module owns the construction entry point and keeps the disabled probe as the no-owner fallback. The old rule accepted a live owner sitting beside a discarded probe call — the *vestigial* shape — and the amendment rejects it, which is proved by a control that runs the pre-Plan-502 text search against the same fixture and requires it to still accept it. **Plan 502 also fixes a fail-open in the script's own production scan**: the tree every pre-existing rule scanned was built by stripping each source file from its first `#[cfg(test)]` to EOF, and `crates/i2pr-daemon/src/lib.rs` declares a test-only module at line 14 — so 58 158 production lines across the daemon (96 % of `lib.rs`, 98 % of `service_product.rs`) were invisible to all seven pre-existing rules. The scan now uses a **scoped** per-item strip (the Plan 366 house fix), with a latching control that fails if the blunt convention is substituted. `--self-test` runs the controls alone and is tree-independent. | yes | yes |
 | `scripts/check-m12-floodfill-boundaries.sh` | M12 floodfill runtime-neutrality: `i2pr-netdb` must not import `i2pr-daemon`/`i2pr-runtime` effects, no `tokio::`/`std::{net,fs}::`/sockets/`JoinHandle`/`tokio::spawn` under `crates/i2pr-netdb/src`, and the type-5 floor is asserted positively. **Plan 364** replaced the stale Plan 281 "type 5 is deferred" grep — which legitimately matched once Plans 332/333/334 populated type-5 NetDB storage, and which made the script exit 1 — with 9 positive assertions traced to the Plans 332/333/334/346 closure records. Do not weaken the script and do not remove type-5 from NetDB to make it pass. | yes | yes |
@@ -295,14 +297,15 @@ Count the rows in *Boundary checkers*, *Fixture and vector checkers*,
 whose `Floor` / `CI` column reads `yes`. This is the convention the
 **gap lists** below use.
 
-Recomputed 2026-10-10 (Plans 410/411 added two tracked scripts, one a checker):
+Recomputed 2026-12-05 (Plans 555/556 added two checkers, a packaging guard and a
+registry-drift guard, to the floor and to `ci.yml`):
 
 | Figure | Method A | Method B |
 | --- | ---: | ---: |
-| Floor steps invoking a checker | 56 | 52 rows marked `Floor: yes` |
-| Total routine-floor steps | 68 | — |
-| Checkers executed by `ci.yml` | 41 | 44 rows marked `CI: yes` |
-| `check-*` files on disk | 65 (68 with `scripts/interop/`) | 68 checker rows |
+| Floor steps invoking a checker | 59 | 54 rows marked `Floor: yes` |
+| Total routine-floor steps | 71 | — |
+| Checkers executed by `ci.yml` | 43 | 46 rows marked `CI: yes` |
+| `check-*` files on disk | 67 (70 with `scripts/interop/`) | 70 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.

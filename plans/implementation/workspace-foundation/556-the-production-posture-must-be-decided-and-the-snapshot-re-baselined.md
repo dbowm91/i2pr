@@ -1,6 +1,9 @@
 # 556 — the production posture must be decided and the snapshot re-baselined
 
-**Status: registered** (2026-12-05). **Subsystem:** workspace-foundation (project-level).
+**Status: closed** (2026-12-05; decision + documentation corrective, no production change).
+**Subsystem:** workspace-foundation (project-level). Closure:
+`plans/closure/workspace-foundation/556-status.md`
+(`passed-production-posture-decided-snapshot-re-baselined-and-registry-drift-guard-landed`).
 **Classification:** decision + documentation corrective.
 
 Long-term references: `GUARDRAILS.md`, `specs/CONFORMANCE.md`, `specs/support.toml`,

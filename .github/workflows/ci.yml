@@ -247,6 +247,12 @@ jobs:
         run: |
           python3 scripts/check-license-metadata.py
           python3 scripts/check-license-metadata.py --self-test
+      - name: Check plan registry drift
+        run: python3 scripts/check-plan-registry-drift.py
+      - name: Check packaging boundary
+        run: |
+          python3 scripts/check-packaging-boundary.py
+          python3 scripts/check-packaging-boundary.py --self-test
       - name: Check fixture manifest
         if: runner.os == 'Linux'
         run: bash scripts/check-fixture-manifest.sh

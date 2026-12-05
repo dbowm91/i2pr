@@ -1,6 +1,8 @@
 # 555 — a production release must ship with a green advisory gate
 
-**Status: registered** (2026-12-05). **Subsystem:** workspace-foundation.
+**Status: closed** (2026-12-05; implementation `4ae3a272`). **Subsystem:** workspace-foundation.
+Closure: `plans/closure/workspace-foundation/555-status.md`
+(`passed-advisory-gate-green-by-real-bumps-packaging-and-offline-health-surface`).
 **Classification:** infrastructure + polish, with one security gate.
 
 Long-term references: `GUARDRAILS.md` (Secrets/dependencies), `AGENTS.md` (routine floor),
