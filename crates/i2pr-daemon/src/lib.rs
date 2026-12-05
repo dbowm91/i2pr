@@ -28,6 +28,7 @@ pub mod error;
 pub mod exploratory_build;
 pub mod exploratory_driver;
 pub mod floodfill;
+pub mod health;
 pub mod i2cp;
 pub mod i2pcontrol;
 pub mod i2pcontrol_dispatch;
@@ -97,8 +98,8 @@ pub use netdb_seam::{
 pub use sam::{SamServiceError, SamServiceState, StreamingPools};
 
 use cli::{
-    CheckConfigArgs, Cli, Command, IdentityCommand, ReseedAnchorsCommand, ReseedAnchorsVerifyArgs,
-    RunArgs,
+    CheckConfigArgs, Cli, Command, HealthArgs, IdentityCommand, ReseedAnchorsCommand,
+    ReseedAnchorsVerifyArgs, RunArgs,
 };
 use config::Config;
 use i2pr_crypto::{OsRng, RouterIdentityBundle};
@@ -637,6 +638,15 @@ pub enum CommandOutcome {
         /// Refusals, one per stable reason, sorted by label.
         refusals: Vec<bootstrap::AnchorRefusalCount>,
     },
+    /// Plan 555: the offline health report.
+    ///
+    /// Carries counts and stable labels only. An empty peer set is *data*,
+    /// not an error: the operator asked what the router knows, and "nothing
+    /// yet" is an answer.
+    HealthReported {
+        /// The collected report.
+        report: health::HealthReport,
+    },
 }
 
 /// Non-secret summary returned by identity inspection.
@@ -710,6 +720,19 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
                 verified,
                 refusals,
             })
+        }
+        Command::Health(HealthArgs { config }) => {
+            // Plan 555: offline by construction. The report is built from the
+            // configuration and the data directory; nothing is bound, dialed
+            // or written, and no lock is held across an await because there
+            // is no await.
+            // The report is an *answer*, so it is always produced: an operator
+            // with no identity must still see the rest of the facts. Whether
+            // that answer is an error is decided by the caller, which owns the
+            // exit code and prints the report before failing.
+            let config = Config::load(&config)?;
+            let report = health::HealthReport::inspect(&config);
+            Ok(CommandOutcome::HealthReported { report })
         }
     }
 }

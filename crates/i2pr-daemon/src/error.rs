@@ -123,6 +123,16 @@ pub enum DaemonError {
         /// Refusals, one per stable reason.
         refusals: Vec<crate::bootstrap::AnchorRefusalCount>,
     },
+    /// Plan 555: `i2pr health` found no usable router identity.
+    ///
+    /// The health report itself is not an error: an empty peer set is a
+    /// posture the operator must be able to read. A missing identity is
+    /// different -- the router cannot run at all -- so it is the one health
+    /// outcome that leaves a non-zero exit code.
+    #[error(
+        "health: the router identity is missing or invalid; run `i2pr identity generate` first"
+    )]
+    HealthIdentityMissing,
 }
 
 /// Renders one `label x count` pair per refusal reason, in the order the
@@ -156,6 +166,9 @@ impl DaemonError {
             // configuration defect, not a runtime failure: no network call
             // was made and no state was written.
             Self::AnchorsRefused { .. } => ExitCode::ConfigSemantic,
+            // The identity category, not the configuration category: the
+            // configuration is valid, the state it points at is not.
+            Self::HealthIdentityMissing => ExitCode::RuntimeIdentity,
         }
     }
 }

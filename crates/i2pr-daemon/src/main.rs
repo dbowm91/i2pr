@@ -56,6 +56,72 @@ fn main() -> ProcessExitCode {
             }
             ProcessExitCode::SUCCESS
         }
+        Ok(i2pr_daemon::CommandOutcome::HealthReported { report }) => {
+            // Plan 555: counts and stable labels only. The identity is
+            // described by its algorithm type codes, the NetDB by a count,
+            // and the anchors by the same labels the pre-flight uses.
+            match report.identity {
+                i2pr_daemon::health::IdentityHealth::Present {
+                    signing_algorithm,
+                    encryption_algorithm,
+                } => println!(
+                    "identity=present signing_type={signing_algorithm} encryption_type={encryption_algorithm}"
+                ),
+                i2pr_daemon::health::IdentityHealth::Absent => println!("identity=absent"),
+            }
+            println!(
+                "netdb_records={}{}",
+                report.netdb_records,
+                if report.netdb_truncated {
+                    " (scan stopped at its ceiling)"
+                } else {
+                    ""
+                }
+            );
+            let refusals = if report.anchor_refusals.is_empty() {
+                "none".to_owned()
+            } else {
+                report
+                    .anchor_refusals
+                    .iter()
+                    .map(|refusal| format!("{} x{}", refusal.reason, refusal.count))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            println!(
+                "reseed_anchors configured={} verified={} refusals={}",
+                report.anchors_configured, report.anchors_verified, refusals
+            );
+            match report.participation.refusal() {
+                Some(reason) => println!(
+                    "participation=refused reason={} remedy={} validated_peers={}",
+                    reason.label(),
+                    reason.remedy(),
+                    report.participation.validated_peers()
+                ),
+                None => println!(
+                    "participation=claimable validated_peers={}",
+                    report.participation.validated_peers()
+                ),
+            }
+            for listener in &report.listeners {
+                println!(
+                    "listener {} enabled={} loopback={}",
+                    listener.label, listener.enabled, listener.loopback
+                );
+            }
+            println!("non_loopback_binds={}", report.non_loopback_binds);
+            // The report is printed in full **before** the exit decision, so a
+            // router with no identity still tells the operator what it knows
+            // and then fails with the identity category.
+            match i2pr_daemon::health::require_runnable(&report) {
+                Ok(()) => ProcessExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    process_exit(error.exit_code())
+                }
+            }
+        }
         Ok(i2pr_daemon::CommandOutcome::RunReady { config }) => {
             i2pr_daemon::initialize_logging(&config.logging);
             let result = i2pr_runtime::run_blocking(i2pr_daemon::run_daemon(config));
@@ -88,5 +154,6 @@ fn _command_name(command: &Command) -> &'static str {
         Command::Identity { .. } => "identity",
         Command::Run(_) => "run",
         Command::ReseedAnchors { .. } => "reseed-anchors",
+        Command::Health(_) => "health",
     }
 }

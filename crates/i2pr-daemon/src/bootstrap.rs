@@ -879,8 +879,10 @@ fn verify_anchor_certificate(source: &ReseedSourceConfig) -> Result<VerifiedAnch
     Ok(VerifiedAnchor {
         signer_id: source.signer_id.clone(),
         certificate_der: bytes,
-        not_before: u64::try_from(rsa.not_before).unwrap_or(0),
-        not_after: u64::try_from(rsa.not_after).unwrap_or(u64::MAX),
+        // `rsa_signer_from_certificate` already yields `u64` validity
+        // bounds; converting again was a no-op clippy rightly rejects.
+        not_before: rsa.not_before,
+        not_after: rsa.not_after,
     })
 }
 
@@ -907,7 +909,7 @@ pub fn audit_reseed_anchors(
     for source in sources {
         match verify_anchor_certificate(source) {
             Ok(anchor) => {
-                if seen.iter().any(|id| *id == anchor.signer_id) {
+                if seen.contains(&anchor.signer_id) {
                     refuse(AnchorRefusal::DuplicateSignerId, &mut reasons);
                     continue;
                 }

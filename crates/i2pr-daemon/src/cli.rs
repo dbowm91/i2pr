@@ -36,6 +36,13 @@ pub enum Command {
         #[command(subcommand)]
         command: ReseedAnchorsCommand,
     },
+    /// Report the router's own health from its data directory, offline.
+    ///
+    /// Plan 555: this is the operator's surface. It opens no listener, makes
+    /// no network call and reports counts and stable labels only, so it can be
+    /// run against a stopped router, a router on a host with no console, and a
+    /// data directory copied off a dead machine.
+    Health(HealthArgs),
 }
 
 /// Offline reseed-anchor operations.
@@ -52,6 +59,14 @@ pub enum ReseedAnchorsCommand {
 /// Arguments for `reseed-anchors verify`.
 #[derive(Debug, Args)]
 pub struct ReseedAnchorsVerifyArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
+}
+
+/// Arguments for `health`.
+#[derive(Debug, Args)]
+pub struct HealthArgs {
     /// Configuration TOML path.
     #[arg(long)]
     pub config: PathBuf,

@@ -1,0 +1,69 @@
+# i2pr experimental I2P router (Plan 555).
+#
+# Loopback-only by construction: the router owns no non-loopback listener
+# unless an operator edits /etc/i2pr/i2pr.toml, and the packaging example that
+# ships with this unit disables every listener.
+#
+# Install: docs/operations/install-and-upgrade.md
+
+[Unit]
+Description=i2pr experimental I2P router
+Documentation=file:///usr/local/share/doc/i2pr/install-and-upgrade.md
+After=network-online.target
+Wants=network-online.target
+# A configuration error must be visible. Three starts in five minutes and the
+# unit stops failing in a loop, so `systemctl status` shows the real cause.
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=i2pr
+Group=i2pr
+
+# The absolute path is deliberate: the router resolves no sibling binary from
+# PATH for its own services, and this unit does not either.
+ExecStart=/usr/local/bin/i2pr run --config /etc/i2pr/i2pr.toml
+
+# `on-failure`, never `always`: a clean shutdown (operator stop, SIGTERM) stays
+# stopped, and an invalid configuration stops after the start limit instead of
+# restarting forever and hiding the error in the journal.
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+
+# State: the identity and the NetDB. Created 0700 because identity material
+# lives there; the path must match `[router] data_dir`.
+StateDirectory=i2pr
+StateDirectoryMode=0700
+
+# The configuration and the pinned anchors are read-only inputs.
+ReadOnlyPaths=/etc/i2pr
+
+# Hardening. None of these change the router's behaviour; they bound what a
+# compromised process could reach.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+# UDP (SSU2) and TCP (everything else) over IPv4/IPv6, plus local sockets.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
