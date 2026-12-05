@@ -173,6 +173,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 
 | 470 | blocked | `blocked-java-stock-flood-did-not-produce-owned-ntcp2-dial` | `plans/implementation/ntcp2-transport/470-normal-java-i2p-ntcp2-two-way-product-qualification.md` | `plans/closure/ntcp2-transport/470-status.md`: exact Java selector/store/NTCP2 bid preconditions pass; stock flood dispatched, but no Java-owned dial or i2pr product effect |
 | 475 | closed | `closed-java-two-role-authenticated-product-and-reply` | `plans/implementation/ntcp2-transport/475-java-comm-system-send-and-sessioncreated-boundaries.md` | `plans/closure/ntcp2-transport/475-status.md`: pinned Java stock StoreJob → authenticated i2pr Store/DeliveryStatus and independent fresh i2pr lookup → Java handling/correlated reply passed; complete floor passed |
+| 496 | passed (source substrate) | `passed-ntcp2-private-lan-operator-profile-and-gate-aware-activation` | `plans/implementation/ntcp2-transport/496-ntcp2-private-lan-operator-profile-and-gate-aware-activation.md` | `plans/closure/ntcp2-transport/496-status.md`: the source-side activation substrate Plan 435 is waiting on — a default-off RFC1918-only NTCP2 operator profile mirroring Plan 453's SSU2 precedent, a profile-scoped `Ntcp2DialScope` dial admission, a socket-derived dual-transport RouterInfo held locally and never published, and a pure profile-aware activation gate replacing Plan 101's blanket loopback refusal with an equally strict per-reason refusal set; the shipped `i2pr` binary bound the operator's real RFC1918 endpoint on both transports in the environment-gated row. Advertises nothing; Plan 435 stays blocked on the external two-family evidence |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
@@ -218,6 +219,16 @@ inbound EOF-before-data blocks the peer IP. This result does not close Plan
 444's Java floodfill role matrix, Plan 435's broad/public qualification, or
 change Plan 101's default-off/nonadvertised policy. Plan 470's historical
 blocked record remains immutable.
+
+### Plan 553 — NTCP2 must interoperate or be explicitly out of scope (registered 2026-12-05)
+
+[Plan 553](../implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md)
+is registered. The 410–424 chain is stopped and 446/455/457 are blocked, so another
+diagnostic attempt on unchanged inputs is forbidden; what is decidable is the posture. The
+plan audits the closures, localizes the failure against the pinned i2pd offline, allows at
+most one controlled attempt if a **new** mechanism is identified, and otherwise records an
+explicit SSU2-only production posture with a guard that no NTCP2 address is ever published
+while the transport is unqualified.
 
 ## 8. Cross-cutting requirements
 
