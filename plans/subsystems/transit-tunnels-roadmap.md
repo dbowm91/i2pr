@@ -528,6 +528,15 @@ unclaimed — no public participation is asserted by this closure. M12
 floodfill planning is now **dependency-ready**; opening it (registering an M12
 qualification plan) is a new scope decision, not a continuation of this chain.
 
+### Plan 554 — the router must terminate its own outbound tunnel endpoint (registered 2026-12-05)
+
+[Plan 554](../implementation/transit-tunnels/554-the-router-must-terminate-its-own-outbound-tunnel.md)
+is registered. Plan 502's closure recorded that the daemon has no production consumer for a
+**LOCAL** action and refuses with `NoLocalConsumer` (`crates/i2pr-daemon/src/transit_owner.rs:76`,
+returned at `:1414`). The plan composes that consumer over the existing owner, keeps public
+transit disabled and unadvertised, adds no listener, socket, task or dependency, and proves
+local delivery plus the remaining refusal in the controlled lane.
+
 ## 10. Risks and decision points
 
 BuildOptions is currently an opaque validated Mapping; typed interpretation must layer over

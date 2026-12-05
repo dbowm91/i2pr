@@ -366,6 +366,20 @@ The order is **substrate-first**, and it is not a preference. I2P's Kademlia key
 
 ## Dependency-ready and active plans
 
+**Registered 2026-12-05 — production-readiness gaps** (input:
+`plans/diagnostics/2026-12-05-production-readiness-gap-review.md`). These are the unowned
+blockers from that review; Plan 548 and Plan 549 remain registered separately, and the
+blocked external lanes are unchanged.
+
+| Plan | State | Subsystem | Handoff | Dependency |
+| --- | --- | --- | --- | --- |
+| 551 | registered | network-participation | [find the first peers without hand-seeded records](implementation/network-participation/551-the-router-must-find-its-first-peers-without-hand-seeded-records.md) | Plan 432 closed; any default flip is Plan 556's |
+| 552 | registered | ssu2 | [the snapshot must name the class that lapsed](implementation/ssu2/552-the-reachability-snapshot-must-name-the-class-that-lapsed.md) | Plan 550 closed; does not reopen Plan 549 |
+| 553 | registered | ntcp2-transport | [interoperate or be explicitly out of scope](implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md) | stopped chain 410–424; blocked 446/455/457 |
+| 554 | registered | transit-tunnels | [terminate its own outbound tunnel endpoint](implementation/transit-tunnels/554-the-router-must-terminate-its-own-outbound-tunnel.md) | Plans 502 and 268 closed |
+| 555 | registered | workspace-foundation | [a release needs a green advisory gate](implementation/workspace-foundation/555-a-production-release-must-ship-with-a-green-advisory-gate.md) | none open |
+| 556 | registered | workspace-foundation | [decide the production posture and re-baseline the snapshot](implementation/workspace-foundation/556-the-production-posture-must-be-decided-and-the-snapshot-re-baselined.md) | the 2026-12-05 review as input |
+
 Current authority: Plan 248 closes policy reconciliation. Plan 193 i2pd evidence is sufficient for experimental progression under ADR 0026. Plan 247 remains the latest trustworthy Java full-router diagnostic boundary and is retained/deferred.
 
 Parallel SAM work: Plan 368 closed the SAM 3.3 experimental local profile. It does not reopen M7/SAM 3.1 or establish public/remote-router support.

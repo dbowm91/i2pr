@@ -220,6 +220,16 @@ inbound EOF-before-data blocks the peer IP. This result does not close Plan
 change Plan 101's default-off/nonadvertised policy. Plan 470's historical
 blocked record remains immutable.
 
+### Plan 553 — NTCP2 must interoperate or be explicitly out of scope (registered 2026-12-05)
+
+[Plan 553](../implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md)
+is registered. The 410–424 chain is stopped and 446/455/457 are blocked, so another
+diagnostic attempt on unchanged inputs is forbidden; what is decidable is the posture. The
+plan audits the closures, localizes the failure against the pinned i2pd offline, allows at
+most one controlled attempt if a **new** mechanism is identified, and otherwise records an
+explicit SSU2-only production posture with a guard that no NTCP2 address is ever published
+while the transport is unqualified.
+
 ## 8. Cross-cutting requirements
 
 Storage, protocol, security, concurrency, observability, and docs constraints per `GUARDRAILS.md`;

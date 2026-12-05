@@ -248,3 +248,43 @@ NAT path, and the release engineering that would make an advisory-clean artifact
 
 None of that is a re-litigation of Plan 550 — class 1's producer is closed and
 measured. It is the list that starts where Plan 550 stopped.
+
+## Amendment — 2026-12-05 (same day, before any plan was executed)
+
+Registering plans required checking each blocker against the tree, and two of them did not
+survive that check. The body above is kept as written; this amendment governs.
+
+**B5 is withdrawn.** The SSU2 relay roles are closed: Plan 531 (the requester), Plan 532
+(the target), Plan 533 (the establishment) and Plan 534 (building toward the relayed peer),
+with Plans 536/537 removing the NetDB-lock coupling around the target and requester. The
+2026-11-14 diagnostic's G7 predates that chain. What remains is the honest limit those
+records state: delivery is confined to the controlled loopback profile, and the stock-peer
+half stays blocked on Plan 493.
+
+**B7 is reclassified, not fixed.** `plans/subsystems/sam-roadmap.md:50` states "No
+non-loopback SAM exposure; ordinary SAM stays disabled by default". That is a deliberate
+boundary of this project, not an unowned gap, and treating it as debt would contradict the
+roadmap. Whether it should change is a posture decision — now Plan 556 — not an
+implementation plan.
+
+**The §3 lookup remainder is narrower than stated.** `begin_lookup` is indeed test-only, but
+the *network* operation it would serve — asking a known floodfill for a named peer's
+RouterInfo — is live as `begin_peer_resolution`, driven from
+`crates/i2pr-daemon/src/lib.rs:2136-2192`. A separate `begin_lookup` consumer is therefore
+not required for the production path, and no plan was minted for it.
+
+**Plans registered from this review** (`plans/registry.md`, "Dependency-ready and active
+plans"):
+
+| Plan | Blocker | Outcome |
+| --- | --- | --- |
+| 551 | B1 | first peers without hand-seeded records; default flip left to 556 |
+| 552 | B3 | the snapshot names the class that lapsed; does not fix the flap |
+| 553 | B4 | NTCP2 interoperates, or SSU2-only is the recorded posture |
+| 554 | B6 | the LOCAL transit action gets its production consumer |
+| 555 | B9 | green advisory gate, installable artifact, operator health surface |
+| 556 | B7 + B10 | posture ADR, snapshot re-baseline, registry drift guard |
+
+The phase table in §5 is superseded where it names B5 or B7. The order it still supports is
+551 → 548 → 552 → 553 → 554 → 556 → 555; 556 may move earlier, because its posture decision
+constrains whether 551's default ever changes.
