@@ -117,8 +117,7 @@ Class 1 *was* refreshed throughout: a confirmed exchange every 10 minutes for th
 whole window (12 of them), and the class count reached four. The withdrawal
 mechanism is on the publication-material path: the role controller re-evaluates
 against a material that is `None` and reports the **stored** categorical reasons
-(`status.reasons`, replayed per withdrawal by `plans/closure/network-participation/549-status.md`'s
-reporting change), while `publication_material` logged its own refusal sample
+(`status.reasons`, replayed per withdrawal by the reporting change in `d2f2a567`), while `publication_material` logged its own refusal sample
 only **3** times (last at 17:10:22). So the flap is a sampling/liveness property of
 the gate, exactly the blocker Plan 547 recorded as High and assigned to the
 reachability-observability item — not the class-1 producer this plan added.
