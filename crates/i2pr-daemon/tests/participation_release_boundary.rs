@@ -80,37 +80,37 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "3d059e0690a0ab52b5c54619c0b5220eac8f340168187c2541f12f597c518fa4";
+    "ff92326c2b0b4bb314153fa7c86cd25990c0b47b11c4aeb0c46637fd02aeedc1";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "60ef63b653835cbb1af7943aea64662fe6970eed5827b1266a92994dea2ae300";
+    "b7a6c647cab9650701e8b4fa9a3549a6d9b81e936e7fd7a0dcf3d45bc6c38601";
 /// PLAN540_LANE, byte for byte.
 const PLAN540_LANE_SHA256: &str =
     "369a69a0ce776fbb44f3a0bfec164a7296755e19ccea01f3f0fd7ca6a6739468";
 /// PLAN540_GUARD, byte for byte.
 const PLAN540_GUARD_SHA256: &str =
-    "da81058d9e32b1e36332e3f031788c93b87c1430dcbb1d753759c227634586a4";
+    "4d9168cfc071f377a61edad4ac11102f7115fbde3ff176ffb86c52474c2c75d8";
 /// PLAN541_LANE, byte for byte.
 const PLAN541_LANE_SHA256: &str =
     "85190546dd7e371ae140cc4e9b964caa32100a3ca44c830986034593b7cfeb41";
 /// PLAN541_GUARD, byte for byte.
 const PLAN541_GUARD_SHA256: &str =
-    "351080b5f5f219a5b54a7a732556185e1ef18b108b4e948e5597d68c8b02ded7";
+    "335387f406a52d8ab131a3f85ea6eccbeacce895e3efd41e813e4046913c4843";
 /// PLAN542_LANE, byte for byte.
 const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "6a610f3f3af2926870ca4d468f8ce45a80d7ba400c27c6e3eb013461d7689800";
+    "d1a8dfa3351dd3352558ffdb394211100c575a51bd5e2e13629bb9eb94e54e0b";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "39c44e33add62693eef8866220de17dcfe137437b62732e5044fcaefc4870269";
+const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "f0cec0685c4ed460c7d63273cc318f7a683dc2357735d7edaa6dfa1ac243d833";
+const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -605,10 +605,10 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
     }
 
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must stay byte-identical".to_owned());
+        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must stay byte-identical".to_owned());
+        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
     }
 
     let local = code_view(&sources.netdb_local);

@@ -51,19 +51,19 @@ const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "6a610f3f3af2926870ca4d468f8ce45a80d7ba400c27c6e3eb013461d7689800";
+    "d1a8dfa3351dd3352558ffdb394211100c575a51bd5e2e13629bb9eb94e54e0b";
 /// PLAN543_LANE, byte for byte.
 const PLAN543_LANE_SHA256: &str =
     "04cad0198ce4a94c7b0d8629ed7a3c4b26f0f93170a93fd5c82c1327e53be1f0";
 /// PLAN543_GUARD, byte for byte.
 const PLAN543_GUARD_SHA256: &str =
-    "d2e2360ba36c22d573718b98370f48a4499c5c255ac667d6455c42201a195e47";
+    "034e13cda3c674ce4c33c0eb2b4828af1d5137b28c273f0257946fabcd707c0f";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "39c44e33add62693eef8866220de17dcfe137437b62732e5044fcaefc4870269";
+const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "f0cec0685c4ed460c7d63273cc318f7a683dc2357735d7edaa6dfa1ac243d833";
+const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
 
 /// The helper's definition, as `item_body` anchors it.
 const EXPORT_SIGNATURE: &str = "pub fn export_local_router_info(";
@@ -525,10 +525,10 @@ fn rule_nothing_is_advertised(sources: &Sources) -> Option<String> {
 
 fn rule_the_manifest_and_the_lock_are_unchanged(sources: &Sources) -> Option<String> {
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must stay byte-identical".to_owned());
+        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must stay byte-identical".to_owned());
+        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
     }
     None
 }

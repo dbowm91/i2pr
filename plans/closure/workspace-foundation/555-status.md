@@ -162,3 +162,61 @@ fails when the rule it protects is broken.
 3. **`i2pr health` prints before it decides.** The alternative — decide, then
    print — loses the report exactly when it is needed most. `main.rs` prints the
    full report first and computes the exit code after.
+
+## Addendum (2026-12-05) — the ten predecessor tripwires, and why re-pinning them is not a weakening
+
+The first full-floor run after this plan went red in one place that has nothing
+to do with health, packaging or advisories: ten predecessor boundary guards pin
+`Cargo.toml` and `Cargo.lock` by **digest**, and this plan changed both.
+
+| File | What it pinned before |
+| --- | --- |
+| `floodfill_selection_visibility_boundary.rs` | both digests |
+| `floodfill_statistic_accounting_boundary.rs` | both digests (Plan 538's re-pin precedent) |
+| `netdb_prune_walk_boundary.rs` | both digests |
+| `netdb_retention_posture_boundary.rs` | both digests |
+| `participation_release_boundary.rs` | both digests |
+| `peer_pool_fallback_boundary.rs` | both digests |
+| `publication_bound_address_boundary.rs` | both digests |
+| `router_info_export_boundary.rs` | both digests |
+| `ssu2_only_reachability_boundary.rs` | both digests |
+| `routing_table_population_lock_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`'s digest |
+
+These guards also pin **each other**, so the re-pin is a fixed point: editing one
+changes its digest, which changes every file that pins it, in dependency order.
+The set is closed at ten files and the pin graph among them is acyclic
+(verified), so one pass in topological order converges; formatting was applied
+**before** hashing, or the digests would drift straight back out.
+
+**Why re-pin rather than revert.** `Cargo.toml` could not stay byte-identical:
+`ed25519-dalek` 3.0 has no `std` feature (so the feature list had to change) and
+both dalek majors are what remove the advisory-named `curve25519-dalek` 4.1.3
+copy, which no `curve25519-dalek` bump could reach because it was not the
+workspace's direct dependency. Reverting re-opens four advisories. This is the
+same situation Plan 538 met for the lock, and it took the same remedy: re-pin,
+and **say why in the guard**.
+
+**What a re-pin must not be able to hide.** A digest tripwire cannot tell a
+reviewed version bump from an added dependency — once you re-pin, it accepts
+either. So the substance moved into a new guard,
+`crates/i2pr-daemon/tests/dependency_posture_boundary.rs` (13 tests, 5 rules,
+8 inverted probes), which no re-pin can satisfy:
+
+1. the `[workspace.dependencies]` **name set** is exactly the declared 50 —
+   an added or removed dependency fails, a version bump does not; an
+   unparseable section fails closed rather than reading as an empty set;
+2. every declared name carries a requirement (`version`, `path`, `git` or a
+   bare `"=0.2.0"` string), and no name is declared twice;
+3. the lock carries `curve25519-dalek 5.1.0`, `ed25519-dalek 3.0.0`,
+   `sad-rsa 0.10.6` and `x25519-dalek 3.0.0`, and **not** `curve25519-dalek
+   4.1.3` or `sad-rsa 0.10.2`;
+4. `deny.toml` keeps `[advisories]` and carries **no** `ignore` line — the gate
+   is green because the graph is clean, not because an advisory is suppressed;
+5. `ed25519-dalek` selects `alloc`/`zeroize`/`signature` and never `std`, so
+   the next author gets a named reason instead of a resolver error.
+
+The ten guards keep their own check byte-for-byte; only the pinned values moved,
+and their rule text now names this plan instead of promising a file that no
+longer exists. `check-tooling-inventory.py` is not involved: these are tests,
+not `check-*` scripts.
+
