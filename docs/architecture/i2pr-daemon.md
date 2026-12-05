@@ -198,6 +198,7 @@ CLI binary) plus four unit tests over the diagnostic formatter.
 | `src/transit_compose.rs` | 4 231 | Plan 253 M11 transit composition: message-level STBM dispatch, role-specific STBM/OTBRM routing, `TunnelData` previous-peer forwarding, expiry/cancellation, delivery-failure rollback, creator-correlation bypass. **Disabled by default** (`TransitIngressGate::disabled()`) | `TransitBuildService`, `TransitIngressGate`, `TransitDispatch`, `TransitTunnelDataDispatch`, `TransitCounters`, `TransitServiceError` |
 | `src/transit_owner.rs` | 1 671 | M11 live transit owner: build/disposition evidence types, OBEP delivery, live gateway/inbound outcomes, and the controlled-disabled probe that is the composition's **no-owner fallback** (Plan 502). Plan 508 adds the `CreatorFacts` wrapper that holds the creator-correlated facts with their expiries | `TransitOwner`, `TransitLiveOwner<R>`, `TransitOwnerError`, `TransitLiveError`, `TransitDataDisposition`, `TransitDataForwardEvidence`, `ObepDeliveryOutcome`, `LiveBuildOutcome`, `LiveGatewayOutcome`, `LiveInboundOutcome`, `TransitBuildEvidence`, `controlled_transit_disabled_probe` |
 | `src/transit_composition.rs` | 668 | **Plan 502** M11 transit **product composition**: the derivation of the admission policy, hop material and participation binding from the normalized configuration, the owner's construction behind the operator's default-off `[transit] participation` opt-in, the inbound dispatch that makes the whole owner/no-owner choice internally, and the bounded peer-index reconcile against the live session set | `TransitCompositionInputs`, `TransitAdmissionDerivation`, `TransitCompositionError`, `derive_admission_policy`, `build_transit_owner`, `compose_transit_owner`, `dispatch_transit_inbound`, `reconcile_transit_peers` |
+| `src/transit_local.rs` | 336 | **Plan 554** the daemon's LOCAL OBEP delivery consumer: bounded decode of a `DatabaseStore`-carrying-`RouterInfo` into the router's **own** validated store through the same fail-closed netdb rule the reseed and floodfill paths use, plus three distinct counted refusals. No socket, task, timer or configuration key; refusals are counted, never logged per delivery | `TransitLocalConsumer`, `LocalConsumerCounters`, `LocalConsumerCounts`, `LocalRefusal`, `decode_local_router_info` |
 | `src/transit_volume.rs` | 450 | Plan 340 transit volume, trailing-window bandwidth, and the authoritative **participation-posture owner** behind Proposal 170's three remaining RouterInfo selectors | `TransitParticipation` (`Disabled` default / `Enabled(Arc<Mutex<TransitVolumeCounters>>)`), `TransitVolumeCounters`, `TransitVolumeSnapshot` |
 | `src/floodfill.rs` | 3 089 | M12 floodfill delivery boundary and the controlled activation/withdrawal composition: resource leases through effect completion, fresh bounded I2NP envelopes, Store acks, direct/tunnel lookup replies, `run_floodfill_owner` (bounded ingress + maintenance + effect drain) | floodfill owner/coordinator types, `activate_controlled`, `withdraw_controlled` |
 | `src/ssu2_introducer.rs` | 1 047 | Plan 490 SSU2 introducer (Bob) role owner: relay-tag issuance, the per-source rate limit, the target resolution through the tag, the requester's signature verification against a validated RouterInfo, the typed outcome, and the counts-only receipt. **Plan 498** adds `NetDbSignerResolver`, the production `IntroducerSignerResolver` that answers only from the NetDB's validated store. **Plan 499** adds the `Ssu2RelayEvent::Tag(_)` refusal: a tag the runtime observed is not the role owner's to act on, exactly as an `Intro` is | `Ssu2IntroducerService`, `Ssu2IntroducerConfig`, `Ssu2IntroducerOutcome`, `Ssu2IntroducerRefusal`, `Ssu2IntroducerReceipt`, `IntroducerSignerResolver`, `NetDbSignerResolver` |
@@ -449,6 +450,7 @@ under Key contracts for the lifecycle detail.
 `ssu2_qualification_export`, `ssu2_qualification_receipts`, `ssu2_relay_drain`,
 `transit_compose`,
 `transit_composition`,
+`transit_local`,
 `transit_owner`, `transit_participation`, `transit_volume`,
 `tunnel_liveness`, `version_eligibility`.
 
@@ -2120,6 +2122,48 @@ controlled qualification lane. The honest product baseline for the three Proposa
 transit selectors is `0` / `0` / `0.0`. Plan 340 closed ownership of
 `total.transit.bytes`, `bw.transit.15s`, and `tunnels.shareratio` as a
 participation-posture change, not as missing snapshots.
+
+### The LOCAL OBEP consumer (Plan 554, `src/transit_local.rs`)
+
+Plan 502 installed the transit owner but **no LOCAL consumer**, so every LOCAL
+OBEP delivery action returned `TransitLiveError::NoLocalConsumer`
+(`src/transit_owner.rs:1413-1416`) — one opaque refusal, no counter, and no
+statement about why. Plan 554 installs a real one on the owner that already
+exists (`src/lib.rs:5104`), so no listener, socket, task, timer, dependency or
+configuration key is added.
+
+What the consumer can complete is bounded by what this composition owns, and it
+says so with three distinct labels rather than one:
+
+| Reason | Delivered? | Meaning |
+| --- | --- | --- |
+| *(none)* | yes | A `DatabaseStore` carrying a `RouterInfo`, decoded with the same fail-closed netdb rule the reseed and floodfill paths use, inserted into the router's **own** validated store |
+| `unsupported-body` | no | A well-formed body with no local owner here — a client-owned record class, a search reply, control traffic |
+| `malformed-message` | no | The envelope, its compressed payload, or its RouterInfo failed a bounded decode, or netdb validation rejected it |
+| `store-unavailable` | no | The router's own store could not be reached |
+
+Three consequences a reader should not have to re-derive:
+
+- **The store's decision is reported separately from the delivery.**
+  `Inserted`/`Replaced`/`Idempotent` and
+  `Conflict`/`StaleReplacement`/`CapacityExceeded` are different counters, so a
+  delivery is never reported as a success the store did not make.
+- **Refusals are counted, never logged per delivery.** Any peer that reaches
+  this router's OBEP can produce a LOCAL action, so a per-delivery log line
+  would be an amplification surface. The counters
+  (`publish_transit_local_counters`) are the observation seam and carry counts
+  and stable labels only.
+- **Destination-addressed delivery is a counted refusal, not a delivery.** The
+  only destination owner in this tree is `DestinationDispatcher`, constructed
+  per SAM session (`src/sam/streams.rs:558`, `:572`), never by the router
+  composition. Handing a Garlic message to it from the transit pump would make
+  the router own a client dispatcher — the §14 stop in the plan of record. See
+  `plans/closure/transit-tunnels/554-status.md`.
+
+An owner with no consumer installed still returns `NoLocalConsumer`; the lane
+pins that so the variant does not become dead code a later reader deletes.
+This changes **nothing** about the M11 posture above: transit stays default-off,
+non-advertised and unclaimed.
 
 ### Exploratory build posture (Plan 505, `src/config.rs`)
 

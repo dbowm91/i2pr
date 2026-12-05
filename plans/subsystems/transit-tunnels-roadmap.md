@@ -203,6 +203,7 @@ boundary, Plan 258 is retained with the emission correction proven, Plan 259's t
 | 265 | retained | retained-m11-fixed-budget-opportunity-qualified-composition-proven-two-families-closed-receipt-opportunity-generation-below-frozen-bar-corrective-required-via-plan266 | plans/implementation/transit-tunnels/265-m11-per-epoch-emission-sustainability-corrective.md | plans/closure/transit-tunnels/265-status.md |
 | 266 | retained | retained-m11-receipt-family-opportunity-ladder-landed-one-family-success-short-of-two-accepted-id-drop-scope-derived-corrective-required-via-plan267 | plans/implementation/transit-tunnels/266-m11-receipt-family-opportunity-generation-corrective.md | plans/closure/transit-tunnels/266-status.md |
 | 267 | retained | retained-m11-receipt-family-drop-disposition-surfaced-no-family-success-accepted-id-not-found-dominates-path-divergence-scope-derived-corrective-required-via-plan268 | plans/implementation/transit-tunnels/267-m11-receipt-family-accepted-id-drop-disposition-corrective.md | plans/closure/transit-tunnels/267-status.md |
+| 554 | closed | passed-local-obep-actions-reach-a-counted-consumer-destination-delivery-stopped | plans/implementation/transit-tunnels/554-the-router-must-terminate-its-own-outbound-tunnel.md | plans/closure/transit-tunnels/554-status.md |
 | 268 | passed | passed-m11-receipt-family-three-completions-zero-semantic-failures-path-divergence-falsified-exact-head-ci-green | plans/implementation/transit-tunnels/268-m11-receipt-family-acceptance-path-vs-lookup-path-divergence-corrective.md | plans/closure/transit-tunnels/268-status.md |
 
 ## 8. Cross-cutting requirements
@@ -528,14 +529,34 @@ unclaimed — no public participation is asserted by this closure. M12
 floodfill planning is now **dependency-ready**; opening it (registering an M12
 qualification plan) is a new scope decision, not a continuation of this chain.
 
-### Plan 554 — the router must terminate its own outbound tunnel endpoint (registered 2026-12-05)
+### Plan 554 — the router must terminate its own outbound tunnel endpoint (closed 2026-12-05)
 
 [Plan 554](../implementation/transit-tunnels/554-the-router-must-terminate-its-own-outbound-tunnel.md)
-is registered. Plan 502's closure recorded that the daemon has no production consumer for a
-**LOCAL** action and refuses with `NoLocalConsumer` (`crates/i2pr-daemon/src/transit_owner.rs:76`,
-returned at `:1414`). The plan composes that consumer over the existing owner, keeps public
-transit disabled and unadvertised, adds no listener, socket, task or dependency, and proves
-local delivery plus the remaining refusal in the controlled lane.
+is **closed** — `plans/closure/transit-tunnels/554-status.md`,
+`passed-local-obep-actions-reach-a-counted-consumer-destination-delivery-stopped`.
+Plan 502's closure recorded that the daemon had no production consumer for a **LOCAL**
+action, so every one refused with `NoLocalConsumer` (`crates/i2pr-daemon/src/transit_owner.rs:76`,
+returned at `:1413-1416`) — one opaque refusal, no counter, no statement of why.
+
+`TransitLocalConsumer` (`src/transit_local.rs`) is installed on the owner Plan 502 already
+built (`src/lib.rs:5104`), so **no listener, socket, task, timer, dependency or configuration
+key is added**. It delivers the one class this composition owns — a `DatabaseStore` carrying
+a `RouterInfo`, decoded through the same fail-closed netdb rule the reseed and floodfill
+paths use, inserted into the router's **own** validated store — and refuses everything else
+with three distinct counted reasons: `malformed-message`, `unsupported-body`,
+`store-unavailable`. The store's own decision is counted separately, so a delivery is never
+reported as a success the store did not make. Refusals are **counted, never logged per
+delivery**: any peer that reaches the OBEP can produce a LOCAL action, so a per-delivery line
+would be an amplification surface.
+
+**Destination-addressed delivery stopped at §14.** The only destination owner in this tree is
+`DestinationDispatcher`, constructed per SAM session (`src/sam/streams.rs:558`, `:572`), never
+by the router composition; reaching it from transit would make the router own a client
+dispatcher with its own lifecycle, queue and cancellation. So the destination class is a
+named `unsupported-body` refusal today, not a fake delivery. Lane
+`crates/i2pr-daemon/tests/transit_local_consumer.rs` 7/7, `m11_transit_live_owner` 41/41, and
+the regression row that an owner with **no** consumer still returns `NoLocalConsumer`.
+Transit stays disabled, non-advertised and unclaimed.
 
 ## 10. Risks and decision points
 

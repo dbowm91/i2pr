@@ -312,6 +312,12 @@ pub struct InspectionHandles {
     /// composition root (Plan 521). The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address or key.
     peer_test_live: Mutex<Option<Arc<PeerTestCounterCell>>>,
+    /// Live counters of this router's LOCAL transit delivery consumer,
+    /// published by the composition root (Plan 554). A LOCAL action can be
+    /// produced by any peer that reaches this router's OBEP, so the
+    /// counters — not a per-delivery log line — are the observation seam.
+    /// Counts and stable reason labels only: no peer, record or payload.
+    transit_local_live: Mutex<Option<Arc<crate::transit_local::LocalConsumerCounters>>>,
     /// Live counters of this router's relay-tag requests, published by the
     /// composition root (Plan 524). The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address, key
@@ -365,6 +371,7 @@ impl InspectionHandles {
             exploratory_driver_live: Mutex::new(None),
             peer_reconcile_live: Mutex::new(None),
             peer_test_live: Mutex::new(None),
+            transit_local_live: Mutex::new(None),
             introducer_request_live: Mutex::new(None),
             peer_pool_live: Mutex::new(None),
             self_publication_live: Mutex::new(None),
@@ -740,6 +747,43 @@ impl InspectionHandles {
             .lock()
             .ok()
             .and_then(|slot| slot.clone())
+    }
+
+    /// Plan 554: publishes the LOCAL transit delivery counters.
+    ///
+    /// Publishing is the composition root's privilege; the cell itself is
+    /// read-only for a reader. The cell is already atomic, so no lock is
+    /// added around a delivery and a reader never blocks the pump.
+    pub fn publish_transit_local_counters(
+        &self,
+        counters: Arc<crate::transit_local::LocalConsumerCounters>,
+    ) {
+        if let Ok(mut slot) = self.transit_local_live.lock() {
+            *slot = Some(counters);
+        }
+    }
+
+    /// Reads the published LOCAL transit delivery counter cell.
+    ///
+    /// A poisoned lock or an unpublished slot is a gap, never a zero: a
+    /// router that installed no consumer has "no consumer", not "zero
+    /// deliveries".
+    pub fn transit_local_counters(
+        &self,
+    ) -> Option<Arc<crate::transit_local::LocalConsumerCounters>> {
+        self.transit_local_live
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    /// Reads a point-in-time snapshot of the published LOCAL transit
+    /// delivery counters.
+    pub fn transit_local_counters_snapshot(
+        &self,
+    ) -> Option<crate::transit_local::LocalConsumerCounts> {
+        self.transit_local_counters()
+            .map(|counters| counters.snapshot())
     }
 
     /// Plan 524: publishes the cell the daemon product refreshes on its

@@ -1,6 +1,8 @@
 # 554 — the router must terminate its own outbound tunnel endpoint
 
-**Status: registered** (2026-12-05). **Subsystem:** transit-tunnels.
+**Status: closed** (2026-12-05; consumer installed, destination delivery stopped at §14).
+**Subsystem:** transit-tunnels. Closure: `plans/closure/transit-tunnels/554-status.md`
+(`passed-local-obep-actions-reach-a-counted-consumer-destination-delivery-stopped`).
 **Classification:** capability (LOCAL endpoint consumer), no advertisement.
 
 Long-term references: `GUARDRAILS.md`, `specs/CONFORMANCE.md` (M11 rows),

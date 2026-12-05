@@ -82,6 +82,7 @@ pub mod ssu2_qualification_receipts;
 pub mod ssu2_relay_drain;
 pub mod transit_compose;
 pub mod transit_composition;
+pub mod transit_local;
 pub mod transit_owner;
 pub mod transit_participation;
 pub mod transit_volume;
@@ -5071,6 +5072,38 @@ fn register_ssu2_service(
                             }
                         }
                     };
+                    // Plan 554: the LOCAL consumer for an OBEP delivery
+                    // action.
+                    //
+                    // A LOCAL action is produced by any peer that reaches
+                    // this router's OBEP, so the consumer is installed on the
+                    // owner that already exists: no listener, no socket and
+                    // no task are added, and the delivery runs on the pump
+                    // that produced the action. Without it every LOCAL action
+                    // fell through to `TransitLiveError::NoLocalConsumer`,
+                    // which is one opaque refusal with no counter and no
+                    // statement about why.
+                    //
+                    // What it can deliver is bounded by what this
+                    // composition owns: a `DatabaseStore` carrying a
+                    // `RouterInfo` goes into the router's **own** validated
+                    // store. A destination-addressed delivery has no
+                    // router-owned dispatcher here, so it is a distinct
+                    // counted refusal, not a silent drop and not a fake
+                    // delivery. See `plans/closure/transit-tunnels/554-status.md`.
+                    if let Some(owner) = transit_owner.as_mut()
+                        && let Some(handle) = bootstrap.as_ref()
+                    {
+                        let counters = Arc::new(
+                            crate::transit_local::LocalConsumerCounters::default(),
+                        );
+                        let mut consumer = crate::transit_local::TransitLocalConsumer::new(
+                            Arc::clone(handle),
+                            Arc::clone(&counters),
+                        );
+                        owner.install_local_sink(move |action| consumer.deliver(action));
+                        inspection.publish_transit_local_counters(Arc::clone(&counters));
+                    }
                     // Plan 502: the participation posture is published only
                     // when the owner exists, and it carries the **service's
                     // own** volume handle. A router that installed no owner
