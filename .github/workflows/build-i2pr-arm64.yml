@@ -47,6 +47,26 @@ name: Build i2pr arm64
 # a wire change: the far host still runs the same peer test with the same
 # opt-in, and now says what it is doing.
 #
+# Rebuilt for Plans 557-560 at d01644c5. Three things about that tree matter to
+# a lab run, and the third is a behaviour change this rebuild exists to
+# observe:
+#
+#   1. The transport address scope is an operator precondition. `public_bind`
+#      and `public_dial` are refused unless the profile is
+#      `controlled_loopback`, and every lab node runs
+#      `private_lan_qualification`, so a node's own log should **name** the
+#      refusal instead of quietly binding. A loopback test cannot show that on
+#      an arm64 host; a node can.
+#   2. `publish_bound_address` (Plan 558) is the same shape and should refuse
+#      the same way, for the same reason.
+#   3. The floodfill capability letter is now evidence-gated (Plan 560), so a
+#      node that used to publish `f` from configuration alone publishes
+#      **without** it unless it holds a verified advertisement record. Node A
+#      runs `[floodfill] enabled = true` and holds no such record, so this is
+#      the change the run is meant to see.
+#
+# The artifact is d01644c5 plus this comment: no wire change, no new key
+# enabled on any node, and no advertisement claimed anywhere.
 # Why a **logging** change is a behaviour change here. The lab proves
 # directions by reading each host's log, so a build that cannot say it dialled
 # is indistinguishable from a host that never dialled. Two diagnoses in the
