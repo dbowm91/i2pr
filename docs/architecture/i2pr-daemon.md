@@ -4831,3 +4831,27 @@ peer test remains in place for a router with only one peer. The work adds no
 wire change, dependency, operator key, or advertised capability; it is
 experimental, opt-in and unadvertised, with no stock-peer interoperability or
 production-readiness claim.
+
+## Plan 557's address-scope authority and Plan 558's publication authority
+
+The NTCP2 transport's bind and dial scope is now an operator precondition rather
+than a constant. Two keys, both default `false`, both valid only on the
+`controlled_loopback` profile:
+
+- `public_bind` admits a non-loopback unicast bind, checked by one predicate
+  (`operator_bind_address_permitted` in `ntcp2_activation.rs`) that the
+  activation gate, the configuration normalizer, `ssu2_socket_config_from` and
+  `Ssu2DaemonService::new_with_bandwidth` all call;
+- `public_dial` admits a globally routable unicast dial, checked by one rule
+  (`is_globally_routable_unicast` in `i2pr-runtime`) shared with
+  `Ssu2DialTarget::new_public`.
+
+A third key, `publish_bound_address`, is the publication authority. It is
+refused without `public_bind` and it does not advertise anything. The
+self-publication owner's dual path (`decide_ntcp2` / `apply_ntcp2` /
+`refresh_ntcp2`) attaches the address only when the authority is present, and
+`is_own_dual_record` lets the owner withdraw the record it installed. This
+composition binds no NTCP2 surface, so the authority is inert and the withholding
+is counted. See `plans/closure/network-participation/557-status.md` and
+`plans/closure/ntcp2-transport/558-status.md`.
+

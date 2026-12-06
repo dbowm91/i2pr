@@ -3129,3 +3129,44 @@ evidence = [
     "plans/implementation/network-participation/550-the-ssu2-three-party-peer-test-must-run-in-production.md",
 ]
 advertised = false
+
+[[surface]]
+id = "daemon.transport-address-scope-authority"
+protocol = "ssu2"
+structure = "operator-address-scope-bind-dial-separate-default-off"
+scope = "optional"
+status = "experimental"
+notes = "Plan 557 closed as `passed-operator-address-scope` per plans/closure/network-participation/557-status.md. Four permissions, four keys, all default `false`: `bind` and `dial` on each transport (this plan), and publication and advertisement which these keys explicitly do **not** grant. The bind authority is one predicate (`operator_bind_address_permitted`, crates/i2pr-daemon/src/ntcp2_activation.rs) and the network dial set is one rule (`is_globally_routable_unicast`, crates/i2pr-runtime/src/ntcp2_runtime.rs), used by `Ntcp2DialScope::Public` and `Ssu2DialTarget::new_public` alike. Both operator keys require the `controlled_loopback` profile; the private-LAN profiles are neither deprecated nor widened. Nothing is published or advertised: `router.version` stays `0.9.62` and no capability letter moves. Guarded by crates/i2pr-daemon/tests/transport_address_scope_boundary.rs (7 rules, 7 inverted probes) with the behavioural lane crates/i2pr-daemon/tests/transport_address_scope.rs."
+evidence = [
+    "crates/i2pr-daemon/src/config.rs",
+    "crates/i2pr-daemon/src/ntcp2_activation.rs",
+    "crates/i2pr-runtime/src/ntcp2_runtime.rs",
+    "crates/i2pr-runtime/src/ssu2_runtime.rs",
+    "crates/i2pr-daemon/src/router_i2np.rs",
+    "crates/i2pr-daemon/tests/transport_address_scope.rs",
+    "crates/i2pr-daemon/tests/transport_address_scope_boundary.rs",
+    "plans/implementation/network-participation/557-the-transports-address-scope-must-be-an-operator-precondition.md",
+    "plans/closure/network-participation/557-status.md",
+]
+advertised = false
+
+[[surface]]
+id = "ntcp2.published-address-authority"
+protocol = "ntcp2"
+structure = "operator-publication-authority-dual-transport-record"
+scope = "optional"
+status = "experimental"
+notes = "Plan 558 closed as `retained-publication-machinery-no-composed-transport` per plans/closure/ntcp2-transport/558-status.md. There is now a route by which an NTCP2 address can reach a published RouterInfo: `[transport.ntcp2] publish_bound_address`, default `false`, refused without `enabled`, the `controlled_loopback` profile and Plan 557's `public_bind`; the fourth netdb builder `build_with_published_dual_transport_addresses` with its own structural rule `is_published_ntcp2_address`; and the self-publication owner's `decide_ntcp2`/`apply_ntcp2`/`refresh_ntcp2`. The plain install form still refuses a record naming an NTCP2 address; only the runtime's scoped form accepts one, and it refuses an address that does not name the endpoint the socket actually bound. **The live composition binds no NTCP2 surface**, so with the authority set every cycle counts `withheld_no_bound_socket` and publishes the SSU2-only record: the route exists and is unused by construction. The interoperability matrix's NTCP2 rows stay `not claimed` — a publication path is not evidence that a stock router accepts what it publishes. Nothing is advertised."
+evidence = [
+    "crates/i2pr-netdb/src/local.rs",
+    "crates/i2pr-daemon/src/config.rs",
+    "crates/i2pr-daemon/src/self_publication.rs",
+    "crates/i2pr-daemon/src/router_i2np.rs",
+    "crates/i2pr-daemon/src/lib.rs",
+    "crates/i2pr-daemon/tests/ntcp2_publication.rs",
+    "crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs",
+    "plans/implementation/ntcp2-transport/558-an-ntcp2-address-must-be-publishable.md",
+    "plans/closure/ntcp2-transport/558-status.md",
+]
+advertised = false
+

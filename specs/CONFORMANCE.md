@@ -5232,3 +5232,41 @@ default composes no NTCP2 owner; an NTCP2 address stays inside a qualification
 profile whose scope admits no public literal; no publication path can carry one
 to a peer; and the inventory and this matrix state the posture -- `pending` is
 refused, and `passed` requires a closure record that exists on disk.
+
+### Forward correction (Plans 557 and 558, 2026-12-06)
+
+The decision above is unchanged and its closure record is not edited
+(`plans/closure/ntcp2-transport/553-status.md` keeps
+`decided-ssu2-only-production-posture`). Two later plans change what the tree
+does around it, and both are recorded here rather than folded into the decision,
+because a decision is a fact about evidence and these are facts about code.
+
+**Plan 557 — a non-loopback scope exists.** `[transport.ntcp2] public_bind` and
+`[transport.ntcp2] public_dial` (and the SSU2 pair) admit a non-loopback unicast
+bind and a globally routable unicast dial. Both default `false`, both require the
+`controlled_loopback` profile, and neither publishes or advertises anything
+(`plans/closure/network-participation/557-status.md`). The sentence above that
+"no scope admits a publicly routable literal" is therefore no longer true of the
+`Public` dial scope; it remains true of every default and of every other scope.
+
+**Plan 558 — an NTCP2 address is publishable.** The self-publication owner now has
+a dual-transport path, and a fourth netdb builder
+(`build_with_published_dual_transport_addresses`) signs one qualified SSU2
+address plus one NTCP2 address under its own structural rule
+(`is_published_ntcp2_address`). It is reached only through the operator's
+`[transport.ntcp2] publish_bound_address` authority, which is refused without
+`public_bind`, and the record is installed only through the runtime's scoped
+form, which refuses an NTCP2 address that does not name the endpoint the socket
+actually bound (`plans/closure/ntcp2-transport/558-status.md`).
+
+What this does **not** change is the posture, and the reason is worth stating
+plainly: **this workspace composes no NTCP2 transport service**, so there is no
+bound NTCP2 endpoint for the authority to name. With the authority set, every
+publication cycle counts `withheld_no_bound_socket` and publishes the SSU2-only
+record. The route exists and is unused by construction — which is the point of
+building it before a transport needs it.
+
+The matrix's NTCP2 rows stay `not claimed`. A publication path is not evidence
+that a stock router accepts what it publishes, and the two rows need a stock peer
+that selected this router. `router.version` stays `0.9.62` and no inventory
+surface gains `advertised = true`.

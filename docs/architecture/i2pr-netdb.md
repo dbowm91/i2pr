@@ -1691,3 +1691,22 @@ no async function, no socket, no filesystem, no clock, no task.
 - [i2pr-storage.md](i2pr-storage.md) — identity and the raw-byte cache seam.
 - [dependency-graph.md](dependency-graph.md) and
   [overview.md](overview.md) — crate index and allowlist.
+
+## The publishable dual-transport builder (Plan 558)
+
+`build_with_published_dual_transport_addresses` is the fourth builder and the
+only one whose contract says the record may travel. Its two addresses are
+qualified by two rules: the SSU2 address by `is_qualified_ssu2_address`, as
+before, and the NTCP2 address by `is_published_ntcp2_address`, which is
+**structural only** — style, `v == 2`, exactly the five options `host`, `port`,
+`v`, `s`, `i`, a host literal with no scheme, path, port or whitespace, a
+non-zero port and non-empty keys. It refuses a refusal reason of its own
+(`InvalidPublishedTransportAddresses`) rather than reusing the controlled form's,
+because the controlled form's addresses are fixed loopback endpoints that must
+never travel and this form's are published.
+
+Address **scope** is not this crate's question: it is runtime-neutral and keeps no
+`std::net` dependency, so it asks the structural question and leaves "is this the
+endpoint the socket actually bound, inside the authorized scope?" to
+`Ssu2RuntimeService::install_scoped_dual_router_info`, which can answer it.
+

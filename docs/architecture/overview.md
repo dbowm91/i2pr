@@ -820,6 +820,12 @@ This section summarizes; the binding records are `plans/registry.md`
 anonymity claim. `docs/adr/0042-production-posture.md` defines the
 production gate and the advertisement ladder; every row's closure
 column names a record that exists on disk and governs today's tree.
+`docs/adr/0043-public-participation-envelope.md` supersedes ADR 0042
+**D5 only**: it puts NTCP2 in scope as an *evidence-gated* transport,
+defines three reach tiers and four separate permissions, and makes
+advertisement a permit that refuses. It flips no default — every
+transport surface stays disabled, `router.version` stays `0.9.62`, and
+the advertised set stays empty.
 
 | Area | Proven (bounded scope) | Not claimed / debt | Closure authority |
 | --- | --- | --- | --- |

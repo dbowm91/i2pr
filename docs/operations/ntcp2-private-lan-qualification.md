@@ -308,3 +308,33 @@ architecture description of the configuration surface and the activation gate
 is in [`docs/architecture/i2pr-daemon.md`](../architecture/i2pr-daemon.md); the
 runtime-side address scope is in
 [`docs/architecture/i2pr-runtime.md`](../architecture/i2pr-runtime.md).
+
+## A qualification artifact is not a published record
+
+Until Plan 558 the only NTCP2 records this tree could build were **qualification
+artifacts**, and the distinction matters because the two have different contracts:
+
+| | Qualification artifact | Published record |
+| --- | --- | --- |
+| Built by | `generate_controlled_ntcp2_router_info` / `generate_scoped_dual_transport_router_info` (crates/i2pr-daemon/src/router_i2np.rs) | `build_with_published_dual_transport_addresses` (crates/i2pr-netdb/src/local.rs), reached only through `SelfPublicationOwner::decide_ntcp2` |
+| Authority | the qualification profile | `[transport.ntcp2] publish_bound_address`, refused without `public_bind` |
+| May travel | **no** — held locally, handed to a lab peer out of band | yes, once the runtime's scoped install form admits the endpoint |
+| Address scope | the profile's own (loopback, or RFC1918) | any non-loopback unicast literal, re-checked against the endpoint the socket bound |
+
+The private-LAN record keeps its never-published contract. Relaxing it to "because
+it is already built and already signed" is exactly the shortcut Plan 496 forbids:
+it would put an RFC1918 address into a NetDB the operator never authorized.
+
+`publish_bound_address` is an **assertion**, not evidence. Until Plan 559's
+corroboration is measured at a non-loopback scope, an address published under it is
+published because the operator said the host is reachable there, and a wrong
+assertion costs the router its place in peers' NetDBs.
+
+### What happens today
+
+This workspace composes no NTCP2 transport service, so there is no bound NTCP2
+endpoint for the authority to name. With `publish_bound_address = true` the
+publication cycle counts `withheld_no_bound_socket` and publishes the SSU2-only
+record. That is the designed behaviour, not a fault: an authority is not an address,
+and a record naming an endpoint with no socket behind it is a false claim.
+

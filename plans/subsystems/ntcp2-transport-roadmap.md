@@ -175,6 +175,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 475 | closed | `closed-java-two-role-authenticated-product-and-reply` | `plans/implementation/ntcp2-transport/475-java-comm-system-send-and-sessioncreated-boundaries.md` | `plans/closure/ntcp2-transport/475-status.md`: pinned Java stock StoreJob → authenticated i2pr Store/DeliveryStatus and independent fresh i2pr lookup → Java handling/correlated reply passed; complete floor passed |
 | 496 | passed (source substrate) | `passed-ntcp2-private-lan-operator-profile-and-gate-aware-activation` | `plans/implementation/ntcp2-transport/496-ntcp2-private-lan-operator-profile-and-gate-aware-activation.md` | `plans/closure/ntcp2-transport/496-status.md`: the source-side activation substrate Plan 435 is waiting on — a default-off RFC1918-only NTCP2 operator profile mirroring Plan 453's SSU2 precedent, a profile-scoped `Ntcp2DialScope` dial admission, a socket-derived dual-transport RouterInfo held locally and never published, and a pure profile-aware activation gate replacing Plan 101's blanket loopback refusal with an equally strict per-reason refusal set; the shipped `i2pr` binary bound the operator's real RFC1918 endpoint on both transports in the environment-gated row. Advertises nothing; Plan 435 stays blocked on the external two-family evidence |
 | 553 | closed | `decided-ssu2-only-production-posture` | `plans/implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md` | `plans/closure/ntcp2-transport/553-status.md`: the decision audit of 099/424/446/455/456/459/460 finds no new mechanism, so the single controlled attempt was not spent; the tree records SSU2-only for production — no NTCP2 address in a published RouterInfo, nothing advertised, and the interoperability matrix states the posture instead of `pending`; guard `crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs` |
+| 558 | retained | `retained-publication-machinery-no-composed-transport` | `plans/implementation/ntcp2-transport/558-an-ntcp2-address-must-be-publishable.md` | `plans/closure/ntcp2-transport/558-status.md`: the fourth builder, the `publish_bound_address` authority and the owner's dual path are delivered and guarded; the live composition binds no NTCP2 surface, so the authority is inert and counts `withheld_no_bound_socket` |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
@@ -230,6 +231,21 @@ plan audits the closures, localizes the failure against the pinned i2pd offline,
 most one controlled attempt if a **new** mechanism is identified, and otherwise records an
 explicit SSU2-only production posture with a guard that no NTCP2 address is ever published
 while the transport is unqualified.
+
+### Plan 558 — an NTCP2 address must be publishable (registered 2026-12-06)
+
+ADR 0043 supersedes ADR 0042 decision D5: NTCP2 moves from *explicitly out of scope* to *in
+scope and evidence-gated*. Plan 553's closure stands unchanged —
+`decided-ssu2-only-production-posture` is still the posture, and the interoperability matrix
+rows stay `not claimed` — but the tree no longer treats "no path to a claim" as a reason not to
+build the path. Plan 558 owns that path: the four independent refusals Plan 553 localized
+(`build_with_ssu2_address`, the single-transport generator's non-loopback refusal, the scoped
+generator's local-only contract, and the plain install form's `ntcp2_addresses.is_empty()`).
+It depends on Plan 546 (publication authority) and Plan 557 (a non-loopback scope), consumes the
+key material the private-LAN profile already persists, and leaves rotation, backup and versioned
+storage to Plan 435. It must **re-derive Plan 553's guard rule by rule** rather than delete one.
+Publication is still not interoperability evidence: an address a stock peer never accepts proves
+nothing about the stock peer.
 
 ## 8. Cross-cutting requirements
 

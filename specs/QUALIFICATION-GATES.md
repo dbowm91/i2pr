@@ -2546,3 +2546,34 @@ caller-supplied signer; no task, socket or timer and one `drive` call; and an
 unadvertised, unexpanded surface. Plan 521's `peer_test_role_boundary.rs`
 remains its own guard for the separate I2NP peer test and is not substituted
 here.
+
+## The address-scope envelope: four permissions, four keys (Plans 557, 558, 546, 560)
+
+This section replaces the placeholder note that pointed at "a plan-of-record"
+for the two qualification-profile enums. The plans exist and two of them have
+closed.
+
+| Permission | NTCP2 key | SSU2 key | Refused when | Closure |
+| --- | --- | --- | --- | --- |
+| `bind` | `[transport.ntcp2] public_bind` | `[ssu2] public_bind` | the profile is not `controlled_loopback`, or the literal is loopback / unspecified / multicast / broadcast / IPv4-mapped | 557 |
+| `dial` | `[transport.ntcp2] public_dial` | `[ssu2] public_dial` | the profile is not `controlled_loopback`, or the literal is not globally routable unicast | 557 |
+| `publish` | `[transport.ntcp2] publish_bound_address` | `[ssu2] publish_bound_address` | disabled, a non-controlled profile, or the fn is not confirmed reachable | 558 / 546 |
+| `advertise` | — | — | no key exists; a capability claim needs a verified evidence record | 560 |
+
+Three rules hold the envelope together, and each has a guard:
+
+1. **Granting one permission never widens another.** The NTCP2 activation gate
+   reads neither `publish_bound_address` nor `advertise`; the bind selector reads
+   no dial key; the dial selector reads no bind key
+   (`crates/i2pr-daemon/tests/transport_address_scope_boundary.rs`).
+2. **The private-LAN profiles are neither deprecated nor widened.** Both operator
+   keys are refused on `private_lan_qualification` with a field-specific reason,
+   and the profile's own RFC1918 admission sets are asserted unchanged.
+3. **The defaults grant nothing.** All four default functions return `false`, and
+   a guard asserts it from the source, with an inverted probe per default.
+
+What the envelope does **not** do is publish an address or claim a capability.
+On the authorized private LAN every advertisement is refused by design, and a
+published NTCP2 address does not move an interoperability row: the rows stay
+`not claimed` until a stock peer selects this router.
+
