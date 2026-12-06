@@ -210,7 +210,16 @@ missing host:
    is refused outside `controlled_loopback`. Every lab node runs
    `private_lan_qualification`, so the lab cannot express the key at all. Measuring
    WP8 needs a `controlled_loopback` node with `public_bind` set — a different
-   configuration and its own run, not a re-run of the mesh.
+   configuration and its own run, not a re-run of the mesh. **Measured on
+   2026-12-06 rather than inferred:** on node A (arm64,
+   `private_lan_qualification`) a config with `[transport.ntcp2] public_bind =
+   true` exits **12** with `invalid transport.ntcp2.public_bind: the operator
+   address-scope keys require the controlled_loopback profile; the
+   private_lan_qualification profile is not widened`, and one with
+   `publish_bound_address = true` exits **12** with `publishing the bound
+   address requires the controlled_loopback profile; the private_lan_qualification
+   record is never published`. The refusal is the evidence, and it is stronger
+   than the source reading it replaces.
 3. **Even a completed run could not reach R2-LAN.** That tier needs a peer's real
    `DeliveryStatus`, and a private LAN has no floodfill target
    (`is_publicly_routable_host` refuses `is_private`), so publication ends

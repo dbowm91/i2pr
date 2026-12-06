@@ -141,12 +141,34 @@ simulation.
 **What is deliberately not claimed.** (a) The **code under test is Plan 550's
 tree** (`f99379d9`), not this plan's; this plan changed no production file, so
 what it contributes to WP8 is the lane and guard that pin the property the run
-exercised. (b) The tracker **does not expose class composition**, so no
-per-class attribution is claimed from the live node — which class each transition
-added is not observable, and that is Plan 547's Medium finding, not a new
-inference. The attribution *mechanism* is pinned by this plan's lane
-(`a_completed_attributed_verdict_produces_exactly_one_class`), not by the log.
+exercised. (b) **Per-class attribution is claimed only where the log carries it.** The
+2026-12-06 run does carry it — every transition line names
+`supporting_class_set` — so §4.1 names the class each rung added. What the
+tracker still does not expose is the composition of a *steady-state* snapshot;
+only the transition lines carry the set. That narrower gap is Plan 547's Medium
+finding. The attribution *mechanism* is additionally pinned by this plan's lane
+(`a_completed_attributed_verdict_produces_exactly_one_class`).
 (c) **No two-party substitute was used or would have been accepted.**
+
+### 4.1 Same-tree confirmation (2026-12-06)
+
+The table above is Plan 550's window on Plan 550's tree. The same property was
+then measured on **this tree** — `5226a192`, the commit the Plans 557-560
+artifact was built from — with all three lab nodes running at once. Record:
+`plans/diagnostics/2026-12-06-three-node-private-lan-address-scope-and-evidence.md`.
+
+Every node climbed the same ladder, and the transition line names the class each
+rung added:
+
+| Transition | `supporting_classes` | `supporting_class_set` | Still missing |
+| --- | --- | --- | --- |
+| `None -> ObservedUnconfirmed` | 1 | `local-configured-bind` | 4 |
+| `-> CandidateReachable` | 2 | `+authenticated-peer-observed-address` | 3 |
+| `-> Reachable` | 3 | `+peer-test-result` | 2 |
+
+`validated-path` and `relay-firewalled-signal` stayed missing on all three
+nodes, so three of five classes is this topology's ceiling — the state is
+`Reachable`, not more.
 
 ## 5. ADR 0043 D3 tier reached
 

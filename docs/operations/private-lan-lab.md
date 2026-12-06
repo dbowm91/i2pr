@@ -80,6 +80,14 @@ in both directions on every pair, a converged three-node mesh, and - with
 `direct_reachability_confirmed` and the router's own reachability reaching `Reachable`
 on an RFC1918 bind.
 
+Measured on 2026-12-06, on the tree Plans 557-560 were closed against
+([the three-node address-scope record](../../plans/diagnostics/2026-12-06-three-node-private-lan-address-scope-and-evidence.md)):
+9 of 9 three-party peer tests confirmed across the three nodes in a 30-minute
+window, and the **negative** results that matter more - the three operator keys
+(`public_bind` on both transports, `publish_bound_address`) refused with exit 12
+under `private_lan_qualification`, the capability letter withheld on the one node
+that requests the floodfill role, and nothing logged on the two that do not.
+
 What it cannot measure:
 
 - **No floodfill.** `is_publicly_routable_host` refuses `is_private()`, so no node can

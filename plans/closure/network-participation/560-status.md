@@ -10,13 +10,14 @@ independent families, and the authorized private LAN cannot produce that. The
 advertised set stays empty. This is the designed outcome, not a defect.
 
 - Plan: `plans/implementation/network-participation/560-advertisement-must-be-evidence-gated.md`
-- Implementation: working tree, uncommitted in this session (new
+- Implementation: committed at `7bd0c7c0` (new
   `crates/i2pr-daemon/src/advertisement.rs` and
   `crates/i2pr-daemon/tests/advertisement_evidence_boundary.rs`; edits to
   `cli.rs`, `main.rs`, `error.rs`, `floodfill.rs`, and the minimal dispatch in `lib.rs`).
-- Depends on: Plans 557 (closed), 558 (retained), 559 (retained, superseded by
-  547/550), and the stock-peer evidence Plans 434/435 own — **which does not
-  exist and which this LAN cannot produce**.
+- Depends on: Plans 557 (closed, `passed-operator-address-scope`), 558 (retained),
+  559 (`passed-non-loopback-reachability-corroboration`), and the stock-peer
+  evidence Plans 434/435 own — **which does not exist and which this LAN cannot
+  produce**.
 
 ## Two plan premises reconciled, not implemented
 
@@ -231,6 +232,26 @@ record it carries `f`.
 workspace test suite, and every external/interop lane. This session owned one
 crate; the workspace floor belongs to the composition pass, and the external
 lanes cannot pass on this host for reasons unrelated to this plan.
+
+**Superseded on the first clause by the composition pass:** the workspace floor
+has since run green on this tree — `cargo test --locked --workspace --all-targets
+-- --test-threads=1` reports **7111 passed, 0 failed, 273 targets**, and
+`cargo fmt`, `cargo check`, `cargo clippy -D warnings`, the doc build with
+`RUSTDOCFLAGS="-D warnings"`, and `cargo deny check advisories bans sources` all
+pass. The external/interop lanes remain unrun, as stated.
+
+### Measured on the lab (2026-12-06, tree `5226a192`)
+
+| Fact | Value |
+| --- | --- |
+| `i2pr advertisement verify --config ~/i2pr-lan.toml`, node A (arm64) | exit **12** — `advertisement refused: no-record (rows=0, families=0, inbound_families=0, declared_tier=none)` |
+| `capability letter withheld: no verified advertisement evidence reason="no-record"`, node A (requests the floodfill role) | **1** |
+| the same line on nodes B and C (request no role) | **0** |
+| `RefusedNoTarget` | **1** per node |
+
+The control matters more than the count: the rule fires on a **claim**, not on
+every router. A node that never asks for the role logs nothing, so the gate did
+not acquire a broader meaning on its way into the daemon.
 
 ## Invariants (plan §4), one line each
 
