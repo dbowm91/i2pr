@@ -194,14 +194,15 @@ this one's.
 
 ## Implementation status (2026-12-06)
 
-Four plans deliver this decision. Two are implemented and two are in flight; this
-section records what the tree does, not what the decision intends.
+Five plans deliver this decision, and all five are closed; this section records
+what the tree does, not what the decision intends.
 
 | Decision | Delivering plan | State |
 | --- | --- | --- |
-| D1 — the reach tiers | 557 | R1 (loopback) is unchanged; R2-LAN and R2-public are **reachable in configuration** but measured on nothing, because no authorized non-loopback host pair was available |
+| D1 — the reach tiers | 557 | R1 (loopback) is unchanged. **R2-LAN is measured** (561, 2026-12-06): see the D3 R2 row. R2-public is reachable in configuration and measured on nothing, because the authorized hosts hold no globally routable address |
 | D2 — four permissions, four keys | 557 (bind/dial), 558/546 (publish), 560 (advertise) | `bind` and `dial` are implemented on both transports; `publish` is implemented for NTCP2 (558) and SSU2 (546); `advertise` is a refusing permit (560). No key widens another and every default is `false` |
-| D3 R2 — corroboration | 559 | The three-party SSU2 peer test is the producer; the owner is built from `ssu2.peer_test` alone. A two-host pair cannot complete a three-party test, so R2-LAN is at best reached and is recorded blocked, not passed |
+| D3 R2 — corroboration | 559 | The three-party SSU2 peer test is the producer; the owner is built from `ssu2.peer_test` alone. Measured on the three-node lab: every node climbed to `Reachable` with three supporting classes on an RFC1918 bind |
+| D3 R2-LAN — a peer's `DeliveryStatus` | 561 | **Measured.** With `[floodfill] lab_peers` (ADR 0044) the lab has publication targets without a capability letter: B and C published records whose exported bytes carry their own RFC1918 address and collected three peer `DeliveryStatus` acknowledgements (`acknowledged by the network`), and two nodes admitted a listed peer's store while their role was `Disabled`. R2-public and R3 remain unmeasured |
 | D3 R3 — a stock peer selected this router | none | Not attempted and not attemptable on a private LAN. This is the predicate every advertisement refusal returns |
 | D5 — a gated advertisement ladder | 560 | One rule with two callers, a typed refusal per unmet predicate, and a permit constructible only by the rule. **No advertisement issued**: `router.version` is `0.9.62` and the inventory's advertised count is zero |
 

@@ -117,11 +117,17 @@ What it cannot measure:
 - **A floodfill advertisement.** `is_publicly_routable_host` refuses `is_private()`, so no
   node can advertise `f`. The lab exchange is not an advertisement: a router with the key
   set stays invisible as a floodfill to every peer that has not listed it.
-- **ADR 0043 R2-LAN is measurable now, and not yet measured.** A listed peer's
-  `DeliveryStatus` is exactly what the rung needs, but the 2026-12-06 record predates this
-  key, so the rung stays unrecorded until Plan 561's WP7 measurement runs on a rebuilt
-  artifact. A lab confirmation is **not** R3 evidence: the advertisement rule's rows must
-  name a reference family.
+- **ADR 0043 R2-LAN is measured** (Plan 561, 2026-12-06, 19:58-20:44Z). With every node
+  listing the other two, nodes B and C published records whose exported bytes contain their
+  own RFC1918 address and collected **three** peer `DeliveryStatus` acknowledgements
+  (`Published { targets: 2, accepted: 2 | 1 }`, then `acknowledged by the network`), where
+  before this key every lab publication ended `RefusedNoTarget` with **zero** targets. Two
+  nodes admitted a listed peer's RouterInfo store while their own role was `Disabled` and
+  answered it. Node A's own acknowledgement was **not** observed in that window (its store
+  was emitted and retransmitted but never answered after a restart), and the publication
+  tick can skip its own period; both are recorded in
+  `plans/closure/floodfill/561-status.md` as findings, not fixed there. A lab confirmation
+  is **not** R3 evidence: the advertisement rule's rows must name a reference family.
 - **No stock-peer admission.** i2pd and Java I2P admission is the Plan 431/493 lane,
   and needs the pinned reference peers, not these nodes.
 - **No public reachability claim, ever.** The addresses are RFC1918 and the publication

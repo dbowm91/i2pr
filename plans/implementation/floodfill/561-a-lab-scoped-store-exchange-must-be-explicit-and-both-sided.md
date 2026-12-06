@@ -125,9 +125,14 @@ Plan 546's, 557's, 558's, 559's or 560's keys; public-network participation.
   lookup under a lab set still answering `Disabled`.
 - **WP6** — guard `crates/i2pr-daemon/tests/lab_store_exchange_boundary.rs`: rules 1-7
   above, each with an inverted probe that fails when the rule is broken.
-- **WP7** — measurement on the three-node lab: A publishes to a listed peer, the peer
-  acknowledges, `validated-path` becomes the fourth class, and R2-LAN is recorded with
-  sanitized counts.
+- **WP7** — measurement on the three-node lab: a listed peer receives the store and
+  acknowledges with a `DeliveryStatus`, and R2-LAN is recorded with sanitized counts.
+  **Corrected at closure:** the acknowledgement is *not* a reachability class.
+  `validated-path` is a separate SSU2 path-revalidation signal and legitimately stayed
+  missing; the acknowledgement is logged as
+  `router RouterInfo publication acknowledged by the network`. See
+  `plans/closure/floodfill/561-status.md` §7 — the measurement is recorded there as it
+  actually behaved, including the two open findings.
 
 ## 8. Failure, cancellation, restart, contention
 
