@@ -36,6 +36,17 @@ pub enum Command {
         #[command(subcommand)]
         command: ReseedAnchorsCommand,
     },
+    /// Verify the advertisement evidence record without touching the network.
+    ///
+    /// Plan 560: this is the operator's pre-flight for a capability claim. It
+    /// applies exactly the rule the daemon's capability seam applies, reports
+    /// counts and stable refusal labels only, and never issues a permit on the
+    /// strength of configuration.
+    Advertisement {
+        /// Nested advertisement command.
+        #[command(subcommand)]
+        command: AdvertisementCommand,
+    },
     /// Report the router's own health from its data directory, offline.
     ///
     /// Plan 555: this is the operator's surface. It opens no listener, makes
@@ -59,6 +70,26 @@ pub enum ReseedAnchorsCommand {
 /// Arguments for `reseed-anchors verify`.
 #[derive(Debug, Args)]
 pub struct ReseedAnchorsVerifyArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
+}
+
+/// Offline advertisement-evidence operations.
+#[derive(Debug, Subcommand)]
+pub enum AdvertisementCommand {
+    /// Verify the router's evidence record against the advertisement rule.
+    ///
+    /// This is the pre-flight an operator runs **before** `i2pr run`: it
+    /// applies the same single rule the daemon applies at its capability
+    /// seam, and reports one stable label for the first unmet predicate. It
+    /// makes no network call and writes nothing.
+    Verify(AdvertisementVerifyArgs),
+}
+
+/// Arguments for `advertisement verify`.
+#[derive(Debug, Args)]
+pub struct AdvertisementVerifyArgs {
     /// Configuration TOML path.
     #[arg(long)]
     pub config: PathBuf,

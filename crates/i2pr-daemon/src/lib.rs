@@ -8,6 +8,7 @@
 
 pub mod addressbook;
 mod addressbook_fetch;
+pub mod advertisement;
 pub mod app_gateway;
 pub mod app_manager_bridge;
 pub mod app_runtime;
@@ -99,8 +100,8 @@ pub use netdb_seam::{
 pub use sam::{SamServiceError, SamServiceState, StreamingPools};
 
 use cli::{
-    CheckConfigArgs, Cli, Command, HealthArgs, IdentityCommand, ReseedAnchorsCommand,
-    ReseedAnchorsVerifyArgs, RunArgs,
+    AdvertisementCommand, AdvertisementVerifyArgs, CheckConfigArgs, Cli, Command, HealthArgs,
+    IdentityCommand, ReseedAnchorsCommand, ReseedAnchorsVerifyArgs, RunArgs,
 };
 use config::Config;
 use i2pr_crypto::{OsRng, RouterIdentityBundle};
@@ -639,6 +640,19 @@ pub enum CommandOutcome {
         /// Refusals, one per stable reason, sorted by label.
         refusals: Vec<bootstrap::AnchorRefusalCount>,
     },
+    /// Plan 560: the advertisement evidence record was verified offline.
+    ///
+    /// The counts are what the same read of the same record produced, and the
+    /// tier is the rung the record satisfied. This outcome exists only when
+    /// the rule issued a permit; a refusal leaves as
+    /// `DaemonError::AdvertisementRefused` so a script cannot read it as an
+    /// admission.
+    AdvertisementVerified {
+        /// Counts from the one read of the record.
+        counts: advertisement::AdvertisementEvidenceCounts,
+        /// The rung the record satisfied.
+        tier: advertisement::AdvertisementTier,
+    },
     /// Plan 555: the offline health report.
     ///
     /// Carries counts and stable labels only. An empty peer set is *data*,
@@ -721,6 +735,37 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
                 verified,
                 refusals,
             })
+        }
+        Command::Advertisement {
+            command: AdvertisementCommand::Verify(AdvertisementVerifyArgs { config }),
+        } => {
+            // Plan 560: the pre-flight runs the **same** rule, over the **same**
+            // record path, that the daemon's capability seam runs. Nothing is
+            // bound, dialed, spawned or written; the record is one bounded
+            // read. A refusal is an error here because a script must not be
+            // able to read an inadmissible record as an admission.
+            let config = Config::load(&config)?;
+            let record = advertisement::evidence_record_path(&config.router.data_dir);
+            let store = IdentityStore::in_data_dir(&config.router.data_dir);
+            // The record names the router it is evidence for, so the rule
+            // needs this router's own hash to decide `foreign-identity`.
+            let bundle = store
+                .load()
+                .map_err(|_| DaemonError::AdvertisementIdentityMissing)?;
+            let subject = bundle
+                .identity()
+                .hash()
+                .map_err(|_| DaemonError::AdvertisementIdentityMissing)?;
+            let verification =
+                advertisement::verify_advertisement_evidence(Some(&record), &subject);
+            let counts = verification.counts();
+            match verification.verdict() {
+                Ok(permit) => Ok(CommandOutcome::AdvertisementVerified {
+                    counts,
+                    tier: permit.tier(),
+                }),
+                Err(refusal) => Err(DaemonError::AdvertisementRefused { refusal, counts }),
+            }
         }
         Command::Health(HealthArgs { config }) => {
             // Plan 555: offline by construction. The report is built from the

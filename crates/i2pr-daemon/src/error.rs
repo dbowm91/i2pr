@@ -123,6 +123,38 @@ pub enum DaemonError {
         /// Refusals, one per stable reason.
         refusals: Vec<crate::bootstrap::AnchorRefusalCount>,
     },
+    /// Plan 560: `i2pr advertisement verify` found no admissible evidence.
+    ///
+    /// The message names the first unmet predicate plus the counts the same
+    /// read produced, so the operator can tell an absent record from a record
+    /// that reached the wrong rung. It never names the record path, a key, a
+    /// hash or a peer: the pre-flight and the router's own log speak the same
+    /// vocabulary.
+    #[error(
+        "advertisement refused: {} (rows={}, families={}, inbound_families={}, declared_tier={})",
+        .refusal.label(),
+        .counts.rows,
+        .counts.families,
+        .counts.inbound_families,
+        .counts.declared_tier.map(|tier| tier.label()).unwrap_or("none")
+    )]
+    AdvertisementRefused {
+        /// The first unmet predicate.
+        refusal: crate::advertisement::AdvertisementRefusal,
+        /// Counts from the same read of the record.
+        counts: crate::advertisement::AdvertisementEvidenceCounts,
+    },
+    /// Plan 560: the advertisement pre-flight could not load this router's
+    /// identity.
+    ///
+    /// An evidence record is bound to one router, so verification cannot
+    /// decide `foreign-identity` without the router's own hash. A missing key
+    /// file is the identity category, not a configuration defect: no
+    /// configuration value is wrong, the state it points at is absent.
+    #[error(
+        "advertisement evidence cannot be matched to this router: the router identity is missing or invalid; run `i2pr identity generate` first"
+    )]
+    AdvertisementIdentityMissing,
     /// Plan 555: `i2pr health` found no usable router identity.
     ///
     /// The health report itself is not an error: an empty peer set is a
@@ -166,6 +198,15 @@ impl DaemonError {
             // configuration defect, not a runtime failure: no network call
             // was made and no state was written.
             Self::AnchorsRefused { .. } => ExitCode::ConfigSemantic,
+            // Plan 560: the record was read and refused by a named predicate.
+            // No network call was made and no state was written, so this is a
+            // semantic verdict, not a runtime failure. A refusal is data the
+            // operator must see; it is never silently upgraded to success.
+            Self::AdvertisementRefused { .. } => ExitCode::ConfigSemantic,
+            // A pre-flight without an identity cannot match the record to this
+            // router at all, which is the identity category -- the same
+            // category `i2pr health` uses for a missing key file.
+            Self::AdvertisementIdentityMissing => ExitCode::RuntimeIdentity,
             // The identity category, not the configuration category: the
             // configuration is valid, the state it points at is not.
             Self::HealthIdentityMissing => ExitCode::RuntimeIdentity,

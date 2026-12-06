@@ -1,6 +1,7 @@
 //! Controlled floodfill role composition. Normal daemon configuration never constructs a permit.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ use i2pr_proto::{
     I2npMessage, Mapping, OpaqueMessageBody, RouterAddress, RouterInfo, TunnelGatewayMessage,
 };
 use i2pr_transport::{LinkId, PeerId};
+
+use crate::advertisement::{AdvertisementClaim, verify_advertisement_evidence};
 
 /// Builds a class-bearing floodfill record only after the healthy shared
 /// shaper, active floodfill role, and qualified SSU2 address all pass their
@@ -721,6 +724,7 @@ pub async fn activate_controlled(
         snapshot,
         address: material.address.clone(),
         reachability_proof: Some(reachability_proof),
+        capability: CapabilityForm::Qualification,
         service,
         wall_now_ms: params.wall_now_ms,
     });
@@ -1099,7 +1103,14 @@ pub fn evaluate_normal_eligibility(
 pub struct PreparedNormalActivation {
     /// The opaque advertisement permit minted by the role controller.
     pub permit: i2pr_netdb::FloodfillAdvertisementPermit,
-    /// The encoded floodfill RouterInfo bytes (`caps=f`).
+    /// Plan 560: what the capability claim rests on.
+    ///
+    /// `Evidenced` means `router_info` carries `caps=f`; `Withheld` means it
+    /// was built in the withdrawal form, which keeps the qualified address and
+    /// drops the capability letter.
+    pub claim: AdvertisementClaim,
+    /// The encoded RouterInfo this activation installs: `caps=f` only when
+    /// the claim is evidenced.
     pub router_info: Vec<u8>,
     /// The publicly reachable SSU2 address the record advertises.
     pub address: i2pr_proto::RouterAddress,
@@ -1113,6 +1124,7 @@ pub fn prepare_normal_activation(
     bundle: &i2pr_crypto::RouterIdentityBundle,
     intent: bool,
     readiness: &NormalReadiness<'_>,
+    evidence: Option<&Path>,
 ) -> Result<PreparedNormalActivation, NormalActivationError> {
     if !intent {
         return Err(NormalActivationError::NotRequested);
@@ -1142,20 +1154,40 @@ pub fn prepare_normal_activation(
         coordinator.fail_activation();
         NormalActivationError::ActivationFailed
     })?;
-    let built = i2pr_netdb::LocalRouterInfoBuilder::new(bundle)
-        .build_floodfill(
-            Date::from_millis(readiness.wall_now_ms),
-            controlled_router_options().map_err(|error| {
+    // Plan 560: `f` is a capability claim, so it is asserted only through the
+    // advertisement rule. Without a permit the same qualified address is
+    // rebuilt in the withdrawal form: the route survives, the letter does not.
+    // A refusal degrades the claim and never aborts the activation.
+    let claim = verify_advertisement_evidence(evidence, &coordinator.local_router()).into_claim();
+    let builder = i2pr_netdb::LocalRouterInfoBuilder::new(bundle);
+    let options = controlled_router_options().map_err(|error| {
+        coordinator.fail_activation();
+        NormalActivationError::BuildFailed(error)
+    })?;
+    let built = match &claim {
+        AdvertisementClaim::Evidenced(_) => builder
+            .build_floodfill(
+                Date::from_millis(readiness.wall_now_ms),
+                options,
+                material.address.clone(),
+                &permit,
+            )
+            .map_err(|error| {
                 coordinator.fail_activation();
                 NormalActivationError::BuildFailed(error)
             })?,
-            material.address.clone(),
-            &permit,
-        )
-        .map_err(|error| {
-            coordinator.fail_activation();
-            NormalActivationError::BuildFailed(error)
-        })?;
+        AdvertisementClaim::Withheld(_) => builder
+            .build_floodfill_withdrawal(
+                Date::from_millis(readiness.wall_now_ms),
+                options,
+                material.address.clone(),
+                &permit,
+            )
+            .map_err(|error| {
+                coordinator.fail_activation();
+                NormalActivationError::BuildFailed(error)
+            })?,
+    };
     let encoded = built
         .encoded(MAX_CONTROLLED_ROUTER_INFO_BYTES)
         .map_err(|_| {
@@ -1166,6 +1198,7 @@ pub fn prepare_normal_activation(
         })?;
     Ok(PreparedNormalActivation {
         permit,
+        claim,
         router_info: encoded,
         address: material.address.clone(),
     })
@@ -1231,6 +1264,11 @@ pub async fn activate_normal(
         address: material.address.clone(),
         // Normal path: no peer-test evidence, so no `R` (ADR 0030).
         reachability_proof: None,
+        // Plan 560: this entry point carries no resolved evidence record, so it
+        // withholds the capability letter rather than asserting one. The live
+        // router composition activates through `prepare_normal_activation`,
+        // which consults the rule with the resolved record.
+        capability: CapabilityForm::Withheld,
         service: params.handle.service(),
         wall_now_ms: params.readiness.wall_now_ms,
     });
@@ -1415,6 +1453,16 @@ pub struct FloodfillServiceState {
     /// after a below-floor refusal; later ticks skip republishing.
     /// Clears only on restart (fresh state) like every other field.
     controlled_tiered_addressed_published: bool,
+    /// Plan 560: the resolved advertisement-evidence record.
+    ///
+    /// A location, not a verdict. The record is re-read on every activation,
+    /// so editing or deleting it demotes the claim on the next evaluation and
+    /// nothing has to be invalidated by hand.
+    advertisement_evidence: Option<PathBuf>,
+    /// How many capability claims this state has withheld since start-up.
+    advertisement_refusals: u64,
+    /// The last withheld label, kept only so a repeated tick logs once.
+    last_advertisement_refusal: Option<&'static str>,
 }
 
 /// Bounded inputs for applying one floodfill withdrawal transition.
@@ -1459,6 +1507,9 @@ impl FloodfillServiceState {
             pending_snapshot: None,
             last_queue_full_drops: 0,
             controlled_tiered_addressed_published: false,
+            advertisement_evidence: None,
+            advertisement_refusals: 0,
+            last_advertisement_refusal: None,
         })
     }
 
@@ -1495,6 +1546,14 @@ impl FloodfillServiceState {
                 self.config_invalid = false;
                 let changed = self.intent != config.floodfill.enabled;
                 self.intent = config.floodfill.enabled;
+                // Plan 560: the evidence record's location is derived from the
+                // same parse that carries operator intent. The record lives
+                // under the configured data directory and is the only input
+                // the advertisement rule reads; no key in this configuration
+                // can grant a claim.
+                self.advertisement_evidence = Some(crate::advertisement::evidence_record_path(
+                    &config.router.data_dir,
+                ));
                 Ok(changed)
             }
             Err(error) => {
@@ -1521,6 +1580,19 @@ impl FloodfillServiceState {
     /// activated and has not yet withdrawn.
     pub fn active_address(&self) -> Option<&i2pr_proto::RouterAddress> {
         self.active_address.as_ref()
+    }
+
+    /// Plan 560: the advertisement-evidence record this state would verify.
+    ///
+    /// `None` means no location has been resolved yet, which the rule treats
+    /// exactly like an absent record: the claim is withheld, not assumed.
+    pub fn advertisement_evidence_path(&self) -> Option<&Path> {
+        self.advertisement_evidence.as_deref()
+    }
+
+    /// Plan 560: how many capability claims this state has withheld.
+    pub const fn advertisement_refusals(&self) -> u64 {
+        self.advertisement_refusals
     }
 
     /// Evaluates one tick: applies the measured snapshot to the role
@@ -1634,10 +1706,21 @@ impl FloodfillServiceState {
         // `evaluate` (same tick, same material): preparation performs
         // begin/complete against the Eligible role it opened.
         let intent = self.intent;
-        let prepared = prepare_normal_activation(&mut self.coordinator, bundle, intent, readiness)
-            .inspect_err(|_| {
-                self.reasons = vec![NormalIneligibility::ActivationFailed];
-            })?;
+        // Plan 560: the resolved record travels into the build, which consults
+        // the one rule. A refusal is recorded here, where the state lives, so
+        // it is counted and logged exactly once rather than per tick.
+        let evidence = self.advertisement_evidence.clone();
+        let prepared = prepare_normal_activation(
+            &mut self.coordinator,
+            bundle,
+            intent,
+            readiness,
+            evidence.as_deref(),
+        )
+        .inspect_err(|_| {
+            self.reasons = vec![NormalIneligibility::ActivationFailed];
+        })?;
+        self.note_advertisement_claim(&prepared.claim);
         if handle
             .service()
             .install_local_router_info(prepared.router_info.clone(), readiness.wall_now_ms)
@@ -1667,6 +1750,34 @@ impl FloodfillServiceState {
         self.active_addresses = None;
         self.active_permit = Some(prepared.permit);
         Ok(prepared.router_info)
+    }
+
+    /// Plan 560: records one capability verdict.
+    ///
+    /// A refusal is counted and logged **once per label**, never per tick: the
+    /// floodfill tick is bounded and a withheld letter is not a retryable
+    /// failure. An issued permit clears the transition marker so a later
+    /// refusal is logged again rather than swallowed.
+    fn note_advertisement_claim(&mut self, claim: &AdvertisementClaim) {
+        match claim {
+            AdvertisementClaim::Evidenced(permit) => {
+                self.last_advertisement_refusal = None;
+                tracing::info!(
+                    tier = permit.tier().label(),
+                    "capability advertisement evidence admitted"
+                );
+            }
+            AdvertisementClaim::Withheld(refusal) => {
+                self.advertisement_refusals = self.advertisement_refusals.saturating_add(1);
+                if self.last_advertisement_refusal != Some(refusal.label()) {
+                    self.last_advertisement_refusal = Some(refusal.label());
+                    tracing::warn!(
+                        reason = refusal.label(),
+                        "capability letter withheld: no verified advertisement evidence"
+                    );
+                }
+            }
+        }
     }
 
     /// Maps a derived class to its controlled publication form. Pure
@@ -2328,8 +2439,27 @@ struct ActivationInput<'a> {
     /// path, which stays `caps=f`. The option is the evidence switch:
     /// `R` is supplied only when the decided evidence holds.
     reachability_proof: Option<i2pr_netdb::LoopbackReachabilityProof>,
+    /// Whether this composition may assert a capability letter.
+    capability: CapabilityForm,
     service: &'a i2pr_runtime::Ssu2RuntimeService,
     wall_now_ms: u64,
+}
+
+/// Whether one activation composition may assert a capability letter.
+///
+/// This is not a bypass around Plan 560's rule: the normal daemon seam never
+/// constructs [`CapabilityForm::Qualification`], and the only composition that
+/// does is the controlled-loopback qualification lane, which builds its own
+/// record under Plan 496's permit and cannot run outside that profile. A
+/// composition with no advertisement permit names [`CapabilityForm::Withheld`]
+/// and receives the withdrawal shape, so an un-evidenced claim can never reach
+/// the wire by accident.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CapabilityForm {
+    /// The controlled qualification lane asserts its own qualification letter.
+    Qualification,
+    /// No advertisement permit: build the record without a capability letter.
+    Withheld,
 }
 
 fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, ActivationTailError> {
@@ -2354,28 +2484,13 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
         input.coordinator.fail_activation();
         ActivationTailError::Activation
     })?;
-    let built = match input.reachability_proof.as_ref() {
-        // Controlled path with peer-test-confirmed reachability:
-        // advertise `fR` (Plan 306, ADR 0030).
-        Some(proof) => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
-            .build_floodfill_reachable(
-                Date::from_millis(input.wall_now_ms),
-                controlled_router_options().map_err(|error| {
-                    input.coordinator.fail_activation();
-                    ActivationTailError::Build(error)
-                })?,
-                input.address.clone(),
-                &permit,
-                proof,
-            )
-            .map_err(|error| {
-                input.coordinator.fail_activation();
-                ActivationTailError::Build(error)
-            })?,
-        // Normal path (or any future path without the decided
-        // evidence): `caps=f`, unchanged.
-        None => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
-            .build_floodfill(
+    let built = match input.capability {
+        // Plan 560: a composition without an advertisement permit rebuilds the
+        // same qualified address in the withdrawal shape. The route survives
+        // and the capability letter does not, which is the honest record for
+        // evidence that does not exist.
+        CapabilityForm::Withheld => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+            .build_floodfill_withdrawal(
                 Date::from_millis(input.wall_now_ms),
                 controlled_router_options().map_err(|error| {
                     input.coordinator.fail_activation();
@@ -2388,6 +2503,43 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
                 input.coordinator.fail_activation();
                 ActivationTailError::Build(error)
             })?,
+        // The controlled qualification lane builds its own record under its
+        // own permit, and only inside the loopback qualification profile.
+        CapabilityForm::Qualification => match input.reachability_proof.as_ref() {
+            // Controlled path with peer-test-confirmed reachability:
+            // advertise `fR` (Plan 306, ADR 0030).
+            Some(proof) => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+                .build_floodfill_reachable(
+                    Date::from_millis(input.wall_now_ms),
+                    controlled_router_options().map_err(|error| {
+                        input.coordinator.fail_activation();
+                        ActivationTailError::Build(error)
+                    })?,
+                    input.address.clone(),
+                    &permit,
+                    proof,
+                )
+                .map_err(|error| {
+                    input.coordinator.fail_activation();
+                    ActivationTailError::Build(error)
+                })?,
+            // Normal path (or any future path without the decided
+            // evidence): `caps=f`, unchanged.
+            None => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+                .build_floodfill(
+                    Date::from_millis(input.wall_now_ms),
+                    controlled_router_options().map_err(|error| {
+                        input.coordinator.fail_activation();
+                        ActivationTailError::Build(error)
+                    })?,
+                    input.address.clone(),
+                    &permit,
+                )
+                .map_err(|error| {
+                    input.coordinator.fail_activation();
+                    ActivationTailError::Build(error)
+                })?,
+        },
     };
     let encoded = built
         .encoded(MAX_CONTROLLED_ROUTER_INFO_BYTES)
@@ -3645,6 +3797,29 @@ mod tests {
         }
     }
 
+    /// Writes a schema-1, two-family, r3 evidence record for the test
+    /// coordinator's local hash (see `coordinator()`), plus the closure record
+    /// it cites, and returns the temp-dir guard with the record path.
+    fn evidence_record() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("evidence temp dir");
+        std::fs::write(dir.path().join("550-status.md"), "closure record\n")
+            .expect("closure record");
+        let subject = crate::advertisement::router_identity_hex(&Hash::from_bytes([9; 32]));
+        let mut record = format!("schema = 1\ntier = \"r3\"\nrouter_identity = \"{subject}\"\n");
+        for (family, commit) in [
+            ("i2pd", crate::advertisement::I2PD_REFERENCE_COMMIT),
+            ("java", crate::advertisement::JAVA_I2P_REFERENCE_COMMIT),
+        ] {
+            record.push_str(&format!(
+                "[[evidence]]\nfamily = \"{family}\"\ndirection = \"inbound\"\nclosure_record = \"550-status.md\"\ncommit = \"{commit}\"\ncounts_hash = \"{}\"\n",
+                "ab".repeat(32)
+            ));
+        }
+        let path = dir.path().join("evidence.toml");
+        std::fs::write(&path, record).expect("evidence record");
+        (dir, path)
+    }
+
     fn ready(material: Option<&i2pr_runtime::Ssu2PublicationMaterial>) -> NormalReadiness<'_> {
         NormalReadiness {
             material,
@@ -3680,7 +3855,7 @@ mod tests {
         // Preparation without intent fails before touching the role.
         let mut coordinator = coordinator();
         assert!(matches!(
-            prepare_normal_activation(&mut coordinator, &test_bundle(), false, &readiness),
+            prepare_normal_activation(&mut coordinator, &test_bundle(), false, &readiness, None),
             Err(NormalActivationError::NotRequested)
         ));
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Disabled);
@@ -3703,7 +3878,7 @@ mod tests {
         assert_eq!(state.role_state(), FloodfillRoleState::Disabled);
         let mut coordinator = coordinator();
         assert!(matches!(
-            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness),
+            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness, None),
             Err(NormalActivationError::EligibilityFailed(_))
         ));
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Disabled);
@@ -3808,8 +3983,10 @@ mod tests {
         assert_eq!(state.role_state(), FloodfillRoleState::Eligible);
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
         let decoded = RouterInfo::decode(&prepared.router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
             .expect("decode prepared RouterInfo");
@@ -3826,6 +4003,40 @@ mod tests {
     }
 
     #[test]
+    fn normal_without_evidence_withholds_the_capability() {
+        // Plan 560: eligibility and the role permit are necessary but no longer
+        // sufficient. With no evidence record the same qualified address is
+        // prepared in the withdrawal form, the claim names the refusal, and the
+        // activation still completes -- a refusal degrades the claim, it never
+        // aborts the router.
+        let material = test_material("198.51.100.7", true);
+        let readiness = ready(Some(&material));
+        let mut coordinator = coordinator();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness, None)
+                .expect("prepare degrades rather than aborting");
+        assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
+        assert_eq!(
+            prepared.claim.refusal(),
+            Some(crate::advertisement::AdvertisementRefusal::NoRecord)
+        );
+        assert!(!prepared.claim.is_evidenced());
+        let decoded = RouterInfo::decode(&prepared.router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
+            .expect("decode prepared RouterInfo");
+        assert!(
+            decoded
+                .capabilities()
+                .expect("capabilities")
+                .is_none_or(|caps| !caps.as_str().contains('f')),
+            "an un-evidenced activation must not advertise f"
+        );
+        assert_eq!(
+            decoded.addresses()[0].options().get("host"),
+            Some("198.51.100.7")
+        );
+    }
+
+    #[test]
     fn normal_withdrawal_prepare_removes_f_and_keeps_address() {
         // Plan 279 §10: health loss withdraws `f` while keeping the
         // same qualified address. Mirrors the controlled drain
@@ -3834,8 +4045,10 @@ mod tests {
         let readiness = ready(Some(&material));
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
         // Health loss: reachability evidence lapses.
         let lapsed = test_material("198.51.100.7", false);
@@ -3889,8 +4102,10 @@ mod tests {
         let readiness = ready(Some(&material));
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         let (loss_snapshot, _) =
             evaluate_normal_eligibility(true, &ready(Some(&test_material("198.51.100.7", false))));
         let _ = prepare_normal_withdrawal(

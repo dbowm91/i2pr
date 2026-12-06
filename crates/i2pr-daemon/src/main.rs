@@ -56,6 +56,20 @@ fn main() -> ProcessExitCode {
             }
             ProcessExitCode::SUCCESS
         }
+        Ok(i2pr_daemon::CommandOutcome::AdvertisementVerified { counts, tier }) => {
+            // Plan 560: counts and stable labels only. No record path, no
+            // router hash, no peer datum. Reporting the tier is what makes the
+            // admission auditable: the operator sees which rung was satisfied,
+            // not merely that some check passed.
+            println!(
+                "advertisement evidence verified: rows={} families={} inbound_families={} tier={}",
+                counts.rows,
+                counts.families,
+                counts.inbound_families,
+                tier.label()
+            );
+            ProcessExitCode::SUCCESS
+        }
         Ok(i2pr_daemon::CommandOutcome::HealthReported { report }) => {
             // Plan 555: counts and stable labels only. The identity is
             // described by its algorithm type codes, the NetDB by a count,
@@ -154,6 +168,7 @@ fn _command_name(command: &Command) -> &'static str {
         Command::Identity { .. } => "identity",
         Command::Run(_) => "run",
         Command::ReseedAnchors { .. } => "reseed-anchors",
+        Command::Advertisement { .. } => "advertisement",
         Command::Health(_) => "health",
     }
 }
