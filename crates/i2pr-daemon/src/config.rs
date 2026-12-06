@@ -949,6 +949,16 @@ struct RawFloodfillConfig {
     /// One-shot controlled-loopback NTCP2-initiated DatabaseLookup probe.
     #[serde(default)]
     send_initiator_lookup_probe: bool,
+    /// Plan 561: the closed set of authorized lab peers this router exchanges
+    /// RouterInfo stores with, as lower-case hex router hashes.
+    ///
+    /// One list, both directions: a listed peer is a publication target this
+    /// router may ask even though that peer advertises no floodfill
+    /// capability, **and** an ingress peer whose RouterInfo store this router
+    /// accepts although its own role is `Disabled`. Two lists could disagree,
+    /// and a half-configured exchange is a silent one-way publication.
+    #[serde(default)]
+    lab_peers: Vec<String>,
 }
 
 /// Explicit process-wide transport byte-rate policy.
@@ -995,6 +1005,7 @@ impl Default for RawFloodfillConfig {
             qualification_profile: default_floodfill_qualification_profile(),
             send_reply_token_probe: false,
             send_initiator_lookup_probe: false,
+            lab_peers: Vec::new(),
         }
     }
 }
@@ -2387,7 +2398,7 @@ pub enum SamProductMode {
 /// advertisement. The struct carries no key material, no permit, and
 /// no reference to the advertisement builders (see
 /// `scripts/check-m12-floodfill-boundaries.sh`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FloodfillConfig {
     /// Whether the operator requests floodfill eligibility evaluation.
     pub enabled: bool,
@@ -2401,7 +2412,21 @@ pub struct FloodfillConfig {
     /// DatabaseLookup and correlate its direct stock response. Qualification
     /// only; accepted only by the controlled-loopback floodfill profile.
     pub send_initiator_lookup_probe: bool,
+    /// Plan 561: the authorized lab peers, decoded from their hex hashes.
+    ///
+    /// Bounded by [`MAX_FLOODFILL_LAB_PEERS`], refused outside the
+    /// `private_lan_qualification` SSU2 profile, and refused when the
+    /// floodfill service is disabled -- a set that names receivers must be
+    /// able to be a receiver, or the exchange is one-way by construction.
+    pub lab_peers: Vec<[u8; 32]>,
 }
+
+/// The most lab peers a single configuration may name (Plan 561).
+///
+/// The set exists for an authorized private LAN, which the operator inventory
+/// bounds at three nodes; four leaves one slot of slack and keeps every
+/// per-peer loop bounded by a named constant.
+pub const MAX_FLOODFILL_LAB_PEERS: usize = 4;
 
 /// Explicit qualification scope for floodfill activation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -4404,12 +4429,83 @@ fn normalize_floodfill(
             reason: "floodfill cannot be enabled while netdb.enabled is false",
         });
     }
+    // Plan 561: the lab store exchange. The set is bounded, exact, and refused
+    // outside the lab profile. It also requires the service that *receives*,
+    // because a set that names receivers must be able to be one -- otherwise
+    // the exchange is one-way by construction and every publication it enables
+    // is unanswerable.
+    if raw.lab_peers.len() > MAX_FLOODFILL_LAB_PEERS {
+        return Err(ConfigError::Semantic {
+            field: "floodfill.lab_peers",
+            reason: "names more peers than the four-peer ceiling",
+        });
+    }
+    if !raw.lab_peers.is_empty() {
+        if ssu2.qualification_profile != Ssu2QualificationProfile::PrivateLan {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "the lab store exchange requires the private_lan_qualification SSU2 profile",
+            });
+        }
+        if !raw.enabled {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "the lab store exchange requires floodfill.enabled, so that a listed peer can be answered",
+            });
+        }
+    }
+    let mut lab_peers: Vec<[u8; 32]> = Vec::with_capacity(raw.lab_peers.len());
+    for entry in &raw.lab_peers {
+        let Some(hash) = decode_lower_hex_router_hash(entry) else {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "each entry must be a 64-character lower-case hex router hash",
+            });
+        };
+        if lab_peers.contains(&hash) {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "lists the same router hash twice",
+            });
+        }
+        lab_peers.push(hash);
+    }
     Ok(FloodfillConfig {
         enabled: raw.enabled,
         qualification_profile,
         send_reply_token_probe: raw.send_reply_token_probe,
         send_initiator_lookup_probe: raw.send_initiator_lookup_probe,
+        lab_peers,
     })
+}
+
+/// Decodes one lower-case hex router hash (Plan 561).
+///
+/// Upper-case hex is refused rather than accepted leniently: every other
+/// identity string this configuration accepts is lower-case, and accepting
+/// both spellings would make two configurations that differ only in case look
+/// distinct while naming one peer.
+fn decode_lower_hex_router_hash(entry: &str) -> Option<[u8; 32]> {
+    let bytes = entry.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut hash = [0u8; 32];
+    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+        let high = lower_hex_value(pair[0])?;
+        let low = lower_hex_value(pair[1])?;
+        hash[index] = (high << 4) | low;
+    }
+    Some(hash)
+}
+
+/// Returns the value of one lower-case hex digit.
+const fn lower_hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
 }
 
 fn normalize_bandwidth(

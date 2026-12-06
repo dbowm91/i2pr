@@ -581,6 +581,31 @@ socket, no filesystem, no clock, no task. The `i2pr-netdb` section of
 `scripts/check-runtime-boundaries.sh` enforces that over the whole crate,
 `version.rs` and `selection.rs` included.
 
+### The lab-scoped target selection (Plan 561, `lookup_policy.rs`)
+
+Plan 561 lets an authorized private LAN exchange RouterInfo stores with an
+operator-named peer set, because no lab node can be a floodfill: `is_publicly_routable_host`
+refuses a private address, and a capability letter is evidence-gated (Plan 560).
+The selection half is one function, and it reuses Plan 503's gate rather than
+inventing a second one:
+
+- `nearest_listed_candidates` is the ordering core for an **explicit** candidate
+  set: the listed hashes intersected with the store, the caller's exclusions
+  applied, ordered by XOR distance and truncated to
+  `policy.max_candidates_considered()`.
+- `select_version_gated_lab_targets` applies the **same** `gate_candidates` to
+  those candidates and returns the same `VersionGatedFloodfillSelection`, so
+  `examined == accepted + refused` holds for this form too.
+- A listed peer this router holds **no record** for is not a candidate: the key
+  cannot fabricate a target, and the caller sees `RefusedNoTarget` as it does
+  today.
+
+The set is a **fallback**, never a displacement: the publication computes the
+version-gated floodfill selection first and consults the lab set only when that
+selection is empty (`RouterInfoPublicationOwner::cycle_batch`). Nothing here
+widens floodfill eligibility — a peer that is not listed is not a candidate, and
+a listed peer does not become a floodfill on this router's behalf.
+
 ### The floodfill-indexed routing table, the exploration job, and the optimized lookup (`bucket_set.rs`, `exploration.rs`, `optimized_lookup.rs`)
 
 Plan 489 replaces the flat, undifferentiated peer map with a **bounded,

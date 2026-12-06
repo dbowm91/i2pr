@@ -1513,6 +1513,16 @@ impl FloodfillServiceState {
         })
     }
 
+    /// Installs the operator's authorized lab peers (Plan 561).
+    ///
+    /// The service owns the same closed set the publication uses as its target
+    /// fallback, so the peers this router may publish to are exactly the peers
+    /// whose stores it will answer. Setting it on a router whose role is
+    /// `Disabled` is the point: the lab has no floodfill to be.
+    pub fn set_lab_peers(&mut self, lab_peers: Vec<Hash>) {
+        self.coordinator.set_lab_peers(lab_peers);
+    }
+
     /// Returns the current operator intent.
     pub const fn intent(&self) -> bool {
         self.intent
@@ -2712,6 +2722,10 @@ pub struct FloodfillCoordinatorStats {
     pub queued_bytes: usize,
     pub delivered_effects: u64,
     pub failed_effects: u64,
+    /// Plan 561: stores admitted from a listed lab peer while the role was
+    /// `Disabled`. Counted apart from `accepted_stores` so a lab exchange can
+    /// never be read as floodfill service.
+    pub lab_scoped_stores: u64,
 }
 
 /// Owns floodfill policy and bounded effects. A runtime owner drains effects over authenticated
@@ -2733,6 +2747,9 @@ pub struct FloodfillCoordinator {
     queued_bytes: usize,
     stats: FloodfillCoordinatorStats,
     maintenance_cursor: Option<i2pr_netdb::RecordId>,
+    /// Plan 561: the operator's authorized lab peers. A store from one of
+    /// these is admitted while the role is `Disabled`, and nothing else is.
+    lab_peers: Vec<Hash>,
 }
 
 impl FloodfillCoordinator {
@@ -2783,7 +2800,42 @@ impl FloodfillCoordinator {
             queued_bytes: 0,
             stats: FloodfillCoordinatorStats::default(),
             maintenance_cursor: None,
+            lab_peers: Vec::new(),
         })
+    }
+
+    /// Installs the operator's authorized lab peers (Plan 561).
+    ///
+    /// The set is the **same** list the publication uses as its target
+    /// fallback, which is what makes the exchange two-sided: the peers this
+    /// router may publish to are the peers whose stores it will answer.
+    pub fn set_lab_peers(&mut self, lab_peers: Vec<Hash>) {
+        self.lab_peers = lab_peers;
+    }
+
+    /// The authorized lab peers this coordinator was given (Plan 561).
+    pub fn lab_peers(&self) -> &[Hash] {
+        &self.lab_peers
+    }
+
+    /// Whether one inbound store is admitted by the lab rule (Plan 561).
+    ///
+    /// Narrow by construction, and it must stay that way: a **direct** peer
+    /// whose hash the operator listed, and a **RouterInfo** store. Every other
+    /// combination keeps the role's answer. Nothing here can admit a lookup --
+    /// lookups do not pass through this function.
+    fn admits_lab_store(&self, peer: Hash, message: &DatabaseStoreMessage) -> bool {
+        if self.lab_peers.is_empty() || !self.lab_peers.contains(&peer) {
+            return false;
+        }
+        matches!(
+            message.data,
+            i2pr_proto::DatabaseStoreData::RouterInfoCompressed(_)
+                | i2pr_proto::DatabaseStoreData::Deferred {
+                    store_type: i2pr_proto::DatabaseStoreType::RouterInfo,
+                    ..
+                }
+        )
     }
 
     pub fn update_eligibility(
@@ -2872,8 +2924,17 @@ impl FloodfillCoordinator {
         time: FloodfillTime,
     ) -> FloodfillStoreEffect {
         if !self.role.accepts_new_work() {
-            self.stats.rejected_inactive = self.stats.rejected_inactive.saturating_add(1);
-            return FloodfillStoreEffect::Disabled;
+            // Plan 561: a listed lab peer's RouterInfo store is admitted even
+            // though this router's role is `Disabled`. The admission is
+            // narrower than the role and never widens it: one store kind, from
+            // one closed set of operator-named peers, counted separately. A
+            // lookup cannot reach this point, so floodfill service is
+            // unchanged.
+            if !self.admits_lab_store(peer.hash(), message) {
+                self.stats.rejected_inactive = self.stats.rejected_inactive.saturating_add(1);
+                return FloodfillStoreEffect::Disabled;
+            }
+            self.stats.lab_scoped_stores = self.stats.lab_scoped_stores.saturating_add(1);
         }
         let Some(_request) = self
             .resources
@@ -2958,7 +3019,21 @@ impl FloodfillCoordinator {
         time: FloodfillTime,
     ) -> Result<FloodfillDispatchOutcome, crate::router_i2np::RouterI2npError> {
         if !self.role.accepts_new_work() {
-            return Ok(FloodfillDispatchOutcome::Ignored(outcome));
+            // Plan 561: a listed lab peer's RouterInfo store still reaches
+            // `handle_store`, even though the role is `Disabled`. This gate is
+            // the one the live SSU2 path hits first, so without it the
+            // coordinator's lab admission would be dead code and a lab peer's
+            // store would come back `Ignored` -- which looks like packet loss
+            // rather than a policy refusal. Every other body, and every other
+            // peer, keeps today's answer.
+            let lab_store = matches!(
+                &body,
+                Some(crate::router_i2np::FloodfillControlBody::DatabaseStore(message))
+                    if self.admits_lab_store(peer.hash(), message)
+            );
+            if !lab_store {
+                return Ok(FloodfillDispatchOutcome::Ignored(outcome));
+            }
         }
         let message_id = match &outcome {
             crate::router_i2np::RouterI2npOutcome::RouterControl { message_id, .. } => *message_id,

@@ -4202,6 +4202,10 @@ fn register_ssu2_service(
     // Plan 546: copied out like every other configuration value the `'static`
     // service closure below reads.
     let publish_bound_address = config.ssu2.publish_bound_address;
+    // Plan 561: copied out like every other configuration value the `'static`
+    // service closure below reads. One list, two uses -- the publication's
+    // target fallback and the store service's admission set.
+    let lab_peers = config.floodfill.lab_peers.clone();
     let inspection = Arc::clone(inspection);
     let router_ingress = Arc::new(tokio::sync::Mutex::new(router_ingress));
     builder
@@ -4246,6 +4250,9 @@ fn register_ssu2_service(
                 let cancellation = ctx.cancellation().clone();
                 let children = ctx.children();
                 let readiness = ctx.readiness();
+                // Plan 561: cloned into the async block, like the rest of the
+                // configuration the block consumes.
+                let lab_peers = lab_peers.clone();
                 Box::pin(async move {
                     if !ssu2_config.enabled {
                         if readiness.signal_ready().is_err() {
@@ -4632,7 +4639,17 @@ fn register_ssu2_service(
                             true,
                             controlled_floodfill,
                         ) {
-                            Ok(state) => {
+                            Ok(mut state) => {
+                                // Plan 561: the lab exchange is two-sided, so
+                                // the service that answers a listed peer's
+                                // store is given the same set the publication
+                                // uses as its target fallback.
+                                state.set_lab_peers(
+                                    lab_peers
+                                        .iter()
+                                        .map(|hash| i2pr_proto::Hash::from_bytes(*hash))
+                                        .collect(),
+                                );
                                 tracing::info!(
                                     requested = true,
                                     role = "Disabled",
@@ -4956,6 +4973,15 @@ fn register_ssu2_service(
                                 crate::router_info_publication::RouterInfoPublicationOwner::new(
                                     i2pr_netdb::RouterHash::from_hash(router_hash),
                                     crate::router_info_publication::PUBLICATION_INTERVAL_MS,
+                                )
+                                // Plan 561: the operator's lab peers are a
+                                // target fallback, consulted only when the
+                                // network supplied no floodfill at all.
+                                .with_lab_targets(
+                                    lab_peers
+                                        .iter()
+                                        .map(|hash| i2pr_netdb::RouterHash::from_bytes(*hash))
+                                        .collect(),
                                 ),
                             handle: owner.handle().publication_handle(),
                             bundle: Arc::clone(&bundle),

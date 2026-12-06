@@ -57,6 +57,7 @@ use std::time::Duration;
 use i2pr_netdb::{
     LookupPolicy, PublicationCoordinator, PublicationLocalRecord, RouterHash, RouterInfoStore,
     ValidatedRouterInfo, VersionGatedFloodfillSelection, select_version_gated_floodfills,
+    select_version_gated_lab_targets,
 };
 use i2pr_proto::Hash;
 use rand_core::RngCore;
@@ -562,6 +563,23 @@ pub fn publication_targets_excluding(
     select_version_gated_floodfills(store, local_hash, &exclusions, policy)
 }
 
+/// The publication's selection drawn from the operator's lab set (Plan 561).
+///
+/// Same exclusions, same policy ceiling, same API-version gate as the floodfill
+/// form; only the candidate set differs, and it is the operator's own list.
+pub fn publication_lab_targets_excluding(
+    store: &RouterInfoStore,
+    local_hash: &RouterHash,
+    excluded: &[RouterHash],
+    policy: &LookupPolicy,
+    allowed: &[RouterHash],
+) -> VersionGatedFloodfillSelection {
+    let mut exclusions = Vec::with_capacity(excluded.len() + 1);
+    exclusions.push(*local_hash);
+    exclusions.extend_from_slice(excluded);
+    select_version_gated_lab_targets(store, local_hash, &exclusions, policy, allowed)
+}
+
 /// The publication's batch, with the established-session preference
 /// applied.
 ///
@@ -683,6 +701,12 @@ pub struct RouterInfoPublicationOwner {
     /// cannot change under it -- and the correlator's registered record
     /// stays the record the acknowledgement names.
     cycle_record: Option<Vec<u8>>,
+    /// Plan 561: the operator's authorized lab peers, used as a publication
+    /// target **fallback** when the network supplied no floodfill at all.
+    ///
+    /// Empty on every router that has not listed peers, which is every router
+    /// outside an authorized lab, and the fallback is not consulted then.
+    lab_targets: Vec<RouterHash>,
 }
 
 impl RouterInfoPublicationOwner {
@@ -695,7 +719,25 @@ impl RouterInfoPublicationOwner {
             coordinator: PublicationCoordinator::new(LookupPolicy::default()),
             cycle: RouterInfoPublicationCycle::default(),
             cycle_record: None,
+            lab_targets: Vec::new(),
         }
+    }
+
+    /// Installs the operator's authorized lab peers (Plan 561).
+    ///
+    /// The set is a **fallback** target list, not a preference: a real
+    /// version-gated floodfill always wins, and the set is consulted only when
+    /// the network supplied no target. A listed peer that this router holds no
+    /// record for is not a candidate, so the key never fabricates a target.
+    #[must_use]
+    pub fn with_lab_targets(mut self, lab_targets: Vec<RouterHash>) -> Self {
+        self.lab_targets = lab_targets;
+        self
+    }
+
+    /// The lab peers this owner was given (Plan 561).
+    pub fn lab_targets(&self) -> &[RouterHash] {
+        &self.lab_targets
     }
 
     /// Sets the **cycle's record**: the bytes every rung of the cycle
@@ -825,13 +867,32 @@ impl RouterInfoPublicationOwner {
         let remaining = PUBLICATION_CYCLE_TARGETS - self.cycle.asked.len();
         let selection =
             publication_targets_excluding(store, &self.local_hash, &self.cycle.asked, &self.policy);
-        let targets: Vec<RouterHash> = selection
+        let mut targets: Vec<RouterHash> = selection
             .targets()
             .iter()
             .copied()
             .take(PUBLICATION_FLOODFILLS)
             .take(remaining)
             .collect();
+        // Plan 561: the lab set is a **fallback**, never a displacement. It is
+        // consulted only when the network supplied no target at all, so a real
+        // floodfill always wins and this rule cannot narrow the search. Every
+        // lab candidate still passes the same API-version gate.
+        if targets.is_empty() && !self.lab_targets.is_empty() {
+            targets = publication_lab_targets_excluding(
+                store,
+                &self.local_hash,
+                &self.cycle.asked,
+                &self.policy,
+                &self.lab_targets,
+            )
+            .targets()
+            .iter()
+            .copied()
+            .take(PUBLICATION_FLOODFILLS)
+            .take(remaining)
+            .collect();
+        }
         if targets.is_empty() {
             None
         } else {

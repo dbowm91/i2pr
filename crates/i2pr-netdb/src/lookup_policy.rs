@@ -313,16 +313,30 @@ fn nearest_floodfill_candidates(
 /// The ordering, the exclusion set and the policy ceiling are the same as the
 /// floodfill form, so a caller that prefers floodfills and falls back to this
 /// gets one order, not two.
+///
+/// Plan 561 adds the **allowed set**. A caller that may only ask peers the
+/// operator named passes `Some(&set)` and gets the same ordering and the same
+/// ceiling over that intersection; a caller with no such restriction passes
+/// `None` and gets today's set. The filter lives here, in the **one** peer
+/// builder, so there is still exactly one place that orders peers and exactly
+/// one place that applies the ceiling -- a second builder would be a second
+/// policy.
 fn nearest_peer_candidates(
     store: &RouterInfoStore,
     routing_key: &RouterHash,
     excluded: &[RouterHash],
     policy: &LookupPolicy,
+    allowed: Option<&std::collections::BTreeSet<RouterHash>>,
 ) -> Vec<NearestSelection> {
     let excluded: std::collections::BTreeSet<RouterHash> = excluded.iter().copied().collect();
     let mut candidates: Vec<NearestSelection> = Vec::new();
     for (key, _) in store.iter() {
         if excluded.contains(key) {
+            continue;
+        }
+        if let Some(allowed) = allowed
+            && !allowed.contains(key)
+        {
             continue;
         }
         candidates.push(NearestSelection {
@@ -333,6 +347,30 @@ fn nearest_peer_candidates(
     candidates.sort();
     candidates.truncate(policy.max_candidates_considered());
     candidates
+}
+
+/// Selects the nearest **listed lab** targets for a publication (Plan 561).
+///
+/// The candidate set is restricted to the router hashes the operator listed,
+/// and every candidate still passes the same `gate_candidates` API-version
+/// floor as a floodfill target. Nothing here widens floodfill eligibility: a
+/// peer that is not listed is not a candidate, and a listed peer does not
+/// become a floodfill -- it is a target for this router's own publication and
+/// advertises nothing on this router's behalf.
+///
+/// The ordering, the exclusion set and the policy ceiling are the same as the
+/// floodfill form, so a caller that prefers floodfills and falls back to this
+/// gets one order, not two.
+pub fn select_version_gated_lab_targets(
+    store: &RouterInfoStore,
+    routing_key: &RouterHash,
+    excluded: &[RouterHash],
+    policy: &LookupPolicy,
+    allowed: &[RouterHash],
+) -> VersionGatedFloodfillSelection {
+    let allowed: std::collections::BTreeSet<RouterHash> = allowed.iter().copied().collect();
+    let candidates = nearest_peer_candidates(store, routing_key, excluded, policy, Some(&allowed));
+    gate_candidates(store, candidates)
 }
 
 /// The result of a version-gated floodfill selection.
@@ -435,7 +473,7 @@ pub fn select_version_gated_peers(
     excluded: &[RouterHash],
     policy: &LookupPolicy,
 ) -> VersionGatedFloodfillSelection {
-    let candidates = nearest_peer_candidates(store, routing_key, excluded, policy);
+    let candidates = nearest_peer_candidates(store, routing_key, excluded, policy, None);
     gate_candidates(store, candidates)
 }
 

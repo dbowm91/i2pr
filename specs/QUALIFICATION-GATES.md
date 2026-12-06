@@ -2577,3 +2577,37 @@ On the authorized private LAN every advertisement is refused by design, and a
 published NTCP2 address does not move an interoperability row: the rows stay
 `not claimed` until a stock peer selects this router.
 
+### The lab store exchange (Plan 561)
+
+The envelope grants four permissions. One thing an authorized lab needs is **not**
+a permission: a peer to publish to, and a receiver that will answer. No lab node
+can be a floodfill, because `is_publicly_routable_host`
+(`crates/i2pr-daemon/src/floodfill.rs`) refuses `is_private()` and the
+capability letter is evidence-gated by Plan 560 — so a lab publication has no
+target and a lab store has no acceptor.
+
+`[floodfill] lab_peers` (authority:
+`docs/adr/0044-lab-scoped-store-exchange.md`) is a closed, operator-named set of
+at most **four** lower-case hex router hashes. It is refused on every profile but
+`private_lan_qualification`, and it is refused unless `[floodfill] enabled` is
+true: a set that names receivers must be able to be one, or the exchange is
+one-way by construction.
+
+| Half | Admission | Refused when |
+| --- | --- | --- |
+| sender | a listed peer is a publication-target **fallback**, consulted only when the version-gated floodfill selection is empty | the network supplied a target — a real floodfill always wins |
+| receiver | a listed **direct** peer's **RouterInfo** store, while the role is `Disabled` | any other ingress, any LeaseSet type, any lookup |
+
+It grants nothing. There is no `caps` letter, no `router.version` change, no
+`specs/support.toml` movement, and `is_publicly_routable_host` still refuses
+`is_private` — lowering it was **rejected on the record** rather than relaxed,
+because that would make a private address floodfill-eligible for every peer, which
+is a capability claim by another name. A lab confirmation is **not** advertisement
+evidence: ADR 0043's evidence rows must name a reference family and a lab peer is
+not one, so this gate moves **R2-LAN** from unreachable to measurable and cannot
+move **R3**.
+
+Guard: `crates/i2pr-daemon/tests/lab_store_exchange_boundary.rs` — seven rules,
+each with an inverted probe, plus the predecessors' byte-identity. Lane:
+`crates/i2pr-daemon/tests/lab_store_exchange.rs`.
+

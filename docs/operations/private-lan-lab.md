@@ -88,12 +88,40 @@ window, and the **negative** results that matter more - the three operator keys
 under `private_lan_qualification`, the capability letter withheld on the one node
 that requests the floodfill role, and nothing logged on the two that do not.
 
+**Plan 561 adds an explicit, both-sided lab store exchange** so the lab can reach one
+rung it could not reach before. `[floodfill] lab_peers` names at most four peers by
+lower-case hex router hash, and it is refused unless the SSU2 profile is
+`private_lan_qualification` and `[floodfill] enabled = true`:
+
+```text
+[ssu2]
+enabled = true
+qualification_profile = "private_lan_qualification"
+bind_ipv4 = "192.168.182.20"
+port = 19100
+
+[floodfill]
+enabled = true
+lab_peers = ["<peer A router hash>", "<peer B router hash>"]
+```
+
+The **same** list is a publication-target **fallback** — consulted only when the
+version-gated floodfill selection is empty, and every listed candidate still passes Plan
+503's API version gate — and a **store admission** for a listed direct peer's RouterInfo
+store while the role is `Disabled`. It carries no `caps` letter, changes no published
+record, issues no advertisement, and leaves `is_publicly_routable_host` untouched. The
+authority is [ADR 0044](../adr/0044-lab-scoped-store-exchange.md).
+
 What it cannot measure:
 
-- **No floodfill.** `is_publicly_routable_host` refuses `is_private()`, so no node can
-  advertise `f`, and a private LAN therefore has no publication target.
-- **No `DeliveryStatus`, no T4, no ADR 0043 R2-LAN tier.** Those need a floodfill
-  target; every lab publication ends `RefusedNoTarget`.
+- **A floodfill advertisement.** `is_publicly_routable_host` refuses `is_private()`, so no
+  node can advertise `f`. The lab exchange is not an advertisement: a router with the key
+  set stays invisible as a floodfill to every peer that has not listed it.
+- **ADR 0043 R2-LAN is measurable now, and not yet measured.** A listed peer's
+  `DeliveryStatus` is exactly what the rung needs, but the 2026-12-06 record predates this
+  key, so the rung stays unrecorded until Plan 561's WP7 measurement runs on a rebuilt
+  artifact. A lab confirmation is **not** R3 evidence: the advertisement rule's rows must
+  name a reference family.
 - **No stock-peer admission.** i2pd and Java I2P admission is the Plan 431/493 lane,
   and needs the pinned reference peers, not these nodes.
 - **No public reachability claim, ever.** The addresses are RFC1918 and the publication
