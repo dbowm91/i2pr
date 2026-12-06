@@ -853,6 +853,9 @@ pub enum Ssu2DialTargetError {
     NotLoopback,
     /// The private-LAN qualification constructor accepts RFC1918 IPv4 only.
     NotPrivateLanIpv4,
+    /// Plan 557: the public constructor accepts globally routable unicast
+    /// literals only.
+    NotPublicUnicast,
     /// The peer reference does not match the expected router hash.
     PeerHashMismatch,
 }
@@ -864,6 +867,9 @@ impl fmt::Display for Ssu2DialTargetError {
             Self::UnspecifiedIp => "SSU2 dial address must not be unspecified",
             Self::NotLoopback => "SSU2 dial address must be loopback in this milestone",
             Self::NotPrivateLanIpv4 => "SSU2 private-LAN dial address must be RFC1918 IPv4",
+            Self::NotPublicUnicast => {
+                "SSU2 public dial address must be a globally routable unicast literal"
+            }
             Self::PeerHashMismatch => "SSU2 dial peer does not match its expected router hash",
         })
     }
@@ -920,6 +926,42 @@ impl Ssu2DialTarget {
         }
         if !matches!(address.ip(), std::net::IpAddr::V4(ip) if ip.is_private()) {
             return Err(Ssu2DialTargetError::NotPrivateLanIpv4);
+        }
+        if peer.hash() != expected_router_hash {
+            return Err(Ssu2DialTargetError::PeerHashMismatch);
+        }
+        Ok(Self {
+            peer,
+            expected_router_hash,
+            address,
+            responder_static,
+            responder_intro,
+        })
+    }
+
+    /// Validates a direct dial target under Plan 557's operator public-dial
+    /// authority.
+    ///
+    /// The constructor accepts only globally routable unicast literals: the
+    /// same predicate the NTCP2 public dial scope uses. Loopback, RFC1918,
+    /// carrier-grade NAT, link-local, documentation, unspecified and
+    /// multicast addresses are refused, so this authority can never be used
+    /// to reach an address the ordinary or private-LAN constructor owns.
+    pub fn new_public(
+        peer: PeerId,
+        expected_router_hash: Hash,
+        address: SocketAddr,
+        responder_static: Ssu2PublicKey,
+        responder_intro: IntroKey,
+    ) -> Result<Self, Ssu2DialTargetError> {
+        if address.port() == 0 {
+            return Err(Ssu2DialTargetError::ZeroPort);
+        }
+        if address.ip().is_unspecified() {
+            return Err(Ssu2DialTargetError::UnspecifiedIp);
+        }
+        if !crate::ntcp2_runtime::is_globally_routable_unicast(address.ip()) {
+            return Err(Ssu2DialTargetError::NotPublicUnicast);
         }
         if peer.hash() != expected_router_hash {
             return Err(Ssu2DialTargetError::PeerHashMismatch);

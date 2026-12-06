@@ -50,6 +50,8 @@ pub struct PeerPoolTask {
     pub dial_timeout: Duration,
     /// The qualification profile the dial target is built under.
     pub qualification_profile: crate::config::Ssu2QualificationProfile,
+    /// Plan 557: whether the operator authorized public SSU2 dials.
+    pub public_dial: bool,
     /// The live counter cell the composition publishes into the
     /// inspection plane.
     pub counters_cell: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell>,
@@ -82,6 +84,7 @@ pub async fn run_peer_pool_task(
         local_hash,
         dial_timeout,
         qualification_profile,
+        public_dial,
         counters_cell,
     } = task;
     let mut tick = tokio::time::interval(Duration::from_millis(crate::peer_pool::POOL_PERIOD_MS));
@@ -142,6 +145,7 @@ pub async fn run_peer_pool_task(
                         crate::service_product::DestinationDialPurpose::PeerPoolMaintenance,
                         dial_timeout,
                         qualification_profile,
+                        public_dial,
                         &cancellation,
                     )
                     .await

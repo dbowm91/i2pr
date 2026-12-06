@@ -660,6 +660,7 @@ async fn wire() -> Wired {
         service: alice.service.clone(),
         bootstrap: Some(Arc::clone(&bootstrap)),
         qualification_profile: Ssu2QualificationProfile::ControlledLoopback,
+        public_dial: false,
         dial_timeout: DIAL_TIMEOUT,
         receiver,
         counters_cell: Arc::clone(&counters),
@@ -968,6 +969,7 @@ async fn the_accept_carries_a_token_the_targets_own_responder_issued() {
         &wired.requester_records,
         &establishment,
         Ssu2QualificationProfile::ControlledLoopback,
+        false,
     )
     .expect("the dial target is prepared");
     assert_eq!(target.expected_router_hash(), wired.charlie.keys.hash);
@@ -991,6 +993,7 @@ async fn the_token_is_one_use_and_the_responder_refuses_the_second() {
         &wired.requester_records,
         &establishment,
         Ssu2QualificationProfile::ControlledLoopback,
+        false,
     )
     .expect("the dial target is prepared");
 
@@ -1046,6 +1049,7 @@ async fn a_token_presented_from_another_address_is_refused() {
         &wired.requester_records,
         &establishment,
         Ssu2QualificationProfile::ControlledLoopback,
+        false,
     )
     .expect("the dial target is prepared");
     let before = wired.charlie.service.snapshot().token_rejections;
@@ -1090,6 +1094,7 @@ async fn every_refusal_is_typed_and_counted_and_writes_nothing() {
         &wired.requester_records,
         &unknown,
         Ssu2QualificationProfile::ControlledLoopback,
+        false,
     );
     assert!(refused.is_err(), "an unknown target is refused");
     let reason = refused.expect_err("the refusal is typed");
@@ -1107,6 +1112,7 @@ async fn every_refusal_is_typed_and_counted_and_writes_nothing() {
         &wired.requester_records,
         &unknown,
         Ssu2QualificationProfile::ControlledLoopback,
+        false,
     );
     assert_eq!(
         wired.requester_records.len(),

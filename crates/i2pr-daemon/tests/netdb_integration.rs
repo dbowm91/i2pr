@@ -69,6 +69,9 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
                 qualification_profile: i2pr_daemon::config::Ntcp2QualificationProfile::Disabled,
                 bind_address: "127.0.0.1".parse().unwrap(),
                 listen_port: 0,
+                public_bind: false,
+                public_dial: false,
+                publish_bound_address: false,
                 connect_timeout: std::time::Duration::from_millis(1000),
                 handshake_timeout: std::time::Duration::from_millis(1000),
                 read_idle_timeout: std::time::Duration::from_millis(1000),
@@ -122,6 +125,8 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             introducer_service: false,
             relay_requester: false,
             relay_target: false,
+            public_bind: false,
+            public_dial: false,
             qualification_profile:
                 i2pr_daemon::config::Ssu2QualificationProfile::ControlledLoopback,
             qualification_receipt_path: None,

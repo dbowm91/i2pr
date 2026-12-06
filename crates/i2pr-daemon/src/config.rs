@@ -180,6 +180,34 @@ struct RawNtcp2Config {
     bind_address: String,
     #[serde(default = "default_ntcp2_listen_port")]
     listen_port: u16,
+    /// Plan 557: the operator's public-bind authority.
+    ///
+    /// Off by default. When set, the controlled-loopback profile may bind
+    /// any non-loopback unicast literal, and the key grants **only** the
+    /// bind direction: it publishes nothing and advertises nothing.
+    #[serde(default = "default_ntcp2_public_bind")]
+    public_bind: bool,
+    /// Plan 557: the operator's public-dial authority.
+    ///
+    /// Off by default. When set, the transport's dial admission widens to
+    /// globally routable unicast literals. It grants **only** the dial
+    /// direction: it binds nothing, publishes nothing and advertises
+    /// nothing.
+    #[serde(default = "default_ntcp2_public_dial")]
+    public_dial: bool,
+    /// Plan 558: the operator's publication authority.
+    ///
+    /// Off by default. It requires `public_bind` — a publication authority
+    /// without a bind authority describes an address the router may not
+    /// occupy — and it publishes nothing on its own: the runtime still has
+    /// to produce an address that matches the socket it actually bound.
+    ///
+    /// This key is an **assertion**, not evidence. Until Plan 559's
+    /// corroboration lands, an address published under it is published
+    /// because the operator said the host is reachable, and the record says
+    /// so. A wrong assertion costs the router its place in peers' NetDBs.
+    #[serde(default = "default_ntcp2_publish_bound_address")]
+    publish_bound_address: bool,
     #[serde(default = "default_ntcp2_connect_timeout_ms")]
     connect_timeout_ms: u64,
     #[serde(default = "default_ntcp2_handshake_timeout_ms")]
@@ -209,6 +237,9 @@ impl Default for RawNtcp2Config {
             qualification_profile: default_ntcp2_qualification_profile(),
             bind_address: default_ntcp2_bind_address(),
             listen_port: default_ntcp2_listen_port(),
+            public_bind: default_ntcp2_public_bind(),
+            public_dial: default_ntcp2_public_dial(),
+            publish_bound_address: default_ntcp2_publish_bound_address(),
             connect_timeout_ms: default_ntcp2_connect_timeout_ms(),
             handshake_timeout_ms: default_ntcp2_handshake_timeout_ms(),
             read_idle_timeout_ms: default_ntcp2_read_idle_timeout_ms(),
@@ -654,6 +685,12 @@ struct RawSsu2Config {
     relay_target: bool,
     #[serde(default = "default_ssu2_qualification_profile")]
     qualification_profile: String,
+    /// Plan 557: the operator's public-bind authority. Off by default.
+    #[serde(default = "default_ssu2_public_bind")]
+    public_bind: bool,
+    /// Plan 557: the operator's public-dial authority. Off by default.
+    #[serde(default = "default_ssu2_public_dial")]
+    public_dial: bool,
     /// Optional destination for the Plan 476 sanitized local receipt
     /// export. Absent by default: no export, no file, no observer
     /// readout. Honoured only under an explicit qualification profile.
@@ -697,6 +734,8 @@ impl Default for RawSsu2Config {
             relay_requester: default_ssu2_relay_requester(),
             relay_target: default_ssu2_relay_target(),
             qualification_profile: default_ssu2_qualification_profile(),
+            public_bind: default_ssu2_public_bind(),
+            public_dial: default_ssu2_public_dial(),
             qualification_receipt_path: None,
             max_pending_handshakes: default_ssu2_max_pending_handshakes(),
             max_active_sessions: default_ssu2_max_active_sessions(),
@@ -1099,6 +1138,28 @@ const fn default_ntcp2_listen_port() -> u16 {
     0
 }
 
+/// Plan 557: the public-bind authority is an explicit operator statement
+/// that the host may occupy a non-loopback address, so it is off by
+/// default.
+const fn default_ntcp2_public_bind() -> bool {
+    false
+}
+
+/// Plan 557: the public-dial authority is an explicit operator statement
+/// that the transport may reach a globally routable peer, so it is off by
+/// default.
+const fn default_ntcp2_public_dial() -> bool {
+    false
+}
+
+/// Plan 558: the publication authority is a **third** operator statement,
+/// separate from the bind and dial authorities. It says the host is
+/// reachable at the bound NTCP2 address, so it is off by default and is
+/// refused unless the bind authority is already present.
+const fn default_ntcp2_publish_bound_address() -> bool {
+    false
+}
+
 const fn default_ntcp2_connect_timeout_ms() -> u64 {
     5_000
 }
@@ -1446,6 +1507,20 @@ const fn default_ssu2_advertise() -> bool {
 /// statement that the host is directly reachable at its bind, so it is
 /// off by default.
 const fn default_ssu2_publish_bound_address() -> bool {
+    false
+}
+
+/// Plan 557: the public-bind authority is an explicit operator statement
+/// that the host may occupy a non-loopback address, so it is off by
+/// default.
+const fn default_ssu2_public_bind() -> bool {
+    false
+}
+
+/// Plan 557: the public-dial authority is an explicit operator statement
+/// that the transport may reach a globally routable peer, so it is off by
+/// default.
+const fn default_ssu2_public_dial() -> bool {
     false
 }
 
@@ -1800,6 +1875,27 @@ pub struct Ntcp2Config {
     pub bind_address: IpAddr,
     /// Explicit, non-privileged port required by the qualification profile.
     pub listen_port: u16,
+    /// Plan 557: whether the operator authorized a non-loopback unicast
+    /// **bind** under the controlled-loopback profile.
+    ///
+    /// This is one of four separate authorities. It does not publish the
+    /// bound address and it does not advertise any capability.
+    pub public_bind: bool,
+    /// Plan 557: whether the operator authorized **dialling** globally
+    /// routable unicast literals.
+    ///
+    /// This is one of four separate authorities. It does not admit a
+    /// non-loopback bind and it does not publish or advertise anything.
+    pub public_dial: bool,
+    /// Plan 558: whether the operator authorized **publishing** the bound
+    /// NTCP2 address in the router's own record.
+    ///
+    /// This is the fourth authority and it is the only one that puts an
+    /// NTCP2 address where another router can read it. It requires
+    /// [`Self::public_bind`], because a record must not name an address the
+    /// router may not occupy, and it is refused on the private-LAN profile,
+    /// which is never published.
+    pub publish_bound_address: bool,
     /// TCP connect timeout.
     pub connect_timeout: Duration,
     /// Total handshake timeout.
@@ -2143,6 +2239,20 @@ pub struct Ssu2Config {
     pub relay_target: bool,
     /// Explicit socket profile. `PrivateLan` does not authorize publication.
     pub qualification_profile: Ssu2QualificationProfile,
+    /// Plan 557: whether the operator authorized a non-loopback unicast
+    /// **bind** under the controlled-loopback profile.
+    ///
+    /// One of four separate authorities. It publishes nothing and
+    /// advertises nothing. Set it only when the host is directly
+    /// reachable at the address: the blacklisting consequence is
+    /// documented on `publish_bound_address`.
+    pub public_bind: bool,
+    /// Plan 557: whether the operator authorized **dialling** globally
+    /// routable unicast literals.
+    ///
+    /// One of four separate authorities. It admits no bind, publishes
+    /// nothing and advertises nothing.
+    pub public_dial: bool,
     /// Optional destination for the Plan 476 sanitized local receipt
     /// export. `None` means no export at all.
     pub qualification_receipt_path: Option<PathBuf>,
@@ -3469,6 +3579,7 @@ fn parse_ssu2_bind(
     value: &str,
     ipv6: bool,
     private_lan: bool,
+    public_bind: bool,
 ) -> Result<Option<IpAddr>, ConfigError> {
     if value.trim().is_empty() {
         return Ok(None);
@@ -3489,6 +3600,19 @@ fn parse_ssu2_bind(
     }
     if address.is_loopback() {
         return Ok(Some(address));
+    }
+    // Plan 557: the operator public-bind authority admits any non-loopback
+    // unicast literal in the field's own family. The predicate is shared
+    // with the NTCP2 surface, so the two cannot disagree about which
+    // literals are endpoints.
+    if public_bind {
+        if crate::ntcp2_activation::operator_bind_address_permitted(address) {
+            return Ok(Some(address));
+        }
+        return Err(ConfigError::Semantic {
+            field,
+            reason: "public_bind requires a non-loopback unicast bind address literal",
+        });
     }
     let is_private_ipv4 = match address {
         IpAddr::V4(ip) => ip.is_private(),
@@ -3609,8 +3733,50 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             reason: "the SSU2 introducer service requires ssu2.enabled = true",
         });
     }
-    let bind_ipv4 = parse_ssu2_bind("ssu2.bind_ipv4", &raw.bind_ipv4, false, private_lan)?;
-    let bind_ipv6 = parse_ssu2_bind("ssu2.bind_ipv6", &raw.bind_ipv6, true, false)?;
+    // Plan 557: the two operator keys widen the controlled profile only.
+    // The private-LAN profile is not widened by a second key.
+    if raw.public_bind || raw.public_dial {
+        if !raw.enabled {
+            return Err(ConfigError::Semantic {
+                field: if raw.public_bind {
+                    "ssu2.public_bind"
+                } else {
+                    "ssu2.public_dial"
+                },
+                reason: "the operator address-scope keys require ssu2.enabled = true",
+            });
+        }
+        if private_lan {
+            return Err(ConfigError::Semantic {
+                field: if raw.public_bind {
+                    "ssu2.public_bind"
+                } else {
+                    "ssu2.public_dial"
+                },
+                reason: "the operator address-scope keys require the controlled_loopback profile; the private_lan_qualification profile is not widened",
+            });
+        }
+        if raw.public_bind && raw.port < MIN_SSU2_SERVICE_PORT {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.port",
+                reason: "public_bind requires an explicit non-privileged port",
+            });
+        }
+    }
+    let bind_ipv4 = parse_ssu2_bind(
+        "ssu2.bind_ipv4",
+        &raw.bind_ipv4,
+        false,
+        private_lan,
+        raw.public_bind,
+    )?;
+    let bind_ipv6 = parse_ssu2_bind(
+        "ssu2.bind_ipv6",
+        &raw.bind_ipv6,
+        true,
+        false,
+        raw.public_bind,
+    )?;
     if raw.enabled && bind_ipv4.is_none() && bind_ipv6.is_none() {
         return Err(ConfigError::Semantic {
             field: "ssu2.enabled",
@@ -3728,6 +3894,8 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
         advertise: raw.advertise,
         peer_test: raw.peer_test,
         publish_bound_address: raw.publish_bound_address,
+        public_bind: raw.public_bind,
+        public_dial: raw.public_dial,
         peer_pool: raw.peer_pool,
         introducer_request: raw.introducer_request,
         introducer_service: raw.introducer_service,
@@ -3829,8 +3997,55 @@ fn normalize_ntcp2(
             });
         }
     };
+    // Plan 557: the two operator keys widen the **controlled** profile only.
+    // The private-LAN profile is the operator's RFC1918 statement and is not
+    // widened by a second key; a configuration that asks for both is
+    // incoherent and is refused with the key that made the request.
+    if (raw.public_bind || raw.public_dial)
+        && qualification_profile != Ntcp2QualificationProfile::ControlledLoopback
+    {
+        return Err(ConfigError::Semantic {
+            field: if raw.public_bind {
+                "transport.ntcp2.public_bind"
+            } else {
+                "transport.ntcp2.public_dial"
+            },
+            reason: "the operator address-scope keys require the controlled_loopback profile; the private_lan_qualification profile is not widened",
+        });
+    }
+    if raw.public_bind && !crate::ntcp2_activation::operator_bind_address_permitted(bind_address) {
+        return Err(ConfigError::Semantic {
+            field: "transport.ntcp2.bind_address",
+            reason: "public_bind requires a non-loopback unicast bind address literal",
+        });
+    }
+    // Plan 558: publication is the fourth authority, and it is the only one
+    // that puts an NTCP2 address where another router can read it. It is
+    // never inferred: not from a non-loopback bind, not from the dial
+    // authority, and not from the profile. Three refusals, each naming the
+    // key the configuration is missing.
+    if raw.publish_bound_address {
+        if qualification_profile == Ntcp2QualificationProfile::Disabled {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires enabled = true",
+            });
+        }
+        if qualification_profile != Ntcp2QualificationProfile::ControlledLoopback {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires the controlled_loopback profile; the private_lan_qualification record is never published",
+            });
+        }
+        if !raw.public_bind {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires public_bind = true; a record must not name an address the router may not occupy",
+            });
+        }
+    }
     if qualification_profile == Ntcp2QualificationProfile::ControlledLoopback {
-        if !bind_address.is_loopback() {
+        if !raw.public_bind && !bind_address.is_loopback() {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.bind_address",
                 reason: "controlled_loopback requires a loopback address",
@@ -3966,6 +4181,9 @@ fn normalize_ntcp2(
         qualification_profile,
         bind_address,
         listen_port: raw.listen_port,
+        public_bind: raw.public_bind,
+        public_dial: raw.public_dial,
+        publish_bound_address: raw.publish_bound_address,
         connect_timeout,
         handshake_timeout,
         read_idle_timeout,
@@ -5642,6 +5860,88 @@ data_dir = "./state"
                 ..
             })
         ));
+        assert!(!path.exists());
+    }
+
+    /// Plan 557: the two operator address-scope keys are off by default,
+    /// each grants exactly its own direction, and neither is accepted on a
+    /// profile it does not widen.
+    #[test]
+    fn ntcp2_operator_address_scope_keys_are_separate_and_default_off() {
+        let directory = tempdir().expect("temp directory");
+        let path = directory.path().join("not-created");
+        let directory_literal = path.to_string_lossy();
+        let block = |profile: &str, bind: &str, port: u16, keys: &str| {
+            format!(
+                "schema_version = 1\n[router]\ndata_dir = {directory_literal:?}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"{profile}\"\nbind_address = \"{bind}\"\nlisten_port = {port}\n{keys}"
+            )
+        };
+
+        let plain = Config::parse(&block("controlled_loopback", "127.0.0.1", 44321, ""))
+            .expect("default keys");
+        assert!(!plain.transport.ntcp2.public_bind);
+        assert!(!plain.transport.ntcp2.public_dial);
+
+        let dial = Config::parse(&block(
+            "controlled_loopback",
+            "127.0.0.1",
+            44321,
+            "public_dial = true\n",
+        ))
+        .expect("dial only");
+        assert!(dial.transport.ntcp2.public_dial);
+        assert!(!dial.transport.ntcp2.public_bind);
+
+        let bound = Config::parse(&block(
+            "controlled_loopback",
+            "198.51.100.9",
+            44321,
+            "public_bind = true\n",
+        ))
+        .expect("bind only");
+        assert!(bound.transport.ntcp2.public_bind);
+        assert!(!bound.transport.ntcp2.public_dial);
+
+        let both = Config::parse(&block(
+            "controlled_loopback",
+            "198.51.100.9",
+            44321,
+            "public_bind = true\npublic_dial = true\n",
+        ))
+        .expect("both keys");
+        assert!(both.transport.ntcp2.public_bind);
+        assert!(both.transport.ntcp2.public_dial);
+
+        // The authority widens an address, not the port floor, and it admits
+        // no non-unicast literal.
+        for (bind, keys) in [
+            ("198.51.100.9", "public_bind = true\n"),
+            ("127.0.0.1", "public_bind = true\n"),
+            ("0.0.0.0", "public_bind = true\n"),
+            ("224.0.0.1", "public_bind = true\n"),
+        ] {
+            let port = if bind == "198.51.100.9" { 443 } else { 44321 };
+            assert!(matches!(
+                Config::parse(&block("controlled_loopback", bind, port, keys)),
+                Err(ConfigError::Semantic { .. })
+            ));
+        }
+
+        // The private-LAN profile is not widened by a second key.
+        for keys in ["public_bind = true\n", "public_dial = true\n"] {
+            assert!(matches!(
+                Config::parse(&block(
+                    "private_lan_qualification",
+                    "192.168.10.25",
+                    44321,
+                    keys
+                )),
+                Err(ConfigError::Semantic {
+                    field: "transport.ntcp2.public_bind" | "transport.ntcp2.public_dial",
+                    ..
+                })
+            ));
+        }
         assert!(!path.exists());
     }
 

@@ -1338,6 +1338,9 @@ async fn deliver_publication_attempt<R: RngCore>(
             crate::service_product::DestinationDialPurpose::CreatorRouterInfoPublication,
             dial_timeout,
             qualification_profile,
+            // Plan 557: the publication task is not given the public-dial
+            // grant, so its dial stays on the profile's own scope.
+            false,
             cancellation,
         )
         .await

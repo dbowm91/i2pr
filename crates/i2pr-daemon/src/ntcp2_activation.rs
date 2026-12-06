@@ -43,6 +43,12 @@ pub enum Ntcp2ActivationRefusal {
     NonPrivateLanBind,
     /// The selected port is privileged.
     PrivilegedPort,
+    /// Plan 557: an operator address-scope key was set with a profile it
+    /// does not widen.
+    OperatorScopeRequiresControlledProfile,
+    /// Plan 557: the public-bind authority was set with a bind address the
+    /// authority does not admit.
+    NonOperatorBind,
 }
 
 impl Ntcp2ActivationRefusal {
@@ -58,6 +64,12 @@ impl Ntcp2ActivationRefusal {
                 "the NTCP2 private-LAN profile requires an RFC1918 IPv4 bind address"
             }
             Self::PrivilegedPort => "NTCP2 requires an explicit non-privileged listen port",
+            Self::OperatorScopeRequiresControlledProfile => {
+                "the public_bind/public_dial keys require the controlled-loopback profile; the private-LAN profile is not widened"
+            }
+            Self::NonOperatorBind => {
+                "public_bind requires a non-loopback unicast bind address literal"
+            }
         }
     }
 }
@@ -73,15 +85,31 @@ pub fn ntcp2_activation_scope(
     if !config.enabled {
         return Err(Ntcp2ActivationRefusal::Disabled);
     }
+    // Plan 557: the operator keys widen the controlled profile only. A
+    // configuration constructed directly cannot use them to widen the
+    // private-LAN profile, which keeps its RFC1918 admission unchanged.
+    if (config.public_bind || config.public_dial)
+        && config.qualification_profile != Ntcp2QualificationProfile::ControlledLoopback
+    {
+        return Err(Ntcp2ActivationRefusal::OperatorScopeRequiresControlledProfile);
+    }
     let scope = match config.qualification_profile {
         Ntcp2QualificationProfile::Disabled => {
             return Err(Ntcp2ActivationRefusal::NoExplicitProfile);
         }
         Ntcp2QualificationProfile::ControlledLoopback => {
-            if !config.bind_address.is_loopback() {
+            if config.public_bind {
+                if !operator_bind_address_permitted(config.bind_address) {
+                    return Err(Ntcp2ActivationRefusal::NonOperatorBind);
+                }
+            } else if !config.bind_address.is_loopback() {
                 return Err(Ntcp2ActivationRefusal::NonLoopbackBind);
             }
-            Ntcp2DialScope::Loopback
+            if config.public_dial {
+                Ntcp2DialScope::Public
+            } else {
+                Ntcp2DialScope::Loopback
+            }
         }
         Ntcp2QualificationProfile::PrivateLanQualification => {
             if !matches!(config.bind_address, IpAddr::V4(ip) if ip.is_private()) {
@@ -94,6 +122,33 @@ pub fn ntcp2_activation_scope(
         return Err(Ntcp2ActivationRefusal::PrivilegedPort);
     }
     Ok(scope)
+}
+
+/// Whether one literal may be occupied under the operator public-bind
+/// authority.
+///
+/// The authority admits any non-loopback unicast literal. It deliberately
+/// does **not** decide whether the address is reachable: an RFC1918 address
+/// and a globally routable one are both the operator's assertion, and the
+/// blacklisting consequence of publishing an unreachable one is documented
+/// on the key itself. Loopback is already admitted without the key; the
+/// unspecified address, multicast, broadcast and IPv4-mapped forms are
+/// never endpoints and are refused.
+pub fn operator_bind_address_permitted(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_broadcast())
+        }
+        IpAddr::V6(address) => {
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.to_ipv4_mapped().is_some())
+        }
+    }
 }
 
 /// The lowest NTCP2 listen port the activation gate accepts.
@@ -117,6 +172,9 @@ mod tests {
             qualification_profile,
             bind_address: bind_address.parse().expect("bind address"),
             listen_port,
+            public_bind: false,
+            public_dial: false,
+            publish_bound_address: false,
             connect_timeout: std::time::Duration::from_millis(5_000),
             handshake_timeout: std::time::Duration::from_millis(30_000),
             read_idle_timeout: std::time::Duration::from_millis(120_000),
@@ -303,5 +361,119 @@ mod tests {
         assert!(!private_lan.admits("127.0.0.1".parse().expect("address")));
         assert!(!private_lan.admits("8.8.8.8".parse().expect("address")));
         assert!(private_lan.admits("192.168.10.25".parse().expect("address")));
+    }
+
+    /// Plan 557: a configuration with the two operator keys, so each
+    /// direction can be exercised on its own.
+    fn operator_config(
+        qualification_profile: Ntcp2QualificationProfile,
+        bind_address: &str,
+        listen_port: u16,
+        public_bind: bool,
+        public_dial: bool,
+    ) -> Ntcp2Config {
+        Ntcp2Config {
+            public_bind,
+            public_dial,
+            ..config(true, qualification_profile, bind_address, listen_port)
+        }
+    }
+
+    /// The dial authority widens the **dial** scope and nothing else: the
+    /// scope admits a globally routable literal, and it still refuses the
+    /// addresses the ordinary scopes own.
+    #[test]
+    fn the_public_dial_key_widens_only_the_dial_scope() {
+        let scope = ntcp2_activation_scope(&operator_config(
+            Ntcp2QualificationProfile::ControlledLoopback,
+            "127.0.0.1",
+            40123,
+            false,
+            true,
+        ))
+        .expect("public dial");
+        assert_eq!(scope, Ntcp2DialScope::Public);
+        assert!(scope.admits("8.8.8.8".parse().expect("address")));
+        assert!(scope.admits("2001:4860:4860::8888".parse().expect("address")));
+        assert!(!scope.admits("127.0.0.1".parse().expect("address")));
+        assert!(!scope.admits("192.168.10.25".parse().expect("address")));
+        assert!(!scope.admits("10.0.0.1".parse().expect("address")));
+        assert!(!scope.admits("0.0.0.0".parse().expect("address")));
+        assert!(!scope.admits("224.0.0.1".parse().expect("address")));
+        assert!(!scope.admits("fd00::1".parse().expect("address")));
+        assert!(!scope.admits("fe80::1".parse().expect("address")));
+        assert!(!scope.admits("192.0.2.1".parse().expect("address")));
+    }
+
+    /// The bind authority admits a non-loopback unicast bind and does not
+    /// widen the dial scope: the two permissions are independent.
+    #[test]
+    fn the_public_bind_key_admits_a_non_loopback_bind_and_does_not_widen_dial() {
+        for bind in ["198.51.100.9", "192.168.10.25", "2001:db8::9"] {
+            let scope = ntcp2_activation_scope(&operator_config(
+                Ntcp2QualificationProfile::ControlledLoopback,
+                bind,
+                40123,
+                true,
+                false,
+            ))
+            .expect("public bind");
+            assert_eq!(scope, Ntcp2DialScope::Loopback, "{bind}");
+            assert!(scope.admits("127.0.0.1".parse().expect("address")));
+            assert!(!scope.admits("8.8.8.8".parse().expect("address")));
+        }
+    }
+
+    /// The bind authority refuses the literals that are never endpoints.
+    #[test]
+    fn the_public_bind_key_refuses_non_unicast_literals() {
+        for bind in ["127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"] {
+            assert_eq!(
+                ntcp2_activation_scope(&operator_config(
+                    Ntcp2QualificationProfile::ControlledLoopback,
+                    bind,
+                    40123,
+                    true,
+                    false,
+                )),
+                Err(Ntcp2ActivationRefusal::NonOperatorBind),
+                "{bind}"
+            );
+        }
+    }
+
+    /// A public bind without an admitted port is refused: the authority
+    /// widens an address, not the port floor.
+    #[test]
+    fn a_public_bind_without_an_admitted_port_is_refused() {
+        assert_eq!(
+            ntcp2_activation_scope(&operator_config(
+                Ntcp2QualificationProfile::ControlledLoopback,
+                "198.51.100.9",
+                443,
+                true,
+                false,
+            )),
+            Err(Ntcp2ActivationRefusal::PrivilegedPort)
+        );
+    }
+
+    /// The operator keys require the controlled profile; the private-LAN
+    /// profile keeps its RFC1918 admission and is not widened.
+    #[test]
+    fn the_operator_keys_are_refused_on_the_private_lan_profile() {
+        for (public_bind, public_dial) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                ntcp2_activation_scope(&operator_config(
+                    Ntcp2QualificationProfile::PrivateLanQualification,
+                    "192.168.10.25",
+                    40124,
+                    public_bind,
+                    public_dial,
+                )),
+                Err(Ntcp2ActivationRefusal::OperatorScopeRequiresControlledProfile),
+                "{public_bind}/{public_dial}"
+            );
+        }
     }
 }

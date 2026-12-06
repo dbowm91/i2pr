@@ -365,6 +365,8 @@ pub struct ServiceProductOptions {
     /// Configured SSU2 scope used when dialing validated peers. Private-LAN
     /// dials remain RFC1918 IPv4-only and require the explicit daemon profile.
     pub ssu2_qualification_profile: crate::config::Ssu2QualificationProfile,
+    /// Plan 557: whether the operator authorized public SSU2 dials.
+    pub ssu2_public_dial: bool,
     /// Dial deadline.
     pub dial_timeout: Duration,
     /// Inbound poll interval.
@@ -387,6 +389,7 @@ impl Default for ServiceProductOptions {
     fn default() -> Self {
         Self {
             ssu2_qualification_profile: crate::config::Ssu2QualificationProfile::ControlledLoopback,
+            ssu2_public_dial: false,
             dial_timeout: DEFAULT_DIAL_TIMEOUT,
             poll_interval: DEFAULT_POLL_INTERVAL,
             i2pd_accept_timeout: DEFAULT_I2PD_ACCEPT_TIMEOUT,
@@ -5381,6 +5384,7 @@ impl ServiceProduct {
                 &runtime.spec_id,
                 self.inner.options.dial_timeout,
                 self.inner.options.ssu2_qualification_profile,
+                self.inner.options.ssu2_public_dial,
                 &self.token,
             )
             .await;
@@ -6346,6 +6350,7 @@ async fn dial_and_bootstrap_router_only(
         responder_static,
         responder_intro,
         options.ssu2_qualification_profile,
+        options.ssu2_public_dial,
     )?;
     // Establish the authenticated session.
     let _ = Box::pin(ssu2_handle.dial(target, options.dial_timeout, &CancellationToken::new()))
@@ -6708,6 +6713,7 @@ async fn resolve_remote_destination_for_service_inner(
                     },
                     options.dial_timeout,
                     options.ssu2_qualification_profile,
+                    options.ssu2_public_dial,
                     &CancellationToken::new(),
                 )
                 .await
@@ -7106,6 +7112,7 @@ async fn submit_destination_replacement(
     spec_id: &str,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     cancellation: &CancellationToken,
 ) -> Result<(), ServiceProductError> {
     let (candidates, projection_summary) = {
@@ -7147,6 +7154,7 @@ async fn submit_destination_replacement(
         dial_authority,
         dial_timeout,
         qualification_profile,
+        public_dial,
         cancellation,
     )
     .await?;
@@ -7593,6 +7601,7 @@ async fn ensure_selected_peer_session(
     authority: DestinationDialAuthority,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     cancellation: &CancellationToken,
 ) -> Result<(), ServiceProductError> {
     let DestinationDialAuthority {
@@ -7626,6 +7635,7 @@ async fn ensure_selected_peer_session(
         purpose,
         dial_timeout,
         qualification_profile,
+        public_dial,
         cancellation,
     )
     .await
@@ -7646,6 +7656,7 @@ pub(crate) async fn ensure_peer_session_for_record(
     purpose: DestinationDialPurpose,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     cancellation: &CancellationToken,
 ) -> Result<(), ServiceProductError> {
     let target_material = record
@@ -7690,6 +7701,7 @@ pub(crate) async fn ensure_peer_session_for_record(
         static_key,
         intro_key,
         qualification_profile,
+        public_dial,
     )?;
     dial_destination_peer(
         DestinationDialAuthority {
@@ -8454,6 +8466,7 @@ async fn provision_all_service_router_material(
                     authority,
                     options.dial_timeout,
                     options.ssu2_qualification_profile,
+                    options.ssu2_public_dial,
                     cancellation,
                 )
                 .await?;
@@ -8600,6 +8613,7 @@ async fn provision_all_service_router_material(
                                 authority,
                                 options.dial_timeout,
                                 options.ssu2_qualification_profile,
+                                options.ssu2_public_dial,
                                 cancellation,
                             )
                             .await?;
@@ -8764,6 +8778,7 @@ async fn provision_all_service_router_material(
                         authority,
                         options.dial_timeout,
                         options.ssu2_qualification_profile,
+                        options.ssu2_public_dial,
                         cancellation,
                     )
                     .await?;
@@ -9801,6 +9816,7 @@ async fn direct_ls2_store_to_floodfill(
         service_lease_set_publication_authority(floodfill_hash),
         options.dial_timeout,
         options.ssu2_qualification_profile,
+        options.ssu2_public_dial,
         cancellation,
     )
     .await

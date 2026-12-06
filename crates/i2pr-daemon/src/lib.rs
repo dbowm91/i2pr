@@ -4107,6 +4107,20 @@ fn register_ssu2_service(
     let transit_config = config.transit;
     let transit_bandwidth_config = config.bandwidth;
     let ntcp2_max_active_links = config.transport.ntcp2.max_active_links;
+    // Plan 558: the operator's **publication** authority for the bound NTCP2
+    // address. It is the fourth authority and the only one that would put an
+    // NTCP2 address where another router can read it. Copied out here because
+    // the service closure below is `'static`.
+    //
+    // This composition binds no NTCP2 surface -- the transport is not in the
+    // production graph -- so there is no bound endpoint to name and the owner
+    // publishes the SSU2-only record while counting the withholding under
+    // `withheld_no_bound_socket`. That is the deliberate posture: an
+    // authority is not an address, and a record that named an endpoint with
+    // no socket behind it would be a false claim that costs this router its
+    // place in peers' NetDBs. The seam for a composition that does bind one
+    // is `SelfPublicationOwner::refresh_ntcp2`.
+    let ntcp2_publish_bound_address = config.transport.ntcp2.publish_bound_address;
     // Plan 496: the NTCP2 endpoint the local RouterInfo's NTCP2 address
     // must match before the SSU2 owner will install it, and the address
     // scope that endpoint is allowed to live in. The controlled floodfill
@@ -4760,6 +4774,7 @@ fn register_ssu2_service(
  extra_bootstrap_peers: Vec::new(),
                             options: crate::service_product::ServiceProductOptions {
                                 ssu2_qualification_profile: ssu2_config.qualification_profile,
+                                ssu2_public_dial: ssu2_config.public_dial,
                                 // Plan 524: the router's relay-tag request
                                 // is an explicit opt-in and it is off by
                                 // default.
@@ -4915,9 +4930,15 @@ fn register_ssu2_service(
                             qualification_profile: ssu2_config.qualification_profile,
                             // Plan 520: the router's own published address
                             // is behind the operator's explicit opt-in.
-                            self_publication: crate::self_publication::SelfPublicationOwner::new(
-                                ssu2_config.advertise,
-                            ),
+                            // Plan 558: the NTCP2 publication authority is a
+                            // **second**, separate opt-in, and it is not
+                            // sufficient on its own -- see the note on
+                            // `ntcp2_publish_bound_address` above.
+                            self_publication:
+                                crate::self_publication::SelfPublicationOwner::new_with_ntcp2(
+                                    ssu2_config.advertise,
+                                    ntcp2_publish_bound_address,
+                                ),
                             self_publication_counters,
                             // Plan 547: the re-dated record's NTCP2 address
                             // must name the router's separately bound
@@ -4977,6 +4998,7 @@ fn register_ssu2_service(
                                     ServiceProductOptions::default()
                                     .dial_timeout,
                                 qualification_profile: ssu2_config.qualification_profile,
+                                public_dial: ssu2_config.public_dial,
                                 counters_cell: peer_pool_counters,
                             };
                         if children
@@ -5270,6 +5292,7 @@ fn register_ssu2_service(
                             service: owner.handle().service().clone(),
                             bootstrap: live_bootstrap.clone(),
                             qualification_profile: ssu2_config.qualification_profile,
+                            public_dial: ssu2_config.public_dial,
                             dial_timeout: crate::service_product::ServiceProductOptions::default()
                                 .dial_timeout,
                             receiver: establishment_rx,

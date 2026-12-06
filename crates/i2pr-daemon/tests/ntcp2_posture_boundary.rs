@@ -21,11 +21,17 @@
 //!    NTCP2 RouterInfo is built from a profile-derived switch, from the
 //!    listener's own endpoint, or from an endpoint the dial scope admits --
 //!    and no scope admits a publicly routable literal.
-//! 3. **an NTCP2 address never reaches a peer.** The router's own publication
-//!    owner names no NTCP2 address, the SSU2-only builder refuses any other
-//!    style, the plain install gate refuses a record that names an NTCP2
-//!    address, and the controlled dual-transport record is a **local**
-//!    NetDB publication the planner never refloods.
+//! 3. **an NTCP2 address reaches a peer only through the operator's
+//!    publication authority.** Plan 558 replaced this rule. It used to say the
+//!    router's own publication owner names no NTCP2 address at all, which was
+//!    true when no route existed by which one could be claimed and was
+//!    therefore self-fulfilling. The replacement is stronger in both
+//!    directions: no NTCP2 address reaches the published record **without the
+//!    authority**, and none reaches it **at all** when the authority is
+//!    absent. The SSU2-only builder still refuses any other style, the plain
+//!    install gate still refuses a record that names an NTCP2 address, and the
+//!    controlled dual-transport record is still a **local** NetDB publication
+//!    the planner never refloods.
 //! 4. **nothing is advertised and the matrix states the posture.** Every
 //!    ntcp2.* inventory surface is unadvertised, the interoperability
 //!    matrix's NTCP2 rows must not say "pending" and must not say "passed"
@@ -80,10 +86,13 @@ fn source_of(relative: &str) -> String {
 /// that never mentions the NTCP2 section produces.
 fn default_shaped_config() -> Ntcp2Config {
     Ntcp2Config {
+        publish_bound_address: false,
         enabled: false,
         qualification_profile: Ntcp2QualificationProfile::Disabled,
         bind_address: IpAddr::from([127, 0, 0, 1]),
         listen_port: 0,
+        public_bind: false,
+        public_dial: false,
         connect_timeout: Duration::from_millis(5_000),
         handshake_timeout: Duration::from_millis(30_000),
         read_idle_timeout: Duration::from_millis(120_000),
@@ -537,16 +546,64 @@ fn rule_an_ntcp2_address_is_confined_to_a_qualification_profile(
 // ---- 3. an NTCP2 address never reaches a peer --------------------------
 
 fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<String> {
-    for (label, source) in [
-        ("the self-publication owner", &sources.self_publication),
-        ("the router publication owner", &sources.router_publication),
+    // The router publication owner names no NTCP2 address of its own: the
+    // dual record is built by the self-publication owner, which is the only
+    // owner the operator's authority reaches.
+    if code_view(&sources.router_publication).contains("NTCP2") {
+        return Some("the router publication owner must name no NTCP2 address".to_owned());
+    }
+    // Plan 558's replacement, direction one: the owner **has** an NTCP2 path,
+    // and it is gated. Without the gate the owner would attach an address it
+    // was merely handed, which is a publication nobody authorised.
+    let owner = code_view(&sources.self_publication);
+    let Some(decide) = item_body(&owner, "pub fn decide_ntcp2(") else {
+        return Some("the self-publication owner has no NTCP2-aware decision".to_owned());
+    };
+    if !decide.contains("let published = if self.ntcp2_publish { ntcp2 } else { None };") {
+        return Some(
+            "the owner must gate the attached NTCP2 address on the operator's publication authority"
+                .to_owned(),
+        );
+    }
+    for ungated in [
+        "build_record(bundle, None, ntcp2,",
+        "build_record(bundle, Some(material), ntcp2,",
     ] {
-        if code_view(source).contains("NTCP2") {
-            return Some(format!("{label} must name no NTCP2 address"));
+        if owner.contains(ungated) {
+            return Some(format!(
+                "the owner must build from the gated address, not the supplied one: {ungated}"
+            ));
         }
     }
+    if !decide.contains("build_record(bundle, Some(material), published, now_ms)") {
+        return Some("the owner must build the addressed record from the gated address".to_owned());
+    }
+    // Direction two: the address is published through **one** builder, the one
+    // whose rule asks the structural question this crate can answer. A second
+    // build site would be a second rule.
+    let dual_sites = owner
+        .matches("build_with_published_dual_transport_addresses(")
+        .count();
+    if dual_sites != 1 {
+        return Some(format!(
+            "the publishable dual record must have exactly one builder call, found {dual_sites}"
+        ));
+    }
+    if !code_view(&sources.netdb_local).contains("fn is_published_ntcp2_address(") {
+        return Some("the netdb's published-NTCP2 rule is absent".to_owned());
+    }
+    // Direction three: the authority is never inferred. A configuration that
+    // asks to publish without the bind authority is refused, which is what
+    // makes "no address at all when the authority is absent" true.
+    if !code_view(&sources.config)
+        .contains("public_bind = true; a record must not name an address the router may not occupy")
+    {
+        return Some(
+            "the publication authority must be refused without the bind authority".to_owned(),
+        );
+    }
     if !code_view(&sources.self_publication).contains("build_with_ssu2_address(") {
-        return Some("the self-publication owner must build an SSU2-only record".to_owned());
+        return Some("the self-publication owner must keep the SSU2-only builder".to_owned());
     }
     let local = code_view(&sources.netdb_local);
     let Some(ssu2_only) = item_body(&local, "pub fn build_with_ssu2_address(") else {
@@ -758,14 +815,31 @@ fn the_probe_fires_when_a_scope_admits_a_public_literal() {
 }
 
 #[test]
-fn the_probe_fires_when_the_publication_owner_names_an_ntcp2_address() {
+fn the_probe_fires_when_the_router_publication_owner_names_an_ntcp2_address() {
+    // Plan 558 retargeted this probe. It used to inject the token into the
+    // **self-publication** owner, which asserts the blanket ban the plan
+    // replaced. The owner that must still name no NTCP2 address of its own is
+    // the router publication owner, so that is where the token goes.
     let mut sources = Sources::from_tree();
     sources
-        .self_publication
+        .router_publication
         .push_str("\nconst NTCP2_PUBLICATION_PROBE: u8 = 0;\n");
     assert!(
         rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some(),
-        "a publication owner that names NTCP2 must be reported"
+        "a router publication owner that names NTCP2 must be reported"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_the_owner_drops_the_authority_gate() {
+    let mut sources = Sources::from_tree();
+    sources.self_publication = sources.self_publication.replace(
+        "let published = if self.ntcp2_publish { ntcp2 } else { None };",
+        "let published = ntcp2;",
+    );
+    assert!(
+        rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some(),
+        "an owner that attaches an address without the operator's authority must be reported"
     );
 }
 

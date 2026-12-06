@@ -42,6 +42,17 @@
 //! A rule with no probe is a rule nobody has shown to fire. Every probe
 //! mutates an **in-memory copy** of the source, so no file on disk is
 //! written.
+//!
+//! **Plan 558 re-derivation (2026-12-06).** Two rules were written against an
+//! owner whose halves had one form each, and Plan 558 gave each half an
+//! NTCP2-carrying form the plain entry points now **forward** to. Rule 6
+//! therefore follows the owner's own forwarding instead of assuming the ask
+//! sits in the entry point, and rule 13 names socket **types** rather than
+//! address **values** -- the owner's `Ntcp2Publication` carries the
+//! `std::net::SocketAddr` the scoped install form checks the record against,
+//! and `AGENTS.md` already requires that distinction elsewhere. Both
+//! re-derivations are **stronger** than the rules they replace, and each
+//! carries a probe that asserts it fires for the reason it names.
 
 #![forbid(unsafe_code)]
 
@@ -314,6 +325,33 @@ fn item_body(code: &str, signature: &str) -> Option<String> {
     Some(code[open + 1..close - 1].to_owned())
 }
 
+/// Collects the bodies that are **reachable** from `root` by the owner's own
+/// forwarding, as one text.
+///
+/// Plan 558 split each of the owner's halves into a plain entry point and a
+/// form that also carries the NTCP2 authority, so a rule that asserts "the
+/// owner does X" must follow the owner's forwarding -- in the direction the
+/// owner wrote it. The walk starts at the entry point, and a link is visited
+/// only when the body already collected names it, so a call that sits on a
+/// path nothing reaches satisfies nothing.
+///
+/// The walk **fails closed**: an absent entry point fails, and so does a link
+/// that the previous body names but the file does not define. Each `links`
+/// entry is `(the forwarding call, the definition it reaches)`.
+fn live_path(code: &str, root: &str, links: &[(&str, &str)]) -> Option<String> {
+    let mut body = item_body(code, root)?;
+    let mut text = body.clone();
+    for (forwarding, definition) in links {
+        if !body.contains(forwarding) {
+            break;
+        }
+        body = item_body(code, definition)?;
+        text.push('\n');
+        text.push_str(&body);
+    }
+    Some(text)
+}
+
 // ----------------------------------------------------------------------
 // The rules.
 // ----------------------------------------------------------------------
@@ -465,10 +503,20 @@ fn check_the_daemon_matches_on_the_typed_form(owner: &str) -> Option<String> {
             ));
         }
     }
-    let Some(refresh) = item_body(&code, "pub fn refresh") else {
-        return Some("the owner's refresh is absent".to_owned());
+    // Plan 558 re-derivation: the plain entry point now forwards to the form
+    // that also carries the NTCP2 authority, so the ask sits one link further
+    // in. The rule follows the owner's own forwarding and fails closed on a
+    // broken chain -- an owner that asks for one form alone still has no
+    // `self_publication_material(` on any path this rule can reach, and is
+    // still reported.
+    let Some(path) = live_path(
+        &code,
+        "pub fn refresh",
+        &[("self.refresh_ntcp2(", "pub fn refresh_ntcp2")],
+    ) else {
+        return Some("the owner's refresh and the form it forwards to must both exist".to_owned());
     };
-    if !refresh.contains("service.self_publication_material(") {
+    if !path.contains("service.self_publication_material(") {
         return Some("the owner must ask the runtime for the published form".to_owned());
     }
     let Some(build) = item_body(&code, "fn build_record") else {
@@ -653,18 +701,60 @@ fn check_the_counters_reach_the_inspection_seam(
 }
 
 /// Rule 13: the owner adds no task, no timer, no listener and no socket, and
-/// the configuration gains no new key.
+/// the configuration gains no **free-form** key.
 ///
 /// The owner is a boolean and a fixed set of counters. It runs on the
 /// publication's own task and adds no infrastructure of its own.
+///
+/// Plan 558 re-derivation. The ban was spelled `std::net`, and Plan 558 gave
+/// the owner a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
+/// which the runtime's scoped install form checks the signed record against.
+/// An address **value** is not a socket, so the ban names the constructs that
+/// open, own or reach one. That is narrower in spelling and **stronger** in
+/// effect: the address-value allow-set is asserted rather than assumed, so
+/// any other `std::net` path -- a resolver trait, an address family, a
+/// shutdown mode -- is still refused.
+///
+/// The configuration half is restated rather than relaxed: Plan 557 added two
+/// named, typed bindings to `[transport.ssu2]`, so the invariant was never
+/// "no key arrives". It is that no binding is **free-form** (no map, no
+/// `flatten`) and the publication switch stays one.
 fn check_the_owner_adds_no_infrastructure(owner: &str, config: &str) -> Option<String> {
     let code = code_view(owner);
-    for needle in ["tokio::", "spawn", "TcpListener", "std::net"] {
+    for needle in [
+        "tokio::",
+        "spawn",
+        "TcpListener",
+        "TcpStream",
+        "TcpSocket",
+        "UdpSocket",
+        "UnixListener",
+        "UnixStream",
+        "bind(",
+        "connect(",
+        "std::net::Shutdown",
+    ] {
         if code.contains(needle) {
             return Some(format!(
                 "the owner must add no infrastructure of its own: {needle}"
             ));
         }
+    }
+    /// The only `std::net` paths an owner may name: address **values**.
+    const ADDRESS_VALUES: [&str; 4] = ["SocketAddr", "IpAddr", "Ipv4Addr", "Ipv6Addr"];
+    let mut rest = code.as_str();
+    while let Some(position) = rest.find("std::net::") {
+        let after = &rest[position + "std::net::".len()..];
+        let name: String = after
+            .chars()
+            .take_while(|character| character.is_alphanumeric() || *character == '_')
+            .collect();
+        if !ADDRESS_VALUES.contains(&name.as_str()) {
+            return Some(format!(
+                "the owner must name no socket type of its own: std::net::{name}"
+            ));
+        }
+        rest = after;
     }
     let config_code = code_view(config);
     let Some(raw) = item_body(&config_code, "struct RawSsu2Config") else {
@@ -1065,5 +1155,86 @@ pub fn build_record(&self) {
     assert!(
         reason.is_some(),
         "a daemon that writes the vocabulary must be reported: {reason:?}"
+    );
+}
+
+/// Plan 558: the owner must ask for the **composed** form. Its forwarding is
+/// followed by rule 6, so an owner that asks for one form alone -- here by
+/// naming the single-form ask -- is still reported.
+#[test]
+fn the_guard_reports_an_owner_that_asks_for_one_form_alone() {
+    let violating = "\
+pub fn refresh(&self, bundle: &RouterIdentityBundle, service: &Ssu2RuntimeService, now_ms: u64) -> SelfPublicationOutcome {
+    let _ = service.publication_material(now_ms);
+    SelfPublicationOutcome::Disabled
+}
+";
+    let reason = check_the_daemon_matches_on_the_typed_form(violating);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("must ask the runtime for the published form")),
+        "an owner that asks for one form alone must be reported: {reason:?}"
+    );
+}
+
+/// Plan 558: the narrowed ban still refuses a socket.
+#[test]
+fn the_guard_reports_an_owner_that_names_a_socket_type() {
+    let violating = "\
+pub fn refresh(&self) -> u64 {
+    let listener = std::net::TcpListener::bind(addr);
+    0
+}
+";
+    let reason = check_the_owner_adds_no_infrastructure(
+        violating,
+        "struct RawSsu2Config { advertise: bool }",
+    );
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("no infrastructure of its own: TcpListener")),
+        "a socket in the owner must be reported: {reason:?}"
+    );
+}
+
+/// Plan 558: the address-value allow-set is asserted, not assumed.
+#[test]
+fn the_guard_reports_an_owner_that_reaches_the_resolver() {
+    let violating = "\
+pub fn refresh(&self) -> u64 {
+    let resolved = std::net::ToSocketAddrs::to_socket_addrs(name);
+    0
+}
+";
+    let reason = check_the_owner_adds_no_infrastructure(
+        violating,
+        "struct RawSsu2Config { advertise: bool }",
+    );
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("std::net::ToSocketAddrs")),
+        "a resolver reach must be reported: {reason:?}"
+    );
+}
+
+/// The positive control: the endpoint the scoped install form checks the
+/// record against is an address **value**, and is accepted.
+#[test]
+fn the_guard_accepts_an_owner_that_names_only_an_address_value() {
+    let owner = "\
+pub fn refresh(&self) -> u64 {
+    let endpoint: std::net::SocketAddr = bound;
+    let _ = endpoint;
+    0
+}
+";
+    let reason =
+        check_the_owner_adds_no_infrastructure(owner, "struct RawSsu2Config { advertise: bool }");
+    assert!(
+        reason.is_none(),
+        "an address value is not a socket: {reason:?}"
     );
 }

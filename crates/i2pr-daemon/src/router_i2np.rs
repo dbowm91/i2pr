@@ -1622,6 +1622,8 @@ pub fn ssu2_socket_config_from(config: &Ssu2Config) -> Result<Ssu2SocketConfig, 
     let ipv4 = match config.bind_ipv4 {
         Some(ip) => {
             let allowed = ip.is_loopback()
+                || (config.public_bind
+                    && crate::ntcp2_activation::operator_bind_address_permitted(ip))
                 || (config.qualification_profile
                     == crate::config::Ssu2QualificationProfile::PrivateLan
                     && matches!(ip, std::net::IpAddr::V4(address) if address.is_private()));
@@ -1636,9 +1638,16 @@ pub fn ssu2_socket_config_from(config: &Ssu2Config) -> Result<Ssu2SocketConfig, 
     };
     let ipv6 = match config.bind_ipv6 {
         Some(ip) => {
-            if !ip.is_loopback() {
+            // Plan 557: IPv6 has one shape only — loopback, or a non-loopback
+            // unicast literal the operator's bind authority admits. There is no
+            // private-LAN IPv6 arm, because Plan 496's operator profile is
+            // RFC1918 IPv4 by contract.
+            let allowed = ip.is_loopback()
+                || (config.public_bind
+                    && crate::ntcp2_activation::operator_bind_address_permitted(ip));
+            if !allowed {
                 return Err(Ssu2ServiceError::ControlledProfile(
-                    "SSU2 IPv6 bind must be loopback".to_owned(),
+                    "SSU2 IPv6 bind is outside the selected qualification profile".to_owned(),
                 ));
             }
             Some(SocketAddr::new(ip, config.port))
@@ -2060,6 +2069,63 @@ pub fn generate_scoped_dual_transport_router_info(
     Ok(encoded)
 }
 
+/// Plan 558: builds the **published** NTCP2 address for the endpoint the
+/// socket actually bound.
+///
+/// This is the one place an NTCP2 address is constructed for publication, and
+/// it is deliberately narrow. It takes the endpoint the caller bound, the
+/// router hash the caller is publishing under, and the transport's own
+/// persisted key material — it mints nothing, derives nothing and rotates
+/// nothing. Key lifecycle stays Plan 435's.
+///
+/// The address it returns is **structurally** complete; nothing here decides
+/// whether it may be published. That answer belongs to the operator's
+/// authority (`[transport.ntcp2] publish_bound_address`), which the
+/// configuration refuses without the bind authority, and to the runtime's
+/// scoped install form, which refuses an address that does not name the
+/// endpoint the socket bound. Three separate answers, each in the place that
+/// can give it.
+///
+/// The endpoint is checked against the operator's own bind authority rather
+/// than against loopback, because a published address is by definition one
+/// the operator asserts is reachable — loopback is not publishable and the
+/// unspecified address, multicast and broadcast are never endpoints.
+pub fn published_ntcp2_address(
+    endpoint: std::net::SocketAddr,
+    router_hash: &[u8; 32],
+    transport: &Ntcp2TransportIdentityMaterial,
+) -> Result<RouterAddress, Ssu2ServiceError> {
+    if endpoint.port() < 1024
+        || !crate::ntcp2_activation::operator_bind_address_permitted(endpoint.ip())
+    {
+        return Err(Ssu2ServiceError::ControlledProfile(
+            "a published NTCP2 address requires a non-loopback unicast endpoint on a non-privileged port"
+                .to_owned(),
+        ));
+    }
+    if transport.router_hash() != router_hash {
+        return Err(Ssu2ServiceError::InvalidIdentity);
+    }
+    let options = Mapping::from_entries(vec![
+        ("host".to_owned(), endpoint.ip().to_string()),
+        ("port".to_owned(), endpoint.port().to_string()),
+        ("v".to_owned(), "2".to_owned()),
+        (
+            "s".to_owned(),
+            i2p_b64_encode(&transport.transport().key().public_bytes()),
+        ),
+        ("i".to_owned(), i2p_b64_encode(transport.transport().iv())),
+    ])
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    RouterAddress::new(
+        10,
+        Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
+        "NTCP2".to_owned(),
+        options,
+    )
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+}
+
 pub(crate) fn generate_private_lan_identity_with_keys(
     bundle: &RouterIdentityBundle,
     host: &str,
@@ -2227,6 +2293,8 @@ impl Ssu2DaemonService {
         }
         for bind in [config.bind_ipv4, config.bind_ipv6].into_iter().flatten() {
             let allowed = bind.is_loopback()
+                || (config.public_bind
+                    && crate::ntcp2_activation::operator_bind_address_permitted(bind))
                 || (config.qualification_profile
                     == crate::config::Ssu2QualificationProfile::PrivateLan
                     && matches!(bind, std::net::IpAddr::V4(ip) if ip.is_private()));
@@ -2564,9 +2632,13 @@ pub fn daemon_dial_target_for_profile(
     responder_static: Ssu2PublicKey,
     responder_intro: IntroKey,
     profile: Ssu2QualificationProfile,
+    public_dial: bool,
 ) -> Result<Ssu2DialTarget, Ssu2ServiceError> {
     let peer = PeerId::from_hash(peer_hash);
     let target = match profile {
+        Ssu2QualificationProfile::ControlledLoopback if public_dial => {
+            Ssu2DialTarget::new_public(peer, peer_hash, address, responder_static, responder_intro)
+        }
         Ssu2QualificationProfile::ControlledLoopback => {
             Ssu2DialTarget::new(peer, peer_hash, address, responder_static, responder_intro)
         }
@@ -2606,6 +2678,7 @@ mod tests {
                 static_key,
                 intro,
                 Ssu2QualificationProfile::ControlledLoopback,
+                false,
             )
             .is_err()
         );
@@ -2616,6 +2689,7 @@ mod tests {
                 static_key,
                 intro,
                 Ssu2QualificationProfile::PrivateLan,
+                false,
             )
             .is_ok()
         );
@@ -2627,6 +2701,7 @@ mod tests {
                 static_key,
                 intro,
                 Ssu2QualificationProfile::PrivateLan,
+                false,
             )
             .is_err()
         );

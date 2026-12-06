@@ -68,9 +68,14 @@ pub enum StandDownReason {
     /// floodfill path's, and it is built from the floodfill permit's own
     /// record; this owner never replaces it.
     FloodfillRecord,
-    /// The installed record carries more than one address (a
-    /// dual-transport record). The second address is not this owner's to
-    /// drop.
+    /// The installed record carries more than one address and it is not
+    /// this owner's own dual-transport record.
+    ///
+    /// Plan 558: a dual record **is** this owner's to replace when its
+    /// NTCP2 address names the endpoint the operator authorized publication
+    /// for; without that exception the owner could never withdraw a
+    /// published NTCP2 address, because every cycle would stand down on the
+    /// record the previous cycle installed.
     MultipleAddresses,
     /// The installed record's single address is not an SSU2 address.
     ForeignAddress,
@@ -128,6 +133,13 @@ pub enum SelfPublicationFailure {
     /// Plan 526: the three forms are qualified by three **different**
     /// rules, so the rule that refused is part of the reason.
     UnqualifiedRelayRoleAddress,
+    /// Plan 558: the netdb's own **publishable dual-transport**
+    /// qualification refused one of the two addresses.
+    ///
+    /// This is the fourth rule and it is kept apart from the other three
+    /// so a reader can tell "the SSU2 address was refused" from "the
+    /// record I asked to publish could not carry both transports".
+    UnqualifiedPublishedAddress,
     /// The record could not be built or encoded.
     Construction,
     /// The runtime refused the install.
@@ -178,6 +190,7 @@ pub struct SelfPublicationCounters {
     failed_unqualified_address: AtomicU64,
     failed_unqualified_introducer_address: AtomicU64,
     failed_unqualified_relay_role_address: AtomicU64,
+    failed_unqualified_published_address: AtomicU64,
     failed_construction: AtomicU64,
     failed_install: AtomicU64,
 }
@@ -239,6 +252,9 @@ pub struct SelfPublicationCounterSnapshot {
     pub failed_unqualified_introducer_address: u64,
     /// The netdb's **role-bearing** qualification refused the address.
     pub failed_unqualified_relay_role_address: u64,
+    /// Plan 558: the netdb's **publishable dual-transport** qualification
+    /// refused one of the two addresses.
+    pub failed_unqualified_published_address: u64,
     /// The record could not be built or encoded.
     pub failed_construction: u64,
     /// The runtime refused the install.
@@ -279,6 +295,9 @@ impl SelfPublicationCounters {
             }
             SelfPublicationFailure::UnqualifiedRelayRoleAddress => {
                 &self.failed_unqualified_relay_role_address
+            }
+            SelfPublicationFailure::UnqualifiedPublishedAddress => {
+                &self.failed_unqualified_published_address
             }
             SelfPublicationFailure::Construction => &self.failed_construction,
             SelfPublicationFailure::Install(_) => &self.failed_install,
@@ -323,20 +342,42 @@ impl SelfPublicationCounters {
             failed_unqualified_relay_role_address: self
                 .failed_unqualified_relay_role_address
                 .load(Ordering::Relaxed),
+            failed_unqualified_published_address: self
+                .failed_unqualified_published_address
+                .load(Ordering::Relaxed),
             failed_construction: self.failed_construction.load(Ordering::Relaxed),
             failed_install: self.failed_install.load(Ordering::Relaxed),
         }
     }
 }
 
+/// Plan 558: the NTCP2 address the operator authorized publishing.
+///
+/// The daemon supplies three things and decides nothing: the address it
+/// built from the persisted transport material, the endpoint the socket
+/// actually bound, and the scope that endpoint must fall inside. The
+/// runtime's install form is the authority that checks all three, and this
+/// value is only the hand-off into it.
+#[derive(Clone, Copy, Debug)]
+pub struct Ntcp2Publication<'a> {
+    /// The signed NTCP2 address, built from the bound endpoint and the
+    /// transport's own persisted keys.
+    pub address: &'a i2pr_proto::RouterAddress,
+    /// The endpoint the NTCP2 socket actually bound.
+    pub endpoint: std::net::SocketAddr,
+    /// The address scope that endpoint must fall inside.
+    pub scope: i2pr_runtime::Ntcp2DialScope,
+}
+
 /// The daemon's owner of the router's own published address.
 ///
-/// One owner, one decision at a time. The owner is bounded: it holds a
-/// boolean and a fixed set of counters, and it starts no task, no timer
+/// One owner, one decision at a time. The owner is bounded: it holds two
+/// booleans and a fixed set of counters, and it starts no task, no timer
 /// and no listener of its own.
 #[derive(Debug)]
 pub struct SelfPublicationOwner {
     enabled: bool,
+    ntcp2_publish: bool,
     counters: SelfPublicationCounters,
 }
 
@@ -347,8 +388,21 @@ impl SelfPublicationOwner {
     /// nothing: the router publishes exactly what it published before this
     /// plan.
     pub const fn new(enabled: bool) -> Self {
+        Self::new_with_ntcp2(enabled, false)
+    }
+
+    /// Plan 558: creates an owner that may also publish the bound NTCP2
+    /// address.
+    ///
+    /// `ntcp2_publish` is `[transport.ntcp2] publish_bound_address`. It is
+    /// **not** sufficient on its own: the caller still has to hand this owner
+    /// an address, and the caller only has one when the composition actually
+    /// bound an NTCP2 surface. An operator authority with no surface behind it
+    /// publishes nothing and is counted as withheld, never as an address.
+    pub const fn new_with_ntcp2(enabled: bool, ntcp2_publish: bool) -> Self {
         Self {
             enabled,
+            ntcp2_publish,
             counters: SelfPublicationCounters {
                 published_direct: AtomicU64::new(0),
                 published_direct_relay_role: AtomicU64::new(0),
@@ -370,6 +424,7 @@ impl SelfPublicationOwner {
                 failed_unqualified_address: AtomicU64::new(0),
                 failed_unqualified_introducer_address: AtomicU64::new(0),
                 failed_unqualified_relay_role_address: AtomicU64::new(0),
+                failed_unqualified_published_address: AtomicU64::new(0),
                 failed_construction: AtomicU64::new(0),
                 failed_install: AtomicU64::new(0),
             },
@@ -402,11 +457,56 @@ impl SelfPublicationOwner {
         material: Result<&Ssu2PublicationMaterial, Ssu2PublicationUnavailable>,
         now_ms: u64,
     ) -> SelfPublicationDecision {
+        self.decide_ntcp2(bundle, installed, material, None, now_ms)
+    }
+
+    /// Decides the router's own published record with the operator's NTCP2
+    /// publication authority in view.
+    ///
+    /// Plan 558. The extra input is the address the daemon built for the
+    /// endpoint the NTCP2 socket actually bound. Three things are refused
+    /// before it is used, each for its own reason:
+    ///
+    /// * the operator has not authorized publication, so no address is
+    ///   attached and the SSU2-only form stands;
+    /// * the operator authorized publication and the composition has no
+    ///   NTCP2 surface, so the withholding is counted and the SSU2-only form
+    ///   still stands -- the router stays findable, which is the opposite of
+    ///   what a false address would buy it;
+    /// * the address does not match the bound endpoint, which the runtime's
+    ///   install form refuses and the owner counts as a failure.
+    pub fn decide_ntcp2(
+        &self,
+        bundle: &RouterIdentityBundle,
+        installed: Option<&[u8]>,
+        material: Result<&Ssu2PublicationMaterial, Ssu2PublicationUnavailable>,
+        ntcp2: Option<Ntcp2Publication<'_>>,
+        now_ms: u64,
+    ) -> SelfPublicationDecision {
         if !self.enabled {
             self.counters.disabled.fetch_add(1, Ordering::Relaxed);
             return SelfPublicationDecision::Disabled;
         }
-        match installed_record_ownership(installed) {
+        // The **authority** decides whether an address may be attached to the
+        // record; the caller's address is only the material. So a future
+        // composition cannot publish one by passing it.
+        //
+        // The caller's address still serves a second, narrower purpose: it
+        // identifies the record the owner published **before**, which is what
+        // the ownership test needs in order to recognise its own dual record
+        // and withdraw it once the authority is removed. Gating that on the
+        // authority would make a revocation impossible -- every cycle would
+        // stand down on the record the previous cycle installed.
+        let published = if self.ntcp2_publish { ntcp2 } else { None };
+        if self.ntcp2_publish && ntcp2.is_none() {
+            // Plan 558: an authority is not an address. Publishing nothing
+            // new is the correct answer when there is no bound NTCP2 surface
+            // to name, and the counter makes that posture observable rather
+            // than silent.
+            self.counters
+                .record_withheld(Ssu2PublicationUnavailable::NoBoundSocket);
+        }
+        match installed_record_ownership(installed, ntcp2.map(|publication| publication.address)) {
             Owned::Yes => {}
             Owned::No(reason) => {
                 self.counters.record_stood_down(reason);
@@ -420,7 +520,7 @@ impl SelfPublicationOwner {
                 // The withdrawal. The router does not keep publishing an
                 // address it can no longer justify, so the record returns
                 // to its address-less form.
-                return match self.build_record(bundle, None, now_ms) {
+                return match self.build_record(bundle, None, published, now_ms) {
                     Ok(encoded) => {
                         self.counters.prepared.fetch_add(1, Ordering::Relaxed);
                         SelfPublicationDecision::Install(encoded)
@@ -432,7 +532,7 @@ impl SelfPublicationOwner {
                 };
             }
         };
-        match self.build_record(bundle, Some(material), now_ms) {
+        match self.build_record(bundle, Some(material), published, now_ms) {
             Ok(encoded) => {
                 self.counters.prepared.fetch_add(1, Ordering::Relaxed);
                 SelfPublicationDecision::Install(encoded)
@@ -456,16 +556,29 @@ impl SelfPublicationOwner {
         service: &Ssu2RuntimeService,
         now_ms: u64,
     ) -> SelfPublicationOutcome {
+        self.refresh_ntcp2(bundle, service, None, now_ms)
+    }
+
+    /// Refreshes the router's own published record, carrying the NTCP2
+    /// address when the operator authorized one.
+    pub fn refresh_ntcp2(
+        &self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        ntcp2: Option<Ntcp2Publication<'_>>,
+        now_ms: u64,
+    ) -> SelfPublicationOutcome {
         let installed = service.installed_local_router_info();
         // Plan 525: the runtime answers **which form** the router
         // publishes -- the direct one while the reachability evidence
         // admits it, the introducer-only one while it does not -- and the
         // daemon never infers a form from a refusal.
         let material = service.self_publication_material(now_ms);
-        self.apply(
+        self.apply_ntcp2(
             bundle,
             installed.as_deref(),
             material.as_ref().map_err(|reason| *reason),
+            ntcp2,
             service,
             now_ms,
         )
@@ -491,17 +604,47 @@ impl SelfPublicationOwner {
         service: &Ssu2RuntimeService,
         now_ms: u64,
     ) -> SelfPublicationOutcome {
+        self.apply_ntcp2(bundle, installed, material, None, service, now_ms)
+    }
+
+    /// Applies the runtime's answer, installing a record that carries an
+    /// NTCP2 address through the form that accepts one.
+    ///
+    /// Plan 558. The plain install form refuses any record naming an NTCP2
+    /// address, and it keeps refusing one: this method is the **only** path
+    /// that reaches the scoped form, and the scoped form is the only place
+    /// where the record's NTCP2 endpoint is checked against the endpoint the
+    /// socket bound and against the operator's address scope. A record with
+    /// no NTCP2 address takes the plain form unchanged.
+    pub fn apply_ntcp2(
+        &self,
+        bundle: &RouterIdentityBundle,
+        installed: Option<&[u8]>,
+        material: Result<&Ssu2PublicationMaterial, Ssu2PublicationUnavailable>,
+        ntcp2: Option<Ntcp2Publication<'_>>,
+        service: &Ssu2RuntimeService,
+        now_ms: u64,
+    ) -> SelfPublicationOutcome {
         if !self.enabled {
             self.counters.disabled.fetch_add(1, Ordering::Relaxed);
             return SelfPublicationOutcome::Disabled;
         }
-        let decision = self.decide(bundle, installed, material, now_ms);
+        let decision = self.decide_ntcp2(bundle, installed, material, ntcp2, now_ms);
         match decision {
             SelfPublicationDecision::Disabled => SelfPublicationOutcome::Disabled,
             SelfPublicationDecision::StoodDown(reason) => SelfPublicationOutcome::StoodDown(reason),
             SelfPublicationDecision::Failed(failure) => SelfPublicationOutcome::Failed(failure),
             SelfPublicationDecision::Install(encoded) => {
-                match service.install_local_router_info(encoded, now_ms) {
+                let installed_result = match ntcp2 {
+                    Some(publication) => service.install_scoped_dual_router_info(
+                        encoded,
+                        now_ms,
+                        publication.endpoint,
+                        publication.scope,
+                    ),
+                    None => service.install_local_router_info(encoded, now_ms),
+                };
+                match installed_result {
                     Ok(()) => {
                         // The form the runtime admitted is the form that
                         // was published, and each form is counted under
@@ -549,6 +692,7 @@ impl SelfPublicationOwner {
         &self,
         bundle: &RouterIdentityBundle,
         material: Option<&Ssu2PublicationMaterial>,
+        ntcp2: Option<Ntcp2Publication<'_>>,
         now_ms: u64,
     ) -> Result<Vec<u8>, SelfPublicationFailure> {
         let options = i2pr_netdb::controlled_router_options()
@@ -561,6 +705,26 @@ impl SelfPublicationOwner {
             // two **different** rules, and each form is built by the
             // builder that carries its own rule.
             Some(material) => match published_form(material) {
+                // Plan 558: the operator's publication authority attaches the
+                // NTCP2 address to the **plain direct** form and to no other.
+                // The role-bearing and introducer-only forms have their own
+                // qualification rules, each of which describes one SSU2
+                // address; a dual record is a different artifact with a
+                // different rule, and it is built by the builder that carries
+                // that rule.
+                PublishedForm::Direct if ntcp2.is_some() => {
+                    let publication = ntcp2.expect("guarded above");
+                    builder
+                        .build_with_published_dual_transport_addresses(
+                            published,
+                            options,
+                            material.address.clone(),
+                            publication.address.clone(),
+                        )
+                        .map_err(|error| {
+                            SelfPublicationFailure::from_netdb(error, PublishedForm::Direct)
+                        })?
+                }
                 PublishedForm::Direct => builder
                     .build_with_ssu2_address(published, options, material.address.clone())
                     .map_err(|error| {
@@ -618,6 +782,12 @@ impl SelfPublicationFailure {
                 i2pr_netdb::LocalRouterInfoError::UnqualifiedAddress,
                 PublishedForm::IntroducerOnly,
             ) => Self::UnqualifiedIntroducerAddress,
+            // Plan 558: the fourth rule has its own reason, so a reader can
+            // tell a refused SSU2 address from a dual record that could not
+            // carry both transports.
+            (i2pr_netdb::LocalRouterInfoError::InvalidPublishedTransportAddresses, _) => {
+                Self::UnqualifiedPublishedAddress
+            }
             _ => Self::Construction,
         }
     }
@@ -636,7 +806,10 @@ enum Owned {
 /// dual-transport record carries a second transport's address; and a
 /// record this owner cannot read is not a record it may replace. Each is
 /// a stand-down, counted under its own reason.
-fn installed_record_ownership(installed: Option<&[u8]>) -> Owned {
+fn installed_record_ownership(
+    installed: Option<&[u8]>,
+    own_ntcp2: Option<&i2pr_proto::RouterAddress>,
+) -> Owned {
     let Some(installed) = installed else {
         return Owned::No(StandDownReason::NoInstalledRecord);
     };
@@ -660,6 +833,43 @@ fn installed_record_ownership(installed: Option<&[u8]>) -> Owned {
                 Owned::No(StandDownReason::ForeignAddress)
             }
         }
-        _ => Owned::No(StandDownReason::MultipleAddresses),
+        _ => match own_ntcp2 {
+            Some(own) if is_own_dual_record(addresses, own) => Owned::Yes,
+            _ => Owned::No(StandDownReason::MultipleAddresses),
+        },
     }
+}
+
+/// Whether a multi-address record is the owner's **own** dual-transport
+/// record.
+///
+/// Plan 558. The test is content, not intent: exactly one SSU2 address,
+/// exactly one NTCP2 address, and the NTCP2 address names the endpoint the
+/// operator authorized. A record that carries someone else's second address —
+/// or a second NTCP2 address — is still not this owner's to drop.
+fn is_own_dual_record(
+    addresses: &[i2pr_proto::RouterAddress],
+    own: &i2pr_proto::RouterAddress,
+) -> bool {
+    if addresses.len() != 2 {
+        return false;
+    }
+    let ssu2 = addresses
+        .iter()
+        .filter(|address| address.transport_style() == "SSU2")
+        .count();
+    let ntcp2 = addresses
+        .iter()
+        .filter(|address| address.transport_style() == "NTCP2")
+        .count();
+    if ssu2 != 1 || ntcp2 != 1 {
+        return false;
+    }
+    addresses
+        .iter()
+        .find(|address| address.transport_style() == "NTCP2")
+        .is_some_and(|address| {
+            address.options().get("host") == own.options().get("host")
+                && address.options().get("port") == own.options().get("port")
+        })
 }

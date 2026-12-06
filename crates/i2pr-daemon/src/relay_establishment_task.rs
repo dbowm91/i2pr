@@ -47,6 +47,7 @@ pub struct RelayEstablishmentTask {
     pub bootstrap: Option<Arc<StdMutex<crate::bootstrap::Bootstrap>>>,
     /// The qualification profile the dial target is built under.
     pub qualification_profile: crate::config::Ssu2QualificationProfile,
+    pub public_dial: bool,
     /// The bounded dial timeout.
     pub dial_timeout: Duration,
     /// The bounded handoff the requester owner publishes into.
@@ -108,6 +109,7 @@ pub async fn run_relay_establishment_task(
         service,
         bootstrap,
         qualification_profile,
+        public_dial,
         dial_timeout,
         mut receiver,
         counters_cell,
@@ -135,6 +137,7 @@ pub async fn run_relay_establishment_task(
                         guard.store(),
                         &establishment,
                         qualification_profile,
+                        public_dial,
                     )
                 };
                 let target = match prepared {

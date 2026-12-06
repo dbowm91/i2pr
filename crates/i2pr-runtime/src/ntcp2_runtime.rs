@@ -1356,6 +1356,9 @@ pub enum Ntcp2DialScope {
     Loopback,
     /// Only RFC1918 IPv4 literals are admissible (the guarded operator profile).
     PrivateLan,
+    /// Only globally routable unicast literals are admissible (Plan 557's
+    /// operator public-dial authority).
+    Public,
 }
 
 impl Ntcp2DialScope {
@@ -1364,6 +1367,7 @@ impl Ntcp2DialScope {
         match self {
             Self::Loopback => "loopback",
             Self::PrivateLan => "private_lan",
+            Self::Public => "public",
         }
     }
 
@@ -1372,6 +1376,7 @@ impl Ntcp2DialScope {
         match self {
             Self::Loopback => "no_loopback_ntcp2_address",
             Self::PrivateLan => "no_private_lan_ntcp2_address",
+            Self::Public => "no_public_ntcp2_address",
         }
     }
 
@@ -1385,6 +1390,44 @@ impl Ntcp2DialScope {
         match self {
             Self::Loopback => ip.is_loopback(),
             Self::PrivateLan => matches!(ip, IpAddr::V4(address) if address.is_private()),
+            Self::Public => is_globally_routable_unicast(ip),
+        }
+    }
+}
+
+/// Whether one literal is a globally routable unicast address.
+///
+/// This is the admission rule of the operator public-dial authority. It
+/// refuses every address another scope owns — loopback and RFC1918 — and
+/// every address that is never a peer: the unspecified address, multicast,
+/// broadcast, link-local, carrier-grade NAT, benchmarking, documentation and
+/// reserved space, unique-local IPv6 and IPv4-mapped forms. A public-dial
+/// scope therefore admits strictly more than the loopback and private-LAN
+/// scopes, and never an address either of them already owns.
+pub fn is_globally_routable_unicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(address) => {
+            let octets = address.octets();
+            !(address.is_loopback()
+                || address.is_private()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_link_local()
+                || address.is_broadcast()
+                || address.is_documentation()
+                || (octets[0] == 100 && (octets[1] & 0xC0) == 64)
+                || (octets[0] == 198 && (octets[1] & 0xFE) == 18)
+                || octets[0] >= 240)
+        }
+        IpAddr::V6(address) => {
+            let segments = address.segments();
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || (segments[0] & 0xFE00) == 0xFC00
+                || (segments[0] & 0xFFC0) == 0xFE80
+                || (segments[0] == 0x2001 && segments[1] == 0x0DB8)
+                || address.to_ipv4_mapped().is_some())
         }
     }
 }
@@ -2950,18 +2993,38 @@ mod tests {
     }
 
     /// The address table shared by the dial-scope tests: one literal address
-    /// with the loopback-scope decision and the private-LAN-scope decision.
-    const DIAL_SCOPE_ADDRESS_TABLE: [(IpAddr, bool, bool); 10] = [
-        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), true, false),
-        (IpAddr::V6(Ipv6Addr::LOCALHOST), true, false),
-        (IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), false, true),
-        (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), false, true),
-        (IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), false, true),
-        (IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), false, false),
-        (IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), false, false),
-        (IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), false, false),
+    /// with the loopback, private-LAN and public-scope decisions.
+    const DIAL_SCOPE_ADDRESS_TABLE: [(IpAddr, bool, bool, bool); 15] = [
+        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), true, false, false),
+        (IpAddr::V6(Ipv6Addr::LOCALHOST), true, false, false),
+        (
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            false,
+            true,
+            false,
+        ),
+        (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), false, true, false),
+        (IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), false, true, false),
+        (IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), false, false, false),
+        (IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), false, false, true),
+        (IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), false, false, true),
+        (IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), false, false, false),
+        (
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            false,
+            false,
+            false,
+        ),
+        (
+            IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1)),
+            false,
+            false,
+            false,
+        ),
+        (IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)), false, false, false),
         (
             IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1)),
+            false,
             false,
             false,
         ),
@@ -2969,6 +3032,13 @@ mod tests {
             IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0xc0a8, 0x010a)),
             false,
             false,
+            false,
+        ),
+        (
+            IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)),
+            false,
+            false,
+            true,
         ),
     ];
 
@@ -2987,7 +3057,7 @@ mod tests {
 
     #[test]
     fn dial_scope_admits_only_its_profile_addresses() {
-        for (ip, loopback_admits, private_lan_admits) in DIAL_SCOPE_ADDRESS_TABLE {
+        for (ip, loopback_admits, private_lan_admits, public_admits) in DIAL_SCOPE_ADDRESS_TABLE {
             assert_eq!(
                 Ntcp2DialScope::Loopback.admits(ip),
                 loopback_admits,
@@ -2997,6 +3067,11 @@ mod tests {
                 Ntcp2DialScope::PrivateLan.admits(ip),
                 private_lan_admits,
                 "private-LAN scope decision for {ip}"
+            );
+            assert_eq!(
+                Ntcp2DialScope::Public.admits(ip),
+                public_admits,
+                "public scope decision for {ip}"
             );
         }
     }
@@ -3008,7 +3083,7 @@ mod tests {
     fn dial_scope_admission_set_is_exactly_the_profile_set() {
         let admitted_loopback: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
             .iter()
-            .map(|(ip, _, _)| *ip)
+            .map(|(ip, _, _, _)| *ip)
             .filter(|ip| Ntcp2DialScope::Loopback.admits(*ip))
             .collect();
         assert_eq!(
@@ -3021,7 +3096,7 @@ mod tests {
         );
         let admitted_private_lan: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
             .iter()
-            .map(|(ip, _, _)| *ip)
+            .map(|(ip, _, _, _)| *ip)
             .filter(|ip| Ntcp2DialScope::PrivateLan.admits(*ip))
             .collect();
         assert_eq!(
@@ -3033,8 +3108,22 @@ mod tests {
             ],
             "the private-LAN scope must admit exactly the RFC1918 IPv4 literals"
         );
-        // The probe must be able to observe a rejection: neither scope may
-        // admit every address in the table.
+        let admitted_public: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
+            .iter()
+            .map(|(ip, _, _, _)| *ip)
+            .filter(|ip| Ntcp2DialScope::Public.admits(*ip))
+            .collect();
+        assert_eq!(
+            admitted_public,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+                IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)),
+            ],
+            "the public scope must admit exactly the globally routable unicast literals"
+        );
+        // The probe must be able to observe a rejection: no scope may admit
+        // every address in the table.
         assert!(
             !Ntcp2DialScope::Loopback.admits(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
             "the loopback scope must refuse a private-LAN literal"
@@ -3042,6 +3131,14 @@ mod tests {
         assert!(
             !Ntcp2DialScope::PrivateLan.admits(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
             "the private-LAN scope must refuse a public literal"
+        );
+        assert!(
+            !Ntcp2DialScope::Public.admits(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
+            "the public scope must refuse a private-LAN literal"
+        );
+        assert!(
+            !Ntcp2DialScope::Public.admits(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
+            "the public scope must refuse a loopback literal"
         );
     }
 

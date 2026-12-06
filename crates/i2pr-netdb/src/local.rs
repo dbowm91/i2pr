@@ -132,6 +132,16 @@ pub enum LocalRouterInfoError {
     /// address and one live NTCP2 address, both with fixed loopback endpoints.
     #[error("controlled dual-transport floodfill addresses are invalid")]
     InvalidControlledTransportAddresses,
+    /// Plan 558: the publishable dual-transport form requires exactly one
+    /// qualified SSU2 address and one structurally qualified NTCP2 address,
+    /// and neither address may carry an option the form does not name.
+    ///
+    /// This refusal is **separate** from
+    /// [`Self::InvalidControlledTransportAddresses`]: the controlled form's
+    /// addresses are fixed loopback endpoints that must never travel, and this
+    /// form's addresses are published. One rule must not answer for both.
+    #[error("publishable dual-transport addresses are invalid")]
+    InvalidPublishedTransportAddresses,
     /// The supplied SSU2 address is not one the netdb's own qualification
     /// rule accepts.
     ///
@@ -331,6 +341,57 @@ impl<'a> LocalRouterInfoBuilder<'a> {
             return Err(LocalRouterInfoError::UnqualifiedAddress);
         }
         self.sign_addressed_many(published, options, vec![address])
+    }
+
+    /// Builds a **publishable** dual-transport RouterInfo carrying one
+    /// qualified SSU2 address and one structurally qualified NTCP2 address.
+    ///
+    /// Plan 558. This is the fourth builder for a fourth artifact. The three
+    /// that exist before it are the professional **local** forms — the
+    /// listener-derived record, the private-LAN record and the
+    /// controlled-loopback record — and every one of them is contractually
+    /// held locally. This one is the record that may travel, so the difference
+    /// between it and the others is not a wider address rule: it is that this
+    /// builder's caller has an operator publication authority.
+    ///
+    /// Two authorities, neither of them this builder:
+    ///
+    /// * the SSU2 address must satisfy the netdb's own
+    ///   `is_qualified_ssu2_address`, exactly as the direct builder demands;
+    /// * the NTCP2 address must satisfy `is_published_ntcp2_address`.
+    ///
+    /// Whether the NTCP2 host is the endpoint the socket is **actually bound
+    /// to**, and whether it falls inside the scope the operator authorized, are
+    /// answered by the runtime's install form, which holds the bound endpoint
+    /// and the scope. This builder cannot answer either question and does not
+    /// pretend to: it refuses an address it cannot qualify and signs nothing it
+    /// was not given.
+    ///
+    /// The record carries no capability letter: `validate_options` refuses
+    /// every forbidden flag, and the two addresses' own option sets are exact,
+    /// so a bandwidth class or a relay role cannot ride in on either.
+    pub fn build_with_published_dual_transport_addresses(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        Self::validate_options(&options)?;
+        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        // The two transports of one router share one host family: a record
+        // that named an IPv4 SSU2 endpoint and an IPv6 NTCP2 endpoint would
+        // describe two machines. The install form re-checks this against the
+        // real endpoints; the structural proxy here keeps the builder from
+        // signing a form it already knows is incoherent.
+        if ssu2.options().get("host").map(|host| host.contains(':'))
+            != ntcp2.options().get("host").map(|host| host.contains(':'))
+        {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
     }
 
     /// Builds a floodfill RouterInfo only from an opaque active-role permit and a qualified SSU2
@@ -665,6 +726,62 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         }
         Ok(())
     }
+}
+
+/// Whether `address` is an NTCP2 address the **publishable** form may carry.
+///
+/// Plan 558. This is the sibling of [`is_controlled_loopback_ntcp2_address`]
+/// and deliberately not a widening of it: the controlled rule admits two
+/// canonical loopback literals and nothing else, because its record never
+/// travels. This rule admits any host literal, because the record does travel,
+/// and it is **structural only**.
+///
+/// The address scope — whether the host is one the operator authorized and
+/// whether it is the endpoint the socket is actually bound to — is answered by
+/// the runtime, which owns the bound endpoint. This crate is runtime-neutral
+/// and keeps no `std::net` dependency, so it asks the structural question and
+/// leaves the scope question to the one authority that can answer it
+/// (`Ssu2RuntimeService::install_scoped_dual_router_info`).
+///
+/// The option set is exact: `host`, `port`, `v`, `s` and `i`, in the
+/// specification's NTCP2 order. Anything else — a capability letter, a
+/// bandwidth class, an introducer group — is a claim this record cannot
+/// justify and is refused rather than dropped.
+fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
+    if address.transport_style() != "NTCP2" || address.options().get("v") != Some("2") {
+        return false;
+    }
+    let options = address.options();
+    if options.entries().len() != 5 {
+        return false;
+    }
+    for key in ["host", "port", "v", "s", "i"] {
+        if options.get(key).is_none() {
+            return false;
+        }
+    }
+    let Some(host) = options.get("host") else {
+        return false;
+    };
+    // A host that carries a scheme, a path or a port is not an address
+    // literal, and this crate does not resolve names.
+    if host.is_empty()
+        || host.contains('/')
+        || host.contains(':')
+        || host.contains('%')
+        || host.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    let Some(port) = options
+        .get("port")
+        .and_then(|value| value.parse::<u16>().ok())
+    else {
+        return false;
+    };
+    port != 0
+        && options.get("s").is_some_and(|value| !value.is_empty())
+        && options.get("i").is_some_and(|value| !value.is_empty())
 }
 
 fn is_controlled_loopback_ntcp2_address(address: &RouterAddress) -> bool {

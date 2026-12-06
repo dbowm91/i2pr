@@ -244,6 +244,7 @@ pub fn prepare_relay_establishment(
     store: &i2pr_netdb::RouterInfoStore,
     establishment: &RelayEstablishment,
     profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
 ) -> Result<i2pr_runtime::Ssu2DialTarget, RelayEstablishmentRefusal> {
     let key = i2pr_netdb::RouterHash::from_bytes(establishment.target);
     let Some(record) = store.get(&key) else {
@@ -275,6 +276,7 @@ pub fn prepare_relay_establishment(
         static_public,
         i2pr_runtime::IntroKey::new(*intro.as_bytes()),
         profile,
+        public_dial,
     )
     .map_err(|_| RelayEstablishmentRefusal::DialTargetRefused)
 }

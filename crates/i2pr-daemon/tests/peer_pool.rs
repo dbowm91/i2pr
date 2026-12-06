@@ -330,6 +330,7 @@ impl PoolHarness {
             local_hash: Some(local_hash),
             dial_timeout: DIAL_TIMEOUT,
             qualification_profile: profile,
+            public_dial: false,
             counters_cell: Arc::clone(&cell),
         };
         let token = CancellationToken::new();
