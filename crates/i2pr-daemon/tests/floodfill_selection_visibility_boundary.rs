@@ -1,4 +1,4 @@
-//! 'S guard -- the router's floodfill selection must see the router's
+//! Plan 541's guard -- the router's floodfill selection must see the router's
 //! floodfill advertisers.
 //!
 //! The router's **authoritative** floodfill selection store -- the
@@ -23,7 +23,7 @@
 //! 5. **no** configuration key is added, **no** dependency is added, **no**
 //!    task, timer, listener or socket is added, and **nothing** is
 //!    advertised;
-//! 6. Plan 506's, Plan 507's, Plan 538's, the and the lanes
+//! 6. Plan 506's, Plan 507's, Plan 538's, Plan 539's and Plan 540's lanes
 //!    and guards stay **byte-identical**.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory

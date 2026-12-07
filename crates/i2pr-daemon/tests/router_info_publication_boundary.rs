@@ -1,4 +1,4 @@
-//! 'S structural guard for the router's own RouterInfo publication.
+//! Plan 515's structural guard for the router's own RouterInfo publication.
 //!
 //! Until this plan the router published its own RouterInfo **once**, from
 //! the service-tunnel provisioning path, and never again. A record that is
@@ -348,7 +348,7 @@ fn check_the_one_shot_publication_uses_the_shared_path(source: &str) -> Option<S
 ///
 /// The coordinator applies it over its own store and leaves a DSM receipt;
 /// the refresh applies it over the router-wide bootstrap's store. The rule
-/// is the same function, so the API-version floor holds for both.
+/// is the same function, so Plan 503's API-version floor holds for both.
 fn check_the_selection_rule_is_shared(destination: &str, publication: &str) -> Option<String> {
     let destination_code = code_view(destination);
     let publication_code = code_view(publication);

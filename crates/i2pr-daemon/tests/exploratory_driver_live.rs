@@ -1,4 +1,4 @@
-//! The out-of-crate live lane for the exploratory build driver.
+//! Plan 505 — the out-of-crate live lane for the exploratory build driver.
 //!
 //! The lane drives the **public** daemon API only: the driver, the
 //! coordinator, the peer-profile store, the delivery seam, the inspection
@@ -31,7 +31,7 @@
 //!   lane never sleeps to make an assertion pass, it waits for a state and
 //!   fails when the state does not arrive.
 //!
-//! The controlled mesh is the shape: two real SSU2 services on
+//! The controlled mesh is the Plan 185 shape: two real SSU2 services on
 //! loopback, one real dial, and a responder that applies the canonical
 //! [`MessageHopProcessor`] to the inbound short tunnel build. The responder
 //! answers with the peer's **identity** encryption key
@@ -303,7 +303,7 @@ fn daemon_ssu2_config() -> Ssu2Config {
 
 /// The controlled peer that answers a short tunnel build.
 ///
-/// The hop is processed with the peer's **identity** encryption
+/// Plan 505: the hop is processed with the peer's **identity** encryption
 /// key — the key the production `peer_static_encryption_key` seam publishes
 /// as the peer's public static encryption key.
 struct BuildResponder {
@@ -678,7 +678,7 @@ fn driver_over(profiles: &PeerParticipationHandle, enabled: bool) -> Exploratory
     ExploratoryDriver::new(enabled, profiles.clone(), resolver)
 }
 
-/// 'S first obligation: the driver names a peer through Plan 491's
+/// Plan 505's first obligation: the driver names a peer through Plan 491's
 /// version-gated selection, and a peer below the floor is **refused and
 /// counted**, never silently skipped.
 #[tokio::test]
@@ -750,7 +750,7 @@ async fn the_driver_names_a_peer_through_the_version_gated_selection() {
     assert_eq!(action, ExploratoryDriverAction::PeerNotReachable);
 }
 
-/// 'S second obligation: the driver builds through the single build
+/// Plan 505's second obligation: the driver builds through the single build
 /// path, and the tunnel is installed in the pool **and** in the registry.
 #[tokio::test]
 async fn the_driver_builds_and_installs_the_tunnel_in_the_pool_and_the_registry() {
@@ -891,7 +891,7 @@ async fn the_driver_builds_and_installs_the_tunnel_in_the_pool_and_the_registry(
     mesh.shutdown().await;
 }
 
-/// 'S safety property: a **local** condition is counted and writes
+/// Plan 505's safety property: a **local** condition is counted and writes
 /// **no** peer profile, while a genuine peer fault **does** write one.
 ///
 /// The contrast is asserted in the same test, so the omission cannot be a

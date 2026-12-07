@@ -1,4 +1,4 @@
-//! The out-of-crate live lane for the peer-knowledge reconcile.
+//! Plan 506 — the out-of-crate live lane for the peer-knowledge reconcile.
 //!
 //! The lane drives the **public** daemon API only: the bootstrap store, the
 //! destination coordinator, the peer-profile store, the reconcile and the
@@ -65,7 +65,7 @@ struct Peer {
 /// Builds a validated peer that publishes `version`.
 ///
 /// The peer carries a `family` and one SSU2 address so the destination
-/// projection can qualify it, and publishes `version` so the gate
+/// projection can qualify it, and publishes `version` so Plan 491's gate
 /// has something to compare.
 fn peer(seed: u64, version: &str) -> Peer {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -214,7 +214,7 @@ fn ingest(bootstrap: &Arc<std::sync::Mutex<Bootstrap>>, peer: &Peer) {
     );
 }
 
-/// Requirement 1: a peer the router accepts on a live session is
+/// Plan 506 requirement 1: a peer the router accepts on a live session is
 /// known to the destination store and the peer-profile store after one
 /// reconcile, without a restart.
 #[tokio::test]
@@ -257,8 +257,8 @@ async fn a_live_learned_peer_is_known_to_both_build_with_stores() {
     );
 }
 
-/// Requirement 4: a below-floor peer stays refused after the
-/// reconcile. the gate lives at selection, so the peer is learned
+/// Plan 506 requirement 4: a below-floor peer stays refused after the
+/// reconcile. Plan 491's gate lives at selection, so the peer is learned
 /// but never selected, and its refusal is counted.
 #[tokio::test]
 async fn a_below_floor_peer_stays_refused_after_the_reconcile() {
@@ -299,7 +299,7 @@ async fn a_below_floor_peer_stays_refused_after_the_reconcile() {
     assert_eq!(refusal, CandidateRefusal::BelowVersionFloor);
 }
 
-/// Requirement 3: every outcome is counted by reason, and a
+/// Plan 506 requirement 3: every outcome is counted by reason, and a
 /// capacity refusal is counted and not fatal.
 #[tokio::test]
 async fn a_capacity_refusal_is_counted_and_the_batch_continues() {
@@ -329,7 +329,7 @@ async fn a_capacity_refusal_is_counted_and_the_batch_continues() {
     );
 }
 
-/// Requirement 2: the reconcile is bounded — it reads a bounded
+/// Plan 506 requirement 2: the reconcile is bounded — it reads a bounded
 /// snapshot and every store it writes is bounded by a named quota.
 #[tokio::test]
 async fn the_reconcile_reads_a_bounded_snapshot() {
@@ -357,7 +357,7 @@ async fn the_reconcile_reads_a_bounded_snapshot() {
     );
 }
 
-/// Requirement 5: the reconcile runs on the existing tick, and
+/// Plan 506 requirement 5: the reconcile runs on the existing tick, and
 /// the cadence defers a run inside the period.
 #[tokio::test]
 async fn the_cadence_defers_a_second_run_inside_the_period() {
@@ -383,7 +383,7 @@ async fn the_cadence_defers_a_second_run_inside_the_period() {
     assert_eq!(counters.cadence_skips, 1);
 }
 
-/// Requirement 8: the reconcile's counters are published through
+/// Plan 506 requirement 8: the reconcile's counters are published through
 /// the inspection seam, and an unpublished slot is a gap, never a
 /// fabricated zero.
 #[test]
@@ -429,7 +429,7 @@ fn the_reconcile_counters_are_reachable_through_the_public_inspection_seam() {
     assert_eq!(published.inserted, 0);
 }
 
-/// Requirement 6: the locks are taken in one order and never
+/// Plan 506 requirement 6: the locks are taken in one order and never
 /// nested. The lane proves it by driving the real stores concurrently and
 /// observing that the reconcile completes while the stores are busy.
 #[tokio::test]

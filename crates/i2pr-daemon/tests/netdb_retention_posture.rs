@@ -1,4 +1,4 @@
-//! 'S lane -- the NetDB's retention must not depend on the
+//! Plan 542's lane -- the NetDB's retention must not depend on the
 //! service-tunnel posture.
 //!
 //! `RouterInfoStore::insert` **refuses** at the quota and **never evicts**
@@ -24,7 +24,7 @@
 //!
 //! Every row drives the production step rather than `Bootstrap::prune`
 //! directly. The first draft of this lane called `Bootstrap::prune` in two
-//! rows, and the own negative controls caught it: a mutation that
+//! rows, and Plan 542's own negative controls caught it: a mutation that
 //! stopped the step from pruning at all left those rows **passing**, because
 //! they were testing a function the plan does not change. The rows now drive
 //! the step, and the amendment log records the correction.
@@ -35,7 +35,7 @@
 //!
 //! The lane cannot see the step's **reachability in the daemon's graph** -- it
 //! constructs the owner directly. That is the guard's claim, and the guard does
-//! not make this lane's claim. the lane had exactly this shape and
+//! not make this lane's claim. Plan 507's lane had exactly this shape and
 //! constructed `PeerReconcile` by hand, which is why the reachability defect
 //! survived it.
 //!

@@ -1,4 +1,4 @@
-//! 'S lane — the publication interlock is an operator precondition.
+//! Plan 546's lane — the publication interlock is an operator precondition.
 //!
 //! The router could publish an SSU2 address only when bound to **loopback**,
 //! so the address it published was `127.0.0.1` and publication stayed inside a

@@ -1,4 +1,4 @@
-//! The lane for the router's own RouterInfo publication.
+//! Plan 515 — the lane for the router's own RouterInfo publication.
 //!
 //! The lane proves the **schedule** and the **plan**:
 //!
@@ -11,7 +11,7 @@
 //! - a publication with no local record, or with no eligible floodfill,
 //!   is refused rather than half-performed;
 //! - a floodfill that publishes no usable version is never a target,
-//!   which is the API-version floor holding for the publication.
+//!   which is Plan 503's API-version floor holding for the publication.
 //!
 //! The lane uses the public API only, fixed seeds, an explicit clock, no
 //! socket, no environment variable, no `#[ignore]`, and no sleeping.

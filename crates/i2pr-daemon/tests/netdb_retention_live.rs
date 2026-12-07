@@ -1,4 +1,4 @@
-//! The out-of-crate live lane for the NetDB retention policy.
+//! Plan 507 — the out-of-crate live lane for the NetDB retention policy.
 //!
 //! The lane drives the **public** daemon API only: the bootstrap store, the
 //! destination coordinator, the reconcile and the inspection seam. It reaches
@@ -212,7 +212,7 @@ fn key(peer: &Peer) -> i2pr_netdb::RouterHash {
     i2pr_netdb::RouterHash::from_hash(peer.hash)
 }
 
-/// Requirement 1: the product prunes. A record the router would
+/// Plan 507 requirement 1: the product prunes. A record the router would
 /// refuse to accept today is gone from both live stores after one reconcile,
 /// and both removals are counted.
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn the_product_prunes_the_bootstrap_and_the_destination_store() {
     );
 }
 
-/// Requirement 2: a store at its quota refuses a new peer **before**
+/// Plan 507 requirement 2: a store at its quota refuses a new peer **before**
 /// the prune and accepts it **after**. This is the product's answer to the
 /// freeze the WP1 artefact measured on the store.
 #[tokio::test]
@@ -361,7 +361,7 @@ async fn a_store_at_its_quota_refuses_a_new_peer_before_the_prune_and_accepts_it
     );
 }
 
-/// Requirement 3: a record inside the window survives the prune.
+/// Plan 507 requirement 3: a record inside the window survives the prune.
 /// The window is the router's own acceptance window, so the router retains
 /// exactly what it accepts.
 #[tokio::test]
@@ -400,7 +400,7 @@ async fn a_record_inside_the_window_survives_the_prune() {
     );
 }
 
-/// Requirement 4: the router's own RouterInfo is never a prune
+/// Plan 507 requirement 4: the router's own RouterInfo is never a prune
 /// victim. The local record lives beside the store, not inside it, so the
 /// prune cannot reach it.
 #[tokio::test]
@@ -442,7 +442,7 @@ async fn the_router_own_router_info_is_never_a_prune_victim() {
     );
 }
 
-/// Requirement 5: the prune runs **before** the snapshot, so a
+/// Plan 507 requirement 5: the prune runs **before** the snapshot, so a
 /// record the prune removed is never carried into the destination store.
 #[tokio::test]
 async fn the_prune_runs_before_the_snapshot() {
@@ -478,7 +478,7 @@ async fn the_prune_runs_before_the_snapshot() {
     );
 }
 
-/// Requirement 6: a prune that cannot run is counted, never
+/// Plan 507 requirement 6: a prune that cannot run is counted, never
 /// silently skipped. A poisoned bootstrap lock is the reachable case.
 #[tokio::test]
 async fn a_poisoned_bootstrap_lock_is_counted_and_never_silent() {
@@ -520,7 +520,7 @@ async fn a_poisoned_bootstrap_lock_is_counted_and_never_silent() {
     );
 }
 
-/// Requirement 7: the prune counts reach the public inspection
+/// Plan 507 requirement 7: the prune counts reach the public inspection
 /// seam, under stable reason labels.
 #[test]
 fn the_prune_counters_reach_the_public_inspection_seam() {
@@ -562,7 +562,7 @@ fn the_prune_counters_reach_the_public_inspection_seam() {
     assert_eq!(by_reason.get("prune-unavailable"), Some(&1));
 }
 
-/// Requirement 8: the prune is deterministic for a fixed `now`.
+/// Plan 507 requirement 8: the prune is deterministic for a fixed `now`.
 /// Two identical runs over identical inputs remove the same records and
 /// report the same counts.
 #[tokio::test]

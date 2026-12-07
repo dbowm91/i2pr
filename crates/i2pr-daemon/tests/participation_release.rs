@@ -1,4 +1,4 @@
-//! 'S lane -- the participation ledger must not exhaust the
+//! Plan 543's lane -- the participation ledger must not exhaust the
 //! exploratory pool.
 //!
 //! `ParticipationLedger` is the router's record of how often each peer has been

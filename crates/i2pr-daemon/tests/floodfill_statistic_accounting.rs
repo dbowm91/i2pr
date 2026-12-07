@@ -1,4 +1,4 @@
-//! 'S lane -- the NetDB's floodfill advertiser count must be
+//! Plan 538's lane -- the NetDB's floodfill advertiser count must be
 //! **accounted**, not derived by a scan of every record.
 //!
 //! The router's validated `RouterInfo` store already maintains its **encoded

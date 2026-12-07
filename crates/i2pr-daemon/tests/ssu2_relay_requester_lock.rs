@@ -1,8 +1,8 @@
-//! 'S lane -- the relay requester must ask a peer for a relay
+//! Plan 537's lane -- the relay requester must ask a peer for a relay
 //! **without holding the router's NetDB lock**, and its refusal to ask must
 //! never be **skipped silently**.
 //!
-//! Built the requester role: the router that cannot reach a peer
+//! Plan 531 built the requester role: the router that cannot reach a peer
 //! directly asks the peer's published introducer to relay toward it. The
 //! composition root drove that outbound step **inside the bootstrap's mutex**
 //! -- the router's NetDB lock -- for the whole step: the step scans the

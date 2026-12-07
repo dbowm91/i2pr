@@ -1,4 +1,4 @@
-//! 'S guard: a capability advertisement is **evidence-gated**, and
+//! Plan 560's guard: a capability advertisement is **evidence-gated**, and
 //! the advertised set is still empty.
 //!
 //! The decision this guard protects is ADR 0043 D5: an advertisement passes

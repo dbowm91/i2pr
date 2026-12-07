@@ -1,4 +1,4 @@
-//! 'S guard — the publication interlock is an operator precondition.
+//! Plan 546's guard — the publication interlock is an operator precondition.
 //!
 //! The lane proves the relaxation's **behaviour**. This guard proves its
 //! **shape**, and the shape is what keeps the relaxation from becoming a

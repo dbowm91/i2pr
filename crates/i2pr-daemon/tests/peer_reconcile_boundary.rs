@@ -1,6 +1,6 @@
-//! Static boundary guard for the peer-knowledge reconcile.
+//! Plan 506 static boundary guard for the peer-knowledge reconcile.
 //!
-//! 'S invariants are not only behavioural; several of them are
+//! Plan 506's invariants are not only behavioural; several of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **The composition hands the product the handles the reconcile needs.**
@@ -21,7 +21,7 @@
 //!    is gone, and the surviving sites are in mutually exclusive branches.
 //! 8. **The counters are published** through the inspection seam, and the
 //!    seam's reader returns a *gap* rather than a fabricated zero.
-//! 9. **the version gate is still applied at selection**, and the
+//! 9. **Plan 491's version gate is still applied at selection**, and the
 //!    refresh never writes a selection.
 //!
 //! The guard is deliberately **fail-closed**: it strips comments before
@@ -94,7 +94,7 @@ const RECONCILE_TASK_TOKENS: &[&str] = &["tokio::spawn", "tokio::time::interval"
 /// The constructs a selection-side write would use.
 ///
 /// The reconcile writes **peer records**, never a selection. A selection
-/// written by the reconcile would bypass the gate, which lives at
+/// written by the reconcile would bypass Plan 491's gate, which lives at
 /// selection.
 const SELECTION_TOKENS: &[&str] = &[
     "select_tunnel_build_peers(",
@@ -827,7 +827,7 @@ fn check_all(
         violations.push(violation);
     }
 
-    // Rule 9 — the gate is still applied at selection, and the
+    // Rule 9 — Plan 491's gate is still applied at selection, and the
     // refresh never writes a selection.
     if let Some(violation) =
         check_body_contains(participation, "select_version_gated", "version_gate: Some(")

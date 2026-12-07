@@ -1,4 +1,4 @@
-//! 'S guard -- the NetDB's retention must not depend on the
+//! Plan 542's guard -- the NetDB's retention must not depend on the
 //! service-tunnel posture.
 //!
 //! `RouterInfoStore::insert` **refuses** at the quota and **never evicts**, and
@@ -11,7 +11,7 @@
 //!
 //! The guard is the authority for **reachability**, which the lane cannot see:
 //! the lane constructs the owner directly, so it observes the step's
-//! **behaviour** and not its presence in the daemon's graph. the lane
+//! **behaviour** and not its presence in the daemon's graph. Plan 507's lane
 //! had exactly this shape and constructed `PeerReconcile` by hand, which is why
 //! the reachability defect survived it.
 //!
@@ -28,7 +28,7 @@
 //!    configuration key is added;
 //! 6. **no** new task, timer, listener or socket is added, and nothing is
 //!    advertised;
-//! 7. Plan 506's, Plan 507's, Plan 538's, Plan 539's, the and Plan 541's
+//! 7. Plan 506's, Plan 507's, Plan 538's, Plan 539's, Plan 540's and Plan 541's
 //!    lanes and guards stay **byte-identical**.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory copy**

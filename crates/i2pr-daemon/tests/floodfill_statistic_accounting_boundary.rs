@@ -1,4 +1,4 @@
-//! 'S guard -- the NetDB's floodfill advertiser count must be
+//! Plan 538's guard -- the NetDB's floodfill advertiser count must be
 //! **accounted**, not derived by a scan of every record, and the daemon's
 //! bootstrap must never hold the router's NetDB lock across a population scan
 //! to obtain it.
@@ -32,7 +32,7 @@
 //!    and **not** `rustix 1.1.5`;
 //! 8. `router.version` stays `0.9.62`, and the inventory's advertised count
 //!    stays **zero**;
-//! 9. the and the lanes and guards stay **byte-identical**.
+//! 9. Plan 536's and Plan 537's lanes and guards stay **byte-identical**.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory
 //! copy** of the source, so no file on disk is written, every rule has a
@@ -60,25 +60,25 @@ const PLAN537_LANE: &str = "crates/i2pr-daemon/tests/ssu2_relay_requester_lock.r
 const PLAN537_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_requester_lock_boundary.rs";
 const PLAN507_RETENTION_GUARD: &str = "crates/i2pr-daemon/tests/netdb_retention_boundary.rs";
 
-/// 'S lane, byte for byte.
+/// Plan 536's lane, byte for byte.
 const PLAN536_LANE_SHA256: &str =
     "911b19d357d9eecaab10bcd5026f4098ae195a54c7a44ec389e80a01b72d4d43";
 
-/// 'S guard, byte for byte.
+/// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
     "ea2ec6f7a6874f896a6c05a7f8c32352fb6320f90b4b35a34fda925087fe594a";
 
-/// 'S lane, byte for byte.
+/// Plan 537's lane, byte for byte.
 const PLAN537_LANE_SHA256: &str =
     "b6728b985b07a2c58697f508c2ae09e6c710cf8507e45cd4108ed1088fd6df2f";
 
-/// 'S guard, byte for byte.
+/// Plan 537's guard, byte for byte.
 const PLAN537_GUARD_SHA256: &str =
     "145ec3bfdaa629538c0741fd894f7659ebaa56b4bf23591968556cf4c18d5213";
 
 /// The workspace manifest, byte for byte.
 ///
-/// Adds no dependency and no feature, so the manifest and the lock
+/// Plan 538 adds no dependency and no feature, so the manifest and the lock
 /// are what the tree already had.
 const WORKSPACE_MANIFEST_SHA256: &str =
     "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
@@ -96,9 +96,9 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 const WORKSPACE_LOCK_SHA256: &str =
     "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
 
-/// 'S retention boundary guard, byte for byte.
+/// Plan 507's retention boundary guard, byte for byte.
 ///
-/// **Extends** that guard -- its rule 7 inverted probe anchored on
+/// Plan 538 **extends** that guard -- its rule 7 inverted probe anchored on
 /// the literal `self.refresh_snapshot();`, which this plan's change to the
 /// bootstrap's refresh replaced -- and the extension is declared in the plan
 /// of record's section 5.4. The digest is a **tripwire**: a later change to
@@ -858,7 +858,7 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
         }
     }
 
-    // 'S guard still looks for the strings it looked for ...
+    // Plan 537's guard still looks for the strings it looked for ...
     for needle in [
         "pub fn read_published_introducers(",
         "pub fn read_introducer_endpoint(",
@@ -874,7 +874,7 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
         }
     }
 
-    // ... and the tree still satisfies them, so the guard would still
+    // ... and the tree still satisfies them, so Plan 537's guard would still
     // pass against it.
     let requester = code_view(&sources.daemon_requester);
     for (signature, needles) in [
@@ -905,7 +905,7 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
     None
 }
 
-// ---- 10. the extension of the guard is the declared one ---------
+// ---- 10. the extension of Plan 507's guard is the declared one ---------
 
 fn rule_the_extension_of_plan507s_guard_is_the_declared_one(sources: &Sources) -> Option<String> {
     // The extension is **one anchor string**: the rule 7 inverted probe still

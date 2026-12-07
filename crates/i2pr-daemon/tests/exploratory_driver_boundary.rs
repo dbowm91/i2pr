@@ -1,6 +1,6 @@
-//! Static boundary guard for the exploratory build driver.
+//! Plan 505 static boundary guard for the exploratory build driver.
 //!
-//! 'S invariants are not only behavioural; several of them are
+//! Plan 505's invariants are not only behavioural; several of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **The live composition builds the driver, and only on the operator's
@@ -8,9 +8,9 @@
 //!    inside the branch that reads it.
 //! 2. **The product owns the driver.** The driver is a value the tick
 //!    advances, not a task the driver spawns.
-//! 3. **The existing tick drives the driver**, beside the liveness
+//! 3. **The existing tick drives the driver**, beside Plan 504's liveness
 //!    driver. No new task, no new timer, no new listener.
-//! 4. **The peer is chosen through the version-gated selection**, so a
+//! 4. **The peer is chosen through Plan 491's version-gated selection**, so a
 //!    peer below the floor is refused and counted, never silently skipped.
 //! 5. **The build is submitted through the one exploratory build path**, so
 //!    the first build and the liveness rebuild cannot drift apart.
@@ -742,7 +742,7 @@ fn check_composition_builds_the_driver_gated(composition_source: &str) -> Option
     if !body.contains("if exploratory_builds") {
         return Some("the composition must branch on the operator posture".to_owned());
     }
-    // Extended this guard: the driver may now be constructed with
+    // Plan 534 extended this guard: the driver may now be constructed with
     // the local relay observations beside it. The rule's intent is unchanged
     // -- the driver is still constructed **inside** the posture's branch,
     // and the posture is still the only thing that decides it.
@@ -760,7 +760,7 @@ fn check_composition_builds_the_driver_gated(composition_source: &str) -> Option
     None
 }
 
-/// Rule 11: a named target passes the same version gate.
+/// Rule 11 (Plan 534): a named target passes the same version gate.
 ///
 /// The named target is the peer this router reached through a relay. It is
 /// gated by the **same** function the selection gates a drawn candidate by,
@@ -1035,7 +1035,7 @@ fn rule_3_the_live_tick_drives_the_driver_and_the_driver_owns_no_task() {
     );
 }
 
-/// Rule 4: the driver selects through the version-gated selection, and
+/// Rule 4: the driver selects through Plan 491's version-gated selection, and
 /// never through an ungated path.
 #[test]
 fn rule_4_the_driver_selects_through_the_version_gated_selection() {
@@ -1130,9 +1130,9 @@ fn rule_10_the_counters_are_published_and_the_seam_reports_a_gap() {
     );
 }
 
-/// Rule 11: a named target passes the same version gate.
+/// Rule 11 (Plan 534): a named target passes the same version gate.
 ///
-/// Extended this guard with one rule. The peer this router reached
+/// Plan 534 extended this guard with one rule. The peer this router reached
 /// through a relay is the route's **subject** rather than one more
 /// candidate, so the rule is that it is gated by the **same** function the
 /// selection gates a drawn candidate by, and that its version comes from the
@@ -1554,7 +1554,7 @@ async fn advance_destination_pools_at(&mut self, now_ms: u64) {
 /// function must not satisfy a rule that names one function's body.
 ///
 /// This is the property a whole-file token search cannot have, and it is the
-/// property the gap needed: the driver module existed with every token
+/// property Plan 185's gap needed: the driver module existed with every token
 /// in it, and a whole-file search would have found all of them while the
 /// daemon still owned no driver at all.
 #[test]

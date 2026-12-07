@@ -1,8 +1,8 @@
-//! 'S lane -- the relay target role must answer a relay
+//! Plan 536's lane -- the relay target role must answer a relay
 //! introduction **without holding the router's NetDB lock**, and its drain
 //! must never be **skipped silently**.
 //!
-//! Built the target role: the router that an introducer names
+//! Plan 532 built the target role: the router that an introducer names
 //! receives the Relay Intro, verifies it through the transport's own target
 //! state machine, signs the accept and stages the hole punch. But the
 //! composition root drained that handoff **inside the bootstrap's mutex** --
