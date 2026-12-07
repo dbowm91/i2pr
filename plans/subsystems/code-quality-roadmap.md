@@ -73,7 +73,7 @@ policy to the files it splits.
 
 | Plan | State | Outcome | Implementation | Closure |
 | --- | --- | --- | --- | --- |
-| 562 | registered | Source comments carry constraints, not plan history; a checker prevents re-accumulation | [562](../implementation/code-quality/562-source-comment-hygiene.md) | — |
+| 562 | closed | Source comments carry constraints, not plan history; a checker prevents re-accumulation | [562](../implementation/code-quality/562-source-comment-hygiene.md) | [562-status.md](../closure/code-quality/562-status.md) |
 | 563 | registered | Guard scripts fail closed: Tokio rule live, `tools/` scanned, bash 4 declared, empty globs refused | [563](../implementation/code-quality/563-guard-script-fail-closed-and-consolidation.md) | — |
 | 564 | registered | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | — |
 | 565 | registered | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | — |
