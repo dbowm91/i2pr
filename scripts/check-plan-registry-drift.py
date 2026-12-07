@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Plan 556 -- planning-registry and advertisement drift guard.
+"""Planning-registry and advertisement drift guard.
 
-The planning system's authority order is
-plans/closure/<subsystem>/*-status.md > executable tests/scripts > ADRs > prose.
+The planning system's authority order is closure records > executable
+tests/scripts > ADRs > prose.
 It only works if the index agrees with the closure tree and if an advertisement
 is a statement of evidence rather than of intent. Two drifts break it silently,
 and both have actually occurred in this repository:
 
-1. A plan that has closed, while the registry still says it is open. Plan 549
-   is the measured case: its row says "registered" and no
-   plans/closure/network-participation/549-status.md exists, while an older
-   document cited that record as if it did. The inverse is equally damaging: a
-   row that says "closed" while the closure file it names is absent makes the
-   authority unreadable -- a reader follows the link and finds nothing, and
-   plans/closure/floodfill/284-status.md was named in this tree without
-   existing.
+1. A plan that has closed, while the registry still says it is open. The
+   measured case: a row said "registered" and no closure record existed for
+   it, while an older document cited that record as if it did. The inverse is
+   equally damaging: a row that says "closed" while the closure file it names
+   is absent makes the authority unreadable -- a reader follows the link and
+   finds nothing, and a closure file was named in this tree without existing.
 
 2. An advertised surface with no closure behind it. specs/support.toml is the
    machine-readable claim set, and "advertised" is the claim that the

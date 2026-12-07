@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Plan 476 — the guarded executor stays bound to the Plan 495 gate.
+"""The guarded executor stays bound to the external-qualification gate.
 
-Plan 495 owns the canonical external-qualification gate model
-(`specs/QUALIFICATION-GATES.md`) and its enforcement
-(`scripts/plan495-peer-eligibility.py`). Plan 476 owns the guarded
+The canonical external-qualification gate model
+(`specs/QUALIFICATION-GATES.md`) and its enforcement belong to the peer
+eligibility script in `scripts/`. This side of the binding is the guarded
 per-host process/session receipt executor
 (`tests/integration/ssu2/plan476_live_executor.py`) that runs that gate
 before it starts a router process, plus the daemon's sanitized local
@@ -22,7 +22,7 @@ binding mechanical, and it fails closed. Each rule is written to be
   the export's schema string must match the one the executor accepts;
 * the gate the executor calls is resolved by loading it and checking
   which file it came from — a local stub with the right method names
-  is not the Plan 495 gate;
+  is not the qualification gate;
 * the gate must be evaluated **before** the only spawn site, in
   source order;
 * the executor must never emit `i2pr-defect`;
@@ -36,8 +36,7 @@ binding mechanical, and it fails closed. Each rule is written to be
 Run with ``python3``. ``bash scripts/*.py`` garbles these scripts and
 exits 2.
 
-    python3 scripts/check-plan476-gate-binding.py
-    python3 scripts/check-plan476-gate-binding.py --self-test
+    A plain run executes every rule; ``--self-test`` negative-tests each one.
 """
 
 from __future__ import annotations

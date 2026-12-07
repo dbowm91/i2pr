@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 440 guard for the recovery line's evidence and topology contracts.
+"""Guard for the recovery line's evidence and topology contracts.
 
 This is a source guard, not interop evidence. It keeps the profile taxonomy,
 positive-control rule, loopback/public distinction, and successor dependencies

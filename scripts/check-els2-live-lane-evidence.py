@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 400 evidence-integrity check for the live ELS2 corrective lane.
+"""Evidence-integrity check for the live ELS2 corrective lane.
 
 The shell wrapper ``scripts/check-els2-live-lane-evidence.sh`` documents the
 boundary and execs this file.
@@ -14,7 +14,7 @@ exists to make loud.
 How this differs from the outproxy checker it is modeled on: that lane is an
 ordinary in-tree test, so an environment-gated row there is a silent skip and
 is forbidden. This lane is an *external* lane, so its one driver test MUST be
-``#[ignore]``-gated (Plan 162 rule) with missing environment failing, never
+``#[ignore]``-gated with missing environment failing, never
 skipping — and that is what is checked here. The unit rows underneath it are
 ordinary tests and must NOT be gated.
 
