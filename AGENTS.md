@@ -33,12 +33,12 @@ Pinned Rust `1.95.0` (`rust-toolchain.toml`); MSRV `1.89` (`cargo check --locked
 - `i2pr-su3` — bounded, runtime-neutral SU3 framing and signature verification.
 - `i2pr-tunnel` — runtime-neutral exploratory/transit pool, short-build, data plane.
 - `i2pr-client` — destination lifecycle, ECIES session/routing, Streaming.
-- `i2pr-api` — runtime-neutral SAM 3.1 + I2CP wire/state (no sockets).
+- `i2pr-api` — runtime-neutral SAM 3.1–3.3 + I2CP wire/state (no sockets).
 - `i2pr-addressbook` — canonical `.i2p` naming owner, precedence resolver, versioned generations (no I/O).
 - `i2pr-i2pcontrol` — Proposal 170 JSON-RPC 2.0 wire/domain contract (no I/O).
 - `i2pr-service-tunnels` — runtime-neutral tunnel config/policy (no sockets; daemon owns listeners).
 - `i2pr-console` — loopback router console substrate (HTML/CSS/JS assets, themes, browser security, read-only overview). Owns **no socket** and has **zero** workspace dependencies; `axum` is built without `tokio`, so the crate stays runtime-neutral. Daemon owns the listener.
-- `i2pr-runtime` — sole production owner of Tokio, sockets, timers, channels, cancellation **for the router's own services**. Two exceptions are deliberate and are separate *process* trust zones, not router libraries: `i2pr-appd` and `i2pr-apphost` each own a runtime for their own process lifecycle (Plan 369), and `i2pr-app-fixture` is evidence tooling. They own no router state, no listener, and no route into the router — see the dependency map. Note that `check-runtime-boundaries.sh`'s manifest rule for Tokio is keyed on `^tokio[[:space:]]*=`, which does **not** match this repo's `tokio.workspace = true` style, so it currently cannot fire; the "Tokio dependencies are confined to approved runtime/testkit manifests" allowlist is consequently stale (it names only `i2pr-runtime` and `i2pr-testkit`, while `i2pr-daemon` predates even that). Recorded as an open finding in `plans/closure/managed-native-app-runtime/369-status.md`; closing it needs its own plan-of-record, and the rule must be fixed rather than relaxed.
+- `i2pr-runtime` — sole production owner of Tokio, sockets, timers, channels, cancellation **for the router's own services**. `i2pr-daemon` is the composition root and names Tokio directly; `i2pr-appd` and `i2pr-apphost` own a runtime for their own process lifecycle only, as separate *process* trust zones (Plan 369); `i2pr-app-fixture` and `tools/i2pr-interop` are evidence tooling. None of the exceptions owns router state, a listener, or a route into the router — see the dependency map. **Tokio manifest rule:** `check-runtime-boundaries.sh` enumerates members from `cargo metadata` — so `tools/` and a renamed crate are covered — detects `tokio.workspace = true`, `tokio = ...`, `tokio = { ... }` and an aliased `tokio-app`, and compares the holders for **equality** against a per-manifest table with a recorded rationale: `i2pr-runtime`, `i2pr-testkit`, `i2pr-daemon`, `i2pr-appd`, `i2pr-apphost`, `i2pr-app-fixture`, `i2pr-app-sdk` (optional caller-owned `tokio-adapter`; the SDK owns no runtime) and `i2pr-interop`. A new holder fails, and an entry that no longer holds one fails as stale.
 - `i2pr-daemon` — CLI/config/composition root; owns SAM/I2CP/I2PControl/service-tunnel/console listeners.
 - `i2pr-testkit` — deterministic fixtures only; no production crate may depend on it.
 - `tools/i2pr-interop` — non-production test launcher.
@@ -102,8 +102,8 @@ seam checkers.
 
 ## Skills and architecture index
 
-- Skill bundles live in `.opencode/skills/` (canonical); `.agents/skills` is a symlink to the same directory — there is no separate `.skills/` directory. Load `i2pr-architecture` for ADR/plan navigation and doc-vs-source audits, `i2pr-local-dev` before touching product/SSU2/SAM/I2CP/I2PControl/tunnel/transit/floodfill code, `i2pr-planning` when registering or closing out an implementation plan (roadmap/registry/closure mechanics). The NTCP2/rootless/Multipass skills are historical (closed Plans 038–100/046/048 lanes) — read-only for archaeology, never for routine work.
-- Architecture entry points: `docs/architecture/overview.md` (crate index, data flow, capability snapshot); `docs/architecture/dependency-graph.md` (dependency allowlist, mirrors `check-dependency-direction.sh`); `docs/architecture/tooling.md` (scripts, fixtures, lanes, CI); `docs/architecture/i2pr-<crate>.md` (per-crate deep-dives, one per workspace member); `docs/architecture/interop-apparatus.md` (closed NTCP2 apparatus, archaeology only); `docs/adr/` (decisions 0000–0035; note the duplicate `0030-*`, `0032-*` and `0033-*` pairs); `specs/CONFORMANCE.md` (what counts as evidence); `specs/support.toml` (machine-readable support inventory). Latest drift audit: `docs/architecture/audit/`.
+- Skill bundles live in `.opencode/skills/` (canonical); `.agents/skills` is a symlink to the same directory — there is no separate `.skills/` directory. Load `i2pr-architecture` for ADR/plan navigation and doc-vs-source audits, `i2pr-local-dev` before touching product/SSU2/SAM/I2CP/I2PControl/tunnel/transit/floodfill code, `i2pr-planning` when registering or closing out an implementation plan (roadmap/registry/closure mechanics). The closed NTCP2, rootless and Multipass lanes are collapsed into `i2pr-historical-lanes` (Plans 038–100/046–054) — read-only archaeology, never for routine work.
+- Architecture entry points: `docs/architecture/overview.md` (crate index, data flow, capability snapshot); `docs/architecture/dependency-graph.md` (dependency allowlist, mirrors `check-dependency-direction.sh`); `docs/architecture/tooling.md` (scripts, fixtures, lanes, CI); `docs/architecture/i2pr-<crate>.md` (per-crate deep-dives, one per `crates/*` member; `tools/i2pr-interop` is documented in `tooling.md` instead); `docs/architecture/interop-apparatus.md` (closed NTCP2 apparatus, archaeology only); `docs/adr/` (decisions 0000–0044; note the duplicate `0030-*`, `0032-*` and `0033-*` pairs); `specs/CONFORMANCE.md` (what counts as evidence); `specs/support.toml` (machine-readable support inventory). Latest drift audit: `docs/architecture/audit/`.
 
 ## Hard boundaries (CI-enforced — fix code, never weaken scripts)
 
@@ -131,10 +131,13 @@ seam checkers.
   Streaming connection — never a direct clearnet socket, resolver, TLS
   client, plugin load, or process spawn. `check-service-tunnel-boundaries.sh`
   rules 9–11 enforce this, with `std::net::IpAddr` deliberately allowed so
-  the target grammar can refuse IP literals. Policy and route owner exist;
-  there is currently **no reachable request path** (`open_via_outproxy` has
-  zero callers) and no direct clearnet fallback. Do not describe this as a
-  working outproxy.
+  the target grammar can refuse IP literals. The provider policy, the option
+  surface and all four request paths exist and are reachable
+  (`open_client_route` is called from the HTTP and SOCKS5 handlers), and
+  `check-outproxy-request-path.sh` pins that no request path holds a direct
+  clearnet branch. Evidence is loopback-only: this is **not** a working
+  outproxy, it is not advertised, and no interoperability or support is
+  claimed.
 - No capability/version/RouterInfo/SAM/I2CP behavior advertisement beyond tested subset (`specs/CONFORMANCE.md`).
 
 ## Routine floor (from repo root, before handoff)
@@ -160,6 +163,8 @@ python3 scripts/check-tooling-inventory.py
 python3 scripts/check-license-metadata.py
 python3 scripts/check-plan-registry-drift.py
 python3 scripts/check-comment-hygiene.py
+python3 scripts/check-skill-claims.py
+python3 scripts/check-doc-paths.py
 python3 scripts/check-packaging-boundary.py
 python3 scripts/check-packaging-boundary.py --self-test
 python3 scripts/check-managed-app-private-client-seams.py
@@ -219,34 +224,30 @@ macOS CI builds all test executables once then runs each with `--test-threads=1`
 **Why the floor builds the managed-app sibling binaries explicitly.** Every
 other floor line emits only test harnesses under `target/debug/deps`;
 `cargo check`, `cargo test --all-targets` and `cargo clippy` never produce the
-plain `target/debug/<name>` binaries. Plans 369/383's black-box qualification in
-`crates/i2pr-daemon/src/app_runtime_qualification.rs` execs **real sibling
-executables** (`i2pr-app-fixture-manager`, the production `i2pr-appd`, and
-`i2pr-apphost`), so without that build line it could run binaries left over
-from the last build. Its
-`assert_fresh` staleness guard catches exactly this and fails closed — verified
-on 2026-10-07, when `cargo test --workspace --all-targets --no-run` left
-`target/debug/i2pr-app-fixture-manager` at its pre-existing mtime. Run the same
-build before any *focused* `-p i2pr-daemon` run, not just the full floor.
+plain `target/debug/<name>` binaries. The black-box qualification in
+`crates/i2pr-daemon/src/app_runtime_qualification.rs` execs **real siblings**
+(`i2pr-app-fixture-manager`, the production `i2pr-appd`, and `i2pr-apphost`),
+so without that build line it could run binaries left over from an earlier
+build; its `assert_fresh` guard catches exactly that and fails closed. Run the
+same build before any *focused* `-p i2pr-daemon` run, not just the full floor.
 
-**macOS/bash-3.2 trap.** Seven floor/evidence checkers need **bash 4+** and do not
-declare it. macOS ships bash 3.2.57, so on this host they exit 2 and the failure
-looks like content drift:
+**macOS/bash-3.2 trap.** Eight checkers need **bash 4+**, and each one now
+declares it immediately after `set -euo pipefail`: on an older shell it exits
+**2** with a message naming the construct, so the failure is at the top of the
+file instead of hundreds of lines later. macOS ships bash 3.2.57, which is why
+the declaration exists:
 
-- `check-fixture-manifest.sh`, `check-ntcp2-vectors.sh`,
-  `check-ssu2-vectors.sh`, `check-i2cp-vectors.sh` — `declare: -A: invalid option`.
-- `check-streaming-tunnel-evidence.sh` — the same `declare -A` construct, at
-  line 66 (`HELPER_USAGE`). Re-confirmed on this host 2026-10-06; it was
-  missing from this list until then, and its exit 2 is **not** content drift.
-- `check-java-source-lock-gating.sh` — needs `mapfile` (exit 127).
-- `check-service-tunnel-acceptance-evidence.sh` — a parse error, because line
-  ~1667 puts a `<<'PY'` heredoc inside a `$( )` command substitution. Bash 3.2
-  mis-parses that and reports the failure ~287 lines later, at line 1954, which
-  is a red herring. Line 1954 is where the error actually surfaces; do not go
-  looking for a defect there.
+| Checker | Construct it needs | Symptom without the declaration |
+| --- | --- | --- |
+| `check-fixture-manifest.sh`, `check-ntcp2-vectors.sh`, `check-ssu2-vectors.sh`, `check-i2cp-vectors.sh` | associative arrays | `declare: -A: invalid option` |
+| `check-streaming-tunnel-evidence.sh` | associative arrays (`HELPER_USAGE`) | the same `declare -A` failure |
+| `check-java-source-lock-gating.sh` | `mapfile` | exit 127 |
+| `check-m11-per-epoch-composition.sh` | `mapfile` | exit 127 |
+| `check-service-tunnel-acceptance-evidence.sh` | a `<<'PY'` heredoc inside a `$( )` | parse error reported hundreds of lines later, near the end of the file; the reported line is a red herring, not a defect |
 
 Run these under a Homebrew bash 5 or on CI. Do not report them as passing
-locally, and do not "fix" the scripts to work around it.
+locally, and do not "fix" the scripts to work around it: the declaration is the
+fix, and rewriting the constructs for bash 3.2 is not.
 
 
 Focused examples (same `--locked` + `--test-threads=1` pattern):
@@ -264,77 +265,38 @@ cargo test --locked -p i2pr-daemon --test console_loopback -- --test-threads=1
 
 ### Known checker gaps (a green floor is not full coverage)
 
-Recorded 2026-10-05; re-audited 2026-10-06. Treat these as real coverage
-holes, not as licence to add the forbidden edge. A plan-of-record is required
-to close each one; the rule is still to fix the boundary, never to weaken a
-script.
+A plan-of-record is required to close a gap, and the rule is always to fix the
+boundary, never to weaken a script. Re-audited 2026-12-07.
 
-- ~~`scripts/check-dependency-direction.sh` had 18 expected-map keys for 20
-  workspace members~~ — **CLOSED by Plan 356.** `i2pr-tunnel` and
-  `tools/i2pr-interop` now have explicit allowlist entries.
-  `check-console-boundaries.sh` rule 7 now asserts that every `i2pr-*`
-  workspace member appears in the map, so the gap cannot silently reopen when
-  a crate is added. **The count is now enforced, not asserted here**: after
-  Plans 382–383 added three managed-app crates. Do not re-state a count in
-  this file — verify the exact set instead:
-  `cargo metadata --no-deps` set-membership against the map's keys.
-- ~~`tools/i2pr-interop` is unpoliced by the direction script~~ — **CLOSED by
-  Plan 356** for production edges (see the entry above). It is still outside
-  `check-runtime-boundaries.sh`, whose globs cover `crates/` only.
-- ~~`scripts/check-runtime-boundaries.sh` has **no `i2pr-api` section**~~ —
-  **CLOSED by Plan 362.** The crate now has an 8-rule section with grouped-import
-  positive controls, and the script normalises `use … { … }` groups into flat
-  leaves before scanning, so `use std::{fs, net};` can no longer evade.
-- ~~a grouped `use std::{…}` evades the `std::net` scan~~ — **CLOSED for
-  `check-runtime-boundaries.sh` by Plan 362** (a `use`-tree parser, validated
-  over 493/493 repo `.rs` files with zero fail-open cases). The option-(b) regex
-  alternative was explicitly rejected: it is a small diff that leaves nested
-  groups working.
-- ~~`check-console-boundaries.sh` rule 2 enforces almost nothing~~ — **CLOSED by
-  Plan 366**, and it was the worst of these. Its awk latched `in_tests = 1` on
-  the first `#[cfg(test)]` and **never reset per file**; `find` returns
-  `theme.rs` first and its `#[cfg(test)]` is at line 1139, so **only
-  `theme.rs:1–1139` was ever scanned and 12 of 13 console files were never
-  examined**. A `TcpListener::bind` injected into `security/auth.rs` passed.
-  Rule 2 is now a per-file, brace-scoped scanner: 13/13 files, 4 416 production
-  lines (was 1 138). The blanket `std::net` string ban was replaced by a
-  socket-keyed ban plus an explicit 4-type address-value allow-set, because
-  `AGENTS.md`'s exact-`Host`-with-port rule requires `IpAddr`/`SocketAddr`.
-- ~~`scripts/check-m12-floodfill-boundaries.sh` exits 1~~ — **CLOSED by Plan
-  364.** The stale Plan-281 "type 5 is deferred" rule was replaced by 9 positive
-  assertions traced to the Plans 332/333/334/346 closure records, each
-  negative-tested. It is now in this floor and in `ci.yml`.
-- ~~ADR numbers are not uniqueness-checked~~ — **CLOSED by Plan 361.**
-  `scripts/check-adr-number-uniqueness.py` fails closed, and the three existing
-  duplicate pairs (`0030`, `0032`, `0033`) are an explicit, ledger-linked
-  tolerated set. No ADR was renumbered.
-- **CI workflow validity was unchecked, and a merge broke it.** Plan 365 adds
-  `scripts/check-workflow-validity.py` to the floor. It was not hypothetical:
-  `.github/workflows/ci.yml` did not parse as YAML at `2416c30`, because the
-  merge `0d50319` de-indented one step line — so the whole file was rejected and
-  the `quality`, `msrv`, and `dependency-policy` jobs never ran.
+| Gap | Status |
+| --- | --- |
+| `check-dependency-direction.sh` expected-map coverage | **CLOSED** — one key per member, and an unmapped `i2pr-*` member fails closed. Do not re-state a count here; verify the set with `cargo metadata --no-deps` |
+| `tools/i2pr-interop` unpoliced by the direction script | **CLOSED** for production edges |
+| the Tokio manifest rule keyed on `^(tokio|tokio-util)[[:space:]]*=` and never matched `tokio.workspace = true` | **CLOSED** — the rule now reads `cargo metadata` and compares the holders for equality against a rationale-bearing table, so `tools/` and a renamed crate are covered |
+| `check-runtime-boundaries.sh` had no `i2pr-api` section | **CLOSED** — 8 rules, `use`-tree normalised so grouped imports cannot evade |
+| a grouped `use std::{…}` evaded the `std::net` scan | **CLOSED** — `use`-tree parser, zero fail-open cases |
+| `check-console-boundaries.sh` rule 2 enforced almost nothing | **CLOSED** — its awk latched `#[cfg(test)]` on the first file and never reset, so 12 of 13 console files were never scanned; it is now a per-file, brace-scoped scanner |
+| `check-m12-floodfill-boundaries.sh` exited 1 | **CLOSED** — 9 positive assertions from the type-5 closure records, each negative-tested |
+| ADR numbers not uniqueness-checked | **CLOSED** — fails closed; `0030`/`0032`/`0033` are an explicit ledger-linked tolerated set, and no ADR was renumbered |
+| CI workflow validity unchecked | **CLOSED** — `check-workflow-validity.py`; a merge once de-indented a step in `ci.yml` and the `quality`, `msrv` and `dependency-policy` jobs never ran |
 
-Separately, a product-path defect found 2026-10-05 was **closed by Plan 360**
-(see `plans/closure/workspace-foundation/360-status.md`): `i2pr run` used to
-exit `ReadinessTimeout` with no listener, because the Essential `lifecycle`
-service awaited cancellation and never signalled initial readiness. `i2pr run`
-now starts, binds its configured loopback listeners, and shuts down cleanly.
-The readiness contract is *"this service is running"* — anchors signal
-immediately, listener services signal **after** the bind succeeds, and periodic
-workers signal once their cadence loop exists. Readiness signals are
-owner-tracked; a listener service must never report ready before it has bound.
+Every gap above is closed. A new one needs its own plan-of-record and a guard that can fail, not a note here.
 
-A second startup defect was **closed by Plan 371**
-(see `plans/closure/managed-native-app-runtime/371-status.md`): the supervisor
-awaited initial readiness for *every* service and failed router startup for any
-that never signalled, **regardless of `ServiceClassification`**, and honoured
-`RestartExhaustion::Degrade` only after startup. So an optional subsystem could
-not be made non-blocking, and Plan 369 invariant 1 was unimplementable. The fix
-is a `StartupRequirement::{Required, Optional}` policy orthogonal to
-classification:
+## Startup readiness (invariants; history is in the closure records)
+
+The readiness contract is *"this service is running"*: an anchor signals
+immediately, a listener service signals **after** the bind succeeds, and a
+periodic worker signals once its cadence loop exists. A listener must never
+report ready before it has bound. `i2pr run` starts, binds its configured
+loopback listeners, and shuts down cleanly; it used to exit `ReadinessTimeout`
+with nothing bound (`plans/closure/workspace-foundation/360-status.md`).
+
+Startup gating is a `StartupRequirement::{Required, Optional}` policy orthogonal
+to `ServiceClassification`
+(`plans/closure/managed-native-app-runtime/371-status.md`):
 
 - An optional subsystem the router must survive being broken registers
-  `.startup_requirement(StartupRequirement::Optional)`. It then degrades its own
+  `.startup_requirement(StartupRequirement::Optional)`; it then degrades its own
   feature instead of aborting startup, and is excluded from
   `SupervisorSnapshot::ready` so a usable router is not reported as unready.
 - **`RestartExhaustion::Degrade` alone is not enough.** A `Restartable` service

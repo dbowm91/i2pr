@@ -21,15 +21,16 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 73 | 68 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 75 | 70 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 71 | 68 top level + 3 under `scripts/interop/` |
+| `check-*` on disk (all classes) | 73 | 70 top level + 3 under `scripts/interop/` |
 | Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
-| CI workflows | 10 | 1 ordinary gate + 9 `workflow_dispatch` lanes |
-| Workspace members | 29 | 28 `crates/*` + `tools/i2pr-interop` |
+| CI workflows | 12 | 1 ordinary gate + 11 `workflow_dispatch` lanes |
+| Skill bundles | 4 | `.opencode/skills/` |
+| Workspace members | 31 | 30 `crates/*` + `tools/i2pr-interop` |
 
 Corrected by Plan 372, each against the plan that made the figure false:
 the `scripts/`, `check-*`, `ci.yml`, fuzz-target and workspace-member
@@ -37,11 +38,10 @@ figures had all been left at their pre-Plan-369 values — the member count
 said 20 while `cargo metadata` reported 26, so six crates, including the
 whole managed-application runtime and the operator console, were missing
 from this document's roster.
-| Skill bundles | 6 | `.opencode/skills/` |
 
 ## `scripts/` — guardrail shells
 
-68 `check-*` files exist on disk in `scripts/` (71 counting `scripts/interop/`),
+70 `check-*` files exist on disk in `scripts/` (73 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -54,8 +54,10 @@ counting method both numbers come from.
 | Script | What it catches | Floor | CI |
 | --- | --- | --- | --- |
 | `scripts/check-comment-hygiene.py` | Fails closed on planning provenance in source comments: a plan number, a work-package id, a `plans/` tree path, or a plan section mark, in a Rust comment or a `check-*` script header. `ADR NNNN`, `Proposal N`, `RFC N` and `specs/` citations stay allowed. Byte-pinned guard files are exempt by path, listed explicitly in the checker so widening the exemption is a visible diff. `--self-test` proves the accept, reject, string-literal, allowlist and pinned-file arms. | yes | yes |
+| `scripts/check-skill-claims.py` | Fails closed on a false skill claim: every backticked repository path must exist, `active_plan`/`next_executable_plan` are refused as cached registry state, and every skill carries `name` + `description` frontmatter that matches its directory. Templates (placeholder brackets, globs, `NNN`/`YYYY` markers) are recognised and skipped. `--self-test` proves the accept, missing-path, state-mirror, frontmatter and template arms. | yes | no |
 | `scripts/check-current-pin-ntcp2-runner.py` | Fail-closed source guard for the network-ID-2 loopback profile, pristine current-pin library build, post-baseline stage allowlist, and sanitized helper evidence. `--self-test` mutation-checks profile, network-ID, observer, baseline, and identity-hash rules. | no | no |
 | `scripts/check-dependency-direction.sh` | Crate-layer DAG violations, including the runtime-neutral SU3 verifier layer and its NetDB consumer. Uses `cargo metadata` piped to a Python 3 JSON reader with an explicit allowlist map. | yes | yes |
+| `scripts/check-doc-paths.py` | Fails closed when `AGENTS.md`, `README.md`, `CONTRIBUTING.md` or a `docs/architecture/*.md` deep-dive names a backticked `scripts/`, `crates/`, `tools/` or `.opencode/` path that does not exist. Strips `:line` citation suffixes, skips globs and placeholders, and exempts a line that states the path is absent (a fixed marker list, so widening it is a visible diff). `--self-test` proves the missing-path arm, the citation normalisation, the skip rules and the absence exemption, plus a no-false-positive control. | yes | no |
 | `scripts/check-managed-app-gateway-boundary.py` | Plan 355 static guard for trusted-only authorization, exact private SAM/I2CP seam use, canonical SAM address-book injection, disabled listener fallback, and daemon-only app-proto ownership. | yes | yes |
 | `scripts/check-managed-app-manager-boundary.py` | Plan 368 static guard for one-way protocol ownership (daemon-only consumer), contract-crate runtime/OS purity, no host socket/listener/loopback path in the bridge, no admin/package/config/process vocabulary, unrepresentable `control_scoped`, no application-declaration authority input, bounded accounting, and session-local stream isolation. Normalises `use` trees so grouped imports cannot evade it. | yes | yes |
 | `scripts/check-managed-app-process-boundary.py` | Plans 369/383 static guard for **which process execs what**. Rule 1 pins the three blessed spawn sites (daemon→manager, appd→apphost, apphost→application); rule 1b requires `current_exe()` sibling resolution for the two distribution-owned edges and forbids shell launch and `PATH` lookup; rule 2 forbids production code naming or depending on the fixture; rule 3 requires the shipped manager to refuse argv and use the persistent policy catalog; rule 4 keeps the manager test seam definition-shaped, failing closed on any production caller. Strips comments and `#[cfg(test)]` regions before scanning, so test-only qualification can exercise the real catalog without adding a production fixture edge. `--self-test` applies each mutation in memory and requires rejection, with negative controls. | yes | yes |
@@ -303,10 +305,10 @@ registry-drift guard, to the floor and to `ci.yml`):
 
 | Figure | Method A | Method B |
 | --- | ---: | ---: |
-| Floor steps invoking a checker | 60 | 55 rows marked `Floor: yes` |
-| Total routine-floor steps | 72 | — |
+| Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
+| Total routine-floor steps | 74 | — |
 | Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
-| `check-*` files on disk | 68 (71 with `scripts/interop/`) | 71 checker rows |
+| `check-*` files on disk | 70 (73 with `scripts/interop/`) | 73 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.
@@ -340,11 +342,12 @@ in the floor, which is the A3 finding this section now records — and
 because Plan 367 added their `tests/planning/` companions. The m12 row
 also moved from `**no**`/`**no**` to `yes`/`yes` in Plan 364.
 
-**In the floor but not in `ci.yml` (12):**
+**In the floor but not in `ci.yml` (13):**
 (the previous "(4)" list was itself stale — it omitted `check-service-tunnel-boundaries.sh`, which *is* in `ci.yml`, and seven floor checkers that never were)
 
 - `bash scripts/check-adr-number-uniqueness.py` (Plan 361)
 - `bash scripts/check-config-secret-hygiene.sh`
+- `python3 scripts/check-doc-paths.py`
 - `bash scripts/check-els2-live-lane-evidence.sh` (Plan 381)
 - `bash scripts/check-els2-type11-transcript-boundary.sh`
 - `bash scripts/check-encrypted-service-consumer-caller.sh`
@@ -906,7 +909,7 @@ formality:
 
 ## Skills inventory
 
-Six skill bundles ship under `.opencode/skills/`. `.agents/skills` is a
+Four skill bundles ship under `.opencode/skills/`. `.agents/skills` is a
 **symlink to `../.opencode/skills`** — the same directory, not a second
 copy. There is no separate `.skills/` directory, and the historical
 references to `.codex/` are stale.
@@ -916,9 +919,7 @@ references to `.codex/` are stale.
 | `i2pr-architecture` | active | ADR/plan navigation, per-crate deep-dive ownership, doc-vs-source audits |
 | `i2pr-local-dev` | active | the local product path — destinations/garlic/LeaseSet2/Streaming, SAM 3.1, SSU2, I2CP, service tunnels |
 | `i2pr-planning` | active | registering plans, closure records, `registry.md`, subsystem roadmaps, unblock audit |
-| `i2pr-ntcp2-interop` | **historical / read-only** | archaeology over the closed Plan 038–100 NTCP2 lane; never for routine work |
-| `i2pr-rootless-sandbox` | **historical / read-only** | the closed Plan 046 rootless lane |
-| `i2pr-multipass-recovery` | **historical / read-only** | the closed Plan 048–053 Multipass lane |
+| `i2pr-historical-lanes` | **historical / read-only** | archaeology over the closed Plan 038–100 NTCP2, Plan 046 rootless, and Plan 048–053 Multipass lanes; never for routine work |
 
 Load the matching skill before touching a lane; the skills are the
 source of truth for harness detail.
@@ -926,8 +927,8 @@ source of truth for harness detail.
 ## `tools/`
 
 - `tools/i2pr-interop/` — the non-production interop launcher crate
-  (`Cargo.toml` + `src/`). It is the 20th workspace member and is
-  `publish = false`; no production crate may depend on it.
+  (`Cargo.toml` + `src/`). It is a workspace member (`publish = false`), and it
+  is the only member outside `crates/`; no production crate may depend on it.
 - `tools/generate-els2-independent-fixture.py` — independent
   EncryptedLeaseSet2 fixture producer.
 - `tools/generate-red25519-independent-fixture.py` — independent
@@ -998,66 +999,29 @@ unwinding panics and no LTO (fast builds over binary size).
 
 ## The routine floor
 
-The `AGENTS.md` handoff floor, cross-checked against disk. **Every entry
-resolves to a script that exists.** `scripts/fuzz-smoke.sh` is opt-in and
-is listed separately in [Opt-in runners](#opt-in-runners-not-in-the-floor-not-in-ci-by-design).
+The floor lives in [`AGENTS.md`](../../AGENTS.md) and is not duplicated here.
+A copy drifts: the one this section used to carry was headed "the `AGENTS.md`
+handoff floor, cross-checked against disk" while its `cargo build` line had
+lost a package and it listed far fewer checkers than the floor actually runs.
+`check-tooling-inventory.py` keeps the two surfaces honest by comparing the
+floor's step counts against the recompute table above, so a step added to the
+floor without a recomputed figure here fails the guard.
 
-```text
-cargo fmt --all --check
-cargo check --locked --workspace --all-targets
-cargo build --locked -p i2pr-app-fixture -p i2pr-apphost -p i2pr-appctl
-cargo test --locked --workspace --all-targets -- --test-threads=1
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
-cargo test --locked --workspace --doc
-bash scripts/check-dependency-direction.sh
-python3 scripts/check-managed-app-gateway-boundary.py
-python3 scripts/check-managed-app-manager-boundary.py
-python3 scripts/check-managed-app-process-boundary.py
-python3 scripts/check-managed-app-process-boundary.py --self-test
-python3 scripts/check-managed-app-secured-sandbox.py
-python3 scripts/check-managed-app-secured-sandbox.py --self-test
-python3 scripts/check-portable-service-tunnel-api.py
-python3 scripts/check-global-plan-number-uniqueness.py
-python3 -m unittest discover -s tests/planning -p 'test_*.py'
-bash scripts/check-runtime-boundaries.sh
-bash scripts/check-service-tunnel-boundaries.sh
-bash scripts/check-fixture-manifest.sh
-bash scripts/check-ntcp2-vectors.sh
-bash scripts/check-ssu2-vectors.sh
-bash scripts/check-i2cp-vectors.sh
-bash scripts/check-ntcp2-interoperability.sh
-bash scripts/check-constrained-host-lane-boundary.sh
-bash scripts/check-m11-transit-boundaries.sh
-bash scripts/check-m11-transit-qualification-evidence.sh
-bash scripts/check-sam-acceptance-evidence.sh
-bash scripts/check-ssu2-acceptance-evidence.sh
-bash scripts/check-i2cp-acceptance-evidence.sh
-bash scripts/check-i2pcontrol-acceptance-evidence.sh
-bash scripts/check-service-tunnel-acceptance-evidence.sh
-bash scripts/check-exploratory-tunnel-evidence.sh
-bash scripts/check-netdb-tunnel-evidence.sh
-bash scripts/check-destination-tunnel-evidence.sh
-bash scripts/check-streaming-tunnel-evidence.sh
-bash scripts/check-m6-mixed-router-acceptance-evidence.sh
-bash scripts/check-m12-floodfill-qualification-evidence.sh --self-test
-python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_execution_lane.py'
-cargo deny check advisories bans sources
-```
+`scripts/fuzz-smoke.sh` is opt-in and is listed separately in
+[Opt-in runners](#opt-in-runners-not-in-the-floor-not-in-ci-by-design).
 
 ### Host limitation: macOS bash 3.2
 
-The four fixture/vector checkers
-(`check-fixture-manifest.sh`, `check-ntcp2-vectors.sh`,
-`check-ssu2-vectors.sh`, `check-i2cp-vectors.sh`) use bash 4
-`declare -A` and `check-java-source-lock-gating.sh` uses bash 4
-`mapfile`. macOS ships bash 3.2, so those five exit early on this host
-with a shell-syntax/`command not found` error. This is a **host
-limitation, not a fixture fault** — the same scripts pass in Linux CI.
-Do not "fix" the scripts to accommodate a local shell; run them under
-bash 4 (e.g. `brew install bash` and invoke with an explicit path) or
+Eight checkers need bash 4: the four fixture/vector checkers and
+`check-streaming-tunnel-evidence.sh` for `declare -A`,
+`check-java-source-lock-gating.sh` and `check-m11-per-epoch-composition.sh`
+for `mapfile`, and `check-service-tunnel-acceptance-evidence.sh` for a
+`<<'PY'` heredoc inside `$( )`. Each declares the requirement at the top of the
+file and exits **2** with a message naming the construct, so on macOS's bash
+3.2 the failure is a named host limitation rather than a parse error near the
+end of the file. The same scripts pass in Linux CI. Do not "fix" the scripts
+to accommodate a local shell; run them under bash 4 (`brew install bash`) or
 rely on CI.
-
 ## Distinctive design choices
 
 1. **Almost no Rust integration test files under `tests/`.** Exactly one

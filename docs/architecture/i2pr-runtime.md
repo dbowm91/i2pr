@@ -48,10 +48,20 @@ This boundary is enforced, not merely documented:
 `scripts/check-runtime-boundaries.sh` fails the build if `i2pr-transport`,
 `i2pr-transport-ntcp2`, or `i2pr-transport-ssu2` match
 `tokio::|std::net|std::fs|TcpStream|TcpListener|UdpSocket|UnixStream|OpenOptions|File::`
-or if their manifests name `i2pr-runtime` / `i2pr-daemon` / `i2pr-testkit`. The
-same script allows `tokio`/`tokio-util` manifests only in `i2pr-runtime` and
-`i2pr-testkit`, which is exactly the positive statement that this crate is
-the production runtime owner. ADR 0002 records that decision.
+or if their manifests name `i2pr-runtime` / `i2pr-daemon` / `i2pr-testkit`.
+ADR 0002 records that this crate is the production runtime owner.
+
+**The matching Tokio-manifest rule.** `check-runtime-boundaries.sh` reads
+`cargo metadata --no-deps` rather than a `crates/*` glob, so `tools/` and a
+renamed crate are enumerated too. It detects every spelling — `tokio.workspace
+= true`, `tokio = "1"`, `tokio = { ... }`, the `tokio-*` family, and an alias
+such as `tokio-app` — and compares the holders for **equality** against an
+explicit table with a recorded reason: `i2pr-runtime`, `i2pr-testkit`,
+`i2pr-daemon`, `i2pr-appd`, `i2pr-apphost`, `i2pr-app-fixture`, `i2pr-app-sdk`
+(optional caller-owned adapter; the SDK owns no runtime) and `i2pr-interop`.
+A new holder fails as an unlisted dependency and an entry that no longer holds
+one fails as stale, so the table cannot drift from the tree in either
+direction.
 
 ## Module layout
 

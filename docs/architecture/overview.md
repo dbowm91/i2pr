@@ -808,9 +808,8 @@ Loadable agent bundles: `i2pr-local-dev` (local product path
 before touching destination/garlic/LS2/Streaming/SAM/I2CP/tunnel
 code), `i2pr-architecture` (this surface: ADRs, plans, specs,
 doc-vs-source audits), `i2pr-planning` (registry/roadmap/closure
-mechanics), `i2pr-ntcp2-interop` (historical harness),
-`i2pr-rootless-sandbox` and `i2pr-multipass-recovery` (historical
-sandbox lanes).
+mechanics), `i2pr-historical-lanes` (the closed NTCP2 harness,
+rootless sandbox, and Multipass recovery lanes).
 
 ## 6. Capability snapshot
 

@@ -1,12 +1,12 @@
 # `i2pr-daemon` — Deep Dive
 
 **Crate:** `i2pr-daemon` — **Path:** `crates/i2pr-daemon` — **Binary:** `i2pr` (`src/main.rs`)
-**Size:** 77 `.rs` files, 134 855 lines of `src` (71 at the crate root + 5 under `src/sam/` + 1 under `src/tests/support/`).**Size:** 79 `.rs` files, 135 808 lines of `src` (73 at the crate root + 5 under `src/sam/` + 1 under `src/tests/support/`).
+**Size:** 90 `.rs` files, 146 429 lines of `src` (84 at the crate root + 5 under `src/sam/` + 1 under `src/tests/support/`).
 **Lints:** workspace-inherited; the workspace denies `unsafe_code`, `clippy::dbg_macro`,
 `clippy::todo`, and `clippy::unimplemented`.
 
-**One-line purpose:** the composition root and the only production owner of Tokio, sockets,
-timers, channels, and **every** listener in the router.
+**One-line purpose:** the composition root; it owns **every** listener in the router and
+names Tokio directly, while `i2pr-runtime` supplies the runtime primitives it uses.
 
 Authority order for this document (highest first): executable tests/scripts > ADRs >
 prose. `plans/closure/*/*-status.md` **wins** over `plans/registry.md`, and both win over
