@@ -25,6 +25,11 @@
 //! socket, a host, an environment variable or a wall clock.
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::{skip_string_literal, strip_comments};
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -48,87 +53,6 @@ fn source_of(relative: &str) -> String {
 /// The production view of a source file: no comments and no test-only blocks.
 fn code_view(source: &str) -> String {
     strip_cfg_test_blocks(&strip_comments(source))
-}
-
-fn strip_comments(source: &str) -> String {
-    let characters: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut block_depth = 0usize;
-    while index < characters.len() {
-        let current = characters[index];
-        let next = characters.get(index + 1).copied();
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string {
-            out.push(current);
-            if current == '\\' {
-                index += 2;
-                continue;
-            }
-            if current == '"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            // Line comment: keep the newline so line structure survives.
-            while index < characters.len() && characters[index] != '\n' {
-                index += 1;
-            }
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' {
-            // A character literal is skipped whole so a brace inside it is
-            // never counted as structure. Lifetimes ('a) are left untouched.
-            let is_char_literal = match next {
-                Some('\\') => characters.get(index + 3) == Some(&'\''),
-                Some(_) => characters.get(index + 2) == Some(&'\''),
-                None => false,
-            };
-            if is_char_literal {
-                while index < characters.len() && characters[index] != '\'' {
-                    if characters[index] == '\\' {
-                        index += 1;
-                    }
-                    index += 1;
-                }
-                index += 1;
-                continue;
-            }
-        }
-        out.push(current);
-        index += 1;
-    }
-    out
 }
 
 fn strip_cfg_test_blocks(code: &str) -> String {
@@ -201,18 +125,6 @@ fn item_body(code: &str, signature: &str) -> Option<String> {
         cursor += 1;
     }
     None
-}
-
-fn skip_string_literal(bytes: &[u8], start: usize) -> usize {
-    let mut cursor = start + 1;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'\\' => cursor += 2,
-            b'"' => return cursor + 1,
-            _ => cursor += 1,
-        }
-    }
-    cursor
 }
 
 /// Brace depth at `index`, ignoring braces inside string literals.

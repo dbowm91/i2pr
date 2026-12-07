@@ -38,6 +38,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::strip_comments;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -63,106 +68,6 @@ fn source_of(relative: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!("read {}: {error}", path.display());
     })
-}
-
-/// Removes comments from Rust source text.
-///
-/// The scanner must not report a doc comment that merely *names* a
-/// construct, so the text is reduced to its code before the tokens are
-/// matched.
-fn strip_comments(source: &str) -> String {
-    let bytes: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut in_char = false;
-    let mut in_line_comment = false;
-    let mut block_depth = 0usize;
-    while index < bytes.len() {
-        let current = bytes[index];
-        let next = bytes.get(index + 1).copied();
-        if in_line_comment {
-            if current == '\n' {
-                in_line_comment = false;
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string {
-            out.push(current);
-            if current == '\\' {
-                index += 2;
-                continue;
-            }
-            if current == '"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if in_char {
-            out.push(current);
-            if current == '\\' {
-                index += 2;
-                continue;
-            }
-            if current == '\'' {
-                in_char = false;
-            }
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            in_line_comment = true;
-            index += 2;
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' {
-            let is_char_literal = match next {
-                Some('\\') => true,
-                Some(_) => bytes.get(index + 2) == Some(&'\''),
-                None => false,
-            };
-            if is_char_literal {
-                in_char = true;
-            }
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        out.push(current);
-        index += 1;
-    }
-    out
 }
 
 /// Removes every `#[cfg(test)]` block from the code view.

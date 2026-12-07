@@ -28,6 +28,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::strip_comments;
+
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,111 +81,6 @@ fn source_of(relative: &str) -> String {
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Removes comments from Rust source text.
-///
-/// Doc comments are stripped with the rest: a rule that a name is **absent**
-/// must not be satisfiable by a name that only appears in prose, and a rule
-/// that a name is **present** must not be satisfiable by a comment either.
-fn strip_comments(source: &str) -> String {
-    let chars: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut in_char = false;
-    let mut in_line_comment = false;
-    let mut block_depth = 0usize;
-    while index < chars.len() {
-        let current = chars[index];
-        let next = chars.get(index + 1).copied();
-        if in_line_comment {
-            if current == '\n' {
-                in_line_comment = false;
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string {
-            out.push(current);
-            if current == '\\'
-                && let Some(escaped) = next
-            {
-                out.push(escaped);
-                index += 2;
-                continue;
-            }
-            if current == '"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if in_char {
-            out.push(current);
-            if current == '\\'
-                && let Some(escaped) = next
-            {
-                out.push(escaped);
-                index += 2;
-                continue;
-            }
-            if current == '\'' {
-                in_char = false;
-            }
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            in_line_comment = true;
-            index += 2;
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' && !is_lifetime_start(&chars, index) {
-            in_char = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        out.push(current);
-        index += 1;
-    }
-    out
-}
-
-/// Whether the quote at `index` opens a lifetime rather than a char literal.
-fn is_lifetime_start(chars: &[char], index: usize) -> bool {
-    matches!(chars.get(index + 1).copied(), Some(next) if next.is_ascii_alphabetic() || next == '_')
-        && !matches!(chars.get(index + 2).copied(), Some('\''))
 }
 
 /// Returns the brace-delimited item that starts at `needle`.

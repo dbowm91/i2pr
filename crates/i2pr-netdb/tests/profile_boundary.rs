@@ -23,6 +23,11 @@
 //! forbidden construct in a comment must not. If the scanner ever stops
 //! detecting a violation, the inverted probe fails.
 
+#[path = "../../i2pr-daemon/tests/support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::strip_comments;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -56,115 +61,6 @@ const FORBIDDEN: &[(&str, &str)] = &[
 
 fn crate_source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
-}
-
-/// Removes comments from Rust source text.
-///
-/// The scanner must not report a doc comment that merely *names* a
-/// forbidden construct, so the text is reduced to its code before the
-/// forbidden tokens are matched.
-fn strip_comments(source: &str) -> String {
-    let bytes: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut in_char = false;
-    let mut in_line_comment = false;
-    let mut block_depth = 0usize;
-    while index < bytes.len() {
-        let current = bytes[index];
-        let next = bytes.get(index + 1).copied();
-        if in_line_comment {
-            if current == '\n' {
-                in_line_comment = false;
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string {
-            out.push(current);
-            if current == '\\' {
-                if let Some(escaped) = next {
-                    out.push(escaped);
-                }
-                index += 2;
-                continue;
-            }
-            if current == '"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if in_char {
-            out.push(current);
-            if current == '\\' {
-                if let Some(escaped) = next {
-                    out.push(escaped);
-                }
-                index += 2;
-                continue;
-            }
-            if current == '\'' {
-                in_char = false;
-            }
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            in_line_comment = true;
-            index += 2;
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' {
-            // A lifetime (`'a`) is not a character literal. Rust character
-            // literals are exactly `'x'` or `'\n'`; anything else is a
-            // lifetime and must not swallow the code that follows it.
-            let is_char_literal = match next {
-                Some('\\') => true,
-                Some(_) => bytes.get(index + 2) == Some(&'\''),
-                None => false,
-            };
-            if is_char_literal {
-                in_char = true;
-            }
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        out.push(current);
-        index += 1;
-    }
-    out
 }
 
 /// Removes every `#[cfg(test)]` block from the code view.

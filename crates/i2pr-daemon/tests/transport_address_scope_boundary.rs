@@ -27,6 +27,11 @@
 //! host, an environment variable or a wall clock.
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::{skip_string_literal, strip_comments};
+
 use i2pr_daemon::config::Config;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,94 +59,6 @@ fn source_of(relative: &str) -> String {
 /// The production view of a source file: no comments and no test-only blocks.
 fn code_view(source: &str) -> String {
     strip_cfg_test_blocks(&strip_comments(source))
-}
-
-fn strip_comments(source: &str) -> String {
-    let characters: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut in_char = false;
-    let mut in_line_comment = false;
-    let mut block_depth = 0usize;
-    while index < characters.len() {
-        let current = characters[index];
-        let next = characters.get(index + 1).copied();
-        if in_line_comment {
-            if current == '\n' {
-                in_line_comment = false;
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                out.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string {
-            out.push(current);
-            if current == '\\' {
-                index += 2;
-                continue;
-            }
-            if current == '"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
-        if in_char {
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            in_line_comment = true;
-            index += 2;
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' {
-            let is_char_literal = match next {
-                Some('\\') => true,
-                Some(_) => characters.get(index + 2) == Some(&'\''),
-                None => false,
-            };
-            if is_char_literal {
-                in_char = true;
-            }
-            out.push(current);
-            index += 1;
-            continue;
-        }
-        out.push(current);
-        index += 1;
-    }
-    out
 }
 
 fn strip_cfg_test_blocks(code: &str) -> String {
@@ -215,18 +132,6 @@ fn item_body(code: &str, signature: &str) -> Option<String> {
         cursor += 1;
     }
     None
-}
-
-fn skip_string_literal(bytes: &[u8], start: usize) -> usize {
-    let mut cursor = start + 1;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'\\' => cursor += 2,
-            b'"' => return cursor + 1,
-            _ => cursor += 1,
-        }
-    }
-    cursor
 }
 
 struct Sources {

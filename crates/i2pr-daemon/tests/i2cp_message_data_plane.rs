@@ -690,7 +690,7 @@ async fn duplicate_message_id_is_idempotent() {
     // After the connection closes the per-session bookkeeping drains
     // back to baseline.
     assert_eq!(state.snapshot().session_count, 0);
-    let _ = mid; // marker; future Plan 169 reconnection proof anchors here
+    let _ = mid; // marker; a future reconnection proof anchors here
     parent.cancel(i2pr_core::CancellationReason::OperatorRequest);
     let _ = scope.shutdown().await;
     drop(state);

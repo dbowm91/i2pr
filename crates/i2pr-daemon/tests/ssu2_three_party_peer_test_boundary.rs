@@ -5,6 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
+use boundary_scan::strip_comments;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -84,91 +89,6 @@ fn workspace_production_sources() -> String {
         }
     }
     source
-}
-
-fn strip_comments(source: &str) -> String {
-    let chars: Vec<char> = source.chars().collect();
-    let mut output = String::with_capacity(source.len());
-    let mut index = 0usize;
-    let mut in_string = false;
-    let mut in_char = false;
-    let mut in_line_comment = false;
-    let mut block_depth = 0usize;
-    while index < chars.len() {
-        let current = chars[index];
-        let next = chars.get(index + 1).copied();
-        if in_line_comment {
-            if current == '\n' {
-                in_line_comment = false;
-                output.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if block_depth > 0 {
-            if current == '/' && next == Some('*') {
-                block_depth += 1;
-                index += 2;
-                continue;
-            }
-            if current == '*' && next == Some('/') {
-                block_depth -= 1;
-                index += 2;
-                continue;
-            }
-            if current == '\n' {
-                output.push('\n');
-            }
-            index += 1;
-            continue;
-        }
-        if in_string || in_char {
-            output.push(current);
-            if current == '\\' {
-                if let Some(escaped) = next {
-                    output.push(escaped);
-                }
-                index += 2;
-                continue;
-            }
-            if (in_string && current == '"') || (in_char && current == '\'') {
-                in_string = false;
-                in_char = false;
-            }
-            index += 1;
-            continue;
-        }
-        if current == '/' && next == Some('/') {
-            in_line_comment = true;
-            index += 2;
-            continue;
-        }
-        if current == '/' && next == Some('*') {
-            block_depth = 1;
-            index += 2;
-            continue;
-        }
-        if current == '"' {
-            in_string = true;
-            output.push(current);
-            index += 1;
-            continue;
-        }
-        if current == '\'' {
-            let closing_quote = chars
-                .iter()
-                .skip(index + 1)
-                .take(5)
-                .position(|character| *character == '\'' || *character == '\n')
-                .is_some_and(|distance| chars[index + 1 + distance] == '\'');
-            if closing_quote {
-                in_char = true;
-            }
-        }
-        output.push(current);
-        index += 1;
-    }
-    output
 }
 
 fn strip_cfg_test_items(code: &str) -> String {

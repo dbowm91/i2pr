@@ -7533,7 +7533,7 @@ async fn run_qualification() -> Result<(), String> {
                 // again (later sends use the sibling sender). Same
                 // rationale as the receiver drop above.
                 drop(tx);
-            } // end Plan 264 per-epoch obep-data block
+            } // end per-epoch obep-data block
         } // end run_obep_data
         // Per-epoch IBGW-data block: self-contained relay
         // proof with its own builds inline on this fresh mesh
@@ -8091,7 +8091,7 @@ async fn run_qualification() -> Result<(), String> {
                 drop(rx_ibgw);
                 drop(tx_ibgw);
             }
-        } // end Plan 264 per-epoch ibgw-data block
+        } // end per-epoch ibgw-data block
         if ibgw_data_only {
             // One fresh mesh maps to exactly one manifest
             // per family. Nothing after the family A block is part of
@@ -9185,7 +9185,7 @@ async fn run_qualification() -> Result<(), String> {
                     "true",
                     &mut rows,
                 );
-            } // end Plan 265 §7.1 opportunity-present participant-data
+            } // end opportunity-present participant-data
         }
         if scenario.as_deref() == Some("participant-lifecycle") && !participant_cell_observed {
             // The genuine Participant-forward
