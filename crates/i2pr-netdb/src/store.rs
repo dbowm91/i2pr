@@ -1,7 +1,7 @@
 //! Bounded in-memory `RouterInfo` store.
 //!
 //! The store accepts only [`ValidatedRouterInfo`] values; callers cannot
-//! insert an unchecked record. Plan 103 §3 mandates deterministic
+//! insert an unchecked record. The store mandates deterministic
 //! replacement/conflict/expiry semantics with checked arithmetic and
 //! no saturating hidden bugs.
 
@@ -144,7 +144,7 @@ impl RouterInfoStore {
 
     /// Inserts a validated record and returns the outcome.
     ///
-    /// The replacement/conflict semantics follow Plan 103 §3.3:
+    /// The replacement/conflict semantics are:
     ///
     /// ```text
     /// incoming published > existing published  -> replace if valid and budget permits

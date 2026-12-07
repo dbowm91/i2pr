@@ -19,7 +19,7 @@
 //! rejected with typed errors.
 //!
 //! The state machine owns no sockets, timers, Tokio tasks, or session
-//! secret material. The Plan 167 daemon projects typed actions out of
+//! secret material. The daemon projects typed actions out of
 //! the state machine into the [`crate::i2cp`] message codecs.
 
 use crate::i2cp::error::I2cpError;
@@ -106,7 +106,7 @@ impl ConnectionState {
     }
 }
 
-/// One connection state machine, runtime-neutral. The Plan 167 daemon
+/// One connection state machine, runtime-neutral. The daemon
 /// owns one machine per accepted TCP socket and feeds bytes into it.
 #[derive(Debug)]
 pub struct ConnectionStateMachine {

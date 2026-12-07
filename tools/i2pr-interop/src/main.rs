@@ -1,4 +1,4 @@
-//! Non-production Plan 042 launcher composition root.
+//! Non-production launcher composition root.
 //!
 //! This binary is deliberately separate from the daemon. It accepts only the
 //! confined synthetic scenario schema, owns one bounded Tokio runtime through
@@ -881,17 +881,17 @@ async fn execute_responder(
     result.map_err(classify_responder_data_phase_error)
 }
 
-/// + Plan 065: classify a data-phase failure on the
+/// Classify a data-phase failure on the
 /// responder side to the bounded responder-stage variant. The data
 /// phase on the responder side is bounded: a frame read failure maps
 /// to ``ResponderDataFrameReadFailed``; an I2NP decode failure maps
-/// to ``ResponderI2npDecodeFailed``. Plan 065 adds the
+/// to ``ResponderI2npDecodeFailed``. The launcher adds the
 /// receiver-stage typed categories (``ReceiverDeliveryStatusIdMismatch``,
 /// ``ReceiverDeliveryStatusMissing``, etc.). On the responder side
 /// the receiver categories are the terminal state; the launcher does
 /// not collapse them into the broad ``DataPhaseFailed`` reason. The
 /// responder-side variants are emitted only on the responder side
-/// and only on a Terminal phase. Plan 093 extends the allowlist
+/// and only on a Terminal phase. The allowlist
 /// with the bounded receive-oracle categories.
 fn classify_responder_data_phase_error(error: LauncherError) -> LauncherError {
     match error {
@@ -1144,7 +1144,7 @@ async fn execute_initiator(
     // bounded TcpStream::connect succeeds and before any Noise
     // handshake byte is written. The post-connect socket close may
     // not serialise as a pre-protocol rejection once this event has
-    // been emitted; the canonical Plan 083 runner advances the stage
+    // been emitted; the canonical runner advances the stage
     // tracker on observing this phase. Without this event the
     // runner's pre-TCP classifier collapses every post-TCP Noise
     // failure into a typed pre-protocol rejection, masking the real
@@ -1221,7 +1221,7 @@ async fn execute_initiator(
 }
 
 /// Dispatch the data-phase exchange to the typed behavior
-/// selected by the scenario. Plan 065: pass the scenario-owned
+/// selected by the scenario and pass the scenario-owned
 /// DeliveryStatus ``message_id`` and the expected 64-hex Router Hashes
 /// through the typed helpers; the sender and receiver each validate
 /// the correlation end-to-end and emit bounded typed failures.
@@ -1303,8 +1303,8 @@ async fn send_i2np_block(
 ) -> Result<(), LauncherError> {
     // Refuse to send a zero message ID. A zero ID would let
     // the receiver silently accept any DeliveryStatus regardless of
-    // correlation, which is exactly the false-positive class Plan 065
-    // must prevent.
+    // correlation, which is exactly the false-positive class this
+    // check must prevent.
     if message_id == 0 {
         return Err(LauncherError::SenderDeliveryStatusMessageIdZero);
     }
@@ -1390,7 +1390,7 @@ async fn send_i2np_block(
     counters.i2np_sent = 1;
     // Record the bounded message_id and the expected peer
     // Router Hash in the counters so the harness and the post-run
-    // verifier can confirm the exact correlation. The plan052 pipeline
+    // verifier can confirm the exact correlation. The launcher pipeline
     // reads these counters to build the directional correlation record.
     counters.delivery_status_message_id = message_id;
     counters.expected_peer_router_hash_sha256 = expected_receiver_router_hash_sha256.to_owned();

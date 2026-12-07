@@ -1,6 +1,6 @@
 //! Rust-only reference vector provenance test.
 //!
-//! The frozen Plan 111 conformance vectors in
+//! The frozen conformance vectors in
 //! `crate::fixed_vectors` are committed as static Rust constants.
 //! This integration test re-derives the same bytes from a
 //! pure-Rust reference path that uses only `x25519-dalek`,

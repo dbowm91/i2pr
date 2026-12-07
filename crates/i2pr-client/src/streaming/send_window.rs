@@ -54,8 +54,7 @@ pub enum SendWindowDecision {
     Backpressure,
 }
 
-/// Outcome of a NACK-aware cumulative acknowledgement (Plan 130 §7
-/// D4). Mirrors the reference contract: packets at or below
+/// Outcome of a NACK-aware cumulative acknowledgement. Mirrors the reference contract: packets at or below
 /// `ack_through` are cleared unless they were explicitly NACKed;
 /// duplicate acknowledgements are idempotent and never regress state.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -147,7 +146,7 @@ impl SendWindowPolicy {
     }
 
     /// Applies one inbound cumulative acknowledgement with its NACK
-    /// list (Plan 130 §7 D4, reference contract from the Java I2P
+    /// list (reference contract from the Java I2P
     /// `Connection.ackPackets` behavior and the Streaming
     /// specification):
     ///

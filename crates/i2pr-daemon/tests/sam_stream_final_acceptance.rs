@@ -1,4 +1,4 @@
-//! §§6–9 + §13 — SAM 3.1 final acceptance black-box suite.
+//! SAM 3.1 final acceptance black-box suite.
 //!
 //! This is the focused final-acceptance evidence for sibling-stream
 //! isolation, slow-peer boundedness, the deterministic fault matrix,
@@ -20,7 +20,7 @@
 //! The suite never calls private bridge, LeaseSet2, tunnel-factory,
 //! driver, delivery, or byte-moving setup APIs after startup.
 //!
-//! Row mapping (see `plans/closure/sam/151-status.md` for the ledger):
+//! Row mapping:
 //!
 //! - `sibling-stream-isolation` — two simultaneous streams, distinct
 //!   Streaming connection IDs, close one, prove the other usable.
@@ -624,7 +624,7 @@ async fn plan151_sibling_streams_isolate_close_one() {
 }
 
 /// Sequential streams reuse one live session across a
-/// zero-attachment gap. Unlike the sibling tests above (Plan 149
+/// zero-attachment gap. Unlike the sibling tests above (the
 /// same-socket path), the session control sockets stay open in
 /// control mode on dedicated sockets while streams run on fresh
 /// sockets (the lane shape). Finishing the first pair must NOT tear
@@ -669,7 +669,7 @@ async fn plan485_sequential_streams_reuse_live_session() {
         .await,
         "first-pair attachments did not release"
     );
-    // THE Plan 485 assertion: zero-attachment gap, sessions live.
+    // The assertion that matters here: zero-attachment gap, sessions live.
     assert_eq!(
         state.session_registry().session_count(),
         2,
@@ -1019,7 +1019,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
     // receivers: far above the combined Streaming windows
     // (6 x 64 x 1730 B) and kernel TCP buffers, so Streaming-layer
     // retention (not socket buffering) dominates the gauges within
-    // seconds. Plan 151 §7 is not a throughput benchmark, so the
+    // seconds. This is not a throughput benchmark, so the
     // profile stays deliberately small enough to drain exactly on a
     // debug single-threaded runtime.
     const STREAMS: usize = 6;
@@ -1059,7 +1059,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
 
     // Resume every reader concurrently: the full 12 MiB must arrive
     // exactly, in order, on every stream. The budget covers slow
-    // shared CI runners (Plan 151 §7 sets no time bound; the purpose
+    // shared CI runners (the lane sets no time bound; the purpose
     // is boundedness, not throughput).
     drain_all_concurrent(
         "slow-reader",
@@ -1100,7 +1100,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
 async fn plan151_slow_writer_reverse_pressure_recovers() {
     // Mirror image: beta offers bulk while alpha stops reading, so
     // the reverse raw-bridge half is exercised under pressure. Same
-    // deliberately small profile as the slow reader (Plan 151 §7 is
+    // deliberately small profile as the slow reader (this is
     // not a throughput benchmark).
     const STREAMS: usize = 6;
     const BYTES_PER_STREAM: usize = 2 * 1024 * 1024;

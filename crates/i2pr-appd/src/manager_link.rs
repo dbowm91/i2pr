@@ -9,8 +9,9 @@
 //! mis-parsed message — it produces `InvalidControl`.
 //!
 //! That is exactly the failure the manager would hit against a real daemon, and
-//! it is the failure WP2 shipped: WP2's read loop decoded inbound frames with
-//! `decode_manager_to_daemon_control`, and WP2's test peer *also* sent
+//! it is the failure the first implementation shipped: its read loop decoded
+//! inbound frames with `decode_manager_to_daemon_control`, and its test peer
+//! *also* sent
 //! manager-direction frames, so the test asserted the inverted contract and the
 //! two mistakes cancelled. Against the real bridge, the first reply the manager
 //! read would have ended the transport.
@@ -614,8 +615,7 @@ where
         // explicit flush it would sit in the buffer until the process exited.
         // The greeting did reach the daemon only because `Appd::write_handshake`
         // flushes on its own -- which is exactly why an in-memory harness never
-        // saw this and a real black-box process does. See
-        // `plans/closure/managed-native-app-runtime/369-status.md`.
+        // saw this and a real black-box process does.
         writer
             .flush()
             .await

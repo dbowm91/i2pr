@@ -1,4 +1,4 @@
-//! `I2pr-apphost`: bounded direct-exec application supervisor.
+//! `i2pr-apphost`: bounded direct-exec application supervisor.
 //!
 //! # What this process is
 //!
@@ -34,7 +34,7 @@
 //! The bootstrap read, the stderr drain, the close grace, and the forced-kill
 //! grace all have explicit ceilings. The direct child is owned by this process
 //! from `spawn` until it is reaped, and it is killed rather than leaked if the
-//! manager goes away first — Plan 369 §12 disclaims grandchild containment, so
+//! manager goes away first — no grandchild containment is claimed, so
 //! "the pipe closed" must not mean "an application keeps running with nobody to
 //! talk to".
 
@@ -90,7 +90,7 @@ pub const APPHOST_FORCED_KILL_GRACE: Duration = Duration::from_millis(500);
 /// Everything that can go wrong in this process.
 ///
 /// Every variant is typed. "It stopped working" is not a diagnosis an operator
-/// can act on, and Plan 369 requires refusal reasons to be nameable so a test
+/// can act on, and refusal reasons must be nameable so a test
 /// can assert *which* gate rejected a launch.
 #[derive(Debug, thiserror::Error)]
 pub enum ApphostError {
@@ -363,7 +363,7 @@ pub struct StderrDrain {
 ///
 /// Both bounds are necessary. The byte bound stops an unbounded stream from
 /// consuming memory. The cancellation bound stops the *lifetime* from being
-/// unbounded: Plan 369 §12 disclaims grandchild containment, so an application
+/// unbounded: no grandchild containment is claimed, so an application
 /// that leaves a child holding stderr open would otherwise keep this drain --
 /// and therefore this process -- alive indefinitely.
 pub async fn drain_stderr<R>(

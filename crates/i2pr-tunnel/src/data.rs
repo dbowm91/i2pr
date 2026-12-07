@@ -1,7 +1,7 @@
 //! TunnelData decrypted-payload builder/parser.
 //!
-//! §3.4 and §12-§13 own the bounded builder/parser
-//! for the 1008-byte decrypted payload the AES layer exposes. The
+//! This module owns the bounded builder/parser for the 1008-byte
+//! decrypted payload the AES layer exposes. The
 //! payload layout matches the current official I2P Tunnel Message
 //! Specification exactly:
 //!

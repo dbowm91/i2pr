@@ -11,14 +11,14 @@
 //! - the sweep composes the queued request through the existing
 //!   `StreamingDestinationAdapter` + `deliver_outbound_cells` +
 //!   `RouterDeliveryService` chain;
-//! - the legacy pre-Plan-208 `unknown_peer` terminal branch is
+//! - the legacy `unknown_peer` terminal branch is
 //!   never reached for a reachable remote peer;
 //! - the typed `remote_outbound_composed` /
 //!   `remote_outbound_requests` counters advance through the
 //!   production code path, not via the external
 //!   `record_observation` helper.
 //!
-//! The driver reuses the / Plan 193 infrastructure
+//! The driver reuses the streaming infrastructure
 //! (real one-hop builds, real tunnel/NetDB dispatch,
 //! authenticated SSU2, real LeaseSet2 lookup) but adds the
 //! production sweep call: instead of manually composing the
@@ -358,7 +358,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
     // backend through `install_router_delivery_handle`. The
     // production `deliver_outbound` sweep must consult the typed
     // remote route on a non-co-owned queued request and never
-    // terminate at the pre-Plan-208 `unknown_peer` branch.
+    // terminate at the legacy `unknown_peer` branch.
     let directory = tempfile::tempdir().expect("temp dir");
     let target_socket: SocketAddr = "127.0.0.1:9".parse().unwrap();
     let specs = vec![ServiceTunnelSpec {
@@ -438,7 +438,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
     // Build a real outbound + inbound tunnel pair against the
     // exact-pinned i2pd reference, install the LeaseSet2 lookup,
     // and resolve the reference LeaseSet2 through the coordinator
-    // (same as Plan 202 Direction A).
+    // (same as the remote-transport driver's Direction A).
     let mut coord = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
     coord.advance_time(wall_ms());
     let bridge = ShortBuildI2npBridge::new();

@@ -1,5 +1,5 @@
-//! Daemon-owned short-build coordinator, extended by Plan 314 to
-//! share one attempt owner across exploratory and qualified Destination paths.
+//! Daemon-owned short-build coordinator, sharing one attempt owner across
+//! exploratory and qualified Destination paths.
 //!
 //! The coordinator owns the bounded, single-scheduler surface that
 //! translates the existing [`crate::router_i2np::dispatch_router_i2np`]
@@ -27,7 +27,7 @@
 //!
 //! - the coordinator never accepts a caller-supplied peer identity
 //!   for the live path; the only live peer references are the
-//!   authenticated `Ssu2InboundI2np::peer` values the Plan 184
+//!   authenticated `Ssu2InboundI2np::peer` values the
 //!   dispatcher hands the pump;
 //! - one bounded scheduler owns every attempt; no per-build task;
 //! - tunnel ids are allocated from a bounded monotonic pool with no
@@ -44,7 +44,7 @@
 //! - the
 //!   [`crate::router_i2np::RouterDeliveryService`] is the only path
 //!   that emits outbound authenticated I2NP;
-//! - the strict decoder behaviour from Plan 184 (bounded strict
+//! - the strict decoder behaviour (bounded strict
 //!   rejection, no weakened AEAD/record-count checks) is preserved;
 //! - tunnel-build replay protection uses the supplied attempt id
 //!   and a bounded pending-build table; duplicate replies for the
@@ -1348,7 +1348,7 @@ impl ExploratoryBuildCoordinator {
         None
     }
 
-    /// Returns the installed **exploratory** tunnel pairs the Plan 504
+    /// Returns the installed **exploratory** tunnel pairs the
     /// liveness scheduler may track.
     ///
     /// A pair is an outbound exploratory slot together with the
@@ -1404,7 +1404,7 @@ impl ExploratoryBuildCoordinator {
         pairs
     }
 
-    /// Emits one Plan 504 liveness probe through the canonical
+    /// Emits one liveness probe through the canonical
     /// outbound path.
     ///
     /// The probe payload is a `DeliveryStatus` I2NP message whose
@@ -1459,7 +1459,7 @@ impl ExploratoryBuildCoordinator {
         Ok(())
     }
 
-    /// Composes one Plan 504 liveness probe through the coordinator's
+    /// Composes one liveness probe through the coordinator's
     /// real outbound path, without delivering it.
     ///
     /// The composition is the same one [`Self::emit_liveness_probe`]
@@ -1537,7 +1537,7 @@ impl ExploratoryBuildCoordinator {
         )
     }
 
-    /// Composes one Plan 512 destination-role liveness probe through
+    /// Composes one destination-role liveness probe through
     /// the coordinator's real outbound path, without delivering it.
     ///
     /// The destination role's inbound tunnel does not live in
@@ -1619,7 +1619,7 @@ impl ExploratoryBuildCoordinator {
         )
     }
 
-    /// Emits one Plan 512 destination-role liveness probe through the
+    /// Emits one destination-role liveness probe through the
     /// canonical outbound path.
     ///
     /// The emission reuses `compose_outbound_build_deliveries` — the
@@ -1669,8 +1669,8 @@ impl ExploratoryBuildCoordinator {
     }
 
     /// Returns the data-plane registry holding the installed tunnel
-    /// roles. Plan 187 §6/§7 drives destination lookup/publication
-    /// composition and inbound Garlic recovery through these real
+    /// roles. Destination lookup/publication
+    /// composition and inbound Garlic recovery run through these real
     /// roles; the borrow is scoped to one composition or dispatch
     /// call so pool ownership never moves.
     pub fn registry(&self) -> &DataPlaneRegistry {
@@ -2195,7 +2195,7 @@ impl ExploratoryBuildCoordinator {
     }
 
     /// Routes one inbound authenticated router-I2NP message
-    /// through the central Plan 184 dispatcher and the build
+    /// through the central dispatcher and the build
     /// coordinator's pending table. The function preserves the
     /// typed dispatcher outcomes for non-build replies so the
     /// caller can drive NetDB / control surfaces in later plans.

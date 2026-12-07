@@ -1,9 +1,9 @@
 //! The guarded NTCP2 operator profile.
 //!
-//! Refused every NTCP2 activation that was not the explicit
-//! controlled-loopback profile. Plan 496 keeps that refusal for every
-//! configuration the old guard rejected and adds one narrowly-scoped
-//! operator profile: a guarded, RFC1918-only, **non-public** private LAN.
+//! Every NTCP2 activation that was not the explicit controlled-loopback
+//! profile was refused, and that refusal is kept for every configuration
+//! the old guard rejected, with one narrowly-scoped addition: a guarded,
+//! RFC1918-only, **non-public** private LAN.
 //!
 //! What each row proves:
 //!
@@ -189,7 +189,7 @@ fn the_controlled_profile_does_not_widen_to_a_private_lan_endpoint() {
     std::fs::create_dir(&data_dir).expect("create data dir");
     let body = private_lan_config(&data_dir, Ipv4Addr::new(192, 168, 10, 25), 40124, 40125);
 
-    // 'S refusal is intact: the controlled profile is loopback-only.
+    // The refusal is intact: the controlled profile is loopback-only.
     let error = parse_error(&with_replacement(
         &body,
         "qualification_profile = \"private_lan_qualification\"\nbind_address",

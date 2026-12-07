@@ -1,7 +1,7 @@
 //! Black-box I2PControl evidence for the Proposal 170
 //! encrypted-LeaseSet mode mapping.
 //!
-//! The rows Plan 334 landed were unit- and lib-level. Its own closure record
+//! The rows landed so far were unit- and lib-level. Their own record
 //! listed black-box evidence as **NOT MET**: "a `create`/`get`/`rawConfig`/`edit`
 //! round trip over a real JSON-RPC connection has not been written, so the
 //! control-surface rows are not yet end-to-end evidence", and it listed

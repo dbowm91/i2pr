@@ -5,8 +5,8 @@
 //! parsed address never implies reachability or publication approval;
 //! see [`Ssu2RouterAddress::address_class`].
 //!
-//! Normative traceability: `specs/protocols/09-ssu2.md` and the Plan
-//! 155 source refresh. The SSU2 specification page defines the packet
+//! Normative traceability: `specs/protocols/09-ssu2.md` and the
+//! exact-pinned i2pd reference source. The SSU2 specification page defines the packet
 //! layer; RouterAddress option shapes follow the deployed `SSU2`
 //! address conventions shared with NTCP2 (`v`, `s`, `i`, `host`,
 //! `port`, `mtu`, `caps`) plus the SSU2 introducer groups the
@@ -666,7 +666,7 @@ impl Ssu2RouterAddress {
     /// the `pq` option. Empty when the option is absent or empty
     /// (the i2pd 2.61.0 first-family path). The list is purely
     /// diagnostic and is never branched on by i2pr's session layer
-    /// (Plan 197; the i2pr session layer remains classical X25519
+    /// (the i2pr session layer remains classical X25519
     /// only by the contract).
     pub fn pq_capabilities(&self) -> &PqCapabilities {
         &self.pq_capabilities
@@ -1286,7 +1286,7 @@ fn i2p_base64_digit(byte: u8) -> Option<u8> {
 /// Encodes bytes with the I2P base64 alphabet (`A-Za-z0-9-~`, `=` pad).
 ///
 /// Used by the publication snapshot builder to emit canonical
-/// `s`/`i` option values, and by Plan 523 for the `ihN` introducer hash;
+/// `s`/`i` option values, and for the `ihN` introducer hash;
 /// parsing stays strict in [`decode_i2p_base64`].
 pub(crate) fn encode_i2p_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";

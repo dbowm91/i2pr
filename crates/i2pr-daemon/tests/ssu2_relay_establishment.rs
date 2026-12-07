@@ -1,8 +1,8 @@
-//! 'S lane -- the router must establish a session with the peer it
+//! The lane -- the router must establish a session with the peer it
 //! reached through the relay.
 //!
-//! Gave the SSU2 relay protocol's **requester** side and Plan 532
-//! gave its **target** side, and the lane drove all three routers
+//! The SSU2 relay protocol's **requester** and **target** sides existed,
+//! and the lane drove all three routers
 //! over real loopback UDP. But the exchange ended at a hole punch: the
 //! requester never opened a session with the peer it had been relayed to,
 //! and the accept's token had **no consumer** -- the target drew it from

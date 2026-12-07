@@ -694,7 +694,7 @@ fn driver_over(
 /// 505's own lane; this lane adds only the named target and the local
 /// observation table on top of them.
 ///
-/// 'S obligation, in one row: the peer this router reached through
+/// The obligation, in one row: the peer this router reached through
 /// a relay is observed as a **local** fact, the route names it, and the
 /// build toward it installs.
 ///

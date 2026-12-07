@@ -3,16 +3,16 @@
 //! # Ownership
 //!
 //! This module owns "the one existing M10 [`ServiceTunnelManager`]" and never
-//! creates a second service/destination/tunnel runtime. That claim was false
-//! from Plan 289 until Plan 337: `for_config` used to build a **separate**
-//! manager over an empty `ServiceTunnelSet` while `ServiceProduct::new` built
-//! the one `publish_service_ls2_for_service` is handed, and no production call
+//! creates a second service/destination/tunnel runtime. The source once broke
+//! that claim: `for_config` built a **separate** manager over an empty
+//! `ServiceTunnelSet` while `ServiceProduct::new` built the one
+//! `publish_service_ls2_for_service` is handed, and no production call
 //! site installed a router delivery capability on the control-owned manager —
-//! so a control-created server published no LeaseSet2 at all. Plan 334 recorded
-//! that as doc-versus-source drift (`plans/closure/i2pcontrol-proposal-170/
-//! 334-status.md`) rather than rewriting the invariant.
+//! so a control-created server published no LeaseSet2 at all. That was
+//! doc-versus-source drift, and the invariant stands rather than being
+//! rewritten.
 //!
-//! Made the source match. The composition root now builds the manager
+//! The source now matches. The composition root builds the manager
 //! **once** and injects it into both owners, so a control-created runtime is the
 //! same runtime the product layer delivers and publishes through. Two
 //! consequences are load-bearing and must not be undone:
@@ -53,9 +53,9 @@
 //!   `1..=128` (default `16`).
 //!
 //! Profile options for `httpclient`/`socks`/`ircclient` use the reviewed
-//! M10 defaults; profile tuning belongs to Plans 290/292.
+//! M10 defaults; profile tuning belongs to the per-key option allowlists.
 //!
-//! Secret-classified options are all unsupported in Plan 289: they are
+//! Secret-classified options are all unsupported: they are
 //! rejected before storage, so no secret ever reaches the generation
 //! files, responses, errors, logs, or `Debug` output.
 
@@ -124,7 +124,7 @@ pub const SUPPORTED_289_OPTIONS: [&str; 7] = [
     "max_streams",
 ];
 /// Streamr option keys with real effects. `remote_udp_host`
-/// stays unsupported until Plan 292 assigns it meaning (never
+/// stays unsupported until an owner assigns it meaning (never
 /// accepted inertly).
 pub const SUPPORTED_291_OPTIONS: [&str; 7] = [
     "local_udp_host",
@@ -245,7 +245,7 @@ pub const SUPPORTED_334_OPTIONS: [&str; 3] = [
 /// [`crate::outproxy_options::parse_outproxy_block`], which refuses a partial
 /// block by name. The two are deliberately the same seven keys: a key that
 /// could be stored but never block-validated would be exactly the inert
-/// acceptance Plan 342 forbids.
+/// acceptance this contract forbids.
 pub const SUPPORTED_342_OPTIONS: [&str; 7] = crate::outproxy_options::OUTPROXY_BLOCK_KEYS;
 
 /// The ELS2 **consumer** client credential, admitted here rather
@@ -312,7 +312,7 @@ impl ControlDefinition {
 
 /// Resolves the LeaseSet security posture of one options map.
 ///
-/// A map with none of the three Plan 334 keys is the ordinary posture, which is
+/// A map with none of the three LeaseSet keys is the ordinary posture, which is
 /// also what `disable` means. The identical rule runs in the request envelope
 /// and here, so a merged `create`+stored-`edit` candidate and a reloaded stored
 /// definition obey the same law as a fresh request.
@@ -1002,9 +1002,9 @@ fn temp_counter() -> u64 {
 }
 
 /// Maps a Proposal type onto the existing M10 runtime family.
-/// Added the four composed families over the existing
-/// manager and shared primitives; Plan 291 adds the two Streamr
-/// families over the repliable-datagram substrate. All twelve
+/// Four composed families ride on the existing manager and shared
+/// primitives; the two Streamr families ride on the
+/// repliable-datagram substrate. All twelve
 /// Proposal types map; unknown spellings never reach this point
 /// (the contract parser rejects them).
 pub fn map_tunnel_type(tunnel_type: TunnelType) -> Result<ServiceTunnelKind, ControlError> {
@@ -1213,9 +1213,9 @@ fn parse_shaping_quantity(option: &str, value: &str) -> Result<u8, ControlError>
 
 /// Builds a validated [`ServiceTunnelSpec`] from a control definition.
 ///
-/// Only options with a real owner are accepted (Plans 289, 291, the
-/// Option slice, the residual slice, the Plan 297
-/// TLS slice, and implemented Plan 323 fields); every other supplied option fails as unsupported
+/// Only options with a real owner are accepted (the base Option slice,
+/// the residual slice, the TLS slice, and the implemented
+/// deep-option fields); every other supplied option fails as unsupported
 /// (never accepted inertly). Secret-classified options are rejected
 /// even though the subset contains none, so a future subset
 /// extension cannot silently persist secrets.
@@ -2333,8 +2333,8 @@ pub fn build_control_spec_with_filter_root(
                 // The other two keys stay refused on clients: `encrypt_lease_set`
                 // describes what to publish and `leaseset_client_auth` describes
                 // which per-client credentials *this* service will accept. Both
-                // are publisher-side, and Plan 351 defers consumer credentials
-                // (PSK/DH) entirely, so allowing them here would accept a
+                // are publisher-side, and consumer credentials (PSK/DH) are
+                // deferred entirely, so allowing them here would accept a
                 // configuration whose effect is a silent no-op.
                 //
                 // The pairing rule — this key requires an encrypted target and a
@@ -2969,7 +2969,7 @@ fn seal_outproxy_credential(
     let Some(credential) = credential else {
         return Ok(());
     };
-    // Idempotence, corrected forward by Plan 380.
+    // Idempotence.
     //
     // `edit` merges the stored options with the request's, so this function runs again with the
     // value that is already this owner's stored form. Before this arm it re-sealed that ciphertext,
@@ -2979,7 +2979,7 @@ fn seal_outproxy_credential(
     // outproxy answers 407 and there is nothing in any status surface to say why.
     //
     // 'S rows could not see this because they exercised a generation round trip, which
-    // never re-runs the seal step, and no Plan 342 or Plan 376 row edited an outproxy tunnel.
+    // never re-runs the seal step, and no earlier row edited an outproxy tunnel.
     // `plan342_sealed_block_survives_a_generation_round_trip` carried the comment "so an untouched
     // credential survives an edit" — the first clause was true and the second was untested. It is
     // tested now, by `plan380_an_unrelated_edit_leaves_the_sealed_credential_unchanged`.
@@ -2993,7 +2993,7 @@ fn seal_outproxy_credential(
                  and no listener or destination was allocated"
             )));
     }
-    // Invariant 3, enforced here and nowhere else: a credential that
+    // Invariant, enforced here and nowhere else: a credential that
     // cannot be sealed fails the transaction before any listener or
     // destination is allocated. Falling back to plaintext storage is not an
     // option — it is the specific thing this owner exists to prevent.
@@ -3143,8 +3143,8 @@ pub fn normalize_definition(
 /// It is consulted for exactly one thing: sealing `outproxy_password` into
 /// its stored form before the definition reaches a generation file. A store
 /// that cannot seal makes creation and edit fail here — before any listener
-/// or destination is allocated — which is Plan 342 invariant 3's requirement
-/// stated as a property of the code path rather than a promise.
+/// or destination is allocated — a requirement stated as a property of the
+/// code path rather than a promise.
 pub fn normalize_definition_with_filter_root(
     name: &str,
     tunnel_type: TunnelType,
@@ -3282,7 +3282,7 @@ pub struct TunnelControlState {
     store: ControlStore,
     /// Startup-owned inventory (inspectable, never mutated).
     startup: ServiceTunnelSet,
-    /// The one M10 manager (Plan 337: shared with the product layer, not
+    /// The one M10 manager (shared with the product layer, not
     /// control-only).
     manager: Arc<ServiceTunnelManager>,
     /// The outbound-credential owner, shared with the runtime.
@@ -3316,7 +3316,7 @@ pub struct TunnelControlState {
     cancellation: Mutex<Option<i2pr_runtime::CancellationToken>>,
 }
 
-/// One applied Plan 292 idle-sweep action.
+/// One applied idle-sweep action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IdleSweepApplied {
     /// Service id the action applied to.
@@ -4944,8 +4944,8 @@ impl TunnelControlState {
     /// runtimes before it can fail on a supervisor start, a store publish, or
     /// the ELS2 material, so a mirror-only rollback leaves a runtime installed
     /// with no durable definition behind it — a service the operator cannot see
-    /// and cannot stop. That hole predates Plan 338; it reached the
-    /// coordinator's own failure paths, and Plan 337 made it the visible
+    /// and cannot stop. That hole reaches the
+    /// coordinator's own failure paths, and it is the visible
     /// outcome of every refused encrypted create.
     ///
     /// Every failure path calls this, so no call site can grow a mirror-only
@@ -5362,7 +5362,7 @@ mod tests {
 
     /// Exactly **one** manager owns every service runtime.
     ///
-    /// This is the positive form of the row Plan 334 could only state
+    /// This is the positive form of a row that could only be stated
     /// negatively. `TunnelControlState` is handed the composition root's
     /// manager and keeps exactly that `Arc`, so a runtime created through
     /// TunnelManager is the same runtime the product layer delivers and
@@ -5386,8 +5386,8 @@ mod tests {
         );
 
         // The same instance accepts a delivery capability, which is what
-        // the product installs once SSU2 starts. Before Plan 337 the
-        // control built a private manager that nothing ever gave one.
+        // the product installs once SSU2 starts. The control used to
+        // build a private manager that nothing ever gave one.
         assert!(shared.uninstall_router_delivery().is_none());
         shared.install_router_delivery(crate::service_delivery::ServiceDestinationDelivery::new());
         assert!(
@@ -5418,7 +5418,7 @@ mod tests {
     /// configured spec set. That is what makes a later control reconcile
     /// visible to it: the generation changes, the product rebuilds its
     /// destination lists, and the new server destination is marked
-    /// publishable. This row pins that visibility, which Plan 334's
+    /// publishable. This row pins that visibility, which an earlier
     /// negative pin could only show was absent.
     #[test]
     fn plan337_control_created_server_reaches_the_product_publication_sweep() {
@@ -5442,7 +5442,7 @@ mod tests {
 
         // The shared manager now owns a server runtime, and the product
         // layer's sweep discovers it from the committed generation. This
-        // is the seam that was never reached before Plan 337.
+        // is the seam that the private-manager shape never reached.
         let runtime = shared
             .service_runtime_for_spec("encsrv")
             .expect("the shared manager owns the control-created runtime");
@@ -5463,15 +5463,15 @@ mod tests {
     /// record at the day's blinded storage key and exposes a resolving
     /// address.
     ///
-    /// This is the positive form of the row Plan 337 could only state as a
-    /// refusal. the failure was a **store-path** error, not a missing
+    /// This is the positive form of a row that could only be stated as a
+    /// refusal. The earlier failure was a **store-path** error, not a missing
     /// capability: every server group is already persistent
     /// (`ServiceTunnelSet::destination_groups` sets `persistent` for
     /// `kind.is_server()`), so the manager has always written a
     /// `ServiceDestinationRecord` for a control-created server — at
     /// `for_group(data_dir, spec_id)`. The ELS2 loader read
     /// `for_service(data_dir, spec_id)` instead, so it found nothing and the
-    /// create was refused. Plan 338 routes the material through
+    /// create was refused. The material now routes through
     /// `ServiceTunnelManager::service_identity_record`, which is the same code
     /// that wrote the record.
     #[test]
@@ -7022,7 +7022,7 @@ mod tests {
                 // so the cross-field pairing rule fires instead of the mask.
                 //
                 // Both paths reject before storage and neither accepts the
-                // configuration, which is the property Plan 289 asserted. What
+                // configuration, which is the property the module asserts. What
                 // changed is only which rule speaks, and the new rule names the
                 // actual objection ("this secret is useless on this client")
                 // rather than "this key is out of scope", which was never true.
@@ -7293,8 +7293,8 @@ mod tests {
             );
         }
         // Residuals name their limitation (in-mask kinds only): 293
-        // deep primitives name the determination and its Plan 295
-        // carriage. Plan 296 residuals now apply (tested below), so
+        // deep primitives name the determination and its
+        // carriage. The residual slices now apply (tested below), so
         // malformed values fail as invalid options, never as
         // unsupported.
         for (key, value) in [("tunnel_backup_quantity", "x"), ("tunnel_variance", "x")] {
@@ -7339,7 +7339,7 @@ mod tests {
         //
         // What replaced it is a stronger property, not a weaker one: the
         // key alone is refused by the all-or-none block rule, which names
-        // the six fields it is missing. The Plan 293 determination itself is
+        // the six fields it is missing. The determination record itself is
         // left in `specs/protocols/14-tunnel-deep-option-determinations.md`
         // as history.
         let mut options = client_options(&format!("{}.b32.i2p", "a".repeat(52)), 0);
@@ -7767,7 +7767,7 @@ mod tests {
                 );
             }
         }
-        // The outproxy provider limitation Plan 293 recorded for
+        // The outproxy provider limitation recorded for
         // the proxy kinds is resolved, so these rows no longer assert it.
         //
         // A lone `use_outproxy_plugin` — whatever its value, including a
@@ -9107,7 +9107,7 @@ mod tests {
     /// Without an installed owner, a configured credential fails the
     /// transaction instead of being stored in the clear.
     ///
-    /// This is Plan 342 invariant 3 stated as a test: the refusal must happen
+    /// This is the credential contract stated as a test: the refusal must happen
     /// in normalization, which is before the store, the manager, and any
     /// listener or destination.
     #[test]
@@ -9254,9 +9254,9 @@ mod tests {
     /// Correcting forward: an edit that changes nothing about a sealed credential must
     /// leave the sealed form **byte-identical**, for both sealed-credential domains.
     ///
-    /// This is the row Plan 342 and Plan 376 could not write. Both exercised generation round
+    /// This is the row earlier tests could not write. They exercised generation round
     /// trips and restarts, neither of which re-runs the seal step; neither edited an outproxy
-    /// tunnel at all. A probe during Plan 380 showed what an edit actually did to the outproxy
+    /// tunnel at all. A direct probe showed what an edit actually did to the outproxy
     /// credential: the stored form was sealed a second time, so opening it once returned the
     /// previous stored form as *text*, which the provider then presented to the outproxy as the
     /// password. The credential was destroyed by an edit, silently.

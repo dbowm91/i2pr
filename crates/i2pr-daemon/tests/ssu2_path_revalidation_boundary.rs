@@ -1,6 +1,6 @@
 //! Boundary — the path in use is re-proved, and nothing else moves.
 //!
-//! The plan gives reachability class 2 (`ValidatedPath`) a producer that keeps
+//! Reachability class 2 (`ValidatedPath`) gains a producer that keeps
 //! firing while a session is **stable**. That is a change to when evidence
 //! arrives, and a change like that can quietly become a change to *what*
 //! evidence means: a re-validation that migrates, a re-validation that records
@@ -11,7 +11,7 @@
 //! Six rules, each with an inverted probe:
 //!
 //! 1. the reachability **model** is untouched — the floor, the classes and the
-//!    observation lifetime are exactly what Plan 528 left;
+//!    observation lifetime are exactly what the transport states;
 //! 2. a re-validation **cannot migrate** — its outcome is distinct and the
 //!    validated endpoint is never assigned on that path;
 //! 3. **one observation records one class** — the re-validation recorder

@@ -1,7 +1,7 @@
 //! Milestone 6 final wire/runtime corrective closure:
 //! authoritative full-stack trajectories.
 //!
-//! Every trajectory crosses the complete Plan 129 destination stack
+//! Every trajectory crosses the complete destination stack
 //! (gzip ClientPayload -> I2NP Data -> bound ECIES NS/NSR/ES ->
 //! I2NP Garlic -> outbound tunnel roles -> post-OBEP seam -> inbound
 //! tunnel roles -> dispatcher -> inbound adapter -> Streaming) with
@@ -159,7 +159,7 @@ fn inbound_tunnel_direct(seed: u64) -> EstablishedTunnel {
     .expect("inbound established")
 }
 
-/// One live inbound chain per side. Plan 130 §9 F1: created exactly
+/// One live inbound chain per side. Created exactly
 /// once so the tunnel duplicate windows persist across ordinary
 /// deliveries; only an explicit rebuild models tunnel replacement.
 struct InboundChain {

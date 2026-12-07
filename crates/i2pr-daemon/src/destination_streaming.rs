@@ -139,7 +139,7 @@ pub struct PumpConfig {
 }
 
 impl PumpConfig {
-    /// Returns the Plan 147-compatible defaults: 32 KiB chunk cap,
+    /// Returns the compatible defaults: 32 KiB chunk cap,
     /// 20 ms read timeout, 5 ms backpressure park.
     pub fn defaults(max_chunk_bytes: usize) -> Self {
         Self {

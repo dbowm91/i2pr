@@ -1,12 +1,11 @@
 //! The SSU2 introducer (Bob) role owner's relay handoff.
 //! And the carriage that puts the produced block on the wire.
+//! The role owner and the runtime's relay handoff exist, and
+//! an earlier measurement recorded that the daemon's ordinary inbound pump
+//! never drained the handoff: a Relay Request that a peer really sent was
+//! decoded, authenticated and then dropped.
 //!
-//! Built the role owner and the runtime's relay handoff, and
-//! recorded that the daemon's ordinary inbound pump never drained the
-//! handoff: a Relay Request that a peer really sent was decoded,
-//! authenticated and then dropped.
-//!
-//! Added the drain. Plan 499 adds the **carriage**: the block the
+//! The drain fixes that. The **carriage** is the other half: the block the
 //! role owner produces is put on the session with the peer it is for,
 //! instead of being counted and dropped.
 //!

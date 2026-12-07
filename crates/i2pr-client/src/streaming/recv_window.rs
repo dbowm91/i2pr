@@ -58,7 +58,7 @@ pub enum RecvWindowDecision {
         sequence: u32,
         /// Ordered payloads delivered by this receive: the in-order
         /// packet first, then any contiguous reorder-buffer entries in
-        /// ascending sequence order. Plan 129 requires the receiver to
+        /// ascending sequence order. The receiver must
         /// observe the original application byte order after a
         /// reorder, so the drained entries are surfaced instead of
         /// being discarded.
@@ -178,7 +178,7 @@ impl RecvWindowPolicy {
     }
 
     /// Returns the acknowledgement state this side must attach to its
-    /// next outbound packet (Plan 130 §7 D5, reference contract from
+    /// next outbound packet (reference contract from
     /// the Java I2P `MessageInputStream.updateAcks` behavior):
     ///
     /// - `ack_through` is the **highest received** sequence number,

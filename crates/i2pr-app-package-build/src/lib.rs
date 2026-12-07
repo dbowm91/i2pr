@@ -201,7 +201,7 @@ fn verify_generated(
     let mut names = BTreeSet::new();
     for index in 0..archive.len() {
         let file = archive.by_index(index)?;
-        // (Zip 9): the entry name is now fallible.
+        // Zip 9 made the entry name fallible.
         let entry_name = file
             .name()
             .map_err(|_| BuildError::Verification)?

@@ -157,7 +157,7 @@ pub fn seal_into_envelope(sealed: SealedShortRequest) -> Zeroizing<[u8; SHORT_BU
 
 /// Convenience one-call helper that opens a request, derives
 /// the layer keys, and seals an accepted reply. Used by the
-/// canonical Plan 109 conformance fixture harness. The reply
+/// canonical conformance fixture harness. The reply
 /// plaintext uses the deterministic zero-padded encoder because
 /// the helper is a test-only surface.
 pub fn open_and_seal_accepted(
@@ -176,7 +176,7 @@ pub fn open_and_seal_accepted(
     Ok(sealed)
 }
 
-/// Internal helper retained for symmetry with Plan 109 §11 tests.
+/// Internal helper retained for symmetry with the conformance tests.
 fn _suppress_unused<T>(_: T) {}
 
 #[cfg(test)]

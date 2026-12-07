@@ -10,10 +10,9 @@
 //! Resource ceilings covered:
 //!
 //! - TCP connections;
-//! - sessions/destinations (Plan 165 session registry, Plan 166
-//!   destination registry);
-//! - pending I2CP outbound frames/bytes (Plan 168 per-session
-//!   outbound slot);
+//! - sessions/destinations (the session and destination registries);
+//! - pending I2CP outbound frames/bytes (the per-session outbound
+//!   slot);
 //! - pending application messages/bytes (i2pr-client destination
 //!   payload queue);
 //! - pending status correlations;
@@ -222,7 +221,7 @@ fn build_payload(source_port: u16, destination_port: u16, protocol: u8, body: &[
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn tcp_connection_ceiling_capacity_and_max_plus_one() {
-    // The Plan 167 max_clients semaphore allows exactly N TCP
+    // The max_clients semaphore allows exactly N TCP
     // connections; the (N+1)th is dropped.
     let max_clients: u16 = 3;
     let (state, address, scope, parent) = start_listener(i2cp_config(max_clients, 16)).await;
@@ -263,7 +262,7 @@ async fn tcp_connection_ceiling_capacity_and_max_plus_one() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn sessions_router_ceiling_at_capacity_and_max_plus_one() {
-    // The Plan 165 session registry has a per-router ceiling. Two
+    // The session registry has a per-router ceiling. Two
     // simultaneous sibling connections reach the ceiling; the third
     // CreateSession (on a fresh connection) must be rejected.
     let max_sessions: u16 = 2;
@@ -320,7 +319,7 @@ async fn per_session_outbound_slot_ceiling_capacity_and_max_plus_one() {
         13,
         "Overflow must map to OverflowFailure (13)"
     );
-    // The Plan 168 bounded status mapping never overclaims.
+    // The bounded status mapping never overclaims.
     assert!(I2cpMessageOutcome::Accepted.is_accepted());
     assert!(!I2cpMessageOutcome::Overflow.is_accepted());
 }

@@ -60,7 +60,7 @@ pub struct StreamrOptions {
     /// (client half). Direction follows the kind; the name is
     /// router-centric and matches the control inventory mask.
     pub local_udp: Option<SocketAddr>,
-    /// Subscriber media-sink redirect (client half only; Plan 292
+    /// Subscriber media-sink redirect (client half only;
     /// `remote_udp_host`). When set, the subscriber sends media to
     /// this address instead of `local_udp`, and binds this host
     /// with an ephemeral port. Loopback-confined like `local_udp`.

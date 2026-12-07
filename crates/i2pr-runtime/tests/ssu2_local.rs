@@ -6,13 +6,11 @@
 //! the tests observe crosses a real UDP socket, and every handshake or
 //! session decision happens inside the runtime service under test.
 //!
-//! Coverage maps to the plan's §12 scenarios: tokenless establishment
-//! (§12.1), cached-token establishment with consumed/stale recovery
-//! (§12.2), bidirectional multi-I2NP exchange with fragmentation
-//! (§12.3), loss/reorder/duplicate recovery through the test-only
-//! pre-send fault policy (§12.4), and shutdown/resource baselines
-//! (§12.5), plus malformed-traffic boundedness (§14) and admission
-//! ceilings (§4–§5).
+//! Coverage: tokenless establishment, cached-token establishment with
+//! consumed/stale recovery, bidirectional multi-I2NP exchange with
+//! fragmentation, loss/reorder/duplicate recovery through the test-only
+//! pre-send fault policy, and shutdown/resource baselines, plus
+//! malformed-traffic boundedness and admission ceilings.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -84,7 +82,7 @@ struct RouterKeys {
 /// router identity, a transport static key, an intro key, and a signed
 /// RouterInfo carrying a matching SSU2 address. The literal endpoint
 /// inside the RouterInfo is a placeholder: dial addresses travel
-/// out-of-band (as the plan's §12.1 requires), and the runtime binds
+/// out-of-band (as every scenario requires), and the runtime binds
 /// peer identity through the static key, never the advertised endpoint.
 fn make_router_keys() -> RouterKeys {
     let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
@@ -825,8 +823,7 @@ fn inbound_handoff_shape_is_transport_neutral() {
 }
 
 // ---------------------------------------------------------------------------
-// The live relay-tag request path (WP2) and the outbound relay
-// carriage API (WP3).
+// The live relay-tag request path and the outbound relay carriage API.
 // ---------------------------------------------------------------------------
 
 /// Builds one valid Relay Intro block for the carriage rows.
@@ -885,7 +882,7 @@ async fn wait_for_tag_requests(fixture: &Fixture, expected: u64) {
     }
 }
 
-/// (WP2): a live peer that asks for a relay tag over a real
+/// A live peer that asks for a relay tag over a real
 /// session receives one, and the tag resolves to the **requesting** peer's
 /// router hash — the sharp half of the row, because it proves the tag is
 /// bound to the handshake-authenticated requester and to nobody else.
@@ -944,7 +941,7 @@ async fn live_relay_tag_request_answers_with_a_tag_bound_to_the_requester() {
     b.shutdown_scope().await;
 }
 
-/// (WP2): with the operator's default-off introducer opt-in, a
+/// With the operator's default-off introducer opt-in, a
 /// relay-tag request is refused by reason. No tag is issued, no answer is
 /// queued, and nothing resolves to an owner.
 #[tokio::test]
@@ -988,7 +985,7 @@ async fn relay_tag_request_is_refused_when_the_introducer_is_disabled() {
     b.shutdown_scope().await;
 }
 
-/// (WP3): a queued relay block leaves on the next Data packet of
+/// A queued relay block leaves on the next Data packet of
 /// the live session and the peer decodes it intact.
 #[tokio::test]
 async fn queued_relay_intro_reaches_the_peer_intact() {
@@ -1023,7 +1020,7 @@ async fn queued_relay_intro_reaches_the_peer_intact() {
     b.shutdown_scope().await;
 }
 
-/// (WP3): a peer with no live session is refused; the runtime
+/// A peer with no live session is refused; the runtime
 /// never guesses a destination.
 #[tokio::test]
 async fn relay_carriage_without_a_live_session_is_refused() {
@@ -1061,7 +1058,7 @@ async fn relay_carriage_without_a_live_session_is_refused() {
     a.shutdown_scope().await;
 }
 
-/// (WP3): once the session is terminated the runtime releases
+/// Once the session is terminated the runtime releases
 /// the link and the peer index in the same locked operation, so the
 /// carriage is refused instead of being carried by a dead session.
 ///
@@ -1097,7 +1094,7 @@ async fn relay_carriage_after_the_session_terminates_is_refused() {
     b.shutdown_scope().await;
 }
 
-/// (WP3): the transport's control queue is bounded at
+/// The transport's control queue is bounded at
 /// `DATA_MAX_SENT_PACKETS` (256). Once it is at that ceiling the runtime
 /// refuses the carriage with `ControlQueueFull` instead of growing the
 /// queue.

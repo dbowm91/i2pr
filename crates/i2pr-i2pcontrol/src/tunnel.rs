@@ -160,9 +160,9 @@ impl TunnelType {
         }
     }
 
-    /// Whether i2pr already has a real backend at Plan 289 scope (the six
-    /// M10 families). families report explicit unsupported
-    /// until their plans close. Retained as the floor pin.
+    /// Whether i2pr has a real backend for the six M10 families. The
+    /// composed and Streamr families report explicit unsupported until
+    /// their owners exist. Retained as the floor pin.
     pub const fn has_plan289_backend(self) -> bool {
         matches!(
             self,
@@ -175,10 +175,10 @@ impl TunnelType {
         )
     }
 
-    /// Whether i2pr has a real backend at Plan 290 scope (the six
+    /// Whether i2pr has a real backend for the ten families (the six
     /// M10 families plus the four composed families). Only the two
-    /// Streamr families report explicit unsupported until Plan 291
-    /// closes.
+    /// Streamr families report explicit unsupported until their owner
+    /// exists.
     pub const fn has_plan290_backend(self) -> bool {
         matches!(
             self,
@@ -195,9 +195,9 @@ impl TunnelType {
         )
     }
 
-    /// Whether i2pr has a real backend at Plan 291 scope: the ten
-    /// Backends plus the two Streamr families. All twelve
-    /// Proposal types map after Plan 291 closes.
+    /// Whether i2pr has a real backend for all twelve families: the ten
+    /// backends plus the two Streamr families. All twelve
+    /// Proposal types map.
     pub const fn has_plan291_backend(self) -> bool {
         matches!(
             self,

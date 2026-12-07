@@ -97,12 +97,12 @@ fn plan128_policy_flag_sets_match_current_m6_packet_shapes() {
 fn plan128_size_constants_separate_payload_from_packet_bounds() {
     // Minimum fixed header.
     assert_eq!(MIN_STREAMING_HEADER_BYTES, 22);
-    // The advertised service profile is the Plan 313-qualified
-    // i2pd-compatible value, measured by Plan 312 against exact-pinned
+    // The advertised service profile is the qualified
+    // i2pd-compatible value, measured against exact-pinned
     // i2pd 2.61.0 (pin 635b013a612ff47278ef02acf8580a28e10e26c5).
     assert_eq!(DEFAULT_ADVERTISED_MAX_PAYLOAD, 1812);
     // The hard safety ceiling is declared independently of the profile
-    //, so it is NOT equal to the advertised value and
+    // itself, so it is NOT equal to the advertised value and
     // it is still not the packet ceiling minus the header.
     assert_eq!(MAX_STREAMING_PAYLOAD_BYTES, 2048);
     assert_ne!(
@@ -139,8 +139,8 @@ fn plan128_size_constants_separate_payload_from_packet_bounds() {
 
 #[test]
 fn plan313_service_profile_is_decoupled_from_the_hard_safety_ceiling() {
-    // The advertised service Streaming profile is the value qualified by
-    // Against exact-pinned i2pd 2.61.0 (pin
+    // The advertised service Streaming profile is the value qualified
+    // against exact-pinned i2pd 2.61.0 (pin
     // 635b013a612ff47278ef02acf8580a28e10e26c5): the matrix
     // registered `max_payload` as the only remotely observable
     // difference, in both roles.
@@ -148,7 +148,7 @@ fn plan313_service_profile_is_decoupled_from_the_hard_safety_ceiling() {
 
     // The hard safety ceiling is an independent declaration. This
     // assertion comes FIRST on purpose: if a later edit re-welds it to
-    // the advertised constant (the pre-Plan-313 shape,
+    // the advertised constant (the earlier shape,
     // `MAX_STREAMING_PAYLOAD_BYTES = DEFAULT_ADVERTISED_MAX_PAYLOAD as
     // usize`), the pair is equal again and this is the assertion that
     // fires — rather than the value pin below silently carrying the

@@ -1,4 +1,4 @@
-//! 'S lane — the router runs its own peer test.
+//! The lane — the router runs its own peer test.
 //!
 //! The ordinary router can run an I2NP peer test against a peer it already
 //! holds a session with, and a **confirmed** exchange records the router's

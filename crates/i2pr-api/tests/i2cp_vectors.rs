@@ -1,4 +1,4 @@
-//! CP wire-vector test.
+//! I2CP wire-vector test.
 //!
 //! Every committed `tests/fixtures/i2cp/*.hex` vector is decoded
 //! through the frame codec and the typed message codec, checked

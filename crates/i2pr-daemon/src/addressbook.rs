@@ -12,7 +12,7 @@
 //!
 //! - Disabled (default): the manager never touches the filesystem and
 //!   publishes no resolver. SAM naming, static aliases, and control
-//!   getters behave exactly as before Plan 294.
+//!   getters behave exactly as before.
 //! - Enabled: load current, then backup; any decodable generation
 //!   activates. With neither file present, bounded per-book snapshot
 //!   artifacts are imported when present (a corrupt artifact fails

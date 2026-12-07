@@ -149,7 +149,7 @@ pub struct StatusCounters {
     pub listener_ready: u32,
     /// TCP-stage authority counter. The initiator increments
     /// this counter exactly once when the bounded TcpStream::connect
-    /// succeeds. The canonical Plan 083 runner advances to
+    /// succeeds. The canonical runner advances to
     /// ``tcp_connected`` only after observing the matching phase in
     /// the i2pr JSONL status stream.
     pub tcp_connected: u32,

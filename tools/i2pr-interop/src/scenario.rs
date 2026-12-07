@@ -39,8 +39,7 @@ pub const CURRENT_NETWORK_LOOPBACK_TOPOLOGY_KIND: &str = "current-network-loopba
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TopologyKind {
     /// Default synthetic RFC 5737 / 3849 range, used by the isolated
-    /// Rootless sealed-namespace lane and the Plan 080
-    /// qualified Multipass guest.
+    /// rootless sealed-namespace lane and the qualified Multipass guest.
     Synthetic,
     /// Development-only lane. Literal IPv4 ``127.0.0.1`` is
     /// accepted only in this topology; the lane is never release or
@@ -120,7 +119,7 @@ pub enum ExpectedResultClass {
 }
 
 /// Reference driver mode. Only the source-locked direct helpers
-/// from Plan 063 (Java) and Plan 064 (i2pd) satisfy a primary direction;
+/// from the Java and i2pd references satisfy a primary direction;
 /// SAM, HTTP, I2PControl, support-topology, and synthetic-fallback modes
 /// are explicitly rejected for a primary direction by the strict parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,11 +169,11 @@ pub struct Scenario {
     /// 64-lowercase-hex Router Hash of the reference driver.
     pub expected_receiver_router_hash_sha256: String,
     /// Reference driver mode. Only the source-locked direct
-    /// helpers from Plan 063 (Java) and Plan 064 (i2pd) satisfy a primary
+    /// helpers from the Java and i2pd references satisfy a primary
     /// direction; SAM/HTTP/I2PControl/support-topology modes are rejected
     /// by the strict parser for primary directions.
     pub reference_driver_mode: ReferenceDriverMode,
-    /// Per-run identity digest. The plan052 pipeline cross-checks
+    /// Per-run identity digest. The launcher pipeline cross-checks
     /// every direction record against the recorded run identity.
     pub run_identity_sha256: String,
     /// Optional topology kind. The default is the synthetic
@@ -219,13 +218,13 @@ pub enum ScenarioError {
     InvalidDeliveryStatusMessageId,
     /// Expected sender/receiver Router Hash is not 64 lowercase hex.
     InvalidExpectedRouterHash,
-    /// Reference_driver_mode is not a known source-locked helper.
+    /// `reference_driver_mode` is not a known source-locked helper.
     InvalidReferenceDriverMode,
-    /// Reference_driver_mode does not match the scenario direction.
+    /// `reference_driver_mode` does not match the scenario direction.
     ReferenceDriverModeDirectionMismatch,
-    /// Run_identity_sha256 is not a 64-lowercase-hex digest.
+    /// `run_identity_sha256` is not a 64-lowercase-hex digest.
     InvalidRunIdentitySha256,
-    /// Topology_kind is set to a value outside the bounded allowlist.
+    /// `topology_kind` is set to a value outside the bounded allowlist.
     InvalidTopologyKind,
 }
 
@@ -591,7 +590,7 @@ fn validate_router_hash(value: &str) -> Result<String, ScenarioError> {
 
 /// 64-lowercase-hex validation for the per-run identity digest.
 /// The strict parser refuses uppercase, non-hex, all-zero, or empty input.
-/// The Plan 052 run-identity record carries the same shape; the launcher
+/// The run-identity record carries the same shape; the launcher
 /// rejects any value that does not round-trip through the Python pipeline.
 fn validate_run_identity(value: &str) -> Result<String, ScenarioError> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -1057,7 +1056,7 @@ run_identity_sha256 = "feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacef
         );
     }
 
-    /// ``Host-loopback-development`` topology accepts literal
+    /// The ``host-loopback-development`` topology accepts literal
     /// IPv4 ``127.0.0.1`` endpoints. The default synthetic range is
     /// still accepted under the development topology so existing
     /// flows can switch lanes without rewriting the scenario.

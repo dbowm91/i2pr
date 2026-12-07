@@ -7,8 +7,8 @@
 //! An I2P-routed outproxy is the opposite case — the router must *send* the
 //! credential upstream in a `Proxy-Authorization: Basic` header — so a
 //! verifier cannot produce it, and after a restart no plaintext exists to
-//! send. That asymmetry is why Plan 327 was closed blocked instead of
-//! partially built.
+//! send. That asymmetry is why outbound credential storage was blocked
+//! rather than partially built.
 //!
 //! This module is the policy half of the answer and holds no cryptography:
 //! `i2pr-service-tunnels` is permitted only `i2pr-client` and `i2pr-proto`
@@ -147,7 +147,7 @@ impl OutboundSecret {
 /// seals a credential into a generation file, and the tunnel runtime, which
 /// opens it while building a header — and the runtime's work happens inside a
 /// spawned task. A store that could not cross that boundary would have to be
-/// re-derived per task, which is precisely the "second key" Plan 342 rules out.
+/// re-derived per task, which is precisely the "second key" this design rules out.
 /// Every method takes `&self` and an implementation needs no interior
 /// mutability, so the bound costs nothing to honour.
 pub trait OutboundSecretStore: Send + Sync {
@@ -252,7 +252,7 @@ pub fn validate_stored_form(stored: &str) -> Result<(), ServiceTunnelError> {
     validate_sealed_form(stored, OUTBOUND_SECRET_MARKER)
 }
 
-/// The Plan 380 counterpart of [`validate_stored_form`] for the ELS2 consumer
+/// The ELS2 counterpart of [`validate_stored_form`] for the consumer
 /// credential domain.
 ///
 /// Separate rather than parameterized at the call sites so that the marker is

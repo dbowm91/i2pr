@@ -35,8 +35,8 @@ pub enum HttpErrorKind {
     SmugglingAmbiguity,
     /// CONNECT authority port is empty or unsupported.
     UnsupportedConnectPort,
-    /// HTTP method is not allowed for the profile (Plan 290:
-    /// non-`CONNECT` on `connect-client`, `CONNECT` on
+    /// HTTP method is not allowed for the profile (non-`CONNECT` on
+    /// `connect-client`, `CONNECT` on
     /// `http-server`).
     MethodNotAllowed,
     /// Request presentation class is gated closed by the HTTP

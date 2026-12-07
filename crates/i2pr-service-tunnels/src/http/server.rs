@@ -200,8 +200,8 @@ pub fn valid_spoofed_host(host: &str) -> bool {
     })
 }
 
-/// Presentation policy for the HTTP server profile (Plan 292
-/// `address_helper` / `jump_list`). Both gates restrict which
+/// Presentation policy for the HTTP server profile (the
+/// `address_helper` / `jump_list` gates). Both gates restrict which
 /// request classes the server forwards to the local target; the
 /// defaults preserve the historical forward-everything behavior
 /// so enabling either gate only ever refuses more.

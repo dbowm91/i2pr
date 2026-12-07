@@ -3,7 +3,7 @@
 //! The router's own RouterInfo publication used to run inside the SSU2
 //! service's `select!` loop, where its delivery awaited a session
 //! establishment and stalled the loop's relay drain and its inbound
-//! acknowledgement owner. Plan 519 gives the publication its **own** task,
+//! acknowledgement owner. The publication now runs on its **own** task,
 //! with its own ownership, its own cancellation and its own bounded
 //! delivery timeout; the transport's loop never awaits it.
 //!
@@ -382,7 +382,7 @@ fn a_cancelled_publication_is_counted_under_its_own_reason() {
 
 #[test]
 fn the_ladders_timing_is_unchanged() {
-    // 'S timing, unchanged by Plan 519: the reference's
+    // The timing, unchanged by the move: the reference's
     // `ROUTER_INFO_CONFIRMATION_TIMEOUT`, armed from the moment the batch
     // went out.
     let (store, local_hash) = store_with_eligible_floodfills(6);
@@ -449,7 +449,7 @@ fn the_correlators_matching_is_unchanged() {
 
 #[test]
 fn the_staleness_rule_is_unchanged() {
-    // 'S rule, unchanged by Plan 519: a record the network would
+    // The staleness rule, unchanged by the move: a record the network would
     // refuse is refused here too.
     let local = bundle(LOCAL_SEED);
     let record = LocalRouterInfoBuilder::new(&local)

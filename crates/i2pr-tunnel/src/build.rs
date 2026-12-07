@@ -196,9 +196,9 @@ impl BuildRecordLayout {
     }
 }
 
-/// Marker for the build-cryptography seam. Plan 107 only validates
-/// that the seam rejects calls to the absent primitive; the live
-/// ECIES-X25519 encryption is implemented in Plan 108.
+/// Marker for the build-cryptography seam. The seam rejects calls to
+/// the absent primitive; the live ECIES-X25519 implementation lives in
+/// [`crate::build_crypto`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildCryptographyUnavailable;
 

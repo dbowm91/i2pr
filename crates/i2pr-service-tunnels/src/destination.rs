@@ -26,7 +26,7 @@ pub const MAX_CONFIGURED_DESTINATION_LEN: usize = 4096;
 
 /// A validated I2P destination reference.
 ///
-/// The three variants mirror Plan 173 §3.4:
+/// The three variants are:
 /// canonical Base32 `.b32.i2p` hashes, bounded static aliases from
 /// strict configuration, and explicitly configured full Destination
 /// material carried only as public data.

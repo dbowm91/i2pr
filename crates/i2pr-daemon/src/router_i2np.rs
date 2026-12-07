@@ -33,12 +33,12 @@
 //! Initial destinations:
 //!
 //! - `ShortTunnelBuild` / `OutboundTunnelBuildReply`: typed hook
-//!   reserved for Plan 185 (no tunnel-build claim in Plan 184);
+//!   reserved for the build coordinator (no tunnel-build claim here);
 //! - `TunnelData`: typed hook into the existing data-plane
 //!   registry/`inbound_dispatch` seam;
 //! - `DatabaseStore` / `DatabaseLookup` / `DatabaseSearchReply` /
-//!   `DeliveryStatus`: typed router-control/NetDB hooks (Plan 186
-//!   owns live NetDB exchange);
+//!   `DeliveryStatus`: typed router-control/NetDB hooks (live NetDB
+//!   exchange is owned elsewhere);
 //! - every other known body or unknown type byte: bounded explicit
 //!   `Unsupported` disposition.
 //!
@@ -125,7 +125,7 @@ pub enum RouterI2npKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouterI2npOutcome {
     /// Short-build request/reply reserved for the tunnel
-    /// coordinator. No build is attempted in Plan 184.
+    /// coordinator. No build is attempted at this seam.
     TunnelBuildReserved {
         /// Which reserved build body arrived.
         kind: RouterI2npKind,
@@ -315,8 +315,7 @@ pub enum RouterI2npError {
 }
 
 /// Narrow typed handoff carrying the already-decoded transit bodies
-/// from the single canonical router-I2NP decode (Plan 254 work
-/// package B).
+/// from the single canonical router-I2NP decode.
 ///
 /// The struct is derived directly from the canonical decoded
 /// [`I2npMessage`] inside
@@ -365,7 +364,7 @@ pub enum FloodfillControlBody {
     DatabaseLookup(i2pr_proto::DatabaseLookupMessage),
 }
 
-/// Narrow borrowed transit-build view (Plan 254 architecture
+/// Narrow borrowed transit-build view (an architecture
 /// constraint).
 ///
 /// The body slice is the exact count-prefixed STBM body expected by
@@ -1537,7 +1536,7 @@ pub fn ssu2_runtime_config_from(
         // runtime reads it back from the tracker's policy. The daemon's
         // configuration surface gains no key for it.
         reachability: i2pr_runtime::Ssu2RuntimeReachability::default(),
-        // Explicit-bind corroboration. Plan 546: this is now the *only*
+        // Explicit-bind corroboration. This is the *only*
         // production route to `Reachable`, so it matters rather than being
         // inert -- but it still records only through the narrow bind note, and
         // only when `publish_bound_address` admits the bind. With the key off,
@@ -2076,7 +2075,7 @@ pub fn generate_scoped_dual_transport_router_info(
 /// it is deliberately narrow. It takes the endpoint the caller bound, the
 /// router hash the caller is publishing under, and the transport's own
 /// persisted key material — it mints nothing, derives nothing and rotates
-/// nothing. Key lifecycle stays Plan 435's.
+/// nothing. Key lifecycle belongs to the storage owner.
 ///
 /// The address it returns is **structurally** complete; nothing here decides
 /// whether it may be published. That answer belongs to the operator's
@@ -2459,8 +2458,7 @@ impl Ssu2DaemonHandle {
         self.handle.try_next_relay_event()
     }
 
-    /// Receives the next inbound requester event without waiting
-    ///.
+    /// Receives the next inbound requester event without waiting.
     ///
     /// The requester's inbound events have their own bounded handoff: a
     /// Relay Response that correlates with one of the router's own live

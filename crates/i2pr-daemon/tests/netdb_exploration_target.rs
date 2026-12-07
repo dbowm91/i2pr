@@ -1,10 +1,10 @@
 //! Out-of-crate lane for the live exploratory request's **target**.
 //!
-//! Landed the live NetDB discovery spine, but the request it sent
+//! The live NetDB discovery spine landed, but the request it sent
 //! was aimed wrongly: the live path picked the **lowest-hash** floodfill
 //! advertiser in the flat store and sent the request to it, so every
 //! exploration asked the **same** peer. The routing table's closest-first
-//! selection -- the mechanism Plan 489 built and Plan 513 gave a reader --
+//! selection -- the mechanism the routing table already had, now given a live reader --
 //! was not consulted on that path at all.
 //!
 //! This lane proves the corrected behaviour through the **public** daemon

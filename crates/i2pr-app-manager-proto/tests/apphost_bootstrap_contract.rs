@@ -49,7 +49,7 @@ fn request() -> LaunchRequest {
 }
 
 // ---------------------------------------------------------------------------
-// The Plan 369 gate: Secured fails closed before exec
+// The launch gate: Secured fails closed before exec
 // ---------------------------------------------------------------------------
 
 #[test]

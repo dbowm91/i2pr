@@ -2,7 +2,7 @@
 //!
 //! This module consumes the private manager protocol (`i2pr-app-manager-proto`)
 //! over an **injected** reliable duplex byte stream and projects an
-//! already-authenticated manager-supplied principal into the existing Plan 355
+//! already-authenticated manager-supplied principal into the existing
 //! `AppGatewaySession`.
 //!
 //! # Authority
@@ -38,10 +38,10 @@
 //! capped. A slow manager fills a bounded queue and stalls the reader; it can
 //! never cause unbounded buffering.
 
-// Closes the router-facing contract and bridge; Plan 369 is the
-// production caller that supervises `i2pr-appd` over the concrete inherited
+// Closes the router-facing contract and bridge; the production caller
+// supervises `i2pr-appd` over the concrete inherited
 // transport. Until then the bridge is exercised by its own module and
-// integration tests, exactly as `app_gateway.rs` was between Plans 355 and 368.
+// integration tests, exactly as `app_gateway.rs` was before it.
 // The allowance is scoped to this module and names its own reason.
 #![allow(dead_code)]
 
@@ -78,8 +78,8 @@ const MAX_QUEUED_INBOUND_CHUNKS: usize = 64;
 /// Injected reliable duplex byte stream suitable for in-memory qualification.
 ///
 /// This is deliberately a narrow `AsyncRead + AsyncWrite` object rather than a
-/// concrete socket type: Plan 368 chooses no transport, and Plan 369 supplies the
-/// anonymous inherited one.
+/// concrete socket type: no transport is chosen here; the
+/// anonymous inherited one is supplied by the caller.
 pub(crate) trait ManagerTransport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T> ManagerTransport for T where T: AsyncRead + AsyncWrite + Unpin + Send {}
 

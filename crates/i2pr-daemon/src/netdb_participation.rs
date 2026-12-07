@@ -16,7 +16,7 @@
 //! payload. A receipt that could name a peer is not a receipt.
 //!
 //! The driver is deliberately **not** wired into the router's tunnel
-//! building in this phase. Plan 488 delivers the policy and its inputs; the
+//! building in this phase. This module delivers the policy and its inputs;
 //! wiring is the consumer's change and belongs to the participation
 //! phases that follow.
 //!
@@ -46,8 +46,8 @@ use i2pr_proto::{
     DatabaseLookupMessage, DatabaseSearchReplyMessage, DatabaseStoreMessage, Date, Hash,
 };
 
-/// The peer-eligibility decision surface moved to [`crate::version_eligibility`]
-/// in Plan 503, so the live gates and this driver share one receipt shape.
+/// The peer-eligibility decision surface lives in [`crate::version_eligibility`],
+/// so the live gates and this driver share one receipt shape.
 ///
 /// The re-export keeps the public paths — the
 /// `netdb_participation::VersionEligibilityReceipt` and
@@ -645,7 +645,7 @@ impl NetDbRetentionCounters {
 /// This is the router's retention **policy** applied from a second caller:
 /// the window is the reconcile's own [`crate::peer_reconcile::RETENTION_WINDOW_MS`],
 /// derived from the router's acceptance policy, so the two callers cannot
-/// drift apart. The step holds the router's NetDB lock for Plan 540's
+/// drift apart. The step holds the router's NetDB lock for its
 /// bounded stale-prefix walk and releases it before returning, so no lock is
 /// held across an await.
 ///
@@ -903,7 +903,7 @@ pub struct RoutingTableConsumer {
 struct RoutingTableConsumerState {
     /// Whether the table may answer a lookup at all.
     enabled: bool,
-    /// The Plan 489 driver.
+    /// The routing-table driver.
     driver: RoutingTableDriver,
 }
 
@@ -2132,7 +2132,7 @@ mod tests {
 
     #[test]
     fn the_version_receipts_are_unchanged_by_the_move() {
-        // The Plan 491 private mesh: five peers publishing five different API
+        // The private mesh fixture: five peers publishing five different API
         // versions. The two receipts' digests are pinned to the values the
         // pre-move implementation produced, so a drift in the digest
         // algorithm is caught here and not only in the evidence lane.

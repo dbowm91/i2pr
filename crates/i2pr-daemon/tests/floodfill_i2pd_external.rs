@@ -1,6 +1,6 @@
 //! Exact-pinned i2pd 2.61.0 controlled floodfill qualification driver.
 //!
-//! Extended by Plan 279 with the exact-pinned Java I2P 2.13.0 second-family
+//! The exact-pinned Java I2P 2.13.0 second-family lane runs alongside it.
 //! lane. Both lanes drive the same production inbound/dispatch/delivery path
 //! (`handle_authenticated_i2np` + `deliver_floodfill_effect_with_dial`) so
 //! every matrix row is produced by unmodified i2pr code responding to
@@ -12,9 +12,9 @@
 //! (never skips, never succeeds early).
 //!
 //! Phase 1 [`floodfill_prepare_against_i2pd`] binds the controlled identity on a
-//! fixed loopback port, runs the real Plan 283 controlled activation, and writes
+//! fixed loopback port, runs the real controlled activation, and writes
 //! the installed `caps=fR` RouterInfo (peer-test-confirmed reachability,
-//! / ADR 0030) plus the transport material into the attempt
+//! per ADR 0030) plus the transport material into the attempt
 //! state directory. The runner then seeds that exact RouterInfo into the
 //! reference client's `netDb` before the reference starts, so the reference's own
 //! known-floodfill selection sees i2pr. The identity and transport material are
@@ -673,7 +673,7 @@ async fn run_owner(
     }
 }
 
-/// Categorical insert-outcome label for Plan 302 §12.2 observability.
+/// Categorical insert-outcome label for observability.
 /// Variants only; no payloads, no keys.
 fn insert_outcome_label(outcome: i2pr_netdb::ServerInsertOutcome) -> String {
     match outcome {
@@ -741,7 +741,7 @@ fn observed_slot() -> Shared {
     })
 }
 
-/// Phase 2 / Plan 279 Java phase 2: the shared qualification
+/// Phase 2 (the Java phase): the shared qualification
 /// matrix against live exact-pinned reference peers. The two lane
 /// wrappers below select it by name; the body is identical so both
 /// families face the same rows.

@@ -255,8 +255,8 @@ pub enum ObepDeliveryOutcome {
     /// one bounded gateway delivery (remote path: target != local).
     Tunnel(RouterDeliveryOutcome),
     /// Self-target TUNNEL action entered the local IBGW
-    /// registration through the source-neutral seam (Plan 262 work
-    /// package D2). No synthetic `PeerId` was created, the local
+    /// registration through the source-neutral seam. No synthetic
+    /// `PeerId` was created, the local
     /// router was never inserted into the remote peer index, and
     /// the message never serialized through an artificial SSU2
     /// path. `delivered`/`failures` count per-cell router-seam
@@ -316,7 +316,7 @@ pub enum LiveBuildOutcome {
 /// ECIES short-build exchange (role, receive tunnel id,
 /// next/reply router, message id) or is a local delivery
 /// disposition. No keys, reply material, or payload bytes cross
-/// this boundary. Plan 256 binds each external role row to the
+/// this boundary. Each external role row binds to the
 /// `role` kind recorded here; a generic `Dispatched` whose role
 /// is `None` (fatal decode) or names the wrong role can never
 /// satisfy a role-specific row.
@@ -465,31 +465,31 @@ pub enum LiveGatewayOutcome {
         /// Gateway tunnel id the ingress addressed.
         receive_tunnel: u32,
         /// Encoded nested standard I2NP message length the
-        /// ingress carried (Plan 258 failure telemetry: the
+        /// ingress carried (failure telemetry: the
         /// already-decoded byte count, no new decode, no payload
         /// retention — the lane derives the single-cell versus
         /// multi-cell-capable size class from this fact).
         nested_len: usize,
         /// Next-hop router hash every emitted cell addressed (all
         /// cells of one ingress share the registration's committed
-        /// tuple). Plan 260 binds the creator-owned inbound
-        /// receipt tuple from this wire-published fact.
+        /// tuple). The creator-owned inbound receipt tuple binds to
+        /// this wire-published fact.
         next_router: i2pr_proto::Hash,
         /// Next-hop receive tunnel id every emitted cell addressed
         /// (the registration's committed next tunnel — the
         /// creator-local inbound tunnel id on the creator-owned
-        /// path). Plan 260 binds the receipt tuple from this
+        /// path). The receipt tuple binds to this
         /// wire-published fact.
         next_tunnel: u32,
     },
     /// Unknown gateway tunnel id, wrong peer, non-IBGW role, or
     /// expiry. Fail closed. `tunnel_id` is the gateway tunnel id
     /// the ingress ADDRESSED (accepted or not) and `nested_len`
-    /// the encoded nested length it carried (Plan 258 work
-    /// package A drop-side telemetry: distinguishes relays to
-    /// stale ids from drops at the accepted registration, and
-    /// datagram-sized batches from maintenance trickle — the
-    /// WP B attempt-1 evidence cannot tell them apart).
+    /// the encoded nested length it carried (drop-side telemetry:
+    /// distinguishes relays to stale ids from drops at the accepted
+    /// registration, and datagram-sized batches from maintenance
+    /// trickle), a distinction the first qualification attempt could
+    /// not make.
     Dropped { tunnel_id: u32, nested_len: usize },
 }
 
@@ -612,7 +612,7 @@ impl<K: Ord> Default for CreatorFacts<K> {
 /// loop, no public config surface. Creator/service ownership probes
 /// are installed by the controlled harness; the production daemon
 /// installs its real coordinator/registry facts through the same narrow
-/// setters. Plan 508: each probe carries an **expiry** derived from the
+/// setters. Each probe carries an **expiry** derived from the
 /// coordinator's own bounds, so the probes are bounded over the router's
 /// lifetime rather than growing with every build the router performs.
 pub struct TransitLiveOwner<R> {
@@ -803,8 +803,8 @@ where
             .map_or(0, |service| service.active_count())
     }
 
-    /// Returns the bounded non-secret state snapshot (Plan 257 work
-    /// package C). Read-only and side-effect free; zero while
+    /// Returns the bounded non-secret state snapshot. Read-only and
+    /// side-effect free; zero while
     /// disabled. The qualification driver binds exact registration
     /// cardinality, cancellation drain, restart baseline,
     /// session-close, and pending-baseline rows to this snapshot.
@@ -846,12 +846,12 @@ where
         }
         // Undecodable input (malformed, expired, far-future,
         // oversize) never enters transit: the canonical decoder
-        // already rejected it at the codec boundary (Plan 254
-        // §B.11-12), so the owner drops it as Ignored with no
+        // already rejected it at the codec boundary, so the owner
+        // drops it as Ignored with no
         // state change. Returning a hard error here would abort
         // the caller's inbound loop on routine stale input
-        // (delayed retransmits, clock skew), which Plan 256
-        // localized against exact-pinned i2pd traffic.
+        // (delayed retransmits, clock skew) — behaviour confirmed
+        // against exact-pinned i2pd traffic.
         let (outcome, bodies) = match dispatch_router_i2np_with_transit_bodies(inbound, now_ms) {
             Ok(value) => value,
             Err(_) => return Ok(LiveInboundOutcome::Ignored),
@@ -1273,9 +1273,8 @@ where
                     .map(|code| i2pr_proto::MessageType::from_code(*code));
                 // The routing facts the delivered action used ride
                 // with the disposition so lane evidence can bind each
-                // OBEP delivery to its next router/tunnel (Plan 256
-                // section 8 observation fields); LOCAL actions address
-                // no next hop.
+                // OBEP delivery to its next router/tunnel; LOCAL
+                // actions address no next hop.
                 use i2pr_tunnel::RouterDeliveryKind;
                 let (target_router, target_tunnel) = match action.kind {
                     RouterDeliveryKind::Local => (None, None),
@@ -1389,7 +1388,7 @@ where
     /// bounded direct router delivery, TUNNEL via canonical
     /// TunnelGateway delivery with a self-loop arm.
     ///
-    /// Work package D2/D3: when a decoded OBEP TUNNEL
+    /// When a decoded OBEP TUNNEL
     /// action targets the local router itself
     /// (`action.target_router == local_router_hash`), the daemon
     /// takes `action.tunnel_id` and the already reconstructed

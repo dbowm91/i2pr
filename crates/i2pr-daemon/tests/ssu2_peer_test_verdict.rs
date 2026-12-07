@@ -1,4 +1,4 @@
-//! 'S lane -- the router's peer-test verdict must not be thrown away.
+//! The lane -- the router's peer-test verdict must not be thrown away.
 //!
 //! The tree runs a **complete** three-party SSU2 peer test whose verdict
 //! carries exactly what the third party observed, and then throws every

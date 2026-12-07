@@ -1,10 +1,10 @@
 //! Milestone 6 final local correctness closure:
 //! authoritative full-stack trajectories.
 //!
-//! Each trajectory below targets one Plan 131 acceptance criterion.
-//! The plan 130 trajectories remain the production-grade full-stack
+//! Each trajectory below targets one acceptance criterion.
+//! The full-stack trajectory suite remains the production-grade
 //! reference; this file is the narrow closure evidence for the four
-//! post-Plan 130 defects:
+//! defects:
 //!
 //! - C2 three-layer replay separation (tunnel replay vs. consumed
 //!   NSR/ES session-tag replay vs. fresh-ECIES-reseal Streaming
@@ -13,7 +13,7 @@
 //! - D2 SYN-response wrong-port rejection;
 //! - D1/D5 established outbound API port ownership;
 //! - E1 oversized `send_data()` rollback/no-op;
-//! - F7 retained Plan 130 suite (covered by `plan130_trajectory.rs`).
+//! - F7 retained full-stack suite (covered by `plan130_trajectory.rs`).
 //!
 //! No sockets, DNS, public network, or external references are
 //! used.
@@ -600,7 +600,7 @@ fn plan131_exact_cell_replay_hits_tunnel_duplicate_window() {
 
 #[test]
 fn plan131_consumed_es_session_tag_replay_rejected_by_session_layer() {
-    // The plan 122 destination-routing pipeline drives ECIES
+    // The destination-routing pipeline drives ECIES
     // session establishment end-to-end. We rely on the same
     // pipeline to consume one ES tag, then re-classify the
     // consumed tag and assert the classifier rejects it.
@@ -934,7 +934,7 @@ fn plan131_oversized_send_data_is_side_effect_free() {
     assert_eq!(req.sequence, sequence_before);
 }
 
-// ---- F7 retained Plan 130 surface ----
+// ---- F7 retained full-stack surface ----
 
 #[test]
 fn plan131_full_stack_fixture_still_composes() {

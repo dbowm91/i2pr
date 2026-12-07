@@ -327,8 +327,8 @@ pub struct AckGenerationAccounting {
     /// Emitted packets that carried `FLAG_NO_ACK`, i.e. that
     /// **suppressed** an acknowledgement.
     ///
-    /// This is a permanent negative control. Plan 487 WP1 removed the
-    /// Drain-coupled suppression, so this counter must
+    /// This is a permanent negative control. Drain-coupled suppression
+    /// was removed, so this counter must
     /// stay at zero; a non-zero value means an acknowledgement was
     /// withheld from the peer and the receiver-ACK contract regressed.
     pub no_ack_emitted: u64,

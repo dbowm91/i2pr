@@ -1,4 +1,4 @@
-//! /§10 service-tunnel manager black-box tests.
+//! Service-tunnel manager black-box tests.
 //!
 //! The tests exercise the daemon service-tunnel manager directly and
 //! cover:
@@ -13,9 +13,9 @@
 //!   [`ClientTarget`] without external LeaseSet lookup.
 //!
 //! The full client/server byte round-trip requires the same
-//! Cross-tunnel local-delivery path SAM uses; that integration
-//! is part of Plan 180 reconcile work, which observes the
-//! `m10_generic_tunnels` product layer through this same manager.
+//! cross-tunnel local-delivery path SAM uses. That integration is
+//! owned by the reconcile pass, which observes the `m10_generic_tunnels`
+//! product layer through this same manager.
 
 #![forbid(unsafe_code)]
 

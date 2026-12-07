@@ -243,8 +243,8 @@ pub enum StreamingManagerError {
     DestinationIdentity(#[from] crate::identity::DestinationIdentityError),
 }
 
-/// Tracked outbound packet for retransmission. Plan 129 owns the
-/// integrated-path contract: the tracked record keeps the exact
+/// Tracked outbound packet for retransmission. The integrated-path
+/// contract: the tracked record keeps the exact
 /// [`TransportSendRequest`] that was originally queued so a
 /// retransmission re-encodes nothing and re-signs nothing; it simply
 /// traverses the gzip -> ECIES -> outbound-tunnel pipeline again.
@@ -300,8 +300,8 @@ pub struct StreamingManager {
     outbound_queue: VecDeque<TransportSendRequest>,
     /// Per-connection outbound packet tracking for retransmit.
     outbound_packets: BTreeMap<ConnectionId, BTreeMap<u32, OutboundPacket>>,
-    /// Per-connection standalone delayed-ACK deadlines (Plan 130 §7
-    /// D3). Bounded by the connection count; entries are cancelled by
+    /// Per-connection standalone delayed-ACK deadlines. Bounded by the
+    /// connection count; entries are cancelled by
     /// any piggybacking outbound packet and purged on termination.
     pending_acks: BTreeMap<ConnectionId, u64>,
     /// Next connection ID.
@@ -312,10 +312,10 @@ pub struct StreamingManager {
     /// In-order application bytes delivered by processed inbound
     /// packets, awaiting the runtime drain.
     pending_delivered: VecDeque<DeliveredApplicationBytes>,
-    /// Undrained delivered bytes per connection. Plan 152 D1 owns
-    /// receive-side backpressure on this accounting. Plan 487 WP1
-    /// replaces Plan 152 D1's *acknowledgement gate* with the
-    /// reference's own bound: a connection holding more than
+    /// Undrained delivered bytes per connection. This accounting
+    /// carries receive-side backpressure, and the bound is the
+    /// reference's own rather than an acknowledgement gate: a
+    /// connection holding more than
     /// [`Self::delivered_cap_bytes`] undrained bytes has its
     /// in-order inbound data **dropped** (never delivered to the
     /// application) and the peer is **choked** with the reference's
@@ -343,8 +343,7 @@ pub struct StreamingManager {
     /// (`observed == 0`) from "SYNs arrived but never reached a
     /// listener backlog" (`observed > accepted`).
     syn_ingress: SynIngressAccounting,
-    /// Cumulative listener-backlog entries evicted for age (Plan
-    /// 486). Counts only; lets the runtime distinguish "backlog
+    /// Cumulative listener-backlog entries evicted for age. Counts only; lets the runtime distinguish "backlog
     /// drained by acceptors" from "backlog swept as stale".
     backlog_evicted: u64,
     /// Redacted established-traffic ingress accounting (counts
@@ -449,7 +448,7 @@ impl StreamingManager {
         self.data_packet_ingress
     }
 
-    /// Returns the WP2 ACK-generation accounting snapshot
+    /// Returns the ACK-generation accounting snapshot
     /// (counts only).
     pub fn ack_generation(&self) -> AckGenerationAccounting {
         self.ack_generation
@@ -736,7 +735,7 @@ impl StreamingManager {
     }
 
     /// Builds the originator SYN packet and wraps it in a Streaming
-    /// client payload frame. Plan 128 §7: the SYN carries
+    /// client payload frame. The SYN carries
     /// `INITIAL_SYN_FLAGS` (`0x04A9`), advertises the default maximum
     /// payload ([`DEFAULT_ADVERTISED_MAX_PAYLOAD`]), and carries eight
     /// replay-binding NACK words holding the remote Destination hash.
@@ -778,12 +777,12 @@ impl StreamingManager {
     }
 
     /// Builds a signed SYN response packet after the local destination
-    /// accepts an inbound SYN. Plan 128 §8: the response carries
+    /// accepts an inbound SYN. The response carries
     /// `SYN_RESPONSE_FLAGS` (`0x00A9`), zero replay NACKs, and a valid
     /// `ackThrough`; the response's `sendStreamId` is the originator's
     /// receive stream id and its `receiveStreamId` is the freshly
     /// selected local id. The `ackThrough` field carries this side's
-    /// current acknowledgement state (Plan 130 §7: it acknowledges the
+    /// current acknowledgement state (it acknowledges the
     /// peer's sequence-0 SYN).
     #[allow(clippy::too_many_arguments)]
     fn build_syn_response_packet(
@@ -839,8 +838,8 @@ impl StreamingManager {
     }
 
     /// Maximum undrained delivered bytes tolerated per connection
-    /// before the inbound buffer is considered full (Plan 152 D1,
-    /// re-shaped by Plan 487 WP1). Derived from the configured
+    /// before the inbound buffer is considered full. Derived from the
+    /// configured
     /// receive window so the bound scales with the negotiated profile;
     /// no new configuration surface and no wire change.
     ///
@@ -1477,7 +1476,7 @@ impl StreamingManager {
         if let Some(max) = remote_max {
             conn.set_remote_advertised_max_payload(max);
         }
-        // / Plan 128 §12: peer receive stream id is the
+        // Peer receive stream id is the
         // `receiveStreamId` the SYN response supplied; set it on the
         // outbound connection before transitioning to Established.
         // Negotiated payload max is `min(local, remote)`.
@@ -1588,7 +1587,7 @@ impl StreamingManager {
             .get_mut(&connection_id)
             .ok_or(StreamingManagerError::UnknownConnection)?;
 
-        // /§11: control flags first, then delivery.
+        // Control flags first, then delivery.
         // A CLOSE received while Established moves the connection to
         // `ClosingRemote` (draining); a CLOSE received while the
         // local side already sent its own CLOSE (`ClosingLocal`)
@@ -1680,7 +1679,7 @@ impl StreamingManager {
         }
 
         let state = conn.state();
-        // /D5: newly received data — delivered in order
+        // Newly received data — delivered in order
         // OR accepted into the reorder buffer — schedules (or keeps)
         // one coalescing standalone ACK per connection with a bounded
         // deadline, so reorder feedback reaches the peer without
@@ -1891,7 +1890,7 @@ impl StreamingManager {
         }
 
         // 4. Validate payload size against the negotiated maximum
-        //    **before** sequence allocation. Plan 131 §8 E1.
+        //    **before** sequence allocation.
         let max_payload = conn.max_payload_size() as usize;
         if payload.len() > max_payload {
             return Err(StreamingManagerError::Streaming(
@@ -1932,8 +1931,8 @@ impl StreamingManager {
         // highest received sequence, plus any bounded
         // missing-sequence NACKs).
         //
-        // The piggyback is never suppressed. Plan 152 D1
-        // replaced it with `FLAG_NO_ACK` while the connection held
+        // The piggyback is never suppressed. Withholding it with
+        // `FLAG_NO_ACK` while the connection held
         // more undrained bytes than its cap, which coupled the
         // acknowledgement to local application drain and diverged
         // from the reference contract. A conforming peer does not
@@ -2024,9 +2023,9 @@ impl StreamingManager {
             .insert(sequence, outbound);
         self.outbound_queue.push_back(request.clone());
         // The piggybacked acknowledgement state always satisfies any
-        // pending standalone ACK. Plan 487 WP1: the D1
-        // exception (a `NO_ACK` packet under drain gating left the
-        // deadline in place) is gone with the gate itself.
+        // pending standalone ACK. The former exception — a `NO_ACK`
+        // packet under drain gating left the deadline in place — is
+        // gone with the gate itself.
         self.pending_acks.remove(&connection_id);
 
         let _ = local_dest;
@@ -2035,7 +2034,7 @@ impl StreamingManager {
     }
 
     /// Builds and queues a signed CLOSE packet for the given
-    /// connection. Plan 128 §9: CLOSE carries `CLOSE_FLAGS`
+    /// connection. CLOSE carries `CLOSE_FLAGS`
     /// (`0x000A`, CLOSE | SIGNATURE_INCLUDED) with the raw signature
     /// as the final option field; FROM is not included.
     ///
@@ -2050,7 +2049,7 @@ impl StreamingManager {
     /// The connection owns its I2P port tuple. The
     /// `local_port` / `remote_port` parameters are asserted against
     /// the stored tuple; mismatches fail closed before any state
-    /// transition. Plan 131 §8 E3 extends the same guard to CLOSE
+    /// transition. The same guard extends to CLOSE
     /// and RESET so neither can be redirected by caller-supplied
     /// ports.
     pub fn send_close(
@@ -2173,7 +2172,7 @@ impl StreamingManager {
         Ok(request)
     }
 
-    /// Builds and queues a signed RESET packet. Plan 128 §9: RESET
+    /// Builds and queues a signed RESET packet. RESET
     /// carries `RESET_FLAGS` (`0x000C`, RESET | SIGNATURE_INCLUDED)
     /// with the raw signature as the final option field; FROM is not
     /// required since 0.9.20.
@@ -2360,7 +2359,7 @@ impl StreamingManager {
     /// or vanished connections are pruned without emitting.
     ///
     /// A connection holding more undrained bytes than
-    /// its cap is **not** skipped. Plan 152 D1 snoozed its deadline
+    /// its cap is **not** skipped. Snoozing its deadline
     /// instead of emitting, which coupled the acknowledgement to
     /// local application drain; the reference contract acknowledges on
     /// transport state regardless of the local buffer. The bound is
@@ -2401,7 +2400,7 @@ impl StreamingManager {
     }
 
     /// Re-emits every tracked outbound packet whose retransmission
-    /// deadline has expired. Plan 129 §8 owns the integrated-path
+    /// deadline has expired. The integrated-path
     /// retransmission contract: the retransmitted request carries the
     /// exact original client-payload bytes (no re-encoding, no
     /// re-signing) so it traverses the gzip -> ECIES -> outbound
@@ -2451,7 +2450,7 @@ impl StreamingManager {
     }
 
     /// Drains the in-order application bytes delivered by processed
-    /// inbound packets (Plan 129 §8: after a reorder the receiver
+    /// inbound packets (after a reorder the receiver
     /// observes the original byte order through this drain).
     pub fn drain_delivered(&mut self) -> Vec<DeliveredApplicationBytes> {
         let drained: Vec<DeliveredApplicationBytes> = self.pending_delivered.drain(..).collect();
@@ -2463,7 +2462,7 @@ impl StreamingManager {
 
     /// Drains only the queued application bytes owned by
     /// `connection_id`, retaining every other connection's bytes in
-    /// arrival order. Plan 151 sibling-stream isolation requires
+    /// arrival order. Sibling-stream isolation requires
     /// this: each raw pump drains the manager its bridge shares with
     /// sibling streams, and a shared whole-queue drain would
     /// silently discard bytes owned by another live stream (the
@@ -2491,14 +2490,14 @@ impl StreamingManager {
 
     /// Returns the number of queued delivered-application-byte units
     /// awaiting the raw pump drain. Read-only non-secret diagnostic
-    /// for Plan 151 slow-peer boundedness evidence.
+    /// for slow-peer boundedness evidence.
     pub fn pending_delivered_len(&self) -> usize {
         self.pending_delivered.len()
     }
 
     /// Returns the total queued delivered-application bytes awaiting
-    /// the raw pump drain. Read-only non-secret diagnostic for Plan
-    /// 151 slow-peer boundedness evidence.
+    /// the raw pump drain. Read-only non-secret diagnostic that backs the
+    /// slow-peer boundedness evidence.
     pub fn pending_delivered_bytes(&self) -> usize {
         self.pending_delivered
             .iter()
@@ -2561,7 +2560,7 @@ impl StreamingManager {
         }
         self.outbound_packets.remove(&id);
         // Closed/reset/removed connections never leak
-        // pending ACK state. Plan 152 D1: a removed connection can
+        // pending ACK state. A removed connection can
         // never drain again, so its undrained byte accounting is
         // purged with it rather than lingering in the map.
         self.pending_acks.remove(&id);
@@ -4191,8 +4190,9 @@ mod tests {
         // Neither withholds an acknowledgement because the local
         // application has not read the bytes.
         //
-        // Before Plan 487 this test fails: `poll_acks` snoozed the
-        // deadline while the connection was over cap.
+        // This is the negative control: before the drain gate was
+        // removed, `poll_acks` snoozed the deadline while the
+        // connection was over cap.
         let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
         let cap = manager.delivered_cap_bytes();
         assert!(cap > 0);
@@ -4217,7 +4217,7 @@ mod tests {
 
     #[test]
     fn over_cap_connection_still_emits_the_standalone_ack() {
-        // The Plan 152 D1 snooze is gone. The standalone
+        // The drain-gated snooze is gone. The standalone
         // ACK deadline fires on schedule regardless of the local
         // inbound buffer, and the drain is not what releases it.
         let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
@@ -4241,7 +4241,7 @@ mod tests {
     #[test]
     fn send_data_piggybacks_the_real_ack_while_over_cap() {
         // The piggybacked acknowledgement is never
-        // replaced by `NO_ACK`. Plan 152 D1 suppressed it while the
+        // replaced by `NO_ACK`. Drain gating suppressed it while the
         // connection held more undrained bytes than its cap, coupling
         // the acknowledgement to local application drain.
         use i2pr_proto::streaming::FLAG_NO_ACK;

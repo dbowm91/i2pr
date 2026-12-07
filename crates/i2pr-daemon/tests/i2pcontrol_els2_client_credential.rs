@@ -1,7 +1,7 @@
 //! Black-box I2PControl evidence for the ELS2 **consumer client
 //! credential**.
 //!
-//! 'S production change is that a consumer of a `.b33` which declares
+//! The production change is that a consumer of a `.b33` which declares
 //! `B32_FLAG_REQUIRES_CLIENT_KEY` can now supply the PSK or DH key the service
 //! published for it, instead of failing with "no lookup produced a record". The
 //! value is the operator's, it arrives as one control option, and it is the only
@@ -21,7 +21,7 @@
 //! the credential resolves and one without it does not — see
 //! `encrypted_service_consumer_wiring.rs` for the resolution half.
 //!
-//! They do not establish a live cross-router `.b33` fetch. That is Plan 374's,
+//! They do not establish a live cross-router `.b33` fetch. That belongs to the
 //! and it is still blocked for want of a driver; nothing here is offered in its
 //! place.
 
@@ -500,7 +500,7 @@ async fn plan380_a_malformed_credential_is_refused_by_shape() {
 ///
 /// `NoOutboundSecrets` is the composition root's fallback when the router
 /// identity cannot be loaded. Every credential field is then refused rather
-/// than accepted and silently unusable — the same rule Plan 342 states for the
+/// than accepted and silently unusable — the same rule stated for the
 /// outproxy credential.
 #[tokio::test(flavor = "current_thread")]
 async fn plan380_a_credential_needs_a_secret_owner_to_exist() {
@@ -730,7 +730,7 @@ async fn plan380_an_unrelated_edit_preserves_the_sealed_credential() {
 /// opposite: an operator who edits a service to stop presenting a credential would otherwise
 /// believe they had done so, and the router would keep presenting it.
 ///
-/// This is the same merge limitation Plan 376 found and pinned for the outproxy block, and it has
+/// This is the same merge limitation pinned for the outproxy block, and it has
 /// the same remedy: `delete` the definition and `create` it again. The row below does exactly
 /// that, so the limitation is never the only thing a reader has.
 #[tokio::test(flavor = "current_thread")]
@@ -813,7 +813,7 @@ async fn plan380_an_edit_cannot_remove_a_credential_but_a_delete_can() {
 
 /// The extension seam's own refusals over the wire.
 ///
-/// The untyped Proposal blob form is the case this repository refused before Plan 380 and the
+/// The untyped Proposal blob form is the case this repository already refused, and the
 /// reason it refused has not changed, so that refusal is asserted here as a live row rather than
 /// left to the contract suite: an operator who reaches for the familiar `Key=Value` form must be
 /// told no, over the same connection they would have used.

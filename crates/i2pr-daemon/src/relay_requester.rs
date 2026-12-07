@@ -105,8 +105,7 @@ pub const PUBLISHED_INTRODUCER_EXPIRY_MARGIN_SECS: u64 = 600;
 /// reason rather than growing a table.
 pub const MAX_DEFERRED_PUNCHES: usize = 8;
 
-/// The maximum number of establishments the owner holds for its task
-///.
+/// The maximum number of establishments the owner holds for its task.
 ///
 /// The owner publishes one establishment per completed exchange, and the
 /// task takes them. The bound is the owner's own view and is enforced
@@ -622,8 +621,7 @@ impl std::fmt::Debug for RelayRequestContext {
     }
 }
 
-/// The material of one establishment the requester is ready to perform
-///.
+/// The material of one establishment the requester is ready to perform.
 ///
 /// The establishment is the requester's **ordinary** session establishment
 /// with the peer it reached through a relay. The accept carries the

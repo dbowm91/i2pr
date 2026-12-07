@@ -2,7 +2,7 @@
 //! publication state machines.
 //!
 //! The seam exposes the typed [`LookupAction`] vocabulary the runtime
-//! adapter consumes. Plan 107 wires the seam to an injected
+//! adapter consumes. The seam takes an injected
 //! [`i2pr_netdb::ReplyPathProvider`]; when no provider is injected,
 //! the seam continues to report
 //! `ExploratoryPathStatus::BlockedExploratoryTunnelUnavailable`,
@@ -31,7 +31,7 @@
 //! [`NetDbSeam::composition_outcome`] derives its output from the
 //! real [`i2pr_tunnel::DataPlaneRegistry`] state at a caller-supplied
 //! deterministic time, not from a caller-set boolean. The
-//! pre-Plan-117 sticky `set_outbound_role_available` method remains
+//! sticky `set_outbound_role_available` method remains
 //! only as a deprecated test seam; production callers must use the
 //! registry-based contract.
 
@@ -177,7 +177,7 @@ pub struct NetDbSeam {
     /// Optional reply-path provider injected by the future Milestone
     /// 5 owner.
     provider: Option<Box<dyn ReplyPathProvider>>,
-    /// Deprecated test-only sticky boolean that the Plan 117
+    /// Deprecated test-only sticky boolean that the
     /// composition contract no longer treats as production
     /// authority. New callers must consult the
     /// [`DataPlaneRegistry`]-backed [`composition_outcome`].
@@ -262,7 +262,7 @@ impl NetDbSeam {
     /// provider.
     ///
     /// The provider supplies the **inbound** exploratory tunnel the
-    /// exploratory request's reply travels through. The Plan 117
+    /// exploratory request's reply travels through. The
     /// router-side provider is not consulted for an exploratory lookup.
     pub fn set_exploratory_reply_path_provider(&mut self, provider: Box<dyn ReplyPathProvider>) {
         self.exploratory_provider = Some(provider);
@@ -283,7 +283,7 @@ impl NetDbSeam {
     /// Records whether the local outbound exploratory role is
     /// available.
     ///
-    /// **Deprecated** for production callers. Plan 117 §10 forbids
+    /// **Deprecated** for production callers. The production contract forbids
     /// deriving `LookupReadyForTunnelDispatch` from a sticky
     /// boolean; production callers must consult the
     /// [`DataPlaneRegistry`] via `composition_outcome`. The method
@@ -388,8 +388,8 @@ impl NetDbSeam {
     /// destination hash. An encrypted-service record is filed under the
     /// **day's blinded storage key**, which is not a destination hash and is
     /// not derivable from one — there is no `Destination` in hand to hash. So
-    /// the ordinary path's re-derivation is exactly the coupling Plan 351 has
-    /// to break, and it is broken here by taking the key as a parameter rather
+    /// the ordinary path's re-derivation is exactly the coupling this seam breaks,
+    /// and it is broken here by taking the key as a parameter rather
     /// than by adding a second state machine.
     ///
     /// The lookup **kind** is deliberately still `LookupKind::LeaseSet2`
@@ -645,8 +645,8 @@ impl NetDbSeam {
     }
 
     /// Begins a new lookup against the supplied store using the
-    /// injected reply-path provider when one is available. Plan
-    /// 117 §7.2 drives the lookup state machine immediately after
+    /// injected reply-path provider when one is available. The lookup
+    /// state machine runs immediately after
     /// `accept_reply_path` succeeds so the seam no longer returns
     /// the placeholder.
     pub fn begin_lookup(
@@ -771,8 +771,8 @@ impl NetDbSeam {
     }
 
     /// Drive the active lookup to its next action after the reply
-    /// path has been accepted. The helper is the Plan 117
-    /// replacement for the post-path placeholder. The
+    /// path has been accepted. The helper replaces the post-path
+    /// placeholder. The
     /// caller may invoke it again when a fresh reply path is
     /// supplied through [`NetDbSeam::set_reply_path_provider`].
     pub fn advance_after_path(
@@ -1001,12 +1001,12 @@ impl NetDbSeam {
     }
 
     /// Returns the typed composition outcome the runtime scheduler
-    /// consumes. Plan 117 §7.3 introduces this contract so the
-    /// daemon composition root can request inbound/outbound
+    /// consumes. This contract lets the
+    /// daemon composition root request inbound/outbound
     /// exploratory builds when the lookup is not yet dispatch-ready.
     ///
     /// This method preserves the historical boolean authority so
-    /// pre-Plan-117 callers and tests continue to behave. New
+    /// legacy callers and tests continue to behave. New
     /// production callers must use the registry-based
     /// `composition_outcome_with_registry`.
     #[allow(deprecated)]
@@ -1027,7 +1027,7 @@ impl NetDbSeam {
 
     /// Returns the typed composition outcome derived from the real
     /// [`DataPlaneRegistry`] state at the supplied deterministic
-    /// time. Plan 117 §10 makes this the production contract; a
+    /// time. This is the production contract; a
     /// sticky boolean must not authorize lookup dispatch.
     ///
     /// - no inbound reply path registered -> NeedInboundExploratory
@@ -1081,7 +1081,7 @@ impl NetDbSeam {
     }
 
     /// Returns the underlying store reference for callers that need
-    /// to drive Plan 105 response ingestion.
+    /// to drive response ingestion.
     pub fn lookup_mut(&mut self) -> &mut RouterInfoLookup {
         &mut self.lookup
     }
@@ -1283,7 +1283,7 @@ mod tests {
         let _ = store;
     }
 
-    // ---- Corrective closure Phase C4 readiness regression matrix ----
+    // ---- Readiness regression matrix ----
 
     use i2pr_tunnel::data_plane_registry::{DataPlaneCapacity, DataPlaneRegistry};
     use i2pr_tunnel::established::{
@@ -1451,7 +1451,7 @@ mod tests {
 
     #[test]
     fn caller_cannot_force_ready_without_registry_role() {
-        // The Plan 117 contract: set_outbound_role_available(true)
+        // The production contract: set_outbound_role_available(true)
         // is no longer the production authority. Even if a caller
         // sets it, composition_outcome_with_registry must still
         // require a real outbound role in the registry.

@@ -36,7 +36,7 @@
 //! material so no tunnel shape repeats across sessions; the
 //! [`crate::sam::SamServiceState`] owns the identity allocation and
 //! shares a single `Arc<DestinationIdentity>` between the destination
-//! runtime and the SAM bridge per Plan 149 §3 Option A.
+//! runtime and the SAM bridge under the shared-identity option.
 
 #![forbid(unsafe_code)]
 

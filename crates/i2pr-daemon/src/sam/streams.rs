@@ -1,8 +1,7 @@
-//! / Plan 139 / Plan 143 SAM 3.1 STREAM bridge runtime
-//! surface.
+//! SAM 3.1 STREAM bridge runtime surface.
 //!
 //! Replaces the captured-outbound test seam with the
-//! full Plan 129 local destination product path. Each SAM
+//! full local destination product path. Each SAM
 //! destination owns one [`SamDestinationBridge`] backed by the
 //! production destination runtime: signed LeaseSet2, signed
 //! ECIES session manager, destination dispatcher, destination
@@ -67,8 +66,8 @@ pub struct BridgeDiagnostics {
     inbound_dispatched: u64,
     inbound_observations: u64,
     /// Garlic envelopes that authenticated, cumulative over every
-    /// router-inbound dispatch producing a report (Plan 478
-    /// garlic-arrival attribution).
+    /// router-inbound dispatch producing a report (garlic-arrival
+    /// attribution).
     garlic_authenticated: u64,
     /// Garlic envelopes rejected at the authenticated-dispatch
     /// boundary, cumulative (category detail stays in the
@@ -380,7 +379,7 @@ pub struct RouterInboundDispatchReport {
     pub streaming_packets_accepted: usize,
     /// Number of inbound SYN-response (SYN-ACK) packets the target
     /// `StreamingManager` classified during this dispatch
-    /// (arrival count, Plan 478 handshake attribution).
+    /// (arrival count, handshake attribution).
     pub synack_observed: usize,
     /// Of the observed SYN-responses, how many transitioned an
     /// outbound connection to Established.
@@ -452,7 +451,7 @@ pub struct SamDestinationBridge {
     /// `EstablishedTunnel` per delivery. Production deployments
     /// install a real inbound-tunnel pool here.
     inbound_tunnel_factory: Option<Arc<dyn InboundTunnelFactory>>,
-    /// /§6 — optional router-backed network state for
+    /// Optional router-backed network state for
     /// remote-capable service Destinations. `None` for local-only
     /// / co-owned traffic (which keeps using `SamLocalProductFabric`
     /// material). Remote compose must explicitly select this state
@@ -900,7 +899,7 @@ impl SamDestinationBridge {
     /// checker can split-borrow the three disjoint private fields
     /// here, inside the impl block, because the access patterns
     /// resolve to direct field reads/writes that the compiler can
-    /// prove are disjoint. The pre-Plan-210 swap-and-restore
+    /// prove are disjoint. The former swap-and-restore
     /// pattern used `dummy_outbound_tunnel()` as a counted
     /// placeholder for `outbound_role`; that path is gone, so
     /// counted remote compose runs against the same
@@ -973,8 +972,7 @@ impl SamDestinationBridge {
     ///
     /// The bridge observes the canonical streaming / outbound role
     /// / dispatcher surface rather than the receiver mirror; this
-    /// is the path Plan 210 §G §7-§9 requires for remote-traffic
-    /// dispatch. The `LeaseSet2Store` is held on the canonical side
+    /// is the path remote-traffic dispatch requires. The `LeaseSet2Store` is held on the canonical side
     /// so any validated remote LeaseSet install follows the
     /// canonical outbound routing decision.
     ///
@@ -999,8 +997,8 @@ impl SamDestinationBridge {
         // Dispatch the envelope through the bridge's canonical
         // dispatcher using the canonical session_manager + identity
         // + lease_set2_store. The dispatcher authenticates the
-        // ECIES session, classifies the inbound payload blocks
-        //, and binds any validated remote
+        // ECIES session, classifies the inbound payload blocks,
+        // and binds any validated remote
         // LeaseSet2 to the canonical outbound routing pipeline.
         let local_id = self.identity.id();
         let local_static_secret = *self.identity.static_secret_bytes();
@@ -1038,7 +1036,7 @@ impl SamDestinationBridge {
 
     /// Read-only accessor for the bridge's diagnostic
     /// surface. The production composition reads this value before
-    /// and after a Garlic dispatch so the §14 tests can
+    /// and after a Garlic dispatch so the tests can
     /// observe a typed counter delta.
     pub fn diagnostics_snapshot(&self) -> &BridgeDiagnostics {
         &self.diagnostics
@@ -1432,7 +1430,7 @@ enum DequeuedPayloadOutcome {
 /// packet — SYN-ACKs, DATA, datagrams, undecodable bytes — keeps
 /// profile routing, so the working forward leg never moves. Any
 /// classification failure routes by profile (fail-closed to the
-/// pre-486 behavior).
+/// original behavior).
 pub(crate) fn classify_inbound_streaming_target(
     payload_bytes: &[u8],
     is_server: bool,
@@ -1753,8 +1751,8 @@ impl SamDestinationBridge {
     ///    target_streaming, remote_destination_hash, now_ms)`, where
     ///    the target is the canonical service `StreamingManager` for
     ///    client profiles and the receiver mirror for server profiles
-    ///    (Plan 213: the polled server loop accepts from the mirror
-    ///    through the same tested path as local traffic; Plan 486:
+    ///    (the polled server loop accepts from the mirror
+    ///    through the same tested path as local traffic, and
     ///    a parked STREAM ACCEPT waiter additionally routes inbound
     ///    SYNs to the mirror);
     /// 6. normal SYN/SYN-ACK/DATA/ACK/close processing preserved;
@@ -2162,7 +2160,7 @@ impl SamDestinations {
     /// Resolves a peer destination hash to the locally-owned bridge's
     /// signed LeaseSet2 and NetDB key, validating the record through
     /// the canonical [`i2pr_netdb::ValidatedLeaseSet2`] gate before
-    /// returning it. Plan 149 §7 forbids a real external client from
+    /// returning it. A real external client is forbidden from
     /// installing peer LeaseSet2 routing manually; the SAM service
     /// owns the local directory and only hands out records it has
     /// validated itself.
@@ -2480,7 +2478,7 @@ fn restore_delivery(
 }
 
 /// Drives one outbound `TransportSendRequest` from one bridge
-/// into the peer bridge's receiver mirror using the full Plan 129
+/// into the peer bridge's receiver mirror using the full
 /// stack. The peer inbound tunnel is supplied by the caller (the
 /// daemon's `SamServiceState::streaming_pools`) because
 /// `EstablishedTunnel` does not implement `Clone` and the seam
@@ -2693,7 +2691,7 @@ pub enum InboundTunnelBuildError {
 
 /// Decodes a SAM public destination Base64 text into a
 /// `(DestinationId, SigningPublicKey, StaticPublicKey)` triple.
-/// Retained for backwards compatibility with the Plan 138
+/// Retained for backwards compatibility with the earlier
 /// test seam. Only X25519/type-4 Destinations carry the static key
 /// directly; ElGamal/type-0 Destinations return
 /// `StaticPublicKeyLength` so the caller resolves the active X25519 key
@@ -2835,7 +2833,7 @@ mod router_network_bridge_tests {
         assert_eq!(diagnostics.garlic_rejected(), 1);
         assert_eq!(diagnostics.payloads_dequeued(), 2);
         assert_eq!(diagnostics.streaming_accepted(), 1);
-        // The legacy Plan 210 counters are owned by their own call
+        // The legacy counters are owned by their own call
         // sites; outcome folding never moves them.
         assert_eq!(diagnostics.inbound_dispatched(), 0);
         assert_eq!(diagnostics.inbound_observations(), 0);
@@ -2974,7 +2972,7 @@ mod router_network_bridge_tests {
     fn unparked_client_syn_stays_canonical_no_listener() {
         // Same lane shape with no waiter parked: the SYN keeps
         // profile routing and fails closed on the canonical manager
-        // (the pre-486 behavior, locked as the diagnosis exhibit).
+        // (the original behavior, locked as the diagnosis exhibit).
         let (recipient, mut bridge) = plan486_bridge();
         bridge
             .receiver_streaming_mut()
@@ -3090,8 +3088,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn server_profile_ignores_parked_flag() {
-        // Server profiles feed the mirror with or without a waiter
-        //.
+        // Server profiles feed the mirror with or without a waiter.
         let (recipient, mut bridge) = plan486_bridge();
         bridge
             .receiver_streaming_mut()

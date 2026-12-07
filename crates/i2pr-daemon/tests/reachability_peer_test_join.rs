@@ -1,9 +1,9 @@
-//! 'S lane — a non-loopback bind can corroborate reachability from a
+//! The lane — a non-loopback bind can corroborate reachability from a
 //! peer test, attributed and counted once.
 //!
 //! Moved the router's own peer test beside the SSU2 service and Plan
 //! 550 joined its completed round trip to the runtime's reachability recorder.
-//! 'S registration prose predates both, so the wiring it asked for is
+//! The registration prose predates both, so the wiring it asked for is
 //! already in the tree. What was never executed is the **join's** own lane:
 //! the existing lanes drive `PeerTestOwner` and call the recorder by hand, and
 //! the existing guards pin source shapes. Neither proves that the production
@@ -71,7 +71,7 @@ const PEER_TEST_ABSENT: &str =
 
 /// The corroboration class a completed peer test contributes.
 ///
-/// 'S mask names it; the transport's own `corroboration_class` maps
+/// The mask names it; the transport's own `corroboration_class` maps
 /// `PeerTestResult` to 3, and the guard pins that mapping.
 const PEER_TEST_CLASS: u8 = 3;
 
@@ -337,7 +337,7 @@ fn the_owner_is_built_from_the_peer_test_key_alone() {
         "no startup service tunnel is enabled"
     );
 
-    // 'S construction is `enabled.then(|| PeerTestOwner::new(true))`;
+    // The construction is `enabled.then(|| PeerTestOwner::new(true))`;
     // the guard pins that the daemon passes this exact key and no other gate.
     let runtime = PeerTestRuntime::new(config.ssu2.peer_test);
     assert!(
@@ -578,7 +578,7 @@ fn the_default_posture_builds_no_owner_and_still_reaches_reachable() {
 
     // Today's route has three classes that do not need a peer test: the
     // operator's configured bind, a peer's authenticated observation and a
-    // validated path. Plan 559 adds a producer for a fourth class; it does
+    // validated path. The peer-test join adds a producer for a fourth class; it does
     // not remove or renumber any of them.
     let policy = ReachabilityPolicy::new(2, MIN_CONTRADICTION_FLOOR, DEFAULT_OBSERVATION_TTL, true);
     let mut tracker = ReachabilityTracker::new(policy).expect("tracker");

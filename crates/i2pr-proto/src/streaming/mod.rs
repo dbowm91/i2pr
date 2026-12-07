@@ -1,6 +1,6 @@
 //! I2P client payload framing and the Streaming protocol wire codec.
 //!
-//! Owns the normative Streaming wire form. The codec is kept
+//! This module owns the normative Streaming wire form. The codec is kept
 //! wire-only; state-machine and connection policy live in the
 //! `i2pr-client` streaming layer. The [`crate::streaming::payload`]
 //! module owns the protocol-6 client payload envelope that wraps every

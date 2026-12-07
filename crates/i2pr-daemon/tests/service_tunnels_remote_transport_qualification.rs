@@ -2,10 +2,10 @@
 //! positive external driver (Direction A).
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback.
-//! Mirrors the proven Plan 193 `streaming_tunnel_external.rs`
+//! Mirrors the proven `streaming_tunnel_external.rs`
 //! infrastructure (real one-hop builds, real tunnel/NetDB dispatch,
 //! authenticated SSU2, real LeaseSet2 lookup, real Streaming byte
-//! round-trip) and exercises the new Plan 202 manager-level seams:
+//! round-trip) and exercises the new manager-level seams:
 //!
 //! - [`ServiceTunnelManager::install_router_delivery`] registers the
 //!   shared router-owned delivery capability;
@@ -862,7 +862,7 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
 
     // Direction A: i2pr StreamingManager -> i2pd STREAM. The full
     // Streaming byte round-trip is proven by the streaming
-    // tunnel external driver; Plan 202 focuses on the manager-level
+    // tunnel external driver; this driver focuses on the manager-level
     // surface (router_delivery installation + routing decision) so
     // the static checker can verify the typed capability is wired
     // end-to-end.
@@ -1032,8 +1032,8 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
     append_evidence(&evidence_dir, "remote-stream-established", "true");
 
     // Verify the typed delivery counters advance end-to-end: every
-    // positive observation Plan 202 §13 records has reached the
-    // counters snapshot. Plan 203 inherits this surface for the
+    // positive observation §13 records has reached the
+    // counters snapshot. The application drivers inherit this surface for the
     // positive remote HTTP + IRC application interop lane.
     let counters: i2pr_daemon::service_delivery::RemoteDeliveryCounters =
         capability.counters().await;

@@ -772,7 +772,7 @@ mod tests {
         out
     }
 
-    /// WP1's totality property: every published version string maps to a
+    /// Totality property: every published version string maps to a
     /// comparable value or to an explicit state, and no input panics.
     #[test]
     fn every_version_string_maps_to_a_value_or_an_explicit_state() {

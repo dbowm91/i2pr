@@ -14,12 +14,12 @@
 //!   and returns accounting to baseline on EOF;
 //! - generic client tunnel accepts raw bytes through the manager;
 //! - server-tunnel persistent destination identity survives a
-//!   full manager rebuild (Plan 175 invariant, also a Plan 181
+//!   full manager rebuild (the persistence invariant, also a
 //!   §5.1 row).
 //!
-//! The Plan 181 §6 remote independent-router rows remain classified
+//! The §6 remote independent-router rows remain classified
 //! `m6-mixed-router-streaming-blocker` (retained M6 debt, not this
-//! suite); see `plans/closure/service-tunnels/181-status.md` once written.
+//! suite's to close).
 
 #![forbid(unsafe_code)]
 

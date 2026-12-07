@@ -11,7 +11,7 @@
 //! `i2pr_daemon` library internals.
 //!
 //! The example is **not** a production daemon path; it deliberately
-//! skips the identity/bootstrap pipeline. Per Plan 149 the
+//! skips the identity/bootstrap pipeline. The
 //! `SESSION CREATE` handler self-composes its own destination
 //! runtime from SAM protocol commands alone, so no router
 //! identity is required.

@@ -1,9 +1,9 @@
-//! / §6 — M6 i2pd mixed-router Streaming qualification:
+//! M6 i2pd mixed-router Streaming qualification:
 //! local-product foundation.
 //!
 //! Streaming packets traverse the real mixed-router destination path
-//! proven by Plan 187 (local destination message plane) and Plan 190
-//! (reply-path tunnel-id corrective). The streaming layer is the
+//! proven by the local destination message plane and the
+//! reply-path tunnel-id corrective. The streaming layer is the
 //! existing `i2pr_client::streaming` core; the destination tunnel
 //! plane is the existing `i2pr_tunnel` chain. No new wire-level
 //! construction is added for the deferred Streaming pass — every
@@ -268,7 +268,7 @@ impl StreamingSide {
 
 /// Drives one `TransportSendRequest` from `sender` to `receiver`
 /// through the bounded local_delivery seam using real outbound and
-/// inbound destination-owned tunnels. Plan 144 §3 keeps the
+/// inbound destination-owned tunnels. The seam keeps the
 /// receiver-side canonical StreamingManager alive across the call by
 /// extracting it under `mem::replace`, returning it after `deliver`.
 /// The canonical manager is the receiver's outbound manager (the

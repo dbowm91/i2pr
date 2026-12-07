@@ -45,7 +45,7 @@
 //!   ACK/Address/DateTime/Padding/Termination packets never elicit an
 //!   ACK response on their own, which provably avoids ACK-of-ACK
 //!   loops (tested).
-//! - **Plan 522**: the specification's *immediate-ACK request* is the
+//! - The specification's *immediate-ACK request* is the
 //!   one exception to that rule, and it is honoured exactly as both
 //!   pinned references honour it -- without consulting the block
 //!   classification. i2pd marks the session as having received data
@@ -67,9 +67,9 @@
 //!   event; the session's packet-number start remains the
 //!   caller-supplied initial value.
 //! - Relay and peer-test blocks are decoded into typed opaque events;
-//!   their state machines belong to Plan 160. Path
+//!   their state machines belong to their role owners. Path
 //!   challenge/response blocks are decoded into typed events with
-//!   queue helpers; endpoint migration policy belongs to Plan 159 and
+//!   queue helpers; endpoint migration policy is decided elsewhere and
 //!   no migration occurs here.
 //! - Outbound control blocks (path challenge/response, termination)
 //!   are single-shot: a lost control packet is not automatically
@@ -282,8 +282,8 @@ pub struct SessionCounters {
 /// One semantic effect of an authenticated inbound data packet.
 ///
 /// Relay/peer-test payloads are opaque bounded evidence; their state
-/// machines belong to Plan 160. Path validation plumbing is exposed
-/// here while migration policy stays in Plan 159.
+/// machines belong to their role owners. Path validation plumbing is
+/// exposed here while migration policy stays outside this type.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SessionEvent {
     /// One complete I2NP message delivered exactly once (reassembled
@@ -327,7 +327,7 @@ pub enum SessionEvent {
         /// Raw congestion flags.
         flags: u8,
     },
-    /// A relay request block was observed (Plan 160 owns semantics;
+    /// A relay request block was observed (the introducer table owns semantics;
     /// the caller feeds it to the introducer table after this
     /// authenticated handoff).
     RelayRequest(RelayRequestBlock),
@@ -340,7 +340,7 @@ pub enum SessionEvent {
     /// A nonzero relay tag was observed.
     RelayTag(u32),
     /// A peer-test block was observed with its full authenticated
-    /// contents (Plan 160 table input; signature/freshness/role checks
+    /// contents (peer-test table input; signature/freshness/role checks
     /// happen there, never here).
     PeerTest(PeerTestBlock),
     /// An authenticated peer reported the address at which it sees us.
@@ -865,7 +865,7 @@ impl Ssu2Session {
         self.counters
     }
 
-    /// Notes an authenticated path migration after the Plan 159
+    /// Notes an authenticated path migration after the
     /// [`crate::path::PathValidator`] promoted a candidate on matching
     /// proof.
     ///
@@ -1256,7 +1256,7 @@ impl Ssu2Session {
                 self.counters.acks_sent = self.counters.acks_sent.saturating_add(1);
             }
         }
-        // Termination, path, and Plan 160 relay/peer-test controls
+        // Termination, path, and relay/peer-test controls
         // next (bounded, one per packet to keep datagrams small and
         // deterministic).
         if let Some(control) = self.queued_controls.pop_front() {
@@ -1745,7 +1745,7 @@ impl Ssu2Session {
         // here. The independent implementation never updates its
         // initiator destination ID from SessionCreated, so genuine
         // Alice-to-Bob data arrives with a stale destination ID (proven
-        // against exact-pinned i2pd 2.61.0 in Plan 161 direction B).
+        // against exact-pinned i2pd 2.61.0).
         // The runtime routes by strict ID first and only falls back to
         // endpoint-scoped delivery when exactly one session serves the
         // source; authenticity still comes from the AEAD open below over
@@ -3057,8 +3057,8 @@ mod tests {
         let (mut alice, mut bob) = test_session_pair();
         // Simulate the independent initiator's stale destination ID:
         // Alice seals with a destination Bob never advertised, yet the
-        // payload must still authenticate and deliver (Plan 161
-        // direction B against exact-pinned i2pd 2.61.0).
+        // payload must still authenticate and deliver (against
+        // exact-pinned i2pd 2.61.0).
         alice.remote_conn_id = 0xdead_beef_dead_beef;
         alice
             .queue_new_token(1_700_000_030, 0x0102_0304_0506_0708)

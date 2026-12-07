@@ -14,7 +14,7 @@ use crate::limits::check_str;
 pub const AUTHENTICATE_METHOD: &str = "Authenticate";
 /// Supported I2PControl API version for this workstream.
 pub const SUPPORTED_API_VERSION: u32 = 1;
-/// Random bytes per opaque token (donor bounded behavior, Plan 287).
+/// Random bytes per opaque token (donor bounded behavior).
 pub const TOKEN_BYTES: usize = 32;
 /// Finite monotonic token lifetime in seconds (one day).
 pub const TOKEN_LIFETIME_SECS: u64 = 86_400;

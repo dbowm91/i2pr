@@ -1,11 +1,11 @@
 //! Local zero-hop LeaseSet2 lifecycle tests.
 //!
-//! Narrowly named Plan 172 suite (not an overload of the Plan 169
-//! files). Every test binds the listener to `127.0.0.1:0` and drives
+//! Narrowly scoped zero-hop suite (not an overload of the broader
+//! I2CP suites). Every test binds the listener to `127.0.0.1:0` and drives
 //! behavior only through TCP/I2CP inputs after startup, plus direct
 //! runtime-neutral checks for option projection and pool bounds.
 //!
-//! Covered Plan 172 §14 items:
+//! Covered items:
 //! 1. empty RequestVariableLeaseSet never emitted for zero-hop;
 //! 2. session not usable before CreateLeaseSet2 commits;
 //! 11. allowZeroHop=false + length 0 rejects;

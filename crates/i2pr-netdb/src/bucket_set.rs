@@ -1,8 +1,8 @@
-//! §5: the floodfill-indexed Kademlia routing table.
+//! The floodfill-indexed Kademlia routing table.
 //!
 //! The table replaces the flat, undifferentiated peer map with a
 //! bounded, day-keyed Kademlia structure over the **floodfill set
-//! only**. Three properties make it different from the Plan 103
+//! only**. Three properties make it different from the flat
 //! [`RouterInfoStore`](crate::store::RouterInfoStore):
 //!
 //! 1. **Only floodfills are indexed.** A peer whose own signed

@@ -1,5 +1,5 @@
 //! Daemon-owned destination LeaseSet2 and Garlic routing
-//! coordinator (extended by Plan 190 with the typed inbound-gateway
+//! coordinator (with the typed inbound-gateway
 //! route adapter).
 //!
 //! The coordinator connects the existing destination message plane to
@@ -11,7 +11,7 @@
 //!  -> real exploratory outbound tunnel (existing composition)
 //!  -> reference floodfill
 //!  -> reply via real exploratory inbound tunnel
-//!     (Plan 190: reply path derives from typed InboundGatewayRoute
+//!     (the reply path derives from typed InboundGatewayRoute
 //!      so the encoded DatabaseLookup advertises the remote gateway
 //!      receive id, not the local endpoint id)
 //!  -> signed Standard LeaseSet2 validation (existing validators)
@@ -24,8 +24,8 @@
 //! - one bounded authoritative [`i2pr_netdb::RouterInfoStore`]
 //!   populated only by validated signed RouterInfo records; the live
 //!   LeaseSet2 lookup path never consults the placeholder
-//!   empty store (Plan 187 §5 drives
-//!   [`crate::netdb_seam::NetDbSeam::begin_lease_set2_lookup_with_store`]);
+//!   empty store; the live lookup enters through
+//!   [`crate::netdb_seam::NetDbSeam::begin_lease_set2_lookup_with_store`];
 //! - bootstrap traverses the same parser/signature/freshness
 //!   validation used for ordinary records before eligibility;
 //! - floodfill selection reuses the existing
@@ -106,8 +106,7 @@ pub const MIN_LS2_PUBLICATION_INTERVAL_MS: u64 = 1_000;
 /// inspection.
 pub const MAX_RETAINED_LS2_PUBLICATION_ACKS: usize = 8;
 /// How long a pending local LeaseSet2 publication waits for its
-/// correlated `DeliveryStatus` before it is reaped, in milliseconds
-///.
+/// correlated `DeliveryStatus` before it is reaped, in milliseconds.
 pub const LS2_PUBLICATION_ACK_DEADLINE_MS: u64 = 30_000;
 /// Maximum lookup retries before the coordinator reports peer-exhausted.
 pub const MAX_LEASE_LOOKUP_RETRIES: u32 = 3;
@@ -184,7 +183,7 @@ pub enum DestinationTunnelError {
     #[error("destination lookup was cancelled")]
     Cancelled,
     /// A counted remote row attempted to use local zero-hop tunnel
-    /// material (Plan 187 §4 forbids `LocalZeroHop` for counted i2pr
+    /// material (`LocalZeroHop` is forbidden for counted i2pr
     /// remote evidence).
     #[error("counted remote row requires real tunnel material, not local zero-hop")]
     LocalZeroHopForCountedPath,
@@ -552,8 +551,8 @@ pub enum ReplyPathDerivationError {
     /// happens.
     ZeroTunnelId,
     /// The derived path's tunnel id was *equal* to the local
-    /// receive tunnel id. That is the exact defect Plan 190 fixes
-    /// and is preserved as a typed boundary so callers cannot
+    /// receive tunnel id. That is the exact defect this variant names,
+    /// kept as a typed boundary so callers cannot
     /// silently regress.
     LocalIdUsedAsReplyTunnel,
 }
@@ -635,7 +634,7 @@ pub struct DestinationTunnelCoordinator {
     /// The bounded per-peer participation ledger for the
     /// router's own build-hop selection.
     hop_participation: i2pr_netdb::ParticipationLedger,
-    /// The Plan 488 diversity rules the ordinary build-hop
+    /// The diversity rules the ordinary build-hop
     /// selection honours.
     hop_diversity: crate::destination_peers::HopDiversityPolicy,
     /// The live owner of the peer-eligibility receipts. The
@@ -700,7 +699,7 @@ impl DestinationTunnelCoordinator {
     /// the live peer-knowledge reconcile, and `RouterInfoStore::insert`
     /// **refuses** at the quota and never evicts -- so a store that filled
     /// up would refuse every new peer, permanently. The prune is the tree's
-    /// own explicit-prune operation (Plan 103 §3.4: *explicit prune over
+    /// own explicit-prune operation (*explicit prune over
     /// silent eviction*), so the store turns over instead of freezing.
     ///
     /// The window is supplied by the caller so the daemon has exactly one
@@ -800,7 +799,7 @@ impl DestinationTunnelCoordinator {
     /// ingest transitions) cannot distinguish "no response"
     /// from "response rejected at the seam".
     ///
-    /// The label is the boundary key from the §G
+    /// The label is the boundary key from the
     /// inspection order:
     ///
     /// ```text
@@ -1605,7 +1604,7 @@ impl DestinationTunnelCoordinator {
     }
 
     /// Reports tunnel loss during a lookup as a typed retry/failure.
-    /// The caller may request replacement through Plan 185 policy;
+    /// The caller may request replacement through the replacement policy;
     /// the coordinator never silently falls back to direct transport.
     pub fn note_tunnel_loss(&mut self, request_id: u64) -> Result<(), DestinationTunnelError> {
         let pending = self

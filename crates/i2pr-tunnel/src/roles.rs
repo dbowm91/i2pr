@@ -1,6 +1,6 @@
 //! Runtime-neutral tunnel roles for the local data plane.
 //!
-//! §24 own the in-process role composition that drives
+//! This module owns the in-process role composition that drives
 //! a deterministic outbound tunnel chain and a deterministic
 //! outbound-to-inbound exploratory pair. The roles emit semantic
 //! router-delivery actions; a later runtime/composition layer
@@ -116,7 +116,7 @@ pub enum TunnelRoleError {
     #[error("tunnel is no longer usable")]
     TunnelUnavailable,
     /// The role received a byte-exact replay of a cell its
-    /// duplicate window already admitted (Plan 130 §9: the window
+    /// duplicate window already admitted (the window
     /// is an enforcement point, not a passive counter).
     #[error("duplicate tunnel data cell rejected by the replay window")]
     DuplicateCell,
@@ -315,7 +315,7 @@ impl OutboundGatewayRole {
     /// `TunnelDataMessage` cells addressed to the first hop, in
     /// canonical fragment order.
     ///
-    /// The Plan 116 fragmented cross-tunnel trajectory exercises
+    /// The fragmented cross-tunnel trajectory exercises
     /// this entry point so the data plane can carry a message
     /// that does not fit in one cell. Each returned
     /// `OBGWRouterDelivery` carries the same target router and
@@ -954,7 +954,7 @@ impl InboundGatewayRole {
     /// Wraps the supplied standard I2NP message in a
     /// `TunnelGatewayMessage` and emits the ordered
     /// `OutboundCell` set addressed to the next hop, one cell per
-    /// fragment. The Plan 116 fragmented cross-tunnel trajectory
+    /// fragment. The fragmented cross-tunnel trajectory
     /// uses this entry point when the inner I2NP message does
     /// not fit in one TunnelData cell.
     pub fn process_cells<R: CryptoRng + RngCore>(
@@ -1550,7 +1550,7 @@ mod tests {
 
     #[test]
     fn outbound_to_inbound_tunnel_trajectory_exact_bytes() {
-        // + §11: terminal closure trajectory. The
+        // Terminal closure trajectory. The
         // test executes OBGW -> outbound participant(s) -> OBEP
         // -> TunnelGateway construction -> IBGW -> inbound
         // participant(s) -> local inbound endpoint and asserts

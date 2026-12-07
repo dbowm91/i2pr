@@ -22,7 +22,7 @@
 //!   values are single-line and never folded);
 //!
 //! The parser does not buffer HTTP bodies. The body is moved
-//! through the same stream via the shared Plan 174 byte pump; the
+//! through the same stream via the shared byte pump; the
 //! caller is responsible for transferring any same-read body bytes
 //! (returned as [`HttpRequestHead::initial_body_bytes`]) to the
 //! pump.

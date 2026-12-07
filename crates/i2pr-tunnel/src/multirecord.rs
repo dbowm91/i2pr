@@ -1,6 +1,6 @@
 //! Multi-record short tunnel-build construction surface.
 //!
-//! §17 own the typed representation, fake-record
+//! This module owns the typed representation, fake-record
 //! construction, raw-ChaCha20 per-record transform, creator request
 //! preprocessing, deterministic per-hop processing, creator reply
 //! postprocessing, exact STBM/OTBRM one-byte-count payload codec,
@@ -708,7 +708,7 @@ pub(crate) fn validate_role_topology(
 }
 
 /// Validates the intermediate tunnel-id forwarding chain for a
-/// short tunnel build. Plan 114 §4.4 requires that every
+/// short tunnel build. Every
 /// non-terminal hop's `next_tunnel` equals the following hop's
 /// `receive_tunnel`; a role-valid path that violates this
 /// invariant cannot form a coherent forwarding chain and must be
@@ -835,14 +835,14 @@ impl fmt::Debug for PreparedShortBuildMessage {
 
 /// Prepares one multi-record short tunnel-build message from a
 /// validated path and the supplied per-hop static encryption keys.
-/// Each real hop is sealed individually through the Plan 109
+/// Each real hop is sealed individually through the
 /// EciesX25519 primitive; the per-hop records are then shuffled
 /// into the assigned slots and the creator preprocessing applies
 /// the iterative ChaCha20 transforms so each hop only sees its own
 /// record at its stage.
 ///
 /// Inbound construction uses the deployed-reference-compatible
-/// originator-fake policy selected by Plan 113. The real request
+/// originator-fake policy the deployed references use. The real request
 /// plaintext remains the normal fixed fields + Mapping + padding;
 /// the creator key is carried only by the dedicated originator fake.
 #[allow(clippy::too_many_arguments)]
@@ -993,10 +993,9 @@ pub struct MultiRecordHopSpec<'a> {
     pub static_encryption_key: &'a [u8; EPHEMERAL_KEY_LEN],
     /// Hop role.
     pub role: HopRole,
-    /// Explicit per-hop receive tunnel identifier. Plan 111
-    /// defect 6: each hop has its own nonzero receive tunnel id
-    /// that is independent from any router hash and from any other
-    /// hop's id.
+    /// Explicit per-hop receive tunnel identifier. Each hop has its own
+    /// nonzero receive tunnel id, independent from any router hash and
+    /// from any other hop's id.
     pub receive_tunnel: crate::identity::TunnelId,
     /// Explicit per-hop next tunnel identifier. The value is
     /// independent from the next router hash and from any other

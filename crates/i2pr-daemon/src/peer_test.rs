@@ -1,5 +1,4 @@
-//! Bounded I2NP peer testing, and this router's **own** peer test
-//!.
+//! Bounded I2NP peer testing, and this router's **own** peer test.
 //!
 //! A peer-testing message carries a message identifier and a timestamp. The
 //! responder echoes both unchanged; the originator matches the echoed

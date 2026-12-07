@@ -1283,7 +1283,7 @@ fn outbound_request_emits_i2cp_data_body_short_transport_envelope() {
     // 1. The envelope must be the 9-byte short-transport form, never
     // the 16-byte standard form. `decode_standard` must reject with
     // a wire-format error (this proves we did not regress to the
-    // pre-Plan-192 standard-header form).
+    // the 16-byte standard-header form).
     // Encode the inner envelope using the i2pd-compatible 9-byte
     // short-transport form and decode it back to prove
     // round-trip integrity.
@@ -1540,11 +1540,9 @@ fn plan201_g_note_lookup_boundary_rejects_unknown_labels() {
 // `DestinationOutboundRole`. After the transfer the registry must
 // report `outbound_len() == 0` for that slot, and a second
 // `remove_outbound` against the same slot must return `None`. The
-// pre-Plan-217 destination driver ran a duplicate
-// `remove_outbound` + assertion block after the transfer, which
-// panicked at `outbound_len() == 0`. The unit row locks the
-// transfer-once invariant so any future regression is caught
-// locally without an external Java run.
+// `remove_outbound` + assertion block after the transfer would panic at
+// `outbound_len() == 0`. The unit row locks the transfer-once invariant so
+// any future regression is caught locally without an external Java run.
 // ---------------------------------------------------------------------
 
 #[test]
@@ -1597,7 +1595,7 @@ fn plan217_outbound_role_transfer_once_invariant() {
 
     // Second remove_outbound against the same slot must return None —
     // the slot is gone, not silently retained. This is the regression
-    // the duplicate-block assert hit before Plan 217.
+    // a duplicate block would hit.
     assert!(
         registry.remove_outbound(slot).is_none(),
         "Plan 217 §6.A: second transfer of the same slot must be a typed None, not a panic or silent duplicate"
@@ -1610,13 +1608,10 @@ fn plan217_outbound_role_transfer_once_invariant() {
 }
 
 // ---------------------------------------------------------------------
-// 9 historical note: the 16 Plan 219 typed-fact unit
-// rows lived here alongside the removed production surface. They
-// were deleted in the same commit that moved classification out of
-// production source. The corrected P220 tri-state classifier owns
-// its own unit rows in `java_tunnel_external.rs` (ordinary
-// workspace floor, no external environment).
-// ---------------------------------------------------------------------
+// Nothing to test here: typed-fact classification was moved out of
+// production source, and the tri-state classifier that owns it keeps
+// its unit rows in `java_tunnel_external.rs` (ordinary workspace floor,
+// no external environment).
 
 // ---------------------------------------------------------------------
 // The publish-and-acknowledge loop's publication

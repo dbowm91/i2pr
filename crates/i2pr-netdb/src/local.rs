@@ -3,7 +3,7 @@
 //! Owns the local signed RouterInfo. The builder borrows
 //! the persistent [`RouterIdentityBundle`] long enough to sign the
 //! record; it never clones private key material and never retains the
-//! bundle across calls. The Plan 101 NTCP2 activation guard is
+//! bundle across calls. The NTCP2 activation guard is
 //! observed: a normal daemon must not advertise NTCP2 or any other
 //! unqualified transport, so the local RouterInfo carries zero
 //! `RouterAddress` entries.
@@ -108,8 +108,8 @@ impl BandwidthClass {
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum LocalRouterInfoError {
     /// The supplied `RouterAddress` carries a transport style that is
-    /// forbidden under the current Plan 101 daemon-activation guard.
-    /// The Plan 103 local RouterInfo must not advertise any transport.
+    /// forbidden under the current daemon-activation guard.
+    /// The local RouterInfo must not advertise any transport.
     #[error("forbidden transport style {style} for local router info")]
     ForbiddenTransport {
         /// The transport style string the caller attempted to add.
@@ -226,7 +226,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// Constructs the local signed RouterInfo using the supplied
     /// publication time and options mapping.
     ///
-    /// Per Plan 103 §4.2 and Plan 101 authority, the local RouterInfo
+    /// By policy, the local RouterInfo
     /// carries zero `RouterAddress` entries. Attempting to inject an
     /// address is rejected; the builder is intentionally not generic
     /// over addresses so callers cannot accidentally advertise an
@@ -715,7 +715,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         // `Mapping` is already validated by the codec; the local
         // builder just needs to refuse forbidden capability flags.
         if let Some(caps) = options.get("caps") {
-            // The Plan 101 authority forbids advertising floodfill,
+            // The same authority forbids advertising floodfill,
             // bandwidth tiering, or unreviewed transport capability
             // letters. Refuse the obvious false-advertising flags.
             for forbidden in ['f', 'B', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'U', 'X'] {
@@ -880,7 +880,7 @@ pub struct LocalRouterInfoSummary {
     pub router_hash: RouterHash,
     /// Number of `RouterAddress` entries.
     ///
-    /// Zero for the ordinary builder's record under Plan 103; one for the
+    /// Zero for the ordinary builder's record; one for the
     /// Addressed builder's record.
     pub address_count: usize,
     /// Publication timestamp carried by the local RouterInfo.
@@ -1405,7 +1405,7 @@ mod tests {
         assert!(local.router_info().addresses().is_empty());
     }
 
-    /// /ADR 0030: the proof-gated builder emits exactly `fR` —
+    /// ADR 0030: the proof-gated builder emits exactly `fR` —
     /// the appended `R` is the only widening over the plain path.
     #[test]
     fn reachable_builder_emits_exactly_f_r_with_proof() {
@@ -1465,7 +1465,7 @@ mod tests {
         ));
     }
 
-    /// /ADR 0030: the proof does not launder caller bytes. Any
+    /// ADR 0030: the proof does not launder caller bytes. Any
     /// forbidden letter in the input options — including `R` itself —
     /// is rejected on both floodfill builders before anything is
     /// appended, so tiers and all other letters stay forbidden.
@@ -1506,7 +1506,7 @@ mod tests {
         }
     }
 
-    /// /ADR 0030: without proof there is no `R`. The
+    /// ADR 0030: without proof there is no `R`. The
     /// reachable builder requires the proof argument by type, so this
     /// row pins the plain builder's output at exactly `f`.
     #[test]

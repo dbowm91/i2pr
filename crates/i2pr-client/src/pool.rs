@@ -1,6 +1,6 @@
 //! Destination-owned tunnel pool policy.
 //!
-//! /§6 requires destination-specific pool ownership without forking
+//! Destination policy requires destination-specific pool ownership without forking
 //! tunnel cryptography or the data plane. The pool below reuses the shared
 //! bounded container [`BoundedTunnelPool`] from `i2pr-tunnel` (the exploratory
 //! pool's slot lifetime, expiry, activation ownership, and failure accounting)
@@ -113,8 +113,8 @@ pub struct DestinationTunnelPool {
     /// shared pool registrations are keyed by the creator tunnel
     /// id, which is a distinct allocator draw from the local
     /// endpoint id the data plane and the owner table key on
-    /// (Plan 478: mixing the two deafened all tunneled service
-    /// inbound after the first pool refresh). This map is the
+    /// (mixing the two deafened all tunneled service inbound after
+    /// the first pool refresh). This map is the
     /// single durable translation; it is maintained on every
     /// insert and every removal path.
     inbound_local_receive: BTreeMap<TunnelSlot, TunnelId>,
@@ -449,7 +449,7 @@ impl DestinationTunnelPool {
     }
 
     /// Established remote outbound tunnels held ready beyond the base
-    /// quantity target (Plan 296 standby; see
+    /// quantity target (standby; see
     /// [`Self::standby_inbound`]).
     pub fn standby_outbound(&self) -> usize {
         self.inner
@@ -895,8 +895,8 @@ mod tests {
         // Base target 2 plus backup 2 holds two standby
         // inbound tunnels; failing base tunnels promotes standby
         // (usability on the base target preserved) while failures
-        // still count toward the replacement threshold. Plan 487 WP4
-        // adds one replacement headroom slot past base plus backup: the
+        // still count toward the replacement threshold. One replacement
+        // headroom slot past base plus backup exists because the
         // tunnel that replaces an expiring lease has to be admissible
         // while that lease's tunnel is still alive.
         let config =
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(pool.standby_outbound(), 0);
         assert_eq!(pool.standby_promotions(), 0);
         assert!(pool.is_usable(0));
-        // The effective target plus the WP4 replacement headroom
+        // The effective target plus the replacement headroom
         // bounds registration: one more inbound tunnel stands by, and
         // the next has nowhere to stand by.
         assert!(

@@ -112,7 +112,7 @@ pub struct ReseedSummary {
     pub rejected_filename: usize,
     /// Records rejected for decode failure.
     pub rejected_decode: usize,
-    /// Records rejected for Plan 103 validation.
+    /// Records rejected by validation.
     pub rejected_validation: usize,
 }
 
@@ -132,7 +132,7 @@ impl From<&ReseedBundleReport> for ReseedSummary {
     }
 }
 
-/// The Plan 104 reseed ingestor. The type holds only the trust set
+/// The reseed ingestor. The type holds only the trust set
 /// and limits; every run consumes fresh state from the store.
 #[derive(Debug)]
 pub struct ReseedIngestor<'a> {

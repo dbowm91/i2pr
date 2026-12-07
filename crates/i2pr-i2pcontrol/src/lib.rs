@@ -9,8 +9,8 @@
 //! It owns no sockets, no Tokio tasks, no timers, no filesystem access, no
 //! token storage, no clocks, no router state, no transport internals, no
 //! NetDB stores, no tunnel pools, and no service runtimes. `i2pr-daemon`
-//! adapts this contract to router state; later capability plans own the
-//! listeners, persistence, and backends.
+//! adapts this contract to router state; the listeners, persistence, and
+//! backends belong to the daemon.
 //!
 //! Frozen references (see `docs/provenance/proposal-170-manifest.md`):
 //! - Proposal 170 revision 2026-05-20.

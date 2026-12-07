@@ -8,14 +8,14 @@
 //! operation exposed is [`DestinationIdentity::sign`].
 //!
 //! Adds a parallel client-owned capability surface. The router-owned
-//! mode retains the [`DestinationIdentity`] seam unchanged so Plan 149 /
-//! SAM regressions continue to share one private identity allocation
+//! mode retains the [`DestinationIdentity`] seam unchanged so SAM
+//! regressions continue to share one private identity allocation
 //! between the runtime and the SAM bridge. The client-owned mode is
 //! capability-oriented: the public [`Destination`] plus an [`InboundDecryptionCapability`]
 //! that proves the client supplied the matching X25519 private decryption
 //! material. The destination signing private key never enters the
-//! client-owned path; Plan 163 §2 documents this as an architectural
-//! invariant.
+//! client-owned path. That separation is an architectural invariant,
+//! not an implementation accident.
 
 use core::fmt;
 use core::ops::Deref;
@@ -66,7 +66,7 @@ pub const DESTINATION_LEGACY_PUBLIC_LENGTH: usize = 256;
 /// Destinations: `384 - 256 - 32 = 96`.
 pub const DESTINATION_LEGACY_PADDING_LENGTH: usize = 96;
 /// Legacy X25519 Destination padding (`384 - 32 - 32 = 320`). Retained only
-/// for exact-byte reconstruction of pre-Plan-223 persisted v1 service
+/// for exact-byte reconstruction of legacy persisted v1 service
 /// records; new router-owned Destinations must not use it.
 pub const DESTINATION_X25519_PADDING_LENGTH: usize = 320;
 
@@ -102,7 +102,7 @@ impl DestinationId {
 /// Requires the runtime to differentiate two ownership modes
 /// without duplicating the destination stack. Router-owned destinations
 /// (SAM, local SAM-generated private destinations) keep their signing key
-/// inside the runtime; client-owned destinations (I2CP, future plan hooks)
+/// inside the runtime; client-owned destinations (I2CP, future daemon hooks)
 /// never see the destination signing private key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationOwnership {
@@ -159,7 +159,7 @@ impl DestinationPublic {
         // legacy I2P 0.6 era field. Every modern reference client
         // (Java I2P 2.13.0, go-i2cp, i2pd) ships ElGamal (type 0)
         // here even when the LeaseSet2 install path uses X25519
-        // (type 4) encryption. The Plan 166 `install_client_lease_set2`
+        // (type 4) encryption. The `install_client_lease_set2`
         // path is the actual X25519 enforcement point; the runtime
         // destination identity accepts both ElGamal (legacy 256-byte
         // public-key slot, contents unused) and X25519 (32-byte
@@ -340,8 +340,8 @@ impl Deref for InboundDecryptionRef<'_> {
 
 /// Owner of one local destination's public structure and private key material.
 ///
-/// The type is deliberately non-`Clone`: Plan 120 §2 invariant 3 forbids two
-/// local destinations from implicitly sharing private key objects.
+/// The type is deliberately non-`Clone`: two local destinations must never
+/// implicitly share private key objects.
 pub struct DestinationIdentity {
     id: DestinationId,
     destination: Destination,
@@ -429,12 +429,12 @@ impl DestinationIdentity {
         })
     }
 
-    /// Deterministic test/compat constructor preserving the pre-Plan-223
+    /// Deterministic test/compat constructor preserving the legacy
     /// X25519 Destination shape (type 4, 32-byte slot, 320-byte padding).
     ///
-    /// Retained only so pre-Plan-223 persisted v1 service records reconstruct
-    /// byte-identical Destinations on load (Plan 223 §15: no silent
-    /// regeneration of a different public identity). New router-owned
+    /// Retained only so legacy persisted v1 service records reconstruct
+    /// byte-identical Destinations on load: a load must never silently
+    /// regenerate a different public identity. New router-owned
     /// Destinations must use [`Self::from_explicit_parts`]/[`Self::generate`].
     /// Do not use for new identities.
     pub fn from_private_bytes_legacy_x25519(
@@ -497,8 +497,8 @@ impl DestinationIdentity {
     /// standard Java I2P `PrivateKeyFile` format (and i2pd's
     /// `IdentityEx`/`PrivateKeys`) populate the encryption public field
     /// with random bytes for destinations (the encryption field is
-    /// unused for end-to-end traffic). Plan 146 documents and pins this
-    /// tolerance. Only the structural parse and the
+    /// unused for end-to-end traffic). That tolerance is deliberate and
+    /// pinned by test. Only the structural parse and the
     /// `signing_public == EdDSA(signing_seed)` invariant are enforced.
     pub fn from_imported(
         destination: Destination,
@@ -578,9 +578,8 @@ impl DestinationIdentity {
     }
 
     /// Computes a static-static X25519 shared secret with the supplied peer
-    /// public key. Plan 121 consumes this seam for the ECIES Garlic session
-    /// layer; Plan 120 exposes it only so the static key has one documented
-    /// owner.
+    /// public key. The ECIES Garlic session layer consumes this seam; it is
+    /// exposed only so the static key has one documented owner.
     pub fn diffie_hellman(
         &self,
         peer: &[u8; X25519_KEY_LENGTH],
@@ -622,8 +621,8 @@ pub enum DestinationIdentityError {
     #[error("destination identity codec rejected: {0}")]
     Codec(#[from] CodecError),
     /// The supplied signing seed did not derive a public key equal to the
-    /// embedded destination signing public key. Plan 146 describes this
-    /// as the only structural invariant the SAM import path enforces.
+    /// embedded destination signing public key. This is the only structural
+    /// invariant the SAM import path enforces.
     #[error("destination signing seed inconsistent with embedded signing public key")]
     ImportSigningKeyMismatch,
     /// The destination signing key type is outside the supported set.
@@ -679,7 +678,7 @@ mod tests {
 
     #[test]
     fn generated_identity_exposes_x25519_and_ed25519_public_material() {
-        // /F2: generated Destination uses legacy ElGamal/type 0
+        // Generated Destination uses legacy ElGamal/type 0
         // identity material while LS2/X25519 stays independent.
         let identity = identity_for(1);
         assert_eq!(

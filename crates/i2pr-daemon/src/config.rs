@@ -202,8 +202,8 @@ struct RawNtcp2Config {
     /// occupy — and it publishes nothing on its own: the runtime still has
     /// to produce an address that matches the socket it actually bound.
     ///
-    /// This key is an **assertion**, not evidence. Until Plan 559's
-    /// corroboration lands, an address published under it is published
+    /// This key is an **assertion**, not evidence. No corroboration
+    /// mechanism exists yet, so an address published under it is published
     /// because the operator said the host is reachable, and the record says
     /// so. A wrong assertion costs the router its place in peers' NetDBs.
     #[serde(default = "default_ntcp2_publish_bound_address")]
@@ -355,7 +355,7 @@ struct RawReseedSource {
     tls_root_path: String,
 }
 
-/// Raw Plan 167 I2CP listener configuration.
+/// Raw I2CP listener configuration.
 ///
 /// M9 (Milestone 9) I2CP listens on the conventional `127.0.0.1:7654`
 /// loopback port. The listener is disabled by default; non-loopback
@@ -439,7 +439,7 @@ impl std::fmt::Debug for I2pControlPassword {
     }
 }
 
-/// Raw Plan 287 I2PControl service configuration.
+/// Raw I2PControl service configuration.
 ///
 /// The listener is disabled by default and loopback-only by default.
 /// `password` has no insecure factory default: enabling the service with an
@@ -571,8 +571,8 @@ impl Default for RawConsoleConfig {
 
 /// Raw managed-application runtime block.
 ///
-/// This block carries **only** an activation switch. Plan 369 §4 and invariant 9
-/// make the manager executable a distribution-owned sibling of the daemon, so
+/// This block carries **only** an activation switch. The manager executable is
+/// a distribution-owned sibling of the daemon, so
 /// there is deliberately no `command`, `path`, `binary`, or `args` field here:
 /// a configurable executable path would let a configuration file choose which
 /// process the router hands a trusted capability transport to, which is exactly
@@ -649,7 +649,7 @@ impl Default for RawSamConfig {
     }
 }
 
-/// Raw Plan 158 SSU2 runtime configuration.
+/// Raw SSU2 runtime configuration.
 ///
 /// The surface is intentionally narrow: protocol-tuning constants (token
 /// quotas, reassembly quotas, resend schedules) stay pinned in
@@ -803,8 +803,8 @@ impl Default for RawServiceTunnelsConfig {
     }
 }
 
-/// Raw `[service_tunnels.tls]` explicit TLS identity/trust policy
-///. The identity pair is optional (used as the client
+/// Raw `[service_tunnels.tls]` explicit TLS identity/trust policy.
+/// The identity pair is optional (used as the client
 /// certificate only when the loopback target requests client
 /// authentication); verification needs pinned end-entity
 /// certificates, explicit trust roots, or both — never ambient
@@ -869,7 +869,7 @@ struct RawServiceTunnelAlias {
     target: String,
 }
 
-/// Raw Plan 294 `[addressbook]` configuration.
+/// Raw `[addressbook]` configuration.
 ///
 /// Disabled by default. While disabled the subsystem never touches the
 /// filesystem; `state_dir` only resolves to a path.
@@ -929,7 +929,7 @@ impl Default for RawNewsConfig {
     }
 }
 
-/// Raw Plan 279 normal floodfill opt-in.
+/// Raw normal floodfill opt-in.
 ///
 /// The surface is a single intent boolean. It never carries advertisement
 /// authority: `enabled = true` only asks the daemon to evaluate normal-path
@@ -1084,8 +1084,8 @@ fn default_profile() -> String {
 }
 
 /// Smallest burst that fits one maximum NTCP2 data frame above the default
-/// control reserve: `ceil(65_537 * 100 / (100 - 10)) = 72_819` (Plan 484,
-/// branch (a)). The 64 KiB default could never construct a bandwidth-enabled
+/// control reserve: `ceil(65_537 * 100 / (100 - 10)) = 72_819`. The 64 KiB
+/// default could never construct a bandwidth-enabled
 /// NTCP2 owner, so no working configuration changes shape. Raising
 /// `control_reserve_percent` can push the required minimum above this
 /// default; that path stays fail-closed at NTCP2 construction time.
@@ -1298,10 +1298,10 @@ const fn default_console_enabled() -> bool {
 
 /// The managed-application runtime is off unless an operator turns it on.
 ///
-/// This is Plan 369 §5's activation switch. The default is `false` for the same
-/// reason SAM, I2CP, I2PControl, service tunnels, and the console are off by
-/// default: the feature is experimental, unsandboxed (Plan 369 §2 refuses
-/// `Secured` because no qualified backend exists), and must not be reachable
+/// This is the activation switch. The default is `false` for the same reason
+/// SAM, I2CP, I2PControl, service tunnels, and the console are off by
+/// default: the feature is experimental, unsandboxed (`Secured` is refused on
+/// a host with no qualified backend), and must not be reachable
 /// without an explicit operator decision.
 const fn default_app_runtime_enabled() -> bool {
     false
@@ -1680,7 +1680,7 @@ const fn default_service_tunnels_shutdown_timeout_ms() -> u64 {
     5_000
 }
 
-/// Normalized Plan 167 I2CP listener configuration.
+/// Normalized I2CP listener configuration.
 ///
 /// M9 I2CP listens on the conventional `127.0.0.1:7654` loopback port.
 /// `enabled = false` keeps the production daemon silent; integration
@@ -1745,7 +1745,7 @@ impl I2cpConfig {
     }
 }
 
-/// Normalized Plan 287 I2PControl HTTPS/JSON-RPC listener configuration.
+/// Normalized I2PControl HTTPS/JSON-RPC listener configuration.
 ///
 /// Disabled by default. The loopback default bind is `127.0.0.1:7650`
 /// with `::1` supported explicitly. Enabling with an empty or missing
@@ -1952,9 +1952,9 @@ pub struct NetDbConfig {
     pub min_floodfill_advertisers: usize,
     /// Whether the floodfill-indexed routing table is active.
     ///
-    /// The table is **off by default**. Plan 489 delivers the table and
-    /// the policy that draws from it; the participation phases that
-    /// follow wire it into the router.
+    /// The table is **off by default**. The table and the policy that
+    /// draws from it exist, but nothing wires them into the router's
+    /// participation paths yet.
     pub routing_table_enabled: bool,
     /// The maximum number of peers the routing table holds.
     pub routing_table_max_entries: usize,
@@ -2033,8 +2033,8 @@ pub struct NewsConfig {
 /// than pending: the shipped manager owns `EmptyCatalog`, so it yields no
 /// launch authority, and the protocol has no manager-receivable launch
 /// request for the daemon to send. The switch currently buys a supervised,
-/// bounded process and its health signal, nothing more. the WP5 evidence
-/// reaches applications only through the fixture manager, which is evidence
+/// bounded process and its health signal, nothing more. Evidence lanes reach
+/// applications only through the fixture manager, which is evidence
 /// tooling and unreachable from production.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AppRuntimeConfig {
@@ -2057,8 +2057,8 @@ fn normalize_app_runtime(raw: &RawAppRuntimeConfig) -> AppRuntimeConfig {
 /// Normalized router-console service configuration.
 ///
 /// The console is experimental, loopback-only, and disabled by default.
-/// There is no authentication field in this struct by design: Plan 357
-/// adds the browser security policy, and it must not be reachable through
+/// There is no authentication field in this struct by design: the browser
+/// security policy is compiled in, and it must not be reachable through
 /// configuration alone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsoleConfig {
@@ -2352,26 +2352,26 @@ pub struct Config {
     pub ssu2: Ssu2Config,
     /// I2CP listener settings.
     pub console: ConsoleConfig,
-    /// Managed-application runtime settings (Plan 369; disabled by default,
+    /// Managed-application runtime settings (disabled by default,
     /// no listener, distribution-owned manager binary).
     pub app_runtime: AppRuntimeConfig,
     pub i2cp: I2cpConfig,
     /// I2PControl listener settings.
     pub i2pcontrol: I2pControlConfig,
-    /// Service-tunnel settings (Plan 174; disabled, loopback-only,
+    /// Service-tunnel settings (disabled, loopback-only,
     /// no listener yet).
     pub service_tunnels: ServiceTunnelsConfig,
-    /// Address-book settings (Plan 294; disabled by default; no
+    /// Address-book settings (disabled by default; no
     /// filesystem effect while disabled).
     pub addressbook: crate::addressbook::AddressBookSubsystemConfig,
     /// Normal floodfill opt-in.
     pub floodfill: FloodfillConfig,
     /// Explicit global transport capacity and bandwidth-class policy.
     pub bandwidth: BandwidthConfig,
-    /// Operator-controlled transit participation posture (Plan 492; default
+    /// Operator-controlled transit participation posture (default
     /// off, never advertised).
     pub transit: TransitConfig,
-    /// Operator-controlled exploratory build posture (Plan 505; default off,
+    /// Operator-controlled exploratory build posture (default off,
     /// never advertised).
     pub exploratory: ExploratoryConfig,
 }
@@ -2388,7 +2388,7 @@ pub enum SamProductMode {
     LocalOnly,
 }
 
-/// Normalized Plan 279 normal floodfill opt-in.
+/// Normalized normal-path floodfill opt-in.
 ///
 /// This is intent, not authority: `enabled = true` asks the daemon to
 /// evaluate normal-path eligibility on every bounded tick. The
@@ -2531,7 +2531,7 @@ pub struct ServiceTunnelsConfig {
     /// Validated static alias table.
     pub aliases: i2pr_service_tunnels::StaticAliasTable,
     /// Explicit local TLS identity/trust policy for server
-    /// `use_ssl` dials (Plan 297; `None` means no policy and
+    /// `use_ssl` dials (`None` means no policy and
     /// `use_ssl` tunnels fail before connecting).
     pub tls_policy: Option<crate::service_tunnels_tls::TlsPolicyHandle>,
 }
@@ -3236,12 +3236,10 @@ fn normalize_service_tunnels(
         reason: "duplicate service id, duplicate listener, or ceiling exceeded",
     })?;
 
-    // /§6 + Plan 176 §13 + Plan 177 §13 + Plan 178 §13
-    // + Plan 179 §14 + Plan 290 + Plan 291: `generic-client`,
-    // `generic-server`, `http-client`, `socks5-client`,
-    // `irc-client`, `irc-server`, `connect-client`, `socks-irc`,
-    // `http-server`, `http-bidir-server`, `streamr-client`, and
-    // `streamr-server` tunnels may activate after their plans land.
+    // Every `ServiceTunnelKind` may activate here: `generic-client`,
+    // `generic-server`, `http-client`, `socks5-client`, `irc-client`,
+    // `irc-server`, `connect-client`, `socks-irc`, `http-server`,
+    // `http-bidir-server`, `streamr-client`, and `streamr-server`.
     // The `ServiceTunnelKind` enum is closed; the match is
     // exhaustive, so every known kind is accepted and the loop
     // exists as a documented invariant.
@@ -3402,7 +3400,7 @@ fn normalize_data_dir(value: &str) -> Result<PathBuf, ConfigError> {
 ///
 /// Three rules are enforced here rather than at the listener:
 ///
-/// - the bind address must be loopback (Plan 356, like every other
+/// - the bind address must be loopback (like every other
 ///   non-public listener in this router);
 /// - the theme must be a compiled-in identifier, so `i2pr check-config`
 ///   rejects a typo instead of silently serving the default palette;
@@ -4993,7 +4991,7 @@ impl std::error::Error for RedactedTomlError {
     }
 }
 
-/// The Plan 352 D2 permission decision, deliberately independent of platform.
+/// The secret-file permission decision, deliberately independent of platform.
 ///
 /// # Why this is not inline in the `cfg` branches
 ///
@@ -5037,8 +5035,8 @@ fn check_secret_file_permissions(path: &Path) -> Result<(), super::error::Daemon
     secret_file_permission_verdict(path, Some(mode)).map_err(super::error::DaemonError::from)
 }
 
-/// Non-POSIX platforms have no mode to check, and Plan 352 forbids *silently
-/// passing*. So a password-bearing config is refused outright there, naming the
+/// Non-POSIX platforms have no mode to check, and *silently passing* is
+/// forbidden. So a password-bearing config is refused outright there, naming the
 /// file, rather than accepted on the assumption that an unexamined platform is
 /// safe.
 ///
@@ -6286,7 +6284,7 @@ data_dir = "./state"
 
     #[test]
     fn ntcp2_defaults_stay_disabled_and_loopback_only() {
-        // Invariant 1: with no `[transport.ntcp2]` section at all, NTCP2
+        // Invariant: with no `[transport.ntcp2]` section at all, NTCP2
         // is disabled, disabled-profile, and loopback-only.
         let config = Config::parse(MINIMAL).expect("valid defaults");
         assert!(!config.transport.ntcp2.enabled);
@@ -6324,8 +6322,8 @@ data_dir = "./state"
         assert_eq!(config.netdb.min_router_infos, 50);
         assert_eq!(config.netdb.min_floodfill_advertisers, 5);
         // The routing table and the exploration are off by
-        // default. Plan 489 delivers the table and the policy; the
-        // participation phases that follow wire it in.
+        // default: the table and its policy exist, but nothing wires
+        // them into participation yet.
         assert!(!config.netdb.routing_table_enabled);
         assert_eq!(config.netdb.routing_table_max_entries, 1_024);
         assert_eq!(config.netdb.routing_table_max_bucket_size, 8);
@@ -6767,10 +6765,9 @@ data_dir = "./state"
     #[test]
     fn ssu2_enabled_true_rejects_broad_exposure() {
         // No wildcard/non-loopback bind is reachable because
-        // `parse_ssu2_bind` rejects it fail-closed. Plan 490 makes the
-        // introducer role available behind an explicit opt-in, and Plan
-        // 520 makes the router's own address publication available behind
-        // an explicit opt-in, so neither is in this list.
+        // `parse_ssu2_bind` rejects it fail-closed. The introducer role
+        // and the router's own address publication are each available
+        // only behind an explicit opt-in, so neither is in this list.
         for extra in ["bind_ipv4 = \"0.0.0.0\"", "bind_ipv4 = \"192.0.2.1\""] {
             let text = format!("{}\n[ssu2]\nenabled = true\n{}\n", MINIMAL, extra);
             assert!(

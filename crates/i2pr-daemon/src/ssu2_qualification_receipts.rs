@@ -13,7 +13,7 @@
 //! `tests/integration/ssu2/plan476_executor.py::LOCAL_PHASES`.
 //! Consumer note: the guarded per-host
 //! process/session executor — spawning, per-host collection, receipt
-//! exchange, revocation — is 476-owned. This module is the interface
+//! exchange, revocation — belongs to the external executor. This module is the interface
 //! it drains through (`Ssu2DaemonHandle::qualification_observer`), not
 //! the executor.
 //!

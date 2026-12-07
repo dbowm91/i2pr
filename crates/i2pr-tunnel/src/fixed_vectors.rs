@@ -1,7 +1,7 @@
 //! Frozen independent conformance vectors.
 //!
-//! This module owns the fixed cryptographic vectors the Plan 111
-//! conformance suite asserts against. The expected values are
+//! This module owns the fixed cryptographic vectors the conformance
+//! suite asserts against. The expected values are
 //! produced by an **independent reference computation** that uses
 //! only the low-level crypto primitives (`x25519-dalek`,
 //! `sha2`, `chacha20poly1305`, `hkdf`) — never the production

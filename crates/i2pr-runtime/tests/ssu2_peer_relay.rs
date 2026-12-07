@@ -14,11 +14,11 @@
 //! datagram (often via the mapper, so receivers observe the mapped
 //! source, not the originator). No direct calls move wire bytes between
 //! parties: harness helpers only forward whole received datagrams. The
-//! successful relay path transitions into the normal Plan 158
+//! successful relay path transitions into the normal
 //! handshake/session machinery (live `Ssu2RuntimeService` dial +
 //! bidirectional I2NP), never a relay-specific fake session.
 //!
-//! Coverage maps to the plan §§8–11: direct/firewalled/mismatch/
+//! Coverage: direct/firewalled/mismatch/
 //! inconclusive PeerTest over real UDP, concurrent isolation with
 //! crossing schedules, exact-capacity/max+1 quotas, flood
 //! cheap-drops, relay request/intro/hole-punch with distinct-tag
@@ -738,9 +738,9 @@ async fn peer_test_flood_is_cheap_dropped_over_real_udp() {
 
 #[tokio::test]
 async fn relay_product_path_over_real_udp_then_normal_handshake() {
-    // Full Plan 160 §10 product trajectory: firewalled Alice uses valid
+    // Full product trajectory: firewalled Alice uses valid
     // introducer Bob to reach Target through introduction/hole-punch,
-    // then completes the normal Plan 158 handshake (live services) and
+    // then completes the normal handshake (live services) and
     // exchanges authenticated I2NP. Distinct second tag/request never
     // cross-contaminates the first.
     let alice_relay = relay_service(false);

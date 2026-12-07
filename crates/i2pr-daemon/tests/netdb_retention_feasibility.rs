@@ -1,6 +1,6 @@
-//! The WP1 feasibility artefact.
+//! The feasibility artefact for the NetDB retention policy.
 //!
-//! The question WP1 had to answer by running code:
+//! The question this artefact had to answer by running code:
 //!
 //! > Does pruning with the router's **own** acceptance window actually make
 //! > a peer store **turn over** — does a store at its quota accept a **new**
@@ -8,10 +8,8 @@
 //! > holds fresh records keep them?
 //!
 //! **This artefact uses only production code that already exists.** It
-//! introduces no production change, and it depends on no method this plan
-//! is going to add. It drives the **real** `RouterInfoStore` — the exact
-//! type the daemon's bootstrap NetDB and the destination coordinator's
-//! authoritative store hold — and the **real** `Bootstrap` through its
+//! introduces no production change, and it depends on no method a later
+//! change is going to add. It drives the **real** `RouterInfoStore` — the exact
 //! public ingest path.
 //!
 //! Properties of the lane:

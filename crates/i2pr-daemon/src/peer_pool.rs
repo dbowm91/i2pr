@@ -31,8 +31,8 @@
 //!
 //! The owner holds **no** session, **no** socket, **no** task and **no**
 //! timer. The transport owns the sessions; the daemon's composition owns
-//! the task that awaits the dials, exactly as Plan 519 gave the
-//! publication its own task. The owner itself is runtime-neutral and
+//! the task that awaits the dials, exactly as the router's own
+//! publication has its own task. The owner itself is runtime-neutral and
 //! takes its clock from its caller.
 //!
 //! ## The peer profile

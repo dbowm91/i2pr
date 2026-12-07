@@ -2,7 +2,7 @@
 //!
 //! These drive the real composition root and the real supervisor. The manager
 //! child is a generated fixture script standing in for the sibling binary,
-//! installed through Plan 369 §4's test-only composition seam — never through
+//! installed through the test-only composition seam — never through
 //! configuration, which is the property under test.
 //!
 //! Nothing here opens a listener: the manager transport is two anonymous pipes
@@ -143,7 +143,7 @@ fn the_app_runtime_is_disabled_by_default_and_selects_no_executable() {
 
 #[test]
 fn the_block_rejects_any_manager_executable_key() {
-    // / Invariant 9: the manager is a distribution-owned sibling,
+    // Invariant 9: the manager is a distribution-owned sibling,
     // so a configuration field that selects an executable must be a hard error
     // rather than a silently ignored key.
     let scratch = Scratch::new("forbidden");
@@ -232,14 +232,14 @@ async fn a_manager_that_completes_the_handshake_reaches_ready_and_is_reaped_on_s
     }
 }
 
-/// / Invariant 1: a manager that speaks the wrong magic degrades the
+/// Invariant 1: a manager that speaks the wrong magic degrades the
 /// app runtime and nothing else.
 ///
-/// This assertion **replaces** the pre-Plan-371 version of this test, which
-/// recorded the opposite behaviour — that a rejected greeting failed *router
-/// startup*. That was the executable record of the supervisor substrate gap
-/// Corrected; see
-/// `plans/closure/runtime-supervision/371-status.md`.
+/// An earlier version of this test recorded the opposite behaviour — that a
+/// rejected greeting failed *router startup*. That was the executable record of
+/// the supervisor substrate gap: an optional subsystem could not be made
+/// non-blocking, so a broken manager could abort the whole router. What this
+/// test now forbids is exactly that: a wrong magic must never fail startup.
 ///
 /// The properties asserted here are the ones that actually matter, and they are
 /// deliberately not the negation of the old ones:

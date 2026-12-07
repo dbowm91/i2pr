@@ -7,7 +7,7 @@
 //!   LeaseSet2 to knowledge of the unblinded signing public key;
 //! - the two layer key derivations and their ChaCha20 streams;
 //! - construction and decryption of the **no-client-authorization** encrypted
-//!   form (per-client PSK and DH authorization belong to Plan 333);
+//!   form (per-client PSK and DH authorization are out of scope here);
 //! - signature, freshness, and key-binding validation of a type-5 record;
 //! - the bounded store keyed by the DHT storage key;
 //! - the per-UTC-day blinding schedule, including rollover and precomputation.

@@ -7,7 +7,7 @@
 //! stopped arriving versus a validated path that expired -- have
 //! opposite remedies, so the count alone was not diagnosable.
 //!
-//! This lane drives a live loopback SSU2 service into exactly Plan 550's
+//! This lane drives a live loopback SSU2 service into exactly the
 //! measured shape (the peer-observation class and the peer-test class
 //! present, the validated-path class absent), calls the publication
 //! gate, and asserts that the refusal line names both the present set
@@ -158,7 +158,7 @@ async fn publication_refusal_names_the_lapsed_class() {
 
     // Class 0 (the configured bind) is recorded by `start()`; class 3 is
     // this router's own confirmed peer test. Class 2 (a validated path) is
-    // deliberately absent -- the exact shape Plan 550 measured, where the
+    // deliberately absent -- the exact shape measured in the field, where the
     // state sat at the corroboration floor.
     let state =
         handle

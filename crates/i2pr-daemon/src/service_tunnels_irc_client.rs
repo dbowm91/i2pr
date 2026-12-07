@@ -1,6 +1,6 @@
 //! Milestone 10 IRC `.i2p` client tunnel profile executor.
 //!
-//! The Plan 178 IRC client tunnel is the third M10 application
+//! The IRC client tunnel is the third M10 application
 //! profile that owns a bounded protocol filter. The runtime-neutral
 //! policy (line bounds, IRCv3 tag framing, command allowlist,
 //! USER/PING/QUIT/PART rewrites, CTCP/DCC policy) lives in
@@ -17,8 +17,8 @@
 //! ```
 //!
 //! The tunnel is loopback-only, disabled by default, and uses the
-//! existing Plan 149 local destination product path plus the Plan
-//! 174 shared socket <-> Streaming pump. No new Garlic/I2NP/Streaming
+//! existing local destination product path plus the shared
+//! socket <-> Streaming pump. No new Garlic/I2NP/Streaming
 //! implementation is introduced.
 
 #![forbid(unsafe_code)]
@@ -211,7 +211,7 @@ const IRC_ADMIT_PARK: Duration = Duration::from_millis(5);
 /// instead of blocking on the 30 s line deadline: a blocking read
 /// would stall the server-to-client direction whenever the local
 /// client pauses mid-conversation (the failure that stalled the
-/// first Plan 182 round-trip probe).
+/// first round-trip probe).
 const IRC_READ_POLL: Duration = Duration::from_millis(50);
 
 /// Runs the bounded line-oriented filter loop for one established

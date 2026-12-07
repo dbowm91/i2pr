@@ -697,9 +697,9 @@ pub enum IntroducerResponseOutcome {
 /// Bounded Bob-side introducer table.
 ///
 /// The runtime instantiates this only when configuration explicitly
-/// enables introducer service (disabled by default). Plan 490 makes
-/// the daemon's `ssu2.introducer_service` key available, still default
-/// off; the daemon owns the opt-in.
+/// enables introducer service (disabled by default). The daemon's
+/// `ssu2.introducer_service` key is still default off; the daemon owns
+/// the opt-in.
 ///
 /// `Debug` is redacted (counts + enablement only): tags bind router
 /// hashes and relay tags.

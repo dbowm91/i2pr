@@ -238,7 +238,7 @@ impl StreamingConnection {
             peer_destination: None,
             local_port,
             remote_port,
-            // Same Plan 313 §5.3 seam as `new_outbound`: a freshly
+            // Same seam as `new_outbound`: a freshly
             // constructed connection records the service profile as
             // its own advertisement, never the hard safety ceiling.
             local_advertised_max_payload:
@@ -308,7 +308,7 @@ impl StreamingConnection {
     }
 
     /// Returns the streaming-clock millisecond timestamp at which
-    /// the connection was created (Plan 486: the backlog-entry age
+    /// the connection was created (the backlog-entry age
     /// basis — for inbound connections this is the SYN arrival
     /// instant recorded by `process_inbound_packet`). Counts only;
     /// no identities or payload material.

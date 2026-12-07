@@ -7,7 +7,7 @@
 //! Streaming packet
 //!  -> canonical I2P protocol-6 gzip ClientPayload
 //!  -> I2NP Data
-//!  -> corrected bound ECIES NS / NSR / ES (Plans 126/127)
+//!  -> bound ECIES NS / NSR / ES
 //!  -> I2NP Garlic
 //!  -> local destination outbound tunnel
 //!  -> outbound participant(s) -> OBEP TUNNEL(remote gateway, tunnel id)
@@ -25,8 +25,8 @@
 //!
 //! `TransportSendRequest` is never transferred directly between
 //! Streaming managers: every delivery crosses the real destination
-//! stack through [`StreamingDestinationAdapter::send`] and the Plan
-//! 129 inbound adapter. Faults are injected only at the post-OBEP
+//! stack through [`StreamingDestinationAdapter::send`] and the
+//! inbound adapter. Faults are injected only at the post-OBEP
 //! router-delivery seam, preserving the protocol work under test. No
 //! sockets, no DNS, no external reference; mixed-router
 //! interoperability is not claimed.
@@ -282,8 +282,8 @@ impl Side {
         self.identity.static_public_bytes()
     }
 
-    /// Composes one outbound delivery plan through the Plan 129
-    /// outbound adapter boundary.
+    /// Composes one outbound delivery plan through the outbound
+    /// adapter boundary.
     fn send_via_adapter(
         &mut self,
         request: &TransportSendRequest,

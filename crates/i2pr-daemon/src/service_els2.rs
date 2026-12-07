@@ -37,12 +37,12 @@
 //! # What this does not claim
 //!
 //! A record produced here is signed under the bounded ELS2 type-11 signature
-//! profile. Per ADR 0032 and Plan 346 that is the deployed Java/i2pd transcript,
+//! profile. Per ADR 0032 that is the deployed Java/i2pd transcript,
 //! cross-verified against executed output from both references, so the record is
 //! no longer unreadable to the rest of the network. What is still unproven is the
 //! **live** path: no stock router has been observed publishing, storing, looking
 //! up, decrypting, and using a type-5 record end to end in either direction. That
-//! is Plan 347, so nothing here is advertised and no interoperability is claimed.
+//! remains open, so nothing here is advertised and no interoperability is claimed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -65,7 +65,7 @@ use thiserror::Error;
 
 /// Days of blinding material retained at once.
 ///
-/// Two is the rollover bound frozen by Plan 332: today and tomorrow is enough
+/// Two is the rollover bound: today and tomorrow is enough
 /// for a daily refresh, and it is a cache bound rather than a policy, so a
 /// clock that jumps backwards simply re-derives.
 const ELS2_CACHED_DAYS: usize = 2;

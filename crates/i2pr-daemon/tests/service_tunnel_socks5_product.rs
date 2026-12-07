@@ -3,8 +3,8 @@
 //! Tests exercise the daemon-side SOCKS5 `.i2p` CONNECT proxy
 //! service after listener startup and drive behavior only through
 //! TCP/SOCKS5. The tests cover the §10 black-box matrix
-//! that does not require the I2P Streaming round-trip (Plan 180
-//! reconcile work):
+//! that does not require the I2P Streaming round-trip (reconcile
+//! work):
 //!
 //! - no-auth greeting happy path (success reply, then close)
 //!   verifies the daemon replies `05 00` and proceeds to the
@@ -34,10 +34,10 @@
 //! - shutdown returns the per-listener and aggregate accounting
 //!   to baseline.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan 177
-//! §10 items 1-3, 5-7) is owned by Plan 180 reconcile work, which
-//! generalizes the per-destination runtime driver to service
-//! tunnels. Plan 177 does not silently weaken that criterion: these
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1-3, 5-7) is owned by reconcile work, which generalizes the
+//! per-destination runtime driver to service tunnels. This suite does
+//! not silently weaken that criterion: these
 //! tests prove every M10 product behavior that is testable without
 //! the runtime driver loop, while the byte round-trip remains a
 //! Deliverable.

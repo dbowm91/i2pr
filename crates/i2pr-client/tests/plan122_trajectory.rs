@@ -2,10 +2,10 @@
 //!
 //! The integration test exercises the routing surface
 //! against two local destinations. The full A -> B -> A composition
-//! traverses every Phase A-§J seam but deliberately exercises
+//! traverses every composition seam but deliberately exercises
 //! only the deterministic local surface; no socket I/O is touched.
 //!
-//! Each phase helper covers one Plan 122 phase and the master
+//! Each phase helper covers one phase of the composition and the master
 //! trajectory composes them.
 
 use i2pr_client::{

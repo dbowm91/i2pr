@@ -1,7 +1,8 @@
 //! Runtime-neutral SAM 3.1 STREAM socket ownership surface.
 //!
-//! Owns the bounded per-session stream-socket registry that the
-//! daemon's loopback listener composes into a TCP STREAM bridge. The
+//! This module owns the bounded per-session stream-socket registry
+//! that the daemon's loopback listener composes into a TCP STREAM
+//! bridge. The
 //! module is runtime-neutral: every state machine runs behind a single
 //! [`std::sync::Mutex`], the registry never holds secret material, and
 //! the data structures compose with the rest of `i2pr-api` without

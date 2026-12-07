@@ -44,7 +44,7 @@ use serde::Deserialize;
 /// record and the closure records it cites.
 ///
 /// The location is derived from the existing `router.data_dir` key rather than
-/// from a new configuration key: Plan 560 adds no key that could grant an
+/// from a new configuration key: no key could grant an
 /// advertisement, and a fixed sub-directory cannot be mistaken for one.
 pub const ADVERTISEMENT_EVIDENCE_DIR: &str = "advertisement";
 

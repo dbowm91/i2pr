@@ -1,7 +1,7 @@
 //! Daemon bootstrap state machine.
 //!
 //! The bootstrap state machine owns the bounded startup/readiness
-//! pipeline for the `i2pr` daemon. It composes the 
+//! pipeline for the `i2pr` daemon. It composes the
 //! surfaces (`RouterInfoStore`, `LocalRouterInfoBuilder`,
 //! `ReseedSignerTrustSet`) without owning a runtime, sockets, or
 //! tunnels. It exposes:
@@ -383,7 +383,7 @@ pub struct ReseedAttemptSummary {
     pub rejected_validation: usize,
 }
 
-/// The Plan 106 daemon bootstrap owner.
+/// The daemon bootstrap owner.
 ///
 /// The owner runs once during startup and produces a bounded
 /// [`BootstrapReport`]. It owns no Tokio tasks; the daemon service
@@ -461,7 +461,7 @@ impl Bootstrap {
     /// peer, permanently, and would keep a record the router's own
     /// validation policy would refuse to accept today.
     ///
-    /// The prune is the tree's own explicit-prune operation (Plan 103 §3.4:
+    /// The prune is the tree's own explicit-prune operation:
     /// *explicit prune over silent eviction*), and the reported snapshot is
     /// refreshed so the router's own counts stay true. The window is
     /// supplied by the caller so the daemon has exactly one retention
@@ -571,7 +571,7 @@ impl Bootstrap {
 
     /// Runs the bounded pipeline:
     ///
-    /// 1. revalidates the persistent cache through the Plan 104
+    /// 1. revalidates the persistent cache through the
     ///    composition owner;
     /// 2. constructs and self-validates the local RouterInfo;
     /// 3. recomputes the bootstrap readiness state;

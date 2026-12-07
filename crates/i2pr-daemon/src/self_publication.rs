@@ -1,6 +1,6 @@
 //! The router's own published SSU2 address.
 //!
-//! The router publishes its own RouterInfo to the network. Plan 520 gives
+//! The router publishes its own RouterInfo to the network, and gives
 //! that record an address a peer can actually **qualify**: the *direct*
 //! SSU2 form, carrying the family capability and the transport's MTU, and
 //! published **only** when the router's own reachability evidence admits
@@ -701,7 +701,7 @@ impl SelfPublicationOwner {
         let builder = LocalRouterInfoBuilder::new(bundle);
         let local = match material {
             // The netdb's own qualification is the authority: an address
-            // it refuses is never signed. Plan 525: the two forms have
+            // it refuses is never signed. The two forms have
             // two **different** rules, and each form is built by the
             // builder that carries its own rule.
             Some(material) => match published_form(material) {

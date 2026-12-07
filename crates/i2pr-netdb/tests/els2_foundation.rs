@@ -159,7 +159,7 @@ fn build_record(
         vec![0_u8; 64],
     )
     .expect("probe");
-    // / ADR 0032: an outbound type-5 record is signed under the deployed
+    // ADR 0032: an outbound type-5 record is signed under the deployed
     // Java/i2pd ELS2 transcript, through the bounded ELS2 profile owner. The strict
     // Proposal-146 transcript stays accepted on the inbound path only.
     let signature = sign_type11_deployed(

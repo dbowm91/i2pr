@@ -145,7 +145,7 @@ pub enum LoadedCacheState {
         outcome: InsertOutcome,
     },
     /// The file was read and decoded but the cached RouterInfo did not
-    /// validate through Plan 103.
+    /// validate through the ordinary validator.
     Invalid {
         /// Typed validation category.
         error: String,
@@ -182,7 +182,7 @@ impl CacheLoaderReport {
     }
 }
 
-/// The Plan 104 cache loader. The type is stateless beyond the
+/// The cache loader. The type is stateless beyond the
 /// supplied cache seam; every run consumes fresh state from the store.
 #[derive(Debug)]
 pub struct CacheLoader {

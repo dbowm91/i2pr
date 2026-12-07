@@ -1,6 +1,6 @@
 //! SAM 3.1 dedicated raw STREAM socket driver.
 //!
-//! The Plan 143 command-mode socket handling was a regression: it
+//! The earlier command-mode socket handling was a regression: it
 //! marked the SAM attachment `Established` after a SYN was queued,
 //! the production CONNECT path used a deterministic `ChaCha8Rng`,
 //! and no TCP <-> `StreamingManager` loop existed. This module owns
@@ -627,7 +627,7 @@ impl SamServiceState {
         // open control socket (the normal lane shape: session commands
         // on the session socket, streams on fresh sockets) keeps the
         // session, bridge, driver entries, and counters alive for the
-        // next stream. A session whose socket went raw (the Plan 149
+        // next stream. A session whose socket went raw (the
         // same-socket path) or closed has no control socket left, so
         // the historical last-stream cleanup still applies to it. 3.3
         // children stay exempt via the parent check below exactly as
@@ -738,7 +738,7 @@ impl SamServiceState {
         }
     }
 
-    /// Applies the §8 pre-start fault profile to one drained
+    /// Applies the pre-start fault profile to one drained
     /// sweep. The default profile is inert and returns the input
     /// unchanged. Fault drops remove requests without touching
     /// production delivery counters or connection state.
@@ -757,8 +757,8 @@ impl SamServiceState {
     /// canonical and the receiver-mirror `StreamingManager`s,
     /// delivers each through the local seam to the
     /// registered peer bridge (looked up by destination hash), and
-    /// returns typed per-sweep counters. Plan 149 §8 requires
-    /// bounded typed accounting: the caller (the per-destination
+    /// returns typed per-sweep counters. Bounded typed accounting is
+    /// required: the caller (the per-destination
     /// runtime driver) records every typed failure rather than
     /// silently dropping queued requests.
     ///
@@ -955,7 +955,7 @@ impl SamServiceState {
             } else {
                 // Surface bridge_to_peer failures via
                 // the same sweep counters so the driver can wake
-                // waiters and avoid silent drops. Plan 478: names
+                // waiters and avoid silent drops, naming
                 // the bridge seam as the cause.
                 counters.note_split_failure(crate::sam::fabric::SendFailureCause::Bridge);
                 if !is_datagram {

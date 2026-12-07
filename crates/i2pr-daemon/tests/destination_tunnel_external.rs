@@ -140,7 +140,7 @@ impl SamClient {
     }
 
     /// Reads one newline-terminated line from the SAM socket.
-    /// 'S inbound-delivery boundary E means the reference
+    /// The inbound-delivery boundary E means the reference
     /// bridge may stay silent for the bounded window; this method
     /// returns `None` on timeout so callers can record the
     /// outcome instead of panicking the test.
@@ -197,7 +197,7 @@ impl SamClient {
     }
 }
 
-/// Decodes an i2pd SAM destination token through the Plan 142
+/// Decodes an i2pd SAM destination token through the SAM
 /// SAM wire codec (I2P alphabet `-~` with `=` padding, frozen
 /// against i2pd `Base.cpp`, Java I2P, and i2plib vectors). The
 /// filename-oriented `i2pr_netdb::base64` codec uses a different
@@ -956,10 +956,10 @@ async fn destination_message_plane_against_i2pd() {
     );
 
     // The reference `STYLE=RAW` SAM session must receive exactly our
-    // bytes. Plan 192 corrected the inner I2NP envelope (9-byte
-    // short-transport Data envelope) and the I2CP-style Data body
-    // (length + reserved + ports + padding + protocol +
-    // gzip-no-compression-wrapped application payload) so i2pd's
+    // bytes. The inner I2NP envelope is the 9-byte short-transport
+    // Data envelope, and the I2CP-style Data body (length + reserved
+    // + ports + padding + protocol + gzip-no-compression-wrapped
+    // application payload) is built so i2pd's
     // `ClientDestination::HandleDataMessage` reaches the SAM bridge
     // and writes `RAW RECEIVED SIZE=N\n<payload>`. The driver
     // compares the received bytes against the original application

@@ -1,5 +1,4 @@
-//! The I2P ECIES-X25519-AEAD-Ratchet destination session layer
-//!.
+//! The I2P ECIES-X25519-AEAD-Ratchet destination session layer.
 //!
 //! This module implements the bounded Milestone 6 subset of the
 //! current I2P end-to-end encryption specification for repliable
@@ -251,7 +250,7 @@ impl EciesEphemeralKeypair {
 
     /// Builds a keypair from an explicit seed and an explicit
     /// 8-bit tweak. The deterministic-vector constructor accepts
-    /// the tweak so frozen Plan 126 fixtures may continue to use
+    /// the tweak so frozen fixtures may continue to use
     /// `from_seed_bytes(seed)` (= `build(seed, 0)`) while a future
     /// branch-aware test may exercise other high-bit / branch
     /// combinations through this entry point. Production callers
@@ -415,7 +414,7 @@ fn is_canonical_elligator_representative(masked: &[u8; REPRESENTATIVE_LENGTH]) -
 /// Decodes a 32-byte Elligator2 representative into the matching
 /// Montgomery public-key bytes.
 ///
-/// Phase A: the receive path mirrors the deployed-reference
+/// The receive path mirrors the deployed-reference
 /// acceptance rule. Before delegating to the reviewed
 /// `elligator2::from_representative` primitive (which is a total
 /// reverse map for every 32-byte input), the receiver:
@@ -1672,7 +1671,7 @@ pub fn open_existing_session(
     Ok(payload)
 }
 
-/// Frozen intermediate-value conformance vectors for the Plan 126
+/// Frozen intermediate-value conformance vectors for the
 /// destination ratchet.
 ///
 /// The constants were generated once by an independent Python
@@ -2465,7 +2464,7 @@ mod tests {
 
     #[test]
     fn production_generator_decodes_to_the_exact_intended_public_key() {
-        // /B3.6: every production representative must
+        // Every production representative must
         // decode to the canonical X25519 public key the secret will
         // actually use for DH; randomized branch or high bits never
         // change the transcript's decoded point.
@@ -2527,7 +2526,7 @@ mod tests {
     fn deterministic_constructor_keeps_the_fixed_vector_representation() {
         // The deterministic constructor still produces
         // the implementation-fixed high-bit pattern (`00`) and the
-        // implementation-fixed branch bit so every frozen Plan 126
+        // implementation-fixed branch bit so every frozen
         // KDF/Noise vector remains reproducible. It is documented as
         // non-production precisely because of this.
         let keypair = EciesEphemeralKeypair::from_seed_bytes(fv::ALICE_EPHEMERAL_SEED)
@@ -2540,7 +2539,7 @@ mod tests {
 
     #[test]
     fn reference_high_bit_variants_all_decode_to_the_same_public_key() {
-        // /A1: representatives produced by the normative
+        // Representatives produced by the normative
         // ENCODE_ELG2 randomization (all four high-bit values) decode
         // through i2pr's decoder to exactly the intended public key.
         for representative in [

@@ -98,8 +98,8 @@ pub const DEFAULT_DELAYED_ACK_MS: u64 = 750;
 /// specification bounds advisory delay values at 60000 ms.
 pub const MAX_DELAYED_ACK_MS: u64 = 60_000;
 
-/// Default listener-backlog entry age in milliseconds (Plan
-/// 486). Entries older than this are evicted instead of being
+/// Default listener-backlog entry age in milliseconds. Entries older
+/// than this are evicted instead of being
 /// handed to a later acceptor: the 20 s SAM ACCEPT / FORWARD wait
 /// is the longest legitimate park window, so 30 s keeps a live
 /// waiter draining near its deadline while sweeping entries

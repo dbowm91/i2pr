@@ -1,8 +1,8 @@
 //! Local Standard LeaseSet2 construction, signing, and lifecycle.
 //!
-//! /§8/§9 owns the client-side LeaseSet2 path. The destination
-//! signing private key never leaves `i2pr-client`: this module builds the
-//! canonical unsigned Plan 119 LeaseSet2, signs the `0x03 || signed_bytes`
+//! This module owns the client-side LeaseSet2 path. The destination
+//! signing private key never leaves `i2pr-client`: it builds the
+//! canonical unsigned LeaseSet2, signs the `0x03 || signed_bytes`
 //! preimage with the destination key, and then self-validates the finalized
 //! record through the same `i2pr-netdb` validation used for received entries.
 //!
@@ -283,14 +283,13 @@ impl LeaseSetLifecycle {
     }
 
     /// Whether a router-owned publication has been requested and not
-    /// yet acknowledged. Plan 122 owns the network composition that
-    /// clears this flag.
+    /// yet acknowledged. The network composition layer clears this flag.
     pub const fn publication_pending(&self) -> bool {
         self.publication_pending
     }
 
     /// Whether a client-owned LeaseSet2 refresh has been requested and
-    /// not yet fulfilled by the I2CP client. The Plan 167 daemon
+    /// not yet fulfilled by the I2CP client. The daemon
     /// emits an I2CP `RequestVariableLeaseSet` action when this is
     /// set; the request is cleared once the client supplies a fresh
     /// Standard LeaseSet2.
@@ -532,8 +531,8 @@ impl LeaseSetLifecycle {
         if advertised.is_empty() {
             return Err(LeaseSetError::LeaseSet2MissingLeases);
         }
-        // Every advertised lease must be one we currently own; Plan 166
-        // §6 forbids foreign or unknown leases.
+        // Every advertised lease must be one we currently own; foreign
+        // or unknown leases are refused.
         let mut matched: Vec<InboundLeaseSource> = Vec::with_capacity(advertised.len());
         for lease in advertised {
             if lease.end_date().as_seconds() <= published_seconds {

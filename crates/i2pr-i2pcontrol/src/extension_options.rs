@@ -84,8 +84,8 @@ const EXTENSION_ALLOWLIST: [(&str, &str); 1] = [(
 
 /// The internal option name for the ELS2 consumer client credential.
 ///
-/// Exported so the daemon can name the same constant instead of repeating the literal. The Plan
-/// 342 outproxy block does this the same way — `SUPPORTED_342_OPTIONS` is built from
+/// Exported so the daemon can name the same constant instead of repeating the literal. The
+/// outproxy block does this the same way — `SUPPORTED_342_OPTIONS` is built from
 /// `outproxy_options::OUTPROXY_BLOCK_KEYS` rather than restating the names — and the reason is
 /// the same: two copies of a wire-to-internal mapping are two chances to disagree, and a
 /// disagreement here is an option that parses and is then silently refused later.
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_untyped_pass_through_form_is_still_refused() {
-        // This is the case the repository refused before Plan 380, and the reason it refused is
+        // The repository refuses this case, and the reason is
         // unchanged: there is no typed allowlist for an I2CP blob.
         assert_eq!(
             decode_extension_options(&json!("TargetHost=attacker.invalid")),

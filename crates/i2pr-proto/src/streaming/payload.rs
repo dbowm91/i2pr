@@ -1,6 +1,6 @@
 //! Standard I2P/I2CP client payload framing (RFC 1952 gzip member).
 //!
-//! / §3 defines the canonical I2P client payload format
+//! §1.1 / §3 define the canonical I2P client payload format
 //! used to carry Streaming (and any future application) bytes inside an
 //! I2NP `Data` body. The official I2P I2CP payload format is one
 //! standard RFC 1952 gzip member whose fixed 10-byte header is

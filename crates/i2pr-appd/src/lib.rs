@@ -23,7 +23,7 @@
 //! # The direction of the manager protocol
 //!
 //! The two control vocabularies are disjoint by direction, and getting it wrong
-//! is a protocol failure rather than a mis-parse. WP2 decoded inbound frames with
+//! is a protocol failure rather than a mis-parse. Decoding inbound frames with
 //! the *outbound* vocabulary while its test peer also sent outbound-vocabulary
 //! frames, so the test asserted the inverted contract and the two mistakes
 //! cancelled. [`manager_link`] decodes inbound frames as daemon-to-manager, and
@@ -131,7 +131,7 @@ pub enum AppdError {
     InvalidTransition(&'static str, &'static str),
 }
 
-/// The lifecycle states Plan 369 §C defines.
+/// The managed-app lifecycle states.
 ///
 /// The manager itself occupies `Starting`, `ConnectedToRouter`, `Idle`, and
 /// `Closed`. `Launching`, `AwaitingHello`, `Running`, and `Stopping` belong to a

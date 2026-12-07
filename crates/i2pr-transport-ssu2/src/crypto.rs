@@ -26,9 +26,9 @@
 //! internally inconsistent:
 //!
 //! - The SessionRequest/SessionCreated raw-contents sections annotate
-//!   the 48-byte header-tail/ephemeral region with `n: 1`. Plan 156
-//!   read that annotation as conflicting with the Header Encryption KDF
-//!   pseudocode and started the ChaCha20 stream at block counter 0.
+//!   the 48-byte header-tail/ephemeral region with `n: 1`. Reading that
+//!   annotation as conflicting with the Header Encryption KDF
+//!   pseudocode once started the ChaCha20 stream at block counter 0.
 //!   Independent interop proved that reading wrong: the
 //!   exact-pinned i2pd 2.61.0 reference starts the header-protection
 //!   stream at block counter 1 (its ChaCha20 primitive hard-codes

@@ -1,5 +1,5 @@
-//! §I / Plan 127 §2-§8: destination-owned inbound
-//! dispatch and authenticated Garlic processing.
+//! Destination-owned inbound dispatch and authenticated Garlic
+//! processing.
 //!
 //! The dispatcher receives a recovered I2NP envelope from the local
 //! inbound endpoint, classifies the raw ECIES encrypted data through
@@ -67,8 +67,8 @@ pub const MAX_INBOUND_PENDING_MESSAGES: usize = 256;
 pub enum InboundDispatchOutcome {
     /// A bound New Session was authenticated and the sender's
     /// bundled LeaseSet2 was validated under its own contained
-    /// Destination hash with a matching type-4 static key (Plan
-    /// 127 §2). The session is bound to the remote DestinationHash
+    /// Destination hash with a matching type-4 static key. The
+    /// session is bound to the remote DestinationHash
     /// and the validated record is handed back for reverse-routing
     /// installation without any raw reparse.
     NewSessionProcessed {
@@ -172,8 +172,8 @@ pub enum InboundDispatchError {
     LeaseSet2Validation(LeaseSet2ValidationError),
     /// The bundled sender LeaseSet2 is valid but its usable type-4
     /// X25519 key does not match the authenticated NS static key;
-    /// the binding is rejected and no reply may be sent (Plan 127
-    /// §2).
+    /// the binding is rejected and no reply may be sent. The New
+    /// Session binding order forbids a reply for an unbindable session.
     SenderKeyMismatch,
     /// The destination hash in the clove delivery instructions does
     /// not match any registered local destination.
@@ -779,8 +779,8 @@ impl DestinationDispatcher {
     }
 
     /// Returns the validated sender LeaseSet2 recorded for the
-    /// supplied remote DestinationHash, if any (Plan 127 §3 read
-    /// side for composition callers).
+    /// supplied remote DestinationHash, if any. This is the read side
+    /// composition callers use for reverse routing.
     pub fn accepted_lease_set2_for(
         &self,
         local_id: DestinationId,

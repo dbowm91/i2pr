@@ -37,9 +37,9 @@ use super::errors::{IrcError, IrcErrorKind};
 use super::limits::IrcLimits;
 use super::policy::classify_core;
 
-/// Maximum number of pre-registration lines (including USER) Plan 179
-/// allows before the registration is rejected. The Plan 179 §5
-/// documented ceiling is `<= 10`; we use 10 as the typed default.
+/// Maximum number of pre-registration lines (including USER) allowed
+/// before the registration is rejected. The documented ceiling is
+/// `<= 10`; we use 10 as the typed default.
 pub const IRC_SERVER_MAX_REGISTRATION_LINES_DEFAULT: usize = 10;
 /// Hard maximum for [`IRC_SERVER_MAX_REGISTRATION_LINES_DEFAULT`].
 pub const IRC_SERVER_MAX_REGISTRATION_LINES_CEILING: usize = 64;
@@ -56,12 +56,12 @@ pub struct IrcServerOptions {
     /// AUTHENTICATE/NICK plus the terminating USER/SERVER line).
     pub max_registration_lines: usize,
     /// Maximum total bytes retained across the pre-registration
-    /// scan. Plan 179 §5 requires every accumulated value to have
+    /// scan. Every accumulated value must have
     /// a hard ceiling; this is the cumulative ceiling.
     pub max_registration_bytes: usize,
-    /// Pre-registration commands that may appear before USER. Plan
-    /// 179 §7 enumerates `PASS`, `CAP`, `AUTHENTICATE`, `NICK` as
-    /// the bounded default allowlist.
+    /// Pre-registration commands that may appear before USER: `PASS`,
+    /// `CAP`, `AUTHENTICATE`, and `NICK` are the bounded default
+    /// allowlist.
     pub pre_registration_allowlist: BTreeSet<String>,
 }
 
@@ -258,7 +258,7 @@ pub enum RegistrationOutcome {
 /// - the line counter (typed ceiling);
 /// - the per-line CRLF / IRC core-line bounds;
 /// - the IRCv3 tag envelope re-parse helper (delegated to the
-///   existing Plan 178 module);
+///   existing tag-envelope module);
 /// - the pre-registration command allowlist (configurable);
 /// - the projected peer hostname (one-time set at construction
 ///   from the authenticated peer Destination hash);
@@ -452,9 +452,9 @@ impl IrcServerRegistration {
         {
             return Err(rejection);
         }
-        // Enforce the post-tag core-line ceiling. Plan 178 §3.1
-        // documents the 512-byte core cap; Plan 179 inherits the
-        // same ceiling for the registration prefix.
+        // Enforce the post-tag core-line ceiling. The specification
+        // documents the 512-byte core cap, and the registration
+        // prefix carries the same ceiling.
         let total_post_tag_cap = self.limits.core_max_bytes;
         if core_bytes.len() > total_post_tag_cap {
             return Err(RegistrationRejection::CoreLineTooLong);
@@ -485,7 +485,7 @@ impl IrcServerRegistration {
             }
             super::config::IrcCommand::Server => {
                 // SERVER (server-to-server IRC) is explicitly
-                // supported by Plan 179 §7. We do not rewrite it;
+                // supported by the server-side profile. We do not rewrite it;
                 // we only require the line to be structurally
                 // valid. The host argument is the connecting
                 // server name and is not an attacker-controlled
@@ -577,7 +577,7 @@ fn split_tag_envelope(line_bytes: &[u8]) -> (Option<&[u8]>, &[u8]) {
 }
 
 /// Detects an obvious cross-protocol marker on the first observed
-/// line. Plan 179 §7 only requires a small fixed list.
+/// line. The profile only requires a small fixed list.
 fn detect_cross_protocol(core_bytes: &[u8]) -> Option<RegistrationRejection> {
     if core_bytes.is_empty() {
         return None;
@@ -628,8 +628,8 @@ fn build_user_rewrite(
     }
     // The servername (third argument) is preserved; the host name
     // (second argument) is replaced with the peer hostname
-    // projection. Plan 179 §3 documents this as the only
-    // acceptable source for the projected hostname.
+    // projection. That projection is the only acceptable source
+    // for the host line.
     let servername = parsed.args.get(2).map(String::as_str).unwrap_or("0");
     if servername.is_empty() || servername.contains(['\0', ' ', '\r', '\n']) {
         return None;
@@ -651,9 +651,8 @@ fn build_user_rewrite(
         return None;
     };
     // Reject lines whose rewritten core would exceed the core
-    // ceiling; Plan 179 §6 requires rejection rather than
-    // truncation when the projection would push the line past
-    // the ceiling.
+    // ceiling; the rule requires rejection rather than truncation
+    // when the projection would push the line past the ceiling.
     let projected_user = format!(
         "USER {} {} {} :{}",
         username, peer_hostname, servername, realname

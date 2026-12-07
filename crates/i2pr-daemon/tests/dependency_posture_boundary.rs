@@ -11,7 +11,7 @@
 //!    — rule 4;
 //! 3. **keep the vulnerable copy** while bumping something adjacent — rule 3.
 //!
-//! It exists because Plan 555 re-pinned the `Cargo.toml`/`Cargo.lock` digests in
+//! It exists because the `Cargo.toml`/`Cargo.lock` digests were re-pinned in
 //! ten predecessor guards. A digest tripwire cannot tell a reviewed version bump
 //! from a new dependency: once you re-pin, it accepts either. These rules carry
 //! the part the digests cannot, so the re-pin cannot hide a dependency.

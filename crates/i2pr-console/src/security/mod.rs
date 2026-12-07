@@ -419,7 +419,7 @@ pub fn is_asset_path(path: &str) -> bool {
 
 /// Returns whether a path may present console cookies.
 ///
-/// Invariant 12 of Plan 357: a future eepsite listener must not be able to
+/// A future eepsite listener must not be able to
 /// reuse the console's routes or cookies. The console owns a disjoint path
 /// space, and this predicate is the single statement of that fact.
 pub fn owns_path(path: &str) -> bool {

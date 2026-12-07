@@ -187,7 +187,7 @@ impl OutboundSecretStore for RouterBoundOutboundSecrets {
 ///
 /// Identical construction to the outproxy half and separated from it in exactly
 /// two places — the HKDF label and the associated-data marker. Every other
-/// property Plan 341 established carries over unchanged: restart-safe, not
+/// property of the outproxy half carries over unchanged: restart-safe, not
 /// transferable to another router, and not the signing key.
 impl RouterSecretOwner for RouterBoundOutboundSecrets {
     fn seal_credential(&self, secret: &OutboundSecret) -> Result<String, ServiceTunnelError> {

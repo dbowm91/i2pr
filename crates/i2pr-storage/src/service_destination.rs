@@ -62,7 +62,7 @@ pub const MAX_SERVICE_DESTINATION_FILE_SIZE: usize = 4096;
 /// reconstruct ElGamal/type-0 Destinations. New generations write v2;
 /// v1 decodes are preserved with no silent hash change.
 pub const SERVICE_DESTINATION_FORMAT_VERSION: u16 = 2;
-/// Legacy v1 version (pre-Plan-223 X25519 Destination shape).
+/// Legacy v1 version (X25519 Destination shape).
 pub const SERVICE_DESTINATION_FORMAT_VERSION_V1: u16 = 1;
 /// Current v2 version.
 pub const SERVICE_DESTINATION_FORMAT_VERSION_V2: u16 = 2;
@@ -556,7 +556,7 @@ fn encode_service_destination(
         }
         return Ok(Zeroizing::new(bytes));
     }
-    // v1 legacy path: exact-byte preservation for pre-Plan-223 files.
+    // v1 legacy path: exact-byte preservation for earlier files.
     if record.padding().len() != crate::IDENTITY_PADDING_LENGTH {
         return Err(ServiceDestinationStorageError::Malformed {
             context: "padding length",

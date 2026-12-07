@@ -1,6 +1,6 @@
 //! M10 product-only remote HTTP/IRC application
 //! interop requalification external driver (evidence hardening over
-//! the retained Plan 211 harness, final M10 closure authority).
+//! the retained M10 harness, final M10 closure authority).
 //!
 //! Retains real enabled HTTP/IRC service specs and real
 //! curl/jaraco clients, but its evidence path is not terminal
@@ -36,9 +36,7 @@
 //! The driver is `#[ignore]`-gated for ordinary libtest execution
 //! and runs only through the dedicated external invocation:
 //!
-//! ```text
-//! bash tests/integration/service-tunnels/run-plan214-applications.sh
-//! ```
+//! the dedicated service-tunnels application runner under `tests/integration/service-tunnels/`.
 //!
 //! Without the exact-pinned external i2pd environment, the test
 //! fails closed with a clear message (no silent pass).
@@ -71,9 +69,9 @@
 //!     `PLAN214_IRC_DEST_B32` (analogous for the IRC server).
 //!
 //! The driver writes sanitized TSV evidence at
-//! `${EVIDENCE_DIR}/plan214-driver/driver-evidence.tsv`. Each row
+//! a per-run `driver-evidence.tsv` under `${EVIDENCE_DIR}`. Each row
 //! has the shape `{label}\t{value}` where `{label}` is a documented
-//! /§17 fact and `{value}` is the command/fixture/
+//! documented fact and `{value}` is the command/fixture/
 //! counter-derived fact. No payload bytes, peer PUB material, or
 //! private keys ever reach the file. Aggregate pass rows and the
 //! terminal `P214-*` classification are runner-owned; the driver
@@ -318,9 +316,9 @@ fn records_after(facts_text: &str, baseline: u64) -> Vec<&str> {
         .collect()
 }
 
-/// Positive-delta predicate for operation-scoped counter windows
-///: the window must show strictly more composed
-/// / delivered / accepted work after the bounded operation.
+/// Positive-delta predicate for operation-scoped counter windows: the
+/// window must show strictly more composed, delivered or accepted work
+/// after the bounded operation.
 fn delta_after(before: u64, after: u64) -> u64 {
     after.saturating_sub(before)
 }
@@ -1137,7 +1135,7 @@ async fn run_irc_case(
 
     // F.6 privacy rewrite derived from the target-observed USER
     // line + booleans (never a literal success row, never PII).
-    // The client profile's documented contract (Plan 178, locked
+    // The client profile's documented contract (locked
     // by the i2pr-service-tunnels unit suite) rewrites
     // `USER alice 0 * :Alice` to the neutral shape
     // `USER alice i2p localhost :Alice`: jaraco never emits the
@@ -1432,7 +1430,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
 
     // Verify the destination hashes match the SHA-256 of the
     // canonical public destination encoding. Fail closed on any
-    // divergence (no fake destinations, Plan 211 §3).
+    // divergence (no fake destinations).
     let http_dest_bytes = base64_decode(&http_dest_b64);
     let irc_dest_bytes = base64_decode(&irc_dest_b64);
     let http_dest_hash_computed = *i2pr_crypto::sha256(&http_dest_bytes).as_bytes();

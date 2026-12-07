@@ -1,6 +1,6 @@
 //! Out-of-crate lane for the destination-role tunnel liveness.
 //!
-//! 'S F3 recorded that the destination inbound pool has no
+//! Finding F3 recorded that the destination inbound pool has no
 //! transit-hop failure detection: a dead transit hop is invisible to the
 //! router until the tunnel expires, so a destination whose tunnels die
 //! with a hop is not replenished until the lease expires.

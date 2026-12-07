@@ -307,7 +307,7 @@ fn the_rule_re_asserts_strictly_before_the_record_can_lapse() {
 async fn a_router_keeps_its_own_class_counted_past_the_observation_lifetime() {
     let runtime = Runtime::start(lane_config()).await;
 
-    // The class is recorded at bind time, exactly as Plan 530 recorded it.
+    // The class is recorded at bind time, by the transport's own recorder.
     let evidence = runtime.service.reachability_evidence();
     assert_eq!(
         evidence.corroboration, 1,

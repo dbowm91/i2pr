@@ -1,9 +1,9 @@
-//! / Plan 143 real-loopback integration tests for the
+//! Real-loopback integration tests for the
 //! SAM v3.1 STREAM bridge.
 //!
 //! Each test binds the SAM listener to `127.0.0.1:0` (ephemeral
 //! port) and exercises a real TCP client over
-//! `tokio::net::TcpStream`. The bridge tests use the Plan 143
+//! `tokio::net::TcpStream`. The bridge tests use the
 //! local product path (no `CapturedOutbound` test seam); the
 //! streaming handshake completion is driven through the
 //! `bridge_to_peer` runtime-neutral local delivery pump, exactly
@@ -110,7 +110,7 @@ async fn hello_3_1(stream: &mut TcpStream) {
 
 /// Installs a fresh SAM bridge for the supplied destination id,
 /// using deterministic established tunnel fixtures and a dummy
-/// outbound role. Plan 143: the inbound tunnel is held by the
+/// outbound role. The inbound tunnel is held by the
 /// daemon's streaming pools outside the bridge; the bridge owns
 /// only the streaming/routing/session/dispatcher stack plus the
 /// outbound role. Tests that need to deliver through

@@ -1,5 +1,5 @@
 //! Permission-hardened persistence for the local router identity,
-//! Persistent service destinations, the address-book
+//! persistent service destinations, the address-book
 //! generation adapter, and the bounded raw-byte cache seam used by the
 //! NetDB composition owner.
 //!
@@ -9,7 +9,7 @@
 //! encrypted at rest; filesystem permissions and operator backup handling
 //! are the Milestone 1 threat-model boundary.
 //!
-//! The Plan 104 cache seam is deliberately byte-level: it does not know
+//! The cache seam is deliberately byte-level: it does not know
 //! about RouterInfo, ZIP, SU3, or the NetDB store. The composition owner
 //! decodes bytes, validates them through `i2pr-netdb`, and then asks this
 //! seam to atomically write or remove the canonical bytes.
@@ -831,19 +831,19 @@ pub mod cache_seam {
     /// Subdirectory used as the staging area for atomic-replace temporaries.
     pub const PENDING_SUBDIR: &str = "netdb/routers/.pending";
 
-    /// The Plan 104 single-file byte ceiling for a cached record.
+    /// The single-file byte ceiling for a cached record.
     ///
     /// 64 KiB comfortably exceeds the validator ceiling
     /// (`DEFAULT_MAX_ENCODED_LEN = 16 KiB`) while remaining small enough
     /// to refuse obviously malicious files without reading them.
     pub const MAX_CACHE_FILE_BYTES: usize = 64 * 1024;
 
-    /// The Plan 104 aggregate byte ceiling accepted during one cache
+    /// The aggregate byte ceiling accepted during one cache
     /// scan. The loader stops incrementing aggregate accounting once
     /// this bound is reached.
     pub const MAX_CACHE_SCAN_BYTES: u64 = 32 * 1024 * 1024;
 
-    /// The Plan 104 entry-count ceiling accepted during one cache
+    /// The entry-count ceiling accepted during one cache
     /// scan. The loader stops reading directory entries once this bound
     /// is reached.
     pub const MAX_CACHE_SCAN_ENTRIES: usize = 16 * 1024;

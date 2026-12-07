@@ -23,10 +23,10 @@
 //! - CONNECT requires the default port policy and HTTP-client
 //!   `AllowInternalSSL` opt-in for port 443.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan 176
-//! §10 items 1-5) is owned by Plan 180 reconcile work, which
-//! generalizes the per-destination runtime driver to service
-//! tunnels. Plan 176 does not silently weaken the criterion:
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1-5) is owned by reconcile work, which generalizes the
+//! per-destination runtime driver to service tunnels. This suite does
+//! not silently weaken the criterion:
 //! these tests prove every M10 product behavior that is testable
 //! without the runtime driver loop, while the byte round-trip
 //! remains a deliverable.

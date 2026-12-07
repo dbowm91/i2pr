@@ -111,7 +111,7 @@ impl fmt::Display for PeerMaterialError {
 /// The seam that maps a selected peer key to its public build identity.
 ///
 /// The driver never reaches into a store directly: it asks the resolver. A
-/// later work package may supply a different resolver — a cache, a
+/// later change may supply a different resolver — a cache, a
 /// per-tick snapshot — without touching the driver's state machine.
 pub trait PeerBuildIdentityResolver: Send + Sync {
     /// Resolves the peer's public build identity.
@@ -469,7 +469,7 @@ impl DriverState {
     }
 }
 
-/// The Plan 505 exploratory build driver.
+/// The exploratory build driver.
 ///
 /// The driver owns the *input* to the existing exploratory build path: it
 /// names a peer, submits the build through
@@ -510,8 +510,8 @@ impl fmt::Debug for ExploratoryDriver {
 impl ExploratoryDriver {
     /// Constructs a driver.
     ///
-    /// `enabled` is the operator opt-in. The configuration wiring is a later
-    /// work package; the driver takes the flag directly so the product can
+    /// `enabled` is the operator opt-in. The configuration wiring sits
+    /// elsewhere; the driver takes the flag directly so the product can
     /// own the wiring without the driver owning configuration.
     pub fn new(
         enabled: bool,
@@ -924,7 +924,7 @@ mod exploratory_driver_tests {
     //!
     //! The responder uses the peer's **identity** encryption key on both
     //! sides, exactly as the product's `peer_static_encryption_key` seam
-    //! derives it. The Plan 185 harness used the SSU2 static key on both
+    //! derives it. The earlier harness used the SSU2 static key on both
     //! sides, which is self-consistent but does not prove the production
     //! key derivation.
 

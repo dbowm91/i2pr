@@ -1,7 +1,7 @@
 //! AES-256 tunnel layer transforms.
 //!
-//! And §15 own the canonical participant layer
-//! transform and the inverse creator / inbound-endpoint transforms.
+//! This module owns the canonical participant layer transform and the
+//! inverse creator / inbound-endpoint transforms.
 //! The transforms operate over fixed-size buffers and use the
 //! per-hop `LayerKeys::layer_key()` and `iv_key()` derived from the
 //! Short-build KDF chain.

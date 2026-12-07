@@ -8,7 +8,7 @@
 //! outcome surfaces through the live owner.
 //!
 //! The test replaces the module-local proxy tests that
-//! called the inner service directly. The whole point of Plan 253
+//! called the inner service directly. The point of this boundary
 //! is that production callers must go through the live
 //! composition; this test is the smallest production-shape driver
 //! that proves the wiring exists end-to-end.
@@ -81,7 +81,7 @@ fn live_transit_owner_dispatch_tunnel_data_returns_typed_outcome() {
 
 #[test]
 fn live_transit_owner_reports_correct_managed_outcome_shape() {
-    // The Plan 253 §D contract: only `TunnelBuildReserved` outcomes
+    // The managed-outcome contract: only `TunnelBuildReserved` outcomes
     // whose kind is `ShortTunnelBuild` are managed by the gate.
     // The shape is verified by the static
     // `TransitOwner::is_transit_managed` predicate which the

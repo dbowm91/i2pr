@@ -1,7 +1,7 @@
 //! I2CP SessionConfig option disposition table and bounded projection
 //! into `i2pr_client::DestinationConfig`.
 //!
-//! Owns this table. Every supported key has one explicit
+//! This module owns the option table. Every supported key has one explicit
 //! disposition: applied to the typed [`ProjectedPolicy`], rejected with
 //! a typed error, or silently ignored when the specification explicitly
 //! defines ignore semantics. Router-wide ceilings remain authoritative:
@@ -74,7 +74,7 @@ pub struct OptionNote {
 /// onto [`DestinationConfig`]. The `destination_config` field is the
 /// canonical typed output; the `registry_config` field is unchanged for
 /// M9 (per-connection session limits live in the session registry,
-/// ).
+/// not here).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedPolicy {
     /// The bounded destination configuration honored by `i2pr-client`.
@@ -106,7 +106,7 @@ pub struct ProjectedPolicy {
 }
 
 /// Validated SessionConfig ceilings; the same limits apply to every
-/// Verification pass.
+/// verification pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionConfigLimits {
     /// Maximum SessionConfig entries.
@@ -775,19 +775,19 @@ pub fn validate_reconfigure_classifications(
 }
 
 /// Returns the router-default [`RegistryConfig`] used when no
-/// per-router configuration is provided. Plan 167 may override this
+/// per-router configuration is provided. The daemon may override this
 /// from `[i2cp]` configuration.
 pub fn default_registry_config() -> RegistryConfig {
     RegistryConfig::default()
 }
 
-/// Returns the explorer [`TunnelLifetime`] used as the Plan 165
+/// Returns the explorer [`TunnelLifetime`] that serves as the
 /// destination lifetime default.
 pub fn default_tunnel_lifetime() -> Result<TunnelLifetime, i2pr_tunnel::TunnelLifetimeError> {
     TunnelLifetime::from_seconds(TunnelLifetime::DEFAULT_EXPLORATORY_SECONDS)
 }
 
-/// Re-exposes the plan-level ceilings used during the option projection
+/// Re-exposes the shared ceilings used during the option projection
 /// so tests and the daemon can verify the same constants.
 pub mod ceilings {
     pub use super::MAX_SESSION_CONFIG_KEY_BYTES;

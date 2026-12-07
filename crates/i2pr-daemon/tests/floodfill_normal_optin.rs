@@ -1,4 +1,4 @@
-//! /§10 — normal floodfill opt-in against a live loopback SSU2 service.
+//! Normal floodfill opt-in against a live loopback SSU2 service.
 //!
 //! Ordinary runs execute this file (no `#[ignore]`): it binds only
 //! loopback sockets and proves the fail-closed half of the normal

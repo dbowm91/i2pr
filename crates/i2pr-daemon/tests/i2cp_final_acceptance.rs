@@ -15,7 +15,7 @@
 //! 3. each performs protocol byte + GetDate/SetDate;
 //! 4. each creates a separately signed client-owned destination;
 //! 5. each receives real lease requests from its destination tunnel
-//!    pool (Plan 166 `take_client_refresh_request`, exercised via
+//!    pool (`take_client_refresh_request`, exercised via
 //!    the bounded infrastructure while the daemon test profile has
 //!    no real inbound pool, the daemon still publishes the request
 //!    shape via `RequestVariableLeaseSet` once we drive it);
@@ -392,13 +392,13 @@ async fn read_message_payload(stream: &mut TcpStream) -> (SessionId, Vec<u8>) {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_canonical_self_composed_trajectory() {
-    // The Plan 169 §4 canonical self-composed trajectory:
+    // The canonical self-composed trajectory:
     //
     // 1. start the daemon/listener using public test composition;
     // 2. connect two raw I2CP clients over real localhost TCP;
     // 3. each performs protocol byte + GetDate/SetDate;
     // 4. each creates a separately signed client-owned destination;
-    // 5. each receives a usable session (Plan 166 client-owned runtime
+    // 5. each receives a usable session (the client-owned runtime
     //    is registered; inbound tunnels are intentionally absent in
     //    the M9 test profile, so the destination is registered but
     //    not publishable — `send_message` still works because the
@@ -756,7 +756,7 @@ async fn plan169_close_one_session_keeps_sibling_usable() {
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_resource_ceiling_constants_are_pinned() {
     // The per-session resource ceilings must be a
-    // documented bounded `const` set. The Plan 168 helpers expose
+    // documented bounded `const` set. The helpers expose
     // them through named functions; this test pins their values so
     // future code cannot weaken them without rewriting the test.
     const {

@@ -8,7 +8,7 @@
 //! it has nothing to talk to, and without a manager on the other end of those
 //! pipes it holds no authority.
 //!
-//! Arguments are deliberately **not** parsed. Plan 369 §4 makes process location
+//! Arguments are deliberately **not** parsed. Process location is
 //! distribution-owned and forbids a user-configurable arbitrary command; an
 //! argument that could select an executable, a root, or a launch profile would
 //! reopen exactly that hole. If any argument is supplied, this process refuses

@@ -353,7 +353,7 @@ fn valid_cache_above_threshold_becomes_ready() {
     // Insert 8 validated RouterInfos via the loader. Use the
     // sign_router_info helper directly so the cache files can carry
     // the `f` floodfill capability (the local builder refuses the
-    // capability under Plan 101).
+    // capability on that build path).
     let loader = CacheLoader::new(i2pr_storage::cache_seam::ByteCache::in_data_dir(&data_dir));
     for seed in 0..8u64 {
         let peer_bundle = make_bundle(0x1000 + seed);
@@ -718,7 +718,7 @@ fn composition_outcome_reflects_outbound_role_availability() {
         seam.composition_outcome(),
         netdb_seam::CompositionOutcome::LookupReadyForTunnelDispatch
     );
-    // The Plan 117 contract: even with the legacy sticky
+    // The composition contract: even with the legacy sticky
     // boolean, composition_outcome_with_registry must require a
     // real outbound role before reporting dispatch-ready.
     let registry = i2pr_tunnel::data_plane_registry::DataPlaneRegistry::new(

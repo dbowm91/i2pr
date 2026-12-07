@@ -1,14 +1,14 @@
-//! / §6 — Streaming-over-destination-tunnel unit suite.
+//! Streaming-over-destination-tunnel unit suite.
 //!
 //! The deferred Streaming pass proves the existing
-//! `i2pr_client::streaming` core integrates with the 
+//! `i2pr_client::streaming` core integrates with the
 //! destination-routing pipeline through `StreamingDestinationAdapter`.
 //! This file holds bounded unit rows that target individual
 //! adapter/manager interactions without spinning up the full local
 //! seam (see `streaming_tunnel_live.rs` for the i2pr↔i2pr round
 //! trip).
 //!
-//! Each row exercises one Plan 193 §6 robustness behavior or one
+//! Each row exercises one robustness behavior or one
 //! Architecture-lock guarantee at the smallest possible
 //! seam so the failure signal points directly at the layer under test.
 

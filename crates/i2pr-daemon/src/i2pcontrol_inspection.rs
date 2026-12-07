@@ -22,7 +22,7 @@
 //!   no private destinations, no socket peer addresses (stricter than
 //!   the adopted i2pd behavior, which emits socket endpoints);
 //! - I2PTunnel entries report names, kinds, enablement, and binds only:
-//!   address-book addresses arrive with Plan 294;
+//!   address-book addresses arrive with the address-book owner;
 //! - `BOB` is a deliberate constant, not a missing-handler fallback.
 
 use std::net::SocketAddr;
@@ -106,7 +106,7 @@ pub const ROUTER_STATUS_RUNNING: &str = "running";
 /// Neutral clock-skew value reported by `network.clock_skew`.
 ///
 /// The Proposal permits `null` (no peers to average); the integer
-/// wire encodes the unmeasured state as `0` with the Plan 295
+/// wire encodes the unmeasured state as `0` with the
 /// justification recorded in the source matrix (no peer clocks are
 /// ever observed, so this is a declared neutral, never a
 /// measurement).
@@ -179,7 +179,7 @@ struct PublishedSnapshots {
     build_queue: Option<u64>,
     /// Published Tunnel Build Message queue depth or `None`.
     tbm_queue: Option<u64>,
-    /// Published authoritative ban set or `None` (Plan 295 explicit
+    /// Published authoritative ban set or `None` (explicit
     /// ban owner; empty means no bans, never an unowned guess).
     bans: Option<Vec<String>>,
     /// Configured active-link admission limit for NTCP2.
@@ -287,8 +287,8 @@ pub struct InspectionHandles {
     ssu2_live: Mutex<Option<Ssu2RuntimeService>>,
     /// Authenticated router NEWS owner, published by the daemon worker.
     news_live: Mutex<Option<Arc<crate::news::NewsManager>>>,
-    /// Transit participation posture, published by the composition root
-    ///. The product publishes
+    /// Transit participation posture, published by the composition root.
+    /// The product publishes
     /// [`TransitParticipation::Disabled`], which owns no counters and so
     /// cannot report non-zero volume; a controlled lane publishes the
     /// counters its real forward path advances.
@@ -296,8 +296,8 @@ pub struct InspectionHandles {
     /// Live peer-eligibility receipt owner, published by the composition
     /// root. The log holds counts and stable reason labels only.
     version_live: Mutex<Option<Arc<VersionEligibilityOwner>>>,
-    /// Live tunnel-liveness counters, published by the composition root
-    ///. The product refreshes the cell on its tick; the
+    /// Live tunnel-liveness counters, published by the composition root.
+    /// The product refreshes the cell on its tick; the
     /// counters are counts only and name no peer, tunnel or payload.
     liveness_live: Mutex<Option<Arc<LivenessCounterCell>>>,
     /// Live exploratory-build driver counters, published by the
@@ -532,7 +532,7 @@ impl InspectionHandles {
 
     /// Publishes bounded tunnel-count views.
     ///
-    /// Success, bandwidth, and rate rows read the live Plan 295
+    /// Success, bandwidth, and rate rows read the live
     /// metrics owner instead, so this call carries counts only.
     pub fn publish_tunnels(
         &self,
@@ -606,7 +606,7 @@ impl InspectionHandles {
     }
 
     /// Publishes the authoritative transit participation posture
-    /// (called once by the composition root, Plan 340).
+    /// (called once by the composition root).
     ///
     /// The product publishes [`TransitParticipation::Disabled`]: the
     /// enforced posture that no product profile relays transit traffic.
@@ -981,7 +981,7 @@ impl InspectionHandles {
     }
 
     /// Publishes the live peer-eligibility receipt owner (called once by the
-    /// composition root, Plan 503).
+    /// composition root).
     ///
     /// The owner is shared as a plain `Arc`; the handles keep only the
     /// handle, so the receipts stay observable while the router runs.
@@ -1369,7 +1369,7 @@ pub(crate) fn proposal_network_condition_value(
 /// substituted placeholder. The **default** product profile publishes
 /// `TransitParticipation::Disabled`, which owns no counters, so the zeros
 /// it reports are the truth about a router that relays nothing. A
-/// participating router — one whose operator opted in, so that Plan 502's
+/// participating router — one whose operator opted in, so that the
 /// composition installed the owner — publishes
 /// `TransitParticipation::Enabled` with that service's own counters, and
 /// reports what its real `TunnelData` forward dispatches advanced.
@@ -1486,7 +1486,7 @@ pub(crate) fn proposal_tunnel_success_rate(
 }
 
 /// Reads the canonical scalar build-queue depth from the existing
-/// attested Plan 295 snapshot. The legacy selector's one-element list
+/// attested snapshot. The legacy selector's one-element list
 /// representation is an internal compatibility shape only.
 pub(crate) fn proposal_tunnel_queue_depth(
     handles: &InspectionHandles,
@@ -2030,7 +2030,8 @@ pub fn client_service_result(
 
 /// Bounded I2PTunnel map split client/server from the startup inventory
 /// plus the live manager overlay. Address-book addresses are omitted
-/// until Plan 294; entries carry names, kinds, enablement, running
+/// until the address-book owner is composed; entries carry names,
+/// kinds, enablement, running
 /// state, and binds only.
 fn i2ptunnel_value(handles: &InspectionHandles) -> serde_json::Value {
     let manager = handles
@@ -2068,7 +2069,7 @@ fn i2ptunnel_value(handles: &InspectionHandles) -> serde_json::Value {
             server_entries.insert(entry.name.clone(), serde_json::Value::Object(object));
         }
     }
-    // Manager-only runtimes (control-owned, Plan 289) appear even
+    // Manager-only runtimes (control-owned) appear even
     // without a startup entry.
     if let Some(live) = manager.as_ref() {
         for runtime in live.all_service_runtimes() {
@@ -2658,8 +2659,8 @@ mod tests {
     fn plan295_owner_rows_gap_until_published() {
         use i2pr_i2pcontrol::RouterInfoSelector;
         let handles = test_handles();
-        // AddressBook rows stay 294-owned; every Plan 295 owner-backed
-        // row gaps with the 295 marker until composition installs it.
+        // AddressBook rows stay address-book-owned; every owner-backed
+        // row gaps with its owner marker until composition installs it.
         // `network.clock_skew` is the exception: the neutral constant
         // answers without publication.
         for (selector, plan) in [
@@ -2809,7 +2810,7 @@ mod tests {
             value(RouterInfoSelector::BannedPeers, &handles, 0),
             serde_json::json!([])
         );
-        // Router news stays unavailable by Plan 295 determination.
+        // Router news stays unavailable by determination.
         let gap = router_info_result(RouterInfoSelector::NewsFeed, &handles, 0)
             .expect_err("news never served");
         assert_eq!(gap.owner_plan, "295");
@@ -3103,7 +3104,7 @@ mod tests {
         // Disabled entries are reported, never omitted.
         assert_eq!(server["beta-server"]["enabled"], serde_json::json!(false));
         assert_eq!(server["beta-server"]["bind"], serde_json::json!(null));
-        // No address-book addresses leak before Plan 294.
+        // No address-book addresses leak before the owner is composed.
         assert!(client["alpha-client"].get("address").is_none());
     }
 

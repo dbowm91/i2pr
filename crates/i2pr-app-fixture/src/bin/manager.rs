@@ -9,7 +9,7 @@
 //!
 //! # Why this is a separate binary and not a flag
 //!
-//! `i2pr-appd` refuses every argument, and Plan 369 §4 forbids a
+//! `i2pr-appd` refuses every argument, and the process boundary forbids a
 //! user-configurable command. If this were a flag on the shipped manager, then
 //! `--scenario` plus a catalog file would be a way for an operator — or anything
 //! that can reach the daemon's process table — to make the router exec an
@@ -226,7 +226,7 @@ fn build_authority(
             publisher_id: None,
         },
         capabilities: capabilities.to_vec(),
-        // This fixture manager deliberately exercises UnsafeDirect. Plan 407's
+        // This fixture manager deliberately exercises UnsafeDirect; the
         // secured qualification uses the production persistent catalog path.
         launch_profile: LaunchProfile::UnsafeDirect,
         root: root.clone(),
@@ -246,7 +246,7 @@ fn build_authority(
         environment: SanitizedEnvironment::new(BTreeMap::new())
             .map_err(|e| format!("sanitized environment: {e:?}"))?,
         resources: DescriptiveResourceRequest {
-            // Descriptive only in Plan 369: nothing enforces these yet, and a
+            // Descriptive only: nothing enforces these yet, and a
             // fixture must not imply that it does.
             requested_memory_bytes: 0,
             requested_open_files: 0,

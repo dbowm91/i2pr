@@ -1,4 +1,4 @@
-//! Conservative router-level reachability and publication policy (Plans 159–160).
+//! Conservative router-level reachability and publication policy.
 //!
 //! This module owns the transport-neutral reachability state machine
 //! that sits outside every protocol codec. Packet code (SSU2 or
@@ -8,7 +8,7 @@
 //! packet/session objects — publication consumes [`ReachabilitySnapshot`]
 //! copies only.
 //!
-//! States (plan §6):
+//! States:
 //!
 //! ```text
 //! Unknown -> ObservedUnconfirmed -> CandidateReachable -> Reachable
@@ -35,9 +35,7 @@
 //! neutral) and relay firewalled signals into these same variants.
 //! Relay success never proves direct reachability.
 //!
-//! Normative traceability: `plans/implementation/ssu2/159-m8-ssu2-path-validation-publication-and-transport-selection.md` §§5–6 and
-//! `plans/implementation/ssu2/160-m8-ssu2-peer-test-and-relay-reachability.md` §§4/11. No
-//! sockets, no Tokio, no async; every contract is a concrete
+//! No sockets, no Tokio, no async; every contract is a concrete
 //! struct/enum.
 
 use std::collections::VecDeque;
@@ -121,7 +119,7 @@ pub enum PeerTestOutcomeKind {
     Rejected,
 }
 
-/// Privacy-safe typed reachability signal (plans §5–§6, Plan 160 §4/§11).
+/// Privacy-safe typed reachability signal.
 ///
 /// Variants carry only the address family — never a literal endpoint —
 /// so snapshots stay redacted by construction. Peer-test outcomes are

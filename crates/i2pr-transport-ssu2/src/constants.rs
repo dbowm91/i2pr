@@ -176,8 +176,8 @@ pub const MAX_PATH_DATA_BYTES: usize = 1024;
 /// Maximum congestion-block extension bytes beyond the flags byte.
 pub const MAX_CONGESTION_EXTENSION_BYTES: usize = 64;
 /// Maximum RouterInfo fragments accepted during establishment
-/// (Plan 156 owns the policy; the constant is declared here so no
-/// later plan invents a magic number).
+/// (the establishment policy owns the value; the constant is declared
+/// here so no later reader invents a magic number).
 pub const MAX_ROUTER_INFO_FRAGMENTS: usize = 16;
 /// Maximum SessionConfirmed fragments accepted on the wire (spec frag
 /// field allows totals 1..=15).
@@ -253,14 +253,14 @@ pub const HEADER_LABEL_SESSION_CREATED: &[u8] = b"SessCreateHeader";
 pub const HEADER_LABEL_SESSION_CONFIRMED: &[u8] = b"SessionConfirmed";
 /// HKDF info label deriving data-phase keys from a directional key.
 pub const DATA_KEY_LABEL: &[u8] = b"HKDFSSU2DataKeys";
-/// Data-phase receive replay-window size in packets (Plan 157 local
+/// Data-phase receive replay-window size in packets (local
 /// policy; the specification requires a bounded window with a minimum
 /// packet number below which packets are dropped, without pinning a
 /// size).
 pub const DATA_REPLAY_WINDOW_PACKETS: usize = 128;
 /// Maximum accepted forward jump beyond the highest received packet
 /// number before a data packet is rejected as an impossible future
-/// (Plan 157 local policy preventing window-wipe by a single forged
+/// (local policy preventing window-wipe by a single forged
 /// packet number; the specification leaves the exact policy to the
 /// implementation).
 pub const DATA_MAX_FUTURE_JUMP: u32 = 1024;
@@ -271,7 +271,7 @@ pub const DATA_MAX_SENT_PACKETS: usize = 256;
 ///.
 pub const DATA_MAX_PENDING_RETRANSMIT_FRAGMENTS: usize = 256;
 /// Maximum times one semantic fragment is retransmitted before its
-/// message fails while the session stays usable (Plan 157 local
+/// message fails while the session stays usable (local
 /// policy; the specification leaves delivery failure open).
 pub const DATA_MAX_FRAGMENT_RETRANSMISSIONS: u8 = 5;
 /// Maximum I2NP messages reassembled concurrently in one session
@@ -281,7 +281,7 @@ pub const DATA_MAX_REASSEMBLY_MESSAGES: usize = 16;
 ///.
 pub const DATA_MAX_REASSEMBLY_BYTES: usize = 262_144;
 /// Maximum recently-delivered I2NP message IDs retained for duplicate
-/// suppression at the delivery boundary (Plan 157 local policy; the
+/// suppression at the delivery boundary (local policy; the
 /// specification suggests a Bloom filter or ID cache without pinning
 /// a size).
 pub const DATA_DUP_CACHE_ENTRIES: usize = 128;
@@ -314,12 +314,12 @@ pub const DATA_MIN_CWND_BYTES: usize = 2 * DATA_MSS_BYTES;
 pub const DATA_DEFAULT_CWND_BYTES: usize = 10 * DATA_MSS_BYTES;
 /// Maximum congestion window in bytes.
 pub const DATA_MAX_CWND_BYTES: usize = 60_000;
-/// Default data-phase idle timeout in milliseconds (Plan 157 local
+/// Default data-phase idle timeout in milliseconds (local
 /// policy; the specification defines the idle-timeout reason without
 /// pinning a duration).
 pub const DATA_DEFAULT_IDLE_TIMEOUT_MS: u64 = 300_000;
 /// Consecutive RTO expirations without any acknowledgement before the
-/// session recommends termination (Plan 157 local policy bounding
+/// session recommends termination (local policy bounding
 /// prolonged heavy loss).
 pub const DATA_MAX_CONSECUTIVE_RTO_BEFORE_TERMINATE: u32 = 5;
 /// The keepalive's payload size, in bytes.

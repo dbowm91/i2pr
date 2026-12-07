@@ -30,7 +30,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// One owned duplex byte stream presented as a single logical stream.
 ///
-/// The Plan 368 codec splits this with `tokio::io::split`, so the two halves
+/// The codec splits this with `tokio::io::split`, so the two halves
 /// must live in **one** object rather than being passed around as a pair.
 #[derive(Debug)]
 pub struct DuplexTransport<R, W> {
@@ -81,7 +81,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> AsyncWrite for DuplexTransport
 ///
 /// File descriptor 0 is the daemon→manager pipe and file descriptor 1 is the
 /// manager→daemon pipe, so the manager's read half is stdin and its write half
-/// is stdout. Plan 369 §8 reserves those two descriptors for protocol bytes; the
+/// is stdout. Only those two descriptors carry protocol bytes; the
 /// manager keeps stderr for its own diagnostics and never writes protocol to it.
 pub fn inherited() -> DuplexTransport<tokio::io::Stdin, tokio::io::Stdout> {
     DuplexTransport::new(tokio::io::stdin(), tokio::io::stdout())
@@ -147,7 +147,7 @@ mod tests {
         let (appd_read, appd_write) = tokio::io::split(appd_side);
         let transport = DuplexTransport::new(appd_read, appd_write);
         let (mut read, mut write) = tokio::io::split(transport);
-        // The Plan 368 bridge splits exactly like this.
+        // The daemon bridge splits exactly like this.
         write.write_all(b"x").await.expect("write");
         // A duplex is bidirectional, not a loopback: reading the manager's read
         // half returns what the *daemon* wrote, never what the manager wrote.

@@ -1,10 +1,10 @@
 //! SAM session identifier and per-session resource limits view.
 //!
-//! Requires an explicit global SAM session registry
+//! The SAM service requires an explicit global session registry
 //! separate from `DestinationRegistry`. This module owns the
 //! runtime-neutral session identifier, the per-session resource
-//! counters, and the typed lookup surface that downstream plans
-//! (138 `STREAM CONNECT/ACCEPT`; 139 `STREAM FORWARD`/naming) extend
+//! counters, and the typed lookup surface that the `STREAM CONNECT`/
+//! `STREAM ACCEPT` and `STREAM FORWARD`/naming surfaces extend
 //! without changing the registry boundary.
 
 use core::fmt;

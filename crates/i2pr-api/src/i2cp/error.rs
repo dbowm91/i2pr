@@ -1,7 +1,7 @@
 //! Typed I2CP wire and protocol errors.
 //!
 //! Every variant is a closed classification: framing, malformed known
-//! bodies, message-family classification, and Plan 165
+//! bodies, message-family classification, and
 //! connection/session/option failures. No variant panics, logs
 //! secrets, or retains attacker-controlled bytes.
 

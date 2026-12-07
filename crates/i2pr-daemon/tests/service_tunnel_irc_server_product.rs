@@ -2,8 +2,8 @@
 //!
 //! Tests exercise the daemon-side IRC server tunnel after listener
 //! startup and drive behavior only through TCP and the runtime-
-//! neutral registration interceptor. The tests cover the Plan 179
-//! §10 black-box matrix that does not require the full I2P
+//! neutral registration interceptor. The tests cover the §10
+//! black-box matrix that does not require the full I2P
 //! Streaming byte round-trip:
 //!
 //! - authenticated peer Destination hash projection to
@@ -24,9 +24,9 @@
 //! The full I2P Streaming byte round-trip over local TCP for the
 //! IRC server profile is owned by the reconcile pass,
 //! which generalizes the per-destination runtime driver to service
-//! tunnels. Plan 179 does not silently weaken that criterion:
+//! tunnels. This suite does not silently weaken that criterion:
 //! every behavior testable without the runtime driver loop is
-//! exercised here, while the byte round-trip remains a Plan 180
+//! exercised here, while the byte round-trip remains a reconcile
 //! deliverable. The runtime-neutral interceptor tests in
 //! `i2pr-service-tunnels::irc::server` cover the line-level
 //! rewrite, registration bounds, and pre-registration policy,
@@ -573,8 +573,8 @@ async fn irc_server_registration_target_writes_prefix_then_handsoff() {
     // End-to-end style test: the registration interceptor
     // produces a prefix, the executor writes it to a scripted
     // loopback target, and the target observes the projected
-    // hostname. The full Streaming round-trip is Plan 180
-    // reconcile work; the executor here writes directly to the
+    // hostname. The full Streaming round-trip is reconcile
+    // work; the executor here writes directly to the
     // local target TcpStream.
     let directory = temp_data_dir("irc-srv-target");
     let target_listener = TcpListener::bind("127.0.0.1:0").await.expect("target bind");

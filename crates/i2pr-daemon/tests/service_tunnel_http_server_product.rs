@@ -251,7 +251,7 @@ async fn build_paired_manager(
     .await
 }
 
-/// Policy-parameterized paired manager (Plan 292 presentation
+/// Policy-parameterized paired manager (the presentation-layer
 /// gates); the probe and the committed server share the policy.
 async fn build_paired_manager_with_policy(
     data_dir: &Path,

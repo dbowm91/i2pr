@@ -1,6 +1,6 @@
 //! Typed I2CP message/data-plane surface.
 //!
-//! The Plan 168 data plane adds typed actions, an outcome vocabulary,
+//! The data plane adds typed actions, an outcome vocabulary,
 //! and the bounded runtime-neutral helpers that compose with the
 //! connection/session/destination surface:
 //!
@@ -29,8 +29,8 @@
 //!   runtime-neutral inbound message buffer with explicit byte
 //!   accounting.
 //!
-//! The Plan 168 surface owns no sockets, timers, Tokio tasks, or
-//! destination secret material. The Plan 167 daemon is the sole
+//! This surface owns no sockets, timers, Tokio tasks, or
+//! destination secret material. The daemon is the sole
 //! translator between these actions and runtime state.
 
 use std::collections::VecDeque;
@@ -98,7 +98,7 @@ pub const fn max_destination_lookup_horizon() -> Duration {
 }
 
 /// Bounded router-side outcome vocabulary for one outbound I2CP
-/// message. The Plan 168 daemon maps every observed outcome to one
+/// message. The daemon maps every observed outcome to one
 /// of these values and the mapping is the single source of truth for
 /// what the router promises in `MessageStatus` replies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -237,7 +237,7 @@ pub enum I2cpDataPlaneAction {
     /// Resolve a `DestLookup` hash through the existing local /
     /// NetDB destination lookup surface. The lookup key is the
     /// raw destination hash; hostname-based lookups remain out of
-    /// scope for Plan 168.
+    /// scope for the data plane.
     ResolveDestinationLookup {
         /// Connection capability the lookup arrived on.
         connection: u32,
@@ -370,15 +370,15 @@ mod tests {
 // ---------------------------------------------------------------------
 // Bounded runtime-neutral helpers.
 //
-// The Plan 168 daemon uses these tables to track per-session status
+// The daemon uses these tables to track per-session status
 // correlations and inbound payload frames without owning a runtime or
 // sockets. The tables are deliberately minimal: the daemon is
 // responsible for draining them onto the wire and for mapping them
-// into the / Plan 166 destination state on cleanup.
+// into the destination state on cleanup.
 // ---------------------------------------------------------------------
 
 /// One pending status correlation keyed by the router-assigned
-/// `MessageId`. The Plan 168 data plane writes one of these on every
+/// `MessageId`. The data plane writes one of these on every
 /// accepted outbound payload and removes it when a matching terminal
 /// status arrives. Duplicate or late internal events are idempotent:
 /// the `take` helper returns the existing entry and a duplicate

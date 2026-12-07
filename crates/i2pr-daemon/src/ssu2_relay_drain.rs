@@ -5,7 +5,7 @@
 //! Built the role owner and the runtime's relay handoff, and
 //! recorded that the daemon's ordinary inbound pump never drained that
 //! handoff: a Relay Request a peer really sent was decoded, authenticated
-//! and then dropped. Plan 498 added the drain. This module owns both the
+//! and then dropped. The drain closes that gap. This module owns both the
 //! drain and the **carriage**: the produced Relay Intro or Relay Response
 //! is put on the session with its destination peer instead of being
 //! dropped.

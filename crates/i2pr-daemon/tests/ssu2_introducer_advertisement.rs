@@ -1,4 +1,4 @@
-//! 'S lane — the router advertises its own introducer role.
+//! The lane — the router advertises its own introducer role.
 //!
 //! The specification's Relay capability is advertised with a `"C"` in the
 //! address's `caps` option: "Relay — As advertised with a `"C"` in the
@@ -10,7 +10,7 @@
 //! The lane drives the **public** behaviour through the daemon's own owner
 //! and the runtime's own live service:
 //!
-//! 1. the introducer role's switch is **off** by default, and this plan adds
+//! 1. the introducer role's switch is **off** by default, and this change adds
 //!    **no** new configuration key;
 //! 2. the runtime's role is live **only** behind the explicit opt-in;
 //! 3. the capability the router publishes carries the role letter **only**

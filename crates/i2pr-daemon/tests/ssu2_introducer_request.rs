@@ -1,4 +1,4 @@
-//! 'S lane — the router asks a peer for a relay tag, and records the
+//! The lane — the router asks a peer for a relay tag, and records the
 //! introducer that answers.
 //!
 //! A router behind a firewall cannot be reached directly, so it needs an

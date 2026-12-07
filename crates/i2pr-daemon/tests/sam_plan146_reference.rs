@@ -4,8 +4,8 @@
 //! port and exercise bidirectional evidence against a pinned Java I2P
 //! `PrivateKeyFile` reference implementation. The Java reference helper
 //! lives at `tests/integration/sam/reference/Plan146ReferenceHelper.java`
-//! and is compiled against the same pinned Java I2P 2.12.0 jar the Plan
-//! 038/046 harness already caches at
+//! and is compiled against the same pinned Java I2P 2.12.0 jar the interop
+//! cache already holds at
 //! `target/interop/cache/java_i2p/<cache-key>/lib/i2p.jar`.
 //!
 //! The reference revision is recorded in
@@ -15,9 +15,9 @@
 //! Java I2P 2.12.0 / i2p.i2p @ 2800040deee9bb376567b671ef2e9c34cf3e30b6
 //! ```
 //!
-//! These tests satisfy Plan 146 §5 (reference generates, i2pr imports),
-//! §6 (i2pr generates, reference consumes), and §10 (real-listener
-//! external smoke). They never log the raw `PRIV` value and clean up the
+//! These tests cover both directions — the reference generates and i2pr
+//! imports, i2pr generates and the reference consumes — plus the
+//! real-listener external smoke. They never log the raw `PRIV` value and clean up the
 //! ephemeral secret material after each test.
 //!
 //! ## Environment prerequisites
@@ -35,7 +35,7 @@
 //! `.github/workflows/ci.yml` does not pre-install a JDK; developers
 //! that want to re-record the reference evidence locally should follow
 //! the cache-download recipe in `tests/integration/ntcp2/manifest.toml`
-//! and the `tests/integration/sam/README.md` "Plan 146 evidence
+//! and the `tests/integration/sam/README.md` "reference evidence
 //! contract" section.
 
 #![allow(clippy::too_many_lines)]
@@ -207,7 +207,7 @@ fn extract_pub(reply: &str) -> Option<String> {
 /// Whether the local environment can actually drive the Java helper.
 /// `cargo test --workspace` runs on hosts that may not have a JDK or
 /// the pinned i2p.jar cached; those hosts must not see hard failures
-/// from a Plan-146-only evidence lane.
+/// from a Java-reference-only evidence lane.
 fn reference_prerequisites_available() -> bool {
     let javac_ok = Command::new("javac")
         .arg("-version")
@@ -343,7 +343,7 @@ fn i2p_base64_decode_strict(input: &str, expected_len: usize) -> Vec<u8> {
     bytes
 }
 
-/// / §6 — Reference produces and reports its provenance
+/// The reference produces and reports its provenance
 /// before i2pr ever sees it. The pinned revision must match the lock
 /// file, and the helper's reported lengths must match the i2pr compact
 /// form: 455 binary bytes / 608 Base64 chars for PRIV; 391 / 524 for
@@ -371,7 +371,7 @@ fn plan146_reference_helper_self_describes() {
     assert_eq!(record.get("crypto_type").map(String::as_str), Some("4"));
 }
 
-/// / §7 — Evidence direction A: reference generates, i2pr
+/// Evidence direction A: reference generates, i2pr
 /// imports. The reference helper produces a Java-I2P-format PRIV whose
 /// lengths must match the i2pr compact form, the i2pr-imported wrapper
 /// must reconstruct an identity whose `DestinationId` exactly matches
@@ -454,14 +454,14 @@ async fn plan146_reference_generates_i2pr_imports_exact_destination() {
     );
 
     // 3. i2pr imports via the strict `SamPrivateDestination::from_bytes`
-    // path. Public-only equality is what Plan 146 §5 mandates.
+    // path. Public-only equality is what the reference comparison mandates.
     let wrapper =
         i2pr_api::sam::private_destination::SamPrivateDestination::from_bytes(priv_bytes.clone())
             .expect("i2pr imports reference PRIV");
     let identity = wrapper.into_identity().expect("identity reconstructed");
     let imported_dest_id = identity.id();
     drop(identity);
-    // Sanitize the local copy immediately. Plan 146 §9.
+    // Sanitize the local copy immediately.
     drop(priv_bytes);
     drop(priv_b64_for_assertion);
     let _ = reference_priv_sha;
@@ -526,7 +526,7 @@ async fn plan146_reference_generates_i2pr_imports_exact_destination() {
     let _ = scope.shutdown().await;
 }
 
-/// / §7 — Evidence direction B: i2pr generates, reference
+/// Evidence direction B: i2pr generates, reference
 /// consumes. The i2pr SAM listener is exercised end-to-end (real Tokio
 /// listener over loopback TCP), the produced `PRIV` is fed to the
 /// pinned Java I2P `PrivateKeyFile` parser, and the parsed public
@@ -611,8 +611,8 @@ async fn plan146_i2pr_generates_reference_consumes_exact_destination() {
     drop(client);
     parent.cancel(i2pr_core::CancellationReason::OperatorRequest);
     let _ = scope.shutdown().await;
-    // Listener cleanup must release the resource counts. Plan 146 §10
-    // requires the listener to return to its baseline.
+    // Listener cleanup must release the resource counts: the listener has to
+    // return to its baseline.
     let _ = state.session_registry().session_count();
 }
 
@@ -685,7 +685,7 @@ async fn plan146_real_listener_smoke_returns_resource_baseline() {
 fn plan146_negative_path_lengths_and_alphabet() {
     // 1. Length locks. The reference produces and consumes exactly
     // 455-byte / 608-character PRIV. A parser that merely accepted
-    // Base64 text would still satisfy this; Plan 146 §6 forbids that.
+    // Base64 text would still satisfy this, so the check must reject it.
     let Some((helper_stdout, _stderr)) = run_helper("generate", &[]) else {
         eprintln!(
             "plan146_negative_path_lengths_and_alphabet: \
@@ -725,8 +725,8 @@ fn plan146_negative_path_lengths_and_alphabet() {
         "unexpected error: {err:?}"
     );
 
-    // 3. RFC 4648 `+` / `/` rejection. Plan 142 retains the I2P
-    // alphabet; Plan 146 forbids silently reverting.
+    // 3. RFC 4648 `+` / `/` rejection. The I2P
+    // alphabet is retained, and silently reverting to the RFC 4648 one is forbidden.
     let plus_in = "AAAA".to_owned() + "+" + &"AAAA".repeat(151);
     let err = i2pr_api::sam::private_destination::SamPrivateDestination::from_base64(&plus_in)
         .unwrap_err();

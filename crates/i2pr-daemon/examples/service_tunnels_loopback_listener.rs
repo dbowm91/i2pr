@@ -12,8 +12,8 @@
 //!
 //! The example is **not** a production daemon path; it deliberately
 //! skips the SAM/I2CP listener bootstrap pipeline and uses the
-//! existing Plan 174 runtime-neutral shared Streaming pump + Plan
-//! 180 reconcile surface with a single committed generation. The
+//! existing runtime-neutral shared Streaming pump and reconcile
+//! surface with a single committed generation. The
 //! byte round-trip is local-only by construction (the manager's
 //! `run_client_loop`/`run_server_loop` pair share the local SAM
 //! destination bridge so the harness can prove the application-

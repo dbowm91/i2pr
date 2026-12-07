@@ -1,4 +1,4 @@
-//! 'S lane — an SSU2-only router must be able to prove its own
+//! The lane — an SSU2-only router must be able to prove its own
 //! reachability, and a re-dated dual-transport record must be installable.
 //!
 //! Relaxed the publication policy so that a bound address *may* be
@@ -337,7 +337,7 @@ async fn a_completed_exchange_makes_the_bound_address_publishable() {
 
     // Before the exchange the router has the bind and the validated path,
     // and **two** corroboration classes are not enough: the publication is
-    // refused. This is the gap Plan 547 exists to close.
+    // refused. The peer test is what closes this gap.
     assert_eq!(
         a.handle.snapshot().reachability,
         ReachabilityState::CandidateReachable,
@@ -502,7 +502,7 @@ async fn a_dual_transport_record_re_dates_and_installs() {
     );
 
     // The re-dating path carries the endpoint, so the re-dated record
-    // installs too. Before Plan 547 the re-dating path passed no endpoint
+    // installs too. The re-dating path used to pass no endpoint
     // and the install was refused with `InvalidPublication`.
     let fresh = refresh_local_router_info_record(
         &fixture.bundle,

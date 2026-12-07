@@ -2142,7 +2142,7 @@ mod tests {
     }
 
     /// `RestartExhaustion::Shutdown` is unchanged: budget exhaustion during
-    /// startup still fails the router, so this plan does not turn every broken
+    /// startup still fails the router, so this policy does not turn every broken
     /// restartable service into a silent degradation.
     #[tokio::test(start_paused = true)]
     async fn restart_budget_exhaustion_with_shutdown_policy_still_fails_startup() {

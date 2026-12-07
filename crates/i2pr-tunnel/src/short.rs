@@ -213,7 +213,7 @@ impl ShortBuildPath {
     }
 
     /// Validates the path before the state machine accepts it.
-    /// The validator enforces Plan 112 §6 direction/role
+    /// The validator enforces the direction/role
     /// topology rules in addition to the hard-field
     /// invariants and the terminal-routing and
     /// intermediate-tunnel-chain invariants.
@@ -503,7 +503,7 @@ impl From<BuildCryptographyUnavailable> for ShortBuildConstructionError {
 /// Per-hop crypto context retained after sealing a request so the
 /// creator can later decrypt the corresponding reply.
 ///
-/// The context is a thin Plan 110 wrapper that exposes the canonical
+/// The context is a thin wrapper that exposes the canonical
 /// post-request `h`, the derived `LayerKeys`, and the assigned wire
 /// slot without leaking the secret material through `Debug`.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -586,7 +586,7 @@ where
     originator_fake: Option<OriginatorFake>,
     deadline_ms: u64,
     /// The full preprocessed STBM payload the most recent
-    /// `prepare` produced. Plan 114 strict trajectories re-read
+    /// `prepare` produced. Strict trajectories re-read
     /// this payload after `prepare` returns so the test can drive
     /// each real hop through `MessageHopProcessor` without
     /// reconstructing the payload from private state. The buffer
@@ -743,7 +743,7 @@ impl<C: BuildCryptography> ShortBuildStateMachine<C> {
         self.path.validate()?;
         self.state = StatePhase::Protecting;
         // Build the per-hop request plaintexts, seal them through
-        // the canonical Plan 109 EciesX25519 primitive, and shuffle
+        // the canonical EciesX25519 primitive, and shuffle
         // the records into the canonical multi-record layout via
         // the multirecord API.
         let hop_specs = build_hop_specs(&self.path)?;
@@ -1633,7 +1633,7 @@ mod tests {
         );
         let _action = machine.deliver_action(message).expect("deliver action");
         machine.mark_dispatched().expect("dispatch");
-        // Drive each real hop through the Plan 110
+        // Drive each real hop through the
         // MessageHopProcessor with `Accepted` and accumulate the
         // post-hop payload. The post-hop payload is the OTBRM
         // the state machine will feed back through
@@ -1906,7 +1906,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_swapped_per_hop_tunnel_ids() {
-        // + Plan 111 §6: the intermediate
+        // + The intermediate
         // `next_tunnel == following receive_tunnel` invariant is
         // enforced before cryptographic allocation. Swapping the
         // first hop's receive/next tunnel ids breaks the

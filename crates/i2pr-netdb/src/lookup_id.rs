@@ -2,8 +2,8 @@
 //! coalescing primitives.
 //!
 //! Owns the typed lookup identity, the bounded waiter
-//! list, and the bounded coalescing state. Plan 105 §4 owns the
-//! outbound `DatabaseLookup` reply-path requirement — the explicit
+//! list, and the bounded coalescing state. The outbound
+//! `DatabaseLookup` reply-path requirement is owned here — the explicit
 //! handoff between the pure state machine and the future Milestone 5
 //! exploratory-tunnel owner.
 
@@ -12,7 +12,7 @@ use i2pr_proto::Hash;
 use crate::router_info::RouterHash;
 
 /// Lookup kinds supported by this crate. Only `RouterInfo` is wired
-/// end-to-end in Plan 105; future kinds will be added without breaking
+/// end-to-end today; future kinds will be added without breaking
 /// the existing variant set.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum LookupKind {

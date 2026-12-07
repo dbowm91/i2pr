@@ -1,6 +1,6 @@
 //! Bounded local destination payload contracts.
 //!
-//! Defines only the local message contracts Plan 122 will consume.
+//! Defines only the local message contracts the routing layer consumes.
 //! There is deliberately no streaming protocol, no Garlic wrapping, and no
 //! plaintext tunnel-delivery shortcut: an accepted outbound payload is retained
 //! in a bounded queue and reported as not routable until the ECIES

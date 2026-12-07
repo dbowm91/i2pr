@@ -97,8 +97,7 @@ pub struct LivenessConfig {
 }
 
 impl LivenessConfig {
-    /// Returns the bounded defaults the §7 product
-    /// ceiling enforces.
+    /// Returns the bounded product defaults this configuration enforces.
     pub const fn plan_185_defaults() -> Self {
         Self {
             first_test_delay_ms: FIRST_LIVENESS_DELAY_MS,
@@ -147,7 +146,7 @@ pub enum LivenessAction {
         /// Identifier the probe carries in the `DeliveryStatus`
         /// body. The remote echoes it back, so the scheduler can
         /// attribute the response to this exact test instead of
-        /// guessing. Plan 504.
+        /// guessing.
         probe_message_id: u32,
     },
     /// The scheduler observed too many consecutive failures for
@@ -202,7 +201,7 @@ pub struct LivenessCounters {
     pub active_pairs: usize,
     /// Pairs that have never produced an authenticated response.
     ///
-    /// Invariant 9: such a pair is never torn down, because
+    /// Invariant: such a pair is never torn down, because
     /// a missing response is indistinguishable from "this peer does
     /// not answer".
     pub unproven_pairs: usize,
@@ -228,13 +227,13 @@ struct PairState {
     inbound_slot: TunnelSlot,
     last_test_at_ms: u64,
     consecutive_failures: u8,
-    /// Whether the first test has been scheduled. Plan 185 §7
-    /// delays the first test by `first_test_delay_ms`.
+    /// Whether the first test has been scheduled; the first test is
+    /// delayed by `first_test_delay_ms`.
     first_test_due_at_ms: u64,
     /// Whether the pair has ever produced an *authenticated*
     /// response.
     ///
-    /// Invariant 9: only an authenticated response proves
+    /// Invariant: only an authenticated response proves
     /// the pair can answer, so only a proven pair may be marked
     /// unhealthy. An unproven pair is never torn down.
     proven: bool,
@@ -438,7 +437,7 @@ impl TunnelLivenessScheduler {
         // threshold; the pump must remove those before the next
         // scheduled test.
         //
-        // Invariant 9: only a *proven* pair may be marked
+        // Invariant: only a *proven* pair may be marked
         // unhealthy. A pair that has never produced an
         // authenticated response must never be torn down, because a
         // missing response is indistinguishable from "this peer does
@@ -575,7 +574,7 @@ impl TunnelLivenessScheduler {
         self.counters.successful_responses = self.counters.successful_responses.saturating_add(1);
         if let Some(state) = self.pairs.get_mut(&test.outbound_slot) {
             state.consecutive_failures = 0;
-            // Invariant 9: an authenticated response is the
+            // Invariant: an authenticated response is the
             // only proof that the pair answers, so only now may the
             // pair be torn down if it later stops answering.
             state.proven = true;
@@ -717,8 +716,7 @@ impl TunnelLivenessScheduler {
 /// Builds a DeliveryStatus I2NP message the pump sends through the
 /// outbound tunnel. The function reuses the canonical
 /// [`i2pr_proto::DeliveryStatusMessage`] surface so the live path
-/// matches what Plan 116 / Plan 117 already emit on the same
-/// destination.
+/// matches what the existing destination path already emits.
 pub fn delivery_status_message(message_id: u32, now_ms: u64) -> i2pr_proto::I2npBody {
     use i2pr_proto::{Date, DeliveryStatusMessage};
     i2pr_proto::I2npBody::DeliveryStatus(DeliveryStatusMessage::new(
@@ -993,7 +991,7 @@ mod tests {
         assert_eq!(scheduler.counters().unproven_pairs, 0);
     }
 
-    /// Invariant 9 — a pair that has never produced an
+    /// Invariant — a pair that has never produced an
     /// authenticated response is never torn down, and the withheld
     /// teardown is counted instead.
     #[test]

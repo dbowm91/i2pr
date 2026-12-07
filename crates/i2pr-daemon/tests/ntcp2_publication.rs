@@ -1,7 +1,7 @@
-//! 'S lane — an NTCP2 address must be **publishable**.
+//! The lane — an NTCP2 address must be **publishable**.
 //!
-//! Before this plan there was no route by which an NTCP2 address could reach a
-//! published RouterInfo. the "SSU2-only production posture" was true and
+//! There used to be no route by which an NTCP2 address could reach a
+//! published RouterInfo. The "SSU2-only production posture" was true and
 //! self-fulfilling at the same time: the router could not claim NTCP2 because
 //! no route existed by which it could ever be claimed.
 //!

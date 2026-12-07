@@ -1,15 +1,15 @@
 //! Production composition helper for the M10 remote
 //! HTTP/IRC acceptance driver.
 //!
-//! The Plan 207 driver constructed a parallel `StreamingManager` /
+//! A parallel `StreamingManager` /
 //! `StreamingDestinationAdapter` / `DestinationRouting` /
 //! `EciesSessionManager` / `DestinationTunnelCoordinator` /
 //! `ExploratoryBuildCoordinator` / `Ssu2DaemonService` /
 //! `RouterDeliveryService` stack alongside the production
-//! `ServiceTunnelManager`. Plan 209 §5 forbids that pattern: the
+//! `ServiceTunnelManager` stack is forbidden: the
 //! counted driver must consume only the production path. This
-//! module exposes the single composition function both the Plan 208
-//! and Plan 209 drivers use in real product code; the function
+//! module exposes the single composition function the product
+//! drivers use in real product code; the function
 //! wires the daemon-owned router stack into the manager, returns a
 //! typed product handle, and lets the driver read listener ports /
 //! counters without ever touching the lower-stack types directly.
@@ -38,7 +38,7 @@
 //!    the owning service runtime;
 //! 3. drives unmodified `curl` / `jaraco/irc` subprocesses against
 //!    the manager listeners;
-//! 4. reads operation-derived Plan 208 counters via
+//! 4. reads operation-derived remote counters via
 //!    `remote_counters`;
 //! 5. emits sanitized evidence;
 //! 6. shuts down the product via `shutdown`.
@@ -266,15 +266,11 @@ impl Plan212TunnelIdAllocator {
 /// Exact-three inbound/outbound paths install through the shared
 /// `ExploratoryBuildCoordinator` short-build core and never appear in driver code.
 ///
-/// The fixed constants below remain the default seed
-/// for the first service only; additional services allocate
-/// disjoint ids through [`Plan212TunnelIdAllocator`] so multiple
-/// service Destinations coexist in one process.
-/// Retained first-service seed values. Plan 212 §9
-/// allocates disjoint ids per service via
-/// [`Plan212TunnelIdAllocator`]; the constants below document the
-/// historical single-pair layout and remain the allocator's
-/// reference seed base.
+/// Retained first-service seed values. Additional services allocate
+/// disjoint ids per service via [`Plan212TunnelIdAllocator`], so
+/// multiple service Destinations coexist in one process; the constants
+/// below document the historical single-pair layout and remain the
+/// allocator's reference seed base.
 #[allow(dead_code)]
 const OUTBOUND_CREATOR: u32 = 0x1580;
 #[allow(dead_code)]
@@ -403,7 +399,7 @@ impl Default for ServiceProductOptions {
 /// Inputs the driver passes to the production composition.
 pub struct ServiceProductSpec {
     /// Persistent data directory for the manager's per-service
-    /// destinations and other Plan 174-180 bookkeeping.
+    /// destinations and other service bookkeeping.
     pub data_dir: PathBuf,
     /// Configured SSU2 bind address. It is loopback in the default profile
     /// and RFC1918 IPv4 only in the explicit private-LAN qualification profile.
@@ -570,7 +566,7 @@ fn plan213_base32_encode_32(bytes: &[u8; 32]) -> String {
 
 #[cfg(test)]
 mod plan213_public_info_tests {
-    //! /§15 — focused unit rows for the public
+    //! Focused unit rows for the public
     //! service-Destination material surface (no network, routine
     //! CI): the base32 label encoding is canonical, and the
     //! hash/b32/base64 triple stays mutually consistent.
@@ -1751,7 +1747,7 @@ pub struct InboundTrafficSnapshot {
     pub service_streaming_rejected: u64,
     /// Inbound SYN-response (SYN-ACK) packets the target Streaming
     /// manager classified while draining this product's Garlic
-    /// traffic (arrival count, Plan 478 handshake attribution).
+    /// traffic (arrival count, handshake attribution).
     pub service_synack_observed: u64,
     /// Of those, how many transitioned an outbound connection.
     pub service_synack_accepted: u64,
@@ -2004,7 +2000,7 @@ struct DestinationBuildProgress {
     post_activation_bridge_duplicate_receive: u64,
     post_activation_inbound_installed: u64,
     /// Wall-clock millisecond of the last replenishment notice emitted
-    /// for this destination. Plan 487 WP4 — a destination build
+    /// for this destination. A destination build
     /// submission that fails is a *visible* receipt, not a silent
     /// counter: the live qualification could not tell "nothing was due"
     /// from "the replacement was due and could not be submitted"
@@ -2523,7 +2519,7 @@ impl ServiceProduct {
             .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
         coordinator.advance_time(wall_ms());
         // The live owner of the creator-side tunnel-liveness
-        // scheduler. The same bounded defaults Plan 185 fixed, so the
+        // scheduler. The same bounded defaults are used, so the
         // live policy and the tested policy are one.
         let mut liveness = crate::tunnel_liveness::TunnelLivenessScheduler::new(
             crate::tunnel_liveness::LivenessConfig::plan_185_defaults(),
@@ -2581,7 +2577,7 @@ impl ServiceProduct {
 
         // Build the manager, install the backend, and prepare
         // service identities/listeners WITHOUT starting
-        // supervisors yet. Plan 337: production composition injects the
+        // supervisors yet. Production composition injects the
         // one shared manager so the control plane reconciles onto this
         // instance; the private build stays for the controlled helper.
         let manager = match &spec.shared_manager {
@@ -2777,7 +2773,7 @@ impl ServiceProduct {
         })
     }
 
-    /// Composes Plan 315 groups over the normal daemon's already-running
+    /// Composes destination groups over the normal daemon's already-running
     /// SSU2 owner. Unlike the qualification constructor, this accepts the
     /// caller-owned handle, runtime child scope, cancellation token, and a
     /// bounded snapshot of validated bootstrap records; it never binds a
@@ -2859,7 +2855,7 @@ impl ServiceProduct {
             .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
         coordinator.advance_time(wall_ms());
         // The live owner of the creator-side tunnel-liveness
-        // scheduler. The same bounded defaults Plan 185 fixed, so the
+        // scheduler. The same bounded defaults are used, so the
         // live policy and the tested policy are one.
         let mut liveness = crate::tunnel_liveness::TunnelLivenessScheduler::new(
             crate::tunnel_liveness::LivenessConfig::plan_185_defaults(),
@@ -3078,7 +3074,7 @@ impl ServiceProduct {
 
     /// Returns the bound loopback client listener port for the
     /// supplied spec id, if any. Mirrors the typed accessor the
-    /// harness listens on; Plan 209 §C/D prefers the explicit
+    /// harness listens on; the explicit
     /// `http_listener_port` / `irc_listener_port` accessors but the
     /// harness still uses this when the same id is reused.
     pub fn client_listener_port(&self, id: &str) -> Option<u16> {
@@ -3150,8 +3146,8 @@ impl ServiceProduct {
         Arc::clone(&self.inner.version_eligibility)
     }
 
-    /// Returns the manager's typed inbound-orphan-receive count
-    ///. The counter advances only when a recovered
+    /// Returns the manager's typed inbound-orphan-receive count.
+    /// The counter advances only when a recovered
     /// Garlic envelope arrives on a receive TunnelId with no
     /// registered owning service runtime. The qualification driver
     /// snapshots it per direction and requires a zero delta.
@@ -4260,7 +4256,7 @@ impl ServiceProduct {
     /// Delivers the discovery request the NetDB participation
     /// owner composed.
     ///
-    /// The step is a plain value the tick advances, beside Plan 505's
+    /// The step is a plain value the tick advances, beside the
     /// exploratory driver. It owns no task, no timer, no listener and no
     /// socket: it refreshes the inbound exploratory tunnel's reply path
     /// and hands the composed request to the transport.
@@ -4368,8 +4364,8 @@ impl ServiceProduct {
     /// Delivers one discovery request through the **outbound**
     /// exploratory tunnel.
     ///
-    /// This is the RouterInfo-kind lookup's only delivery path. Plan 102's
-    /// closed amendment forbids substituting a direct peer link for the
+    /// This is the RouterInfo-kind lookup's only delivery path. The
+    /// exploratory-tunnel rule forbids substituting a direct peer link for the
     /// exploratory-tunnel path, so a router that holds no usable outbound
     /// exploratory role refuses the request rather than sending it directly.
     ///
@@ -4479,7 +4475,7 @@ impl ServiceProduct {
 
     /// Runs one peer-knowledge reconcile when its cadence is due.
     ///
-    /// The step is a plain value the tick advances, beside Plan 505's
+    /// The step is a plain value the tick advances, beside the
     /// exploratory driver. It owns no task, no timer, no listener and no
     /// socket: the reconcile reads a bounded snapshot of the bootstrap's
     /// validated RouterInfos, writes them through the canonical write APIs
@@ -5278,7 +5274,7 @@ impl ServiceProduct {
                     );
                 }
                 Err(error) => {
-                    // Temporary Plan 478 attribution: full lookup
+                    // Temporary attribution: full lookup
                     // census (counts + target/gateway hashes already
                     // emitted by the resolver itself). Remove once
                     // the fetch failure is attributed.
@@ -5292,7 +5288,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Fills current target deficits through the same bounded Plan 314
+    /// Fills current target deficits through the same bounded
     /// selector and build coordinator. One driver owns this map, so pending
     /// attempts coalesce naturally by Destination and direction.
     async fn replenish_group_destination(
@@ -5410,7 +5406,7 @@ impl ServiceProduct {
     }
 
     /// Whether the destination's replenishment notice window has
-    /// elapsed. Plan 487 WP4 — at most one notice per destination per
+    /// elapsed. At most one notice per destination per
     /// [`REPLENISHMENT_NOTICE_INTERVAL_MS`], so a permanently failing
     /// destination cannot flood the log.
     fn destination_replenishment_notice_due(
@@ -5853,8 +5849,8 @@ impl ServiceProduct {
     ///
     /// When a Garlic envelope is recovered the
     /// helper resolves the owning service runtime from the
-    /// supplied receive tunnel id. Plan 212 §14 completes the
-    /// path: the recovered envelope authenticates through the
+    /// supplied receive tunnel id. The recovered envelope
+    /// authenticates through the
     /// router-backed destination session state, every dequeued
     /// destination payload enters
     /// `StreamingDestinationAdapter::receive` against the SAME
@@ -5897,7 +5893,7 @@ impl ServiceProduct {
                 self.ingest_discovery_search_reply(reply);
             }
             I2npBody::Garlic(_) => {
-                // + Plan 212 §14 — resolve the owning
+                // Resolve the owning
                 // service runtime from the inbound tunnel owner
                 // registry (receive TunnelId -> owner, selected
                 // before ECIES decryption). Without a registered
@@ -6322,8 +6318,8 @@ struct RouterBootstrapMaterial {
 /// `originator_hash` on every build request so the reference
 /// routes build replies back to us. Deriving it from the
 /// reference RouterInfo instead would address our replies to the
-/// reference itself (Plan 213 P213-C corrective: the transcript
-/// showed the reference creating our endpoint while no install
+/// reference itself (the transcript showed the reference creating our
+/// endpoint while no install
 /// ever arrived).
 async fn dial_and_bootstrap_router_only(
     ssu2_handle: &mut Ssu2DaemonHandle,
@@ -6496,7 +6492,7 @@ async fn resolve_remote_destination_for_service_inner(
             bridge.router_inbound_receive_ids()
         })
         .unwrap_or_default();
-    // Temporary Plan 478 attribution: distinguish a missing sender
+    // Temporary attribution: distinguish a missing sender
     // bridge from a bridge with an empty projection. Counts only.
     let sender_bridge_present = manager
         .with_destination_bridge(service_destination, |_| ())
@@ -6524,7 +6520,7 @@ async fn resolve_remote_destination_for_service_inner(
     // only; no tunnel ids logged.
     let mut live_candidates = 0usize;
     let mut routed_path = None;
-    // Temporary Plan 478 attribution: registry population vs
+    // Temporary attribution: registry population vs
     // bridge projection. Counts only.
     let registry_receive_ids = coordinator.registry().inbound_receive_ids();
     let registry_receive_count = registry_receive_ids.len();
@@ -6839,7 +6835,7 @@ async fn resolve_remote_destination_for_service_inner(
     }
     if !resolved {
         // Bounded attribution for the qualification lane: report
-        // the §G counter classes so a timeout
+        // the counter classes so a timeout
         // distinguishes replies-never-recovered (all zero) from
         // key-mismatch, decode, and signature rejection outcomes.
         // Hashes and ephemeral tunnel ids only; no key material
@@ -6906,7 +6902,7 @@ async fn resolve_remote_destination_for_service_inner(
         let coord_guard = destination_tunnels.lock().await;
         coord_guard.lease_store().get(&destination_hash).cloned()
     };
-    // Temporary Plan 478 attribution: the lookup loop reported
+    // Temporary attribution: the lookup loop reported
     // success yet the exact-key read missed. Distinguish an empty
     // store from a key mismatch by count only. Remove once
     // attributed.
@@ -8138,7 +8134,7 @@ fn bounded_publication_floodfills(
 /// material.
 /// Publishes our creator RouterInfo to the nearest known floodfills
 /// before any build is submitted. Short-build endpoints reply
-/// directly to the creator (Plan 114 direct-to-creator reply
+/// directly to the creator (direct-to-creator reply
 /// routing), so the creator record must be resolvable mesh-wide;
 /// handshake gossip alone reaches only dialed peers and loses the
 /// race against the first build.
@@ -8660,7 +8656,7 @@ async fn provision_all_service_router_material(
             // Prefer an inbound terminal that already has a live session
             // (outbound first hop or reverse endpoint session) so the stock
             // forward to us does not depend on a fresh floodfill lookup.
-            // No new dial here; Plan 482 authority still routes dials only
+            // No new dial here; dial authority still routes dials only
             // through the outbound first hop below. Reselection runs on
             // every attempt, so the single retry below also prefers a
             // currently live terminal.
@@ -9218,7 +9214,7 @@ async fn provision_all_service_router_material(
     // material so multi-service targets coexist. Failures here
     // fail the provisioning pass atomically (caller tears down).
     //
-    // /§7 — server profiles publish their real local
+    // Server profiles publish their real local
     // LS2 unconditionally so independent routers can initiate
     // toward them through ordinary LeaseSet lookup (Direction B).
     // A server spec carries no configured destination reference
@@ -10254,7 +10250,7 @@ mod plan337_publication {
     /// A real persistent server spec: `PersistentClient` ownership with a
     /// dedicated group, so the manager writes a persisted identity record and
     /// the ELS2 material is derivable from it. This is the shape a
-    /// control-created encrypted server has once Plan 338 lands.
+    /// control-created encrypted server takes.
     fn persistent_generic_server(service_id: &str) -> i2pr_service_tunnels::ServiceTunnelSpec {
         i2pr_service_tunnels::ServiceTunnelSpec {
             id: i2pr_service_tunnels::ServiceTunnelId::parse(service_id).expect("id"),
@@ -10290,7 +10286,7 @@ mod plan337_publication {
 
     /// A manager holding one **persistent** server spec, prepared so the
     /// service's identity record is written and committed. This is the shape
-    /// a control-created encrypted server has once Plan 338 lands, and it is
+    /// a control-created encrypted server takes, and it is
     /// what makes the ELS2 material derivable at all.
     fn persistent_server_manager(
         data_dir: &std::path::Path,
@@ -10404,8 +10400,9 @@ mod plan337_publication {
     /// storage key — the record's own key, not the destination hash.
     ///
     /// This is the property that makes the mode real, and it is what the
-    /// floodfill selection downstream keys on. Before Plan 337 no
-    /// control-created service reached this function at all.
+    /// floodfill selection downstream keys on. No control-created service
+    /// reached this function until the control plane and the product
+    /// shared one manager.
     #[test]
     fn an_encrypted_service_publishes_type5_at_its_blinded_storage_key() {
         let dir = TempDir::new().expect("temp dir");

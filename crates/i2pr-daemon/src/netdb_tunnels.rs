@@ -1,7 +1,7 @@
 //! Daemon-owned NetDB-over-exploratory-tunnels coordinator.
 //!
 //! The coordinator ties the existing NetDB state machines over the
-//! real Plan 185 exploratory tunnel pair:
+//! real exploratory tunnel pair:
 //!
 //! ```text
 //! i2pr lookup request
@@ -9,7 +9,7 @@
 //!  -> real outbound exploratory path selected
 //!  -> existing LookupAction::SendDatabaseLookup
 //!  -> existing outbound tunnel composition
-//!  -> TunnelData over Plan 185 path
+//!  -> TunnelData over the exploratory path
 //!  -> i2pd floodfill
 //!  -> reply routed to i2pr inbound exploratory tunnel
 //!  -> TunnelData recovery
@@ -773,7 +773,7 @@ impl NetDbTunnelCoordinator {
     }
 
     /// Reports tunnel loss during a lookup as a typed retry/failure.
-    /// The caller may request replacement through Plan 185 policy;
+    /// The caller may request replacement through the replacement policy;
     /// the coordinator never silently falls back to direct transport.
     pub fn note_tunnel_loss(&mut self, request_id: u64) -> Result<(), NetDbTunnelError> {
         let pending = self

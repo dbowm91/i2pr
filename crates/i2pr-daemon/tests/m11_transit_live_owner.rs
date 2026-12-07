@@ -622,8 +622,8 @@ fn plan254_c18_policy_rejection_terminal() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// /20: accepted dispatch commits; terminal delivery
-/// failure rolls back through the live owner.
+/// Accepted dispatch commits, and a terminal delivery failure
+/// rolls back through the live owner.
 #[test]
 fn plan254_c19_c20_commit_and_rollback_through_live_owner() {
     let mut owner = live_owner_for_test();

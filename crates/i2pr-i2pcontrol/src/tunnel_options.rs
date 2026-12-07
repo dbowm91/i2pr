@@ -14,7 +14,7 @@ use crate::errors::ContractError;
 pub enum OptionValueType {
     /// UTF-8 string (bounded by [`crate::limits::MAX_OPTION_VALUE_LEN`]).
     String,
-    /// Signed 64-bit integer (range-checked per option by later plans).
+    /// Signed 64-bit integer (range-checked per option by its consumer).
     Integer,
     /// Boolean.
     Boolean,
@@ -328,8 +328,8 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
         name: "encrypt_lease_set",
         // Proposal 170 types `EncryptLeaseSet` as one of ten
         // enumeration *strings*, so the "Boolean" determination was
-        // wrong about the wire type and is corrected here. Plan 293 carried
-        // this to Plan 295 as wire-shape divergence item 1.
+        // wrong about the wire type and is corrected here. This is
+        // wire-shape divergence item 1.
         value_type: OptionValueType::String,
         sensitivity: OptionSensitivity::Public,
         applies_mask: MASK_PUBLISHING,
@@ -370,7 +370,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
         // against this one, so a `String` row would have refused a
         // correctly-formed boolean before any provider logic ran.
         //
-        // The applicability mask widens from Plan 293's
+        // The applicability mask widens from the narrower
         // `httpclient | connectclient` to the whole proxy-client block,
         // because the flag is the declaration that the tunnel uses the
         // configured provider and the block it declares is shared by all

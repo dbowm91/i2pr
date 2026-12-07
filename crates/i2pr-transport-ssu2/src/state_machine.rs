@@ -208,7 +208,7 @@ impl std::fmt::Debug for HandshakeAction {
     }
 }
 
-/// The narrow post-handshake output Plan 157 needs. Intermediate Noise
+/// The narrow post-handshake output the data phase needs. Intermediate Noise
 /// secrets are released when the transcript splits; only directional
 /// data-phase ciphers remain.
 pub struct AuthenticatedSsu2Session {
@@ -774,7 +774,7 @@ impl Initiator {
         // The Session Created's Address block is the
         // responder's authenticated observation of the address at which
         // it sees this initiator. It was decoded and discarded before
-        // this plan, so the initiator could never learn its own external
+        // previously, so the initiator could never learn its own external
         // address.
         let observed_address = find_observed_address(&created_payload);
         let session = AuthenticatedSsu2Session {

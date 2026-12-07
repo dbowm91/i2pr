@@ -263,7 +263,7 @@ fn the_crate_sources_carry_no_forbidden_construct() {
     );
 }
 
-/// The Plan 490 modules the guard must cover.
+/// The modules the guard must cover.
 const PLAN_490_MODULES: &[&str] = &["relay.rs", "publication.rs"];
 
 #[test]

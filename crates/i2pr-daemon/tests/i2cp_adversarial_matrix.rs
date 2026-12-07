@@ -902,7 +902,7 @@ async fn connection_count_overflow_drops_extra_sockets() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn bandwidth_reply_baseline_is_config_derived() {
-    // The Plan 168 bandwidth reply uses the config-derived ceiling
+    // The bandwidth reply uses the config-derived ceiling
     // for client limits and documented zero values for router
     // limits.
     let (state, address, scope, parent) = start_listener(i2cp_config()).await;

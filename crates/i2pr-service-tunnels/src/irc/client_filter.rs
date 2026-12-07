@@ -1,7 +1,7 @@
 //! Client-to-network privacy filter and rewrite surface.
 //!
 //! Implements the typed [`FilterOutcome`] dispositions and the
-//! named rewrites documented in Plan 178 §6:
+//! named rewrites:
 //!
 //! - `USER` hostname -> [`DEFAULT_USER_HOSTNAME`],
 //!   servername -> [`DEFAULT_USER_SERVERNAME`];
@@ -103,7 +103,7 @@ impl Default for PrivacySubstitutions {
 }
 
 /// Per-connection rewrite token retained for PING/PONG shape
-/// restoration. Plan 178 §6.2 caps the table to one outstanding
+/// restoration. The table is capped to one outstanding
 /// rewrite token; a new rewrite replaces the old one.
 #[derive(Clone, Debug, Default)]
 pub struct PingRewriteState {

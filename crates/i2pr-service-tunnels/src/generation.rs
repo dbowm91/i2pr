@@ -1,4 +1,4 @@
-//! /§5 runtime-neutral generation diff model.
+//! Runtime-neutral generation diff model.
 //!
 //! Typed diff classifications between two `ServiceTunnelSet`
 //! (`crate::config::ServiceTunnelSet`) configurations. The
@@ -221,16 +221,16 @@ pub fn diff_spec(prev: &ServiceTunnelSpec, next: &ServiceTunnelSpec) -> DiffClas
     {
         // Resource/deadline/profile-only differences are safe to
         // swap in place; nothing has been wired that depends on
-        // these values being immutable. Plan 292: the idle sweep
+        // these values being immutable. The idle sweep
         // reads the committed spec each tick, so idle edits take
         // effect without rebuilding the runtime. The server
         // target dial and the HTTP presentation filter likewise
         // read the committed dial/presentation behavior per
-        // connection and per request. Plan 296: multihoming target
+        // connection and per request. Multihoming target
         // selection reads the committed flag and target list per
         // connection, and the outbound sweep reads the committed
         // reply-bundling flag per sweep, so both edits take effect
-        // without rebuilding the runtime. Plan 297: the server TLS
+        // without rebuilding the runtime. The server TLS
         // dial reads the committed use_ssl flag per connection
         // against the daemon TLS policy, so those edits take effect
         // without rebuilding the runtime either.

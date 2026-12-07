@@ -7,7 +7,7 @@
 //! differentiation proves the request stage is reached: SOCKS answers
 //! `04`, HTTP answers non-407); no I2P round-trip is required.
 //!
-//! Pre-292 open-listener behavior stays covered by the 
+//! Pre-292 open-listener behavior stays covered by the
 //! suites; these tests pin the guarded behavior and its exact
 //! negative matrix.
 

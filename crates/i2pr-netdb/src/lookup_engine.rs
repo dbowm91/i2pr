@@ -74,8 +74,8 @@ pub enum LookupResult {
         router_info: Box<ValidatedRouterInfo>,
     },
     /// The lookup completed successfully with a validated
-    /// Standard `LeaseSet2`. Plan 122 §A extends the typed result
-    /// surface so destination lookups can resolve remote LS2s
+    /// Standard `LeaseSet2`. The typed result surface is extended so
+    /// destination lookups can resolve remote LS2s
     /// through the existing state machine.
     LeaseSet2Success {
         /// Lookup identity.
@@ -500,7 +500,7 @@ impl RouterInfoLookup {
     }
 
     /// Advance the active lookup to the next action after the reply
-    /// path has been supplied. Plan 117 §7 requires the lookup
+    /// path has been supplied. The lookup
     /// state machine to immediately emit the next
     /// `SendDatabaselookup` action when the reply path is
     /// available so the daemon seam can drive the active lookup
@@ -779,7 +779,7 @@ pub enum ResponseOutcome {
 }
 
 /// Ingest a `DatabaseStore` response. The state machine validates
-/// the payload against the lookup identity and the plan 103
+/// the payload against the lookup identity and the
 /// validator.
 pub fn handle_database_store(
     lookup: &mut RouterInfoLookup,
@@ -870,9 +870,9 @@ pub fn handle_database_store(
     Ok(ResponseOutcome::Completed(Box::new(result)))
 }
 
-/// Ingest a `DatabaseStore` carrying a Standard `LeaseSet2`. Plan
-/// 122 §A extends the lookup state machine so destination lookups
-/// produce a `LeaseSet2Success` outcome.
+/// Ingest a `DatabaseStore` carrying a Standard `LeaseSet2`. The lookup
+/// state machine produces a `LeaseSet2Success` outcome for destination
+/// lookups.
 pub fn handle_database_store_lease_set2(
     lookup: &mut RouterInfoLookup,
     store: &mut LeaseSet2Store,
@@ -1104,7 +1104,7 @@ pub fn handle_searchreply_message(
     )
 }
 
-/// Pending reader for a coalesced lookup. The Plan 105 design
+/// Pending reader for a coalesced lookup. The design
 /// coalesces multiple local requests onto one active network lookup;
 /// this helper maintains the per-target waiter list.
 #[derive(Default, Debug)]
@@ -1823,7 +1823,7 @@ mod tests {
     #[test]
     fn the_closed_candidate_list_does_not_reach_a_peer_ingested_mid_lookup() {
         // The control for the row above: the closed list keeps
-        // its documented behaviour, which is why Plan 497 needs its own
+        // its documented behaviour, which is why the newer path needs its own
         // entry point rather than reusing this one.
         let mut store = RouterInfoStore::default();
         let first = bundle(0x709);

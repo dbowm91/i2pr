@@ -296,9 +296,9 @@ fn plan554_the_owner_pump_reaches_the_consumer() {
 
 #[test]
 fn plan554_without_an_installed_consumer_the_refusal_is_unchanged() {
-    // Regression guard for the row above: Plan 554 installs a consumer, it
-    // does not delete the refusal. An owner that never had one installed still
-    // says exactly what Plan 502 said.
+    // Regression guard for the row above: installing a consumer does not
+    // delete the refusal. An owner that never had one installed still
+    // gives the same typed refusal it always did.
     let mut owner = live_owner();
     let action = local_action(vec![0x02; 16]);
     assert_eq!(

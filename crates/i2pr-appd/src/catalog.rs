@@ -15,7 +15,7 @@
 //!
 //! # Where the other implementations come from
 //!
-//! `tests/` and later plans supply their own. WP5's fixture manager is a
+//! `tests/` supplies its own. The fixture manager is a
 //! **separate binary target** rather than a config field, so a production
 //! `i2pr-appd` can never be made to launch an operator-supplied executable.
 

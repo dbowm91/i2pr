@@ -26,11 +26,11 @@
 //! through live handshakes the driver establishes first; Msgs 5–7
 //! travel out-of-session sealed under the receiver's public intro key.
 //! No wire format is added or changed; the driver only orchestrates
-//! retained Plan 158–160 machinery.
+//! the existing establishment and session machinery.
 //!
 //! Failure is fail-closed: any refused call, missed deadline or
 //! cancelled step aborts the exchange. A **verdict** is not a failure:
-//! Made every outcome the exchange can reach a typed fact,
+//! every outcome the exchange can reach is a typed fact,
 //! including the ones that are not a confirmation, and the service
 //! records each one in the router's single reachability tracker. The
 //! general production peer-test driver (unsolicited tests, production

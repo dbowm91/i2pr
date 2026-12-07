@@ -267,7 +267,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         let parsed = TunnelType::parse(name).expect("known type parses");
         assert_eq!(parsed.name(), name);
     }
-    // Six Plan 289 backends are real; the six composed/Streamr families are not yet.
+    // Six backends are real; the six composed/Streamr families are not yet.
     let backend_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -278,7 +278,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         .count();
     assert_eq!(backend_count, 6);
     // Adds the four composed families; only the two
-    // Streamr families stay without a backend until Plan 291.
+    // Streamr families stay without a backend.
     let backend290_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -289,7 +289,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         .count();
     assert_eq!(backend290_count, 10);
     // Adds the two Streamr families; all twelve Proposal
-    // types have backends and Plan 292 becomes ready.
+    // types have backends and the census is ready.
     let backend291_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -765,11 +765,11 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
             service.name()
         );
     }
-    // Availability census: 27 live (5 base + 6 Plan 294 address-book
-    // + 16 Plan 295 sources) + 1 publish-gated (router.hash, in-plan
-    // 288) + 1 unavailable (router news, unsupported by Plan 295
-    // determination) + 1 permitted-neutral (clock skew, justified by
-    // From the Proposal's null allowance).
+    // Availability census: 27 live (5 base + 6 address-book
+    // + 16 remaining sources) + 1 publish-gated (router.hash, whose
+    // identity publication is not wired) + 1 unavailable (router news,
+    // refused by the news conflict rules) + 1 permitted-neutral (clock
+    // skew, justified by the Proposal's null allowance).
     let mut available = 0;
     let mut gated = 0;
     let mut gated_288 = 0;
@@ -784,8 +784,8 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
             SourceAvailability::PublishedGated { owner_plan, .. } => {
                 gated += 1;
                 match owner_plan {
-                    // Only router.hash gates inside Plan 288 (identity
-                    // publication wiring in this plan's scope).
+                    // Only router.hash gates (identity publication
+                    // wiring is not part of this surface).
                     "288" => {
                         assert_eq!(row.key, "router.hash");
                         gated_288 += 1;
@@ -809,7 +809,7 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
         assert!(!row.test_id.is_empty());
         assert!(row.max_bytes > 0);
     }
-    // router.hash gates on Plan 288 itself (identity publication wiring).
+    // router.hash gates on identity publication wiring.
     assert!(
         matches!(
             source_row(RouterInfoSelector::RouterHash).availability,

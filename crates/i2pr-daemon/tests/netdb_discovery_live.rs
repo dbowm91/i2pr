@@ -3,7 +3,7 @@
 //! Recorded that the shared routing table had **no production
 //! reader**: the daemon populated and persisted the table, and the
 //! coordinator asked it, but the coordinator was never in the daemon's
-//! service graph. Plan 513 gives the table a live reader and makes the
+//! service graph. The table now has a live reader, which makes the
 //! router's DHT discovery a real, driven cycle.
 //!
 //! This lane proves the **behaviour** the mechanism is supposed to
@@ -267,7 +267,7 @@ fn the_exploration_names_the_peer_and_the_transport_seam() {
 /// Requirement 2: the RouterInfo-kind dispatch rides the **outbound**
 /// exploratory tunnel, never a direct peer link.
 ///
-/// 'S closed authority amendment forbids substituting a direct
+/// The closed authority amendment forbids substituting a direct
 /// `DatabaseLookup` over NTCP2 for the standard exploratory-tunnel path.
 #[test]
 fn the_routerinfo_request_rides_the_outbound_exploratory_tunnel() {

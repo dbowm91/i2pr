@@ -1,35 +1,34 @@
 //! Application-protocol adapter layer for the `i2pr` router.
 //!
-//! Lands the SAM 3.1 protocol and private-destination foundation.
-//! Extends `i2pr-api` with the runtime-neutral loopback-server
-//! surface (server state machine, session registry, line reader, and
-//! service limits); Plans 138–139 add the bounded stream and
-//! forward/naming surfaces; **Plan 142 corrects the SAM Base64
-//! alphabet** so the `PUB`/`PRIV` codec uses the I2P Base64 spelling
-//! every other SAM 3.1 reference implementation emits. This crate owns
-//! the strict bounded line/command/reply parser, the typed
-//! version-negotiation model, the I2P Base64 codec, the `DEST GENERATE`
-//! / `SESSION CREATE` private-destination import/export surface, and
-//! the bounded session/registry surface that `i2pr-daemon` composes
-//! into a supervised TCP service.
+//! SAM 3.1 protocol and private-destination foundation.
+//!
+//! The crate owns the runtime-neutral loopback-server surface (server
+//! state machine, session registry, line reader, and service limits),
+//! the bounded stream and forward/naming surfaces, the strict bounded
+//! line/command/reply parser, the typed version-negotiation model, the
+//! I2P Base64 codec (the alphabet every other SAM 3.1 reference
+//! implementation emits), the `DEST GENERATE` / `SESSION CREATE`
+//! private-destination import/export surface, and the bounded
+//! session/registry surface that `i2pr-daemon` composes into a
+//! supervised TCP service.
 //!
 //! The crate owns no sockets, timers, channels, or task runtimes. It
 //! stays runtime-neutral; `i2pr-daemon` wires it into the
 //! supervised loopback listener.
 //!
-//! Adds the runtime-neutral I2CP wire/profile foundation
-//! (`i2cp`): strict bounded framing, structural message codecs, and
-//! the explicit M9 compatibility profile, with no sockets, sessions,
-//! or interoperability claim.
+//! The runtime-neutral I2CP wire/profile foundation (`i2cp`) provides
+//! strict bounded framing, structural message codecs, and the explicit
+//! M9 compatibility profile, with no sockets, sessions, or
+//! interoperability claim.
 //!
-//! Adds the runtime-neutral I2CP connection/session/option
-//! state machines: typed `ConnectionStateMachine`, canonical
-//! `SessionConfig` signature/date/ceiling verification with an
-//! injected clock, the bounded session registry with reserve/commit/
-//! rollback, the option disposition table and bounded projection
-//! into `i2pr-client::DestinationConfig`, the `ReconfigurationClass`
+//! The runtime-neutral I2CP connection/session/option state machines
+//! provide a typed `ConnectionStateMachine`, canonical `SessionConfig`
+//! signature/date/ceiling verification with an injected clock, the
+//! bounded session registry with reserve/commit/rollback, the option
+//! disposition table and bounded projection into
+//! `i2pr-client::DestinationConfig`, the `ReconfigurationClass`
 //! taxonomy, and the typed `I2cpAction` vocabulary. No listener or
-//! destination activation is added; those belong to Plan 167.
+//! destination activation is included; `i2pr-daemon` owns both.
 //!
 //! # Layering
 //!

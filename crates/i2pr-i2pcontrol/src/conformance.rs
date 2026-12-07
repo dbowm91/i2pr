@@ -18,7 +18,7 @@ use crate::router_info::ROUTER_INFO_SELECTORS;
 use crate::tunnel::{TUNNEL_ACTIONS, TUNNEL_TYPES, TunnelStatus};
 use crate::tunnel_options::{SECRET_OPTIONS, TUNNEL_OPTIONS};
 
-/// Machine-readable snapshot of the frozen Plan 286 public contract.
+/// Machine-readable snapshot of the frozen public contract.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ContractInventory {
     /// Frozen method count (5).
@@ -82,7 +82,7 @@ impl ContractInventory {
     }
 }
 
-/// Asserts the inventory matches the frozen Plan 286 counts. Called by
+/// Asserts the inventory matches the frozen counts. Called by
 /// tests and by the daemon at startup for fail-fast contract alignment.
 pub fn assert_frozen_counts(inventory: &ContractInventory) -> bool {
     inventory.methods == 5

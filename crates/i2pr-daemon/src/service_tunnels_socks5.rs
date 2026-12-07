@@ -1,6 +1,6 @@
 //! Milestone 10 SOCKS5 `.i2p` CONNECT proxy executor.
 //!
-//! The Plan 177 SOCKS5 client proxy is the second M10 application
+//! The SOCKS5 client proxy is the second M10 application
 //! profile that owns a bounded protocol parser. The runtime-neutral
 //! policy (parser bounds, negotiation, request validation, reply
 //! generation) lives in `i2pr-service-tunnels::socks5`; this module
@@ -19,8 +19,8 @@
 //! ```
 //!
 //! The proxy is loopback-only, disabled by default, and uses the
-//! existing Plan 149 local destination product path plus the Plan
-//! 174 shared socket <-> Streaming pump. No new Garlic/I2NP/Streaming
+//! existing local destination product path plus the shared
+//! socket <-> Streaming pump. No new Garlic/I2NP/Streaming
 //! implementation is introduced.
 
 #![forbid(unsafe_code)]
@@ -319,8 +319,8 @@ pub struct SocksNegotiation {
 /// Streaming establishment, per profile.
 /// `policy` is the request-target policy. `TargetPolicy::AllowsClearnet`
 /// lets a well-formed clearnet domain through the grammar so the caller's
-/// `classify_client_target` can decide its route; `I2pOnly` is the pre-Plan-342
-/// behaviour and is what the `socks-irc` caller passes, because that kind
+/// `classify_client_target` can decide its route; `I2pOnly` is the
+/// original behaviour and is what the `socks-irc` caller passes, because that kind
 /// refuses the outproxy block outright.
 pub async fn negotiate_socks_destination(
     stream: &mut TcpStream,
@@ -782,7 +782,7 @@ pub fn terminate_streaming(
 }
 
 /// Per-connection SOCKS proxy entry. Negotiates SOCKS5 (greeting
-/// + CONNECT) or bare SOCKS4a CONNECT through the shared Plan 290
+/// + CONNECT) or bare SOCKS4a CONNECT through the shared
 ///   negotiator, opens Streaming, sends the version-appropriate
 ///   success reply only after `Established`, and runs the shared
 ///   Byte pump.
@@ -878,7 +878,7 @@ pub async fn run_socks5_connection(
     // The negotiator parses under the tunnel's target policy, decided
     // by `ServiceTunnelManager::target_policy` from the provider registry. With
     // no provider installed this is `I2pOnly`, so a clearnet domain is refused
-    // inside the negotiator exactly as before Plan 342.
+    // inside the negotiator exactly as before.
     let negotiation = match negotiate_socks_destination(
         &mut stream,
         limits,

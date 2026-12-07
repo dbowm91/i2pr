@@ -1,12 +1,12 @@
 //! ECIES-X25519 short tunnel-build cryptography seam.
 //!
-//! §11 own the typed seam over the short tunnel-build
-//! cryptography primitive. The module exposes:
+//! This module owns the typed seam over the short tunnel-build
+//! cryptography primitive. It exposes:
 //!
 //! - [`BuildCryptography`] — a trait that every live build
 //!   cryptography implementation must satisfy.
 //! - [`BuildCryptographyError`] — the typed error categories.
-//! - [`EciesX25519BuildCryptography`] — the Plan 109
+//! - [`EciesX25519BuildCryptography`] — the canonical
 //!   Noise-N implementation that protects a 154-byte plaintext
 //!   request into a 218-byte sealed envelope and authenticates /
 //!   decrypts the 202-byte hop-own reply.
@@ -72,8 +72,8 @@ pub struct NoiseRequestState {
 
 /// Output of a single Noise `MixKey(ck, input)` derivation: the new
 /// chaining key and the AEAD key for the immediately-following
-/// payload. Plan 111 replaces the prior two-HKDF split with one
-/// canonical 64-byte derivation.
+/// payload. One canonical 64-byte derivation replaces the prior
+/// two-HKDF split.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct RequestKeyMaterial {
     /// New chaining key (`keydata[0..32]`).
@@ -236,8 +236,8 @@ impl ValidatedRecordSlot {
 
     /// Returns the canonical 12-byte ChaChaPoly nonce for this
     /// slot. The slot byte lives at offset **4** of the 12-byte
-    /// nonce; every other byte is zero. Plan 111 corrects the
-    /// historical Plan 109 placement at offset 11.
+    /// nonce; every other byte is zero. The historical byte-11
+    /// placement was a defect, corrected here to offset 4.
     pub fn nonce(self) -> [u8; AEAD_NONCE_LEN] {
         let mut nonce = [0_u8; AEAD_NONCE_LEN];
         nonce[RECORD_SLOT_NONCE_OFFSET] = self.0;
@@ -249,9 +249,9 @@ impl ValidatedRecordSlot {
 /// ChaChaPoly nonce used for hop-own reply AEAD and raw ChaCha20
 /// other-record transforms. The current I2P Tunnel Creation
 /// Specification places the slot at offset **4**; the eight-byte
-/// little-endian nonce occupies bytes 4..11. Plan 111 introduces
-/// this constant so a regression to the historical byte-11 layout
-/// fails at compile time.
+/// little-endian nonce occupies bytes 4..11. This constant exists
+/// so a regression to the historical byte-11 layout fails at compile
+/// time.
 pub const RECORD_SLOT_NONCE_OFFSET: usize = 4;
 
 /// Try a default record slot from an integer in `[0, 7]`.
@@ -334,8 +334,8 @@ impl From<HkdfError> for BuildCryptographyError {
 }
 
 /// Number of bytes the OBEP `RGarlicKeyAndTag` derivation publishes
-/// as the garlic reply tag. Plan 111 corrects the historical 16-byte
-/// prefix to the canonical 8-byte tag.
+/// as the garlic reply tag. The historical 16-byte prefix was a
+/// defect; the canonical tag is 8 bytes.
 pub const GARLIC_REPLY_TAG_LEN: usize = 8;
 
 /// Derived per-hop key material produced by `SMTunnel*` KDFs.
@@ -343,8 +343,8 @@ pub const GARLIC_REPLY_TAG_LEN: usize = 8;
 /// The struct is zeroizing and does not implement `Debug`. The
 /// fields are the canonical post-request KDF outputs the I2P
 /// specification publishes for layer decryption and reply
-/// protection. `Clone` is implemented to support the Plan 110
-/// postprocessor path that retains multiple independent views of
+/// protection. `Clone` is implemented to support the postprocessor
+/// path that retains multiple independent views of
 /// the same derived material; the zeroize-on-drop contract still
 /// wipes the buffer on any drop.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -513,7 +513,7 @@ pub struct OpenedShortRequest {
     pub state: NoiseRequestState,
 }
 
-/// The Plan 107 default build-cryptography implementation: always
+/// The default build-cryptography implementation: always
 /// returns [`BuildCryptographyError::Unavailable`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NoBuildCryptography;

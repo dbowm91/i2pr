@@ -25,7 +25,7 @@
 //! # Why this is duplicated rather than shared
 //!
 //! `i2pr-appd` carries an identical module. Linking the two crates together to
-//! share it would make the trust-zone boundary a naming convention; Plan 369 §6
+//! share it would make the trust-zone boundary a naming convention; the
 //! requires it to be a build constraint. The duplication is deliberate and is
 //! the smaller cost.
 
@@ -89,7 +89,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> AsyncWrite for DuplexTransport
 ///
 /// File descriptor 0 is the manager→host pipe and file descriptor 1 is the
 /// host→manager pipe, so the host's read half is stdin and its write half is
-/// stdout. Plan 369 §8 reserves those two descriptors for protocol bytes; the
+/// stdout. Only those two descriptors carry protocol bytes; the
 /// host keeps stderr for its own diagnostics and never writes protocol to it.
 pub fn inherited() -> DuplexTransport<tokio::io::Stdin, tokio::io::Stdout> {
     DuplexTransport::new(tokio::io::stdin(), tokio::io::stdout())

@@ -3,10 +3,9 @@
 //! The frozen inventory ([`crate::tunnel_options::TUNNEL_OPTIONS`]) states
 //! which of the 46 wire keys applies to which of the 12 tunnel types (336
 //! applicable cells). This module records exactly one disposition per
-//! applicable cell. Plan 292 assigned the initial dispositions; Plan 293
-//! resolved every `BlockedPrimitive` cell into either an apply owner or,
-//! where the primitive is demonstrably absent under project guardrails,
-//! an explicit incompatibility carried by Plan 295:
+//! applicable cell. Every `BlockedPrimitive` cell resolves into either an
+//! apply owner or, where the primitive is demonstrably absent under project
+//! guardrails, an explicit incompatibility:
 //!
 //! - [`CellDisposition::Apply`]: a named runtime/persistence owner consumes
 //!   the key for the kind. The owner string names the consuming
@@ -24,10 +23,10 @@
 //!   destination SigType, a second LeaseSet lookup secret, outproxy
 //!   provider). The limitation string names the missing owner. Supplying
 //!   the key fails before allocation with the limitation; omitting it
-//!   selects the ordinary i2pr behavior. Plan 295 carries these
-//!   limitations into the final support claim.
+//!   selects the ordinary i2pr behavior. These limitations are carried
+//!   into the final support claim.
 //! - [`CellDisposition::CorrectivePending`]: applicable, but the required
-//!   primitive needs a new corrective plan. All Plan 296 residuals
+//!   primitive needs a further corrective change. Every former residual
 //!   closed into apply owners (pool shaping, multihoming, reply
 //!   bundling) as did the `use_ssl` local-TLS-identity
 //!   cell; the variant remains for future correctives.
@@ -45,8 +44,8 @@
 
 use crate::tunnel_options::TUNNEL_OPTIONS;
 
-/// Disposition of one applicable (type, option) cell, with Plan
-/// 293 determinations applied.
+/// Disposition of one applicable (type, option) cell, with the
+/// determinations applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CellDisposition {
     /// A named runtime/persistence owner consumes the key for the kind.
@@ -59,14 +58,14 @@ pub enum CellDisposition {
         /// Why this kind cannot consume the key.
         reason: &'static str,
     },
-    /// Applicable but explicitly unsupported; owned by Plan 293.
+    /// Applicable but explicitly unsupported; names a missing owner.
     ExplicitIncompatibility {
-        /// Missing-owner limitation (named, carried by Plan 295).
+        /// Missing-owner limitation (named explicitly).
         limitation: &'static str,
     },
-    /// Applicable but needs a new corrective plan (296 or 297).
+    /// Applicable but needs a further corrective change.
     CorrectivePending {
-        /// Owning corrective plan.
+        /// Owning corrective change.
         plan: u16,
         /// Missing primitive identity.
         reason: &'static str,
@@ -134,7 +133,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
                 reason: "streaming kinds use I2P port 0; no per-tunnel port",
             },
         },
-        // 6 use_ssl: Plan 297 server TLS owner. The flag negotiates
+        // 6 use_ssl: server TLS owner. The flag negotiates
         // TLS to the configured loopback target under the daemon's
         // explicit identity/trust policy; verification failure fails
         // the connection with no plaintext fallback.
@@ -155,7 +154,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         10 | 11 => CellDisposition::Apply {
             owner: "ServiceTunnelSpec.shaping into DestinationConfig projection",
         },
-        // 12 tunnel_backup_quantity / 13 tunnel_variance: Plan 296
+        // 12 tunnel_backup_quantity / 13 tunnel_variance:
         // standby and sampler owners. Backup raises each direction's
         // effective pool target (standby held ready, usability on the
         // base target); variance samples each build's hop length
@@ -218,7 +217,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         33 => CellDisposition::Apply {
             owner: "per-peer loopback source bind (server target dial)",
         },
-        // 34 multihoming: Plan 296 target-selection owner. The flag
+        // 34 multihoming: target-selection owner. The flag
         // selects across the configured server target list per
         // connection (round-robin with sequential failover) instead
         // of the first target only; it requires two configured
@@ -227,7 +226,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         34 => CellDisposition::Apply {
             owner: "ServiceTunnelSpec.multihoming into server dial target selection",
         },
-        // 35 reply_bundling: Plan 296 garlic reply-bundling owner.
+        // 35 reply_bundling: garlic reply-bundling owner.
         // The destination delivery path may carry multiple
         // same-remote application payloads as multiple data cloves
         // in one New Session Reply; unset keeps one payload per
@@ -240,7 +239,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         36..=39 => CellDisposition::Apply {
             owner: "StreamrOptions subscribe and fanout bounds",
         },
-        // 40 sig_type: Plan 293 determination. i2pr destination identity
+        // 40 sig_type: an explicit incompatibility. i2pr destination identity
         // is Ed25519-only (ADR 0004); no key-generation owner exists for
         // any other SigType, and accepting the lone supported value would
         // be inert (it selects nothing). Any supplied value fails before
@@ -258,8 +257,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         // The remaining seam is named rather than hidden: the service LS2
         // publication sweep still publishes the ordinary LeaseSet2, so a
         // configured mode does not yet change what a running service
-        // publishes. `plans/closure/i2pcontrol-proposal-170/334-status.md`
-        // carries that as the plan's open item, and the owner strings below
+        // publishes. That is an open item, and the owner strings below
         // point at the control owner that genuinely exists today.
         41 => CellDisposition::Apply {
             owner: "TunnelControlState::lease_set_security and the ELS2 record builder in i2pr-daemon::service_els2",
@@ -270,7 +268,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         44 => CellDisposition::Apply {
             owner: "Els2AuthorizationServerConfig PSK or DH authorization block, built in i2pr-daemon::service_els2",
         },
-        // 43 leaseset_blinding_secret: Plan 334 retires this i2pr-invented
+        // 43 leaseset_blinding_secret: this i2pr-invented
         // duplicate. The ELS2 specification defines exactly one lookup secret
         // and Proposal 170 spells it once, as `OptionalLookup`, so keeping a
         // second slot would let an operator believe two secrets are in effect
@@ -285,15 +283,15 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         //
         // Recorded index 45 as an explicit incompatibility
         // ("outproxy provider semantics have no I2P-routed provider").
-        // That limitation named the *missing provider*, and Plan 342
-        // supplied one: an I2P-routed, static, configured provider whose
+        // That limitation named the *missing provider*, and a provider now
+        // exists: an I2P-routed, static, configured one whose
         // only route is Streaming to an I2P destination. The determination
         // is therefore superseded rather than rewritten — the historical
         // record stands in `specs/protocols/14-tunnel-deep-option-determinations.md`
         // and the closure record is not edited.
         //
-        // All seven cells share one owner because they are one block. Plan
-        // 342 refuses a partial block, so a cell that applied to only some
+        // All seven cells share one owner because they are one block. A
+        // partial block is refused, so a cell that applies to only some
         // of the four proxy client kinds would make the block unusable
         // rather than partially available.
         45..=51 => CellDisposition::Apply {
@@ -404,7 +402,7 @@ pub const APPLY_CELLS: usize = count_apply();
 pub const NOT_APPLICABLE_CELLS: usize = count_not_applicable();
 /// Explicit incompatibilities (signature, LeaseSet, outproxy
 /// provider): applicable keys that fail before allocation with a named
-/// limitation carried by Plan 295.
+/// limitation.
 pub const INCOMPATIBLE_CELLS: usize = count_incompatible();
 /// Residual cells (pool shaping, multihoming, reply bundling).
 /// Closed: every residual now has a named apply owner.

@@ -27,7 +27,7 @@
 //! 3. a response whose id matches no pending test is **not** credited — the
 //!    correlation is authenticated, not "any `DeliveryStatus`";
 //! 4. a pair that has **never** answered is **not** torn down when its
-//!    response times out — Plan 504 invariant 9, the safety property;
+//!    response times out — the safety property;
 //! 5. a **proven** pair that misses two consecutive responses reaches the
 //!    threshold, is removed, and the coordinator is asked to rebuild;
 //! 6. the pair table and the pending table stay within their ceilings;

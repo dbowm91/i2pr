@@ -85,7 +85,7 @@ pub enum TunnelRequestError {
     UnknownKey(String),
     /// Two aliases named the same domain option.
     DuplicateAlias(String),
-    /// Proposal field is valid, but its owner is registered to a later plan.
+    /// Proposal field is valid, but no owner is registered for it yet.
     UnavailableOption(String),
     /// Proposal field is explicitly rejected because no safe typed owner
     /// or bounded allowlist exists for its arbitrary contents.
@@ -349,7 +349,7 @@ pub fn decode_tunnel_request(
                 if key == "CustomOptions" {
                     match crate::extension_options::decode_extension_options(value) {
                         // The untyped form. Reported under the field's own name so the error a
-                        // client sees is the one it saw before Plan 380.
+                        // client sees is unchanged by the typed form.
                         Err(crate::extension_options::ExtensionError::Untyped) => {
                             return Err(TunnelRequestError::RejectedOption(key.to_owned()));
                         }
@@ -534,8 +534,8 @@ pub fn decode_tunnel_request(
                 };
                 let option_value_type = if matches!(option_key, "shared" | "persistent_client_key")
                 {
-                    // Proposal 170 controls extend the frozen Plan
-                    // 286 option table under Plan 323.
+                    // Proposal 170 controls extend the frozen
+                    // option table.
                     crate::tunnel_options::OptionValueType::Boolean
                 } else if matches!(
                     option_key,

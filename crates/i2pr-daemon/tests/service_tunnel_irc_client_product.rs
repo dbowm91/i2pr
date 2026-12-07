@@ -28,10 +28,10 @@
 //! - snapshot accounting;
 //! - shutdown returns counters/buffers baseline.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan
-//! 178 §10 items 1, 3, 4, 5, 7, 11) is owned by the Plan 180
-//! reconcile pass, which generalizes the per-destination runtime
-//! driver to service tunnels. Plan 178 does not silently weaken
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1, 3, 4, 5, 7, 11) is owned by the reconcile pass, which
+//! generalizes the per-destination runtime driver to service
+//! tunnels. This suite does not silently weaken
 //! that criterion: every behavior testable without the runtime
 //! driver loop is exercised here, while the byte round-trip
 //! remains a deliverable. The runtime-neutral parser
@@ -321,7 +321,7 @@ async fn irc_client_fragmented_line_accepted_byte_exact() {
         .expect("listener");
     let mut stream = TcpStream::connect(listener).await.expect("connect");
     // Send the line in 1-byte chunks to exercise the incremental
-    // parser; this is the canonical Plan 178 §10 fragmented-line
+    // parser; this is the canonical §10 fragmented-line
     // test. The runtime-neutral unit tests in i2pr-service-tunnels
     // prove the byte-level behavior; this test exercises the
     // end-to-end TCP path.

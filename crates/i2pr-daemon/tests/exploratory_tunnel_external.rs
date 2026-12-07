@@ -1,6 +1,6 @@
 //! External exploratory tunnel lane.
 //!
-//! Single fail-closed driver that proves the Plan 185
+//! Single fail-closed driver that proves the
 //! coordinator + liveness scheduler against exact-pinned i2pd
 //! 2.61.0 on loopback:
 //!

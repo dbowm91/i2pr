@@ -1,8 +1,8 @@
 //! Typed short tunnel-build request and reply records.
 //!
-//! + §10 own the canonical 154-byte short request
-//! plaintext and the canonical 202-byte short reply plaintext.
-//! Extends the encoder so production construction
+//! This module owns the canonical 154-byte short request plaintext and
+//! the canonical 202-byte short reply plaintext. It extends the encoder
+//! so production construction
 //! receives randomness explicitly via [`ShortRequestRecord::encode_with_rng`]
 //! and [`ShortReplyRecord::encode_with_rng`]. The module does not
 //! perform cryptography; it only validates the structure of one
@@ -197,9 +197,9 @@ pub enum BuildOptionsError {
 /// Fixed expiration window for a short tunnel-build request.
 ///
 /// The I2P specification currently mandates an expiration of
-/// exactly 600 seconds from the creation time. Plan 109 enforces
-/// this constant for every hop the builder produces; the variable
-/// lifetime work belongs to a different layer.
+/// exactly 600 seconds from the creation time. The builder enforces
+/// this constant for every hop it produces; variable lifetimes are a
+/// different layer's concern.
 pub const REQUEST_EXPIRATION_SECONDS: u32 = 600;
 
 /// Typed 154-byte short tunnel-build request record.
@@ -807,7 +807,7 @@ pub enum ShortBuildError {
         actual: usize,
     },
     /// The cryptographic RNG was unable to produce output for the
-    /// protocol padding bytes. Plan 112 §5.A4 mandates that any
+    /// protocol padding bytes. Any
     /// `try_fill_bytes` failure fail closed rather than silently
     /// fall back to zero padding.
     #[error("short build protocol RNG unavailable")]
@@ -926,7 +926,7 @@ mod tests {
             LayerEncryptionType::from_byte(LayerEncryptionType::Aes.byte()).expect("ok"),
             LayerEncryptionType::Aes
         );
-        // The Plan 108 0x05 byte is rejected by the new decoder.
+        // The historical 0x05 byte is rejected by the decoder.
         assert!(matches!(
             LayerEncryptionType::from_byte(0x05),
             Err(ShortBuildError::UnsupportedLayerEncryption { byte: 0x05 })

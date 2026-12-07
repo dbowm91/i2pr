@@ -9,9 +9,9 @@
 //! # What this protocol is
 //!
 //! An internal trusted-component protocol used by a future separately supervised
-//! application manager (`i2pr-appd`, owned by Plan 369) to project an
+//! application manager (`i2pr-appd`) to project an
 //! **already authenticated** application principal into the router's existing
-//! principal/capability gateway (`AppGatewaySession`, Plan 355).
+//! principal/capability gateway (`AppGatewaySession`).
 //!
 //! # What this protocol is not
 //!
@@ -28,8 +28,8 @@
 //! service vocabulary and is rejected with a typed error rather than being
 //! silently downgraded.
 //!
-//! Transport selection is deliberately out of scope here. Plan 368 implements
-//! the daemon bridge over an injected reliable duplex byte stream; Plan 369 owns
+//! Transport selection is deliberately out of scope here. The daemon bridge
+//! is implemented over an injected reliable duplex byte stream; the manager owns
 //! the concrete anonymous inherited transport. A discoverable localhost
 //! endpoint is not a permitted transport for either.
 //!
@@ -184,8 +184,8 @@ manager_handle!(ManagerLocalServiceId, MAX_HANDLE);
 /// The manager protocol keeps its own principal type so this crate's wire shape
 /// does not move when the application contract moves. Both now use the *same*
 /// canonical grammar: `AppInstanceId` itself adopted bounded decimal digits in
-/// managed-runtime Plan 370, which corrected the app v1 `hello` field from a
-/// JSON number. That Plan 368 fix was correct but had been applied only here,
+/// managed-runtime contract, which corrected the app v1 `hello` field from a
+/// JSON number. That fix was correct but had been applied only here,
 /// because the root cause — serde's internally tagged enum buffer, which has no
 /// `visit_u128` — was not recorded precisely; see ADR 0035 defect D1.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash, Serialize, Deserialize)]

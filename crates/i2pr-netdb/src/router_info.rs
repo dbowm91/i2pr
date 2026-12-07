@@ -209,7 +209,7 @@ impl ValidationContext {
     }
 }
 
-/// A `RouterInfo` that has passed every Plan 103 validation gate.
+/// A `RouterInfo` that has passed every validation gate.
 ///
 /// The type is constructed only through [`ValidatedRouterInfo::from_router_info`]
 /// so no caller can bypass cryptographic or temporal validation.
@@ -226,8 +226,7 @@ impl ValidatedRouterInfo {
     /// it must equal the derived RouterHash or validation fails with
     /// `RouterInfoValidationError::KeyMismatch`.
     ///
-    /// Validation order is the fail-closed sequence from Plan 103
-    /// §2.3: length → key derivation → expected-key check → algorithm
+    /// Validation order is the fail-closed sequence: length → key derivation → expected-key check → algorithm
     /// support → signature verification → publication policy → wrap.
     pub fn from_router_info(
         router_info: RouterInfo,

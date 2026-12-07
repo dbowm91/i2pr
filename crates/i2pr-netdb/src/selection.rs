@@ -230,7 +230,7 @@ impl ParticipationLedger {
     ///
     /// The counter saturates at the configured cap, the entry is stamped with
     /// the instant, and the ledger evicts the oldest tracked peer when it is
-    /// full. Plan 543: the stamp is what lets the entry be released once it is
+    /// full. The stamp is what lets the entry be released once it is
     /// outside [`PARTICIPATION_WINDOW_MS`].
     pub fn record(&mut self, key: &RouterHash, now_ms: u64) {
         if self.max_tracked_peers == 0 {

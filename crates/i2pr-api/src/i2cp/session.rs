@@ -1,6 +1,6 @@
 //! Bounded runtime-neutral I2CP session registry.
 //!
-//! Owns the per-connection and per-router session
+//! Per-connection and per-router session
 //! accounting. The registry exposes a reserve/commit/rollback
 //! transaction shape and rejects duplicate Destinations across active
 //! sessions, capacity overflow, and stale SessionID reuse.
@@ -12,8 +12,7 @@
 //!
 //! Session IDs are assigned by the registry: an internal monotonically
 //! increasing counter wraps to skip the `0xffff` reserved value, and
-//! stale SessionIDs are never reused while a reservation still exists
-//!.
+//! stale SessionIDs are never reused while a reservation still exists.
 
 use std::collections::BTreeMap;
 
@@ -56,8 +55,8 @@ pub struct SessionEntry {
     pub session: SessionId,
     /// SHA-256 hash of the verified destination.
     pub destination_hash: Hash,
-    /// Connection capability id (Plan 165 §4: session ownership is tied
-    /// to the connection capability, not caller-supplied IDs alone).
+    /// Connection capability id: session ownership is tied to the
+    /// connection capability, not caller-supplied IDs alone.
     pub connection: u32,
 }
 

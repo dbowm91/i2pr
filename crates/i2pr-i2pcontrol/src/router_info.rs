@@ -196,7 +196,7 @@ impl RouterInfoSelector {
     }
 
     /// Whether this selector reads the canonical AddressBook owner
-    /// (unavailable until Plan 294 closes).
+    /// (not yet available: no canonical AddressBook owner exists).
     pub const fn is_address_book(self) -> bool {
         matches!(
             self,

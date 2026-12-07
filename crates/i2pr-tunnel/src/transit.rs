@@ -98,7 +98,7 @@ pub const MAX_TRANSIT_REASSEMBLY_EXPIRY_MS: u64 = 60 * 1000;
 
 /// Hard upper bound on the global active transit count. Mirrors the
 /// `data_plane_registry` capacity ceiling; the value is the
-/// authoritative Plan 249 cap.
+/// authoritative cap.
 pub const MAX_TRANSIT_ACTIVE: u16 = 64;
 /// Hard upper bound on the global pending admission count. The
 /// transit admission accepts/rejects in synchronous order, so the
@@ -371,7 +371,7 @@ pub enum TransitMode {
 ///
 /// The policy is the single authoritative owner of every transit
 /// admission decision the runtime-neutral transaction consults. The
-/// runtime-owned daemon later plan replaces the literal values
+/// runtime-owned daemon replaces the literal values
 /// with a config-derived source; the transaction itself never
 /// reaches into config.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -716,8 +716,8 @@ impl Drop for TransitHopRole {
     }
 }
 
-/// Non-secret decoded hop-role classifier for Plan 256 typed
-/// qualification evidence.
+/// Non-secret decoded hop-role classifier for typed qualification
+/// evidence.
 ///
 /// The daemon surfaces this kind on every build dispatch
 /// (accepted and code-30 rejection alike) so the external
@@ -929,8 +929,8 @@ impl Default for TransitParticipantData {
 /// admission/accounting/reply routing; it is not an IBGW
 /// data-plane authorization predicate.
 ///
-/// The per-registration fragment-id sequence (Plan 260: nonzero
-/// seed, per-registration sequence, wrap skips zero, distinct
+/// The per-registration fragment-id sequence (nonzero seed,
+/// per-registration sequence, wrap skips zero, distinct
 /// concurrent ingresses) lives here. The value is a routing nonce,
 /// never secret material. No global counter or lock.
 pub struct TransitGatewayData {
@@ -1377,7 +1377,7 @@ impl TransitHopRegistration {
         // The IBGW canonical path accepts the standard I2NP
         // message the gateway carries, applies the first
         // participant layer, and emits one or more next-hop
-        // TunnelData cells. Plan 258 corrective: every nested
+        // TunnelData cells. Every nested
         // message routes through the canonical
         // `fragment_complete_message` + `build_cells` path (the
         // same shape as `OutboundEndpointRole::fragment`) — small
@@ -1689,7 +1689,7 @@ impl TransitRegistry {
     }
 
     /// Mutably borrows the registration record for the supplied
-    /// receive tunnel id. Plan 253 uses this to dispatch the
+    /// receive tunnel id. The caller uses this to dispatch the
     /// runtime-neutral data-plane processing through
     /// [`TransitHopRegistration::process_tunnel_data`] without
     /// cloning any secret material across ownership boundaries.
@@ -2322,7 +2322,7 @@ where
 /// derives [`LayerKeys`] through the canonical KDF,
 /// and seals a hop-own reply envelope using the local slot.
 /// The helper is the single shared staging step used by both the
-/// per-record Plan 250 transaction and the message-level
+/// per-record transaction and the message-level
 /// full-message transaction so neither path re-decrypts or
 /// re-derives secrets when processing the same production request.
 ///
@@ -2536,7 +2536,7 @@ pub struct TransitBuildMessageOutcome {
     /// record's `Mapping` already encodes the value.
     pub bandwidth_reply: Option<TransitBandwidthReply>,
     /// Non-secret decoded hop-role kind, present on both the
-    /// accept and the policy-rejection paths. Plan 256 typed
+    /// accept and the policy-rejection paths. Typed
     /// evidence binds each role row to this kind; the daemon
     /// copies it onto every build dispatch variant.
     pub role_kind: TransitHopRoleKind,
@@ -2697,7 +2697,7 @@ where
     };
     // 7. Derive keys + seal local reply exactly once. The helper
     // shares the canonical KDF and reply-seal path with the
-    // per-record Plan 250 transaction; no second decrypt, no
+    // per-record transaction; no second decrypt, no
     // second KDF, no second reply.
     let sealed = seal_hop_reply(
         cryptography,
@@ -4713,7 +4713,7 @@ mod tests {
     ///    distinction on the per-hop transform path).
     #[test]
     fn message_pseudo_fake_records_also_transform() {
-        // The Plan 252 helper builds a 4-slot message with the
+        // The message helper builds a 4-slot message with the
         // local record at slot 2 and three padding fakes elsewhere.
         // Verify every non-local slot transforms once by
         // re-applying the symmetric ChaCha and checking the
@@ -5482,7 +5482,7 @@ mod tests {
         // The two transactions must agree on the transformed
         // payload shape when driven by equivalent crypto. They do
         // not agree on byte-for-byte identical outputs because the
-        // message-level path uses Plan 250 bandwidth semantics
+        // message-level path applies its own bandwidth semantics
         // (which produce a sealed reply record that differs from
         // `MessageHopProcessor`'s empty-options reply record).
         // The contract proven here is structural: same length,
@@ -5520,10 +5520,10 @@ mod tests {
         assert_eq!(mhp_payload[0], payload[0]);
     }
 
-    /// 20. Existing Plan 250 per-record tests remain green (already
+    /// 20. Existing per-record tests remain green (already
     ///     asserted at the module level via cargo test).
     ///     This test asserts the new message-level path does not
-    ///     mutate Plan 250 invariants when called concurrently:
+    ///     mutate per-record invariants when called concurrently:
     ///     a subsequent per-record call against a fresh registry
     ///     still produces the expected bandwidth reply.
     #[test]
@@ -5540,7 +5540,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Transit data-plane tests (work package §B 10-18).
+    // Transit data-plane tests (items 10-18).
     // ------------------------------------------------------------------
 
     /// 10. Participant transformed bytes match a fixed canonical

@@ -5,7 +5,7 @@
 //! - non-loopback local listeners are rejected;
 //! - non-loopback server TCP targets are rejected;
 //! - `enabled = true` tunnels are rejected as not-yet-available
-//!   (no listener starts in Plan 174).
+//!   (no listener starts).
 //!
 //! After listener startup, canonical M10 product tests must not call
 //! private delivery/bridge APIs. These tests only parse

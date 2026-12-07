@@ -1,7 +1,7 @@
 //! Deterministic local Streaming corrective closure.
 //!
 //! Owns the local-product closure of the Streaming core
-//! over the corrected Plan 122 destination-routing pipeline. The
+//! over the corrected destination-routing pipeline. The
 //! trajectories below exercise:
 //!
 //! - Phase A: RFC 1952 gzip client payload wire format.
@@ -14,7 +14,7 @@
 //!
 //! No sockets, no DNS, no real I2P reference. The trajectory uses the
 //! canonical `VirtualWire` for fast Streaming-only fault tests
-//! alongside a real Plan 122 path for the closure trajectory.
+//! alongside a real destination-routing path for the closure trajectory.
 
 #![allow(clippy::too_many_lines)]
 

@@ -1,6 +1,6 @@
 //! Milestone 10 IRC `.i2p` server tunnel profile executor.
 //!
-//! The Plan 179 IRC server tunnel is the fourth M10 application
+//! The IRC server tunnel is the fourth M10 application
 //! profile. The runtime-neutral registration interceptor, USER
 //! hostname rewrite, and bounded pre-registration policy live in
 //! `i2pr-service-tunnels::irc::server`; this module owns the
@@ -17,14 +17,14 @@
 //! ```
 //!
 //! The tunnel is loopback-only on the target side, disabled by
-//! default, and uses the existing Plan 175 persistent server
+//! default, and uses the existing persistent server
 //! destination plus the shared socket <-> Streaming pump.
 //! No new Garlic/I2NP/Streaming implementation is introduced.
 //!
 //! The full I2P Streaming byte round-trip over local TCP for the
 //! IRC server profile is owned by the reconcile pass,
 //! which generalizes the per-destination runtime driver to service
-//! tunnels. Plan 179 ships the bounded executor skeleton; the
+//! tunnels. This module ships the bounded executor skeleton; the
 //! black-box matrix in `service_tunnel_irc_server_product.rs`
 //! exercises every behavior that does not require the full
 //! per-destination driver loop.
@@ -53,14 +53,14 @@ use crate::service_tunnels::{
 
 // Re-exports for the integration test seam. The runtime-neutral
 // types already live in `i2pr_service_tunnels`; this re-export
-// keeps integration tests sourcing every Plan 179 type from
+// keeps integration tests sourcing every type from
 // `i2pr_daemon::service_tunnels_irc_server`.
 pub use i2pr_service_tunnels::irc::server::{
     IrcServerOptions, IrcServerRegistration, RegistrationOutcome, RegistrationRejection,
     RegistrationState, project_peer_hostname,
 };
 
-/// Total registration deadline. Plan 179 §5 requires a typed
+/// Total registration deadline: a typed
 /// ceiling; 30 s is the documented M10 default.
 pub const IRC_SERVER_REGISTRATION_DEADLINE: Duration = Duration::from_secs(30);
 /// Per-connection read poll cadence while waiting for more I2P
@@ -686,7 +686,7 @@ async fn run_irc_server_connection_established(
             }
             // The peer destination hash is available from the
             // moment the SYN is accepted (it is part of the
-            // authenticated I2P metadata). Plan 179 §3 requires
+            // authenticated I2P metadata). The hash is required to be
             // the hash be the only acceptable source for the
             // projected hostname, so we capture it here even
             // before the connection reaches Established.
@@ -726,5 +726,5 @@ mod tests {
 
 // Re-exports for the integration test seam. The runtime-neutral
 // types already live in `i2pr_service_tunnels`; this re-export
-// keeps integration tests sourcing every Plan 179 type from
+// keeps integration tests sourcing every type from
 // `i2pr_daemon::service_tunnels_irc_server`.

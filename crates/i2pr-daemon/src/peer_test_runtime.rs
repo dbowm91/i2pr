@@ -75,7 +75,7 @@ pub struct PeerTestRuntime {
     /// test.
     ///
     /// A router that has not asked for reachability evidence has **no**
-    /// owner at all, exactly as before Plan 547: it sends no probe, answers
+    /// owner at all: it sends no probe, answers
     /// no probe, and its counters stay at zero.
     owner: Option<PeerTestOwner>,
     /// The entropy source the owner's fresh identifiers are drawn from.

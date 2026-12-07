@@ -1,7 +1,7 @@
 //! Canonical SAM 3.1 STREAM product bridge test.
 //!
-//! This is the canonical Rust product-lane evidence for Plan 143.
-//! The test exercises the full Plan 129 destination stack through
+//! This is the canonical Rust product-lane evidence for the SAM bridge.
+//! The test exercises the full destination stack through
 //! the `bridge_to_peer` runtime-neutral local delivery pump
 //! (`i2pr_client::deliver`), replacing the captured-
 //! outbound test seam with the real destination path. Two SAM
@@ -10,7 +10,7 @@
 //! `TransportSendRequest` to bridge B through `bridge_to_peer`,
 //! and verifies the receiver-side `StreamingManager` reaches
 //! `Established`. The test never invokes `record_captured` or
-//! `adapter_send`; both Plan 138 seams are removed from
+//! `adapter_send`; both captured-outbound seams are removed from
 //! acceptance.
 
 #![allow(clippy::too_many_lines)]

@@ -163,8 +163,8 @@ impl GreetingParser {
     }
 
     /// Selects the greeting method: with authentication required,
-    /// only `0x02` is acceptable; otherwise only `0x00` (Plan 177
-    /// §4: never silently accept `0x02` just because offered).
+    /// only `0x02` is acceptable; otherwise only `0x00` (never silently
+    /// accept `0x02` just because offered).
     fn select_method(
         &self,
         methods: &[u8],

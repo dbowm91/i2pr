@@ -11,8 +11,8 @@
 //! `i2pr_daemon` library internals.
 //!
 //! The example is **not** a production daemon path; it deliberately
-//! skips the identity/bootstrap pipeline. Per Plan 167 the listener
-//! is disabled by default; this example opts in through a
+//! skips the identity/bootstrap pipeline. The listener is disabled by
+//! default; this example opts in through a
 //! loopback-only test profile.
 //!
 //! Usage:

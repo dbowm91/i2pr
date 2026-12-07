@@ -1,5 +1,4 @@
-//! / Plan 129 §1-§3: Streaming-to-destination-routing
-//! adapter boundary.
+//! Streaming-to-destination-routing adapter boundary.
 //!
 //! The adapter is the single runtime-neutral composition surface
 //! between the Streaming layer and the corrected destination-routing
@@ -11,7 +10,7 @@
 //! ```text
 //! TransportSendRequest (the gzip-encoded complete Streaming packet)
 //!  -> ceiling check against MAX_CLIENT_PAYLOAD_BYTES
-//!  -> Plan 122 compose_outbound_delivery
+//!  -> compose_outbound_delivery
 //!     -> canonical I2NP Data envelope (single construction owner:
 //!        OutboundRequest::new inside the routing composer)
 //!        -> ECIES Garlic envelope (bound NS / NSR / ES)
@@ -56,7 +55,7 @@ use crate::streaming::transport::TransportSendRequest;
 /// Hard ceiling on the encoded client payload the outbound adapter
 /// accepts. `TransportSendRequest.application_payload` carries the
 /// **gzip-encoded complete Streaming packet**, not the application
-/// payload inside one Streaming packet (Plan 128 separates the two
+/// payload inside one Streaming packet (the two are separate
 /// concepts), so the source floor is the client-payload/I2NP limit —
 /// never the negotiated Streaming application payload MTU.
 pub const MAX_STREAMING_ADAPTER_PAYLOAD_BYTES: usize =
@@ -71,7 +70,7 @@ pub enum StreamingAdapterError {
     EmptyPayload,
     /// The I2NP codec rejected an envelope.
     DataCodec(CodecError),
-    /// The Plan 122 send composer failed.
+    /// The send composer failed.
     Send(SendError),
     /// The tunnel data plane reported an error.
     Tunnel(TunnelRoleError),
@@ -186,7 +185,7 @@ impl StreamingDestinationAdapter {
         Self
     }
 
-    /// Routes a streaming `TransportSendRequest` through the Plan 122
+    /// Routes a streaming `TransportSendRequest` through the
     /// destination-routing pipeline.
     ///
     /// `request.application_payload` must already be the gzip-encoded
@@ -197,7 +196,7 @@ impl StreamingDestinationAdapter {
     /// construction owner ([`crate::routing::OutboundRequest::new`]
     /// inside the routing composer — no redundant local I2NP
     /// envelope is built or discarded here), bundles the local
-    /// destination's current signed Standard LeaseSet2 (Plan 127 §2:
+    /// destination's current signed Standard LeaseSet2 (a
     /// a fresh bound New Session must carry it so the receiver can
     /// bind and route back), and returns the resulting
     /// [`OutboundDeliveryPlan`] whose cells the runtime dispatches.

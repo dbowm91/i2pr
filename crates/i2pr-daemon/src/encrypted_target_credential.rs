@@ -2,7 +2,7 @@
 //!
 //! # What was missing
 //!
-//! Built `EncryptedServiceResolver::begin_authorized` and Plan 351 gave it a
+//! `EncryptedServiceResolver::begin_authorized` has a
 //! production caller that only ever takes the **no-credential** branch. The manager holds a
 //! `LookupSecret` — the `b33` lookup secret, a different value — and nothing anywhere held the
 //! per-client PSK or DH key that a `.b33` with `B32_FLAG_REQUIRES_CLIENT_KEY` actually demands.
@@ -30,7 +30,7 @@
 //! `Els2ClientAuth` the protocol owner takes, and the borrow ends with the resolution.
 //!
 //! What the manager holds long-lived is [`SealedEncryptedTargetCredential`]: the ciphertext and
-//! the owner that can open it, never plaintext. That mirrors Plan 341's
+//! the owner that can open it, never plaintext. That mirrors the
 //! `RouterOutproxyProvider`, and it is what makes "the credential is absent from the control store
 //! in plaintext" a structural property rather than a discipline anyone has to maintain.
 //!
@@ -114,7 +114,7 @@ impl std::error::Error for EncryptedTargetCredentialError {}
 /// Exactly one credential, never a list: a consumer of one `.b33` is one client, and a resolved
 /// lookup either authorizes or does not. Carrying a list here would turn "which credential
 /// authorizes me" into a loop whose answer could differ per attempt, which is precisely the
-/// contract question Plan 380 lists as a stop condition.
+/// contract question that is a listed stop condition.
 ///
 /// `PskClientKey` and `X25519PrivateKey` are both zeroizing, so dropping the credential wipes the
 /// bytes. It is not `Clone`: a clone would put a second copy in memory that nothing tracks and
@@ -208,7 +208,7 @@ impl SealedEncryptedTargetCredential {
     ///
     /// The plaintext is consumed here and dropped at the end of the call; the returned value holds
     /// only the ciphertext. A credential that cannot be sealed is an error, never a plaintext
-    /// fallback — the same rule Plan 342 states for the outproxy credential.
+    /// fallback — the same rule the outproxy credential follows.
     pub fn seal(
         plaintext: &str,
         store: Arc<dyn RouterSecretOwner>,

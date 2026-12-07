@@ -1,5 +1,5 @@
-//! Runtime-neutral IRC client filter module and Plan 179
-//! runtime-neutral IRC server registration interceptor.
+//! Runtime-neutral IRC client filter module and the runtime-neutral
+//! IRC server registration interceptor.
 //!
 //! Client side:
 //!
@@ -31,7 +31,7 @@
 //! - IRCv3 message-tag framing with structural validation and
 //!   per-tag and cumulative tag-value ceilings;
 //! - typed command classification and a per-direction allowlist
-//!   covering the §4 set;
+//!   covering the classified command set;
 //! - client-to-network privacy rewrites for `USER`, `PING`,
 //!   `QUIT`, `PART`;
 //! - `PRIVMSG`/`NOTICE` CTCP/DCC policy: allow `ACTION`, drop

@@ -33,7 +33,7 @@ pub const MAX_DESTINATION_CANDIDATES: usize = 256;
 pub const QUALIFIED_DESTINATION_HOPS: usize = 3;
 const MAX_SELECTION_NODES: usize = 4_096;
 
-/// The Plan 488 diversity rules the ordinary build-hop selection honours.
+/// The diversity rules the ordinary build-hop selection honours.
 ///
 /// The values are the defaults, taken from `i2pr-netdb` rather than
 /// restated here: the router's own tunnel hops use the same policy the
@@ -87,8 +87,8 @@ impl CandidateProjectionSummary {
 
 /// The typed reason a validated record is not usable as a build peer.
 ///
-/// The version reasons are Plan 491's: the specification's API-version table
-/// attaches a minimum-peer obligation to the level this router declares, and
+/// The version reasons follow from the specification's API-version table,
+/// which attaches a minimum-peer obligation to the level this router declares;
 /// a peer that publishes no comparable version cannot satisfy it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
 pub enum CandidateRefusal {

@@ -16,7 +16,7 @@
 //! run against the controlled peer-test evidence driver: the
 //! wire-real peer-test exchange corroborates the third reachability class,
 //! so controlled activation can install and serve `caps=fR` (the `R`
-//! rides on the Confirmed peer-test proof, Plan 306 / ADR 0030),
+//! rides on the Confirmed peer-test proof, ADR 0030),
 //! withdraw it on health loss, and rotate the installed RouterInfo
 //! across handshakes.
 //! The default-off profile (row 14) is covered by coordinator unit tests.

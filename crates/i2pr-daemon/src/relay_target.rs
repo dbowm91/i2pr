@@ -573,8 +573,8 @@ fn answer_introduction(
         return RelayTargetOutcome::Refused(RelayTargetRefusal::SigningRefused);
     };
     // The establishment token is issued by the runtime's **own**
-    // responder table and bound to the requester's exact source address
-    //. That table is the only authority on a presented token:
+    // responder table and bound to the requester's exact source address.
+    // That table is the only authority on a presented token:
     // the requester's dial presents this value and the responder consumes
     // it. A token the daemon drew for itself would be in no table, and the
     // responder would refuse it as unknown.

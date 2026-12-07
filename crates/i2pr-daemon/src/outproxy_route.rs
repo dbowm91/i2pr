@@ -260,7 +260,7 @@ pub struct OutproxySession {
 /// The three request paths (HTTP forward, HTTP `CONNECT`, SOCKS5) differ in
 /// how they answer the *local* client — a status line, a 200, or a SOCKS
 /// reply — and in nothing else. Everything above that line is this enum, so
-/// the guarantee Plan 342 asks for cannot hold on one path and not another.
+/// the guarantee cannot hold on one path and not another.
 #[derive(Debug)]
 pub enum ClientRoute {
     /// The target is an I2P destination: the caller takes its existing direct
@@ -272,7 +272,7 @@ pub enum ClientRoute {
     ///
     /// The caller must fail the request. There is deliberately no variant
     /// meaning "fall back to a direct socket": a caller that could reach this
-    /// state by any other route is exactly what Plan 342 invariant 1 forbids.
+    /// state by any other route is exactly what the route contract forbids.
     Refused(OutproxyFailure),
 }
 
@@ -286,7 +286,7 @@ pub enum ClientRoute {
 /// `provider` is `None` on a tunnel with no outproxy block, which is the
 /// fail-closed default: a clearnet target then arrives as
 /// [`ClientRoute::Refused`] rather than being carried by the tunnel's own
-/// I2P destination. That is a behaviour change from before Plan 342 for a
+/// I2P destination. That is a behaviour change for a
 /// tunnel that has *no* provider, and it is the point — before, an
 /// http-client silently forwarded every `Host:` header to one configured I2P
 /// destination, which is a route the operator did not configure.
@@ -845,7 +845,7 @@ async fn open_outproxy_streaming(
     // `wait_for_established` below timed out and every route failed with
     // `TargetUnreachable` while the counters looked like a network problem.
     // The direct path (`service_tunnels_http::open_streaming`) has had this
-    // since Plan 182; the outproxy opener was written later and did not.
+    // since the direct path landed; the outproxy opener was written later and did not.
     manager.notify_outbound_signal(destination_id);
     match outcome.ok_or(())?.map_err(|_| ())? {
         ConnectOutcome::SynSent { connection_id, .. } => Ok(connection_id),
@@ -1122,7 +1122,7 @@ mod tests {
 
     #[test]
     fn a_retryable_failure_is_counted_even_when_a_later_attempt_succeeds() {
-        // The defect Plan 376 fixed: the counters used to record only a
+        // The defect this test pins: the counters used to record only a
         // *terminal* reason, so an operator whose first outproxy was
         // permanently dead saw a permanently zero here while every request
         // quietly succeeded through the second endpoint. This is the shape

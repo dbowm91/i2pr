@@ -2,13 +2,13 @@
 //!
 //! # What this is for
 //!
-//! `EncryptedLeaseSet2Resolver` had **zero** production callers before this plan; every round
+//! `EncryptedLeaseSet2Resolver` had **zero** production callers: every round
 //! trip in the repository was in-process, so nothing exercised the part that actually makes a
 //! consumer a consumer: deriving the day's blinded key, looking up *that* key, refusing a
 //! reply for any other key, and releasing the in-flight lease on every exit path.
 //!
 //! These rows drive [`EncryptedServiceResolver`] — the bounded owner — rather than the resolver
-//! directly, because the owner is where the bugs Plan 349 found actually live: an unbounded
+//! directly, because the owner is where the failure modes actually live: an unbounded
 //! table, a lease leaked on failure, a credential that outlives its request, and a reply that
 //! could be attributed to the wrong lookup.
 //!

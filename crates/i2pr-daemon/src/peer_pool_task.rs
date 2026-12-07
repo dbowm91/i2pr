@@ -2,8 +2,8 @@
 //!
 //! ## Why the pool has a task
 //!
-//! A session establishment is an **await**. Plan 519 gave the router's own
-//! publication its own task for exactly this reason, and the same rule
+//! A session establishment is an **await**. The router's own
+//! publication has its own task for exactly this reason, and the same rule
 //! applies here: the daemon's `select!` loop must never block on a
 //! handshake, and a blocked loop would stall the inbound drain, the relay
 //! drain and every other service arm it carries.

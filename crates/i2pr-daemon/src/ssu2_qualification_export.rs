@@ -1,6 +1,6 @@
 //! Local qualification receipt export.
 //!
-//! The Plan 480 observer and the collector are in-process
+//! The observer and the collector are in-process
 //! only: the observer is an in-memory event queue and the collector is
 //! a pure projection with no serialization. A guarded *per-host process
 //! executor* runs as a separate process, so it needs a readout channel

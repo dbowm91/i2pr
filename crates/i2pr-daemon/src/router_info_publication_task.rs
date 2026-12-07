@@ -16,7 +16,7 @@
 //! (`FloodfillNetworkDatabaseFacade.java:174`).
 //!
 //! A full channel is **not** a dropped acknowledgement: it is counted as
-//! **unmatched**, which is the refusal Plan 516 already defines for an
+//! **unmatched**, which is the existing refusal defined for an
 //! acknowledgement that names no live attempt. Nothing is ever dropped
 //! silently, and the loop is never blocked.
 

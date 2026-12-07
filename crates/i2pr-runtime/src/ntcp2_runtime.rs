@@ -82,7 +82,7 @@ fn ntcp2_handshake_failure_stage(error: &HandshakeDriverError) -> &'static str {
     }
 }
 
-/// Hard maximum for one Plan 035 runtime duration.
+/// Hard maximum for one NTCP2 runtime duration.
 pub const MAX_NTCP2_RUNTIME_DURATION: Duration = Duration::from_secs(3_600);
 /// Maximum accepted inbound-stream queue retained by one listener.
 pub const MAX_NTCP2_ACCEPT_QUEUE: usize = 256;
@@ -1356,7 +1356,7 @@ pub enum Ntcp2DialScope {
     Loopback,
     /// Only RFC1918 IPv4 literals are admissible (the guarded operator profile).
     PrivateLan,
-    /// Only globally routable unicast literals are admissible (Plan 557's
+    /// Only globally routable unicast literals are admissible (the
     /// operator public-dial authority).
     Public,
 }

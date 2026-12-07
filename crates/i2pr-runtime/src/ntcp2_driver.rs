@@ -197,7 +197,7 @@ pub struct HandshakeCounterSnapshot {
 }
 
 impl HandshakeCounterSnapshot {
-    /// Renders the snapshot as the canonical Plan 092 status
+    /// Renders the snapshot as the canonical status
     /// counters. The canonical ``i2pr-interop-status`` JSONL line
     /// keeps the snapshot fields under the existing ``counters``
     /// object so the runner can read them back without a schema
@@ -250,7 +250,7 @@ impl fmt::Debug for HandshakeRunOutcome {
 }
 
 impl HandshakeIoResult {
-    /// Maps a runtime ``ExactIoError`` to the bounded Plan 092 I/O
+    /// Maps a runtime ``ExactIoError`` to the bounded I/O
     /// result category. The mapping is closed: ``Failed`` covers the
     /// OS-rejected branch; ``Eof`` covers the peer-closed branch;
     /// ``Timeout`` covers the deadline branch; ``Cancelled`` covers
@@ -354,7 +354,7 @@ impl HandshakeMachine for ResponderState {
 ///
 /// The function preserves the existing production call surface by
 /// delegating to the observed implementation with a no-op observer.
-/// Tools that require Plan 092 metadata-only stage observations
+/// Tools that require metadata-only stage observations
 /// must invoke [`drive_initiator_handshake_observed`] directly.
 pub async fn drive_initiator_handshake<S>(
     state: InitiatorState,
@@ -381,7 +381,7 @@ where
 }
 
 /// Drives one initiator handshake with metadata-only stage
-/// observations. The observer receives bounded Plan 092 stage
+/// observations. The observer receives bounded stage
 /// observations emitted immediately around the actual encode/read/
 /// write/process operations; it never receives raw payload bytes or
 /// peer-controlled text. The returned [`HandshakeRunOutcome`]
@@ -443,7 +443,7 @@ where
 ///
 /// The function preserves the existing production call surface by
 /// delegating to the observed implementation with a no-op observer.
-/// Tools that require Plan 092 metadata-only stage observations
+/// Tools that require metadata-only stage observations
 /// must invoke [`drive_responder_handshake_observed`] directly.
 pub async fn drive_responder_handshake<S>(
     state: ResponderState,
@@ -470,7 +470,7 @@ where
 }
 
 /// Drives one responder handshake with metadata-only stage
-/// observations. The observer receives bounded Plan 092 stage
+/// observations. The observer receives bounded stage
 /// observations emitted immediately around the actual encode/read/
 /// write/process operations; it never receives raw payload bytes or
 /// peer-controlled text. The returned [`HandshakeRunOutcome`]

@@ -3,7 +3,7 @@
 //!
 //! `ValidatedLeaseSet2` is constructed only through
 //! `ValidatedLeaseSet2::from_lease_set2`. The constructor enforces the
-//! full Plan 119 Phase H checklist:
+//! full validation checklist:
 //!
 //! ```text
 //! signature valid
@@ -201,7 +201,7 @@ impl LeaseSet2ValidationContext {
     }
 }
 
-/// A `LeaseSet2` that has passed every Plan 119 validation gate.
+/// A `LeaseSet2` that has passed every validation gate.
 ///
 /// The type is constructed only through
 /// [`ValidatedLeaseSet2::from_lease_set2`] so no caller can bypass
@@ -226,8 +226,7 @@ impl ValidatedLeaseSet2 {
     /// it must equal the derived `DestinationHash` or validation fails
     /// with `LeaseSet2ValidationError::DestinationMismatch`.
     ///
-    /// Validation order is the fail-closed sequence from Plan 119
-    /// Phase H: length → key derivation → expected-key check → signature
+    /// Validation order is the fail-closed sequence: length → key derivation → expected-key check → signature
     /// verification → crypto policy → freshness policy → wrap.
     pub fn from_lease_set2(
         lease_set2: LeaseSet2,
@@ -446,8 +445,8 @@ pub enum LeaseSet2InsertOutcome {
 /// A bounded in-memory store of validated LeaseSet2 records.
 ///
 /// The store accepts only [`ValidatedLeaseSet2`] values; callers
-/// cannot insert an unchecked record. Plan 119 §10 forbids an
-/// `insert_unchecked` bypass.
+/// cannot insert an unchecked record; an `insert_unchecked` bypass is
+/// forbidden.
 #[derive(Debug)]
 pub struct LeaseSet2Store {
     records: BTreeMap<DestinationHash, ValidatedLeaseSet2>,
@@ -473,7 +472,7 @@ impl LeaseSet2Store {
 
     /// Inserts a validated record and returns the outcome.
     ///
-    /// Replacement semantics mirror Plan 119 §10.4: a newer `published`
+    /// Replacement semantics: a newer `published`
     /// replaces an older one; equal published + identical bytes is
     /// idempotent; equal published + different bytes is a conflict;
     /// older is `StaleReplacement`.

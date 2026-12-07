@@ -232,8 +232,8 @@ impl VersionEligibilityOwner {
 ///
 /// The byte layout is the gate label, `|`, the examined count, `|`, the
 /// accepted count, `|`, then each refusal label, `=`, its count, `,` — in the
-/// sorted label order of the refusal map. Plan 503 moved this function
-/// without changing a byte of it, so a receipt produced before the move and a
+/// sorted label order of the refusal map. The function's bytes are stable
+/// across refactors, so a receipt produced before a move and a
 /// receipt produced after it are the same digest.
 pub fn version_receipt_digest(
     kind: VersionDecisionKind,
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_digest_is_unchanged_by_the_move() {
-        // The Plan 491 private mesh's tunnel-build decision: five peers
+        // The private mesh's tunnel-build decision: five peers
         // examined, two accepted, one refusal per version reason.
         let refusals = refusal_counts(1, 1, 1);
         let digest = version_receipt_digest(VersionDecisionKind::TunnelBuildPeer, 5, 2, &refusals);

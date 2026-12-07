@@ -156,7 +156,7 @@ pub fn parse_authority_form(
 /// The `CONNECT` request path calls this with the tunnel's policy
 /// *before* it classifies, so a clearnet authority survives parsing and is
 /// handed to `classify_client_target`. Under [`TargetPolicy::I2pOnly`] the
-/// behaviour is byte-for-byte the pre-Plan-342 behaviour.
+/// behaviour is byte-for-byte the previous behaviour.
 pub fn parse_authority_form_with_policy(
     input: &str,
     limits_connect_authority: usize,

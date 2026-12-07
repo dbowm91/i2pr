@@ -1,4 +1,4 @@
-//! /§12/§13 service-tunnel composition final acceptance.
+//! Service-tunnel composition final acceptance.
 //!
 //! Black-box tests of the reconcile and draining surface.
 //! Tests bind the daemon-side service-tunnel manager directly and

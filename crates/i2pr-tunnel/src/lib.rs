@@ -3,9 +3,9 @@
 //! tunnel-build state machine, and local tunnel data plane for
 //! `i2pr`.
 //!
-//! This crate is the Milestone 5 implementation surface (Plans 107,
-//! 108, 109, 111–115, and the local tunnel data plane +
-//! final closure pass). It owns:
+//! This crate is the tunnel implementation surface (short-build
+//! cryptography, records, multi-record construction, and the local
+//! tunnel data plane). It owns:
 //!
 //! - typed tunnel identity ([`identity`])
 //! - bounded exploratory tunnel pool configuration ([`config`])
@@ -33,7 +33,7 @@
 //!   peer simulator that exercises the Noise-N crypto primitive
 //!   end-to-end
 //! - the [`provider::ExploratoryPoolReplyPathProvider`] that turns
-//!   the pool into a [`i2pr_netdb::ReplyPath`] source the Plan 105
+//!   the pool into a [`i2pr_netdb::ReplyPath`] source the netdb lookup
 //!   lookup state machine can consume
 //! - the canonical production I2NP bridge
 //!   ([`bridge::ShortBuildI2npBridge`]) that wraps a
@@ -156,8 +156,8 @@ pub use provider::ExploratoryPoolReplyPathProvider;
 /// Shared bounded tunnel-pool abstraction.
 ///
 /// The exploratory pool's slot lifetime, activation ownership, failure
-/// accounting, and expiry logic are direction- and policy-neutral. Plan 120
-/// reuses that container for destination-owned tunnel pools rather than
+/// accounting, and expiry logic are direction- and policy-neutral. The
+/// destination-owned tunnel pools reuse that container rather than
 /// forking it; the destination *policy* stays in `i2pr-client`.
 pub type BoundedTunnelPool = ExploratoryPool;
 

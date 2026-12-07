@@ -1,7 +1,7 @@
 //! The load-sensitive black-box lane for the managed-tunnel
 //! staging path.
 //!
-//! 'S F4 recorded an intermittent `i2pcontrol_tunnels`
+//! Finding F4 recorded an intermittent `i2pcontrol_tunnels`
 //! managed-tunnel staging failure — *"runtime transition failed:
 //! manager configuration rejected"* — that never reproduced again, in
 //! three isolated runs, in the `--no-fail-fast` workspace sweep, or in
@@ -59,7 +59,7 @@ const TEST_PASSWORD: &str = "black-box-510-load-password";
 
 /// Bounded client-side deadline for every wire operation.
 ///
-/// The load lane's deadline is wider than Plan 289's: N concurrent creates
+/// The load lane's deadline is wider than the single-create lane's: N concurrent creates
 /// each perform real destination-identity and lease-set work, and the
 /// deadline must bound the whole lane rather than punish one slow create.
 /// It is still an explicit deadline — never a sleep.
@@ -534,8 +534,8 @@ async fn a_contradictory_configuration_is_rejected_with_a_value_free_reason() {
 ///
 /// The load lane's contribution is a path that carries concurrent
 /// staging work. A rejection that poisoned the shared manager would
-/// turn every later create into the same undiagnosable failure Plan 491
-/// recorded, so the lane proves the path recovers: one rejected create,
+/// turn every later create into the same undiagnosable failure a poisoned
+/// manager produces, so the lane proves the path recovers: one rejected create,
 /// then a successful one, on the same daemon.
 #[tokio::test]
 async fn the_staging_path_recovers_after_a_rejected_create() {

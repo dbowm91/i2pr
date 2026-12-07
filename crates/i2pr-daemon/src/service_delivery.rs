@@ -8,7 +8,7 @@
 //! ```text
 //! ServiceTunnelManager
 //!   -> ServiceDestinationDelivery
-//!        LocalCoOwned (existing Plan 182 seam)
+//!        LocalCoOwned (local bridge seam)
 //!        RemoteRouter (this module)
 //!          -> RemoteDestinationBackend
 //!               -> RouterDeliveryService          (authenticated transport)
@@ -22,7 +22,7 @@
 //! The module stays transport-neutral: it never opens sockets, never
 //! spawns the daemon-owned SSU2 service, and never reaches into the
 //! tunnel or NetDB crates directly. The existing production modules
-//! are reused through the Plan 184–193 seams. The runtime-neutral
+//! are reused through their existing typed seams. The runtime-neutral
 //! `i2pr-service-tunnels` crate remains transport-agnostic.
 //!
 //! Properties:
@@ -44,7 +44,7 @@
 //! - inbound Garlic/ECIES recovery dispatches to the owning service
 //!   destination runtime registered with the manager; inbound
 //!   ownership is removed atomically when a generation is drained;
-//! - the documented Plan 203 application observation surface is the
+//! - the documented application observation surface is the
 //!   only sanctioned producer of application-level counter rows;
 //!   the operation-boundary counters (lookup-cache-hit, outbound
 //!   composed, inbound dispatched) are advanced only by typed
@@ -128,7 +128,7 @@ pub enum RemoteDeliveryError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoutingDecision {
     /// The destination is co-owned by the local manager; the
-    /// existing Plan 182 local bridge delivers the queued bytes.
+    /// existing local bridge delivers the queued bytes.
     LocalCoOwned,
     /// The destination is a non-local reachable LeaseSet2 in the
     /// authoritative cache; the remote router backend delivers the
@@ -170,8 +170,8 @@ pub struct RemoteDeliveryCounters {
     /// Tunnel-loss failures recorded by the bounded delivery state.
     pub remote_tunnel_loss: u64,
     /// Local co-owned deliveries that the routing decision still
-    /// routed through the bridge (this row is the Plan
-    /// 202 §10 invariant: co-owned destinations stay local).
+    /// routed through the bridge (this row is the invariant:
+    /// co-owned destinations stay local).
     pub local_coowned_deliveries: u64,
     /// `unknown_peer` style outcomes reported for non-cached
     /// destinations that the manager could not route.
@@ -249,7 +249,7 @@ pub struct PendingRemoteResolution {
 /// state the outbound / inbound paths reuse.
 ///
 /// Constructing a backend is the single entry point the daemon's
-/// composition root uses to wire the Plan 184–193 router stack
+/// composition root uses to wire the router stack
 /// into a normal `ServiceTunnelManager`. The manager exposes the
 /// same counter surface through the [`ServiceDestinationDelivery`]
 /// wrapper.
@@ -307,7 +307,7 @@ impl RemoteDestinationBackend {
 /// API surface: it does not own any sockets, timers, or tasks. The
 /// supplied production services own their own I/O loops; the
 /// manager only consumes their typed seam to schedule a remote
-/// delivery. Plan 206 promoted the capability from
+/// delivery. The capability is promoted from
 /// marker/counter state into an actual executable
 /// backend by attaching a [`RemoteDestinationBackend`] whenever the
 /// daemon composition root wires the router stack.
@@ -394,7 +394,7 @@ impl ServiceDestinationDelivery {
     /// (`remote_lookup_cache_hit`, `remote_outbound_composed`,
     /// `remote_inbound_dispatched`) intentionally reject this
     /// helper; they are advanced only by typed backend seams. The
-    /// remaining labels retain the documented Plan 202 / Plan 203
+    /// remaining labels retain the documented
     /// behavior.
     pub async fn record_observation(&self, label: &str) {
         let mut counters = self.counters.lock().await;
@@ -502,7 +502,7 @@ impl ServiceDestinationDelivery {
             deadline_ms,
         };
         resolutions.insert(id, pending);
-        // Per Plan 202 §13 the lookup_started observation advances
+        // The lookup_started observation advances
         // on every begin; an external driver consumes the same
         // counters snapshot.
         drop(resolutions);
@@ -580,8 +580,7 @@ impl ServiceDestinationDelivery {
 /// touches the remote router backend, never reaches into the
 /// coordinator, and never retains the destination hash beyond the
 /// return. The manager consumes the decision in
-/// [`crate::service_tunnels::ServiceTunnelManager::resolve_reference`]
-///.
+/// [`crate::service_tunnels::ServiceTunnelManager::resolve_reference`].
 ///
 /// The caller supplies the set of co-owned destination hashes the
 /// manager currently owns; the function returns `LocalCoOwned` when
@@ -635,8 +634,7 @@ pub fn destination_hash_as_router_hash(hash: &[u8; 32]) -> Hash {
 }
 
 /// Adapts a 32-byte tunnel id into the typed [`TunnelId`] the
-/// router stack expects. Returns `Err` when the id is zero
-///.
+/// router stack expects. Returns `Err` when the id is zero.
 pub fn tunnel_id_from_bytes(raw: u32) -> Result<TunnelId, RemoteDeliveryError> {
     TunnelId::new(raw).map_err(|_| RemoteDeliveryError::NoTunnelMaterial)
 }

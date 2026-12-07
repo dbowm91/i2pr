@@ -1,6 +1,6 @@
 //! Deterministic destination fixtures.
 //!
-//! /§12 forbids production placeholder established tunnels. The
+//! Production placeholder established tunnels are forbidden. The
 //! helpers below therefore drive the real `i2pr-tunnel` short tunnel-build
 //! state machine to `Established` with a deterministic responder and hand back
 //! the genuine one-shot [`EstablishedMaterial`]. They exist so unit tests and

@@ -3,8 +3,8 @@
 //! Made the router honour two API-version obligations. The second
 //! one — the minimum floodfill version a peer will send DSM to — was
 //! enforced **nowhere in production**: the router's two live `DatabaseStore`
-//! sends selected floodfills by XOR distance alone. Plan 503 puts the floor
-//! on both live DSM paths and makes the peer-eligibility receipt a live
+//! sends selected floodfills by XOR distance alone. The version floor now sits
+//! on both live DSM paths, and the peer-eligibility receipt is a live
 //! product.
 //!
 //! This lane drives the **public** daemon API and proves the live gate's

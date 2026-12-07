@@ -5,7 +5,7 @@
 //! operation that happens only inside a handshake. A stable session therefore
 //! sits at exactly three supporting classes, the publication gate samples
 //! "three or more, now", and the floodfill role withdraws at every class
-//! boundary (measured by Plan 549).
+//! boundary (measured).
 //!
 //! The reference supplies the missing class with the **in-band three-party peer
 //! test**, whose messages carry the endpoint the helper observes. The transport
@@ -157,7 +157,7 @@ impl ThreePartyPeerTest {
     /// Builds the driver from the operator's existing ssu2.peer_test opt-in.
     ///
     /// The opt-in is off by default, so a default router owns no driver state
-    /// and sends nothing. Plan 550 adds no second key: a separate switch would
+    /// and sends nothing. This adds no second key: a separate switch would
     /// let an operator enable half a protocol.
     pub fn new(enabled: bool) -> Self {
         Self {

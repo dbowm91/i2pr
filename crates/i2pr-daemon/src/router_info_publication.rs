@@ -19,7 +19,7 @@
 //!    clock, a socket, or a sleep;
 //! 2. the **selection** — the closest version-gated floodfills, which is
 //!    the **same** rule the destination coordinator applies
-//!    (`i2pr_netdb::select_version_gated_floodfills`), so Plan 503's
+//!    (`i2pr_netdb::select_version_gated_floodfills`), so the
 //!    API-version floor holds for every publication;
 //! 3. the **delivery** — the one path that puts the store on the wire,
 //!    shared by the service product's one-shot publication and by the

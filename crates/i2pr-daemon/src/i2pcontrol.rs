@@ -11,7 +11,7 @@
 //! is no plaintext fallback and no fallback from bad explicit TLS material
 //! to managed TLS. Tokens live in memory only and die with the service.
 //!
-//! Wire contract (frozen by Plan 286):
+//! Wire contract (frozen):
 //! - JSON-RPC exactly 2.0 over HTTPS `POST`; named-object params only.
 //! - `Authenticate` is the single public method; `RouterInfo`,
 //!   `AddressBook`, `TunnelManager`, and `ClientServicesInfo` require a
@@ -316,7 +316,7 @@ pub struct I2pControlServiceSnapshot {
     pub inflight_available: usize,
 }
 
-/// One decoded Plan 294 `AddressBook` request: exactly one mode.
+/// One decoded `AddressBook` request: exactly one mode.
 enum AddressBookRequest {
     /// Entry operation (`Type` + `Hostname` + optional `Destination` /
     /// `Delete`, where `Delete` presence selects deletion).
@@ -435,7 +435,7 @@ fn decode_addressbook_request(
     })
 }
 
-/// Supervised Plan 287 I2PControl service state (daemon-owned).
+/// Supervised I2PControl service state (daemon-owned).
 pub struct I2pControlServiceState {
     /// Validated service configuration.
     config: I2pControlConfig,
@@ -615,7 +615,7 @@ impl I2pControlServiceState {
     /// Installs the AddressBook manager. Production
     /// composition calls this once after subsystem activation;
     /// standalone construction leaves AddressBook unavailable with
-    /// an explicit Plan 294 marker.
+    /// an explicit address-book marker.
     pub fn set_addressbook_manager(&self, manager: Arc<crate::addressbook::AddressBookManager>) {
         if let Ok(mut slot) = self.addressbook.lock() {
             *slot = Some(manager);

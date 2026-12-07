@@ -106,7 +106,7 @@ impl fmt::Display for OutboundLookupDispatch {
 
 /// Wrap a typed [`DatabaseLookupMessage`] in the standard I2NP
 /// envelope the runtime transport boundary consumes. The function
-/// is the single canonical envelope helper for the Plan 117
+/// is the single canonical envelope helper for the
 /// composition root.
 pub fn encode_standard_envelope(
     lookup: &DatabaseLookupMessage,
@@ -241,7 +241,7 @@ fn encode_transport_tunnel_data<R: CryptoRng + RngCore>(
     EncodedI2npMessage::new(bytes).map_err(|error| OutboundLookupError::Codec(error.to_string()))
 }
 
-/// Wrap pre-built outbound TunnelData cells (Plan 187 §6: the
+/// Wrap pre-built outbound TunnelData cells (the
 /// client-layer ECIES/Garlic composition already ran
 /// `OutboundGatewayRole::forward_cells` through a destination
 /// handle) into short-transport deliveries addressed to each
@@ -337,7 +337,7 @@ fn dispatch_cells<R: CryptoRng + RngCore>(
 }
 
 /// Compose one outbound RouterInfo publication through the supplied
-/// outbound role. Plan 117 §10.1: the helper consumes a typed
+/// outbound role. The helper consumes a typed
 /// [`DatabaseStoreMessage`] retained by the publication coordinator
 /// and produces the transport delivery for the runtime adapter.
 #[allow(clippy::too_many_arguments)]

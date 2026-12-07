@@ -4,7 +4,7 @@
 //! `i2pr`. The streaming layer is destination-scoped: each local
 //! destination owns one [`StreamingManager`] that mediates every
 //! outbound and inbound streaming connection. The streaming layer never
-//! owns sockets or network primitives; it composes with Plan 122's
+//! owns sockets or network primitives; it composes with the
 //! destination routing for outbound composition and the inbound
 //! dispatch for inbound routing.
 //!
@@ -14,12 +14,12 @@
 //! StreamingManager
 //!   -> Connection state machine (synchronous, deterministic clock)
 //!     -> wire codec (i2pr-proto streaming)
-//!     -> Plan 122 compose_outbound_delivery / DestinationDispatcher
+//!     -> compose_outbound_delivery / DestinationDispatcher
 //!     -> DestinationRegistry / DestinationTunnelPool
 //! ```
 //!
-//! SAM and I2CP remain downstream of this module; this plan does not add
-//! them.
+//! SAM and I2CP remain downstream of this module; neither is added
+//! here.
 
 #![forbid(unsafe_code)]
 

@@ -2,7 +2,7 @@
 //!
 //! Classifies an IRC command (post-tag core) into the typed
 //! [`IrcCommand`] identity. The classifier enforces the typed
-//! allowlist documented in Plan 178 §4:
+//! allowlist:
 //!
 //! ```text
 //! PASS CAP AUTHENTICATE NICK USER PING PONG
@@ -34,8 +34,8 @@ pub enum IrcCommandClass {
     Unknown,
 }
 
-/// Direction in which the line is moving. Plan 178 separates
-/// classification from direction so the daemon can apply
+/// Direction in which the line is moving. Classification is kept
+/// separate from direction so the daemon can apply
 /// per-direction policy (e.g. block user-issued OPER on the
 /// client tunnel even though OPER is a documented command).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -291,7 +291,7 @@ fn parse_args(tail: &[u8]) -> (Vec<String>, bool) {
 /// the supplied direction. Used by the filter to make
 /// direction-specific disposition decisions.
 ///
-/// Client-to-server admits the full Plan 178 §4 client set.
+/// Client-to-server admits the full client command set.
 /// Server-to-client admits numeric replies, the documented
 /// server-originated commands, plus
 /// the relayed channel/messaging commands ordinary operation

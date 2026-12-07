@@ -37,7 +37,7 @@
 //! stale replacement are **counted, never fatal** — one bad record does not
 //! abort the batch.
 //!
-//! The reconcile writes **peer records**, never a selection. Plan 491's
+//! The reconcile writes **peer records**, never a selection. The
 //! version gate stays at selection, so a refreshed peer below the floor is
 //! still refused there, and counted.
 //!
@@ -260,7 +260,7 @@ pub enum PruneOutcome {
     Unavailable,
 }
 
-/// The Plan 506 peer-knowledge reconcile.
+/// The peer-knowledge reconcile.
 ///
 /// The reconcile owns the three handles it needs and the bounded cadence it
 /// runs on. It holds no growing collection: the only state it keeps is the
@@ -324,8 +324,8 @@ impl PeerReconcile {
     /// The pass prunes first. The router's peer records must not
     /// outlive the router's own acceptance window, and a store that reaches
     /// its quota must make room rather than refuse every new peer forever.
-    /// The prune is the tree's own explicit-prune operation (Plan 103
-    /// section 3.4), with the acceptance window as the retention window.
+    /// The prune is the tree's own explicit-prune operation, with the
+    /// acceptance window as the retention window.
     ///
     /// The order is prune the bootstrap, prune the destination store,
     /// snapshot, insert, advertiser insert, learn. The locks are taken one at
@@ -680,10 +680,10 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // WP1 — the feasibility artefact.
+    // The feasibility artefact.
     // ------------------------------------------------------------------
 
-    /// The WP1 feasibility question, answered by running the real stores.
+    /// The feasibility question, answered by running the real stores.
     ///
     /// The question: does a peer the router accepts on a live session become
     /// selectable — and insertable — without a wire change, without a new

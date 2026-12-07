@@ -492,7 +492,7 @@ async fn router_info_unavailable_fails_whole_without_partial() {
     }
 }
 
-/// The three canonical selectors Plan 322 Group A left open.
+/// The three canonical selectors the inspection surface left open.
 const TRANSIT_VOLUME_KEYS: [&str; 3] = [
     "i2p.router.net.total.transit.bytes",
     "i2p.router.net.bw.transit.15s",
@@ -776,7 +776,7 @@ async fn proposal_unavailable_sources_fail_closed_over_wire() {
     }
 }
 
-/// The five canonical selectors Plan 170 adopts from i2pd.
+/// The five canonical selectors Proposal 170 adopts from i2pd.
 const PER_FAMILY_KEYS: [&str; 5] = [
     "i2p.router.net.status.v6",
     "i2p.router.net.error",
@@ -921,7 +921,7 @@ async fn proposal_per_family_error_tracks_the_attested_netdb() {
 }
 
 /// Gating is per key. With no attested NetDB the two error rows
-/// fail the request closed and name Plan 339, because "no descriptors" is a
+/// fail the request closed and name the per-family owner, because "no descriptors" is a
 /// claim about the NetDB — while `status.v6` and `testing.v6`, which do not
 /// depend on it, still answer.
 #[tokio::test]
@@ -997,7 +997,7 @@ async fn proposal_per_family_error_fails_closed_without_an_attested_netdb() {
 }
 
 /// With no transport owner registered at all, all five rows fail
-/// closed and name Plan 339. The previous fail-closed behavior is preserved,
+/// closed and name the per-family owner. The previous fail-closed behavior is preserved,
 /// not weakened by the new owner.
 #[tokio::test]
 async fn proposal_per_family_condition_fails_closed_without_a_transport_owner() {

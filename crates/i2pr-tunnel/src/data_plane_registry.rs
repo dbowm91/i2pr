@@ -1,5 +1,5 @@
-//! Bounded runtime-side data-plane role registry
-//! (extended by Plan 190 with the typed inbound-gateway route).
+//! Bounded runtime-side data-plane role registry, including the typed
+//! inbound-gateway route.
 //!
 //! The registry is the explicit owner of activated local roles:
 //!
@@ -228,7 +228,7 @@ impl DataPlaneRegistry {
     }
 
     /// Returns the local receive tunnel ids with activated inbound
-    /// endpoint roles. Plan 187 uses this for reply-path selection:
+    /// endpoint roles. Reply-path selection uses this:
     /// the caller picks an activated receive id for the
     /// `DatabaseLookup` reply path so recovered replies dispatch
     /// through a real endpoint. Public metadata only; no secret
@@ -330,7 +330,7 @@ impl DataPlaneRegistry {
         self.inbound_first_hop.get(&local_receive).copied()
     }
 
-    /// Returns the typed Plan 190 [`InboundGatewayRoute`] for the
+    /// Returns the typed [`InboundGatewayRoute`] for the
     /// supplied local receive tunnel id, when one exists.
     ///
     /// The three independent tunnel-id concepts that I2NP

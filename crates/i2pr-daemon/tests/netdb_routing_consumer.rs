@@ -1,10 +1,10 @@
 //! The routing table's consumer seam.
 //!
-//! Plans 488 and 489 built the peer-profile store, the floodfill-indexed
-//! routing table and the optimized lookup plan, and both recorded that
-//! nothing in the daemon called them. Plan 497 is the consumer phase: the
-//! NetDB tunnel-building coordinator asks the routing table for the
-//! floodfills it queries, and the flat store stays the authority.
+//! The peer-profile store, the floodfill-indexed routing table and the
+//! optimized lookup plan were built, and all three recorded that
+//! nothing in the daemon called them. The consumer phase is the
+//! NetDB tunnel-building coordinator asking the routing table for the
+//! floodfills it queries, with the flat store staying the authority.
 //!
 //! The lane holds three peers:
 //!

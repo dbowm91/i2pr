@@ -369,7 +369,7 @@ fn full_tokenless_retry_trajectory_reaches_matching_keys() {
 /// The specification's Address block carries "Alice's address,
 /// sent to Alice by Bob, or Bob's address, sent to Bob by Alice" -- the
 /// address at which the **recipient** sees the **sender**. The responder
-/// put its own bound address there before this plan, which told the
+/// put its own bound address there previously, which told the
 /// initiator that the initiator's address was the responder's.
 #[test]
 fn the_session_created_carries_the_initiator_address_not_the_responder_own() {

@@ -1,4 +1,4 @@
-//! 'S lane — the router publishes the introducer set it learned.
+//! The lane — the router publishes the introducer set it learned.
 //!
 //! A router behind a firewall cannot be reached directly, so it publishes
 //! an **introducer-only** address: no `host`, no `port`, and the
@@ -13,10 +13,10 @@
 //! and the runtime's own live service, over a **real** SSU2 session
 //! between two daemon-owned services on loopback:
 //!
-//! 1. the publication switch is **off** by default, and this plan adds
+//! 1. the publication switch is **off** by default, and this change adds
 //!    **no** new configuration key;
 //! 2. the runtime's introducer-only builder **succeeds** — it could never
-//!    succeed before this plan, because it passed the build time as the
+//!    succeed before, because it passed the build time as the
 //!    evidence expiry and the transport's own gate withdrew every
 //!    snapshot;
 //! 3. the built address carries the specification's introducer groups and
@@ -395,7 +395,7 @@ fn the_enabled_posture_is_accepted() {
 async fn the_introducer_only_builder_succeeds_where_it_used_to_fail() {
     let (a, b) = start_pair().await;
 
-    // The builder that could never succeed before this plan.
+    // The builder that could never succeed before.
     let material = a
         .handle
         .service()

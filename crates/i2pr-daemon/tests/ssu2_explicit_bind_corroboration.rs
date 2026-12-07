@@ -1,7 +1,7 @@
-//! 'S lane — the router must record its own bound address.
+//! The lane — the router must record its own bound address.
 //!
 //! The transport's reachability model says `Reachable` needs **three distinct
-//! supporting classes**. Two of them had ordinary producers: Plan 529's
+//! supporting classes**. Two of them had ordinary producers: the
 //! handshake observation (class 1) and the peer test (class 3). The
 //! third — the router's own configured bind (class 0) — had exactly **one**
 //! recorder, and the tree's only caller was the controlled floodfill
@@ -504,7 +504,7 @@ fn the_corroboration_floor_is_unchanged() {
 #[test]
 fn the_transports_reachability_model_is_untouched() {
     // The five signal kinds and their five corroboration classes are the
-    // transport's, and this plan does not move them.
+    // transport's, and this change does not move them.
     use i2pr_transport::{PeerTestOutcomeKind, ReachabilitySignal, ReachabilityTracker};
     let policy = i2pr_transport::ReachabilityPolicy::new(
         2,

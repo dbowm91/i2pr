@@ -72,9 +72,9 @@ pub const MIN_STREAMING_HEADER_BYTES: usize = 22;
 /// `MAX_PACKET_SIZE_INCLUDED` option. This bounds the Streaming
 /// payload only, never the total packet size.
 ///
-/// This is the **service Streaming profile**, qualified by Plan 313
+/// This is the **service Streaming profile**, qualified
 /// against exact-pinned i2pd 2.61.0 (pin
-/// `635b013a612ff47278ef02acf8580a28e10e26c5`). the re-run
+/// `635b013a612ff47278ef02acf8580a28e10e26c5`). The re-run
 /// comparison matrix registered `max_payload` as the only remotely
 /// observable dimension that differed, in **both** the client and the
 /// server role (i2pr 1730 vs i2pd 1812); the other three registered
@@ -92,7 +92,7 @@ pub const DEFAULT_ADVERTISED_MAX_PAYLOAD: u16 = 1812;
 /// This is the negotiated-payload ceiling only; the full encoded
 /// packet may be larger because of header, NACKs, and options.
 ///
-/// Requires the service profile to be centralized
+/// The service profile must be centralized
 /// **separately** from hard safety ceilings, so this constant is
 /// declared independently of [`DEFAULT_ADVERTISED_MAX_PAYLOAD`] rather
 /// than aliased to it. The two must not be welded: a later profile
@@ -117,8 +117,8 @@ pub const DEFAULT_ADVERTISED_MAX_PAYLOAD: u16 = 1812;
 ///   physical transport, not the codec, is what bounds a packet on the
 ///   destination path; reusing it here would widen the per-packet
 ///   hostile decode surface by roughly 30x for no measured benefit.
-///   Measured exactly one divergence, at 1812, and Plan 313
-///   §5.4 requires the minimum change needed to match it.
+///   The measurement found exactly one divergence, at 1812, and the
+///   minimum change needed to match it is applied here.
 pub const MAX_STREAMING_PAYLOAD_BYTES: usize = 2048;
 
 /// Compile-time invariant: the advertised service
@@ -350,6 +350,7 @@ impl Default for StreamingReceiveLimit {
 impl StreamingReceiveLimit {
     /// Receive bound for packets arriving through the destination
     /// path.
+    ///
     /// Exact-pinned i2pd 2.61.0 emits streaming data payloads at or
     /// above the 1812-byte maximum payload it advertises (observed
     /// 1812 bytes on the mixed-router lane); the reference packetizes
@@ -359,7 +360,7 @@ impl StreamingReceiveLimit {
     /// ceiling, so this bound accepts anything that can arrive while
     /// staying finite.
     ///
-    /// Converged the advertised profile onto that same
+    /// The advertised profile was converged onto that same
     /// 1812-byte value, so this wider bound is no longer what lets the
     /// reference's own packets decode: [`StreamingReceiveLimit::default`]
     /// now covers the qualified profile, because
@@ -367,7 +368,7 @@ impl StreamingReceiveLimit {
     /// [`MAX_STREAMING_PAYLOAD_BYTES`]. `destination_path()` is
     /// retained because it remains strictly wider than the default for
     /// peers that legitimately negotiate a larger per-packet payload
-    /// than we advertise, and because it is pinned by the Plan 193
+    /// than we advertise, and because it is pinned by the
     /// mixed-router evidence. It remains a *receive*-only bound; the
     /// emission side is capped by
     /// [`StreamingSendLimit::default`], i.e. by the hard ceiling.
@@ -1058,7 +1059,7 @@ pub struct StreamingPacketBuilder {
 
 impl StreamingPacketBuilder {
     /// Constructs an initial originator SYN packet builder with the
-    /// canonical `INITIAL_SYN_FLAGS` (`0x04A9`). Plan 128 §7:
+    /// canonical `INITIAL_SYN_FLAGS` (`0x04A9`). In an initial SYN,
     /// `send_stream_id` must be 0, `receive_stream_id` carries the
     /// locally selected nonzero id, `sequence_num` is 0, and `nacks`
     /// carries the eight replay-binding words (the remote Destination
@@ -1255,7 +1256,7 @@ pub fn validate_initial_syn(
 }
 
 /// Validates a SYN response against the current protocol policy
-///: SYNCHRONIZE with FROM, SIGNATURE, and
+/// — SYNCHRONIZE with FROM, SIGNATURE, and
 /// MAX_PACKET_SIZE included. The initial-SYN Bob-hash replay binding
 /// is deliberately NOT required on the response (Proposal 164).
 #[allow(clippy::result_large_err)]
@@ -1427,7 +1428,7 @@ mod tests {
         // advertisement, and the destination-path bound was introduced
         // to accept them.
         //
-        // Converged the advertisement onto that same 1812-byte
+        // The advertisement was converged onto that same 1812-byte
         // value, so the default bound must now accept the reference's
         // own packets too — we must be able to receive what we
         // advertise. The default bound stays a real bound: it still

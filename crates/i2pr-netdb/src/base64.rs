@@ -5,7 +5,7 @@
 //! `/` characters respectively; padding still uses `=`. This is the
 //! Canonical form, frozen against three external sources
 //! (i2pd `Base.h`/`Base.cpp`, Java I2P `PrivateKeyFile`, i2plib
-//! `I2P_B64_CHARS = "-~"`); see `plans/closure/sam/142-status.md`.
+//! `I2P_B64_CHARS = "-~"`).
 //! Filenames that embed the I2P Base64 router hash must use exactly
 //! this alphabet; reusing the RFC 4648 alphabet produces a different
 //! hash.

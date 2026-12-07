@@ -1,8 +1,8 @@
 //! Tunnel fragment descriptors and bounded reassembly.
 //!
-//! §13-§14 own the runtime-neutral fragment
-//! representation and the bounded reassembler the local inbound
-//! endpoint and outbound endpoint use.
+//! This module owns the runtime-neutral fragment representation and
+//! the bounded reassembler the local inbound endpoint and outbound
+//! endpoint use.
 //!
 //! The fragment descriptor distinguishes the initial unfragmented
 //! record (no message id) from the first fragmented record
@@ -35,8 +35,8 @@ pub const MAX_FRAGMENT_COUNT: u8 = 64;
 /// single reassembler instance.
 pub const MAX_REASSEMBLY_MESSAGES: usize = 1024;
 
-/// Maximum bytes retained per partial message. Plan 116 §14
-/// requires this to be bounded; the chosen value matches the
+/// Maximum bytes retained per partial message. The bound is
+/// required; the chosen value matches the
 /// canonical I2NP maximum message size for the most expensive
 /// first-fragment delivery mode plus a small overhead budget.
 pub const MAX_REASSEMBLY_BYTES_PER_MESSAGE: usize = 62_708 + 64;
@@ -515,8 +515,8 @@ pub struct BoundedReassembler {
     aggregate_bytes: usize,
 }
 
-/// Maximum aggregate retained bytes. Plan 116 §14 requires a
-/// bounded aggregate retained-byte ceiling; the chosen value is
+/// Maximum aggregate retained bytes. A bounded aggregate
+/// retained-byte ceiling is required; the chosen value is
 /// two full maximum-size messages plus headroom.
 pub const MAX_REASSEMBLY_AGGREGATE_BYTES: usize =
     (MAX_REASSEMBLY_BYTES_PER_MESSAGE + 1) * MAX_REASSEMBLY_MESSAGES / 8;

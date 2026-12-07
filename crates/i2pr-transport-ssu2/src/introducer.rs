@@ -1,6 +1,6 @@
 //! Bounded validated introducer records.
 //!
-//! One owner holds the validated introducer set that feeds Plan 159's
+//! One owner holds the validated introducer set that feeds the
 //! publication builder. Records carry the v2 fields required for
 //! contact: peer identity reference, relay tag, endpoint/family,
 //! expiration, and authenticated provenance. Rules:

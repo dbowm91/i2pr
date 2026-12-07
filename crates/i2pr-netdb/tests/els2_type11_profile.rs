@@ -2,13 +2,13 @@
 //!
 //! The crypto-level differential lives in
 //! `i2pr-crypto/tests/red25519_deployed_els2_profile.rs`. This file is the other half: it
-//! proves the *policy* sits where the plan requires it — outbound records carry the deployed
+//! proves the *policy* sits at the same boundary — outbound records carry the deployed
 //! transcript, inbound records accept both transcripts only inside the bounded type-5 owner,
 //! the accepted profile is reported back to that owner, and type 7 is untouched.
 //!
 //! Rows are fail-closed rejections unless stated otherwise. Several are deliberately written
 //! so they would **not** pass under a permissive "try both type-11 algorithms" verifier,
-//! because that is the specific defect Plan 346 forbids.
+//! because that is the specific defect this boundary forbids.
 
 use i2pr_crypto::RouterIdentityBundle;
 use i2pr_crypto::red25519::{
@@ -109,9 +109,9 @@ fn fixture(seed: u64, secret: Option<&str>) -> Fixture {
 /// Which type-11 transcript a test record is signed under.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Transcript {
-    /// What i2pr publishes after Plan 346: the deployed Java/i2pd ELS2 transcript.
+    /// What i2pr publishes today: the deployed Java/i2pd ELS2 transcript.
     Deployed,
-    /// What i2pr published before Plan 346, and what Emissary produces: Proposal-146 strict.
+    /// The older i2pr form, still what Emissary produces: Proposal-146 strict.
     Strict,
 }
 
@@ -199,7 +199,7 @@ fn resign(record: &EncryptedLeaseSet2, signature: Vec<u8>) -> Option<EncryptedLe
 
 /// Outbound type-5 records carry the deployed transcript, and the validator names it.
 ///
-/// This row could not have passed before Plan 346: a stock Java I2P or i2pd router rejects a
+/// This row could not have passed against the older form: a stock Java I2P or i2pd router rejects a
 /// strict-transcript record outright, so an i2pr-published type-5 LeaseSet was unreadable
 /// anywhere on the network.
 #[test]
@@ -427,8 +427,8 @@ fn an_expired_record_is_refused_under_the_deployed_profile() {
 ///
 /// Because `c = SHA-512(R || A || M)` is the plain Ed25519 challenge, a type-7 Ed25519
 /// signature satisfies the deployed verifier under the same key bytes — and, symmetrically, a
-/// deployed-transcript signature satisfies a type-7 Ed25519 verifier. Plan 335 measured this
-/// half already ("Java's RedDSA signature is a valid plain Ed25519 signature"); what differs
+/// deployed-transcript signature satisfies a type-7 Ed25519 verifier. This half is
+/// already measured on record ("Java's RedDSA signature is a valid plain Ed25519 signature"); what differs
 /// between the two type-11 transcripts is the **signing** transcript, not the equation.
 ///
 /// So the deployed profile is *not* a stricter check than type 7, and no row in this file may
@@ -584,7 +584,7 @@ fn an_offline_delegation_follows_the_same_els2_type11_policy() {
 }
 
 /// The same delegation signed under the strict transcript is still accepted, so a delegation
-/// created before Plan 346 keeps working.
+/// created under the older form keeps working.
 #[test]
 fn a_strict_form_offline_delegation_remains_accepted() {
     let f = fixture(27, None);

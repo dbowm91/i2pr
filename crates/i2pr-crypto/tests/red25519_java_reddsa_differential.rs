@@ -1,7 +1,7 @@
 //! The type-11 transcript divergence, measured against the pinned Java I2P engine.
 //!
 //! `red25519_plain_ed25519_divergence.rs` pins the boundary with i2pd's committed bytes. This
-//! file pins the same boundary with **executed** Java I2P output, so the Java half of the Plan 335
+//! file pins the same boundary with **executed** Java I2P output, so the Java half of the
 //! live lane rests on a measurement rather than on a source reading.
 //!
 //! What was executed on 2026-10-05, against `i2p/i2p.i2p` at

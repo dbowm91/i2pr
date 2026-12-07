@@ -568,8 +568,8 @@ pub fn session_cookie_name() -> HeaderName {
 
 /// Renders the console shell document.
 ///
-/// renders a structurally complete shell with clearly marked
-/// placeholder content and no router state. Plan 358 replaces the
+/// This renders a structurally complete shell with clearly marked
+/// placeholder content and no router state. A later view replaces the
 /// placeholder rows with Proposal-170-sourced values.
 pub fn render_shell(
     theme: &ThemePalette,

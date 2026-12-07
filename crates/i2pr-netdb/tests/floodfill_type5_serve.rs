@@ -4,12 +4,12 @@
 //! # The bug this pins
 //!
 //! Two independent omissions in `FloodfillStoreService` made the `i2pr → reference` direction
-//! of Plan 347 impossible, and neither was observable from a test about another record type:
+//! of the `i2pr → reference` interop lane impossible, and neither was observable from a test about another record type:
 //!
 //! 1. `handle` refused `record_type == 5` with `FloodfillStoreEffect::Unsupported` before the
 //!    type-5 arm in `validate` was ever reached, so a reference-published type-5 record was a
 //!    silent no-op. The hold-back predated ADR 0032; its rationale was the type-11 transcript
-//!    disagreement, which Plan 346 closed.
+//!    disagreement, which the type-11 boundary closed.
 //! 2. `lookup_body` probed `[0,1,3,7]` / `[1,3,7]` and never asked for type 5, so even once
 //!    stored the record could never be handed back. `ServerNetDb::database_store_for_answer`
 //!    already had a complete `5 =>` arm; nothing connected it to the lookup lists.
@@ -328,7 +328,7 @@ fn served_a_record(effect: &FloodfillLookupEffect) -> bool {
 /// returned byte-identically to a blinded-key LeaseSet lookup.
 ///
 /// This is the exact store→lookup chain the `i2pr → reference` directions need, and it
-/// failed on both halves before Plan 350.
+/// failed on both halves before the fix.
 #[test]
 fn a_type5_record_is_stored_and_served_to_a_blinded_key_lease_lookup() {
     let encrypted = deployed_record(1, None, false);

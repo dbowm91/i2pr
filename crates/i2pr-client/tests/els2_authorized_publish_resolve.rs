@@ -2,12 +2,12 @@
 //! and retrieval.
 //!
 //! These rows drive the public client surface only — the same publisher,
-//! `DatabaseStoreMessage`, validated-record type, and resolver that Plan 332
-//! proved for the unauthorized case. Nothing here reaches into a private
+//! `DatabaseStoreMessage`, validated-record type, and resolver that the
+//! unauthorized case already proved. Nothing here reaches into a private
 //! bridge, driver, or pump API, so what is proved is what a daemon would
 //! actually do.
 //!
-//! The two claims under test throughout are the plan's acceptance criteria:
+//! The two claims under test throughout are the acceptance criteria:
 //!
 //! 1. Every authorized client of the same service can retrieve and decrypt the
 //!    *same* record, under both the pre-shared-key and Diffie-Hellman schemes.
@@ -677,8 +677,8 @@ fn a_bad_configuration_is_refused_before_anything_is_published() {
 
 #[test]
 fn the_published_record_still_carries_no_offline_key_block_and_a_valid_signature() {
-    // Authorization is additive: it must not change the outer framing that Plan
-    // 332 froze, or the differential fixture and every floodfill path would
+    // Authorization is additive: it must not change the outer framing, or the
+    // differential fixture and every floodfill path would
     // need to change too.
     let (_identity, schedule) = owner_schedule(0xfd0e);
     let inner = signed_ls2(&router(0x3d));

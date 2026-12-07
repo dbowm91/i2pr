@@ -168,8 +168,8 @@ impl DestinationConfig {
     /// Projection: quantities drive the inbound/outbound pool
     /// targets and the single shared hop length drives both directions
     /// (mirroring the I2CP first-wins rule; the control boundary rejects
-    /// differing per-direction lengths). Plan 296 projection: the
-    /// backup quantity raises each direction's effective pool target
+    /// differing per-direction lengths). The backup quantity raises
+    /// each direction's effective pool target
     /// (standby tunnels held ready; usability still keys on the base
     /// target) and the length variance is carried for the build
     /// sampler. Every other field keeps the [`Self::balanced`]
@@ -513,8 +513,8 @@ impl DestinationConfig {
     /// quantity plus standby), so standby tunnels register in the
     /// same bounded container while usability still keys on the
     /// base target. The constructor guarantees the sums fit the
-    /// directional ceilings. Plan 487 WP4 adds the inbound replacement
-    /// headroom; see [`Self::pool_inbound_capacity`].
+    /// directional ceilings, plus one inbound replacement headroom
+    /// slot; see [`Self::pool_inbound_capacity`].
     pub const fn pool_config(&self) -> Result<BoundedTunnelPoolConfig, ExploratoryConfigError> {
         BoundedTunnelPoolConfig::try_new(
             self.pool_inbound_capacity(),

@@ -1,7 +1,7 @@
 //! M10 genuine remote HTTP and IRC application
 //! interoperability corrective external driver.
 //!
-//! Corrects the over-promotion of Plan 203. The Plan 203
+//! Corrects an earlier driver that over-promoted its evidence. That
 //! driver imports the lower destination/tunnel/Streaming stack
 //! itself and advances the documented observation labels through
 //! the manager's free
@@ -37,13 +37,13 @@
 //!
 //! The driver writes a sanitized TSV evidence file at
 //! `${EVIDENCE_DIR}/driver-evidence.tsv`. Each row has the shape
-//! `{label}\t{value}` where `{label}` is a documented Plan 207 §9
+//! `{label}\t{value}` where `{label}` is a documented
 //! subfact and `{value}` is the command-derived fact (digest,
 //! exit code, observed flag). No payload bytes, peer PUB material,
 //! or private keys ever reach the file. The runner script reads the
 //! TSV and aggregates the subfact rows into the remote rows
 //! `remote-independent-http-eepsite` and
-//! `remote-independent-irc-service`; per Plan 207 §9 the aggregate
+//! `remote-independent-irc-service`; the aggregate
 //! row passes only when every mandatory subfact is `1` in the same
 //! evidence directory/run id.
 //!
@@ -1472,7 +1472,7 @@ async fn m10_genuine_remote_http_and_irc_application_interop() {
     );
     append_evidence(&evidence_dir, "direct-rejected", "true");
     // The driver intentionally does NOT invoke the manager's free
-    // observation helper for the documented labels — Plan 207 §9
+    // observation helper for the documented labels — the lane
     // forbids manual label injection. The aggregate row is
     // derived purely from the command-derived subfacts the runner
     // reads from `driver-evidence.tsv`.

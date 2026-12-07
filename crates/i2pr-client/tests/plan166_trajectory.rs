@@ -44,7 +44,7 @@ fn client_identity_and_public(seed: u64) -> (DestinationIdentity, DestinationPub
 
 /// Builds an [`InboundDecryptionCapability`] whose secret matches the
 /// supplied destination's static X25519 public key. Used to model the
-/// "client supplied the matching decryption key" path of Plan 166 §6.
+/// "client supplied the matching decryption key" path.
 fn capability_for(identity: &DestinationIdentity) -> InboundDecryptionCapability {
     InboundDecryptionCapability::from_secret_bytes(
         identity.static_public_bytes(),
@@ -324,7 +324,7 @@ fn lease_set_rotation_requests_refresh_instead_of_signing_locally() {
     ));
     // The runtime must still report no router-signed lease set.
     assert!(runtime.lease_set().is_none());
-    // The Plan 167 daemon pulls the request material from the runtime.
+    // The daemon pulls the request material from the runtime.
     let request = runtime
         .take_client_refresh_request(late)
         .expect("take")

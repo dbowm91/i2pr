@@ -1,9 +1,9 @@
 //! Composition-root evidence for the one shared
 //! `ServiceTunnelManager`.
 //!
-//! Required that the control plane own "the one existing M10
+//! The control plane must own "the one existing M10
 //! `ServiceTunnelManager`" and never create a second
-//! service/destination/tunnel runtime. Until Plan 337 each owner built a
+//! service/destination/tunnel runtime. Each owner used to build a
 //! private one, so a service tunnel created through TunnelManager was off
 //! the publication path entirely. These rows assert the property at the
 //! composition root — the layer that owns the decision — rather than at any
@@ -84,7 +84,7 @@ fn plan337_the_composition_root_builds_exactly_one_service_manager() {
 }
 
 /// The manager is built when the control plane is enabled even
-/// though no service tunnel is configured. Before Plan 337 the product's
+/// though no service tunnel is configured. The product's old
 /// gate was "at least one startup tunnel is enabled", which meant a
 /// control-created tunnel had no product to be published through.
 #[test]
@@ -254,7 +254,7 @@ fn plan337_a_control_owned_server_survives_a_restart_without_rotating_its_identi
 /// control-created service actually publishes and exposes a live address.
 ///
 /// Guarantees this for the stored definition. This row re-checks it on
-/// the two surfaces Plan 337 added, because a secret could leak through either.
+/// the two control-plane surfaces, because a secret could leak through either.
 #[test]
 fn plan338_no_lease_set_secret_reaches_a_control_response_or_a_debug_rendering() {
     let data = tempfile::tempdir().expect("temp data dir");

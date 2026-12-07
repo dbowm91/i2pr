@@ -16,11 +16,9 @@
 //! i2pr-transport        generic link/resource/delivery manager
 //! ```
 //!
-//! Normative traceability: Plan 158
-//! (`plans/implementation/ssu2/158-m8-ssu2-udp-runtime-and-local-session-product.md`).
 //! Classical SSU2 v2 only; no public RouterInfo advertisement, no
-//! introducer/relay roles, no endpoint migration (Plans 159-160), no
-//! router-to-router interoperability claim.
+//! introducer/relay roles, no endpoint migration, no router-to-router
+//! interoperability claim.
 //!
 //! Design notes for reviewers:
 //!
@@ -109,7 +107,7 @@ use crate::{
 };
 use i2pr_core::CancellationReason;
 
-/// Hard maximum for any Plan 158 runtime duration.
+/// Hard maximum for any SSU2 runtime duration.
 pub const MAX_SSU2_RUNTIME_DURATION: Duration = Duration::from_secs(3_600);
 
 /// The keepalive's unanswered deadline, in intervals.
@@ -632,7 +630,7 @@ impl Ssu2RuntimeConfig {
 /// the host is directly reachable at that address.
 ///
 /// The predicate does **not** check reachability or its expiry; callers do that
-/// separately, and this plan does not relax either.
+/// separately, and this predicate does not relax either.
 pub fn may_publish_bound_address(bound: std::net::SocketAddr, publish_bound_address: bool) -> bool {
     if bound.port() == 0 || bound.ip().is_unspecified() {
         return false;
@@ -1841,8 +1839,8 @@ struct ServiceSockets {
     v4: Option<SocketAddr>,
     v6: Option<SocketAddr>,
     /// Whether `start` was *asked* to bind this family, independent of
-    /// whether the bind succeeded. Plan 339 needs the configured-vs-bound
-    /// distinction so a family that was never requested is not reported as a
+    /// whether the bind succeeded. The configured-vs-bound distinction
+    /// keeps a family that was never requested from being reported as a
     /// fault, while a family that was requested and never bound is.
     requested_v4: bool,
     requested_v6: bool,
@@ -3276,13 +3274,13 @@ impl Ssu2RuntimeService {
         }
     }
 
-    /// Starts one relay request (Alice, the requester side; Plan 531).
+    /// Starts one relay request (Alice, the requester side).
     ///
     /// The transport's requester table owns the correlation, the
     /// per-peer quota and the global ceiling. The daemon's requester
     /// owner owns the policy -- which target, which introducer, when --
     /// and calls this seam. The table itself is the transport's own and
-    /// this plan does not edit it.
+    /// this module does not edit it.
     pub fn start_relay_request(
         &self,
         nonce: u32,
@@ -6077,8 +6075,8 @@ impl Ssu2RuntimeService {
             .as_millis()
             .min(u128::from(u64::MAX)) as u64;
         // The keepalive is an **outbound** behaviour. An
-        // inbound session's lifetime is exactly what it was before
-        // this plan, so the inbound path is untouched.
+        // inbound session's lifetime is unchanged by the keepalive, so
+        // the inbound path is untouched.
         let keepalive_interval_ms = match direction {
             Direction::Outbound => self
                 .shared
@@ -6422,7 +6420,7 @@ impl Ssu2RuntimeService {
         // Release the peer initiator immediately: it establishes only
         // on its first received ACK block, which may otherwise wait
         // for ack-eliciting data that never comes (proven against
-        // exact-pinned i2pd 2.61.0 in Plan 161 direction B). The
+        // exact-pinned i2pd 2.61.0). The
         // honest zero ACK piggybacks on the NewToken packet below.
         session.request_bootstrap_ack();
         if !self.active_capacity_locked(state, &source.ip()) {
@@ -6928,8 +6926,8 @@ impl Ssu2RuntimeService {
         }
         // The runtime refuses to answer without a bound socket
         // address: it has no local endpoint to compare an observed
-        // address against. The refusal is unchanged by Plan 529 -- only
-        // the value the responder used to publish is gone.
+        // address against. That refusal is what remains now that the
+        // value the responder used to publish is gone.
         if local_addr.is_none() {
             self.shared
                 .counters
@@ -7198,8 +7196,8 @@ impl Ssu2RuntimeService {
         }
         // The runtime refuses to answer without a bound socket
         // address: it has no local endpoint to compare an observed
-        // address against. The refusal is unchanged by Plan 529 -- only
-        // the value the responder used to publish is gone.
+        // address against. That refusal is what remains now that the
+        // value the responder used to publish is gone.
         if local_addr.is_none() {
             self.shared
                 .counters
@@ -7322,8 +7320,8 @@ impl Ssu2RuntimeService {
         };
         // The runtime refuses to answer without a bound socket
         // address: it has no local endpoint to compare an observed
-        // address against. The refusal is unchanged by Plan 529 -- only
-        // the value the responder used to publish is gone.
+        // address against. That refusal is what remains now that the
+        // value the responder used to publish is gone.
         if local_addr.is_none() {
             self.shared
                 .counters
@@ -7820,7 +7818,7 @@ impl Ssu2RuntimeService {
             .saturating_add(1);
         // Without this line the probe is counted and never reported,
         // so "the probe ran and was answered" is indistinguishable from "the
-        // probe never ran" -- the trap Plan 545 recorded one layer down.
+        // probe never ran" -- the same trap one layer down.
         tracing::info!(
             transition = "path_revalidation_completed",
             path_revalidations = total,
@@ -7957,8 +7955,8 @@ impl Ssu2RuntimeService {
     }
 
     /// Routes one authenticated datagram to its session with path
-    /// validation (Plan 159 §2: the source is classified only after
-    /// the session authenticated the bytes).
+    /// validation: the source is classified only after the session
+    /// authenticated the bytes.
     #[allow(clippy::too_many_arguments)]
     fn handle_active_datagram(
         &self,
@@ -8162,14 +8160,14 @@ impl Ssu2RuntimeService {
                         });
                     }
                 }
-                // (WP2): a peer asked this router for a relay
+                // A peer asked this router for a relay
                 // tag. The tag is minted, bound to the session peer and
                 // answered on the same session; nothing about the
                 // requester is taken from the request itself.
                 SessionEvent::RelayTagRequest => {
                     self.answer_relay_tag_request(state, &link_id, &peer, now_secs);
                 }
-                // (WP2): this router learned a tag from a peer.
+                // This router learned a tag from a peer.
                 //
                 // A `Tag` is the answer to *this router's own*
                 // request, so the event is **recorded** here as an
@@ -8181,7 +8179,7 @@ impl Ssu2RuntimeService {
                 //
                 // The event still reaches the relay handoff: the handoff
                 // is the runtime's public authenticated-event channel, and
-                // 'S live-mesh evidence reads the minted tag
+                // live-mesh evidence reads the minted tag
                 // there. The **daemon's drain** is what no longer hands it
                 // to the introducer role owner, so an answer to the
                 // router's own request is no longer counted as one of the
@@ -9033,8 +9031,8 @@ impl Ssu2RuntimeService {
                 // scheduler deadline like any other. Without it an idle
                 // session would sleep past its own cadence, and the probe
                 // would only ever fire when other traffic happened to wake
-                // the loop -- which is exactly the state this plan exists to
-                // stop depending on.
+                // the loop -- which is exactly the state the re-validation
+                // cadence exists to stop depending on.
                 let revalidation = if record.path.revalidation_in_flight(now_ms) {
                     record.path.next_deadline_ms()
                 } else {

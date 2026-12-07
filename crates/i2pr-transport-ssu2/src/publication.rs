@@ -11,7 +11,7 @@
 //! validated local/configured endpoint
 //! reachability state
 //! MTU/caps
-//! introducer list (empty until Plan 160 owns validated introducers)
+//! introducer list (empty until validated introducers exist)
 //! ```
 //!
 //! Rules enforced here:
@@ -23,8 +23,8 @@
 //! - the firewalled form never fabricates a direct address (it emits
 //!   the unpublished static-only form while introducers are absent);
 //! - introducers are included only when the policy explicitly allows
-//!   validated introducers (Plan 160 owns that evidence; the default
-//!   denies non-empty lists rather than silently dropping them);
+//!   validated introducers (the policy denies non-empty lists by
+//!   default rather than silently dropping them);
 //! - an address that publishes introducers omits host/port and carries
 //!   the family capability the specification demands alongside them
 //!;
@@ -34,10 +34,9 @@
 //!   withdraw once the underlying reachability evidence expires;
 //! - building a snapshot never publishes anything: actual network
 //!   publication stays disabled in production (the daemon `[ssu2]`
-//!   surface rejects advertisement; Plan 160+ owns activation).
+//!   surface rejects advertisement; activation is a separate step).
 //!
-//! Normative traceability: `plans/implementation/ssu2/159-m8-ssu2-path-validation-publication-and-transport-selection.md` §7. No sockets, no Tokio,
-//! no NetDB mutation, no async.
+//! No sockets, no Tokio, no NetDB mutation, no async.
 
 use std::fmt;
 
@@ -60,10 +59,10 @@ pub struct PublicationPolicy {
 impl PublicationPolicy {
     /// Builds an explicit publication policy.
     ///
-    /// `allow_direct` opts into direct host/port publication (default
-    /// denial keeps this plan free of advertisement); `allow_introducers`
-    /// opts into publishing validated introducer groups (Plan 160 owns
-    /// that evidence; this plan denies non-empty lists by default).
+    /// `allow_direct` opts into direct host/port publication (the
+    /// default denial keeps advertisement off); `allow_introducers` opts
+    /// into publishing validated introducer groups (the policy denies
+    /// non-empty lists by default).
     pub const fn new(allow_direct: bool, allow_introducers: bool) -> Self {
         Self {
             allow_direct,
@@ -195,7 +194,7 @@ pub struct PublicationRequest<'a> {
     pub mtu: u16,
     /// Capability flags to publish.
     pub caps: &'a Ssu2Capabilities,
-    /// Validated introducer groups (empty until Plan 160).
+    /// Validated introducer groups (empty until validated material exists).
     pub introducers: &'a [Ssu2Introducer],
     /// Wall-clock second of the build.
     pub now_secs: u64,
@@ -205,8 +204,8 @@ pub struct PublicationRequest<'a> {
 
 /// Builds the deterministic publication decision for one request.
 ///
-/// `introducers` must be empty until Plan 160 produces validated live
-/// introducer records, unless `policy.allow_introducers` explicitly
+/// `introducers` must be empty until validated live introducer records
+/// exist, unless `policy.allow_introducers` explicitly
 /// opts in with validated material. `now_secs`/`evidence_expires_secs`
 /// use the wall-clock seconds domain of the reachability snapshot.
 pub fn build_publication_snapshot(

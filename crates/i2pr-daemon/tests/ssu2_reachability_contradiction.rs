@@ -1,6 +1,6 @@
-//! 'S lane — the router's reachability has one owner and one reader.
+//! The lane — the router's reachability has one owner and one reader.
 //!
-//! Before this plan the router's reachability had **two** trackers. The
+//! The router's reachability used to have **two** trackers. The
 //! runtime owned one and the product read it; the peer-relay service owned
 //! another, and **every** contradicting signal was written into that one
 //! and read by nothing. So the tracker the product read could only ever be

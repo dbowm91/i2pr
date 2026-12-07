@@ -1,12 +1,12 @@
 //! The lookup target is **not** version-gated: the executable
 //! proof.
 //!
-//! Recorded as a Medium finding that *the router still asks a
-//! below-floor floodfill for a lookup*, and left it open because extending
+//! The gap was recorded as a Medium finding — the router still asks a
+//! below-floor floodfill for a lookup — and left open because extending
 //! the floor to the lookup path would change which floodfills the router can
-//! ask at all — a product decision, and therefore a plan-of-record's work.
+//! ask at all, which is a product decision and not a mechanical fix.
 //!
-//! Makes that decision: **the lookup target is not version-gated.**
+//! This file makes that decision: **the lookup target is not version-gated.**
 //! The decision rests on three claims about the *real* lookup path, and this
 //! file proves all three:
 //!

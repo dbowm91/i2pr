@@ -787,13 +787,13 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
 ///
 /// Returns the graph so callers and tests can inspect the registered services
 /// without starting the supervisor loop. The graph is transport-neutral:
-/// no `ntcp2-transport` service is registered under the current Plan 101
+/// no `ntcp2-transport` service is registered under the current
 /// activation guard.
 pub fn build_daemon_graph(config: &Config) -> Result<i2pr_runtime::ServiceGraph, DaemonError> {
     build_daemon_graph_with_inspection(config).map(|(graph, _)| graph)
 }
 
-/// Builds the daemon service graph plus the shared Plan 288 inspection
+/// Builds the daemon service graph plus the shared inspection
 /// handles.
 ///
 /// The handles carry static configuration truth (network id, service
@@ -923,7 +923,7 @@ fn build_daemon_graph_inner(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // The Plan 106 netdb-bootstrap service is a
+                    // The netdb-bootstrap service is a
                     // long-lived observability owner that keeps the
                     // supervisor alive while the daemon is healthy.
                     // The actual bootstrap pipeline runs synchronously
@@ -1011,8 +1011,8 @@ fn build_daemon_graph_inner(
 
     // Build the ONE service-tunnel manager here and inject the
     // same `Arc` into both owners — the I2PControl control state and the
-    // destination-group product. Plan 289 required "one existing M10
-    // `ServiceTunnelManager`"; until now each owner built a private one,
+    // destination-group product. The module contract requires "one existing M10
+    // `ServiceTunnelManager`"; each owner used to build a private one,
     // so a control-created server was never on the publication path.
     //
     // Construction is filesystem-only and touches no network. The
@@ -1157,7 +1157,7 @@ fn build_daemon_graph_inner(
 
 /// Registers the supervised managed-application manager child.
 ///
-/// The service is `Restartable`, not `Essential`: invariant 1 requires the
+/// The service is `Restartable`, not `Essential`: the invariant requires the
 /// router to stay fully usable when the app runtime is disabled, absent, or
 /// broken, so a manager that cannot be resolved, cannot be spawned, or dies
 /// repeatedly must degrade this feature only. `RestartPolicy::Degrade` on
@@ -1310,7 +1310,7 @@ fn register_sam_service(
                         manager.attach_sam_stream_registry(state.stream_registry());
                         state.attach_router_network_manager(manager);
                     }
-                    // Publish the live owner for the Plan 288
+                    // Publish the live owner for the
                     // inspection plane (read-only snapshot access).
                     inspection.publish_sam(Arc::clone(&state));
                     // Install the canonical resolver cell (a
@@ -1432,7 +1432,7 @@ fn register_console_service(
 /// Registers the supervised loopback I2CP service in the supplied
 /// builder. The factory captures the [`I2cpServiceState`] so the
 /// per-connection tokio tasks own Arc clones that share the same
-/// session/destination registries. Plan 167 keeps I2CP experimental,
+/// session/destination registries. I2CP stays experimental,
 /// loopback-only, and disabled by default.
 fn register_i2cp_service(
     builder: &mut i2pr_runtime::ServiceGraphBuilder,
@@ -1468,7 +1468,7 @@ fn register_i2cp_service(
                             );
                         }
                     };
-                    // Publish the live owner for the Plan 288
+                    // Publish the live owner for the
                     // inspection plane (read-only snapshot access).
                     inspection.publish_i2cp(Arc::clone(&state));
                     let token = cancellation.clone();
@@ -1603,10 +1603,10 @@ pub fn build_outbound_secret_store(
 /// `ServiceTunnelManager`, so it must exist whenever a service tunnel can
 /// be created — including through the I2PControl control plane, which is
 /// how an operator adds the *first* service tunnel to a router that has
-/// none configured. Before Plan 337 the gate was "at least one startup
+/// none configured. The gate used to be "at least one startup
 /// tunnel is enabled", which meant a control-created tunnel had no product
 /// to be published through. I2PControl is disabled by default, so an
-/// ordinary profile is unaffected. Plan 458 also starts the shared owner
+/// ordinary profile is unaffected. The shared owner also starts
 /// for enabled router-network SAM, without eagerly creating service groups.
 fn service_tunnels_active(config: &Config) -> bool {
     config.i2pcontrol.enabled
@@ -1620,8 +1620,8 @@ fn service_tunnels_active(config: &Config) -> bool {
             .any(|tunnel| tunnel.enabled)
 }
 
-/// Stable identifier of the supervised SSU2 router service. Plan 337
-/// makes the I2PControl service depend on it, so the two must not drift
+/// Stable identifier of the supervised SSU2 router service. The I2PControl
+/// service depends on it, so the two must not drift
 /// apart; [`register_ssu2_service`] registers this exact name.
 const SSU2_SERVICE_NAME: &str = "ssu2-router";
 /// Stable supervisor identifier for the controlled loopback NTCP2 owner.
@@ -1634,8 +1634,8 @@ const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
 /// Supervisor service name for the loopback router console.
 const CONSOLE_SERVICE_NAME: &str = "router-console";
 
-/// Supervisor service name for the managed-application manager child
-///. This service owns no listener: its "running" state is a live
+/// Supervisor service name for the managed-application manager child.
+/// This service owns no listener: its "running" state is a live
 /// `i2pr-appd` process that has completed the manager-protocol handshake over
 /// the inherited anonymous transport.
 const APP_RUNTIME_SERVICE_NAME: &str = "app-runtime";
@@ -1652,8 +1652,8 @@ const APP_RUNTIME_RESTART_MAX_DELAY: Duration = Duration::from_secs(5);
 /// Sustained-ready window after which the attempt counter may reset.
 const APP_RUNTIME_RESTART_RESET: Duration = Duration::from_secs(300);
 
-/// Stable identifiers of the remaining supervised services. Plan 360 keeps
-/// them in one place so the readiness contract and the registered graph
+/// Stable identifiers of the remaining supervised services. They live in
+/// one place so the readiness contract and the registered graph
 /// cannot drift apart.
 const LIFECYCLE_SERVICE_NAME: &str = "lifecycle";
 const NETDB_BOOTSTRAP_SERVICE_NAME: &str = "netdb-bootstrap";
@@ -1669,7 +1669,7 @@ const NETDB_PARTICIPATION_SERVICE_NAME: &str = "netdb-participation";
 /// Registers the supervised I2PControl HTTPS service in the supplied
 /// builder. The factory captures the [`I2pControlServiceState`] so the
 /// per-connection tokio tasks own Arc clones that share the same token
-/// and throttle tables. Plan 287 keeps I2PControl experimental,
+/// and throttle tables. I2PControl stays experimental,
 /// loopback-by-default, and disabled by default with no plaintext
 /// fallback.
 fn register_i2pcontrol_service(
@@ -1976,8 +1976,8 @@ fn local_router_hash(bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>) -> Ro
 ///
 /// Owns the composition of the NetDB tunnel-building coordinator
 /// into the daemon's service graph, and that coordinator is **not** created
-/// here: Plan 433 is registered blocked on an external acquisition
-/// contract. The shared consumer is built here so that Plan 433's
+/// here: the coordinator waits on an external acquisition
+/// contract. The shared consumer is built here so that the eventual
 /// composition takes this exact `Arc` through
 /// `NetDbTunnelCoordinator::with_routing_table`; until then the consumer is
 /// reachable only from this crate.
@@ -2279,7 +2279,7 @@ impl NetDbParticipation {
         // Start an exploration. The request is an exploratory
         // `DatabaseLookup` — wire lookup type `3` — whose key is a fresh
         // random search key. It is addressed **directly** to the floodfill
-        // being asked, and Plan 514 picks that floodfill from the routing
+        // being asked, and the selection comes from the routing
         // table's **closest** verified answer for the key's routing key.
         let mut bytes = [0_u8; 32];
         if i2pr_crypto::OsRng.try_fill_bytes(&mut bytes).is_err() {
@@ -2686,7 +2686,7 @@ fn register_netdb_participation_service(
     Ok(())
 }
 
-/// Bounded Plan 279 normal-path evaluation period.
+/// Bounded normal-path evaluation period.
 const NORMAL_FLOODFILL_EVALUATION_PERIOD: Duration = Duration::from_secs(30);
 /// Serving-NetDB record age ceiling for the normal path (mirrors the
 /// controlled coordinator default).
@@ -2918,7 +2918,7 @@ struct FloodfillEvaluationContext<'a> {
     bandwidth_share_percent: u8,
 }
 
-/// Runs one bounded Plan 279 evaluation tick for the router-owned
+/// Runs one bounded evaluation tick for the router-owned
 /// floodfill state: re-reads operator intent, gathers live signals,
 /// evaluates, and applies the resulting step. Status output is
 /// categorical (requested intent, effective role, reason labels); no
@@ -4093,7 +4093,7 @@ async fn run_router_info_publication_task(
 }
 
 /// Registers the supervised loopback SSU2 router service in the
-/// supplied builder. Plan 184 owns the first daemon activation of
+/// supplied builder. This is the first daemon activation of
 /// the existing SSU2 runtime under the strict controlled profile
 /// (loopback bind, `advertise = false`, no introducer service). The
 /// factory loads the persistent router bundle, generates ephemeral
@@ -4351,7 +4351,7 @@ fn register_ssu2_service(
                     // service is ever registered.
                     //
                     // The introducer (Bob) role is **no longer
-                    // refused here**. The blanket refusal that Plan 520
+                    // refused here**. The blanket refusal that was
                     // kept made the role owner this composition constructs
                     // unreachable in **every** configuration -- with the
                     // opt-in on, the service failed before the
@@ -5183,7 +5183,7 @@ fn register_ssu2_service(
                     // store. A destination-addressed delivery has no
                     // router-owned dispatcher here, so it is a distinct
                     // counted refusal, not a silent drop and not a fake
-                    // delivery. See `plans/closure/transit-tunnels/554-status.md`.
+                    // delivery.
                     if let Some(owner) = transit_owner.as_mut()
                         && let Some(handle) = bootstrap.as_ref()
                     {

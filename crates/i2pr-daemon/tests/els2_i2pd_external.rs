@@ -1,10 +1,10 @@
 //! The live **R-side** ELS2 driver against stock i2pd 2.61.0.
 //!
-//! WP1 proved the R-side *shape* over loopback I2PControl: a `.b33` target,
+//! The R-side *shape* was proved over loopback I2PControl: a `.b33` target,
 //! `DelayOpen`, and a credential arriving through the typed `CustomOptions`
-//! namespace. WP2 proved the *reference* half: a stock i2pd client consumes a
+//! namespace. The *reference* half was proved separately: a stock i2pd client consumes a
 //! stock i2pd publisher's blinded destination with a real payload crossing.
-//! This driver joins the two, and it is the first row in Plan 381 that
+//! This driver joins the two, and it is the first row in the ELS2 lane that
 //! involves **i2pr at all**.
 //!
 //! # Composition
@@ -14,8 +14,8 @@
 //! The same `Arc<ServiceTunnelManager>` is then handed to both the product and
 //! the I2PControl control state, so a service created over JSON-RPC lands in
 //! the one manager that owns the runtime and is delivered by the same path as
-//! a startup-configured one. That is the composition Plan 213 §C1 established
-//! and this file reuses rather than re-derives.
+//! a startup-configured one. That is the composition the service product
+//! already establishes, and this file reuses it rather than re-deriving it.
 //!
 //! # What "public surfaces" means here, precisely
 //!
@@ -29,7 +29,7 @@
 //! are attached by the controlled helper rather than by the shipped daemon,
 //! because the shipped daemon has no configuration surface for learning one
 //! named peer. A product-path lane would need that surface, which is outside
-//! 'S scope; it is recorded as a finding rather than assumed here.
+//! this file's scope; it is recorded as a finding rather than assumed here.
 //!
 //! # Required environment
 //!
@@ -596,8 +596,9 @@ async fn els2_i2pr_consumes_reference_published_els2() {
     // Assert on the RESULT status, not just the envelope: a rejected
     // candidate returns `"status": "error - ..."` with a null JSON-RPC
     // error, and an envelope-only assert passes a service that was never
-    // built. (Plan 381 WP4: this exact weakness hid a duplicate-listener
-    // refusal of the second client for a full lane cycle.)
+    // built. An envelope-only assert once hid a duplicate-listener refusal of
+    // the second client for a full lane cycle; asserting on the result status
+    // is what makes that visible.
     let created_status = created["result"]["status"].as_str().unwrap_or_default();
     assert!(
         created["error"].is_null() && created_status.starts_with("success"),

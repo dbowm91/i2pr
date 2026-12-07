@@ -255,7 +255,7 @@ async fn plan149_self_composed_black_box_connects_and_transfers_bytes() {
         "ACCEPT peer destination was not the authenticated CONNECT destination"
     );
 
-    // Bidirectional byte exchange: the same shape as Plan 147 §10
+    // Bidirectional byte exchange: the same shape as the raw-driver lane
     // but driven through the self-composed listener. Split each
     // application socket so its writer can keep draining the peer's
     // response; writing both multi-megabyte payloads to completion

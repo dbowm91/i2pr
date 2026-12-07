@@ -1,6 +1,6 @@
 //! Typed I2CP actions emitted by the connection/session state machine.
 //!
-//! Defines the narrow action vocabulary the
+//! The narrow action vocabulary the
 //! connection/session state machine emits. The state machine owns no
 //! sockets, timers, or destination secret material; it produces
 //! actions the daemon projects into `i2pr-client`.
@@ -10,11 +10,11 @@
 //! reach a `ReserveClientDestination` action; a `ProjectedPolicy` is
 //! the only typed value that may drive a destination activation.
 //!
-//! Adds the [`I2cpAction::RequestVariableLeaseSet`] variant so
+//! The [`I2cpAction::RequestVariableLeaseSet`] variant exists so
 //! the daemon can ship a typed lease-request to the client
 //! whenever the destination needs a fresh signed Standard LeaseSet2.
 //!
-//! Re-exports the data-plane action vocabulary through
+//! The data-plane action vocabulary is re-exported through
 //! the `I2cpDataPlaneAction` enum from the `data_plane` module.
 //! The `I2cpAction` enum remains the connection/session vocabulary;
 //! the data-plane actions are deliberately separated so the
@@ -126,7 +126,7 @@ pub enum DestinationLookupKey {
     /// Hash lookup.
     Hash(Hash),
     /// Hostname lookup (client-supplied; resolution policy lives in
-    /// ).
+    /// the runtime, not here).
     Hostname(String),
 }
 

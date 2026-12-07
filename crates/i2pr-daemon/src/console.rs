@@ -9,8 +9,8 @@
 //! one place.
 //!
 //! The listener is loopback-only and disabled by default, enforced by
-//! `crate::config::normalize_console` rather than here. Plan 357 adds the
-//! browser security policy to the router; Plan 358 binds read-only
+//! `crate::config::normalize_console` rather than here. The
+//! browser security policy lives in the substrate; this module binds read-only
 //! Proposal-170 state.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,7 @@ use crate::i2pcontrol_dispatch::{ControlDispatcher, LocalConsolePrincipal};
 /// Maximum accepted request body bytes.
 ///
 /// The console serves HTML, CSS, JavaScript, and a small JSON view model. It
-/// has no upload surface in Plan 356, so a small fixed ceiling is enforced
+/// has no upload surface, so a small fixed ceiling is enforced
 /// by the substrate rather than trusted to handler code.
 pub const MAX_REQUEST_BODY_BYTES: u64 = 64 * 1024;
 

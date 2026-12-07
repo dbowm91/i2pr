@@ -19,8 +19,8 @@
 //!   sanitized, digest-framed projection. The table is derived state: a missing, corrupt or
 //!   expired projection is discarded and the router rebuilds the table through exploration.
 //!
-//! This crate is the canonical composition owner for Plan 104; Plan 105
-//! and Plan 106 consume its typed APIs without reaching into the
+//! This crate is the canonical composition owner for the cache and reseed
+//! paths; downstream consumers use its typed APIs without reaching into the
 //! filesystem.
 
 #![forbid(unsafe_code)]

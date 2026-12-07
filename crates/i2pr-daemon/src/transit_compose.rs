@@ -3,8 +3,8 @@
 //! This module owns the bounded runtime bridge between the
 //! runtime-neutral [`i2pr_tunnel::TransitRegistry`] /
 //! [`i2pr_tunnel::TransitAdmissionState`] pair and the daemon's
-//! authenticated router-I2NP ingress. The Plan 253 corrective
-//! retires the module-local proxy tests and replaces them
+//! authenticated router-I2NP ingress. The module-local proxy tests are
+//! retired and replaced
 //! with a daemon-level [`crate::router_i2np`] dispatch seam driven
 //! from the live [`crate::router_i2np::Ssu2DaemonHandle`]
 //! (). The runtime-neutral data-plane surface
@@ -260,7 +260,7 @@ pub enum TransitDispatch {
         /// ships verbatim as a `ShortTunnelBuild` body.
         payload: Vec<u8>,
         /// Non-secret decoded hop-role kind (Participant vs
-        /// InboundGateway). Plan 256 typed evidence binds the
+        /// InboundGateway). Typed evidence binds the
         /// Participant/IBGW rows to this kind.
         role_kind: TransitHopRoleKind,
         /// Non-secret typed bandwidth disposition copied from the
@@ -324,7 +324,7 @@ pub enum TransitDispatch {
         /// ships as the role-correct envelope.
         payload: Vec<u8>,
         /// Non-secret decoded hop-role kind on the rejected
-        /// request. Plan 256 code-30 rows require the rejection
+        /// request. The code-30 rows require the rejection
         /// epoch to prove the expected role was decoded.
         role_kind: TransitHopRoleKind,
         /// Non-secret typed bandwidth disposition copied from the
@@ -340,7 +340,7 @@ pub enum TransitDispatch {
 impl TransitDispatch {
     /// Returns the non-secret decoded hop-role kind on every
     /// non-fatal disposition. `None` only for `Fatal`, which
-    /// never decoded a role. Plan 256 typed evidence binds role
+    /// never decoded a role. Typed evidence binds role
     /// rows to this kind.
     pub const fn role_kind(&self) -> Option<TransitHopRoleKind> {
         match self {
@@ -422,7 +422,7 @@ pub enum TransitTunnelDataDispatch {
     },
     /// OBEP semantic delivery completion: forward the recovered
     /// standard I2NP message through the tunnel-delivery seam
-    /// /Plan 214 already owns.
+    /// the daemon already owns.
     Deliver(i2pr_tunnel::RouterDeliveryAction),
     /// The receive id is unknown to the registry, the previous
     /// peer does not match the registered lock, the cell was a
@@ -495,8 +495,7 @@ impl TransitCounters {
     }
 }
 
-/// Bounded non-secret transit state snapshot (Plan 257 work
-/// package C).
+/// Bounded non-secret transit state snapshot.
 ///
 /// The snapshot carries only counts and routing facts already
 /// published on the wire. No secret material, payload bytes, keys,
@@ -862,8 +861,8 @@ impl TransitBuildService {
         self.peer_index.len()
     }
 
-    /// Returns the bounded non-secret state snapshot (Plan 257 work
-    /// package C). Read-only and side-effect free; `O(1)` over
+    /// Returns the bounded non-secret state snapshot. Read-only and
+    /// side-effect free; `O(1)` over
     /// already-bounded state. `transit_owned_queued_work` is
     /// architecturally zero: transit owns no independent queue.
     pub fn live_state_snapshot(&self) -> TransitLiveStateSnapshot {
@@ -944,8 +943,8 @@ impl TransitBuildService {
         removed
     }
 
-    /// Source-neutral IBGW ingress operation (Plan 262 work package
-    /// D). Both the authenticated network path and the local
+    /// Source-neutral IBGW ingress operation. Both the authenticated
+    /// network path and the local
     /// self-loop path enter through this seam with the same
     /// authorization: live receive tunnel id + IBGW role + expiry +
     /// bounded resource state. No transport peer is consulted.
@@ -994,8 +993,7 @@ impl TransitBuildService {
     }
 
     /// Routes one inbound authenticated `TunnelGateway` against the
-    /// transit IBGW registration (Plan 254 work package F, Plan 262
-    /// work package D1 network path).
+    /// transit IBGW registration.
     ///
     /// `tunnel_id` is the gateway destination tunnel id from the
     /// canonical decode; `nested` is the complete encoded nested
@@ -1004,7 +1002,7 @@ impl TransitBuildService {
     /// after the normal SSU2/router-I2NP owner has authenticated
     /// and decoded the transport message. The authenticated
     /// network peer remains in diagnostic evidence only; it is NOT
-    /// an IBGW authorization predicate (Plan 262: receive-id
+    /// an IBGW authorization predicate (receive-id
     /// routing without build-creator sender affinity).
     pub fn route_tunnel_gateway<R: rand_core::RngCore + rand_core::CryptoRng>(
         &mut self,
@@ -1104,8 +1102,8 @@ impl TransitBuildService {
     /// Marks the service as cancelled and synchronously drains
     /// every active registration, removes every registered
     /// peer-index entry, and refuses further dispatch / expiry
-    /// without mutating live state. The Plan 253 corrective
-    /// narrows `cancel()` so the daemon no longer relies on the
+    /// without mutating live state. `cancel()` is narrowed so the daemon
+    /// no longer relies on the
     /// 600-second expiry timer to free secret material — the
     /// drain happens immediately on shutdown, before the SSU2
     /// owner completes.
@@ -1146,7 +1144,7 @@ impl TransitBuildService {
         count
     }
 
-    /// Routes one inbound authenticated STBM through the Plan 252
+    /// Routes one inbound authenticated STBM through the
     /// message-level transaction and returns the typed dispatch
     /// decision. The `peer` argument is the authenticated
     /// `Ssu2InboundI2np::peer` reference the runtime delivered;
@@ -1268,7 +1266,7 @@ impl TransitBuildService {
     /// router-delivery seam. The OBEP semantic delivery action is
     /// exposed as [`TransitTunnelDataDispatch::Deliver`] so the
     /// daemon owner can ship it through
-    /// `ServiceTunnelManager`-equivalent seam Plan 209/Plan 214
+    /// `ServiceTunnelManager`-equivalent seam the daemon
     /// already owns for local-delivery actions.
     pub fn route_tunnel_data(
         &mut self,
@@ -1605,7 +1603,7 @@ impl TransitBuildService {
 
     /// Delivers one typed dispatch and rolls back the committed
     /// registration when delivery reports any terminal non-Accepted
-    /// outcome. Plan 253 supersedes the narrow rollback
+    /// outcome. The wider rollback supersedes the narrow one
     /// (which removed only the `NoActiveSession` outcome): every
     /// terminal router-delivery disposition
     /// ([`RouterDeliveryOutcome::QueueFull`],
@@ -1686,7 +1684,7 @@ impl TransitBuildService {
     /// nothing): any non-`Accepted` outcome rolls it back, while
     /// only `Accepted` leaves live state behind.
     ///
-    /// Work package I bundles the six routing facts into
+    /// The six routing facts are bundled into
     /// [`SelfReplyOtbrmArgs`] so the seam stays within the
     /// workspace `too_many_arguments` ceiling without a lint
     /// suppression.
@@ -1784,7 +1782,7 @@ impl TransitBuildService {
         &mut self,
         outcome: TransitBuildMessageOutcome,
     ) -> TransitDispatch {
-        // Work package E: copy the already-decoded typed
+        // Copy the already-decoded typed
         // bandwidth disposition before the outcome is moved. The
         // daemon never re-decodes the `Mapping`.
         let bandwidth = outcome.bandwidth_summary();
@@ -1877,7 +1875,7 @@ impl TransitBuildService {
     }
 }
 
-/// Disabled-by-default ingress gate the daemon owns for Plan 252
+/// Disabled-by-default ingress gate the daemon owns for
 /// transit composition. The **default** product profile never constructs
 /// a [`TransitBuildService`], so the gate stays disabled and every
 /// inbound `ShortTunnelBuild` keeps the existing
@@ -1977,7 +1975,7 @@ impl TransitIngressGate {
     }
 
     /// Borrows the inner [`TransitBuildService`] mutably when one
-    /// is installed. Plan 253 exposes this seam so the live owner
+    /// is installed. This seam lets the live owner
     /// can drive the typed delivery + rollback helper without
     /// going through the boundary twice. Returns `None` while
     /// disabled so callers keep their reserved outcome.
@@ -3638,7 +3636,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Work packages B/C/E/I — production reply qualification,
+    // Production reply qualification,
     // state snapshot, typed bandwidth, and clippy-ceiling seams.
     // ------------------------------------------------------------------
 
@@ -3794,9 +3792,8 @@ mod tests {
         }
     }
 
-    /// 257-C9. The state snapshot exposes all five Plan 257
-    /// dimensions, is zero on a fresh service, and renders a
-    /// secret-free evidence label.
+    /// The state snapshot exposes all five dimensions, is zero on a
+    /// fresh service, and renders a secret-free evidence label.
     #[test]
     fn plan257_state_snapshot_has_five_dimensions_without_secrets() {
         let service = service_for_test();
@@ -4123,7 +4120,7 @@ mod tests {
         assert_eq!(stored.previous_peer.hash(), creator_a.hash());
     }
 
-    /// /24 + WP G: third-party authenticated peer
+    /// Third-party authenticated peer
     /// accepted. An IBGW registration built by A accepts a valid
     /// `TunnelGateway` delivered over an authenticated session
     /// whose router identity is B when the receive id is correct;

@@ -1,4 +1,4 @@
-//! Deterministic Plan 036 transport and adversarial-validation evidence.
+//! Deterministic transport and adversarial-validation evidence.
 
 use std::time::Duration;
 

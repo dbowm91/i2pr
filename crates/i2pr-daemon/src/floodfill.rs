@@ -24,7 +24,7 @@ use crate::advertisement::{AdvertisementClaim, verify_advertisement_evidence};
 /// Builds a class-bearing floodfill record only after the healthy shared
 /// shaper, active floodfill role, and qualified SSU2 address all pass their
 /// independent gates. This remains a private construction path; the normal
-/// daemon does not publish a bandwidth tier under Plan 101.
+/// daemon does not publish a bandwidth tier.
 #[allow(dead_code)]
 fn build_floodfill_with_capacity(
     builder: &i2pr_netdb::LocalRouterInfoBuilder<'_>,
@@ -619,8 +619,7 @@ pub struct ControlledActivation {
     /// controller. Thread it into withdrawal; it cannot be forged.
     pub permit: i2pr_netdb::FloodfillAdvertisementPermit,
     /// The installed floodfill RouterInfo bytes (`caps=fR`: the `R`
-    /// rides on the peer-test-confirmed reachability proof, Plan 306 /
-    /// ADR 0030).
+    /// rides on the peer-test-confirmed reachability proof, ADR 0030).
     pub router_info: Vec<u8>,
     /// The above-floor publication material that opened activation.
     pub material: i2pr_runtime::Ssu2PublicationMaterial,
@@ -758,7 +757,7 @@ pub async fn activate_controlled(
 ///
 /// Requires the opaque activation permit plus an Active or Draining
 /// role: no other path can publish, and the permit cannot be forged.
-/// Peer origination of the record belongs to Plan 278 (real
+/// Peer origination of the record belongs to real
 /// floodfill peers); here the planner honestly yields no reflood
 /// actions for a locally-published record.
 #[derive(Debug, Eq, PartialEq)]
@@ -1036,8 +1035,8 @@ fn is_normal_qualified_address(
 /// `controlled_qualification_permit` carries the operator opt-in: on
 /// the normal path the field gates activation on authorization, and
 /// the authorization is the operator's explicit request on a build
-/// whose floodfill surface passed two-family qualification (Plan 279
-/// closure, recorded in `specs/support.toml`). Intent alone never
+/// whose floodfill surface passed two-family qualification (recorded
+/// in `specs/support.toml`). Intent alone never
 /// activates — every other field is measured, and the snapshot
 /// AND-gate still decides. The returned reasons name each failing
 /// signal categorically for status reporting.
@@ -2574,8 +2573,8 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
     if publish_local_router_info(input.coordinator, &encoded, &permit, time).is_err() {
         // The fR-RI is already installed on the runtime: install the
         // same-address non-f record (the permit-gated withdrawal form)
-        // so a publish failure cannot leave a live advertisement behind
-        //. Best-effort: shutdown racing it owns
+        // so a publish failure cannot leave a live advertisement behind.
+        // Best-effort: shutdown racing it owns
         // the sockets anyway. Nothing is published to the coordinator
         // NetDB; the failed activation publishes nothing.
         if let Ok(withdrawn) = controlled_router_options().and_then(|options| {
@@ -4232,7 +4231,7 @@ mod tests {
 
     #[test]
     fn normal_refresh_intent_applies_valid_change_and_freezes_on_invalid() {
-        // /§4E: a valid true->false re-read applies
+        // A valid true->false re-read applies
         // immediately (next tick withdraws); an invalid re-read keeps
         // the previous intent and records ConfigInvalid without
         // mutating anything else.

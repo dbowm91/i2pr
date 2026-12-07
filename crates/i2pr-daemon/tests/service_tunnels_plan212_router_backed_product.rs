@@ -1,8 +1,8 @@
 //! M10 router-backed generic Direction A + Direction B
 //! product qualification driver.
 //!
-//! Consumes the same production composition API that Plan 211
-//! consumes ([`ServiceProduct::start`] / `poll_inbound` /
+//! Consumes the same production composition API that the
+//! application drivers consume ([`ServiceProduct::start`] / `poll_inbound` /
 //! `remote_counters`). The driver never constructs or drives lower
 //! router/tunnel/Streaming objects:
 //!
@@ -21,8 +21,8 @@
 //!
 //! Run against exact-pinned unmodified i2pd 2.61.0
 //! (`635b013a612ff47278ef02acf8580a28e10e26c5`) in the controlled
-//! interop environment via the standalone Plan 213 runner
-//! (`tests/integration/service-tunnels/run-plan213-generic.sh`).
+//! interop environment via the standalone generic runner
+//! (under `tests/integration/service-tunnels/`).
 //!
 //! ### Direction A — i2pr generic client -> i2pd STREAM service
 //!
@@ -52,11 +52,11 @@
 //!
 //! Both directions are mandatory. Without the exact-pinned
 //! environment the test fails closed with a clear message (no
-//! silent pass). Evidence keys follow Plan 212 §21 (retained
-//! where useful) plus the §13 mandatory facts. No
+//! silent pass). Evidence keys follow §21 where useful, plus the
+//! §13 mandatory facts. No
 //! mandatory fact is a literal success: every row derives from
 //! executed I/O, typed product summaries, counter deltas, or
-//! subprocess exit codes. Exactly one `plan213-terminal-classification`
+//! subprocess exit codes. Exactly one terminal-classification
 //! row (`P213-{A..N}`) is recorded per run.
 //!
 //! Required environment:
@@ -317,7 +317,7 @@ struct DirectionAOutcome {
 /// composed and delivered (observed through the typed
 /// `remote_outbound_composed` counter), so the harness-only
 /// fixture registers its `STREAM ACCEPT` after data is in flight —
-/// the accept ordering the proven Plan 193 lane uses.
+/// the accept ordering the proven streaming lane uses.
 async fn direction_a_exchange(
     product: &mut ServiceProduct,
     client_port: u16,
@@ -507,7 +507,7 @@ async fn direction_b_exchange(
 ///
 /// Fail-closed without the exact-pinned environment. With the
 /// environment, drives the production composition end-to-end and
-/// emits the documented Plan 212 §21 + Plan 213 §13 evidence keys.
+/// emits the documented §21 and §13 evidence keys.
 /// Never constructs the forbidden lower-stack types (enforced by
 /// the static checker).
 #[tokio::test(flavor = "current_thread")]
@@ -549,7 +549,7 @@ async fn plan212_router_backed_generic_directions() {
     // resolves to a remote-capable target at supervisor start
     // (real signing key from the i2pd public encoding; ECIES
     // delivery uses the provision-installed LS2 leases, mirroring
-    // the proven Plan 193 construction). A non-co-owned
+    // the proven streaming construction). A non-co-owned
     // `Base32Hash` stops at `LookupRequired` and the service
     // never serves its listener.
     let generic_dest_ref =

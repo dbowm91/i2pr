@@ -1,6 +1,6 @@
 //! Bounded SAM service limits.
 //!
-//! Requires a strict `[sam]` configuration section that
+//! The service requires a strict `[sam]` configuration section that
 //! validates every numerical field against documented ceilings. This
 //! module is the runtime-neutral defaults + ceiling definitions. The
 //! daemon `i2pr_daemon::config` composes a typed [`SamLimits`]
@@ -38,8 +38,8 @@ pub const DEFAULT_SAM_BIND_ADDRESS: &str = "127.0.0.1";
 /// daemon never opens this in production by default; the explicit
 /// profile is required to enable a non-loopback listener.
 pub const DEFAULT_SAM_PORT: u16 = 7656;
-/// Default SAM-disabled profile: the listener never binds. Plan 137
-/// ships the loopback service as gated under an explicit
+/// Default SAM-disabled profile: the listener never binds. The daemon
+/// ships the loopback service gated under an explicit
 /// `[sam] enabled = true` so the production daemon stays unmodified.
 pub const DEFAULT_SAM_ENABLED: bool = false;
 /// Default maximum concurrent clients. Tuned for a single-process

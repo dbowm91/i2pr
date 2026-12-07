@@ -135,7 +135,7 @@ pub use i2pr_transport_ssu2::{
 };
 // Daemon-owned SSU2 re-exports: the daemon composes the
 // controlled SSU2 identity/address surface through the runtime so it
-// never depends on `i2pr-transport-ssu2` directly. Plan 197 extends
+// never depends on `i2pr-transport-ssu2` directly. The surface extends
 // the surface with the typed `pq` KEM-scheme metadata so the daemon
 // can inspect/evidenced-log the parsed schemes without pulling in the
 // transport crate directly.

@@ -1,6 +1,6 @@
 //! Milestone 10 HTTP `.i2p` proxy executor.
 //!
-//! The Plan 176 HTTP client proxy is the first M10 application
+//! The HTTP client proxy is the first M10 application
 //! profile that owns a bounded HTTP/1.1 parser. The runtime-neutral
 //! policy (parser bounds, hop-by-hop/privacy rewrite, target
 //! validation, error response generation) lives in
@@ -22,8 +22,8 @@
 //! ```
 //!
 //! The proxy is loopback-only, disabled by default, and uses the
-//! existing Plan 149 local destination product path plus the Plan
-//! 174 shared socket <-> Streaming pump. No new Garlic/I2NP/Streaming
+//! existing local destination product path plus the shared
+//! socket <-> Streaming pump. No new Garlic/I2NP/Streaming
 //! implementation is introduced.
 
 #![forbid(unsafe_code)]
@@ -368,7 +368,7 @@ fn terminate_streaming(
 
 /// Per-connection HTTP proxy entry. Reads HTTP/1.1 headers, parses
 /// the request, dispatches CONNECT or ordinary proxy, and runs the
-/// shared Plan 174 byte pump.
+/// shared byte pump.
 pub async fn run_http_connection(
     manager: Arc<ServiceTunnelManager>,
     runtime: Arc<ServiceRuntime>,
@@ -1202,7 +1202,7 @@ pub async fn run_http_client_loop(
     Ok(())
 }
 
-/// Per-connection strict CONNECT entry for the Plan 290
+/// Per-connection strict CONNECT entry for the
 /// `connect-client` profile. Reads HTTP/1.1 headers, parses the
 /// request, rejects any non-`CONNECT` method with a bounded `405`
 /// before any I2P work starts, and otherwise runs the exact

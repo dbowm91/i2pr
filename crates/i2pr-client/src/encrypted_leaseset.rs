@@ -276,7 +276,7 @@ impl<'a> EncryptedLeaseSet2Publisher<'a> {
             outer_ciphertext,
             vec![0_u8; 64],
         )?;
-        // / ADR 0032: the outer type-11 signature is always produced under
+        // ADR 0032: the outer type-11 signature is always produced under
         // the deployed Java/i2pd ELS2 transcript, through the bounded ELS2 profile
         // owner. A publisher never selects its own transcript.
         let signature = sign_type11_deployed(
@@ -650,7 +650,7 @@ impl<'a> EncryptedLeaseSet2Publisher<'a> {
             outer_ciphertext,
             vec![0_u8; 64],
         )?;
-        // / ADR 0032: the outer type-11 signature is always produced under
+        // ADR 0032: the outer type-11 signature is always produced under
         // the deployed Java/i2pd ELS2 transcript, through the bounded ELS2 profile
         // owner. A publisher never selects its own transcript.
         let signature = sign_type11_deployed(

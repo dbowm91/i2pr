@@ -839,8 +839,7 @@ fn peer_id_from_hash_round_trip() {
 // ---- Reference-shaped reply paths -------------------------------
 // The two tests below prove the coordinator consumes the exact
 // shapes exact-pinned i2pd 2.61.0 emits (see
-// `plans/implementation/mixed-router-interop/188-m6-short-build-reply-interop-corrective.md` §2 and the
-// `TransitTunnel::HandleShortTransitTunnelBuildMsg` endpoint/gateway
+// `TransitTunnel::HandleShortTransitTunnelBuildMsg` endpoint and gateway
 // arms), using the same EciesX25519 cryptography with responder-owned
 // secrets. No production wire change; the creator side is the
 // unchanged `ExploratoryBuildCoordinator::route_inbound_i2np` seam.

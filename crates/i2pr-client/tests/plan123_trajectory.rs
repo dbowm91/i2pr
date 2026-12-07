@@ -81,7 +81,7 @@ fn decode_envelope(bytes: &[u8]) -> Vec<u8> {
         .payload
 }
 
-/// Drives the real Plan 125 §6/§7 SYN / SYN-response handshake. The
+/// Drives the real SYN / SYN-response handshake. The
 /// helper accepts the inbound SYN at Bob, emits a signed SYN response,
 /// and delivers the response to Alice so both sides reach Established.
 #[allow(clippy::too_many_arguments)]
@@ -432,7 +432,7 @@ fn plan123_full_two_destination_trajectory() {
     assert!((observation.flags & 0x0001) == 0);
     assert_eq!(observation.payload_len, b"GET / HTTP/1.0\r\n\r\n".len());
 
-    // The receive window delivered the bytes. Plan 130: ordinary
+    // The receive window delivered the bytes. Ordinary
     // application data begins at sequence 1, so one delivered packet
     // advances next expected to 2.
     let inbound = bob
@@ -443,7 +443,7 @@ fn plan123_full_two_destination_trajectory() {
     assert_eq!(recv_window.next_expected(), 2);
     let _ = recv_window;
 
-    // Bob replies. Plan 131: the connection owns its I2P port tuple
+    // Bob replies. The connection owns its I2P port tuple
     // after the handshake, so Bob's `send_data` arguments are
     // asserted against the stored ports and the wire ClientPayload
     // ports come from the connection. Bob's local_port on this

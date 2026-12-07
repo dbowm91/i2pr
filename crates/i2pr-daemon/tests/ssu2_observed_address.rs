@@ -1,4 +1,4 @@
-//! 'S lane -- the router must learn the address at which a peer sees it.
+//! The lane -- the router must learn the address at which a peer sees it.
 //!
 //! The SSU2 specification's Address block carries "Alice's address, sent to
 //! Alice by Bob, or Bob's address, sent to Bob by Alice" -- the address at

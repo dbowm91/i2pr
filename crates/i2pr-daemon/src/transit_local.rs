@@ -26,10 +26,11 @@
 //! line would be an amplification surface. The counters are the observation
 //! seam.
 //!
-//! What this cannot deliver is stated in `plans/closure/transit-tunnels/554-status.md`:
+//! What this cannot deliver is a known limitation:
 //! a **destination**-addressed delivery (Garlic to a locally owned client
 //! destination) has no router-owned dispatcher in this composition, and
-//! building one is a new owner — Plan 554 §14's stop condition.
+//! building one is a new owner, and that is a stop condition for this
+//! composition.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

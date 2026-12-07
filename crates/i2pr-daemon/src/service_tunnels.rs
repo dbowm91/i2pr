@@ -15,9 +15,9 @@
 //!
 //! No HTTP, SOCKS, IRC, or other protocol parser exists here. Generic
 //! tunnels forward bytes unchanged; higher profiles (HTTP/SOCKS/IRC)
-//! belong to Plans 176-179.
+//! belong to their own protocol profiles.
 //!
-//! Composes over the existing Plan 149 local destination
+//! Composes over the local destination
 //! product path (`SamLocalProductFabric`) plus the shared
 //! socket <-> Streaming pump (`run_stream_pump`). Every service
 //! destination is a router-owned destination runtime; server tunnels
@@ -208,11 +208,9 @@ pub struct ServiceRuntime {
     is_irc: bool,
     /// Whether this is an IRC server tunnel.
     is_irc_server: bool,
-    /// Whether this is a strict CONNECT-only client tunnel
-    ///.
+    /// Whether this is a strict CONNECT-only client tunnel.
     is_connect_client: bool,
-    /// Whether this is a SOCKS+IRC filter composition tunnel
-    ///.
+    /// Whether this is a SOCKS+IRC filter composition tunnel.
     is_socks_irc: bool,
     /// Whether this is a filtered HTTP server tunnel.
     is_http_server: bool,
@@ -220,32 +218,32 @@ pub struct ServiceRuntime {
     /// both a client listener and a server target under one
     /// generation and one persistent identity.
     is_http_bidir: bool,
-    /// Whether this is a Streamr media subscriber tunnel
-    ///. No TCP listener or target; UDP endpoints live
+    /// Whether this is a Streamr media subscriber tunnel.
+    /// No TCP listener or target; UDP endpoints live
     /// in the spec options.
     is_streamr_client: bool,
-    /// Whether this is a Streamr media publisher tunnel
-    ///. No TCP listener or target; UDP endpoints live
+    /// Whether this is a Streamr media publisher tunnel.
+    /// No TCP listener or target; UDP endpoints live
     /// in the spec options.
     is_streamr_server: bool,
     /// Last observed activity in process-monotonic milliseconds
-    /// (Plan 292 idle sweep; connection ends and Streamr events
+    /// (idle sweep; connection ends and Streamr events
     /// advance it; construction seeds it).
     pub(crate) last_activity_ms: AtomicU64,
-    /// Current Streamr subscriber count (Plan 292 idle sweep;
+    /// Current Streamr subscriber count (idle sweep;
     /// maintained by the publisher loop, zero elsewhere).
     pub(crate) streamr_subscribers: AtomicUsize,
     /// Effective pool shaping this runtime was built with (the
     /// stored shaping unless a sweep reduction overrode it).
     pub(crate) effective_shaping: i2pr_service_tunnels::TunnelShaping,
-    /// Inbound peer allow/deny policy (Plan 292; cached at build so
+    /// Inbound peer allow/deny policy (cached at build so
     /// accept paths never lock for policy).
     pub(crate) access: i2pr_service_tunnels::ServerAccessPolicy,
     /// Bounded authenticated-peer and aggregate server connection-rate owner.
     pub(crate) connection_rate_limiter: Mutex<i2pr_service_tunnels::ServerConnectionRateLimiter>,
     /// Bounded HTTP POST window and ban state for this HTTP server generation.
     pub(crate) post_limiter: Mutex<i2pr_service_tunnels::HttpPostLimiter>,
-    /// Policy-denied inbound connections (Plan 292 evidence;
+    /// Policy-denied inbound connections (counted as evidence;
     /// handshake failures keep using `failed_connects`).
     pub(crate) access_denied: AtomicUsize,
     /// Authenticated inbound peers rejected by configured connection-rate limits.
@@ -259,11 +257,11 @@ pub struct ServiceRuntime {
     /// Advanced only for multihomed specs; legacy specs never touch
     /// it, so their dial order cannot change.
     pub(crate) multihoming_next: AtomicUsize,
-    /// Server TLS handshakes that verified and completed (Plan 297
+    /// Server TLS handshakes that verified and completed (counted as
     /// evidence; plaintext dials never touch these).
     pub(crate) tls_handshakes_ok: AtomicUsize,
     /// Server TLS handshakes that failed verification or
-    /// negotiation (Plan 297 evidence; no plaintext fallback on
+    /// negotiation (counted as evidence; no plaintext fallback on
     /// any failure).
     pub(crate) tls_handshakes_failed: AtomicUsize,
 }
@@ -366,7 +364,7 @@ impl std::fmt::Debug for ServiceRuntime {
     }
 }
 
-/// One Plan 292 idle-sweep decision bound to a service id.
+/// One idle-sweep decision bound to a service id.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IdleSweepDecision {
     /// Service id the decision applies to.
@@ -613,8 +611,8 @@ pub struct ServiceTunnelManager {
 /// log, safe to project into an I2PControl `GetStatus` reply, and safe to
 /// compare in a test. In particular **no** variant carries the lookup
 /// secret, the derived blinded storage key, the fetched record's bytes, or
-/// a foreign error string — those are exactly the values that Plan 352's
-/// secret-hygiene work shows must never reach a user-visible string.
+/// a foreign error string — those are exactly the values secret hygiene
+/// forbids from reaching a user-visible string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EncryptedTargetStatus {
     /// The record was fetched, unwrapped, bound to the b33 signing key,
@@ -833,7 +831,7 @@ fn group_consecutive_same_remote(
 /// How one configured service-tunnel reference projects onto the
 /// ordinary remote resolution path.
 ///
-/// Replaces the `Option<[u8; 32]>` that §8 returned. The
+/// Replaces the former `Option<[u8; 32]>` projection. The
 /// additional variant exists because a
 /// [`DestinationRef::EncryptedService`] has no destination hash: it must
 /// be routed to the encrypted-storage-key path, and collapsing it into
@@ -2151,7 +2149,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns a snapshot of the per-generation counters the
-    /// manager holds for the §9 unified resource
+    /// manager holds for the unified resource
     /// accounting matrix.
     pub fn generation_snapshot(&self) -> GenerationSnapshot {
         let committed = self
@@ -2424,7 +2422,7 @@ impl ServiceTunnelManager {
     ///
     /// Without one, every non-co-owned destination resolves as
     /// `RemoteUnresolved`, so this manager's service runtimes cannot deliver
-    /// over the network and cannot publish a service LeaseSet. Plan 289's
+    /// over the network and cannot publish a service LeaseSet. The
     /// control-owned manager is built without one, which is why the
     /// `i2pcontrol_tunnels` documentation's "the one existing M10
     /// `ServiceTunnelManager`" claim does not match the source: see
@@ -2454,8 +2452,8 @@ impl ServiceTunnelManager {
     }
 
     /// Returns `true` when a router-owned remote delivery capability
-    /// is currently installed. Used by the resolve path (Plan 202
-    /// §6) and the external test driver.
+    /// is currently installed. Used by the resolve path and the
+    /// external test driver.
     pub fn has_router_delivery(&self) -> bool {
         self.router_delivery
             .lock()
@@ -2617,7 +2615,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns (or lazily creates) the outbound-signal [`Notify`]
-    /// for one service destination. Plan 182: the per-destination
+    /// for one service destination. The per-destination
     /// local-delivery driver awaits this handle; SYN queueing,
     /// SYN-response queueing, and pump admission notify it.
     pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<Notify> {
@@ -2637,7 +2635,7 @@ impl ServiceTunnelManager {
         notify.notify_one();
     }
 
-    /// /§6/§11 — bounded typed observation surface the
+    /// Bounded typed observation surface the
     /// positive remote application driver uses to record the
     /// documented HTTP/IRC sub-evidence keys. The helper lives on
     /// the manager so callers do not need direct access to the
@@ -2781,8 +2779,8 @@ impl ServiceTunnelManager {
 
     /// Drains every queued `TransportSendRequest` from both the
     /// canonical and the receiver-mirror `StreamingManager`s of one
-    /// service destination, delivers each through the Plan 129
-    /// local seam to the co-owned peer bridge (looked up by
+    /// service destination, delivers each through the local
+    /// seam to the co-owned peer bridge (looked up by
     /// destination hash in the manager-level mirror), and returns
     /// typed per-sweep counters. Mirrors the SAM `deliver_outbound`
     /// seam; the deterministic fault-profile hook stays a SAM-test
@@ -2890,7 +2888,7 @@ impl ServiceTunnelManager {
                     // Local lookup missed; before declaring
                     // `unknown_peer`, invoke the typed remote route
                     // so a reachable remote peer no longer dies at
-                    // the pre-Plan-208 terminal branch. The remote
+                    // the legacy terminal branch. The remote
                     // route returns `Ok(false)` when the destination
                     // is not a remote-routable peer (`LocalCoOwned`
                     // or `RemoteUnresolved`); that case is the only
@@ -4031,7 +4029,7 @@ impl ServiceTunnelManager {
     /// Projects one client reference onto the remote path.
     ///
     /// The return type is a projection rather than an `Option<[u8; 32]>`
-    /// for one measured reason: **Plan 351 added a reference kind with no
+    /// for one measured reason: **one reference kind added here has no
     /// destination hash at all.** An encrypted-service address carries the
     /// unblinded signing public key, not a hash, so it cannot be projected
     /// onto `[u8; 32]`. With an `Option`, that case has only two spellings
@@ -4435,7 +4433,7 @@ impl ServiceTunnelManager {
         // consults this accessor and `continue`s on `None`, which leaves no
         // status behind and looks exactly like "the lookup never ran".
         //
-        // Found by Plan 381 §WP3: the driver observed
+        // Observed in qualification: the driver reported
         // `spec-reference-present=false` with every remote counter at zero.
         self.committed_spec_for(spec_id)
             .and_then(|spec| spec.destination)
@@ -4462,11 +4460,11 @@ impl ServiceTunnelManager {
         })
     }
 
-    /// / Plan 208 §6 — drives one remote Streaming
+    /// Drives one remote Streaming
     /// delivery for the supplied `service_destination` and
     /// `TransportSendRequest`. The method is the only sanctioned
     /// outbound path the manager exposes for non-local peers; the
-    /// local Plan 182 bridge stays untouched. The typed
+    /// local bridge stays untouched. The typed
     /// operation-boundary counters (`remote_outbound_composed`,
     /// `remote_outbound_requests`) advance through the backend's
     /// typed seams.
@@ -4474,12 +4472,12 @@ impl ServiceTunnelManager {
     /// Widens the implementation: after the cached
     /// LeaseSet2 install the method actually composes the queued
     /// request through the existing `StreamingDestinationAdapter`
-    /// (the same adapter the local Plan 129 / Plan 182 / Plan 193
-    /// lanes use), encodes the resulting `OBGWRouterDelivery` cells
+    /// (the same adapter the local delivery lanes use), encodes the
+    /// resulting `OBGWRouterDelivery` cells
     /// through the existing `deliver_outbound_cells` helper, and
     /// delivers them to the established SSU2 peer session through
     /// the daemon-owned `RouterDeliveryService`. A reachable remote
-    /// peer therefore never dies at the pre-Plan-208
+    /// peer therefore never dies at the legacy
     /// `unknown_peer` terminal branch — the production sweep calls
     /// this method and the actual cells traverse the router.
     ///
@@ -4568,7 +4566,7 @@ impl ServiceTunnelManager {
                 // `compose_outbound_delivery` can select a lease;
                 // then extract the bridge state through a
                 // swap-and-restore cycle (matches the
-                // `bridge_to_peer` Plan 129 pattern), compose the
+                // `bridge_to_peer` pattern), compose the
                 // cells via `StreamingDestinationAdapter`, encode
                 // them via `deliver_outbound_cells`, and dispatch
                 // them through the router delivery service. No
@@ -4675,7 +4673,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// / Plan 210 §E / Plan 212 §11 — internal helper
+    /// Internal helper
     /// that runs the canonical `StreamingDestinationAdapter::send`
     /// explicitly against router-backed state (never
     /// `SamLocalProductFabric` fields), encodes the resulting cells
@@ -4683,8 +4681,8 @@ impl ServiceTunnelManager {
     /// dispatches them to the established SSU2 peer session through
     /// the daemon-owned `RouterDeliveryService`.
     ///
-    /// Removed the pre-Plan-210 `dummy_outbound_tunnel()`
-    /// placeholder swap. Plan 212 §11 completes the split: counted
+    /// No `dummy_outbound_tunnel()` placeholder swap remains. The split
+    /// is complete: counted
     /// remote paths now call
     /// [`SamDestinationBridge::compose_router_send`], which fails
     /// closed when router-backed state is missing or expired. The
@@ -4776,7 +4774,7 @@ impl ServiceTunnelManager {
     /// can drive the per-destination Garlic/ECIES recovery through
     /// the bridge's `DestinationDispatcher` /
     /// `StreamingDestinationAdapter` (the actual decode is owned
-    /// by the test driver / Plan 207 application layer; Plan 206
+    /// by the test driver / application layer; this bridge
     /// only owns the typed mapping).
     ///
     /// The dispatcher advances the typed inbound-dispatched counter
@@ -4828,10 +4826,10 @@ impl ServiceTunnelManager {
     }
 
     /// Projects one spec's shaping into its live destination config
-    ///. Unshaped specs reproduce
-    /// [`DestinationConfig::balanced`] exactly, so pre-292 behavior
-    /// is unchanged. Plan 296 carries backup, variance, and the
-    /// reply-bundling delivery flag alongside.
+    /// Unshaped specs reproduce
+    /// [`DestinationConfig::balanced`] exactly, so unshaped behavior
+    /// is unchanged. Backup, variance, and the reply-bundling
+    /// delivery flag are carried alongside.
     pub fn destination_config_for(
         spec: &i2pr_service_tunnels::ServiceTunnelSpec,
     ) -> DestinationConfig {
@@ -4953,8 +4951,8 @@ impl ServiceTunnelManager {
     }
 
     /// Whether server-to-target dials for one service use the
-    /// per-peer loopback source bind (Plan 292
-    /// `unique_local_address`; missing spec means legacy dial).
+    /// per-peer loopback source bind
+    /// (`unique_local_address`; missing spec means legacy dial).
     pub fn unique_local_for(&self, spec_id: &str) -> bool {
         self.committed_spec_for(spec_id)
             .map(|spec| spec.unique_local_address)
@@ -4962,7 +4960,7 @@ impl ServiceTunnelManager {
     }
 
     /// Whether one service selects across its target list per
-    /// connection (Plan 296 `multihoming`; missing spec means
+    /// connection (`multihoming`; missing spec means
     /// legacy first-target dial).
     pub fn multihoming_for(&self, spec_id: &str) -> bool {
         self.committed_spec_for(spec_id)
@@ -4970,8 +4968,8 @@ impl ServiceTunnelManager {
             .unwrap_or(false)
     }
 
-    /// Whether one service negotiates TLS to its loopback target
-    ///. Reads
+    /// Whether one service negotiates TLS to its loopback target.
+    /// Reads
     /// the committed spec per connection so flag edits (mutable in
     /// place) take effect without rebuilding the runtime.
     pub fn use_ssl_for(&self, spec_id: &str) -> bool {
@@ -4980,7 +4978,7 @@ impl ServiceTunnelManager {
             .unwrap_or(false)
     }
 
-    /// Server TLS handshake counters for one live runtime (Plan 297
+    /// Server TLS handshake counters for one live runtime (reported as
     /// evidence; missing runtime reports zero).
     pub fn tls_handshakes_for(&self, spec_id: &str) -> (usize, usize) {
         let runtimes = self.runtimes.lock().expect("runtimes poisoned");
@@ -5068,8 +5066,7 @@ impl ServiceTunnelManager {
     }
 
     /// Drops the encrypted-LeaseSet2 material for one spec, returning it so
-    /// the caller can keep consuming it if a transition is still in flight
-    ///.
+    /// the caller can keep consuming it if a transition is still in flight.
     pub fn remove_els2_material(
         &self,
         spec_id: &str,
@@ -5081,7 +5078,7 @@ impl ServiceTunnelManager {
     }
 
     /// Whether one destination's outbound sweep may bundle
-    /// same-remote replies into one garlic message (Plan 296
+    /// same-remote replies into one garlic message
     /// `reply_bundling`; missing spec means one payload per
     /// message). Reads the committed spec per sweep so flag edits
     /// (mutable in place) take effect without rebuilding the
@@ -5132,7 +5129,7 @@ impl ServiceTunnelManager {
         runtime.server_target.into_iter().collect()
     }
 
-    /// HTTP server presentation policy for one service (Plan 292
+    /// HTTP server presentation policy for one service
     /// `address_helper` / `jump_list`; missing spec keeps both
     /// gates open, matching the spec default).
     pub fn http_policy_for(&self, spec_id: &str) -> i2pr_service_tunnels::HttpServerPolicy {
@@ -5696,7 +5693,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// /§10 — resolves the supplied client tunnel spec
+    /// Resolves the supplied client tunnel spec
     /// and returns the [`crate::service_delivery::RoutingDecision`]
     /// alongside the [`ClientTarget`] when a target was found. The
     /// decision captures the routing dispatch (`LocalCoOwned`,
@@ -6952,8 +6949,8 @@ pub(crate) async fn upgrade_server_target_tls(
         })
 }
 
-/// Dials the first reachable target in selection order (Plan 296
-/// multihoming failover). Single-target lists behave exactly like
+/// Dials the first reachable target in selection order (multihoming
+/// failover). Single-target lists behave exactly like
 /// [`dial_server_target`]. Returns the connected stream, the target
 /// it reached, and the unique-local fallback flag.
 ///
@@ -8408,7 +8405,7 @@ mod plan202_routing_tests {
         .expect("manager builds");
         // Install an executable backend so the typed
         // capability carries the router delivery service.
-        // The legacy Plan 202 marker-shape test exercised the same
+        // The legacy marker-shape test exercised the same
         // surface through a different constructor; the executable
         // backend shape supersedes that path and keeps the same
         // RemoteRouter assertion for the non-co-owned destination.
@@ -8637,8 +8634,8 @@ mod plan202_routing_tests {
             .expect("manager builds"),
         );
         // Before `prepare`, the manager owns no committed runtimes,
-        // so the co-owned hash set must be empty (Plan 202 §10:
-        // nothing is co-owned until the manager commits a runtime).
+        // so the co-owned hash set must be empty:
+        // nothing is co-owned until the manager commits a runtime.
         assert!(manager.co_owned_destination_hashes().is_empty());
 
         let _runtimes = manager.prepare().await.expect("prepare");
@@ -9128,11 +9125,11 @@ mod plan208_remote_route_integration_tests {
         Arc::new(RemoteDestinationBackend::new(coordinator, router_delivery))
     }
 
-    /// Phase G §1 — the production `deliver_outbound` path must NOT
+    /// The production `deliver_outbound` path must NOT
     /// terminate a non-co-owned queued request at the legacy
     /// `unknown_peer` branch when an executable remote backend is
     /// installed. With a real backend, the queue still holds the
-    /// request after `deliver_outbound` returns (Plan 206 §8 — the
+    /// request after `deliver_outbound` returns (the
     /// backend recorded the cache miss) but the sweep itself does
     /// not increment the legacy `unknown_peer` counter; the typed
     /// remote-route helper is invoked first.
@@ -9209,8 +9206,8 @@ mod plan208_remote_route_integration_tests {
         assert_eq!(sweep.delivery_failed, 0);
     }
 
-    /// Phase G §2 — the production `deliver_outbound` path keeps
-    /// the existing Plan 182 local bridge untouched. With no router
+    /// The production `deliver_outbound` path keeps
+    /// the existing local bridge untouched. With no router
     /// backend installed, the sweep returns the zero counters and
     /// never advances the typed remote-route observations.
     #[tokio::test(flavor = "current_thread")]
@@ -9270,13 +9267,13 @@ mod plan208_remote_route_integration_tests {
         assert_eq!(sweep.factory_exhausted, 0);
     }
 
-    /// Phase G §3 — the typed `route_outbound_remote_request`
+    /// The typed `route_outbound_remote_request`
     /// surfaces a typed `RemoteDeliveryError::NotCached` when the
     /// authoritative store does not yet have an LS2 cached for the
     /// request's destination hash. The caller (`deliver_outbound`)
     /// promotes this to the `delivery_failed` counter, not to
     /// `unknown_peer`, so a reachable remote peer never dies at the
-    /// pre-Plan-208 terminal branch.
+    /// legacy terminal branch.
     #[tokio::test(flavor = "current_thread")]
     async fn plan208_route_outbound_remote_request_returns_typed_not_cached() {
         let directory = temp_data_dir("plan208-not-cached");
@@ -9327,7 +9324,7 @@ mod plan208_remote_route_integration_tests {
         );
     }
 
-    /// Phase G §4 — the production sweep with a queued
+    /// The production sweep with a queued
     /// `TransportSendRequest` and an installed backend must
     /// increment the typed `remote_outbound_requests` /
     /// `remote_outbound_composed` observations only after the
@@ -9421,9 +9418,9 @@ mod plan208_remote_route_integration_tests {
         );
     }
 
-    /// Phase G §5 — `register_inbound_destination_owner` advances
-    /// the inbound-owner table atomically. Plan 208 §E requires the
-    /// owner entry to be retained for the duration of the service
+    /// `register_inbound_destination_owner` advances
+    /// the inbound-owner table atomically. The owner entry must be
+    /// retained for the duration of the service
     /// runtime and to clear when the runtime is replaced / drained.
     #[tokio::test(flavor = "current_thread")]
     async fn plan208_inbound_owner_registration_round_trips() {
@@ -9495,7 +9492,7 @@ mod plan208_remote_route_integration_tests {
         assert!(manager.inbound_destination_owner(&owner_hash).is_none());
     }
 
-    /// Phase G §6 — the inbound dispatch returns the typed
+    /// The inbound dispatch returns the typed
     /// `InboundUnowned` failure for an unknown hash even when an
     /// executable backend is installed. The dispatcher still
     /// advances the typed dispatched counter so the static checker
@@ -9515,10 +9512,10 @@ mod plan208_remote_route_integration_tests {
         assert_eq!(counters.remote_inbound_dispatched, 1);
     }
 
-    /// Phase G §7 — the routing decision for a non-co-owned
+    /// The routing decision for a non-co-owned
     /// destination stays `RemoteRouter` while the executable
     /// backend is installed, and falls back to `RemoteUnresolved`
-    /// after the backend is uninstalled. Plan 208 §A — the routing
+    /// after the backend is uninstalled. The routing
     /// decision must remain the single typed gate the production
     /// sweep consults.
     #[tokio::test(flavor = "current_thread")]
@@ -9555,28 +9552,26 @@ mod plan210_real_service_destination_material_tests {
     //! M10 real service-destination tunnel material and
     //! inbound Streaming corrective.
     //!
-    //! The 24 Plan 210 §14 conditions are locked through the
+    //! The 24 conditions are locked through the
     //! following typed manager-level invariants:
     //!
     //! 1. inbound tunnel owner reverse map keyed by receive
-    //!    `TunnelId` (Phase F);
+    //!    `TunnelId`;
     //! 2. duplicate registration fails closed without a
-    //!    replacement subscription (Phase F);
+    //!    replacement subscription;
     //! 3. `unregister_inbound_tunnel_owner` clears the entry
-    //!    atomically (Phase F);
-    //! 4. zero receive tunnel id is rejected (Phase F;
-    //!    Invariant);
+    //!    atomically;
+    //! 4. zero receive tunnel id is rejected;
     //! 5. unknown receive tunnel id fails closed and advances the
-    //!    typed `note_inbound_orphan_receive` counter
-    //!    (Phase F §3);
+    //!    typed `note_inbound_orphan_receive` counter;
     //! 6. counted remote compose does not construct a
-    //!    `dummy_outbound_tunnel()` placeholder (Phase E);
+    //!    `dummy_outbound_tunnel()` placeholder;
     //! 7. service LeaseSet lookup is keyed on the explicit
     //!    `reference.destination_hash`, not on a router-identity
-    //!    derivation (Phase C);
+    //!    derivation;
     //! 8. recovered Garlic envelopes dispatch through the
     //!    canonical destination dispatcher + ECIES session
-    //!    manager instead of being silently dropped (Phase G).
+    //!    manager instead of being silently dropped.
 
     use super::*;
     use crate::destination_tunnels::DestinationTunnelCoordinator;
@@ -9763,7 +9758,7 @@ mod plan210_real_service_destination_material_tests {
     }
 
     /// Condition 4 — zero receive tunnel id is
-    /// rejected up-front (Plan 187 forbids zero tunnel ids in
+    /// rejected up-front (zero tunnel ids are forbidden in
     /// counted rows).
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_tunnel_owner_rejects_zero() {
@@ -9913,7 +9908,7 @@ mod plan210_real_service_destination_material_tests {
     /// registry gains no duplicate owner mappings and the typed
     /// `inbound_tunnel_owner_pairs` accessor reflects a draining
     /// generation correctly. This is the structural foundation for
-    /// Phase G inbound Garlic dispatch without a silent drop.
+    /// Inbound Garlic dispatch without a silent drop.
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_owner_pairs_reflect_drain() {
         let directory = temp_data_dir("plan210-inbound-owner-pairs");
@@ -9948,7 +9943,7 @@ mod plan212_router_backed_service_destination_tests {
     //! M10 router-backed service-Destination material
     //! and canonical inbound Streaming corrective.
     //!
-    //! Locks the §17 conditions 1–25 through
+    //! Locks the 25 conditions through
     //! manager-level unit rows (no network, no external peer):
     //!
     //! 1. install accepts matching Destination identity;
@@ -9974,7 +9969,7 @@ mod plan212_router_backed_service_destination_tests {
     //! 21. SYN-ACK/ACK wakes the outbound driver;
     //! 22. orphan receive id fails closed;
     //! 23. stale drained receive id fails closed;
-    //! 24. local/co-owned Plan 182 path stays green;
+    //! 24. the local/co-owned path stays green;
     //! 25. retained local M10 suites stay green (structural probe).
 
     use super::*;
@@ -11567,7 +11562,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Local/co-owned Plan 182 path stays green.
+    /// The local/co-owned path stays green.
     /// Structural: without router state the bridge still offers
     /// the local fabric compose helper for co-owned traffic.
     #[tokio::test(flavor = "current_thread")]

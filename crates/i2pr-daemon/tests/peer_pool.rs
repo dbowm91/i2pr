@@ -1,8 +1,8 @@
-//! 'S lane — the router holds a bounded pool of outbound peer
+//! The lane — the router holds a bounded pool of outbound peer
 //! sessions.
 //!
 //! The router used to dial per need and hold nothing between needs, so the
-//! publication's ordinary path was the handshake path. Plan 522 gives the
+//! publication's ordinary path was the handshake path. This pool gives the
 //! router a **bounded pool** of outbound sessions to the peers it already
 //! knows, and the transport an **outbound-only** keepalive that holds a
 //! pooled session open.

@@ -28,7 +28,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Socks5Limits {
     /// Maximum number of methods offered by a client in the
-    /// greeting. Plan 177 §8: hard capped at
+    /// greeting. Hard capped at
     /// [`super::config::SOCKS5_METHOD_COUNT_MAX`].
     pub method_count_max: usize,
     /// Maximum bytes for the greeting section
@@ -38,7 +38,7 @@ pub struct Socks5Limits {
     /// (`VER + CMD + RSV + ATYP`).
     pub request_header_max_bytes: usize,
     /// Maximum length of the DOMAINNAME address field (RFC field
-    /// is u8; Plan 177 hard caps at 255 bytes to leave a single
+    /// is u8; the hard cap is 255 bytes to leave a single
     /// well-known reserved value untouched).
     pub domain_max_bytes: usize,
     /// Maximum retained bytes before a complete greeting+request.

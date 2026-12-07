@@ -2,9 +2,9 @@
 //!
 //! # What this is for
 //!
-//! Built `EncryptedServiceResolver` with no production caller. Plan 351 supplies one, and
-//! supplying a caller is the moment the design gets tested by reality rather than by review. The
-//! rows here cover the three claims the plan-of-record rests on:
+//! The `EncryptedServiceResolver` was built with no production caller. Giving it one is
+//! the moment the design gets tested by reality rather than by review. The
+//! rows here cover the three claims the design rests on:
 //!
 //! 1. **Containment.** An encrypted remote target is impossible on a service that cannot isolate
 //!    its own failure. This is asserted as a *negative configuration* row at the runtime-neutral
@@ -144,8 +144,8 @@ fn b33_address(schedule: &BlindingSchedule) -> String {
 
 /// A `.b33` is recognised as its own kind, not reported as a malformed Base32 label.
 ///
-/// This is the first bug Plan 349 would have hit: `DestinationRef::parse` dispatches on the
-/// `.b32.i2p` suffix and requires exactly 52 characters, so before Plan 351 a valid encrypted
+/// This is the first bug the wiring would have hit: `DestinationRef::parse` dispatches on the
+/// `.b32.i2p` suffix and requires exactly 52 characters, so without an encrypted-address branch a valid encrypted
 /// address failed with "Base32 label must be exactly 52 characters" — true of the length, useless
 /// as a diagnosis.
 #[test]
@@ -439,7 +439,7 @@ fn a_published_encrypted_service_resolves_binds_and_installs() {
 ///
 /// The blinding rotates daily, so a resolution computed for yesterday's key addresses the wrong
 /// DHT key entirely. A consumer that accepted it would be installing a record from a key nobody
-/// is looking up. Plan 351 does not implement rollover re-resolution; this row pins the failure
+/// is looking up. Rollover re-resolution is not implemented; this row pins the failure
 /// that makes that limitation visible instead of silent.
 #[test]
 fn a_record_from_another_day_is_refused() {
@@ -490,8 +490,8 @@ fn a_record_from_another_day_is_refused() {
 //
 // Closed the gap where `EncryptedServiceResolver::begin_authorized` had no production
 // caller: the product always took `begin`, and every `.b33` that declared
-// `B32_FLAG_REQUIRES_CLIENT_KEY` was therefore unresolvable. Plan 380 adds the missing input —
-// the operator's own PSK or DH key — and wires it to the branch.
+// `B32_FLAG_REQUIRES_CLIENT_KEY` was therefore unresolvable. The fix accepts the
+// missing input — the operator's own PSK or DH key — and wires it to the branch.
 //
 // # What the rows below are and are not
 //
@@ -501,10 +501,10 @@ fn a_record_from_another_day_is_refused() {
 // the one the publisher built, byte for byte.
 //
 // They do **not** exercise the network, the SSU2 handle, or the destination tunnels. That is
-// deliberate and is the same boundary Plan 351 drew: what is under test is the wiring and the
+// deliberate and is the same boundary the wiring tests draw: what is under test is the wiring and the
 // policy — which branch is taken, which secret is opened, and what is refused — and a loopback
-// socket would add no evidence for any of those. The live cross-router proof remains Plan 374's,
-// and is still blocked for want of a driver.
+// socket would add no evidence for any of those. The live cross-router proof belongs to the
+// ELS2 external lane, and is still blocked for want of a driver.
 // ==================================================================================================
 
 use i2pr_client::generate_client_dh_keypair;

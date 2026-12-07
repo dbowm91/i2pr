@@ -1,4 +1,4 @@
-//! /§6 runtime-neutral service-tunnel configuration model.
+//! Runtime-neutral service-tunnel configuration model.
 //!
 //! Bounded typed identifiers, kinds, destination policy, listener and
 //! target shapes, resource limits, timeouts, and the validated set.
@@ -182,8 +182,9 @@ pub type ServiceClientGroupId = DestinationGroupId;
 /// Typed service tunnel kinds for Milestone 10.
 ///
 /// Every variant parses from its kebab-case configuration spelling.
-/// No listener is active in Plan 174; the daemon rejects
-/// `enabled = true` entries as not-yet-available until Plan 175.
+/// Parsing a kind does not activate a listener: the daemon decides
+/// which kinds it can serve, and rejects an `enabled = true` entry it
+/// cannot.
 /// Adds the four composed Proposal 170 families
 /// (`connect-client`, `socks-irc`, `http-server`,
 /// `http-bidir-server`) over the existing streaming/HTTP/SOCKS/IRC
@@ -1089,7 +1090,7 @@ pub struct ServiceTunnelSpec {
     /// server, bidirectional) may set it, and only with
     /// loopback-TCP targets.
     pub use_ssl: bool,
-    /// HTTP server presentation policy (Plan 292
+    /// HTTP server presentation policy (the
     /// `address_helper` / `jump_list` gates). Only the HTTP
     /// server kinds consume it; every other kind must carry
     /// the default (both gates open).
@@ -1382,7 +1383,7 @@ impl ServiceTunnelSpec {
                 reason: "inbound_port is only valid for server services",
             });
         }
-        // + Plan 290: http-client and the http-bidir-server
+        // + http-client and the http-bidir-server
         // client half must carry HTTP profile options; non-HTTP
         // kinds must not.
         match self.kind {
@@ -1404,7 +1405,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // + Plan 290: socks5-client and socks-irc must
+        // + socks5-client and socks-irc must
         // carry SOCKS5 profile options; other kinds must not.
         match self.kind {
             ServiceTunnelKind::Socks5Client | ServiceTunnelKind::SocksIrc => {
@@ -1425,7 +1426,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // + Plan 290: irc-client and socks-irc must carry
+        // + irc-client and socks-irc must carry
         // IRC profile options; other kinds must not.
         match self.kind {
             ServiceTunnelKind::IrcClient | ServiceTunnelKind::SocksIrc => {

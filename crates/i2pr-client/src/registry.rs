@@ -1,6 +1,6 @@
 //! Destination runtime, non-secret handle, and bounded router-local registry.
 //!
-//! /§4/§11 owns the deterministic destination lifecycle. The runtime
+//! This module owns the deterministic destination lifecycle. The runtime
 //! composes the destination identity owner, the destination tunnel pool, the
 //! LeaseSet2 lifecycle, and the bounded payload queues. Readiness is derived
 //! from real usable tunnels: a destination is never `Usable` merely because its
@@ -86,9 +86,9 @@ impl DestinationState {
     }
 }
 
-/// Bounded command vocabulary a caller may address to a destination. Plan 122
-/// owns the asynchronous transport of these commands; Plan 120 defines the
-/// contract so the runtime surface is stable.
+/// Bounded command vocabulary a caller may address to a destination. The
+/// routing layer owns the asynchronous transport of these commands; this
+/// contract stays stable so the runtime surface does too.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DestinationCommand {
@@ -182,7 +182,7 @@ impl DestinationRuntime {
 
     /// Constructs a router-owned destination runtime that shares an
     /// existing `Arc<DestinationIdentity>` allocation with another owner
-    /// (e.g. the SAM product bridge). Plan 149 §3 Option A preserves the
+    /// (e.g. the SAM product bridge). Sharing the allocation preserves the
     /// "one logical destination -> one private identity allocation" invariant
     /// by routing both owners through the same `Arc`.
     pub fn with_shared_identity(
@@ -343,7 +343,7 @@ impl DestinationRuntime {
 
     /// Mutably borrows the destination tunnel pool. Production
     /// callers use the typed `admit_*` accessors; this seam exists
-    /// for fixtures and Plan 166 tests that need to drop a tunnel
+    /// for fixtures and tests that need to drop a tunnel
     /// out of band to simulate expiry races.
     pub fn pool_mut(&mut self) -> &mut DestinationTunnelPool {
         &mut self.pool
@@ -414,7 +414,7 @@ impl DestinationRuntime {
         }
         // Cross-check the supplied capability public key against the
         // destination's embedded encryption public key BEFORE we
-        // even look at the LeaseSet2. Plan 172 §11: legacy ElGamal-slot
+        // even look at the LeaseSet2. Legacy ElGamal-slot
         // destinations (every modern reference client ships ElGamal
         // type 0 in the Destination slot even for X25519 LS2 sessions;
         // the slot has been unused since 2005) carry a zeroed static
@@ -476,7 +476,7 @@ impl DestinationRuntime {
     }
 
     /// Advances the client-owned LeaseSet2 refresh decision without
-    /// popping the request. The Plan 167 daemon calls this once per
+    /// popping the request. The daemon calls this once per
     /// poll cycle to keep `client_refresh_pending` in sync with
     /// `now_seconds`.
     pub fn poll_client_refresh(&mut self, now_seconds: u64) {

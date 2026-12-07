@@ -1,7 +1,7 @@
 //! Bounded runtime-neutral SSU2 PeerTest roles and correlation.
 //!
 //! This module owns the session-level PeerTest state machines, not a
-//! special UDP daemon. Responsibilities follow Plan 160 §2:
+//! special UDP daemon. Responsibilities:
 //!
 //! ```text
 //! i2pr-transport-ssu2   message/block validation, signatures/freshness,
@@ -38,8 +38,8 @@
 //! `ahash`); Msgs 5–7 leave the signature optional and may reuse the
 //! Msg 3/4 or Msg 1/2 signed data. Only Ed25519 (type 7) signers verify
 //! here; other router signing-key types fail as
-//! [`PeerTestError::UnsupportedSigner`] with explicit debt (Plan 161
-//! owns full multi-algorithm interop). No sockets, no Tokio, no timers,
+//! [`PeerTestError::UnsupportedSigner`] as explicit debt; full
+//! multi-algorithm interop is not implemented. No sockets, no Tokio, no timers,
 //! no RNG: nonces, hashes, endpoints, and both clocks arrive as caller
 //! inputs; production callers use OS randomness/time via `i2pr-runtime`.
 
@@ -309,7 +309,7 @@ pub enum PeerTestError {
     #[error("SSU2 peer-test signature is invalid")]
     InvalidSignature,
     /// The signer key type is not supported by this pass (only
-    /// Ed25519 verifies; Plan 161 owns multi-algorithm interop).
+    /// Ed25519 verifies; multi-algorithm interop is not implemented).
     #[error("SSU2 peer-test signer type is unsupported")]
     UnsupportedSigner,
     /// The timestamp is outside the freshness window.

@@ -94,7 +94,7 @@ pub struct RequestParser {
     domain_length: usize,
     domain: Vec<u8>,
     /// Whether a well-formed clearnet domain is a parseable target.
-    /// Defaults to `.i2p`-only, so every pre-Plan-342 construction site keeps
+    /// Defaults to `.i2p`-only, so every pre-existing construction site keeps
     /// its exact previous behaviour.
     policy: TargetPolicy,
 }

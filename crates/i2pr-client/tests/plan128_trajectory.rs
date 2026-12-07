@@ -1,6 +1,6 @@
-//! / §9 / §6 deterministic Streaming manager trajectories.
+//! Deterministic Streaming manager trajectories.
 //!
-//! Fast Streaming-only tests over the corrected Plan 128 wire format:
+//! Fast Streaming-only tests over the corrected wire format:
 //!
 //! - the canonical SYN -> SYN-response handshake with exact stream-id
 //!   ownership on subsequent data packets,
@@ -52,7 +52,7 @@ fn decode_envelope(bytes: &[u8]) -> Vec<u8> {
         .payload
 }
 
-/// Established pair helper driving the canonical Plan 128 handshake.
+/// Established pair helper driving the canonical handshake.
 #[allow(clippy::too_many_arguments)]
 fn establish_pair(
     alice_seed: u64,
@@ -218,7 +218,7 @@ fn plan128_manager_handshake_and_bidirectional_data_stream_ids() {
         alice_conn.local_stream_id()
     );
 
-    // Bob replies with one ordinary data packet. Plan 131: the
+    // Bob replies with one ordinary data packet. The
     // connection owns its I2P port tuple after the handshake, so
     // Bob's `send_data` arguments are asserted against the stored
     // ports (Bob's local_port on this inbound connection equals
@@ -624,7 +624,7 @@ fn plan313_fresh_connection_advertises_service_profile_not_hard_ceiling() {
     }
 }
 
-/// / Plan 125 §6: the originator remains
+/// The originator remains
 /// `OutboundSynSent` after connect and only transitions to
 /// `Established` once the valid signed SYN response is processed.
 #[test]

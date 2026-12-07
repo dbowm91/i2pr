@@ -1,4 +1,4 @@
-//! (WP5) — the live three-party SSU2 relay introduction.
+//! The live three-party SSU2 relay introduction.
 //!
 //! Alice asks Bob for an introduction to Charlie.
 //!
@@ -441,7 +441,7 @@ fn loopback_endpoint(fixture: &Fixture) -> Ssu2Endpoint {
         .expect("loopback endpoint")
 }
 
-/// (WP5): the whole introduction, over real loopback UDP.
+/// The whole introduction, over real loopback UDP.
 ///
 /// The chain is one causal story — Charlie's tag, Alice's request, Bob's
 /// intro, Charlie's response, Bob's forward, Alice's verification — so it
@@ -669,7 +669,7 @@ async fn live_three_party_relay_introduction_completes_over_real_udp() {
     charlie.shutdown_scope().await;
 }
 
-/// (WP5): the introducer role is **off by default**.
+/// The introducer role is **off by default**.
 ///
 /// With `introducer_service` false, Bob observes Charlie's tag request on
 /// the live session and mints no tag: nothing is issued, nothing is
@@ -726,7 +726,7 @@ async fn the_introducer_role_is_off_by_default_so_no_tag_is_issued() {
     charlie.shutdown_scope().await;
 }
 
-/// (WP5): the relay tag is bound to the **target**, not to the
+/// The relay tag is bound to the **target**, not to the
 /// peer that happened to ask.
 ///
 /// Two peers each ask Bob for a tag. Each tag must resolve to its own

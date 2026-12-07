@@ -504,7 +504,7 @@ pub mod schema {
 
 /// Helper that documents the bounded loop step duration as a
 /// constant; the value is conservative and ignores the network
-/// jitter. The Plan 093 oracle uses this value to drive its
+/// jitter. The oracle uses this value to drive its
 /// outer-loop step budget.
 pub const BOUNDED_STEP_BUDGET: Duration = Duration::from_millis(5);
 

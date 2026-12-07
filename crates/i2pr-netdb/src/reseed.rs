@@ -5,7 +5,7 @@
 //! It consumes raw bytes, validates the SU3 container structure,
 //! verifies the SU3 signature against an explicitly configured signer
 //! trust set, processes the inner ZIP archive under explicit limits,
-//! validates every RouterInfo through Plan 103, and returns a typed
+//! validates every RouterInfo through the ordinary validator, and returns a typed
 //! report.
 //!
 //! Failure policy:
@@ -27,40 +27,40 @@ use thiserror::Error;
 
 use crate::router_info::{ValidatedRouterInfo, ValidationContext, router_hash};
 
-/// The Plan 104 single-file SU3 ceiling. The current reseed SU3 bundle
+/// Single-file SU3 ceiling. The current reseed SU3 bundle
 /// is comfortably below 1 MiB; 8 MiB is the largest size we will
 /// accept without explicit operator override.
 pub const MAX_SU3_BYTES: usize = 8 * 1024 * 1024;
 
-/// The Plan 104 maximum number of ZIP entries inside a single SU3
+/// Maximum number of ZIP entries inside a single SU3
 /// archive.
 pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 
-/// The Plan 104 maximum cumulative uncompressed RouterInfo bytes
+/// Maximum cumulative uncompressed RouterInfo bytes
 /// accepted from a single archive.
 pub const MAX_ARCHIVE_ROUTERINFO_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The Plan 104 maximum uncompressed bytes accepted for any single ZIP
+/// Maximum uncompressed bytes accepted for any single ZIP
 /// entry.
 pub const MAX_ENTRY_UNCOMPRESSED_BYTES: u64 = 256 * 1024;
 
-/// The Plan 104 maximum cumulative uncompressed bytes across the whole
+/// Maximum cumulative uncompressed bytes across the whole
 /// archive.
 pub const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The Plan 104 ceiling for signer identifier length (UTF-8 bytes).
+/// Ceiling for signer identifier length (UTF-8 bytes).
 pub const MAX_SIGNER_ID_LEN: usize = 255;
 
-/// The Plan 104 ceiling for the SU3 version field length.
+/// Ceiling for the SU3 version field length.
 pub const MAX_VERSION_LEN: usize = 64;
 
-/// The Plan 104 expected SU3 file type for reseed bundles.
+/// Expected SU3 file type for reseed bundles.
 pub const RESEED_FILE_TYPE: u8 = 0; // ZIP
 
-/// The Plan 104 expected SU3 content type for reseed bundles.
+/// Expected SU3 content type for reseed bundles.
 pub const RESEED_CONTENT_TYPE: u8 = 3; // RESEED
 
-/// The Plan 104 supported signature types.
+/// Supported signature types.
 ///
 /// The reseed protocol uses RSA-SHA512-4096 (signature type 6).
 /// Verification is delegated to a reviewed RSA implementation; this
@@ -88,7 +88,7 @@ impl ReseedSignatureType {
     }
 }
 
-/// The Plan 104 signer trust entry.
+/// One signer trust entry.
 ///
 /// The signer identifier is the human-readable string that appears in
 /// the SU3 header. The certificate bytes are the DER-encoded X.509
@@ -418,7 +418,7 @@ pub enum ReseedEntryState {
     RejectedFilename,
     /// The entry bytes failed to decode as a RouterInfo.
     RejectedDecode,
-    /// The decoded RouterInfo failed Plan 103 validation.
+    /// The decoded RouterInfo failed validation.
     RejectedValidation,
 }
 
@@ -799,7 +799,7 @@ pub fn trust_signer_from_certificate(
 /// Verifies the SU3 signature of `input` against the configured trust
 /// set at the supplied verification time.
 ///
-/// The function performs the full Plan 104 §5 signature verification:
+/// The function performs the full signature verification:
 /// SU3 header parsing, signer trust lookup, RSA-SHA512-4096 signature
 /// verification over the exact signed bytes region (header bytes
 /// through end of content), and an archive decode pass that returns the
@@ -943,7 +943,7 @@ fn verify_rsa_sha512_signature(
 }
 
 /// Verifies the inner ZIP archive against the limits and
-/// validates every RouterInfo through Plan 103.
+/// validates every RouterInfo through the ordinary validator.
 ///
 /// The function never mutates external state: the composition owner
 /// owns the insertion into the in-memory store. Aggregate limits stop

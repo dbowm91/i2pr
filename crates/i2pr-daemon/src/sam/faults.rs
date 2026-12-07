@@ -11,7 +11,7 @@
 //! ```text
 //! SAM TCP application clients
 //!     ↓
-//! normal Plan 149 SESSION CREATE / CONNECT / ACCEPT
+//! normal SESSION CREATE / CONNECT / ACCEPT
 //!     ↓
 //! existing Streaming / destination delivery path
 //!     ↓

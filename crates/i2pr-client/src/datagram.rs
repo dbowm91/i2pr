@@ -2,7 +2,8 @@
 //!
 //! Java I2PTunnel Streamr authenticates subscribers with signed
 //! repliable datagrams (Datagram1, I2CP protocol 17) and fans media
-//! out as unauthenticated raw datagrams (typically protocol 18). Plan 368 adds
+//! out as unauthenticated raw datagrams (typically protocol 18). The
+//! module also covers
 //! Proposal 163 Datagram2/Datagram3 (protocols 19/20). This module
 //! owns bounded wire framing, Ed25519 sender authentication,
 //! and the per-destination send/receive queues. It owns no I/O, no

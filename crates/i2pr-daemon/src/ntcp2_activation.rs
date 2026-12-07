@@ -1,7 +1,7 @@
 //! The profile-aware NTCP2 activation gate.
 //!
 //! Refused every NTCP2 activation that was not the explicit
-//! controlled-loopback profile. Plan 496 keeps that refusal for every
+//! controlled-loopback profile. That refusal stays for every
 //! configuration the old guard rejected, and adds one narrowly-scoped
 //! operator profile — a guarded, RFC1918-only, non-public private LAN —
 //! whose refusals are named individually instead of being collapsed into a

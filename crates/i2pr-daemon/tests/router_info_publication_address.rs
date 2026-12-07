@@ -1,6 +1,6 @@
-//! 'S lane — the router publishes its own qualified SSU2 address.
+//! The lane — the router publishes its own qualified SSU2 address.
 //!
-//! The router publishes its own RouterInfo to the network. Plan 520 gives
+//! The router publishes its own RouterInfo to the network. The published
 //! that record an address a peer can **qualify**: the direct SSU2 form,
 //! carrying the family capability and the transport's MTU, published only
 //! while the router's own reachability evidence admits it.
@@ -430,7 +430,7 @@ async fn the_redated_record_still_carries_the_address() {
         .service()
         .install_local_router_info(encoded, now)
         .expect("addressed record installed");
-    // 'S re-dating must not change the record's shape.
+    // The re-dating must not change the record's shape.
     //
     // The re-dating path carries the router's NTCP2 endpoint and
     // the scope that endpoint is admitted in. This record names **no** NTCP2

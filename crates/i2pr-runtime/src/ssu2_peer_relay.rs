@@ -1,6 +1,6 @@
 //! Bounded runtime-owned SSU2 PeerTest and relay coordination.
 //!
-//! This module is the runtime side of Plan 160 §2:
+//! This module is the runtime side of the peer-test and relay protocol:
 //!
 //! ```text
 //! i2pr-transport-ssu2   message/block validation, signatures/freshness
@@ -18,7 +18,7 @@
 //! intro-key AEAD (out-of-session Msgs 5–7, HolePunch) authenticated
 //! each datagram; this service then enforces admission before crypto,
 //! drives the tables with explicit signer keys, and returns the typed
-//! family-only outcomes it computes. Plan 527: the **runtime** records
+//! family-only outcomes it computes. The **runtime** records
 //! them. This service used to keep a reachability tracker of its own, and
 //! that tracker held every contradicting signal the router could produce
 //! and was read by nothing -- the product read a different tracker, one
@@ -41,11 +41,9 @@
 //! reachability; the runtime records it, because the runtime owns the
 //! router's reachability.
 //!
-//! Normative traceability:
-//! `plans/implementation/ssu2/160-m8-ssu2-peer-test-and-relay-reachability.md` §§2–12. No
-//! unbounded channels, no task per test (one central
+//! No unbounded channels, no task per test (one central
 //! [`Ssu2PeerRelayService::poll_expired`] scheduler input), no secret
-//! logging (§12: snapshots and `Debug` carry counts only).
+//! logging: snapshots and `Debug` carry counts only.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -177,9 +175,9 @@ impl std::fmt::Debug for Ssu2PeerRelayService {
 
 impl Ssu2PeerRelayService {
     /// Creates a coordinator. Introducer service is disabled unless
-    /// `config.introducer_enabled` opts in. Plan 490 makes the opt-in
-    /// reachable in production: the daemon's `ssu2.introducer_service`
-    /// key (default off) is the only gate.
+    /// `config.introducer_enabled` opts in; the daemon's
+    /// `ssu2.introducer_service` key (default off) is the only gate that
+    /// reaches it in production.
     pub fn new(config: Ssu2PeerRelayConfig) -> Result<Self, &'static str> {
         Ok(Self {
             config,
@@ -205,7 +203,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Registers one peer signer key for verification (bounded).
-    /// Production RouterInfo plumbing belongs to Plan 161; tests
+    /// Production RouterInfo plumbing lives elsewhere; tests
     /// register deterministic keys explicitly.
     pub fn register_signer(
         &self,
@@ -804,9 +802,9 @@ impl Ssu2PeerRelayService {
     /// `request_bytes` enforces the response-size budget before crypto.
     ///
     /// This is the requester-shaped entry point: the relay tag belongs
-    /// to the requesting peer. Plan 490 adds
-    /// [`Self::on_relay_request_for_target`] for the specification's
-    /// shape, where the tag identifies the introduction target.
+    /// to the requesting peer. [`Self::on_relay_request_for_target`]
+    /// covers the specification's shape, where the tag identifies the
+    /// introduction target.
     #[allow(clippy::too_many_arguments)]
     pub fn on_relay_request(
         &self,
@@ -1335,7 +1333,7 @@ impl Ssu2PeerRelayService {
     /// sweep still runs against the real clock. (The previous shape
     /// derived the sweep clock from the record's own expiry, which made
     /// the sweep run in the future and expired live records early; this
-    /// path had no production caller until Plan 524.)
+    /// path had no production caller until the relay owner adopted it.)
     #[allow(clippy::too_many_arguments)]
     pub fn note_authenticated_introducer(
         &self,

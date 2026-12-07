@@ -11,8 +11,8 @@
 //! acceptable. Accepting `ProxyList` alone produces a tunnel that parses,
 //! validates, persists, and reports success while nothing ever opens a route
 //! — an operator reasonably reading `get` output as egress capability. That
-//! is the inert-acceptance trap, the same failure Plan 344 found in the
-//! LeaseSet mode table and the same one Plan 326 forbids with "no mode may
+//! is the inert-acceptance trap, the same failure found in the
+//! LeaseSet mode table and the same one the mode table forbids with "no mode may
 //! pass from parser acceptance or inert storage".
 //!
 //! So the rule is exactly two admissible shapes:
@@ -164,7 +164,7 @@ pub fn parse_outproxy_block(
         )));
     }
 
-    // Invariant 3: `UseOutproxyPlugin` is the declaration that the
+    // Invariant: `UseOutproxyPlugin` is the declaration that the
     // tunnel uses a configured provider. i2pr loads no plugins, ever, so the
     // flag can only mean "use the static configured provider path".
     //
@@ -208,7 +208,7 @@ pub fn parse_outproxy_block(
         _ => OutproxyList::default(),
     };
 
-    // The credential triple, with the same completeness rule Plan 292
+    // The credential triple, with the same completeness rule
     // applies to the local listener's `ProxyAuth`.
     let outproxy_auth = parse_bool("outproxy_auth", options)?;
     let username = options
