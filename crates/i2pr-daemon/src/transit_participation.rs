@@ -1,4 +1,4 @@
-//! Plan 492: the operator-opted, bounded, revocable transit participation
+//! The operator-opted, bounded, revocable transit participation
 //! posture.
 //!
 //! This module owns the *posture*, not the protocol. The transit state
@@ -1105,7 +1105,7 @@ mod tests {
         for receipt in &receipts {
             // Every receipt field is a bounded count: no router hash, no
             // address, no tunnel id, no key, and no payload can appear in
-            // one. The static guard in the Plan 492 lane test proves the
+            // one. The static guard in the lane test proves the
             // receipt type itself carries no such field.
             assert!(receipt.participating_tunnels <= 4);
             assert!(receipt.peers_participating <= MAX_TRANSIT_PARTICIPATION_TRACKED_PEERS);

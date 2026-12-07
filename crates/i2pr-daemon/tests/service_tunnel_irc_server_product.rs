@@ -1,4 +1,4 @@
-//! Plan 179 §10 service-tunnel IRC server product black-box tests.
+//! Service-tunnel IRC server product black-box tests.
 //!
 //! Tests exercise the daemon-side IRC server tunnel after listener
 //! startup and drive behavior only through TCP and the runtime-
@@ -22,7 +22,7 @@
 //! - resource counters return to baseline after handoff.
 //!
 //! The full I2P Streaming byte round-trip over local TCP for the
-//! IRC server profile is owned by the Plan 180 reconcile pass,
+//! IRC server profile is owned by the reconcile pass,
 //! which generalizes the per-destination runtime driver to service
 //! tunnels. Plan 179 does not silently weaken that criterion:
 //! every behavior testable without the runtime driver loop is
@@ -699,7 +699,7 @@ async fn irc_server_target_refusal_closes_cleanly() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn irc_server_after_handoff_bytes_are_transparent() {
-    // Plan 179 §10 case 14: after handoff, the registration
+    // Case 14: after handoff, the registration
     // state machine returns Ready; the runtime-neutral module
     // never parses subsequent bytes, leaving them to the raw
     // pump. The unit-test below proves the same peer

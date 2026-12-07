@@ -1,4 +1,4 @@
-//! Plan 555 boundary guard: the advisory gate is green by **bumps**, and it
+//! Boundary guard: the advisory gate is green by **bumps**, and it
 //! stays green without adding a dependency or suppressing an advisory.
 //!
 //! `cargo deny check advisories` passing is a statement about the locked graph

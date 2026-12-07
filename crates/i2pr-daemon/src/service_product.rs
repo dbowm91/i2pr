@@ -1,4 +1,4 @@
-//! Plan 209 — production composition helper for the M10 remote
+//! Production composition helper for the M10 remote
 //! HTTP/IRC acceptance driver.
 //!
 //! The Plan 207 driver constructed a parallel `StreamingManager` /
@@ -106,7 +106,7 @@ use crate::service_tunnels::{
     ServiceTunnelManager, ServiceTunnelManagerConfig,
 };
 
-/// Plan 212 §9 — per-process tunnel-id allocator for real
+/// Per-process tunnel-id allocator for real
 /// per-service Destination tunnel material.
 ///
 /// Rules (no global mutable static, no external crate):
@@ -266,11 +266,11 @@ impl Plan212TunnelIdAllocator {
 /// Exact-three inbound/outbound paths install through the shared
 /// `ExploratoryBuildCoordinator` short-build core and never appear in driver code.
 ///
-/// Plan 212 §9 — the fixed constants below remain the default seed
+/// The fixed constants below remain the default seed
 /// for the first service only; additional services allocate
 /// disjoint ids through [`Plan212TunnelIdAllocator`] so multiple
 /// service Destinations coexist in one process.
-/// Retained first-service seed values (Plan 209). Plan 212 §9
+/// Retained first-service seed values. Plan 212 §9
 /// allocates disjoint ids per service via
 /// [`Plan212TunnelIdAllocator`]; the constants below document the
 /// historical single-pair layout and remain the allocator's
@@ -291,7 +291,7 @@ const IBGW_NEXT: u32 = 0x9682;
 /// Default bounded dial deadline for the controlled lane SSU2 session.
 const DEFAULT_DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Plan 524 — builds the owner of this router's relay-tag requests.
+/// Builds the owner of this router's relay-tag requests.
 ///
 /// The owner is installed only when the operator enabled the request, so a
 /// default router has no owner and never sends a relay-tag request.
@@ -304,7 +304,7 @@ fn build_introducer_request_owner(
     Some(crate::introducer_request::IntroducerRequestOwner::new(true))
 }
 
-/// Plan 524 — reads one peer's advertised introducer capability from the
+/// Reads one peer's advertised introducer capability from the
 /// authoritative store.
 ///
 /// The read is the daemon's, because the daemon is the tree's authority for
@@ -318,7 +318,7 @@ async fn read_introducer_capability(
     crate::introducer_request::read_capability(store.store(), peer)
 }
 
-/// Plan 487 WP4 — the minimum interval between two replenishment
+/// The minimum interval between two replenishment
 /// notices for the same destination. The notices make the replenishment
 /// decision visible; the interval keeps a permanently failing
 /// destination from flooding the log.
@@ -337,7 +337,7 @@ const DEFAULT_TUNNEL_DEADLINE: Duration = Duration::from_secs(60);
 const MAX_STARTUP_REPLAY_MESSAGES: usize = 1024;
 const MAX_STARTUP_REPLAY_BYTES: usize = 8 * 1024 * 1024;
 
-/// Plan 504 — the bounded number of liveness actions one product tick
+/// The bounded number of liveness actions one product tick
 /// may act on.
 ///
 /// The scheduler's `drive()` returns one action per call, so a tick
@@ -346,14 +346,14 @@ const MAX_STARTUP_REPLAY_BYTES: usize = 8 * 1024 * 1024;
 /// unbounded burst of tunnel traffic.
 const MAX_LIVENESS_DRIVES_PER_TICK: usize = 8;
 
-/// Plan 513 — the I2NP message identifier the discovery requests carry.
+/// The I2NP message identifier the discovery requests carry.
 ///
 /// The identifier is a fixed, non-secret value: the discovery requests are
 /// ordinary I2NP `DatabaseLookup` messages, and the identifier only needs
 /// to be unique within the router's own replay window.
 const DISCOVERY_MESSAGE_ID: u32 = 0x5130_0D01;
 
-/// Plan 513 — the lifetime the discovery requests carry.
+/// The lifetime the discovery requests carry.
 ///
 /// A discovery request is a single attempt against one peer. It expires
 /// quickly so a request the peer never answered cannot be replayed.
@@ -365,7 +365,7 @@ pub struct ServiceProductOptions {
     /// Configured SSU2 scope used when dialing validated peers. Private-LAN
     /// dials remain RFC1918 IPv4-only and require the explicit daemon profile.
     pub ssu2_qualification_profile: crate::config::Ssu2QualificationProfile,
-    /// Plan 557: whether the operator authorized public SSU2 dials.
+    /// Whether the operator authorized public SSU2 dials.
     pub ssu2_public_dial: bool,
     /// Dial deadline.
     pub dial_timeout: Duration,
@@ -377,7 +377,7 @@ pub struct ServiceProductOptions {
     pub delivery_timeout: Duration,
     /// Lookup / reply deadline.
     pub tunnel_deadline: Duration,
-    /// Plan 524 — whether this router asks a peer for a relay tag.
+    /// Whether this router asks a peer for a relay tag.
     ///
     /// The switch is an explicit opt-in and it is off by default. A router
     /// that has not asked to learn an introducer never sends a relay-tag
@@ -400,7 +400,7 @@ impl Default for ServiceProductOptions {
     }
 }
 
-/// Inputs the Plan 209 driver passes to the production composition.
+/// Inputs the driver passes to the production composition.
 pub struct ServiceProductSpec {
     /// Persistent data directory for the manager's per-service
     /// destinations and other Plan 174-180 bookkeeping.
@@ -420,11 +420,11 @@ pub struct ServiceProductSpec {
     pub aggregate_connection_ceiling: usize,
     /// Per-service connection ceiling.
     pub per_service_connection_ceiling: usize,
-    /// Optional reference peer (Plan 161 i2pd 2.61.0). When set,
+    /// Optional reference peer. When set,
     /// the helper dials, bootstraps the RouterInfo, and builds the
     /// outbound + inbound tunnels end-to-end.
     pub reference: Option<ReferencePeer>,
-    /// Plan 381: additional reference peers dialled + bootstrapped
+    /// Additional reference peers dialled + bootstrapped
     /// alongside [`ServiceProductSpec::reference`].
     ///
     /// One peer is never enough for the qualified profile: tunnel
@@ -436,11 +436,11 @@ pub struct ServiceProductSpec {
     pub extra_bootstrap_peers: Vec<ReferencePeer>,
     /// Tunable bounds; defaults to [`ServiceProductOptions::default`].
     pub options: ServiceProductOptions,
-    /// Canonical address-book resolver cell (Plan 294). Empty by
+    /// Canonical address-book resolver cell. Empty by
     /// default; install the active subsystem's shared handle to let
     /// alias misses resolve through the same owner SAM uses.
     pub addressbook: crate::addressbook::SharedAddressBook,
-    /// The one shared service manager (Plan 337), when the composition
+    /// The one shared service manager, when the composition
     /// root has already built it.
     ///
     /// `None` builds a private manager, which is what the controlled
@@ -448,17 +448,17 @@ pub struct ServiceProductSpec {
     /// passes the **same** `Arc` it hands the I2PControl control state,
     /// so exactly one manager owns every service runtime: a
     /// control-created server is delivered and published through the
-    /// same path as a startup-configured one, and Plan 289's "one
+    /// same path as a startup-configured one, and the "one
     /// existing `ServiceTunnelManager`" invariant holds in the source.
     ///
     /// The supplied manager is prepared here and gains the executable
     /// router delivery backend before any control reconcile can run —
     /// the SSU2 service starts ahead of the I2PControl service.
     pub shared_manager: Option<Arc<ServiceTunnelManager>>,
-    /// Plan 505 — the exploratory build driver, when the composition root
+    /// The exploratory build driver, when the composition root
     /// built one.
     ///
-    /// The driver names a peer through Plan 491's version-gated selection,
+    /// The driver names a peer through the version-gated selection,
     /// builds a one-hop exploratory tunnel toward it through the **existing**
     /// build path, and records the outcome in the peer-profile store.
     ///
@@ -468,7 +468,7 @@ pub struct ServiceProductSpec {
     /// `[exploratory]` posture, so a router that has never opted in behaves
     /// exactly as it does today.
     pub exploratory_driver: Option<crate::exploratory_driver::ExploratoryDriver>,
-    /// Plan 506 — the daemon's live bootstrap store, when the composition
+    /// The daemon's live bootstrap store, when the composition
     /// root built one.
     ///
     /// The reconcile snapshots the bootstrap's validated RouterInfos under
@@ -477,14 +477,14 @@ pub struct ServiceProductSpec {
     /// means the composition has no bootstrap store, and the reconcile's
     /// source is unavailable: the reconcile counts that and never fails.
     pub bootstrap: Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
-    /// Plan 506 — the daemon's live peer-profile handle, when the
+    /// The daemon's live peer-profile handle, when the
     /// composition root built one.
     ///
     /// The reconcile learns the bootstrap's validated RouterInfos into the
-    /// peer-profile store, so Plan 505's exploratory build driver selects
+    /// peer-profile store, so the exploratory build driver selects
     /// from a **live** population rather than the startup snapshot.
     pub peer_profiles: Option<crate::netdb_participation::PeerParticipationHandle>,
-    /// Plan 506 — the cadence of the peer-knowledge reconcile, in
+    /// The cadence of the peer-knowledge reconcile, in
     /// milliseconds.
     ///
     /// The composition root supplies the **existing** NetDB participation
@@ -492,7 +492,7 @@ pub struct ServiceProductSpec {
     /// the router has no second cadence knob. The reconcile refuses an
     /// out-of-range cadence at construction.
     pub reconcile_period_ms: u64,
-    /// Plan 513 — the live NetDB discovery spine, when the composition root
+    /// The live NetDB discovery spine, when the composition root
     /// built one.
     ///
     /// The product's tick drives the spine: it refreshes the inbound
@@ -505,7 +505,7 @@ pub struct ServiceProductSpec {
 
 /// Reference peer the controlled lane dials + bootstraps.
 ///
-/// Plan 212 §8 — `ReferencePeer` is router transport/bootstrap
+/// `ReferencePeer` is router transport/bootstrap
 /// metadata only. It must not represent one application
 /// Destination: router bootstrap (`dial_and_bootstrap`) does only
 /// RouterInfo verification, authoritative RouterInfo bootstrap,
@@ -526,7 +526,7 @@ pub struct ReferencePeer {
     pub endpoint: SocketAddr,
 }
 
-/// Plan 213 §C1 — public addressing material for one service
+/// Public addressing material for one service
 /// Destination.
 ///
 /// All three forms describe the same identity: `destination_b64`
@@ -544,7 +544,7 @@ pub struct ServiceDestinationPublicInfo {
     pub destination_b64: String,
 }
 
-/// Plan 213 §C1 — bounded RFC 4648 base32 encoder (lowercase, no
+/// Bounded RFC 4648 base32 encoder (lowercase, no
 /// padding) for exactly 32 bytes. 256 bits encode as 51 full
 /// 5-bit groups plus one final group holding the remaining bit,
 /// yielding the canonical 52-character I2P base32 label. No
@@ -570,7 +570,7 @@ fn plan213_base32_encode_32(bytes: &[u8; 32]) -> String {
 
 #[cfg(test)]
 mod plan213_public_info_tests {
-    //! Plan 213 §C1/§15 — focused unit rows for the public
+    //! /§15 — focused unit rows for the public
     //! service-Destination material surface (no network, routine
     //! CI): the base32 label encoding is canonical, and the
     //! hash/b32/base64 triple stays mutually consistent.
@@ -670,17 +670,17 @@ mod normal_daemon_owner_tests {
             )
             .shared(),
             shared_manager: None,
-            // Plan 505 — the controlled helper and the controlled lanes do
+            // The controlled helper and the controlled lanes do
             // not enable the exploratory build posture, so they own no
             // driver.
             exploratory_driver: None,
-            // Plan 506 — the controlled helper owns no bootstrap store and
+            // The controlled helper owns no bootstrap store and
             // no peer-profile handle, so its reconcile has no source. The
             // cadence is still bounded, so the step is inert and counted.
             bootstrap: None,
             peer_profiles: None,
             reconcile_period_ms: crate::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
-            // Plan 513 — the controlled helper owns no discovery spine:
+            // The controlled helper owns no discovery spine:
             // the discovery step is inert and counted.
             discovery: None,
         };
@@ -758,17 +758,17 @@ mod normal_daemon_owner_tests {
             )
             .shared(),
             shared_manager: None,
-            // Plan 505 — the controlled helper and the controlled lanes do
+            // The controlled helper and the controlled lanes do
             // not enable the exploratory build posture, so they own no
             // driver.
             exploratory_driver: None,
-            // Plan 506 — the controlled helper owns no bootstrap store and
+            // The controlled helper owns no bootstrap store and
             // no peer-profile handle, so its reconcile has no source. The
             // cadence is still bounded, so the step is inert and counted.
             bootstrap: None,
             peer_profiles: None,
             reconcile_period_ms: crate::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
-            // Plan 513 — the controlled helper owns no discovery spine:
+            // The controlled helper owns no discovery spine:
             // the discovery step is inert and counted.
             discovery: None,
         };
@@ -848,17 +848,17 @@ mod normal_daemon_owner_tests {
             )
             .shared(),
             shared_manager: None,
-            // Plan 505 — the controlled helper and the controlled lanes do
+            // The controlled helper and the controlled lanes do
             // not enable the exploratory build posture, so they own no
             // driver.
             exploratory_driver: None,
-            // Plan 506 — the controlled helper owns no bootstrap store and
+            // The controlled helper owns no bootstrap store and
             // no peer-profile handle, so its reconcile has no source. The
             // cadence is still bounded, so the step is inert and counted.
             bootstrap: None,
             peer_profiles: None,
             reconcile_period_ms: crate::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
-            // Plan 513 — the controlled helper owns no discovery spine:
+            // The controlled helper owns no discovery spine:
             // the discovery step is inert and counted.
             discovery: None,
         };
@@ -1137,7 +1137,7 @@ enum ServicePublicationError {
         rejection: PublicationBeginRejection,
         pending: usize,
     },
-    /// Plan 487 WP5 (Plan 393): a publication attempt failed in one of
+    /// A publication attempt failed in one of
     /// the three classes that release the coordinator's publication
     /// intent. The class is the failure's *stage*, not its cause, and
     /// it is individually attributable.
@@ -1151,7 +1151,7 @@ enum ServicePublicationError {
     },
 }
 
-/// Plan 487 WP5 (Plan 393): the publication attempt's failure classes.
+/// The publication attempt's failure classes.
 ///
 /// Every class releases exactly one coordinator publication slot
 /// through `cancel_ls2_publication`, and the intent is reserved
@@ -1203,7 +1203,7 @@ impl From<crate::router_i2np::Ssu2ServiceError> for ServiceProductError {
     }
 }
 
-/// Plan 506 — builds the peer-knowledge reconcile over the three handles
+/// Builds the peer-knowledge reconcile over the three handles
 /// the product needs.
 ///
 /// The reconcile is **one** bounded operation: it snapshots the
@@ -1232,62 +1232,62 @@ fn build_peer_reconcile(
 /// Inner composition state the helper owns but the driver never sees.
 struct ProductInner {
     coordinator: ExploratoryBuildCoordinator,
-    /// Plan 504 — the live owner of the creator-side tunnel-liveness
+    /// The live owner of the creator-side tunnel-liveness
     /// scheduler. The scheduler tracks the *exploratory* tunnel pairs
     /// the coordinator installed and never a destination tunnel; it
     /// owns no task and no timer, and the product tick drives it.
     liveness: crate::tunnel_liveness::TunnelLivenessScheduler,
-    /// Plan 504 — the live counter cell the composition root
+    /// The live counter cell the composition root
     /// publishes into the inspection seam. The product refreshes it on
     /// its tick; it holds counts only.
     liveness_counters_cell: Arc<crate::i2pcontrol_inspection::LivenessCounterCell>,
-    /// Plan 505 — the live exploratory build driver. It names a peer
-    /// through Plan 491's version-gated selection, builds a one-hop
+    /// The live exploratory build driver. It names a peer
+    /// through the version-gated selection, builds a one-hop
     /// exploratory tunnel toward it, and records the outcome in the
     /// peer-profile store. `None` means the operator has not enabled the
     /// `[exploratory]` posture and the driver's path is inert.
     exploratory_driver: Option<crate::exploratory_driver::ExploratoryDriver>,
-    /// Plan 505 — the live counter cell the composition root publishes
+    /// The live counter cell the composition root publishes
     /// into the inspection seam. The product refreshes it on its tick; it
     /// holds counts only.
     exploratory_driver_counters_cell:
         Arc<crate::i2pcontrol_inspection::ExploratoryDriverCounterCell>,
-    /// Plan 506 — the live peer-knowledge reconcile. It carries the
+    /// The live peer-knowledge reconcile. It carries the
     /// bootstrap's validated RouterInfos into the two stores the router
     /// builds with: the destination coordinator's authoritative store and
     /// the peer-profile store. It owns no task and no timer; the product
     /// tick drives it on a bounded cadence.
     peer_reconcile: Option<crate::peer_reconcile::PeerReconcile>,
-    /// Plan 506 — the live counter cell the composition root publishes
+    /// The live counter cell the composition root publishes
     /// into the inspection seam. The product refreshes it on its tick; it
     /// holds counts only.
     peer_reconcile_counters_cell: Arc<crate::i2pcontrol_inspection::PeerReconcileCounterCell>,
     ssu2_handle: Ssu2DaemonHandle,
     destination_tunnels: Arc<Mutex<DestinationTunnelCoordinator>>,
-    /// Plan 513 — the live NetDB discovery spine.
+    /// The live NetDB discovery spine.
     ///
     /// The spine owns no task, no timer, no listener and no socket: the
     /// product's existing tick drives it.
     discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
-    /// Plan 524 — the live owner of this router's relay-tag requests.
+    /// The live owner of this router's relay-tag requests.
     ///
     /// The owner selects the peer to ask and records every outcome. It owns
     /// no task, no timer, no listener and no socket: the product's tick
     /// drives it. `None` means the operator has not enabled the request.
     introducer_request: Option<crate::introducer_request::IntroducerRequestOwner>,
-    /// Plan 524 — the live counter cell the composition root publishes into
+    /// The live counter cell the composition root publishes into
     /// the inspection seam. The product refreshes it on its tick; it holds
     /// counts only.
     introducer_request_counters_cell:
         Arc<crate::i2pcontrol_inspection::IntroducerRequestCounterCell>,
-    /// Plan 513 — the live bootstrap store the discovery spine writes a
+    /// The live bootstrap store the discovery spine writes a
     /// resolved record into.
     ///
     /// The spine's RouterInfo-kind lookup inserts the signed record it
     /// resolved into this store, so the peer an exploration named becomes
     /// a peer the router can ask.
     bootstrap: Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
-    /// Plan 503 — the live owner of the peer-eligibility receipts. The
+    /// The live owner of the peer-eligibility receipts. The
     /// destination coordinator records one receipt per live
     /// peer-eligibility decision through this owner.
     version_eligibility: Arc<crate::version_eligibility::VersionEligibilityOwner>,
@@ -1298,7 +1298,7 @@ struct ProductInner {
     >,
     sam_destination_ids: std::collections::HashSet<i2pr_client::DestinationId>,
     sam_destination_slots: std::collections::HashMap<i2pr_client::DestinationId, Vec<TunnelSlot>>,
-    /// Plan 512 — the destination-role bindings, keyed by the
+    /// The destination-role bindings, keyed by the
     /// coordinator's destination-role slot.
     ///
     /// The liveness scheduler tracks the coordinator's slot while a
@@ -1307,11 +1307,11 @@ struct ProductInner {
     /// that owns the tunnel, so a failure is routed to the destination
     /// that owns the failing inbound and never to another one.
     destination_role_bindings: std::collections::BTreeMap<TunnelSlot, DestinationRoleBinding>,
-    /// Plan 512 — the destination-role liveness counters.
+    /// The destination-role liveness counters.
     destination_liveness: DestinationLivenessCounters,
     deferred_destination_ids: std::collections::HashSet<i2pr_client::DestinationId>,
     deferred_activation_failures: std::collections::HashMap<i2pr_client::DestinationId, String>,
-    /// Plan 487 WP4 — destinations whose last lease-set refresh failed.
+    /// Destinations whose last lease-set refresh failed.
     /// The entry is the last failure reason; it is removed as soon as a
     /// later refresh succeeds. The map is bounded by the number of
     /// destinations the product owns.
@@ -1466,7 +1466,7 @@ mod startup_inbound_replay_tests {
     }
 }
 
-/// Plan 512 — hard ceiling on the destination-role bindings the product
+/// Hard ceiling on the destination-role bindings the product
 /// holds.
 ///
 /// Each binding is one installed destination tunnel, so the ceiling is a
@@ -1474,7 +1474,7 @@ mod startup_inbound_replay_tests {
 /// beyond the ceiling is refused and counted, never silently dropped.
 pub const MAX_DESTINATION_ROLE_BINDINGS: usize = 256;
 
-/// Plan 512 — one installed destination-role tunnel's binding.
+/// One installed destination-role tunnel's binding.
 ///
 /// The coordinator allocates the destination-role slot and the
 /// destination runtime allocates the pool slot. The liveness scheduler
@@ -1493,7 +1493,7 @@ pub struct DestinationRoleBinding {
     pub local_receive_tunnel: Option<TunnelId>,
 }
 
-/// Plan 512 — one destination-role liveness pair.
+/// One destination-role liveness pair.
 ///
 /// The pair is the destination's **outbound** role, which carries the
 /// probe out, and the destination's **inbound** role, which carries the
@@ -1509,7 +1509,7 @@ pub struct DestinationLivenessPair {
     pub local_receive_tunnel: TunnelId,
 }
 
-/// Plan 512 — the decision the destination liveness failure arm makes.
+/// The decision the destination liveness failure arm makes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationLivenessFailureDecision {
     /// The failing inbound slot carries no destination-role binding, so
@@ -1526,7 +1526,7 @@ pub enum DestinationLivenessFailureDecision {
     },
 }
 
-/// Plan 512 — forms the destination-role liveness pairs.
+/// Forms the destination-role liveness pairs.
 ///
 /// The pairs are formed **within one destination**: the destination's
 /// outbound role carries the probe out and the same destination's
@@ -1585,7 +1585,7 @@ pub fn destination_liveness_pairs(
     pairs
 }
 
-/// Plan 512 — decides what a destination liveness failure must do.
+/// Decides what a destination liveness failure must do.
 ///
 /// The decision is pure so the rule can be proved on its own surface.
 /// The last-tunnel rule is the reference's rule (i2pd 2.61.0,
@@ -1608,7 +1608,7 @@ pub fn destination_liveness_failure_decision(
     }
 }
 
-/// Plan 512 — bounded, secret-free counters for the destination-role
+/// Bounded, secret-free counters for the destination-role
 /// liveness arm.
 ///
 /// The counters name no peer, no tunnel, no address and no payload.
@@ -1632,7 +1632,7 @@ pub struct DestinationLivenessCounters {
     pub runtime_missing: u64,
 }
 
-/// Plan 512 — the outcome of applying a destination liveness failure.
+/// The outcome of applying a destination liveness failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DestinationLivenessFailureOutcome {
     /// The destination holds a single inbound tunnel, so the failure
@@ -1697,7 +1697,7 @@ pub struct LeasePublicationSnapshot {
     pub begin_rejected_invalid_record: u64,
     pub begin_rejected_other: u64,
     pub coordinator_pending_publications: usize,
-    /// Plan 487 WP4 — destinations whose last lease-set refresh failed.
+    /// Destinations whose last lease-set refresh failed.
     /// A refresh failure is destination-scoped: it degrades that
     /// destination and is retried on the next tick. It never fails the
     /// router's SSU2 service.
@@ -1714,7 +1714,7 @@ pub struct InboundTrafficSnapshot {
     pub complete_garlic_envelopes: u64,
     pub service_owner_matches: u64,
     pub service_owner_misses: u64,
-    /// Plan 478 owner-miss taxonomy: the miss split by where the
+    /// Owner-miss taxonomy: the miss split by where the
     /// receive tunnel id pointed (live destination role without an
     /// owner, own exploratory pool endpoint, retired service
     /// generation, never-known). Mirrored into the manager per class
@@ -2132,7 +2132,7 @@ mod destination_replenishment_tests {
     }
 }
 
-/// Plan 478 local-id translation: the refresh/eviction lists carry
+/// Local-id translation: the refresh/eviction lists carry
 /// the data-plane endpoint ids, never pool registration (creator)
 /// ids. Inversion probe: mapping from `registration.tunnel_id()`
 /// instead of the locals table fails the mismatch case (probe
@@ -2248,7 +2248,7 @@ impl std::fmt::Debug for ServiceProduct {
     }
 }
 
-/// Plan 212 §15 — decodes one inbound SSU2 I2NP envelope with
+/// Decodes one inbound SSU2 I2NP envelope with
 /// the established production dispatcher ordering
 /// (standard-first / short-transport-fallback, mirroring
 /// `router_i2np::dispatch_router_i2np`). Do not add a third
@@ -2434,7 +2434,7 @@ impl ServiceProduct {
 
     /// Starts a fully wired product instance.
     ///
-    /// Plan 212 §7 ordering:
+    /// Ordering:
     /// 1. validate controlled SSU2 config;
     /// 2. start shared SSU2 service;
     /// 3. bootstrap/verify reference RouterInfo only;
@@ -2495,8 +2495,8 @@ impl ServiceProduct {
         // router delivery service, one destination coordinator, one
         // exploratory coordinator, one authoritative NetDB store —
         // services consume typed handles/material, never owned
-        // transports (Plan 212 §4).
-        // Plan 503: the live owner of the peer-eligibility receipts. The
+        // transports.
+        // The live owner of the peer-eligibility receipts. The
         // destination coordinator records one receipt per live
         // peer-eligibility decision through it, so the running router's
         // decisions are observable.
@@ -2511,7 +2511,7 @@ impl ServiceProduct {
             )
             .with_version_eligibility(Arc::clone(&version_eligibility)),
         ));
-        // Plan 506 — the peer-knowledge reconcile. It carries the
+        // The peer-knowledge reconcile. It carries the
         // bootstrap's validated RouterInfos into the two stores the router
         // builds with, so a peer the router accepts on a live session is
         // not remembered by the bootstrap alone.
@@ -2522,19 +2522,19 @@ impl ServiceProduct {
             )
             .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
         coordinator.advance_time(wall_ms());
-        // Plan 504 — the live owner of the creator-side tunnel-liveness
+        // The live owner of the creator-side tunnel-liveness
         // scheduler. The same bounded defaults Plan 185 fixed, so the
         // live policy and the tested policy are one.
         let mut liveness = crate::tunnel_liveness::TunnelLivenessScheduler::new(
             crate::tunnel_liveness::LivenessConfig::plan_185_defaults(),
         );
 
-        // Plan 212 §8 — router bootstrap only (no application
+        // Router bootstrap only (no application
         // LeaseSet2 lookup). Application lookup is per-service
         // after `prepare()` so HTTP and IRC resolve independent
         // target hashes in the same product instance.
         //
-        // Plan 213 P213-C — our controlled router hash comes from
+        // C — our controlled router hash comes from
         // the same bundle that signed the controlled RouterInfo
         // (never from the reference RouterInfo: that hash
         // addresses the reference itself and would route our
@@ -2551,7 +2551,7 @@ impl ServiceProduct {
                 spec.options,
             )
             .await?;
-            // Plan 381: bootstrap every extra peer into the same
+            // Bootstrap every extra peer into the same
             // authoritative store so deferred provisioning has a
             // full candidate set. Each extra is dialled like the
             // primary; a bad extra fails start the same way a bad
@@ -2638,7 +2638,7 @@ impl ServiceProduct {
             }
         }
 
-        // Plan 212 §7 step 6 — per-service real network
+        // Step 6 — per-service real network
         // provisioning before any supervisor accepts application
         // traffic. When no reference peer is configured (local
         // product) this is a no-op and supervisors start
@@ -2712,18 +2712,18 @@ impl ServiceProduct {
                 exploratory_driver_counters_cell: Arc::new(std::sync::Mutex::new(
                     crate::exploratory_driver::ExploratoryDriverCounters::default(),
                 )),
-                // Plan 513 — the live NetDB discovery spine. The product's
+                // The live NetDB discovery spine. The product's
                 // tick drives it: it refreshes the inbound exploratory
                 // tunnel's reply path and delivers the composed request.
                 discovery: spec.discovery,
-                // Plan 513 — the live bootstrap store a resolved record is
+                // The live bootstrap store a resolved record is
                 // written into.
                 bootstrap: spec.bootstrap.clone(),
                 peer_reconcile: Some(peer_reconcile),
                 peer_reconcile_counters_cell: Arc::new(std::sync::Mutex::new(
                     crate::peer_reconcile::PeerReconcileCounters::default(),
                 )),
-                // Plan 524 — the router's relay-tag requests. The owner is
+                // The router's relay-tag requests. The owner is
                 // installed only when the operator enabled it, so a default
                 // router has no owner and the tick's step costs nothing.
                 introducer_request: build_introducer_request_owner(spec.options.introducer_request),
@@ -2810,7 +2810,7 @@ impl ServiceProduct {
                 )));
             }
         };
-        // Plan 503: the live owner of the peer-eligibility receipts. The
+        // The live owner of the peer-eligibility receipts. The
         // destination coordinator records one receipt per live
         // peer-eligibility decision through it, so the running router's
         // decisions are observable.
@@ -2822,7 +2822,7 @@ impl ServiceProduct {
             DestinationTunnelCoordinator::new(LookupPolicy::default(), store_config)
                 .with_version_eligibility(Arc::clone(&version_eligibility)),
         ));
-        // Plan 506 — the peer-knowledge reconcile. It carries the
+        // The peer-knowledge reconcile. It carries the
         // bootstrap's validated RouterInfos into the two stores the router
         // builds with, so a peer the router accepts on a live session is
         // not remembered by the bootstrap alone.
@@ -2858,7 +2858,7 @@ impl ServiceProduct {
             )
             .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
         coordinator.advance_time(wall_ms());
-        // Plan 504 — the live owner of the creator-side tunnel-liveness
+        // The live owner of the creator-side tunnel-liveness
         // scheduler. The same bounded defaults Plan 185 fixed, so the
         // live policy and the tested policy are one.
         let mut liveness = crate::tunnel_liveness::TunnelLivenessScheduler::new(
@@ -2877,7 +2877,7 @@ impl ServiceProduct {
             aliases: Arc::clone(&spec.aliases),
         };
         let manager = match &spec.shared_manager {
-            // Plan 337: the one shared manager, built by the composition
+            // The one shared manager, built by the composition
             // root and also handed to the I2PControl control state.
             Some(shared) => Arc::clone(shared),
             None => match ServiceTunnelManager::new(manager_config) {
@@ -2994,18 +2994,18 @@ impl ServiceProduct {
                 exploratory_driver_counters_cell: Arc::new(std::sync::Mutex::new(
                     crate::exploratory_driver::ExploratoryDriverCounters::default(),
                 )),
-                // Plan 513 — the live NetDB discovery spine. The product's
+                // The live NetDB discovery spine. The product's
                 // tick drives it: it refreshes the inbound exploratory
                 // tunnel's reply path and delivers the composed request.
                 discovery: spec.discovery,
-                // Plan 513 — the live bootstrap store a resolved record is
+                // The live bootstrap store a resolved record is
                 // written into.
                 bootstrap: spec.bootstrap.clone(),
                 peer_reconcile: Some(peer_reconcile),
                 peer_reconcile_counters_cell: Arc::new(std::sync::Mutex::new(
                     crate::peer_reconcile::PeerReconcileCounters::default(),
                 )),
-                // Plan 524 — the router's relay-tag requests. The owner is
+                // The router's relay-tag requests. The owner is
                 // installed only when the operator enabled it, so a default
                 // router has no owner and the tick's step costs nothing.
                 introducer_request: build_introducer_request_owner(spec.options.introducer_request),
@@ -3117,7 +3117,7 @@ impl ServiceProduct {
         self.manager.routing_decision_for(hash)
     }
 
-    /// Returns the typed snapshot of the Plan 206 remote delivery
+    /// Returns the typed snapshot of the remote delivery
     /// counters observed through the production code path.
     pub async fn remote_counters(&self) -> RemoteDeliveryCounters {
         let capability = match self.manager.router_delivery() {
@@ -3139,7 +3139,7 @@ impl ServiceProduct {
         self.inner.inbound_traffic
     }
 
-    /// Returns the live peer-eligibility receipt owner (Plan 503).
+    /// Returns the live peer-eligibility receipt owner.
     ///
     /// The destination coordinator records one receipt per live
     /// peer-eligibility decision — the tunnel-build gate and the DSM-target
@@ -3151,7 +3151,7 @@ impl ServiceProduct {
     }
 
     /// Returns the manager's typed inbound-orphan-receive count
-    /// (Plan 210 §F). The counter advances only when a recovered
+    ///. The counter advances only when a recovered
     /// Garlic envelope arrives on a receive TunnelId with no
     /// registered owning service runtime. The qualification driver
     /// snapshots it per direction and requires a zero delta.
@@ -3168,7 +3168,7 @@ impl ServiceProduct {
     /// Returns the public addressing material for one service
     /// Destination, if the manager currently owns it.
     ///
-    /// Plan 213 §C1 — the external reference needs the i2pr
+    /// The external reference needs the i2pr
     /// GenericServer public Destination for its ordinary
     /// `STREAM CONNECT`. This is the narrowest read-only product
     /// surface for that need: it reuses the existing manager-level
@@ -3197,7 +3197,7 @@ impl ServiceProduct {
     /// Returns the router-backed network summary for one service
     /// spec, if router-backed state is installed.
     ///
-    /// Plan 213 §E2 — the qualification driver derives
+    /// The qualification driver derives
     /// real-outbound/inbound installed, inbound receive count, and
     /// expiry facts from this typed product summary instead of
     /// asserting literal success. Read-only; never exposes secret
@@ -3226,7 +3226,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 512 — secret-free counters for the destination-role liveness
+    /// Secret-free counters for the destination-role liveness
     /// arm.
     ///
     /// The counters name no peer, no tunnel, no address and no payload.
@@ -3451,7 +3451,7 @@ impl ServiceProduct {
         self.inner
             .destination_build_progress
             .remove(&destination_id);
-        // Plan 512 — the destination's bindings go with it, so a stale
+        // The destination's bindings go with it, so a stale
         // binding can never fail a tunnel that has already gone.
         self.inner
             .destination_role_bindings
@@ -3636,7 +3636,7 @@ impl ServiceProduct {
         &self.inner.ssu2_handle
     }
 
-    /// Plan 502: the router's own pending build-reply facts, as the
+    /// The router's own pending build-reply facts, as the
     /// `(peer, message_id)` pairs the transit owner's creator correlation
     /// must bypass.
     ///
@@ -3648,14 +3648,14 @@ impl ServiceProduct {
         self.inner.coordinator.reserved_creator_builds()
     }
 
-    /// Plan 502: the tunnel ids the router owns as creator/service. The
+    /// The tunnel ids the router owns as creator/service. The
     /// transit owner must bypass them so the router's own tunnel traffic
     /// is never claimed as transit work.
     pub(crate) fn transit_creator_tunnel_ids(&self) -> Vec<u32> {
         self.inner.coordinator.reserved_tunnel_ids()
     }
 
-    /// Plan 498: pulls the next authenticated inbound relay block without
+    /// Pulls the next authenticated inbound relay block without
     /// waiting.
     ///
     /// The runtime's relay handoff is a second bounded channel beside the
@@ -3665,7 +3665,7 @@ impl ServiceProduct {
         self.inner.ssu2_handle.try_next_relay_event()
     }
 
-    /// Plan 531 -- pulls the next inbound requester event without waiting.
+    /// Pulls the next inbound requester event without waiting.
     ///
     /// The requester's events have their own bounded handoff beside the
     /// relay handoff: a Relay Response that correlates with one of the
@@ -3677,12 +3677,12 @@ impl ServiceProduct {
         self.inner.ssu2_handle.try_next_requester_event()
     }
 
-    /// Receives the next inbound target event without waiting (Plan 532).
+    /// Receives the next inbound target event without waiting.
     pub(crate) fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
         self.inner.ssu2_handle.try_next_target_event()
     }
 
-    /// Plan 504 — drives the creator-side tunnel-liveness scheduler on
+    /// Drives the creator-side tunnel-liveness scheduler on
     /// the product tick.
     ///
     /// The scheduler owns the *exploratory* pairs the coordinator
@@ -3729,7 +3729,7 @@ impl ServiceProduct {
                     inbound_slot,
                     consecutive_failures,
                 } => {
-                    // Plan 512 — a destination-role pair's failure is
+                    // A destination-role pair's failure is
                     // routed to the destination that owns the failing
                     // inbound tunnel. The exploratory arm is unchanged.
                     if self
@@ -3759,12 +3759,12 @@ impl ServiceProduct {
         self.publish_liveness_counters();
     }
 
-    /// Plan 504 — registers the coordinator's installed exploratory
+    /// Registers the coordinator's installed exploratory
     /// pairs with the liveness scheduler and unregisters the pairs
     /// that went away.
     fn sync_liveness_pairs(&mut self) {
         let installed = self.inner.coordinator.exploratory_liveness_pairs();
-        // Plan 512 — the destination role is a second population. The
+        // The destination role is a second population. The
         // two populations never share an outbound slot: the
         // exploratory pool allocates upward from zero and the
         // destination role upward from `DESTINATION_ROLE_SLOT_BASE`.
@@ -3819,7 +3819,7 @@ impl ServiceProduct {
         self.inner.destination_liveness.bindings = self.inner.destination_role_bindings.len();
     }
 
-    /// Plan 504 — emits one liveness probe through the coordinator's
+    /// Emits one liveness probe through the coordinator's
     /// canonical outbound path.
     ///
     /// A probe that could not be emitted at all (a local composition
@@ -3842,7 +3842,7 @@ impl ServiceProduct {
                 return;
             }
         };
-        // Plan 512 — a destination-role pair's probe is addressed to
+        // A destination-role pair's probe is addressed to
         // the inbound tunnel's gateway, the way i2pd 2.61.0 addresses
         // it, so the answer returns through the inbound tunnel the
         // destination advertises. The exploratory arm is unchanged.
@@ -3881,7 +3881,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 512 — fails a destination's inbound tunnel whose liveness
+    /// Fails a destination's inbound tunnel whose liveness
     /// pair stopped answering.
     ///
     /// The failure is applied through the destination runtime's own
@@ -4000,7 +4000,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 512 — records one installed destination-role tunnel's
+    /// Records one installed destination-role tunnel's
     /// binding.
     ///
     /// The table is bounded. A binding beyond the ceiling is refused
@@ -4042,7 +4042,7 @@ impl ServiceProduct {
         );
     }
 
-    /// Plan 504 — removes an unhealthy exploratory pair from the
+    /// Removes an unhealthy exploratory pair from the
     /// coordinator and asks the coordinator to rebuild it through its
     /// **existing** submit path.
     ///
@@ -4105,7 +4105,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 504 — resolves one peer's public static encryption key
+    /// Resolves one peer's public static encryption key
     /// from the authoritative RouterInfo store.
     ///
     /// The key is public peer material (it is published in the peer's
@@ -4130,7 +4130,7 @@ impl ServiceProduct {
         Some(static_key)
     }
 
-    /// Plan 504 — publishes the liveness counters through the
+    /// Publishes the liveness counters through the
     /// inspection seam so the running router's liveness posture is
     /// observable.
     ///
@@ -4144,7 +4144,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 504 — returns the live tunnel-liveness counter cell.
+    /// Returns the live tunnel-liveness counter cell.
     ///
     /// The composition root publishes this cell into the inspection
     /// seam so a reader observes the running router's liveness
@@ -4153,16 +4153,16 @@ impl ServiceProduct {
         Arc::clone(&self.inner.liveness_counters_cell)
     }
 
-    /// Plan 505 — drives the exploratory build driver on the product tick.
+    /// Drives the exploratory build driver on the product tick.
     ///
-    /// The driver names a peer through Plan 491's version-gated selection,
+    /// The driver names a peer through the version-gated selection,
     /// builds a one-hop exploratory tunnel toward it through the
     /// **existing** exploratory build path, and records the outcome in the
-    /// peer-profile store. It is the population Plan 504's liveness
+    /// peer-profile store. It is the population the liveness
     /// scheduler watches.
     ///
     /// No task, no timer, no listener and no socket is added: the driver is
-    /// a plain value the tick advances, beside Plan 504's liveness driver.
+    /// a plain value the tick advances, beside the liveness driver.
     /// When the operator has not enabled the `[exploratory]` posture the
     /// product owns no driver at all and this step is inert.
     fn drive_exploratory_builds(&mut self, now_ms: u64) {
@@ -4205,7 +4205,7 @@ impl ServiceProduct {
         self.publish_exploratory_driver_counters();
     }
 
-    /// Plan 513 — ingests the reply to an exploratory lookup.
+    /// Ingests the reply to an exploratory lookup.
     ///
     /// The reply's named peers are offered to the routing table as
     /// **suggestions** and queued for resolution. A suggestion is never
@@ -4225,7 +4225,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 513 — ingests the reply to a RouterInfo-kind lookup.
+    /// Ingests the reply to a RouterInfo-kind lookup.
     ///
     /// The record is validated by the lookup engine and inserted into the
     /// router's NetDB, so the named peer becomes a peer the router can
@@ -4257,7 +4257,7 @@ impl ServiceProduct {
         let _ = now_ms;
     }
 
-    /// Plan 513 — delivers the discovery request the NetDB participation
+    /// Delivers the discovery request the NetDB participation
     /// owner composed.
     ///
     /// The step is a plain value the tick advances, beside Plan 505's
@@ -4271,7 +4271,7 @@ impl ServiceProduct {
     /// - an **exploratory** request is delivered **directly** to the
     ///   floodfill being asked;
     /// - a **RouterInfo**-kind request rides the **outbound** exploratory
-    ///   tunnel, because Plan 102's closed amendment forbids substituting
+    ///   tunnel, because the closed amendment forbids substituting
     ///   a direct peer link for the exploratory-tunnel path.
     ///
     /// A router that owns no discovery spine does nothing here.
@@ -4314,7 +4314,7 @@ impl ServiceProduct {
         spine.record_delivery(delivered);
     }
 
-    /// Plan 513 — delivers one discovery request **directly** to the named
+    /// Delivers one discovery request **directly** to the named
     /// peer.
     ///
     /// The direct path is the exploratory lookup's own path: the request is
@@ -4365,7 +4365,7 @@ impl ServiceProduct {
         delivered
     }
 
-    /// Plan 513 — delivers one discovery request through the **outbound**
+    /// Delivers one discovery request through the **outbound**
     /// exploratory tunnel.
     ///
     /// This is the RouterInfo-kind lookup's only delivery path. Plan 102's
@@ -4442,7 +4442,7 @@ impl ServiceProduct {
         delivered
     }
 
-    /// Plan 505 — records one terminal build outcome with the exploratory
+    /// Records one terminal build outcome with the exploratory
     /// build driver.
     ///
     /// The driver owns the **exploratory** attempts; a destination-scoped
@@ -4456,7 +4456,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 505 — refreshes the published exploratory-driver counters.
+    /// Refreshes the published exploratory-driver counters.
     fn publish_exploratory_driver_counters(&self) {
         let Some(driver) = self.inner.exploratory_driver.as_ref() else {
             return;
@@ -4467,7 +4467,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 505 — returns the live exploratory-driver counter cell.
+    /// Returns the live exploratory-driver counter cell.
     ///
     /// The composition root publishes this cell into the inspection seam so
     /// a reader observes the running router's exploratory-build posture.
@@ -4477,7 +4477,7 @@ impl ServiceProduct {
         Arc::clone(&self.inner.exploratory_driver_counters_cell)
     }
 
-    /// Plan 506 — runs one peer-knowledge reconcile when its cadence is due.
+    /// Runs one peer-knowledge reconcile when its cadence is due.
     ///
     /// The step is a plain value the tick advances, beside Plan 505's
     /// exploratory driver. It owns no task, no timer, no listener and no
@@ -4486,7 +4486,7 @@ impl ServiceProduct {
     /// into the two stores the router builds with, and counts every
     /// outcome by reason.
     ///
-    /// Plan 507: the same pass carries the NetDB retention prune, so the
+    /// The same pass carries the NetDB retention prune, so the
     /// prune and the reconcile can never drift apart in time and the router
     /// needs no second cadence. The prune runs **before** the reconcile's
     /// snapshot, so a record the prune removed is never copied forward, and
@@ -4512,7 +4512,7 @@ impl ServiceProduct {
         self.publish_peer_reconcile_counters();
     }
 
-    /// Plan 506 — refreshes the published peer-reconcile counters.
+    /// Refreshes the published peer-reconcile counters.
     fn publish_peer_reconcile_counters(&self) {
         let Some(reconcile) = self.inner.peer_reconcile.as_ref() else {
             return;
@@ -4523,7 +4523,7 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 524 — drives this router's relay-tag request on the product's
+    /// Drives this router's relay-tag request on the product's
     /// tick.
     ///
     /// The owner holds no task, no timer and no listener: the tick runs one
@@ -4545,7 +4545,7 @@ impl ServiceProduct {
             .into_iter()
             .map(PeerId::from_hash)
             .collect();
-        // Plan 528: the gate reads the router's single reachability
+        // The gate reads the router's single reachability
         // tracker, and the `Firewalled` state is now **reachable**: the
         // runtime's verdict path can put the router there, so this
         // comparison can be true. The gate's refusal reasons are
@@ -4618,7 +4618,7 @@ impl ServiceProduct {
         self.publish_introducer_request_counters();
     }
 
-    /// Plan 524 — refreshes the published relay-tag request counters.
+    /// Refreshes the published relay-tag request counters.
     fn publish_introducer_request_counters(&self) {
         let Some(owner) = self.inner.introducer_request.as_ref() else {
             return;
@@ -4628,14 +4628,14 @@ impl ServiceProduct {
         }
     }
 
-    /// Plan 524 — returns the live relay-tag request counter cell.
+    /// Returns the live relay-tag request counter cell.
     pub fn introducer_request_counters_cell(
         &self,
     ) -> Arc<crate::i2pcontrol_inspection::IntroducerRequestCounterCell> {
         Arc::clone(&self.inner.introducer_request_counters_cell)
     }
 
-    /// Plan 506 — returns the live peer-reconcile counter cell.
+    /// Returns the live peer-reconcile counter cell.
     ///
     /// The composition root publishes this cell into the inspection seam so
     /// a reader observes the running router's peer-knowledge posture.
@@ -4823,7 +4823,7 @@ impl ServiceProduct {
         self.retire_orphaned_sam_destinations();
         self.inner.coordinator.advance_time(now_ms);
         for outcome in self.inner.coordinator.expire_pending() {
-            // Plan 505 — the exploratory driver owns the exploratory
+            // The exploratory driver owns the exploratory
             // attempts; a destination-scoped outcome is not its outcome and
             // is counted as an orphan.
             self.observe_exploratory_outcome(&outcome);
@@ -4837,28 +4837,28 @@ impl ServiceProduct {
                     });
             }
         }
-        // Plan 504 — the liveness scheduler is driven on the same tick
+        // The liveness scheduler is driven on the same tick
         // that advances the coordinator's clock and expires its
         // pending builds. No new task, no new timer.
         self.drive_tunnel_liveness(now_ms).await;
-        // Plan 505 — the exploratory build driver is driven on the same
+        // The exploratory build driver is driven on the same
         // tick, beside the liveness scheduler it feeds. The driver is the
         // population the scheduler watches: without it the scheduler has no
         // pair to observe. No new task, no new timer.
         self.drive_exploratory_builds(now_ms);
-        // Plan 513 — the live NetDB discovery spine is driven on the same
+        // The live NetDB discovery spine is driven on the same
         // tick. It refreshes the inbound exploratory tunnel's reply path
         // and delivers the request the NetDB participation owner composed.
         // No new task, no new timer.
         self.drive_netdb_discovery(now_ms);
-        // Plan 506 — the peer-knowledge reconcile is driven on the same
+        // The peer-knowledge reconcile is driven on the same
         // tick, behind its own bounded cadence. It carries the bootstrap's
         // validated RouterInfos into the two stores the router builds with,
         // so the population the driver above selects from grows with the
         // peers the router accepts on a live session. No new task, no new
         // timer.
         self.reconcile_peer_knowledge(now_ms).await;
-        // Plan 524 — the router's relay-tag request is driven on the same
+        // The router's relay-tag request is driven on the same
         // tick, beside the peer test it shares its cadence with. It asks
         // one eligible peer for a relay tag, and only while this router is
         // firewalled. No new task, no new timer, no new listener.
@@ -4869,7 +4869,7 @@ impl ServiceProduct {
                 self.manager
                     .with_destination_runtime(destination_id, |destination| {
                         let inbound_registrations = destination.inbound_registrations();
-                        // Plan 478 — snapshot the pool-slot to local
+                        // Snapshot the pool-slot to local
                         // endpoint receive id translation BEFORE
                         // advance_time evicts: pool registrations key
                         // on the creator tunnel id, while the
@@ -4924,7 +4924,7 @@ impl ServiceProduct {
             let progress = match progress {
                 Ok(progress) => progress,
                 Err(error) => {
-                    // Plan 487 WP4 — a destination-scoped lease-set
+                    // A destination-scoped lease-set
                     // failure must not tear down the router's SSU2
                     // service. The live qualification showed the
                     // opposite: one destination's lease refresh rejected
@@ -4969,7 +4969,7 @@ impl ServiceProduct {
             let evicted_slots: std::collections::HashSet<_> =
                 progress.evicted_slots.iter().copied().collect();
             for slot in evicted_slots.iter().copied() {
-                // Plan 478 — evict by the LOCAL endpoint id, never
+                // Evict by the LOCAL endpoint id, never
                 // the pool registration (creator) id: the registry
                 // role, the owner entry, and the bridge projection
                 // all key on the local id. A slot with no local
@@ -5026,7 +5026,7 @@ impl ServiceProduct {
                 // material after the group has entered Retiring.
                 continue;
             }
-            // Plan 478 — the refresh list carries LOCAL endpoint
+            // The refresh list carries LOCAL endpoint
             // receive ids, never pool registration (creator) ids:
             // the bridge projection and the owner table both key on
             // the local id, and feeding creator ids silently swapped
@@ -5114,7 +5114,7 @@ impl ServiceProduct {
             self.replenish_group_destination(destination_id, now_seconds)
                 .await?;
         }
-        // Plan 487 WP4 — reap publications whose correlated
+        // Reap publications whose correlated
         // `DeliveryStatus` never arrived. A publication the network
         // did not confirm is a publication that must be retried, and
         // the coordinator's bounded capacity must not leak.
@@ -5183,7 +5183,7 @@ impl ServiceProduct {
                                 Some(rejection),
                             )
                         }
-                        // Plan 487 WP5: a staged failure released the
+                        // A staged failure released the
                         // publication intent, so the coordinator has no
                         // pending publication left; the class is
                         // recorded as the failure stage.
@@ -5237,7 +5237,7 @@ impl ServiceProduct {
         Ok(())
     }
 
-    /// Plan 478 §6 — drains peer LeaseSet2 fetch requests filed by
+    /// Drains peer LeaseSet2 fetch requests filed by
     /// the delivery sweep and resolves each through the standard
     /// bounded service remote resolution. Runs inline in the advance
     /// tick (same bounds as configured remote targets); failures
@@ -5317,7 +5317,7 @@ impl ServiceProduct {
             .with_destination_runtime(destination_id, |destination| {
                 let config = destination.config();
                 (
-                    // Plan 487 WP4 — the inbound deficit counts the
+                    // The inbound deficit counts the
                     // tunnels whose advertised lease still outlives the
                     // rotation horizon, not the raw registration count. A
                     // tunnel inside the rotation window can no longer
@@ -5359,7 +5359,7 @@ impl ServiceProduct {
         for direction in
             destination_replenishment_order(inbound_deficit, outbound_deficit, submit_limit)
         {
-            // Plan 487 WP4 — the replenishment decision and its outcome
+            // The replenishment decision and its outcome
             // are visible receipts. The live qualification could not
             // tell "no replacement was due" from "the replacement was
             // due and could not be submitted" without them: the
@@ -5450,10 +5450,10 @@ impl ServiceProduct {
     /// pipeline. DatabaseStore / SearchReply outcomes feed the
     /// coordinator's authoritative lease cache; Garlic payloads
     /// dispatch to the owning service runtime via the manager's
-    /// inbound-owner registry (Plan 206 §9); DeliveryStatus is
-    /// silently consumed (Plan 188 §6.3 stop provenance).
+    /// inbound-owner registry; DeliveryStatus is
+    /// silently consumed.
     ///
-    /// Plan 212 §15 — the outer SSU2 I2NP decode mirrors the
+    /// The outer SSU2 I2NP decode mirrors the
     /// established production dispatcher ordering
     /// (standard-first / short-transport-fallback). If the SSU2
     /// runtime guarantees short transport here, that guarantee is
@@ -5466,7 +5466,7 @@ impl ServiceProduct {
         message: Option<&I2npMessage>,
     ) {
         if self.inner.retirement.is_none() {
-            // Plan 504 — the live inbound route goes through the
+            // The live inbound route goes through the
             // liveness seam. The outcome was decoded exactly once by
             // the caller, so the classified variant correlates that
             // same outcome with the pending liveness tests instead of
@@ -5478,7 +5478,7 @@ impl ServiceProduct {
                 outcome,
             );
             for outcome in routed.coordinator {
-                // Plan 505 — the exploratory driver records one
+                // The exploratory driver records one
                 // peer-level observation for the terminal outcome it owns.
                 self.observe_exploratory_outcome(&outcome);
                 self.record_destination_build_outcome(&outcome);
@@ -5536,7 +5536,7 @@ impl ServiceProduct {
                     }
                 };
                 self.record_destination_registration(destination_id, direction);
-                // Plan 512 — the liveness scheduler tracks the
+                // The liveness scheduler tracks the
                 // coordinator's destination-role slot, while a failure
                 // has to be applied to the destination runtime's pool
                 // slot. The binding keeps the two together.
@@ -5570,7 +5570,7 @@ impl ServiceProduct {
                                     .with_destination_runtime(destination_id, |runtime| {
                                         runtime.mark_tunnel_failed(binding.pool_slot)
                                     });
-                                // Plan 512 — the binding must not outlive the tunnel it names.
+                                // The binding must not outlive the tunnel it names.
                                 self.inner
                                     .destination_role_bindings
                                     .remove(&binding.role_slot);
@@ -5581,7 +5581,7 @@ impl ServiceProduct {
                                 .with_destination_runtime(destination_id, |runtime| {
                                     runtime.mark_tunnel_failed(binding.pool_slot)
                                 });
-                            // Plan 512 — the binding must not outlive the tunnel it names.
+                            // The binding must not outlive the tunnel it names.
                             self.inner
                                 .destination_role_bindings
                                 .remove(&binding.role_slot);
@@ -5645,7 +5645,7 @@ impl ServiceProduct {
                                     .with_destination_runtime(destination_id, |runtime| {
                                         runtime.mark_tunnel_failed(binding.pool_slot)
                                     });
-                                // Plan 512 — the binding must not outlive the tunnel it names.
+                                // The binding must not outlive the tunnel it names.
                                 self.inner
                                     .destination_role_bindings
                                     .remove(&binding.role_slot);
@@ -5665,7 +5665,7 @@ impl ServiceProduct {
                                 .with_destination_runtime(destination_id, |runtime| {
                                     runtime.mark_tunnel_failed(binding.pool_slot)
                                 });
-                            // Plan 512 — the binding must not outlive the tunnel it names.
+                            // The binding must not outlive the tunnel it names.
                             self.inner
                                 .destination_role_bindings
                                 .remove(&binding.role_slot);
@@ -5685,7 +5685,7 @@ impl ServiceProduct {
                     .inbound_traffic
                     .tunnel_data_received
                     .saturating_add(1);
-                // Plan 478 §6 — mirror into the manager so SAM (which
+                // Mirror into the manager so SAM (which
                 // holds only the manager) can report below-bridge
                 // arrival on CONNECT timeout.
                 self.manager.note_inbound_tunnel_data_received();
@@ -5697,7 +5697,7 @@ impl ServiceProduct {
             }
             _ => return,
         };
-        // Plan 210 §F — preserve the receive tunnel id so the
+        // Preserve the receive tunnel id so the
         // inbound tunnel owner registry can resolve the owning
         // service runtime before ECIES decryption runs.
         let receive_tunnel_id = cell.tunnel_id;
@@ -5851,7 +5851,7 @@ impl ServiceProduct {
     /// bridge's per-destination pipeline; DeliveryStatus is
     /// silently consumed.
     ///
-    /// Plan 210 §G — when a Garlic envelope is recovered the
+    /// When a Garlic envelope is recovered the
     /// helper resolves the owning service runtime from the
     /// supplied receive tunnel id. Plan 212 §14 completes the
     /// path: the recovered envelope authenticates through the
@@ -5862,7 +5862,7 @@ impl ServiceProduct {
     /// `remote_inbound_dispatched` advances ONLY after >=1
     /// Streaming payload was accepted. Unknown / stale receive
     /// ids fail closed and advance the manager's typed
-    /// `note_inbound_orphan_receive` counter (Plan 210 §F §3).
+    /// `note_inbound_orphan_receive` counter.
     async fn handle_recovered_envelope(&mut self, receive_tunnel_id: u32, bytes: Vec<u8>) {
         let Ok(envelope) = I2npMessage::decode_standard(&bytes, MAX_I2NP_PAYLOAD_SIZE) else {
             return;
@@ -5871,14 +5871,14 @@ impl ServiceProduct {
         let now_ms = wall_ms();
         match envelope.body() {
             I2npBody::DatabaseStore(store_message) => {
-                // Plan 201 §G — the coordinator's typed seam is
+                // The coordinator's typed seam is
                 // the single sanctioned producer of lookup state.
                 // The production composition drives it; the driver
                 // never sees the seam.
                 let mut coord_guard = self.inner.destination_tunnels.lock().await;
                 coord_guard.advance_time(now_secs as u64 * 1000);
                 drop(coord_guard);
-                // Plan 513 — the reply to a RouterInfo-kind lookup. The
+                // The reply to a RouterInfo-kind lookup. The
                 // record is validated by the lookup engine and inserted
                 // into the router's NetDB, so the named peer becomes a
                 // peer the router can ask. A record that does not name
@@ -5889,7 +5889,7 @@ impl ServiceProduct {
                 let mut coord_guard = self.inner.destination_tunnels.lock().await;
                 coord_guard.advance_time(now_secs as u64 * 1000);
                 drop(coord_guard);
-                // Plan 513 — the reply to an exploratory lookup. Its named
+                // The reply to an exploratory lookup. Its named
                 // peers are offered to the routing table as
                 // **suggestions**: a suggestion is never evidence, and the
                 // suggesting peer must itself be indexed with signed
@@ -5897,7 +5897,7 @@ impl ServiceProduct {
                 self.ingest_discovery_search_reply(reply);
             }
             I2npBody::Garlic(_) => {
-                // Plan 210 §F + Plan 212 §14 — resolve the owning
+                // + Plan 212 §14 — resolve the owning
                 // service runtime from the inbound tunnel owner
                 // registry (receive TunnelId -> owner, selected
                 // before ECIES decryption). Without a registered
@@ -5909,7 +5909,7 @@ impl ServiceProduct {
                         .inbound_traffic
                         .service_owner_misses
                         .saturating_add(1);
-                    // Plan 478 miss taxonomy, decided from already-held
+                    // Miss taxonomy, decided from already-held
                     // registries (never a new lookup or network read):
                     // retired service memory, then a live
                     // destination-role binding without an owner
@@ -5984,11 +5984,11 @@ impl ServiceProduct {
                     .saturating_add(1);
                 self.manager.note_inbound_garlic_owner_match();
                 let destination_id = runtime.destination_id;
-                // Plan 213: server profiles feed the receiver mirror
+                // Server profiles feed the receiver mirror
                 // (the polled server loop accepts there); clients feed
                 // the canonical manager that owns the outbound state.
                 let is_server = self.manager.spec_is_server(&runtime.spec_id);
-                // Plan 212 §14 — authenticate + drain + receive
+                // Authenticate + drain + receive
                 // into the canonical service StreamingManager via
                 // the manager wrapper (which also wakes the
                 // existing outbound delivery driver when receive
@@ -6193,7 +6193,7 @@ impl ServiceProduct {
                     .inbound_traffic
                     .service_synack_accepted
                     .saturating_add(report.synack_accepted as u64);
-                // Plan 212 §14 step 8 — advance the typed
+                // Step 8 — advance the typed
                 // `remote_inbound_dispatched` counter ONLY after
                 // >=1 Streaming payload was accepted through the
                 // typed backend seam. Garlic auth without payload
@@ -6210,7 +6210,7 @@ impl ServiceProduct {
                 }
             }
             I2npBody::DeliveryStatus(status) => {
-                // Plan 504 — a liveness probe's answer arrives on the
+                // A liveness probe's answer arrives on the
                 // exploratory inbound tunnel the probe named, so the
                 // *tunneled* delivery-status path is where the live
                 // correlation happens. The answer is attributed by the
@@ -6231,7 +6231,7 @@ impl ServiceProduct {
                         "a tunnel liveness probe was answered on the exploratory inbound tunnel (counts only)",
                     );
                 }
-                // Plan 487 WP4 — a `DeliveryStatus` that carries a
+                // A `DeliveryStatus` that carries a
                 // publication's reply token is the network's
                 // acknowledgement that the record was stored. It
                 // arrives on the inbound tunnel the publication named
@@ -6240,7 +6240,7 @@ impl ServiceProduct {
                 //
                 // A `DeliveryStatus` with no matching publication is
                 // not an error: the local M2 data plane consumes other
-                // status cells (Plan 188 §6.3), and a publication that
+                // status cells, and a publication that
                 // was already reaped must not be resurrected.
                 let token = status.message_id;
                 if token == 0 {
@@ -6300,7 +6300,7 @@ pub(crate) fn wall_secs() -> u64 {
         .unwrap_or(1_700_000_000)
 }
 
-/// Plan 212 §8 — router peer material prepared by router-only
+/// Router peer material prepared by router-only
 /// bootstrap. Carries only transport/bootstrap facts; never an
 /// application Destination hash.
 #[derive(Clone, Copy, Debug)]
@@ -6308,7 +6308,7 @@ struct RouterBootstrapMaterial {
     local_hash: Hash,
 }
 
-/// Plan 212 §8 — dials the reference peer and bootstraps its
+/// Dials the reference peer and bootstraps its
 /// RouterInfo into the shared coordinator. Router bootstrap only:
 /// RouterInfo verification, authoritative RouterInfo bootstrap,
 /// authenticated SSU2 dial/session establishment, and peer material
@@ -6371,7 +6371,7 @@ async fn dial_and_bootstrap_router_only(
     // Router bootstrap only — no tunnel builds, no application
     // LeaseSet2 lookup here. Per-service tunnel material is
     // provisioned after `manager.prepare()` so the real roles bind
-    // to the owning service Destination runtime (Plan 212 §7).
+    // to the owning service Destination runtime.
     let bootstrapped = {
         let mut coord_guard = destination_tunnels.lock().await;
         coord_guard.advance_time(wall_ms());
@@ -6391,7 +6391,7 @@ async fn dial_and_bootstrap_router_only(
     })
 }
 
-/// Plan 212 §8 — separate bounded operation for each service
+/// Separate bounded operation for each service
 /// target: ordinary remote LeaseSet2 lookup by the actual remote
 /// Destination hash, using the service's real outbound role and
 /// real inbound reply route.
@@ -6413,7 +6413,7 @@ async fn dial_and_bootstrap_router_only(
 /// service owns independent ECIES/Streaming state. Never pre-seed
 /// the counted target LS2 directly in the service routing table.
 ///
-/// Plan 213 P213-E — the lookup brackets the typed resolution
+/// E — the lookup brackets the typed resolution
 /// accounting surface: `begin_resolution` advances
 /// `remote_lookup_started` through the typed seam before any
 /// network I/O, and the outcome reports `remote_lookup_succeeded`
@@ -6839,7 +6839,7 @@ async fn resolve_remote_destination_for_service_inner(
     }
     if !resolved {
         // Bounded attribution for the qualification lane: report
-        // the Plan 201 §G counter classes so a timeout
+        // the §G counter classes so a timeout
         // distinguishes replies-never-recovered (all zero) from
         // key-mismatch, decode, and signature rejection outcomes.
         // Hashes and ephemeral tunnel ids only; no key material
@@ -6932,7 +6932,7 @@ async fn resolve_remote_destination_for_service_inner(
     Ok(())
 }
 
-/// Plan 212 §7 step 6 — provisions every enabled remote-capable
+/// Step 6 — provisions every enabled remote-capable
 /// service runtime with real router-backed network state.
 ///
 /// For each distinct Destination group:
@@ -6955,7 +6955,7 @@ async fn resolve_remote_destination_for_service_inner(
 /// Tunnel ids allocate disjointly per service via
 /// [`Plan212TunnelIdAllocator`]. A failed provisioning pass fails
 /// atomically (caller tears down staged listeners).
-/// Plan 478 — translates live pool registrations to the local
+/// Translates live pool registrations to the local
 /// endpoint receive ids the data-plane registry, the owner table,
 /// and the bridge projection key on, excluding evicted slots.
 /// Pool registrations key on the creator tunnel id (a distinct
@@ -7245,7 +7245,7 @@ async fn submit_destination_replacement(
 ///
 /// Creator RouterInfo publication is the narrow NetDb-precondition
 /// exception: short-build endpoints reply directly to the creator
-/// (Plan 114 direct-to-creator reply routing), so the creator record
+///, so the creator record
 /// must be resolvable mesh-wide before any build is submitted. The
 /// authority names an explicit floodfill hash and never derives from
 /// a gateway or path role.
@@ -7255,7 +7255,7 @@ pub(crate) enum DestinationDialPurpose {
     OutboundTunnelFirstHop,
     CreatorRouterInfoPublication,
     ServiceLeaseSetPublication,
-    /// Plan 522: the outbound peer-session pool's own dial.
+    /// The outbound peer-session pool's own dial.
     ///
     /// The purpose records why the dial happened, exactly as the
     /// other purposes do. The pool's dial is never a first hop of
@@ -7572,7 +7572,7 @@ mod session_terminal_reselection_tests {
 /// Records one build-hop selection against the bounded per-peer
 /// participation ledger.
 ///
-/// Plan 492: the per-peer participation cap is measured against this
+/// The per-peer participation cap is measured against this
 /// ledger, so a selection that is never recorded would leave the cap
 /// advisory. The coordinator lock is taken and released around the update
 /// only; no lock is held across the caller's `.await`.
@@ -7624,7 +7624,7 @@ async fn ensure_selected_peer_session(
             "selected first hop is absent from the validated RouterInfo store".to_owned(),
         )
     })?;
-    // Plan 519: the dial seam is reached through the narrow publication
+    // The dial seam is reached through the narrow publication
     // capability, so the router's own publication and the service product
     // share one dial path.
     let publication_handle = ssu2_handle.publication_handle();
@@ -7641,7 +7641,7 @@ async fn ensure_selected_peer_session(
     .await
 }
 
-/// Plan 515: dials a named peer through **its own** validated SSU2
+/// Dials a named peer through **its own** validated SSU2
 /// address, so a publication can reach a peer the router has never
 /// dialled.
 ///
@@ -7816,7 +7816,7 @@ async fn await_destination_build_install(
         else {
             continue;
         };
-        // Plan 504 — the live inbound route goes through the
+        // The live inbound route goes through the
         // liveness seam, so an inbound `DeliveryStatus` echo is
         // correlated with the pending liveness test that caused it.
         let routed = crate::tunnel_liveness::route_inbound_with_liveness(
@@ -8164,17 +8164,17 @@ async fn publish_creator_router_info(
         return;
     };
     let our_router_hash = i2pr_netdb::router_hash_from_proto_hash(local_hash);
-    // Plan 503: the creator RouterInfo publication is a `DatabaseStore`, so
+    // The creator RouterInfo publication is a `DatabaseStore`, so
     // the API-version DSM floor applies to it exactly as it applies to a
     // LeaseSet2 publication. A floodfill that publishes no version, an
     // uncomparable version, or a version below the floor is never a target;
     // every refusal is counted by reason and leaves a receipt.
     //
-    // Plan 515: the selection, the store and the delivery are now the
+    // The selection, the store and the delivery are now the
     // **shared** publication path, so the one-shot publication and the
     // router-level refresh cannot disagree about the rule, the envelope
     // or the counting.
-    // Plan 516: the store message is composed by the correlator, with the
+    // The store message is composed by the correlator, with the
     // minted reply token on the wire, so the one-shot publication and the
     // router-level refresh share one builder and one set of rules.
     let mut coordinator =
@@ -8231,7 +8231,7 @@ async fn publish_creator_router_info(
             return;
         }
     };
-    // Plan 519: the shared publication path takes the narrow publication
+    // The shared publication path takes the narrow publication
     // capability, so the one-shot publication and the router's own
     // publication use the same delivery seam.
     let publication_handle = ssu2_handle.publication_handle();
@@ -8643,7 +8643,7 @@ async fn provision_all_service_router_material(
                         }
                     }
                 };
-                // Plan 478: the bootstrap install commits the first
+                // The bootstrap install commits the first
                 // outbound role like every other path. The commit was
                 // previously silent here, so a bootstrap-only run read
                 // as match-without-install in the lane receipts
@@ -8824,7 +8824,7 @@ async fn provision_all_service_router_material(
                     else {
                         continue;
                     };
-                    // Plan 504 — the live inbound route goes through
+                    // The live inbound route goes through
                     // the liveness seam.
                     let routed = crate::tunnel_liveness::route_inbound_with_liveness(
                         coordinator,
@@ -9054,7 +9054,7 @@ async fn provision_all_service_router_material(
                 else {
                     continue;
                 };
-                // Plan 504 — the live inbound route goes through the
+                // The live inbound route goes through the
                 // liveness seam.
                 let routed = crate::tunnel_liveness::route_inbound_with_liveness(
                     coordinator,
@@ -9218,7 +9218,7 @@ async fn provision_all_service_router_material(
     // material so multi-service targets coexist. Failures here
     // fail the provisioning pass atomically (caller tears down).
     //
-    // Plan 213 §C/§7 — server profiles publish their real local
+    // /§7 — server profiles publish their real local
     // LS2 unconditionally so independent routers can initiate
     // toward them through ordinary LeaseSet lookup (Direction B).
     // A server spec carries no configured destination reference
@@ -9250,7 +9250,7 @@ async fn provision_all_service_router_material(
         let Some(reference) = manager.spec_reference_for_service(&spec_id) else {
             continue;
         };
-        // Plan 351 Gate 1 in force: `ServiceTunnelSpec::validate` has
+        // Gate 1 in force: `ServiceTunnelSpec::validate` has
         // already rejected an encrypted-service address on a spec that is
         // not a `delay_open` client, so by the time this loop runs the
         // `EncryptedService` projection can only belong to a spec whose
@@ -9297,7 +9297,7 @@ async fn provision_all_service_router_material(
     Ok(())
 }
 
-/// Plan 351 — provisions one encrypted-service (`.b33`) client target.
+/// Provisions one encrypted-service (`.b33`) client target.
 ///
 /// **This function never returns `Err` and never propagates.** The two
 /// production callers of [`provision_all_service_router_material`] shut
@@ -9329,7 +9329,7 @@ async fn provision_encrypted_service_target(
     // before this function returns. `let _ =` rather than `?` is the point of
     // the function: this is the only place a resolution failure is allowed to
     // stop, and stopping here means exactly one `.b33` service is unavailable.
-    // Plan 381: success records `Resolved` plus the installed inner hash,
+    // Success records `Resolved` plus the installed inner hash,
     // because no status row may stay `None` once the branch has run and the
     // delay-open data path needs the hash to connect through. The shape is
     // deliberately `if let Err(status) = ... .map(...)`: the consumer-caller
@@ -9362,7 +9362,7 @@ async fn provision_encrypted_service_target(
     }
 }
 
-/// Plan 351 — resolves one encrypted-service target and installs its inner
+/// Resolves one encrypted-service target and installs its inner
 /// LeaseSet2 under the **unblinded** destination hash.
 ///
 /// `Err` is always a `EncryptedTargetStatus`, never a `ServiceProductError`,
@@ -9412,7 +9412,7 @@ async fn resolve_encrypted_destination_for_service(
     // of the two it insists on, and the configuration supplies the rest.
     //
     // The lookup secret is *borrowed* as `Option<&str>` through the secret
-    // type's single accessor, which Plan 352's guard pins to exactly one call
+    // type's single accessor, which the guard pins to exactly one call
     // site in the daemon — this one. The credential is **opened** here and
     // nowhere else in the product: this is the single point at which client key
     // material becomes a live value, and it is scoped to this resolution — the
@@ -9433,7 +9433,7 @@ async fn resolve_encrypted_destination_for_service(
     // stack and is dropped with it.
     let mut resolver = EncryptedServiceResolver::default();
     let secret_option = secret.as_ref().and_then(|held| held.as_option());
-    // Plan 380: the branch is selected by what the router holds, not by what
+    // The branch is selected by what the router holds, not by what
     // the address asks for. `begin_authorized` is correct for **both** cases —
     // it delegates to the same builder with the address's own
     // `requires_client_key` flag — so a credential supplied to a `.b33` that
@@ -9646,7 +9646,7 @@ async fn resolve_encrypted_destination_for_service(
                     EncryptedTargetStatus::LeaseSetValidationFailed
                 }
                 EncryptedServiceConsumerError::NotAuthorized => {
-                    // Plan 380: a credential was presented and the record's
+                    // A credential was presented and the record's
                     // layer-1 authorization block refused it. Deliberately the
                     // same status whether the key was wrong or the record was
                     // built for a different client — distinguishing them would
@@ -9671,7 +9671,7 @@ async fn resolve_encrypted_destination_for_service(
     // Step 6 — ordinary validation, then install under the destination hash the
     // inner record itself names. That hash is the service's real Base32
     // address, which is what the rest of the delivery path looks up.
-    // Plan 381: the inner of a validated envelope routinely carries
+    // The inner of a validated envelope routinely carries
     // BLINDED_ON_PUBLICATION (the destination genuinely publishes
     // blinded), so opt into that flag here — after envelope
     // authentication, inner signature verification, and address
@@ -9704,7 +9704,7 @@ async fn resolve_encrypted_destination_for_service(
     Ok(*destination_hash.as_bytes())
 }
 
-/// Bounded lifetime of a type-5 publication window (Plan 337).
+/// Bounded lifetime of a type-5 publication window.
 ///
 /// The outer encrypted-LeaseSet2 record wraps the service's ordinary
 /// LeaseSet2; the window is a publication bound, not a lease duration, and
@@ -9712,7 +9712,7 @@ async fn resolve_encrypted_destination_for_service(
 const ELS2_PUBLICATION_WINDOW_SECONDS: u32 = 600;
 
 /// Builds the `DatabaseStore` a service publishes, and the key it is
-/// addressed at (Plan 337).
+/// addressed at.
 ///
 /// A service that installed encrypted-LeaseSet2 material on the shared
 /// manager publishes a type-5 record at **its own blinded storage key** —
@@ -9726,7 +9726,7 @@ const ELS2_PUBLICATION_WINDOW_SECONDS: u32 = 600;
 /// the same second do not reuse an ElGamal nonce stream; it is a
 /// publication nonce seed, not key material.
 ///
-/// Plan 487 WP4 — the store carries the publication's **reply token**
+/// The store carries the publication's **reply token**
 /// and the reply route (inbound tunnel id plus that tunnel's gateway).
 /// The floodfill answers a store with a nonzero reply token by sending a
 /// `DeliveryStatus` whose message id is the token, addressed to the
@@ -9779,7 +9779,7 @@ fn service_publication_store(
     Ok(message)
 }
 
-/// Plan 212 §13 — server-side local LS2 publication through the
+/// Server-side local LS2 publication through the
 /// existing publication state machine.
 ///
 /// Sends one short-framed DatabaseStore directly to the selected
@@ -9861,7 +9861,7 @@ async fn direct_ls2_store_to_floodfill(
 /// merely to receive replies (their real LS2 rides in Streaming
 /// establishment).
 ///
-/// Plan 213 §C recorded tunnel-composed publication; the
+/// Recorded tunnel-composed publication; the
 /// controlled lane uses the direct short path instead because the
 /// tunneled cells die silently past the first hop on the pinned
 /// reference while direct short stores land and store
@@ -9876,7 +9876,7 @@ async fn publish_service_ls2_for_service(
     options: ServiceProductOptions,
     cancellation: &CancellationToken,
 ) -> Result<(), ServicePublicationError> {
-    // Plan 487 WP5 (Plan 393): the publication intent is reserved
+    // The publication intent is reserved
     // **before** the record is composed. The compose and
     // request-construction failure classes therefore have an intent to
     // release, and every failure path releases exactly one
@@ -9902,7 +9902,7 @@ async fn publish_service_ls2_for_service(
     // The signed store record could not be obtained or composed. The
     // reserved intent is released here.
     //
-    // Plan 487 WP4 — the publication's metadata (reply route,
+    // The publication's metadata (reply route,
     // `published` second, oldest lease expiry, reply token) is
     // derived here and carried into the delivery phase, so the
     // acknowledgement can be correlated back to exactly this
@@ -9930,7 +9930,7 @@ async fn publish_service_ls2_for_service(
                 pending,
             });
         };
-        // Plan 487 WP4 — the reply route is one of **our own** inbound
+        // The reply route is one of **our own** inbound
         // tunnels, taken from the record we are about to publish. The
         // floodfill answers the store with a `DeliveryStatus` addressed
         // to that tunnel, so the acknowledgement returns through our
@@ -9946,7 +9946,7 @@ async fn publish_service_ls2_for_service(
             .map(|lease| u64::from(lease.end_date().as_seconds()).saturating_mul(1000))
             .min()
             .unwrap_or(0);
-        // Plan 487 WP4 — the publication bounds are checked **before**
+        // The publication bounds are checked **before**
         // the record is composed, so a rate-limited or non-monotonic
         // publication never reaches the wire.
         {
@@ -9972,7 +9972,7 @@ async fn publish_service_ls2_for_service(
                 });
             }
         }
-        // Plan 487 WP4 — the publication's message id doubles as the
+        // The publication's message id doubles as the
         // store's reply token, so the floodfill's `DeliveryStatus`
         // correlates back to exactly this publication.
         //
@@ -10007,7 +10007,7 @@ async fn publish_service_ls2_for_service(
                 pending,
             });
         }
-        // Plan 337: the store key is the record's **own** storage key — the
+        // The store key is the record's **own** storage key — the
         // day's blinded key for an encrypted service, the destination hash
         // otherwise — and the floodfill below is selected for whichever it is.
         match service_publication_store(
@@ -10059,7 +10059,7 @@ async fn publish_service_ls2_for_service(
         let coord_guard = destination_tunnels.lock().await;
         let target = DestinationHash::from_hash(store_message.key);
         let routing_key = i2pr_netdb::router_hash_from_destination(target);
-        // Plan 503: the DSM floor applies to the LeaseSet2 publication's
+        // The DSM floor applies to the LeaseSet2 publication's
         // targets. A floodfill that publishes no version, an uncomparable
         // version, or a version below the floor is never a target; every
         // refusal is counted by reason and leaves a receipt.
@@ -10212,7 +10212,7 @@ async fn publish_service_ls2_for_service(
             pending,
         });
     }
-    // Plan 487 WP4 — the store reached the wire. The coordinator entry
+    // The store reached the wire. The coordinator entry
     // is **kept**: it now carries the reply token, and the floodfill's
     // `DeliveryStatus` correlates back to it. The entry is released
     // when the acknowledgement arrives, or reaped by the bounded
@@ -10399,7 +10399,7 @@ mod plan337_publication {
         Arc::new(crate::service_tunnels::ServiceTunnelManager::new(config).expect("manager builds"))
     }
 
-    /// Plan 337: with encrypted-LeaseSet2 material installed, the
+    /// With encrypted-LeaseSet2 material installed, the
     /// publication path files a **type-5** record at the day's **blinded**
     /// storage key — the record's own key, not the destination hash.
     ///
@@ -10462,7 +10462,7 @@ mod plan337_publication {
         assert!(!payload.outer_ciphertext().is_empty());
     }
 
-    /// Plan 337: a service with no installed material publishes its
+    /// A service with no installed material publishes its
     /// ordinary LeaseSet2 at the destination hash, unchanged. The
     /// encrypted branch must not leak into the ordinary path.
     #[test]
@@ -10485,7 +10485,7 @@ mod plan337_publication {
         )
         .expect("ordinary store builds");
         assert_eq!(store.key, destination_hash);
-        // Plan 487 WP4 — the store carries the reply token and the
+        // The store carries the reply token and the
         // inbound reply route, so the floodfill's `DeliveryStatus`
         // returns through one of our own inbound tunnels.
         assert_eq!(store.reply_token, 0x0bad_f00d);

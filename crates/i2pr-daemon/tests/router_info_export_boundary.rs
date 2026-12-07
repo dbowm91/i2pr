@@ -1,4 +1,4 @@
-//! Plan 544's guard -- the router's own RouterInfo export must stay a lab
+//! 'S guard -- the router's own RouterInfo export must stay a lab
 //! handoff and nothing more.
 //!
 //! The lane proves the **naming** property behaviourally: the exported file

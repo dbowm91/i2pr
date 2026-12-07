@@ -1,4 +1,4 @@
-//! Plan 286 Proposal 170 / I2PControl runtime-neutral contract foundation.
+//! Proposal 170 / I2PControl runtime-neutral contract foundation.
 //!
 //! This crate owns the bounded wire/domain contract for the Proposal 170
 //! workstream: JSON-RPC 2.0 envelope semantics, API version 1 authentication
@@ -22,7 +22,7 @@
 //! - Java I2PControl PR 6 head `45bb593000408071dd376b78848fdc246dccd964`.
 //! - i2pd openssl head `2d57d3f6783efbfebde6c5b03f29e6c231a84d6b`.
 //!
-//! Dependency review (Plan 286 §B): `serde` (derive) provides the bounded
+//! Dependency review: `serde` (derive) provides the bounded
 //! structural codec shared with the rest of the workspace; `serde_json`
 //! (`default-features = false`, `std`) provides deterministic JSON envelope
 //! parsing/serialization for the JSON-RPC 2.0 surface. Both are maintained

@@ -1,7 +1,7 @@
-//! Plan 511: the version comparator's component ceiling is **derived** from
+//! The version comparator's component ceiling is **derived** from
 //! a fact the tree holds, not asserted in a prose comment.
 //!
-//! Plan 491 recorded finding **F5**: *"The comparator's four-component
+//! Recorded finding **F5**: *"The comparator's four-component
 //! ceiling is an unstated assumption in the specification's terms."* The
 //! specification's API-version table contains a four-component row
 //! (`0.6.1.10`), but this tree holds only the table's **minimum-peer

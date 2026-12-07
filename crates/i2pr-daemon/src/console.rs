@@ -1,4 +1,4 @@
-//! Plan 356 router-console service: loopback listener and EggServe
+//! Router-console service: loopback listener and EggServe
 //! lifecycle ownership.
 //!
 //! Ownership boundary. The console crate owns the browser application (the

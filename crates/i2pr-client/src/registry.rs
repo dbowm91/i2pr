@@ -1,12 +1,12 @@
 //! Destination runtime, non-secret handle, and bounded router-local registry.
 //!
-//! Plan 120 §3/§4/§11 owns the deterministic destination lifecycle. The runtime
+//! /§4/§11 owns the deterministic destination lifecycle. The runtime
 //! composes the destination identity owner, the destination tunnel pool, the
 //! LeaseSet2 lifecycle, and the bounded payload queues. Readiness is derived
 //! from real usable tunnels: a destination is never `Usable` merely because its
 //! keys exist.
 //!
-//! Plan 166 preserves the router-owned path unchanged and adds a
+//! Preserves the router-owned path unchanged and adds a
 //! capability-oriented client-owned mode that shares one destination
 //! runtime. The router-owned seam still owns the destination signing
 //! private key and at most one `Arc<DestinationIdentity>` allocation; the
@@ -150,7 +150,7 @@ pub struct DestinationRuntime {
     /// Public destination material for client-owned mode. For
     /// router-owned mode the public view is derived from
     /// `identity`; the field is `Some` for both so the ECIES
-    /// dispatcher and the Plan 167 daemon can read the public
+    /// dispatcher and the daemon can read the public
     /// destination without branching.
     public: DestinationPublic,
     /// Client-owned inbound decryption capability. `None` until a
@@ -268,7 +268,7 @@ impl DestinationRuntime {
     }
 
     /// Returns a clone of the shared `Arc<DestinationIdentity>` capability.
-    /// Plan 149 §3 Option A lets the SAM product bridge and the runtime share
+    /// Option A lets the SAM product bridge and the runtime share
     /// one secret allocation: callers that need long-lived identity access
     /// (e.g. the SAM STREAM bridge) clone this `Arc`, never the underlying
     /// `DestinationIdentity`. Returns `None` for client-owned destinations.
@@ -443,7 +443,7 @@ impl DestinationRuntime {
         Ok(())
     }
 
-    /// Builds the lease request material the Plan 167 daemon sends
+    /// Builds the lease request material the daemon sends
     /// to the client when leases approach expiry. The request is
     /// sourced from the destination's real inbound pool; the router
     /// never synthesizes replacement leases for client-owned mode.
@@ -527,7 +527,7 @@ impl DestinationRuntime {
         Ok(tunnel)
     }
 
-    /// Registers the Plan 172 local zero-hop inbound/outbound pair for a
+    /// Registers the local zero-hop inbound/outbound pair for a
     /// client-owned localhost destination.
     ///
     /// The gateway is `ctx.local_router_hash` (the actual local router
@@ -621,7 +621,7 @@ impl DestinationRuntime {
     /// Number of inbound tunnels whose advertised lease still outlives the
     /// rotation horizon at `now_seconds`.
     ///
-    /// Plan 487 WP4: the replenishment counts these, not the raw
+    /// The replenishment counts these, not the raw
     /// registration count. A tunnel whose advertised lease ends inside the
     /// rotation window can no longer carry the lease the destination keeps
     /// advertising, so its replacement must be built **while that tunnel is
@@ -635,7 +635,7 @@ impl DestinationRuntime {
     /// hold its configured inbound target at `now_seconds`.
     ///
     /// The count is the tunnels whose advertised lease still covers the
-    /// rotation horizon (Plan 487 WP4), not the number of live
+    /// rotation horizon, not the number of live
     /// registrations: a tunnel inside the rotation window cannot carry
     /// the lease the destination keeps advertising, so its replacement is
     /// owed while that tunnel is still alive.
@@ -652,7 +652,7 @@ impl DestinationRuntime {
     /// Returns the remote inbound registrations retained by this
     /// destination's pool. Registrations key on the creator tunnel
     /// id; use [`Self::inbound_local_receive`] for the data-plane
-    /// endpoint id (Plan 478).
+    /// endpoint id.
     pub fn inbound_registrations(&self) -> Vec<i2pr_tunnel::TunnelRegistration> {
         self.pool.inbound_registrations()
     }
@@ -660,7 +660,7 @@ impl DestinationRuntime {
     /// Returns the local inbound endpoint receive tunnel id for one
     /// live pool slot, or `None` when the slot holds no live
     /// inbound registration. The data-plane registry, the owner
-    /// table, and the bridge all key on this id (Plan 478).
+    /// table, and the bridge all key on this id.
     pub fn inbound_local_receive(
         &self,
         slot: i2pr_tunnel::TunnelSlot,
@@ -729,8 +729,8 @@ impl DestinationRuntime {
     /// Enqueues an outbound application payload into the bounded queue.
     ///
     /// The payload is accepted for later routing but reported as not routable:
-    /// Plan 120 explicitly forbids injecting plaintext into tunnel delivery as
-    /// a shortcut around the Plan 121 Garlic session layer.
+    /// Explicitly forbids injecting plaintext into tunnel delivery as
+    /// a shortcut around the Garlic session layer.
     pub fn enqueue_outbound(
         &mut self,
         payload: DestinationPayload,
@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn the_inbound_deficit_opens_when_the_lease_enters_the_rotation_window() {
-        // Plan 487 WP4 regression: the destination owes a replacement
+        // Regression: the destination owes a replacement
         // inbound tunnel once its advertised lease enters the rotation
         // window — while the tunnel is still alive, so the advertised
         // lease never dies before the replacement exists. Counting the

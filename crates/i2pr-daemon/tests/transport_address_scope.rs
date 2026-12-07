@@ -1,4 +1,4 @@
-//! Plan 557's lane: the transport address scope is an operator precondition.
+//! 'S lane: the transport address scope is an operator precondition.
 //!
 //! The plan grants exactly two permissions per surface and nothing else. This
 //! lane is the behavioural matrix the plan asks for:

@@ -1,4 +1,4 @@
-//! Plan 554: the LOCAL consumer for an OBEP delivery action.
+//! The LOCAL consumer for an OBEP delivery action.
 //!
 //! A transit OBEP can be told to deliver a reconstructed I2NP message
 //! **locally**. Until this plan the production composition installed no sink,

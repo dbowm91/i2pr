@@ -9,10 +9,10 @@ use thiserror::Error;
 
 /// The maximum age window accepted for a remote `RouterInfo`.
 ///
-/// Plan 103 deliberately uses one shared conservative window for the
+/// Deliberately uses one shared conservative window for the
 /// initial implementation. The current I2P specification leaves the
 /// exact freshness policy to local router policy; pinning this value
-/// keeps NetDB membership deterministic until Plan 104/105 refine
+/// keeps NetDB membership deterministic until refine
 /// reseed-driven vs. live-peer policy. The window mirrors the typical
 /// "one day plus a generous clock skew" posture documented for Java
 /// I2P and i2pd NetDB consumers while keeping eligibility narrow
@@ -32,7 +32,7 @@ pub const DEFAULT_MAX_ENCODED_LEN: usize = 16 * 1024;
 /// The NetDB-tracked SHA-256 RouterHash of a `RouterInfo`.
 ///
 /// The hash is derived from the canonical encoded RouterIdentity bytes
-/// (Plan 103 §1.1). It is the only `Hash` value the NetDB accepts as
+///. It is the only `Hash` value the NetDB accepts as
 /// an identity key.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RouterHash(Hash);
@@ -71,7 +71,7 @@ impl core::fmt::Debug for RouterHash {
 /// Computes the canonical RouterHash for a RouterIdentity by hashing
 /// its canonical encoded representation.
 ///
-/// Plan 103 §1.1 specifies that the hash input is the encoded
+/// Specifies that the hash input is the encoded
 /// RouterIdentity; it is **not** the complete RouterInfo, the signing
 /// key alone, or any debug representation. `i2pr-crypto` already
 /// computes this digest as `router_identity_hash`; the wrapper here
@@ -140,7 +140,7 @@ pub enum RouterInfoValidationError {
 
 /// Caller-supplied freshness policy for `RouterInfo` validation.
 ///
-/// Plan 103 §2.2 requires callers to provide both the policy and the
+/// Requires callers to provide both the policy and the
 /// `now` value used for the freshness comparison. `SystemTime::now()`
 /// must not be called inside the validator; the structure is
 /// intentionally cheap to clone so it can be reused across many
@@ -358,7 +358,7 @@ fn saturating_duration_to_millis(duration: Duration) -> u64 {
 /// ceiling so callers that already trusted the input once do not need
 /// to know the limit.
 ///
-/// Reserved for Plan 104/105 callers; the API is intentionally
+/// Reserved for callers; the API is intentionally
 /// non-default so the static surface stays small.
 #[allow(dead_code)]
 pub fn reencode_router_info(router_info: &RouterInfo) -> Result<Vec<u8>, i2pr_proto::CodecError> {

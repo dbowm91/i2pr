@@ -1,12 +1,12 @@
-//! Plan 498 — the SSU2 introducer (Bob) role owner's relay handoff.
-//! Plan 499 — and the carriage that puts the produced block on the wire.
+//! The SSU2 introducer (Bob) role owner's relay handoff.
+//! And the carriage that puts the produced block on the wire.
 //!
-//! Plan 490 built the role owner and the runtime's relay handoff, and
+//! Built the role owner and the runtime's relay handoff, and
 //! recorded that the daemon's ordinary inbound pump never drained the
 //! handoff: a Relay Request that a peer really sent was decoded,
 //! authenticated and then dropped.
 //!
-//! Plan 498 added the drain. Plan 499 adds the **carriage**: the block the
+//! Added the drain. Plan 499 adds the **carriage**: the block the
 //! role owner produces is put on the session with the peer it is for,
 //! instead of being counted and dropped.
 //!
@@ -68,7 +68,7 @@ const NONCE: u32 = 21;
 
 /// A daemon-side pull seam over a bounded queue.
 ///
-/// Plan 498: this is the *source* half of the drain's seam. It hands the
+/// This is the *source* half of the drain's seam. It hands the
 /// drain relay events; it cannot enqueue into the runtime's relay
 /// channel, and it cannot bypass the role owner's verification — an
 /// event still needs a valid signature from a key the resolver supplies.
@@ -109,7 +109,7 @@ impl IntroducerSignerResolver for MeshSigners {
 
 /// A carriage that records what it was asked to carry.
 ///
-/// Plan 499: the drain's *carriage* half. It records the destination peer
+/// The drain's *carriage* half. It records the destination peer
 /// and the block it was handed, so a row can prove the produced block
 /// reached the carriage with the right destination — and that a carriage
 /// which cannot be performed is counted by reason rather than dropped.
@@ -421,7 +421,7 @@ fn the_drain_is_bounded_per_pass() {
     );
 }
 
-/// Plan 499: the produced block is **carried**, not dropped.
+/// The produced block is **carried**, not dropped.
 ///
 /// The block the role owner produced is put on the session with the peer it
 /// is for. This row proves the destination is the tag's target — the
@@ -461,7 +461,7 @@ fn the_drain_carries_the_produced_intro_to_the_tags_target() {
     );
 }
 
-/// Plan 499: a block that **cannot** be carried is counted by reason.
+/// A block that **cannot** be carried is counted by reason.
 ///
 /// The drain must not fail its caller and must not drop the block without a
 /// trace. The refusal is counted under the runtime's stable reason label,
@@ -507,7 +507,7 @@ fn the_drain_counts_a_carriage_refusal_by_reason() {
     );
 }
 
-/// Plan 498: the daemon's **live** inbound loop drains the relay handoff.
+/// The daemon's **live** inbound loop drains the relay handoff.
 ///
 /// `ServiceProduct::poll_inbound` is not on the live path — the daemon's
 /// own source says so at `service_product.rs` — so the live drain in the

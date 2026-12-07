@@ -1,4 +1,4 @@
-//! Plan 528's lane -- the router's peer-test verdict must not be thrown away.
+//! 'S lane -- the router's peer-test verdict must not be thrown away.
 //!
 //! The tree runs a **complete** three-party SSU2 peer test whose verdict
 //! carries exactly what the third party observed, and then throws every
@@ -401,7 +401,7 @@ async fn a_router_with_no_verdict_asks_nobody() {
 
 #[tokio::test]
 async fn the_corroboration_floor_is_unchanged() {
-    // Plan 528 corrects the **negative** side only. The positive claim is
+    // Corrects the **negative** side only. The positive claim is
     // exactly as strict as it was: three distinct supporting classes are
     // still needed for `Reachable`, and the corroboration floor is still
     // two.

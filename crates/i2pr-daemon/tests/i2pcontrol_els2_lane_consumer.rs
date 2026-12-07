@@ -1,7 +1,7 @@
-//! Plan 381 §WP1 — the **R-side** consumer service, created the way the live
+//! The **R-side** consumer service, created the way the live
 //! ELS2 lane creates it.
 //!
-//! Plan 380 proved that a consumer credential can arrive over I2PControl and be
+//! Proved that a consumer credential can arrive over I2PControl and be
 //! sealed. It did **not** prove that the shape the external lane needs is
 //! constructible at all, and that shape has three constraints the lane cannot
 //! choose its way around:
@@ -22,7 +22,7 @@
 //! live fetch. No row here reaches the network, resolves a destination, or
 //! moves an application payload; a row that did would need the mesh that
 //! `tests/integration/els2/run-i2pd-els2.sh` provides, and that is WP2/WP3.
-//! Nothing in this file is offered in place of Plan 374's rows.
+//! Nothing in this file is offered in place of the rows.
 
 #![forbid(unsafe_code)]
 
@@ -52,7 +52,7 @@ fn plan381_secret_owner() -> Arc<dyn RouterSecretOwner> {
 ///
 /// `authorized` selects between the two shapes the lane exercises: `true` is the
 /// per-client-authorized b33 that requires a credential, `false` the
-/// ordinary one that must keep working without one (Plan 380 invariant 1).
+/// ordinary one that must keep working without one.
 fn plan381_b33(authorized: bool) -> String {
     use i2pr_netdb::BlindingIdentity;
     use i2pr_proto::{B32_BLINDED_SIGTYPE, B32_UNBLINDED_SIGTYPE_RED25519, SigningKeyType};
@@ -102,7 +102,7 @@ fn plan381_psk_credential() -> String {
 
 /// The DH credential as the control surface takes it.
 ///
-/// Plan 380's file uses a fixed literal for the same reason this does: the row
+/// 'S file uses a fixed literal for the same reason this does: the row
 /// is about the create *shape*, and any 32 bytes that satisfy
 /// `EncryptedTargetCredential::parse` exercise it. Deriving a real keypair
 /// here would be a statement about byte order that no row in this file can
@@ -390,7 +390,7 @@ async fn plan381_the_lane_consumer_creates_with_a_dh_credential() {
     );
 }
 
-/// **Plan 380 invariant 1, on the lane's own shape.** `NONE` needs no credential
+/// **Invariant 1, on the lane's own shape.** `NONE` needs no credential
 /// and must keep working. A change that made the credential mandatory would
 /// break the lane's unauthenticated row while every credentialed row stayed
 /// green, which is why this is pinned separately rather than folded in.

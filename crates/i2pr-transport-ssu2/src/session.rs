@@ -1,4 +1,4 @@
-//! Runtime-neutral SSU2 v2 data-phase session (Plan 157).
+//! Runtime-neutral SSU2 v2 data-phase session.
 //!
 //! This module owns the authenticated data phase that consumes Plan
 //! 156's [`crate::state_machine::AuthenticatedSsu2Session`] output:
@@ -212,7 +212,7 @@ pub struct SessionConfig {
     /// The keepalive interval in milliseconds, or `None` to
     /// disable it.
     ///
-    /// Plan 522: a keepalive is a padding-only data packet that
+    /// A keepalive is a padding-only data packet that
     /// requests an immediate ACK, so a session the router has
     /// decided to **hold** stays alive without any I2NP traffic.
     /// The interval must be strictly below the idle timeout, or
@@ -232,7 +232,7 @@ impl SessionConfig {
     }
 }
 
-/// Privacy-safe session diagnostics for Plan 158/161 evidence.
+/// Privacy-safe session diagnostics for evidence.
 ///
 /// Counts only; no payload bytes, token values, raw keys, or endpoint
 /// histories appear here.
@@ -264,10 +264,10 @@ pub struct SessionCounters {
     pub reassembly_bytes: usize,
     /// Reassembly admissions denied or entries dropped on conflict.
     pub reassembly_drops: u64,
-    /// Keepalive packets sealed on the transmit path (Plan 522).
+    /// Keepalive packets sealed on the transmit path.
     pub keepalives_sent: u64,
     /// Sessions ended because a keepalive went unanswered
-    /// (Plan 522).
+    ///.
     pub keepalive_timeouts: u64,
     /// Locally initiated termination, if any.
     pub terminated_local: bool,
@@ -345,7 +345,7 @@ pub enum SessionEvent {
     PeerTest(PeerTestBlock),
     /// An authenticated peer reported the address at which it sees us.
     ///
-    /// Plan 527: the Address block already carries a validated endpoint and
+    /// The Address block already carries a validated endpoint and
     /// the session already decoded it, so the endpoint used to be discarded
     /// here. Without it the router could never compare the observed address
     /// with its own bound address, and could never discover that it is
@@ -398,7 +398,7 @@ pub enum DropReason {
     Terminated,
 }
 
-/// One polled session action for the runtime (Plan 158) to fulfill.
+/// One polled session action for the runtime to fulfill.
 #[derive(Debug)]
 pub enum SessionAction {
     /// Emit one bounded datagram.
@@ -535,19 +535,19 @@ enum QueuedControl {
         valid_packets_received: u64,
         reason: u8,
     },
-    /// One in-session RelayRequest (Plan 160; single-shot, bounded).
+    /// One in-session RelayRequest.
     RelayRequest(RelayRequestBlock),
-    /// One in-session RelayResponse (Plan 160; single-shot, bounded).
+    /// One in-session RelayResponse.
     RelayResponse(RelayResponseBlock),
-    /// One in-session RelayIntro (Plan 160; single-shot, bounded).
+    /// One in-session RelayIntro.
     RelayIntro(RelayIntroBlock),
     /// One in-session RelayTagRequest (block 15; empty body).
     RelayTagRequest,
     /// One in-session RelayTag (block 16; a nonzero tag).
     RelayTag(RelayTagBlock),
-    /// One in-session PeerTest block (Plan 160; single-shot, bounded).
+    /// One in-session PeerTest block.
     PeerTest(PeerTestBlock),
-    /// One in-session Address report (Plan 283; single-shot, bounded).
+    /// One in-session Address report.
     /// Carries the sender's genuine observation of the peer's endpoint;
     /// receivers record it as an authenticated peer observation. The
     /// session layer never emits this unprompted: only the controlled
@@ -562,7 +562,7 @@ enum QueuedControl {
 
 /// An authenticated SSU2 v2 data-phase session.
 ///
-/// Constructed from Plan 156's directional keys plus explicit intro
+/// Constructed from the directional keys plus explicit intro
 /// keys; owns send/receive packet-number state, the bounded replay
 /// window, pending ACK state, RTT/RTO/loss/congestion state,
 /// sent-packet provenance, pending retransmissions, reassembly,
@@ -592,7 +592,7 @@ pub struct Ssu2Session {
     ack_deadline_ms: Option<u64>,
     ack_eliciting_since_ack: u32,
     last_received_eliciting: bool,
-    /// Plan 522 -- an inbound packet asked for an immediate ACK even
+    /// An inbound packet asked for an immediate ACK even
     /// though it carried no ack-eliciting block. The request is
     /// honoured, and the standalone ACK it arms must be allowed to
     /// leave even though the packet was not eliciting.
@@ -623,13 +623,13 @@ pub struct Ssu2Session {
 
     last_send_ms: Option<u64>,
     last_receive_ms: Option<u64>,
-    /// Plan 522 -- the keepalive interval in milliseconds, or
+    /// The keepalive interval in milliseconds, or
     /// `None` when the session sends no keepalive.
     keepalive_interval_ms: Option<u64>,
-    /// Plan 522 -- when the outstanding keepalive was sent, if one
+    /// When the outstanding keepalive was sent, if one
     /// is unanswered. Any inbound packet clears it.
     keepalive_pending_since_ms: Option<u64>,
-    /// Plan 522 -- the time a session that has not yet sent or
+    /// The time a session that has not yet sent or
     /// received anything was anchored, so its first keepalive
     /// still fires and it still has a liveness deadline.
     keepalive_armed_ms: Option<u64>,
@@ -671,7 +671,7 @@ impl Ssu2Session {
         if config.max_payload_bytes < constants::MIN_POST_HEADER_BYTES + 16 {
             return Err(SessionError::LocalPolicyDenied);
         }
-        // Plan 522: the keepalive's own unanswered deadline must
+        // The keepalive's own unanswered deadline must
         // fall strictly before the session's idle timeout, or the
         // two would disagree about when the session dies.
         if let Some(interval) = config.keepalive_interval_ms
@@ -747,7 +747,7 @@ impl Ssu2Session {
     /// Returns whether an inbound datagram is addressed to this session
     /// without mutating any session state or diagnostic counters.
     ///
-    /// Plan 158's runtime receive loop calls this to route short-header
+    /// 'S runtime receive loop calls this to route short-header
     /// datagrams to the owning session before invoking the mutating
     /// [`Ssu2Session::receive_datagram`]. Trial deprotection uses the
     /// session's own intro/`k_header_2` pair, so an unrelated session
@@ -1020,7 +1020,7 @@ impl Ssu2Session {
 
     /// Queues one single-shot NewToken control for transmission.
     ///
-    /// Plan 158 uses this so a responder can hand a one-use token to an
+    /// Uses this so a responder can hand a one-use token to an
     /// authenticated peer for a future handshake (the token itself is
     /// issued from the runtime's bounded [`crate::token::TokenStore`];
     /// this queue only carries the announced value). Like path
@@ -1064,7 +1064,7 @@ impl Ssu2Session {
         Ok(())
     }
 
-    /// Queues one single-shot in-session RelayRequest (Plan 160).
+    /// Queues one single-shot in-session RelayRequest.
     ///
     /// Like path controls, the block is emitted once on the next
     /// transmit; a lost control packet is not automatically retried.
@@ -1081,7 +1081,7 @@ impl Ssu2Session {
         Ok(())
     }
 
-    /// Queues one single-shot in-session RelayResponse (Plan 160).
+    /// Queues one single-shot in-session RelayResponse.
     pub fn queue_relay_response(&mut self, block: RelayResponseBlock) -> Result<(), SessionError> {
         if self.is_terminated() {
             return Err(SessionError::Terminated);
@@ -1094,7 +1094,7 @@ impl Ssu2Session {
         Ok(())
     }
 
-    /// Queues one single-shot in-session RelayIntro (Plan 160).
+    /// Queues one single-shot in-session RelayIntro.
     pub fn queue_relay_intro(&mut self, block: RelayIntroBlock) -> Result<(), SessionError> {
         if self.is_terminated() {
             return Err(SessionError::Terminated);
@@ -1141,7 +1141,7 @@ impl Ssu2Session {
         Ok(())
     }
 
-    /// Queues one single-shot in-session PeerTest block (Plan 160).
+    /// Queues one single-shot in-session PeerTest block.
     pub fn queue_peer_test(&mut self, block: PeerTestBlock) -> Result<(), SessionError> {
         if self.is_terminated() {
             return Err(SessionError::Terminated);
@@ -1154,7 +1154,7 @@ impl Ssu2Session {
         Ok(())
     }
 
-    /// Queues one single-shot in-session Address report (Plan 283).
+    /// Queues one single-shot in-session Address report.
     ///
     /// Same bounds as every other queued control: refused on a
     /// terminated session and past the control-queue ceiling. The
@@ -1502,7 +1502,7 @@ impl Ssu2Session {
             combined.append(&mut padded);
             plaintext = combined;
         }
-        // Plan 522: the keepalive forces the immediate-ACK flag, so
+        // The keepalive forces the immediate-ACK flag, so
         // the peer answers it and the session can tell a lost
         // keepalive from a peer that stopped answering. A packet that
         // carries no ack-eliciting block never asks for an ACK of its
@@ -1588,7 +1588,7 @@ impl Ssu2Session {
     /// Records inbound activity and clears any outstanding
     /// keepalive.
     ///
-    /// Plan 522: **any** inbound packet proves the peer is alive,
+    /// **Any** inbound packet proves the peer is alive,
     /// so an outstanding keepalive is answered by any traffic and
     /// not only by the ACK the keepalive asked for.
     fn note_inbound_activity(&mut self, now_ms: u64) {
@@ -1599,7 +1599,7 @@ impl Ssu2Session {
     /// Seals one keepalive: a padding-only data packet that
     /// requests an immediate ACK.
     ///
-    /// Plan 522: the reference's keepalive is a twenty-byte padding
+    /// The reference's keepalive is a twenty-byte padding
     /// block with the immediate-ACK flag set and no I2NP message at
     /// all (`libi2pd/SSU2Session.cpp:269`). The immediate-ACK
     /// request is what makes the keepalive *observable*: both
@@ -1846,7 +1846,7 @@ impl Ssu2Session {
             self.mark_received(packet_number, ack_eliciting, now_ms, header.immediate_ack());
         self.note_inbound_activity(now_ms);
         self.counters.packets_received = self.counters.packets_received.saturating_add(1);
-        // Plan 522: the flag says whether an ACK was actually armed,
+        // The flag says whether an ACK was actually armed,
         // which is no longer the same question as whether the packet
         // carried an ack-eliciting block: the specification's own
         // immediate-ACK request arms one either way.
@@ -2050,7 +2050,7 @@ impl Ssu2Session {
             self.arm_ack(now_ms, immediate);
             true
         } else if immediate_requested {
-            // Plan 522: the specification's immediate-ACK request is
+            // The specification's immediate-ACK request is
             // honoured even when the packet carries no ack-eliciting
             // block. Both pinned references honour it unconditionally
             // -- i2pd marks the session as having received data
@@ -2725,7 +2725,7 @@ impl Ssu2Session {
             // piggybacks on the next eliciting transmit. The one
             // exception is the specification's own immediate-ACK
             // request, which the peer made explicitly and which the
-            // pinned references answer (Plan 522).
+            // pinned references answer.
             if (self.last_received_eliciting || self.immediate_ack_requested)
                 && let Some((datagram, message_ids, fragments)) =
                     self.poll_transmit_fragments_traced(now_ms)
@@ -2741,7 +2741,7 @@ impl Ssu2Session {
                 });
             }
         }
-        // Plan 522 -- the keepalive's unanswered deadline.
+        // The keepalive's unanswered deadline.
         //
         // The deadline comes first. The keepalive refreshes the
         // session's **send** timestamp, so the idle timeout above
@@ -2762,7 +2762,7 @@ impl Ssu2Session {
             actions.push(SessionAction::Terminate { reason: 14 });
             return actions;
         }
-        // Plan 522 -- the keepalive itself.
+        // The keepalive itself.
         //
         // It is emitted only when the poll has not already
         // produced a transmit, because the session's single
@@ -2813,7 +2813,7 @@ impl Ssu2Session {
         if let (Some(send), Some(receive)) = (self.last_send_ms, self.last_receive_ms) {
             candidates.push(send.max(receive).saturating_add(self.idle_timeout_ms));
         }
-        // Plan 522: the keepalive's fire time and its unanswered
+        // The keepalive's fire time and its unanswered
         // deadline are the runtime's timers too, so the keepalive
         // rides the **existing** session scheduler.
         if let Some(interval) = self.keepalive_interval_ms {
@@ -3277,7 +3277,7 @@ mod tests {
         // The session stays usable afterwards.
         assert!(!bob.is_terminated());
     }
-    // -- Plan 522: the outbound session keepalive -------------------------
+    // -- The outbound session keepalive -------------------------
 
     /// Builds a paired Alice/Bob session with the given keepalive
     /// interval on Alice only, so the pair is asymmetric on purpose:

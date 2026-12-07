@@ -1,7 +1,7 @@
-//! Plan 185 exploratory tunnel live two-daemon-pair integration.
+//! Exploratory tunnel live two-daemon-pair integration.
 //!
 //! Spins up two daemon-owned SSU2 services against each other on
-//! loopback, then drives the Plan 185 exploratory build
+//! loopback, then drives the exploratory build
 //! coordinator end-to-end:
 //!
 //! 1. dial an authenticated SSU2 session between the two daemons;
@@ -836,7 +836,7 @@ fn peer_id_from_hash_round_trip() {
     assert_eq!(peer, PeerId::from_hash(hash));
 }
 
-// ---- Plan 188 reference-shaped reply paths -------------------------------
+// ---- Reference-shaped reply paths -------------------------------
 // The two tests below prove the coordinator consumes the exact
 // shapes exact-pinned i2pd 2.61.0 emits (see
 // `plans/implementation/mixed-router-interop/188-m6-short-build-reply-interop-corrective.md` §2 and the

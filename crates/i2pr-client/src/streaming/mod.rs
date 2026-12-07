@@ -1,11 +1,11 @@
 //! Minimal I2P Streaming core.
 //!
-//! Plan 123 owns the first reliable bidirectional byte-stream API in
+//! Owns the first reliable bidirectional byte-stream API in
 //! `i2pr`. The streaming layer is destination-scoped: each local
 //! destination owns one [`StreamingManager`] that mediates every
 //! outbound and inbound streaming connection. The streaming layer never
 //! owns sockets or network primitives; it composes with Plan 122's
-//! destination routing for outbound composition and Plan 122's inbound
+//! destination routing for outbound composition and the inbound
 //! dispatch for inbound routing.
 //!
 //! # Layering

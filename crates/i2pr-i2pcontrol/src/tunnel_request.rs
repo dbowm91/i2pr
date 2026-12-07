@@ -1,4 +1,4 @@
-//! Plan 289 TunnelManager request envelope: exact wire shape for the
+//! TunnelManager request envelope: exact wire shape for the
 //! seven lifecycle actions.
 //!
 //! Wire form (named params beside `Token`) uses the canonical Proposal
@@ -161,7 +161,7 @@ fn canonical_option(key: &str) -> Option<&'static str> {
         "TotalPeriod" => Some("total_period"),
         "TotalBanTime" => Some("total_ban_time"),
         "ProxyAuth" => Some("proxy_auth"),
-        // Plan 342: the seven canonical outproxy fields, added as a complete
+        // The seven canonical outproxy fields, added as a complete
         // set or not at all. The daemon's `SUPPORTED_342_OPTIONS` mask plus
         // the whole-block rule in `build_control_spec` refuse a partial
         // block, because a tunnel that parses and stores a proxy list with
@@ -180,7 +180,7 @@ fn canonical_option(key: &str) -> Option<&'static str> {
         "AllowAccept" => Some("allow_accept"),
         "AllowInternalSSL" => Some("allow_internal_ssl"),
         "MultiHoming" => Some("multihoming"),
-        // Plan 334: the Proposal 170 LeaseSet block. `OptionalLookup` is the
+        // The Proposal 170 LeaseSet block. `OptionalLookup` is the
         // single lookup secret the ELS2 specification defines, and
         // `leaseset_password` is its canonical i2pr slot.
         "OptionalLookup" => Some("leaseset_password"),
@@ -338,7 +338,7 @@ pub fn decode_tunnel_request(
                 {
                     return Err(TunnelRequestError::ValueOverBound(key.to_owned()));
                 }
-                // Plan 380: the typed i2pr extension seam.
+                // The typed i2pr extension seam.
                 //
                 // This branch sits ahead of `canonical_option` because the extension is not a
                 // Proposal option and must never be treated as one. It replaces the historical
@@ -508,7 +508,7 @@ pub fn decode_tunnel_request(
                     options_seen = true;
                     continue;
                 }
-                // Plan 334: `LeaseSetClientAuths` is the one Proposal 170
+                // `LeaseSetClientAuths` is the one Proposal 170
                 // option whose wire type is an array. It is decoded into
                 // bounded, individually validated entries and then carried in
                 // the bounded durable encoding, so the rest of the pipeline
@@ -694,7 +694,7 @@ pub fn decode_tunnel_request(
             return Err(TunnelRequestError::TooManyOptions);
         }
     }
-    // Plan 334: the LeaseSet security block is a *cross-field* constraint, so
+    // The LeaseSet security block is a *cross-field* constraint, so
     // it is validated only once every Proposal field for this action has been
     // decoded. Doing it here means an illegal mode/secret/list combination is
     // rejected by the envelope, before the daemon can mirror, persist, or
@@ -703,7 +703,7 @@ pub fn decode_tunnel_request(
     // The error names the mode and never a secret value, so a rejection is
     // actionable without echoing the lookup secret or any client key.
     //
-    // Plan 381: the ELS2 *consumer* shape bypasses this publisher block. A
+    // The ELS2 *consumer* shape bypasses this publisher block. A
     // client that consumes a `.b33` publishes nothing, so `leaseset_password`
     // participates in deriving the lookup key, not a publication — the same
     // exemption the daemon's `is_encrypted_consumer` already applies

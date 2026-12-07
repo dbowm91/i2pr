@@ -1,8 +1,8 @@
-//! Plan 532 — the router answers a relay introduction when it is the target.
+//! The router answers a relay introduction when it is the target.
 //!
 //! The SSU2 relay protocol has three roles. The **introducer** answers a
 //! relay request and forwards an introduction. The **requester** asks an
-//! introducer to reach a peer it cannot reach directly (Plan 531). The
+//! introducer to reach a peer it cannot reach directly. The
 //! **target** is the peer that is reached: it receives the introduction,
 //! verifies it, and **answers** it.
 //!
@@ -32,7 +32,7 @@
 //!
 //! The owner holds **no task**, **no timer**, **no listener** and **no
 //! socket**. The daemon's product tick drives it, exactly as it drives
-//! Plan 531's requester owner and Plan 524's introducer owner, and the
+//! 'S requester owner and the introducer owner, and the
 //! runtime owns the sockets, the session, the bounded tables and the
 //! transport's verification.
 //!
@@ -72,7 +72,7 @@ pub enum RelayTargetRefusal {
     RequesterUnparsableAddress,
     /// The requester's SSU2 address names no introduction key.
     RequesterNoIntroKey,
-    /// Plan 536: this router has no usable validated store.
+    /// This router has no usable validated store.
     ///
     /// It is a fact about **this router**, not about the requester: the
     /// router could not read the requester's record at all. It is counted
@@ -101,7 +101,7 @@ pub enum RelayTargetRefusal {
     StagingRefused,
     /// The responder's token store refused the establishment token.
     ///
-    /// Plan 533. The accept's token is issued by the runtime's **own**
+    /// The accept's token is issued by the runtime's **own**
     /// responder table, and that table is the only authority on a
     /// presented token. A refusal here is a **local** condition about
     /// this router's table, never a fact about the requester.
@@ -400,7 +400,7 @@ pub fn read_requester_material(
 /// The source the relay target role reads a requester's validated
 /// material from.
 ///
-/// Plan 536: the target role needs **one named peer's** record, and the
+/// The target role needs **one named peer's** record, and the
 /// read must not hold the router's NetDB lock across the answer. The
 /// source is the seam. A source may read from the validated store
 /// directly, or it may read it under a **short** lock and release that
@@ -432,13 +432,13 @@ impl RelayTargetMaterialSource for i2pr_netdb::RouterInfoStore {
     }
 }
 
-/// Plan 536 - the **production** material source.
+/// The **production** material source.
 ///
 /// The router's validated `RouterInfoStore` is the bootstrap's, and the
 /// bootstrap's mutex is the router's NetDB lock. The target role needs one
 /// named peer's record, so the read is taken under that lock and the guard
 /// is **released before the read returns**: the accept is then signed and
-/// staged with no lock held, exactly as Plan 533's establishment task does
+/// staged with no lock held, exactly as the establishment task does
 /// for the same store.
 ///
 /// Without a bootstrap, or with a poisoned lock, the source refuses. That
@@ -574,7 +574,7 @@ fn answer_introduction(
     };
     // The establishment token is issued by the runtime's **own**
     // responder table and bound to the requester's exact source address
-    // (Plan 533). That table is the only authority on a presented token:
+    //. That table is the only authority on a presented token:
     // the requester's dial presents this value and the responder consumes
     // it. A token the daemon drew for itself would be in no table, and the
     // responder would refuse it as unknown.

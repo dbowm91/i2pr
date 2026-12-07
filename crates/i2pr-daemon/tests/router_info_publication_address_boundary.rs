@@ -1,4 +1,4 @@
-//! Plan 520's structural guard for the router's own published address.
+//! 'S structural guard for the router's own published address.
 //!
 //! The router publishes its own RouterInfo to the network. Plan 520 gives
 //! that record an address a peer can **qualify**: the direct SSU2 form,
@@ -37,7 +37,7 @@
 //! Every rule has an **inverted probe**: a mutation that must be reported. A
 //! rule with no probe is a rule nobody has shown to fire.
 //!
-//! **Plan 558 re-derivation (2026-12-06).** Four of the rules below were
+//! **Re-derivation (2026-12-06).** Four of the rules below were
 //! written against an owner that had exactly one half per question. Plan 558
 //! added an NTCP2-carrying form to each half, and the owner's plain entry
 //! points now **forward** to those forms, so the calls the rules name moved
@@ -328,7 +328,7 @@ fn item_body(code: &str, signature: &str) -> Option<String> {
 /// Collects the bodies that are **reachable** from `root` by the owner's own
 /// forwarding, as one text.
 ///
-/// Plan 558 split each of the owner's halves into a plain entry point and a
+/// Split each of the owner's halves into a plain entry point and a
 /// form that also carries the NTCP2 authority. A rule that asserts "the
 /// owner does X" must therefore follow the owner's forwarding, and it must
 /// do so **in the direction the owner wrote it**: the walk starts at the
@@ -419,12 +419,12 @@ fn check_the_daemon_holds_no_copy_of_the_publication_rule(owner: &str) -> Option
             ));
         }
     }
-    // Plan 525: the runtime answers **which form** the router publishes, so
+    // The runtime answers **which form** the router publishes, so
     // the owner must ask the runtime for the composed form. Asking for one
     // form alone would publish the direct address and never the
     // introducer-only one.
     //
-    // Plan 558 re-derivation: the plain entry point now forwards to the form
+    // Re-derivation: the plain entry point now forwards to the form
     // that also carries the NTCP2 authority, so the ask sits one link
     // further in. The rule follows the owner's own forwarding and fails
     // closed on a broken chain -- an owner that asks for one form alone
@@ -521,7 +521,7 @@ fn check_the_family_capability_is_carried(runtime: &str, transport: &str) -> Opt
     let Some(material) = item_body(&runtime_code, "pub fn publication_material") else {
         return Some("the runtime's publication material is absent".to_owned());
     };
-    // Plan 526 moved the capability composition into its own helper so the
+    // Moved the capability composition into its own helper so the
     // role letter could be composed in one place. The invariant is
     // unchanged -- the material carries the family capability -- so the
     // rule follows the composition to wherever it now lives, and it is
@@ -563,8 +563,8 @@ fn check_the_family_capability_is_carried(runtime: &str, transport: &str) -> Opt
 /// publishes the same bytes.
 fn check_the_record_is_installed_and_published(composition: &str, owner: &str) -> Option<String> {
     let owner_code = code_view(owner);
-    // Plan 526 split the owner's **apply** half from its **ask** half, and
-    // Plan 558 split each half again into a plain entry point and a form
+    // Split the owner's **apply** half from its **ask** half, and
+    // Split each half again into a plain entry point and a form
     // that also carries the NTCP2 authority. The invariant is unchanged --
     // the owner installs the record it built -- and the rule is
     // **stronger**: it walks the owner's own forwarding, so a call that sits
@@ -582,7 +582,7 @@ fn check_the_record_is_installed_and_published(composition: &str, owner: &str) -
     if !path.contains("install_local_router_info(") {
         return Some("the owner must install the record it built".to_owned());
     }
-    // Plan 558: a record that carries an NTCP2 address is installed through
+    // A record that carries an NTCP2 address is installed through
     // the **scoped** form and through no other, so the form that checks the
     // address against the bound endpoint and the operator's scope is not
     // optional. Both arms are counted: one plain form and one scoped form,
@@ -658,7 +658,7 @@ fn check_the_expiry_withdraws_the_address(owner: &str) -> Option<String> {
     if !build.contains(".build(published, options)") {
         return Some("the withdrawal must build the record with no address".to_owned());
     }
-    // Plan 558 re-derivation: the decision moved behind the owner's own
+    // Re-derivation: the decision moved behind the owner's own
     // forwarding, and the withdrawal now carries the NTCP2 authority. The
     // authority is not cosmetic here: it is what lets the owner **recognise**
     // the dual record it published on the previous cycle, so a withdrawal
@@ -705,7 +705,7 @@ fn check_the_daemon_records_no_reachability_signal(
 /// The owner is a boolean and a fixed set of counters. It runs on the
 /// publication's own task and adds no infrastructure of its own.
 ///
-/// Plan 558 re-derivation. The ban was spelled `std::net`, and Plan 558 gave
+/// Re-derivation. The ban was spelled `std::net`, and Plan 558 gave
 /// the owner a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
 /// which the runtime's scoped install form checks the signed record against.
 /// An address **value** is not a socket, and `AGENTS.md`'s exact-`Host` rule
@@ -966,7 +966,7 @@ pub fn refresh(&self, bundle: &RouterIdentityBundle, service: &Ssu2RuntimeServic
             .is_some_and(|reason| reason.contains("must not hold a copy")),
         "a daemon copy of the rule must be reported: {reason:?}"
     );
-    // Plan 525: an owner that asks for one form alone never publishes the
+    // An owner that asks for one form alone never publishes the
     // introducer-only address, so it must be reported as well.
     let single_form = "\
 pub fn refresh(&self, bundle: &RouterIdentityBundle, service: &Ssu2RuntimeService, now_ms: u64) -> SelfPublicationOutcome {
@@ -1081,7 +1081,7 @@ fn compose() {
     let outcome = self_publication.refresh(&bundle, handle.service(), now_ms);
 }
 ";
-    // Plan 558: the fixture carries **both** install forms, so this probe
+    // The fixture carries **both** install forms, so this probe
     // reaches the ordering half of the rule. A fixture missing the scoped
     // form would be reported one assertion earlier, and the ordering would
     // then have no probe at all.
@@ -1213,7 +1213,7 @@ fn install_local_router_info_inner(&self, encoded: Vec<u8>, wall_now_ms: u64) ->
     );
 }
 
-/// Plan 558: the scoped form is the only form that checks a dual record, so
+/// The scoped form is the only form that checks a dual record, so
 /// an owner that installs one through the plain form must be reported. The
 /// fixture reaches the install with every other assertion satisfied.
 #[test]
@@ -1245,7 +1245,7 @@ fn compose() {
     );
 }
 
-/// Plan 558: a withdrawal that drops the operator's publication authority
+/// A withdrawal that drops the operator's publication authority
 /// could never withdraw a dual record -- the owner would not recognise the
 /// record it published itself -- so it must be reported.
 #[test]
@@ -1275,7 +1275,7 @@ fn build_record(&self, bundle: &RouterIdentityBundle, material: Option<&Ssu2Publ
     );
 }
 
-/// Plan 558: the narrowed ban still refuses a socket. The address-value
+/// The narrowed ban still refuses a socket. The address-value
 /// allow-set is what changed, and it changes nothing about this.
 #[test]
 fn the_guard_reports_an_owner_that_names_a_socket_type() {
@@ -1299,7 +1299,7 @@ struct RawSsu2Config {
     );
 }
 
-/// Plan 558: the allow-set is asserted, not assumed. A `std::net` path that
+/// The allow-set is asserted, not assumed. A `std::net` path that
 /// is neither an address value nor named by the socket ban -- a resolver
 /// trait, here -- is still refused.
 #[test]

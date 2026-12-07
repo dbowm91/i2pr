@@ -1,4 +1,4 @@
-//! Plan 254 live transit ingress owner: the bounded runtime seam that
+//! Live transit ingress owner: the bounded runtime seam that
 //! drives the controlled [`TransitIngressGate`] from the real
 //! authenticated SSU2/router-I2NP inbound path.
 //!
@@ -190,7 +190,7 @@ pub enum TransitDataDisposition {
     CreatorOwned,
     /// Transit was disabled; the caller keeps its existing path.
     Disabled,
-    /// Plan 492: the participation posture refused the relay. The cell was
+    /// The participation posture refused the relay. The cell was
     /// dropped closed: the share limit is enforced, not advisory.
     ParticipationRefused(TransitRefusalReason),
     /// Transit forwarded one cell; the value carries the bounded
@@ -228,7 +228,7 @@ pub enum TransitDataDisposition {
 
 /// Non-secret typed evidence for one forwarded transit data cell.
 ///
-/// Plan 256 data-plane rows bind to these routing facts: the
+/// Data-plane rows bind to these routing facts: the
 /// receive tunnel id must resolve the accepted registration and
 /// the output must address the expected next router/tunnel. No
 /// cell bytes cross this boundary.
@@ -299,7 +299,7 @@ pub enum LiveBuildOutcome {
     /// Creator correlation precedes transit; the existing
     /// coordinator behavior is preserved.
     CreatorBypass,
-    /// Plan 492: the participation posture refused the request. The
+    /// The participation posture refused the request. The
     /// refusal is typed and counted by the participation owner; the
     /// request never reached the transit data plane.
     ParticipationRefused(TransitRefusalReason),
@@ -345,7 +345,7 @@ pub struct TransitBuildEvidence {
     /// Terminal delivery outcome observed on the router seam.
     pub delivery: RouterDeliveryOutcome,
     /// Non-secret typed bandwidth disposition copied from the
-    /// runtime-neutral transaction (Plan 257 work package E).
+    /// runtime-neutral transaction.
     /// Fatal inputs carry the empty (absent) summary.
     pub bandwidth: i2pr_tunnel::TransitBandwidthSummary,
 }
@@ -456,7 +456,7 @@ pub enum LiveGatewayOutcome {
     /// per-cell delivery failures (explicit, no retry).
     /// `receive_tunnel` is the gateway tunnel id the ingress
     /// addressed, so lane evidence can bind each delivery to the
-    /// accepted registration (Plan 256 section 8).
+    /// accepted registration.
     Delivered {
         /// Cells accepted by the router seam.
         delivered: usize,
@@ -515,7 +515,7 @@ pub enum LiveInboundOutcome {
 pub type TransitLocalSink =
     Box<dyn FnMut(&i2pr_tunnel::RouterDeliveryAction) -> Result<(), TransitLiveError> + Send>;
 
-/// Plan 508: the number of creator-correlated facts the owner holds.
+/// The number of creator-correlated facts the owner holds.
 ///
 /// The counts are the observable evidence that the facts are bounded over
 /// the router's lifetime rather than growing with every build the router
@@ -530,14 +530,14 @@ pub struct CreatorCorrelationCounts {
     pub gateways: usize,
 }
 
-/// Plan 508: the creator-correlated facts the live owner must bypass,
+/// The creator-correlated facts the live owner must bypass,
 /// with their expiries.
 ///
 /// The facts are bounded by their expiry, so membership is a question about
 /// **now** and not about the set. The wrapper owns that question once, so
 /// a use site cannot consult a fact without consulting its expiry.
 ///
-/// The membership test is spelled `contains`, so Plan 492's dispatch-order
+/// The membership test is spelled `contains`, so the dispatch-order
 /// guard -- whose rule is that the creator correlation check precedes the
 /// participation posture and the transit dispatch -- still names exactly
 /// the check it names today, and that guard is left byte-identical.
@@ -563,7 +563,7 @@ impl<K: Ord> CreatorFacts<K> {
     /// Returns whether the fact is recorded **and still live** at
     /// `now_seconds`.
     ///
-    /// Plan 508: the comparison floors the clock, so a fact is honoured for
+    /// The comparison floors the clock, so a fact is honoured for
     /// at least as long as its expiry allows. That is the safe direction:
     /// the bypass is a decline, and a fact kept one second too long only
     /// makes the owner decline traffic it could have relayed.
@@ -575,7 +575,7 @@ impl<K: Ord> CreatorFacts<K> {
 
     /// Returns whether the fact is recorded and still live at `now_ms`.
     ///
-    /// Plan 508: the millisecond clock is floored to seconds here, so the
+    /// The millisecond clock is floored to seconds here, so the
     /// comparison the use sites make is always in the **safe** direction: a
     /// fact is honoured for at least as long as its expiry allows. The
     /// bypass is a decline, and a fact kept one second too long only makes
@@ -602,11 +602,11 @@ impl<K: Ord> Default for CreatorFacts<K> {
 }
 
 /// The actual live authenticated SSU2/router-I2NP inbound owner for
-/// controlled transit (Plan 254 work packages C–G).
+/// controlled transit.
 ///
 /// Default construction is transit-disabled; the owner is enabled through
 /// [`Self::enable`], which the controlled tests/qualification do directly
-/// and Plan 502's production composition does behind the operator's
+/// and the production composition does behind the operator's
 /// default-off `[transit] participation` opt-in.
 /// No public RouterInfo advertisement, no second socket or event
 /// loop, no public config surface. Creator/service ownership probes
@@ -624,7 +624,7 @@ pub struct TransitLiveOwner<R> {
     creator_data: CreatorFacts<u32>,
     creator_gateways: CreatorFacts<u32>,
     local_sink: Option<TransitLocalSink>,
-    /// Plan 492: the operator-opted participation posture the transit path
+    /// The operator-opted participation posture the transit path
     /// is admitted against.
     participation: TransitParticipationBinding,
 }
@@ -672,7 +672,7 @@ where
     /// Installs the controlled transit service **and** the participation
     /// posture it is admitted against.
     ///
-    /// Plan 492: there is exactly one way for the transit path to admit
+    /// There is exactly one way for the transit path to admit
     /// work, and it is through the participation posture. A disabled
     /// posture refuses every request with a typed reason, so installing the
     /// transit machinery without a posture cannot relay anything.
@@ -707,7 +707,7 @@ where
     /// Records a creator-correlated `(peer, message_id)` build the
     /// live owner must bypass.
     ///
-    /// Plan 508: the fact carries an **expiry**, derived from the
+    /// The fact carries an **expiry**, derived from the
     /// coordinator's own bounds, so the set is bounded over the router's
     /// lifetime instead of growing with every build the router performs.
     /// Re-installing a fact refreshes its expiry.
@@ -721,7 +721,7 @@ where
     /// The expiry, in seconds, of a creator-correlated fact installed at
     /// `now_ms`.
     ///
-    /// Plan 508: the window is the coordinator's own bound, and the ceiling
+    /// The window is the coordinator's own bound, and the ceiling
     /// keeps the stored second no earlier than the true millisecond expiry, so
     /// a fact is never declined before it has expired. The rounding is always
     /// in the **safe** direction: the bypass is a decline, and a fact kept one
@@ -737,7 +737,7 @@ where
     /// Records a creator/service-owned TunnelData receive id that
     /// must never reach transit.
     ///
-    /// Plan 508: the fact carries an **expiry**.
+    /// The fact carries an **expiry**.
     pub fn install_creator_data(&mut self, tunnel_id: u32, now_ms: u64) {
         self.creator_data
             .insert(tunnel_id, Self::creator_expiry_seconds(now_ms));
@@ -746,7 +746,7 @@ where
     /// Records a creator/service-owned TunnelGateway tunnel id that
     /// must bypass transit.
     ///
-    /// Plan 508: the fact carries an **expiry**.
+    /// The fact carries an **expiry**.
     pub fn install_creator_gateway(&mut self, tunnel_id: u32, now_ms: u64) {
         self.creator_gateways
             .insert(tunnel_id, Self::creator_expiry_seconds(now_ms));
@@ -754,7 +754,7 @@ where
 
     /// Drops the creator-correlated facts that have expired.
     ///
-    /// Plan 508: the sweep reclaims the memory the facts occupy. It rides
+    /// The sweep reclaims the memory the facts occupy. It rides
     /// the pump tick that already installs them, so the owner gains no
     /// second timer and no second task.
     ///
@@ -772,7 +772,7 @@ where
 
     /// Returns the number of creator-correlated facts the owner holds.
     ///
-    /// Plan 508: the counts are the observability seam the retention
+    /// The counts are the observability seam the retention
     /// lane reads. They carry counts only.
     pub fn creator_correlation_counts(&self) -> CreatorCorrelationCounts {
         CreatorCorrelationCounts {
@@ -1098,7 +1098,7 @@ where
                 LiveBuildOutcome::DisabledReserved,
             ));
         }
-        // Plan 492: the participation posture is consulted **after** the
+        // The participation posture is consulted **after** the
         // creator correlation check and **before** the transit dispatch, so
         // the documented order (creator/service first, transit second,
         // unknown fail-closed) is unchanged and a refused request never
@@ -1199,7 +1199,7 @@ where
                 if self.cancellation.is_cancelled() {
                     return Ok(LiveInboundOutcome::Data(TransitDataDisposition::Dropped));
                 }
-                // Plan 492: the share is charged **before** the cell leaves
+                // The share is charged **before** the cell leaves
                 // this router. A cell the posture cannot pay for is dropped
                 // closed: the share limit is enforced, not advisory, and it
                 // never grows past the limit.
@@ -1365,7 +1365,7 @@ where
         }
         // Every emitted cell shares the registration's committed
         // next tuple; the first cell's facts name the whole
-        // ingress (Plan 260 receipt-tuple binding). An empty
+        // ingress. An empty
         // forward vector cannot name a tuple, so it fails closed
         // as a drop rather than fabricating routing facts.
         let Some(first) = forwards.first() else {
@@ -1387,9 +1387,9 @@ where
     /// Delivers one OBEP semantic action through the existing daemon
     /// seams: LOCAL via the installed bounded sink, ROUTER via
     /// bounded direct router delivery, TUNNEL via canonical
-    /// TunnelGateway delivery with a Plan 262 self-loop arm.
+    /// TunnelGateway delivery with a self-loop arm.
     ///
-    /// Plan 262 work package D2/D3: when a decoded OBEP TUNNEL
+    /// Work package D2/D3: when a decoded OBEP TUNNEL
     /// action targets the local router itself
     /// (`action.target_router == local_router_hash`), the daemon
     /// takes `action.tunnel_id` and the already reconstructed
@@ -1468,7 +1468,7 @@ where
     }
 
     /// Local self-loop for a decoded OBEP TUNNEL action whose
-    /// target router is this router itself (Plan 262 WP D2).
+    /// target router is this router itself.
     ///
     /// Takes the already reconstructed standard I2NP bytes and the
     /// addressed tunnel id and enters the same source-neutral

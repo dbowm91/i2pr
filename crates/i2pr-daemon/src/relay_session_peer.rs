@@ -1,9 +1,9 @@
-//! Plan 534 — the local observation of a peer this router reached through a
+//! The local observation of a peer this router reached through a
 //! relay.
 //!
 //! ## Why the observation exists
 //!
-//! Plan 533 gave the requester the **establishment**: the requester now holds
+//! Gave the requester the **establishment**: the requester now holds
 //! an authenticated session with the peer it reached through a relay. What
 //! the router still could not do was **use** that peer. The product's
 //! tunnel-build route draws its peer from the peer-profile store's policy

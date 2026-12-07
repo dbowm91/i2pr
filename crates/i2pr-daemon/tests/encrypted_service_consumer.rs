@@ -1,4 +1,4 @@
-//! Plan 349: the encrypted-LeaseSet2 consumer lifecycle, through its production owner.
+//! The encrypted-LeaseSet2 consumer lifecycle, through its production owner.
 //!
 //! # What this is for
 //!
@@ -14,7 +14,7 @@
 //!
 //! Nothing here reaches a network. The owner is deliberately transport-agnostic: it hands the
 //! caller a blinded storage key and expects a `DatabaseStore` back. The live cross-router
-//! proof is Plan 347's re-attempt.
+//! proof is the re-attempt.
 
 use i2pr_client::encrypted_leaseset::{EncryptedLeaseSet2Publisher, generate_client_dh_keypair};
 use i2pr_crypto::RouterIdentityBundle;

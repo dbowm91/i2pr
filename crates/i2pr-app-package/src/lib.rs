@@ -527,7 +527,7 @@ fn verify_archive<R: Read + io::Seek>(
         let file = archive
             .by_index(index)
             .map_err(|_| PackageError::InvalidArchive)?;
-        // Plan 487 WP6 (zip 9): the entry name is now fallible.
+        // (Zip 9): the entry name is now fallible.
         let name = file
             .name()
             .map_err(|_| PackageError::InvalidArchive)?

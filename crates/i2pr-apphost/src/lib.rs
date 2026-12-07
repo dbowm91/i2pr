@@ -1,4 +1,4 @@
-//! Plan 369 §D — `i2pr-apphost`: bounded direct-exec application supervisor.
+//! `I2pr-apphost`: bounded direct-exec application supervisor.
 //!
 //! # What this process is
 //!
@@ -228,7 +228,7 @@ pub struct ResolvedLaunch {
 /// would accept a root containing a symlink that points anywhere on the
 /// filesystem.
 pub fn resolve_command(request: &LaunchRequest) -> Result<ResolvedLaunch, ApphostError> {
-    // Re-check the Plan 369 gate independently of `LaunchRequest::decode`.
+    // Re-check the gate independently of `LaunchRequest::decode`.
     // The decode path already enforces it; this is the second check that makes
     // the refusal a property of *this* crate rather than an inherited
     // precondition, so a future caller cannot reach exec without passing it.

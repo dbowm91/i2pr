@@ -1,4 +1,4 @@
-//! Plan 115 canonical production I2NP bridge for short tunnel-build
+//! Canonical production I2NP bridge for short tunnel-build
 //! messages.
 //!
 //! Work package B of [`plans/implementation/exploratory-tunnels/115-qualified-independent-short-build-consumption-and-external-delivery.md`](../../../plans/implementation/exploratory-tunnels/115-qualified-independent-short-build-consumption-and-external-delivery.md)

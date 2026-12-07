@@ -1,6 +1,6 @@
 //! Tunnel fragment descriptors and bounded reassembly.
 //!
-//! Plan 116 §3.4, §13-§14 own the runtime-neutral fragment
+//! §13-§14 own the runtime-neutral fragment
 //! representation and the bounded reassembler the local inbound
 //! endpoint and outbound endpoint use.
 //!
@@ -989,7 +989,7 @@ mod tests {
         r.insert(k, follow(0x9ABC, 1, true, &[0x55_u8; 8])).unwrap();
     }
 
-    // Plan 116 T1 acceptance tests. Exact duplicates must be true
+    // Acceptance tests. Exact duplicates must be true
     // no-ops for memory accounting, expiry refresh, and aggregate
     // budget admission.
 
@@ -1211,7 +1211,7 @@ mod tests {
         assert_eq!(r.len(), before_len);
     }
 
-    // Plan 116 F4 tests for delivery-instruction retention. The
+    // Tests for delivery-instruction retention. The
     // tests below exercise the `insert_with_delivery` API and
     // assert that:
     //  - the first-fragment delivery instruction survives a
@@ -1313,7 +1313,7 @@ mod tests {
         assert_eq!(outcome.delivery, None);
     }
 
-    // Plan 116 T2 acceptance tests. First-fragment delivery
+    // Acceptance tests. First-fragment delivery
     // metadata must participate in duplicate identity, follow-on
     // fragments must never carry delivery instructions, and
     // conflicting delivery must invalidate the affected partial

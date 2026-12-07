@@ -1,4 +1,4 @@
-//! Plan 491 private-mesh lane: API-version floors and peer eligibility.
+//! Private-mesh lane: API-version floors and peer eligibility.
 //!
 //! The lane drives the router's own policy over a private mesh of peers that
 //! publish *different* API versions, and asserts the two obligations the

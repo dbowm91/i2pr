@@ -1,4 +1,4 @@
-//! Plan 531's lane — the router must reach a peer through its introducer.
+//! 'S lane — the router must reach a peer through its introducer.
 //!
 //! The tree implements the SSU2 relay protocol's **introducer** side and
 //! the **target's** tag acquisition, but the **requester** side was

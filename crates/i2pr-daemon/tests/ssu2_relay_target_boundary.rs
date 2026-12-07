@@ -1,4 +1,4 @@
-//! Plan 532's guard -- the router must answer a relay introduction when it
+//! 'S guard -- the router must answer a relay introduction when it
 //! is the target.
 //!
 //! The tree implemented the SSU2 relay protocol's introducer side and the

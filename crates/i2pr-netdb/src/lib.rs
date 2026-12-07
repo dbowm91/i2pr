@@ -1,7 +1,7 @@
 //! Runtime-neutral RouterInfo validation, local NetDB foundation, and
 //! local signed RouterInfo construction for `i2pr`.
 //!
-//! This crate is part of the Plan 103 child of Plan 102. It owns the
+//! This crate is part of the child of Plan 102. It owns the
 //! first stateful router-information subsystem: cryptographic and
 //! temporal RouterInfo validation, RouterHash derivation/binding, a
 //! bounded in-memory store with deterministic

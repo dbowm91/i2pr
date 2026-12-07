@@ -1,4 +1,4 @@
-//! Plan 123 deterministic local two-destination streaming trajectory.
+//! Deterministic local two-destination streaming trajectory.
 //!
 //! This integration test drives two local destinations end-to-end
 //! through the minimal Streaming core using a virtual wire. It covers:
@@ -133,7 +133,7 @@ fn complete_syn_handshake(
 }
 
 /// Convenience helper that wires up two destinations, completes
-/// the Plan 125 §6/§7 SYN / SYN-response handshake, and returns the
+/// the §6/§7 SYN / SYN-response handshake, and returns the
 /// resulting pair of managers plus their connection ids.
 ///
 /// The handshake returns `ConnectionId` values for both sides; both
@@ -320,7 +320,7 @@ fn plan123_full_two_destination_trajectory() {
             send_stream_id,
             receive_stream_id,
         } => {
-            // Plan 125 §5: the originator SYN uses sendStreamId = 0.
+            // The originator SYN uses sendStreamId = 0.
             assert_eq!(send_stream_id, 0);
             assert!(receive_stream_id != 0);
             connection_id
@@ -809,7 +809,7 @@ fn plan123_corrupt_signature_is_rejected() {
 #[test]
 fn plan123_64_hex_router_hash_used_for_remote_destination() {
     // The remote destination key uses the 32-byte destination hash as a
-    // 64-lowercase-hex string in Plan 122's router-hash contract; here
+    // 64-lowercase-hex string in the router-hash contract; here
     // we just verify the remote_destination_hash is exactly 32 bytes.
     let alice_dest = build_destination(1515);
     let remote = remote_for(&alice_dest);

@@ -1,4 +1,4 @@
-//! Plan 157 data-phase trajectories through paired sessions.
+//! Data-phase trajectories through paired sessions.
 //!
 //! Every test here is deterministic: fixed transcript secrets, fixed
 //! connection IDs and intro keys, caller-supplied clocks, and
@@ -1145,7 +1145,7 @@ fn two_sessions_isolate_pressure() {
 
 #[test]
 fn cell_sized_tunneldata_reassembles_across_two_fragments() {
-    // Plan 478: a 1037-byte type-18 message (9-byte header + 1028
+    // A 1037-byte type-18 message (9-byte header + 1028
     // body, the exact shape of a tunneled build cell) must
     // reassemble end to end across two polls.
     let (mut alice, mut bob) = paired_sessions();

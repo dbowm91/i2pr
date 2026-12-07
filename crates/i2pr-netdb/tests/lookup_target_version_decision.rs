@@ -1,12 +1,12 @@
-//! Plan 509 — the lookup target is **not** version-gated: the executable
+//! The lookup target is **not** version-gated: the executable
 //! proof.
 //!
-//! Plan 503 recorded as a Medium finding that *the router still asks a
+//! Recorded as a Medium finding that *the router still asks a
 //! below-floor floodfill for a lookup*, and left it open because extending
 //! the floor to the lookup path would change which floodfills the router can
 //! ask at all — a product decision, and therefore a plan-of-record's work.
 //!
-//! Plan 509 makes that decision: **the lookup target is not version-gated.**
+//! Makes that decision: **the lookup target is not version-gated.**
 //! The decision rests on three claims about the *real* lookup path, and this
 //! file proves all three:
 //!

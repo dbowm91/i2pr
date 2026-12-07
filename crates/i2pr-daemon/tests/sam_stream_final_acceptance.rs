@@ -1,9 +1,9 @@
-//! Plan 151 §§6–9 + §13 — SAM 3.1 final acceptance black-box suite.
+//! §§6–9 + §13 — SAM 3.1 final acceptance black-box suite.
 //!
 //! This is the focused final-acceptance evidence for sibling-stream
 //! isolation, slow-peer boundedness, the deterministic fault matrix,
 //! CLOSE/RESET lifecycle, and default-log hygiene. Like the canonical
-//! Plan 149 suite, every test drives behavior through SAM TCP and raw
+//! Suite, every test drives behavior through SAM TCP and raw
 //! bytes only after listener startup:
 //!
 //! - helpers open `tokio::net::TcpStream`s and speak SAM commands;
@@ -250,7 +250,7 @@ async fn accept_stream(address: SocketAddr, session_id: &str) -> (TcpStream, Str
 
 /// Establishes one bidirectional stream pair. SESSION CREATE and
 /// STREAM CONNECT/ACCEPT share one socket per session (the proven
-/// Plan 149 path), so no separate control socket exists: dropping a
+/// Path), so no separate control socket exists: dropping a
 /// returned socket closes its stream, and the last close tears the
 /// session down through the normal attachment-release path.
 async fn establish_pair(address: SocketAddr) -> (TcpStream, TcpStream) {
@@ -506,7 +506,7 @@ async fn plan151_sibling_streams_isolate_close_one() {
     let pub_b = session_create(&mut client_b, "beta", &priv_b).await;
 
     // Stream one uses the session sockets themselves (the proven
-    // Plan 149 same-socket path); stream two uses fresh sockets
+    // Same-socket path); stream two uses fresh sockets
     // against the same live sessions. The pairs are established
     // SEQUENTIALLY: ACCEPT/CONNECT completion order is
     // scheduler-dependent, so racing both pairs at once could bind
@@ -623,7 +623,7 @@ async fn plan151_sibling_streams_isolate_close_one() {
     shutdown_and_assert_baselines(&state, scope, parent).await;
 }
 
-/// Plan 485 — sequential streams reuse one live session across a
+/// Sequential streams reuse one live session across a
 /// zero-attachment gap. Unlike the sibling tests above (Plan 149
 /// same-socket path), the session control sockets stay open in
 /// control mode on dedicated sockets while streams run on fresh

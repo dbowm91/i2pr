@@ -8,9 +8,9 @@
 //! - a bounded pre-SYN unknown-stream reorder buffer,
 //! - the outbound transport request queue the runtime adapter drains.
 //!
-//! # Wire-level handshake (Plan 125 §6 / §7)
+//! # Wire-level handshake
 //!
-//! Plan 125 owns a real SYN / SYN-response lifecycle:
+//! Owns a real SYN / SYN-response lifecycle:
 //!
 //! ```text
 //! originator (A):
@@ -264,7 +264,7 @@ struct OutboundPacket {
 /// Application bytes delivered in order by one processed inbound
 /// packet. Surfaced through [`StreamingManager::drain_delivered`] so
 /// the runtime adapter can hand the original byte order to the
-/// application (Plan 129 §8 reorder contract).
+/// application.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeliveredApplicationBytes {
     /// Connection that received the bytes.
@@ -323,7 +323,7 @@ pub struct StreamingManager {
     /// keep flowing on transport state. The accounting itself is
     /// retained as the application-visible backpressure signal.
     pending_bytes_by_connection: BTreeMap<ConnectionId, usize>,
-    /// Connections whose peer is currently choked (Plan 487 WP1).
+    /// Connections whose peer is currently choked.
     ///
     /// A choke is asserted when the connection's inbound buffer is
     /// full and an inbound payload had to be dropped, and is carried
@@ -353,7 +353,7 @@ pub struct StreamingManager {
     /// (`rejected > 0`) and "only control arrived"
     /// (`payload_bytes_admitted == 0`).
     data_packet_ingress: DataPacketIngressAccounting,
-    /// Plan 487 WP2 **ACK-generated** stage counters.
+    /// **ACK-generated** stage counters.
     ack_generation: AckGenerationAccounting,
 }
 
@@ -424,7 +424,7 @@ impl StreamingManager {
     }
 
     /// Returns the cumulative count of listener-backlog entries
-    /// evicted for age (Plan 486). Counts only.
+    /// evicted for age. Counts only.
     pub fn backlog_evicted(&self) -> u64 {
         self.backlog_evicted
     }
@@ -449,19 +449,19 @@ impl StreamingManager {
         self.data_packet_ingress
     }
 
-    /// Returns the Plan 487 WP2 ACK-generation accounting snapshot
+    /// Returns the WP2 ACK-generation accounting snapshot
     /// (counts only).
     pub fn ack_generation(&self) -> AckGenerationAccounting {
         self.ack_generation
     }
 
-    /// Plan 487 WP2: an acknowledgement was **produced** (armed) in
+    /// An acknowledgement was **produced** (armed) in
     /// response to received DATA.
     fn note_ack_generated(&mut self) {
         self.ack_generation.generated = self.ack_generation.generated.saturating_add(1);
     }
 
-    /// Plan 487 WP2: an acknowledgement was **transmitted** (turned
+    /// An acknowledgement was **transmitted** (turned
     /// into a packet).
     fn note_ack_transmitted(&mut self) {
         self.ack_generation.transmitted = self.ack_generation.transmitted.saturating_add(1);
@@ -488,7 +488,7 @@ impl StreamingManager {
         self.data_packet_ingress.rejected = self.data_packet_ingress.rejected.saturating_add(1);
     }
 
-    /// Plan 487 WP2: the **manager-arrival** stage. Incremented once
+    /// The **manager-arrival** stage. Incremented once
     /// per inbound packet that reached the application receive window
     /// as new data.
     fn note_data_arrived(&mut self) {
@@ -574,7 +574,7 @@ impl StreamingManager {
         let connection_id = ConnectionId::new(self.next_connection_id);
         self.next_connection_id = self.next_connection_id.saturating_add(1);
         let local_receive_stream_id = self.allocate_inbound_stream_id();
-        // Plan 125 §5: originator SYN uses `sendStreamId = 0` until
+        // Originator SYN uses `sendStreamId = 0` until
         // the peer supplies the id via the SYN response.
         let request = self.build_syn_packet(
             local_dest,
@@ -603,11 +603,11 @@ impl StreamingManager {
             .insert(local_receive_stream_id, connection_id);
         self.outbound_packets.insert(connection_id, BTreeMap::new());
 
-        // Plan 125 §6: the connection is created in `OutboundSynSent`
+        // The connection is created in `OutboundSynSent`
         // state. It does NOT transition to Established here; that
         // happens after the peer supplies a signed SYN response.
         //
-        // Plan 478 §6: track the originator SYN for retransmission
+        // Track the originator SYN for retransmission
         // like any other signed packet. Without this the first SYN
         // is single-shot: a single loss anywhere on the path fails
         // the whole CONNECT with a timeout, and the sweep has
@@ -844,7 +844,7 @@ impl StreamingManager {
     /// receive window so the bound scales with the negotiated profile;
     /// no new configuration surface and no wire change.
     ///
-    /// Plan 487 WP1: reaching this cap no longer gates the
+    /// Reaching this cap no longer gates the
     /// acknowledgement. It is the bound on the *inbound buffer*: an
     /// in-order payload that would exceed it is dropped, the peer is
     /// choked, and the acknowledgement keeps flowing. This matches the
@@ -869,7 +869,7 @@ impl StreamingManager {
     /// Returns whether the connection's inbound buffer is full: its
     /// undrained delivered bytes reached the per-connection cap.
     ///
-    /// Plan 487 WP1: this is the *drop* bound, not an acknowledgement
+    /// This is the *drop* bound, not an acknowledgement
     /// gate. The acknowledgement is emitted regardless; the bound
     /// decides whether an in-order inbound payload is admitted to the
     /// application and whether the peer is choked.
@@ -878,7 +878,7 @@ impl StreamingManager {
     }
 
     /// Returns whether the peer of `connection_id` is currently
-    /// choked (Plan 487 WP1). Read-only non-secret diagnostic.
+    /// choked. Read-only non-secret diagnostic.
     pub fn is_choking(&self, connection_id: ConnectionId) -> bool {
         self.choking_connections.contains(&connection_id)
     }
@@ -908,7 +908,7 @@ impl StreamingManager {
     /// Processes a streaming payload envelope received from the
     /// transport. The envelope is the protocol-6 client payload frame
     /// that wraps every inbound streaming packet. The envelope's wire
-    /// ports are authoritative (Plan 130 §8): the caller cannot
+    /// ports are authoritative: the caller cannot
     /// redirect a delivery to another listener.
     pub fn process_inbound_envelope(
         &mut self,
@@ -947,7 +947,7 @@ impl StreamingManager {
     /// and `destination_port` arguments are the **wire** I2P ports
     /// decoded from the client payload; they select the listener for
     /// an inbound SYN and are validated against the established port
-    /// tuple otherwise (Plan 130 §8).
+    /// tuple otherwise.
     ///
     /// The packet header is peeked first to route the packet; the full
     /// strict decode then runs with the option context the route
@@ -1023,7 +1023,7 @@ impl StreamingManager {
             // handler rejection, or acceptance) is attributed against
             // the same arrival count.
             self.note_syn_response_observed();
-            // Plan 131 §7 D2: validate the decoded ClientPayload
+            // Validate the decoded ClientPayload
             // source/destination ports against the outbound
             // connection established by `connect()`. The wire
             // response must arrive on the exact port tuple our SYN
@@ -1079,7 +1079,7 @@ impl StreamingManager {
         // connection before the full strict decode supplies its option
         // context.
         //
-        // Plan 478 data-phase attribution: accounting starts at the
+        // Data-phase attribution: accounting starts at the
         // peek classification so every outcome below (unknown
         // connection, port-tuple mismatch, decode failure, handler
         // rejection, or acceptance) is attributed against the same
@@ -1098,7 +1098,7 @@ impl StreamingManager {
             }
         };
 
-        // Plan 130 §8 E3: established traffic must carry the exact
+        // Established traffic must carry the exact
         // port tuple fixed by the handshake. A mismatched delivery is
         // rejected without corrupting connection state.
         let tuple_ok = self
@@ -1286,7 +1286,7 @@ impl StreamingManager {
             .insert(local_receive_stream_id, connection_id);
         self.outbound_packets.insert(connection_id, BTreeMap::new());
 
-        // Plan 130 §8 E2: listener selection follows the reference
+        // Listener selection follows the reference
         // I2P demultiplexer contract. The wire `destination_port` is
         // authoritative: an exact listener wins; otherwise a listener
         // explicitly bound to the wildcard port 0 (`PORT_ANY`)
@@ -1357,7 +1357,7 @@ impl StreamingManager {
         now_ms: u64,
         _rng: &mut R,
     ) -> Result<TransportSendRequest, StreamingManagerError> {
-        // Plan 130 §8 E3: the accept path may not redirect the stream
+        // The accept path may not redirect the stream
         // to a different port tuple than the SYN established.
         {
             let conn = self
@@ -1477,7 +1477,7 @@ impl StreamingManager {
         if let Some(max) = remote_max {
             conn.set_remote_advertised_max_payload(max);
         }
-        // Plan 125 §6 / Plan 128 §12: peer receive stream id is the
+        // / Plan 128 §12: peer receive stream id is the
         // `receiveStreamId` the SYN response supplied; set it on the
         // outbound connection before transitioning to Established.
         // Negotiated payload max is `min(local, remote)`.
@@ -1576,7 +1576,7 @@ impl StreamingManager {
             })?;
         }
 
-        // Plan 487 WP1: the inbound-buffer bound is evaluated before
+        // The inbound-buffer bound is evaluated before
         // the connection borrow so the acknowledgement contract stays
         // independent of it. The bound is a *drop* bound, never an
         // acknowledgement gate.
@@ -1588,7 +1588,7 @@ impl StreamingManager {
             .get_mut(&connection_id)
             .ok_or(StreamingManagerError::UnknownConnection)?;
 
-        // Plan 129 §10/§11: control flags first, then delivery.
+        // /§11: control flags first, then delivery.
         // A CLOSE received while Established moves the connection to
         // `ClosingRemote` (draining); a CLOSE received while the
         // local side already sent its own CLOSE (`ClosingLocal`)
@@ -1609,7 +1609,7 @@ impl StreamingManager {
             let _ = conn.reset(now_ms);
         }
 
-        // Plan 130 §7 D1: acknowledgement information is present
+        // Acknowledgement information is present
         // whenever the packet semantics carry it. Numeric zero is a
         // valid cumulative ACK (it acknowledges sequence 0); only the
         // NO_ACK flag suppresses processing. The previous
@@ -1622,7 +1622,7 @@ impl StreamingManager {
             let observation = conn.receive_ack(packet.ack_through, &packet.nacks, now_ms);
             let _ = observation;
             if let Some(tracked) = self.outbound_packets.get_mut(&connection_id) {
-                // NACK-aware clearing (Plan 130 §7 D4): sequences the
+                // NACK-aware clearing: sequences the
                 // receiver explicitly NACKed stay tracked so their
                 // retransmission records survive; everything else at
                 // or below ack_through is cleared.
@@ -1643,7 +1643,7 @@ impl StreamingManager {
             }
         }
 
-        // Plan 130 §6 C2: sequence 0 without SYNCHRONIZE is the
+        // Sequence 0 without SYNCHRONIZE is the
         // plain-ACK control form (or a hostile seq-0 data attempt).
         // It never enters the application receive window: no
         // delivery, no reorder buffering, no delivered-count advance,
@@ -1651,7 +1651,7 @@ impl StreamingManager {
         // an ACK-of-ACK loop).
         let plain_ack_form = packet.sequence_num == 0 && !packet.flags.synchronize();
         let mut decision_opt = None;
-        // Plan 487 WP1: an in-order payload that would push the
+        // An in-order payload that would push the
         // connection's inbound buffer past its cap is **dropped**
         // rather than admitted, and the peer is choked. The packet is
         // not admitted to the receive window, so the acknowledgement
@@ -1680,7 +1680,7 @@ impl StreamingManager {
         }
 
         let state = conn.state();
-        // Plan 130 §7 D3/D5: newly received data — delivered in order
+        // /D5: newly received data — delivered in order
         // OR accepted into the reorder buffer — schedules (or keeps)
         // one coalescing standalone ACK per connection with a bounded
         // deadline, so reorder feedback reaches the peer without
@@ -1688,7 +1688,7 @@ impl StreamingManager {
         // drops do not extend any deadline; a terminated connection
         // never retains a pending standalone ACK.
         //
-        // Plan 152 D2: duplicates DO schedule an immediate coalesced
+        // Duplicates DO schedule an immediate coalesced
         // ACK. The previous "duplicates never re-arm" rule stranded
         // the sender's window permanently after a single standalone-
         // ACK loss (retransmits were deduplicated silently with no
@@ -1716,7 +1716,7 @@ impl StreamingManager {
             received_new_data && connection_active && packet.options.delay_requested == Some(0);
         let _ = conn;
 
-        // Plan 478 data-phase attribution: the arriving packet's
+        // Data-phase attribution: the arriving packet's
         // application payload was admitted by the receive window
         // (in-order delivery or reorder-buffer admission; duplicates,
         // plain ACKs, and terminated connections admit nothing).
@@ -1724,7 +1724,7 @@ impl StreamingManager {
         // the lane can split "payload arrived" from "only control
         // arrived" without touching payload material.
         if received_new_data {
-            // Plan 487 WP2: the **manager-arrival** stage. The packet
+            // The **manager-arrival** stage. The packet
             // reached the application receive window as new data.
             self.note_data_arrived();
             self.note_data_payload_admitted(packet.payload.len() as u64);
@@ -1735,7 +1735,7 @@ impl StreamingManager {
         }
 
         if received_duplicate && connection_active && !terminated {
-            // Plan 487 WP2: a duplicate re-arms the acknowledgement, so
+            // A duplicate re-arms the acknowledgement, so
             // it counts as a produced acknowledgement too.
             self.note_ack_generated();
             self.pending_acks
@@ -1744,7 +1744,7 @@ impl StreamingManager {
                 .or_insert(now_ms);
         }
 
-        // Plan 487 WP1: the dropped-payload path asserts the choke and
+        // The dropped-payload path asserts the choke and
         // still acknowledges. The reference implementations send an
         // acknowledgement when they drop an overflow packet; neither
         // withholds one because the local application has not drained.
@@ -1767,9 +1767,9 @@ impl StreamingManager {
             // immediate ack); otherwise the reference default delayed-
             // ACK deadline applies.
             //
-            // Plan 487 WP1: the acknowledgement is a function of
+            // The acknowledgement is a function of
             // transport state, never of local application drain. The
-            // Plan 152 D1 condition that suppressed an immediate
+            // Condition that suppressed an immediate
             // request while the connection held more undrained bytes
             // than its cap is removed: the reference implementations
             // acknowledge on receipt even when their inbound buffer is
@@ -1781,7 +1781,7 @@ impl StreamingManager {
             // choking the peer, never by withholding the
             // acknowledgement.
             if delay_requested_now {
-                // Plan 487 WP2: the acknowledgement was **produced**
+                // The acknowledgement was **produced**
                 // (armed) in response to the received DATA.
                 self.note_ack_generated();
                 let request = self.build_simple_ack_request(connection_id);
@@ -1794,7 +1794,7 @@ impl StreamingManager {
                 } else {
                     now_ms.saturating_add(self.config.delayed_ack_ms)
                 };
-                // Plan 487 WP2: the acknowledgement was **produced**
+                // The acknowledgement was **produced**
                 // (armed) in response to the received DATA. The peer
                 // is now owed an acknowledgement; whether it becomes a
                 // packet is the next stage.
@@ -1808,7 +1808,7 @@ impl StreamingManager {
 
         // Surface in-order delivered payloads (including reorder
         // buffer drains) so the adapter observes the original byte
-        // order (Plan 129 §8).
+        // order.
         if let Some(crate::streaming::recv_window::RecvWindowDecision::Delivered {
             delivered,
             ..
@@ -1843,7 +1843,7 @@ impl StreamingManager {
     /// the [`TransportSendRequest`] carrying the serialized data packet
     /// ready for the runtime to dispatch.
     ///
-    /// Plan 131 §7 D1: the connection owns its I2P port tuple after
+    /// The connection owns its I2P port tuple after
     /// the handshake completes. The `local_port` / `remote_port`
     /// parameters are therefore treated only as **assertions** — if
     /// they do not match the connection-stored tuple, the call fails
@@ -1852,7 +1852,7 @@ impl StreamingManager {
     /// outbound queue state mutates. The wire ClientPayload ports
     /// always come from the stored connection.
     ///
-    /// Plan 131 §8 E1: oversized writes are rejected **before**
+    /// Oversized writes are rejected **before**
     /// sequence allocation, send-window mutation, retransmit
     /// tracking, or outbound queue mutation. A rejected write
     /// therefore consumes no sequence and creates no state.
@@ -1902,7 +1902,7 @@ impl StreamingManager {
             ));
         }
 
-        // 5. Validate send-window capacity (Plan 131 §8 E1). The
+        // 5. Validate send-window capacity. The
         //    window state is still untouched here; only the next
         //    `enqueue_send` will mutate it on success.
         if conn.send_window().evaluate(payload.len()) == SendWindowDecision::Backpressure {
@@ -1932,7 +1932,7 @@ impl StreamingManager {
         // highest received sequence, plus any bounded
         // missing-sequence NACKs).
         //
-        // Plan 487 WP1: the piggyback is never suppressed. Plan 152 D1
+        // The piggyback is never suppressed. Plan 152 D1
         // replaced it with `FLAG_NO_ACK` while the connection held
         // more undrained bytes than its cap, which coupled the
         // acknowledgement to local application drain and diverged
@@ -1941,11 +1941,11 @@ impl StreamingManager {
         // reference implementations never withhold it. The bound is
         // preserved by the drop-and-choke path on the receive side.
         //
-        // Plan 487 WP1: a congested connection's peer is choked with
+        // A congested connection's peer is choked with
         // the reference's `DELAY_REQUESTED` vocabulary on this packet
         // instead of the piggybacked acknowledgement being withheld.
         let (flags, option_bytes) = self.build_choke_option(connection_id);
-        // Plan 487 WP2: the **ACK-generated** stage, and its negative
+        // The **ACK-generated** stage, and its negative
         // control. A data packet always piggybacks the real
         // acknowledgement view; it must never carry `NO_ACK`.
         if ack_through > 0 || !ack_nacks.is_empty() {
@@ -2024,7 +2024,7 @@ impl StreamingManager {
             .insert(sequence, outbound);
         self.outbound_queue.push_back(request.clone());
         // The piggybacked acknowledgement state always satisfies any
-        // pending standalone ACK. Plan 487 WP1: the Plan 152 D1
+        // pending standalone ACK. Plan 487 WP1: the D1
         // exception (a `NO_ACK` packet under drain gating left the
         // deadline in place) is gone with the gate itself.
         self.pending_acks.remove(&connection_id);
@@ -2039,7 +2039,7 @@ impl StreamingManager {
     /// (`0x000A`, CLOSE | SIGNATURE_INCLUDED) with the raw signature
     /// as the final option field; FROM is not included.
     ///
-    /// Plan 129 §10 graceful-close policy: calling this from
+    /// Graceful-close policy: calling this from
     /// `Established` begins the local close (`ClosingLocal`) and the
     /// side stays there until the peer's CLOSE response arrives over
     /// the reverse destination path. Calling this from
@@ -2047,7 +2047,7 @@ impl StreamingManager {
     /// emits the required CLOSE response and completes the local
     /// half of the shutdown.
     ///
-    /// Plan 131 §7 D1: the connection owns its I2P port tuple. The
+    /// The connection owns its I2P port tuple. The
     /// `local_port` / `remote_port` parameters are asserted against
     /// the stored tuple; mismatches fail closed before any state
     /// transition. Plan 131 §8 E3 extends the same guard to CLOSE
@@ -2103,7 +2103,7 @@ impl StreamingManager {
             .connections
             .get(&connection_id)
             .ok_or(StreamingManagerError::UnknownConnection)?;
-        // Plan 130 §6 C1: CLOSE is an ordinary message in the stream
+        // CLOSE is an ordinary message in the stream
         // sequence space (only plain ACKs and retransmissions are
         // exempt), so it allocates the next sequence number.
         let sequence_num = conn_snapshot.send_window().next_sequence();
@@ -2178,7 +2178,7 @@ impl StreamingManager {
     /// with the raw signature as the final option field; FROM is not
     /// required since 0.9.20.
     ///
-    /// Plan 131 §8 E3: the caller-supplied ports are asserted
+    /// The caller-supplied ports are asserted
     /// against the stored tuple before the state transition. A
     /// mismatch fails closed without touching the connection.
     pub fn send_reset(
@@ -2250,7 +2250,7 @@ impl StreamingManager {
         conn.reset(now_ms)
             .map_err(StreamingManagerError::Streaming)?;
 
-        // Plan 130 §7 D3: a reset connection never retains a pending
+        // A reset connection never retains a pending
         // standalone ACK, and the RESET carries the final cumulative
         // acknowledgement state.
         self.pending_acks.remove(&connection_id);
@@ -2261,7 +2261,7 @@ impl StreamingManager {
     }
 
     /// Builds one unsigned plain-ACK request for the connection's
-    /// current acknowledgement state (Plan 130 §7 D2). The packet
+    /// current acknowledgement state. The packet
     /// follows the reference simple-ACK form: sequence number 0,
     /// SYNCHRONIZE clear, no payload, valid cumulative `ackThrough`
     /// and bounded NACK fields. Per the Streaming specification a
@@ -2271,7 +2271,7 @@ impl StreamingManager {
     /// Returns `None` when the connection vanished between the
     /// deadline scan and this build.
     /// Builds the outbound flag set and option region for a packet
-    /// that may carry a congestion choke (Plan 487 WP1).
+    /// that may carry a congestion choke.
     ///
     /// While a connection's inbound buffer is full the peer is choked
     /// with the reference's own vocabulary — the `DELAY_REQUESTED`
@@ -2294,7 +2294,7 @@ impl StreamingManager {
     }
 
     /// Releases a pending choke after the packet that carried it was
-    /// built (Plan 487 WP1).
+    /// built.
     fn release_choke(&mut self, connection_id: ConnectionId) {
         self.choking_connections.remove(&connection_id);
     }
@@ -2304,7 +2304,7 @@ impl StreamingManager {
         connection_id: ConnectionId,
     ) -> Option<TransportSendRequest> {
         let (flags, option_bytes) = self.build_choke_option(connection_id);
-        // Plan 487 WP2: the **ACK-transmitted** stage, and its
+        // The **ACK-transmitted** stage, and its
         // negative control. A standalone ACK must never carry
         // `NO_ACK`.
         self.note_ack_transmitted();
@@ -2350,7 +2350,7 @@ impl StreamingManager {
         Some(request)
     }
 
-    /// Emits every due standalone delayed ACK (Plan 130 §7 D3). The
+    /// Emits every due standalone delayed ACK. The
     /// caller polls with the current monotonic clock exactly as it
     /// polls [`Self::poll_retransmits`]; nothing here allocates a
     /// timer, task, or socket. Before any deadline the poll returns
@@ -2359,7 +2359,7 @@ impl StreamingManager {
     /// is bounded by the pending-ACK (connection) count. Terminated
     /// or vanished connections are pruned without emitting.
     ///
-    /// Plan 487 WP1: a connection holding more undrained bytes than
+    /// A connection holding more undrained bytes than
     /// its cap is **not** skipped. Plan 152 D1 snoozed its deadline
     /// instead of emitting, which coupled the acknowledgement to
     /// local application drain; the reference contract acknowledges on
@@ -2395,7 +2395,7 @@ impl StreamingManager {
     }
 
     /// Returns the number of connections with a pending standalone
-    /// ACK (Plan 130 §7 D3 diagnostic).
+    /// ACK.
     pub fn pending_ack_count(&self) -> usize {
         self.pending_acks.len()
     }
@@ -2560,13 +2560,13 @@ impl StreamingManager {
             }
         }
         self.outbound_packets.remove(&id);
-        // Plan 130 §7 D3: closed/reset/removed connections never leak
+        // Closed/reset/removed connections never leak
         // pending ACK state. Plan 152 D1: a removed connection can
         // never drain again, so its undrained byte accounting is
         // purged with it rather than lingering in the map.
         self.pending_acks.remove(&id);
         self.pending_bytes_by_connection.remove(&id);
-        // Plan 487 WP1: a removed connection can never carry the
+        // A removed connection can never carry the
         // choke, so its choke state is purged with it.
         self.choking_connections.remove(&id);
         self.pending_delivered
@@ -2580,7 +2580,7 @@ impl StreamingManager {
     }
 
     /// Returns whether a backlogged connection is too old to hand
-    /// to an acceptor (Plan 486). A queue entry whose connection
+    /// to an acceptor. A queue entry whose connection
     /// is missing is also stale: `remove_connection` never leaves
     /// live ids behind, so a dangling id can never become
     /// acceptable later. Future-dated entries (clock skew between
@@ -2594,7 +2594,7 @@ impl StreamingManager {
     }
 
     /// Removes one backlogged connection from every table it could
-    /// inhabit and counts the eviction (Plan 486). The queue entry
+    /// inhabit and counts the eviction. The queue entry
     /// itself is removed by the caller.
     fn evict_backlogged_connection(&mut self, id: ConnectionId) {
         let _ = self.remove_connection(id);
@@ -2602,7 +2602,7 @@ impl StreamingManager {
     }
 
     /// Sweeps every listener backlog, evicting entries older than
-    /// `max_listener_backlog_entry_age_ms` (Plan 486). Returns the
+    /// `max_listener_backlog_entry_age_ms`. Returns the
     /// number of entries evicted. Bounded by the backlog ceilings;
     /// waiters that drain promptly never observe it.
     pub fn evict_stale_backlog_entries(&mut self, now_ms: u64) -> u64 {
@@ -2638,7 +2638,7 @@ impl StreamingManager {
     /// Entries older than `max_listener_backlog_entry_age_ms` are
     /// evicted (and counted) instead of being handed out, so a
     /// waiter that parks after a previous waiter timed out never
-    /// inherits a stale handshake (Plan 486).
+    /// inherits a stale handshake.
     pub fn accept(&mut self, port: u16, now_ms: u64) -> Option<ConnectionId> {
         loop {
             let front = self.listeners.get(&port).and_then(|q| q.front().copied())?;
@@ -3400,7 +3400,7 @@ mod tests {
     }
 
     /// Builds a config identical to balanced except for a short
-    /// listener-backlog entry age (Plan 486 eviction tests).
+    /// listener-backlog entry age.
     fn short_backlog_age_config(entry_age_ms: u64) -> StreamingConfig {
         StreamingConfig {
             max_listener_backlog_entry_age_ms: entry_age_ms,
@@ -3574,7 +3574,7 @@ mod tests {
 
     #[test]
     fn rejected_syns_queue_no_outbound_packets() {
-        // Plan 486 silent-drop invariant: every SYN reject path is
+        // Silent-drop invariant: every SYN reject path is
         // observable only through counts — no response packet is
         // ever queued toward the peer.
         let (originator, recipient, recipient_remote) =
@@ -4073,7 +4073,7 @@ mod tests {
 
     #[test]
     fn duplicate_data_schedules_immediate_coalesced_ack() {
-        // Plan 152 D2: a duplicate must re-arm the standalone ACK
+        // A duplicate must re-arm the standalone ACK
         // immediately (coalesced), otherwise a single lost ACK
         // strands the sender window forever.
         let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
@@ -4175,7 +4175,7 @@ mod tests {
 
     #[test]
     fn ack_is_emitted_while_the_application_has_not_drained() {
-        // Plan 487 WP1 (fail-before test): the receiver-ACK contract is
+        // (Fail-before test): the receiver-ACK contract is
         // transport-state based, never application-drain based. A
         // connection whose inbound buffer is at its cap must still
         // acknowledge the data it received.
@@ -4217,7 +4217,7 @@ mod tests {
 
     #[test]
     fn over_cap_connection_still_emits_the_standalone_ack() {
-        // Plan 487 WP1: the Plan 152 D1 snooze is gone. The standalone
+        // The Plan 152 D1 snooze is gone. The standalone
         // ACK deadline fires on schedule regardless of the local
         // inbound buffer, and the drain is not what releases it.
         let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
@@ -4240,7 +4240,7 @@ mod tests {
 
     #[test]
     fn send_data_piggybacks_the_real_ack_while_over_cap() {
-        // Plan 487 WP1: the piggybacked acknowledgement is never
+        // The piggybacked acknowledgement is never
         // replaced by `NO_ACK`. Plan 152 D1 suppressed it while the
         // connection held more undrained bytes than its cap, coupling
         // the acknowledgement to local application drain.
@@ -4290,7 +4290,7 @@ mod tests {
 
     #[test]
     fn over_cap_inbound_payload_is_dropped_and_the_peer_is_choked() {
-        // Plan 487 WP1: the inbound-buffer bound is a *drop* bound. The
+        // The inbound-buffer bound is a *drop* bound. The
         // payload that would exceed it is not admitted to the receive
         // window (so the acknowledgement ceiling does not advance and
         // the peer will retransmit), and the peer is choked with the
@@ -4378,7 +4378,7 @@ mod tests {
 
     #[test]
     fn immediate_ack_request_is_honoured() {
-        // Plan 487 WP1 regression matrix: an explicit immediate-ACK
+        // Regression matrix: an explicit immediate-ACK
         // request (delay value 0) is honoured on the reference's
         // schedule — it is emitted at once, not deferred to the
         // delayed-ACK deadline.
@@ -4414,7 +4414,7 @@ mod tests {
 
     #[test]
     fn ack_only_packet_never_schedules_an_ack() {
-        // Plan 487 WP1 regression matrix: no ACK-of-ACK loop. The
+        // Regression matrix: no ACK-of-ACK loop. The
         // plain-ACK control form (sequence 0 without SYNCHRONIZE)
         // never enters the application receive window and never
         // schedules an acknowledgement.
@@ -4437,7 +4437,7 @@ mod tests {
 
     #[test]
     fn plan487_four_stage_attribution_counts_each_stage_independently() {
-        // Plan 487 WP2: the four DATA-phase stages are counted by their
+        // The four DATA-phase stages are counted by their
         // own counters and none is inferred from another.
         //
         // Stage 1 (manager arrival): inbound DATA that reached the

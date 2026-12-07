@@ -1,4 +1,4 @@
-//! Plan 516 — the lane for the publication's **acknowledgement**.
+//! The lane for the publication's **acknowledgement**.
 //!
 //! The lane proves that the router's own RouterInfo publication asks for
 //! the network's acknowledgement, and that the acknowledgement is
@@ -87,7 +87,7 @@ fn store_with_eligible_floodfills() -> (RouterInfoStore, RouterHash) {
 
 /// The record the publication publishes: the encoded RouterInfo.
 ///
-/// Plan 516: the record is registered **explicitly**, so the store
+/// The record is registered **explicitly**, so the store
 /// message's key, its reply gateway and its payload are one record.
 fn local_record() -> (RouterHash, Vec<u8>) {
     let local = bundle(LOCAL_SEED);

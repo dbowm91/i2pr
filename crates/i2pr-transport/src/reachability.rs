@@ -15,7 +15,7 @@
 //!                                          ↘ Firewalled / Unreachable
 //! ```
 //!
-//! Conservative rules (Plan 159, retained under Plan 160):
+//! Conservative rules:
 //!
 //! - one peer's external-address observation can never reach
 //!   `Reachable` (structural: [`ReachabilityPolicy`] requires at least
@@ -29,7 +29,7 @@
 //! - observations expire; the snapshot carries the expiry so direct
 //!   addresses withdraw when evidence lapses.
 //!
-//! Plan 160 feeds typed peer-test outcomes
+//! Feeds typed peer-test outcomes
 //! ([`PeerTestOutcomeKind::Confirmed`] supports, `AddressMismatch` /
 //! `FirewalledLikely` contradict, `Inconclusive` / `Rejected` stay
 //! neutral) and relay firewalled signals into these same variants.
@@ -69,7 +69,7 @@ pub const MIN_CORROBORATION_FLOOR: usize = 2;
 /// The smallest number of distinct contradicting classes that may take the
 /// router off `ObservedUnconfirmed`.
 ///
-/// Plan 528: the contradiction floor is **separate** from the
+/// The contradiction floor is **separate** from the
 /// corroboration floor. The specification's peer-test result table
 /// concludes FIREWALLED from **one** peer test, and the pinned reference
 /// does the same, so one contradicting fact is enough. The corroboration
@@ -98,7 +98,7 @@ pub enum ReachabilityState {
     Unreachable,
 }
 
-/// Privacy-safe typed peer-test outcome kind (Plan 160 §4).
+/// Privacy-safe typed peer-test outcome kind.
 ///
 /// Family-only so snapshots stay redacted; the full
 /// `PeerTestOutcome` (with endpoints) lives in
@@ -144,14 +144,14 @@ pub enum ReachabilitySignal {
         /// The validated path family.
         family: AddressFamily,
     },
-    /// A peer-test round completed with a typed outcome (Plan 160).
+    /// A peer-test round completed with a typed outcome.
     PeerTestResult {
         /// The tested address family.
         family: AddressFamily,
         /// The typed outcome kind.
         outcome: PeerTestOutcomeKind,
     },
-    /// A relay/firewalled indication arrived (Plan 160 owns the protocol).
+    /// A relay/firewalled indication arrived.
     /// Relay success never proves direct inbound reachability.
     RelayFirewalledSignal {
         /// The affected address family.
@@ -188,7 +188,7 @@ impl ReachabilitySignal {
     ///
     /// Only `AddressMismatch`/`FirewalledLikely` (plus relay signals)
     /// contradict; `Inconclusive`/`Rejected` are neutral so an
-    /// inconclusive test never flips state arbitrarily (Plan 160 §11).
+    /// inconclusive test never flips state arbitrarily.
     const fn contradicts_reachability(self) -> bool {
         match self {
             Self::PeerTestResult { outcome, .. } => matches!(
@@ -202,7 +202,7 @@ impl ReachabilitySignal {
 
     /// Returns whether the signal is a **firewalled verdict**.
     ///
-    /// Plan 528: a peer test that concludes the router is not directly
+    /// A peer test that concludes the router is not directly
     /// reachable, and a relay-success indication, are both facts about the
     /// router's **own** inbound reachability. They put the router in
     /// `Firewalled`; a bare disagreement between two observations is not a
@@ -287,7 +287,7 @@ impl ReachabilityPolicy {
     /// explicit local configuration (never inference) corroborate direct
     /// reachability.
     ///
-    /// Plan 528: the two floors are **separate**. The corroboration floor
+    /// The two floors are **separate**. The corroboration floor
     /// keeps the positive claim conservative; the contradiction floor
     /// follows the specification's own single-peer-test rule.
     pub const fn new(
@@ -365,7 +365,7 @@ pub enum ReachabilityPolicyError {
     CorroborationTooHigh,
     /// Fewer than one contradicting class was required.
     ///
-    /// Plan 528: zero would make every observation a contradiction.
+    /// Zero would make every observation a contradiction.
     ContradictionTooLow,
     /// The contradiction threshold exceeds the bounded observation budget.
     ContradictionTooHigh,
@@ -404,7 +404,7 @@ struct TrackedSignal {
 
 /// Five-bit mask naming which corroboration classes are behind a snapshot.
 ///
-/// Plan 552: the snapshot used to carry only the **count** of distinct
+/// The snapshot used to carry only the **count** of distinct
 /// supporting classes, so a withdrawal could say "two classes" but never
 /// **which** -- and the two causes it could not distinguish (a peer test
 /// that lapsed versus a validated path that lapsed) have opposite
@@ -524,7 +524,7 @@ pub struct ReachabilitySnapshot {
     pub corroboration: usize,
     /// The set of supporting classes behind `corroboration`.
     ///
-    /// Plan 552: `corroboration` is this mask's count, so the two fields
+    /// `Corroboration` is this mask's count, so the two fields
     /// can never disagree; the mask exists so a reader can name the class
     /// that is present or lapsed instead of only how many there were.
     pub supporting_classes: ReachabilityClassMask,
@@ -687,10 +687,10 @@ impl ReachabilityTracker {
 
     /// Counts distinct supporting signal classes for the latest family.
     ///
-    /// Plan 552: the count is derived from the mask rather than computed
+    /// The count is derived from the mask rather than computed
     /// beside it, so the snapshot's `corroboration` and its
     /// `supporting_classes` can never disagree. The signature is kept
-    /// because the Plan 527/528 boundary guards pin it.
+    /// because the boundary guards pin it.
     fn supporting_classes(&self) -> usize {
         self.supporting_class_mask().count()
     }
@@ -742,7 +742,7 @@ impl ReachabilityTracker {
         // Contradictory evidence keeps the router unconfirmed: it takes
         // precedence over corroboration until the contradiction expires.
         //
-        // Plan 528: the contradiction floor is **separate** from the
+        // The contradiction floor is **separate** from the
         // corroboration floor. One distinct contradicting class is enough,
         // which is the specification's own single-peer-test rule; the
         // corroboration floor is untouched, so the positive claim is not
@@ -835,7 +835,7 @@ mod tests {
                 .validate(),
             Err(ReachabilityPolicyError::CorroborationTooLow)
         );
-        // Plan 528: a contradiction floor of zero would make every
+        // A contradiction floor of zero would make every
         // observation a contradiction, so it is refused.
         assert_eq!(
             ReachabilityPolicy::new(2, 0, DEFAULT_OBSERVATION_TTL, false).validate(),
@@ -969,7 +969,7 @@ mod tests {
             now + Duration::from_secs(1),
         );
         assert_eq!(tracker.state(), ReachabilityState::CandidateReachable);
-        // Plan 528: the contradiction floor is separate from the
+        // The contradiction floor is separate from the
         // corroboration floor, so one distinct contradicting class takes
         // the router off `ObservedUnconfirmed`. A bare disagreement is not
         // a firewalled verdict, so the router is `Unreachable` -- it never
@@ -991,7 +991,7 @@ mod tests {
     fn a_firewalled_verdict_alone_marks_the_router_firewalled() {
         let mut tracker = tracker();
         let now = Duration::from_secs(420);
-        // Plan 528: the specification's peer-test result table concludes
+        // The specification's peer-test result table concludes
         // FIREWALLED from one peer test, and so does the pinned
         // reference. One firewalled verdict is therefore enough.
         assert_eq!(
@@ -1155,7 +1155,7 @@ mod tests {
 
     #[test]
     fn model_vocabulary_and_floors_are_pinned() {
-        // Plan 552 guard: the mask observes the model, it does not change
+        // Guard: the mask observes the model, it does not change
         // it. A sixth signal kind, a sixth class, or a different floor must
         // fail here before it can reach a snapshot.
         assert_eq!(MIN_CORROBORATION_FLOOR, 2);
@@ -1255,7 +1255,7 @@ mod tests {
 
     #[test]
     fn lapsed_path_class_is_named_by_the_snapshot() {
-        // Plan 550's measured shape: the configured bind (class 0) and the
+        // 'S measured shape: the configured bind (class 0) and the
         // peer test (class 3) are present, the validated path (class 2)
         // lapsed, so the state sits exactly at the corroboration floor.
         let mut tracker = configured_tracker();

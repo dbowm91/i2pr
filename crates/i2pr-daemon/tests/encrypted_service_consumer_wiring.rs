@@ -1,8 +1,8 @@
-//! Plan 351: the encrypted-service (`.b33`) consumer wiring, driven through its real owners.
+//! The encrypted-service (`.b33`) consumer wiring, driven through its real owners.
 //!
 //! # What this is for
 //!
-//! Plan 349 built `EncryptedServiceResolver` with no production caller. Plan 351 supplies one, and
+//! Built `EncryptedServiceResolver` with no production caller. Plan 351 supplies one, and
 //! supplying a caller is the moment the design gets tested by reality rather than by review. The
 //! rows here cover the three claims the plan-of-record rests on:
 //!
@@ -19,7 +19,7 @@
 //!
 //! Nothing here reaches the network: the `.b33` storage key, the publisher, and the record are all
 //! driven in process, because what is under test is the *wiring and the policy*, not the transport.
-//! The live cross-router proof is Plan 347's re-attempt, which stays blocked.
+//! The live cross-router proof is the re-attempt, which stays blocked.
 
 use i2pr_crypto::RouterIdentityBundle;
 use i2pr_crypto::red25519::{Red25519PrivateScalar, generate_private};
@@ -371,7 +371,7 @@ fn a_record_whose_signature_does_not_verify_is_refused() {
 /// receive the publisher's own type-5 record, unwrap, bind, and land on the inner record.
 ///
 /// This is the row that says the wiring works, as opposed to the rows above saying the policy is
-/// right. It is in-process by construction — the transport is Plan 347's subject — but every
+/// right. It is in-process by construction — the transport is the subject — but every
 /// owner the production path uses is the real one.
 #[test]
 fn a_published_encrypted_service_resolves_binds_and_installs() {
@@ -486,9 +486,9 @@ fn a_record_from_another_day_is_refused() {
 }
 
 // ==================================================================================================
-// Plan 380: the ELS2 **consumer client credential**.
+// The ELS2 **consumer client credential**.
 //
-// Plan 351 closed the gap where `EncryptedServiceResolver::begin_authorized` had no production
+// Closed the gap where `EncryptedServiceResolver::begin_authorized` had no production
 // caller: the product always took `begin`, and every `.b33` that declared
 // `B32_FLAG_REQUIRES_CLIENT_KEY` was therefore unresolvable. Plan 380 adds the missing input —
 // the operator's own PSK or DH key — and wires it to the branch.

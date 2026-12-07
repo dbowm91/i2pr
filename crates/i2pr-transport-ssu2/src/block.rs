@@ -1,7 +1,7 @@
 //! Bounded SSU2 v2 authenticated-plaintext block codec.
 //!
 //! Blocks are parsed only after a payload has passed AEAD
-//! authentication (Plan 156/157 concern). The parser is still
+//! authentication (concern). The parser is still
 //! deliberately strict: every block is bounded by the authenticated
 //! payload, unknown/reserved blocks have an aggregate budget, and no
 //! block decoder may read into the following block.

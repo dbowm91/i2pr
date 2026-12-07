@@ -1,12 +1,12 @@
-//! Plan 553's guard: the tree's recorded NTCP2 posture is **SSU2-only in
+//! 'S guard: the tree's recorded NTCP2 posture is **SSU2-only in
 //! production**.
 //!
 //! The decision this guard protects is written in specs/CONFORMANCE.md
-//! ("NTCP2 is SSU2-only in production (Plan 553)"). It was derived from the
+//! ("NTCP2 is SSU2-only in production"). It was derived from the
 //! closure records, not from prose: the chain is stopped at
-//! noise_authenticated (Plan 099), the one reverse attempt closed an
-//! attributed responder read with no shared helper token (Plan 424), the
-//! normal-i2pd control never isolated its fixture (Plan 446), the
+//! noise_authenticated, the one reverse attempt closed an
+//! attributed responder read with no shared helper token, the
+//! normal-i2pd control never isolated its fixture, the
 //! stock-to-i2pr direction never had a stock-owned send at all (Plans 455 and
 //! 460), and the only passes outside a lab are the controlled-loopback ones
 //! (Plans 456 and 459). No stock interoperability at a stated scope exists,
@@ -335,7 +335,7 @@ fn row_cites_an_existing_closure(row: &str) -> bool {
 /// The interoperability matrix's NTCP2 rows that contradict the posture.
 ///
 /// A row contradicts the posture when it still says "pending" (the ambiguity
-/// Plan 553 ends), when it claims "passed" without a closure record, or when
+/// Ends), when it claims "passed" without a closure record, or when
 /// it states neither "not claimed" nor a closure record at all.
 fn dishonest_matrix_rows(document: &str) -> Vec<String> {
     let mut offenders = Vec::new();
@@ -552,7 +552,7 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
     if code_view(&sources.router_publication).contains("NTCP2") {
         return Some("the router publication owner must name no NTCP2 address".to_owned());
     }
-    // Plan 558's replacement, direction one: the owner **has** an NTCP2 path,
+    // 'S replacement, direction one: the owner **has** an NTCP2 path,
     // and it is gated. Without the gate the owner would attach an address it
     // was merely handed, which is a publication nobody authorised.
     let owner = code_view(&sources.self_publication);
@@ -816,7 +816,7 @@ fn the_probe_fires_when_a_scope_admits_a_public_literal() {
 
 #[test]
 fn the_probe_fires_when_the_router_publication_owner_names_an_ntcp2_address() {
-    // Plan 558 retargeted this probe. It used to inject the token into the
+    // Retargeted this probe. It used to inject the token into the
     // **self-publication** owner, which asserts the blanket ban the plan
     // replaced. The owner that must still name no NTCP2 address of its own is
     // the router publication owner, so that is where the token goes.

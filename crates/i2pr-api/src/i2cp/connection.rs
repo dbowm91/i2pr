@@ -1,4 +1,4 @@
-//! Runtime-neutral I2CP connection state machine (Plan 165 §2).
+//! Runtime-neutral I2CP connection state machine.
 //!
 //! The machine exposes a finite, deterministic set of legal transitions:
 //!
@@ -354,7 +354,7 @@ fn validate_version(raw: &str) -> Result<String, I2cpError> {
             reason: "version string outside [1, MAX_VERSION_STRING_BYTES) bytes",
         });
     }
-    // I2CP version negotiation (Plan 170 §5): accept any well-formed
+    // I2CP version negotiation: accept any well-formed
     // `0.x.y` client version and answer with the M9 advertised
     // version in SetDate. Unmodified Java I2P 2.13.0 sends `0.9.70`
     // and go-i2cp sends `0.9.67`; both must complete the handshake

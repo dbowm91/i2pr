@@ -1,4 +1,4 @@
-//! Plan 119 §10: LeaseSet2 validation, freshness policy, and bounded
+//! LeaseSet2 validation, freshness policy, and bounded
 //! in-memory store.
 //!
 //! `ValidatedLeaseSet2` is constructed only through
@@ -134,7 +134,7 @@ pub struct LeaseSet2ValidationPolicy {
     pub max_encoded_len: usize,
     /// Accept a `BLINDED_ON_PUBLICATION` flag word.
     ///
-    /// Plan 381: the inner record of a validated type-5 envelope
+    /// The inner record of a validated type-5 envelope
     /// carries this flag routinely (the destination genuinely
     /// publishes blinded — verified against stock i2pd 2.61.0,
     /// whose consumer imposes no such restriction). The flag stays
@@ -358,7 +358,7 @@ impl ValidatedLeaseSet2 {
     }
 
     /// Returns the typed encryption keys carried by the wrapped
-    /// `LeaseSet2` (Plan 119 §7 / Plan 127 §2). The accessor stays
+    /// `LeaseSet2`. The accessor stays
     /// narrow: callers never receive the wrapped record and cannot
     /// bypass the validation gate, but they can read the public
     /// encryption-key sections the LS2 publishes.
@@ -939,7 +939,7 @@ mod tests {
 
     #[test]
     fn blinded_on_publication_rejected_by_default_and_allowed_by_policy() {
-        // Plan 381: the inner record of a validated type-5 envelope
+        // The inner record of a validated type-5 envelope
         // routinely carries BLINDED_ON_PUBLICATION (verified against
         // stock i2pd 2.61.0). The unencrypted path must keep failing
         // closed; only an explicit opt-in admits it.

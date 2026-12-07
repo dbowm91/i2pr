@@ -1,4 +1,4 @@
-//! Plan 519 — the publication's **bounded** acknowledgement handoff.
+//! The publication's **bounded** acknowledgement handoff.
 //!
 //! The router's own RouterInfo publication runs on its **own task**
 //! (`run_router_info_publication_task` in the daemon's composition root),
@@ -34,7 +34,7 @@ pub const PUBLICATION_ACKNOWLEDGEMENT_CAPACITY: usize = 16;
 
 /// The publication's ladder tick, in milliseconds.
 ///
-/// Plan 519: the ladder's tick belongs to the **publication's** task. The
+/// The ladder's tick belongs to the **publication's** task. The
 /// transport's service loop gains no timer: it carries none of the
 /// publication's ticks, and the publication's ticks carry none of the
 /// transport's work.
@@ -126,7 +126,7 @@ pub fn publication_acknowledgement_channel(
 
 /// The publication's task inputs.
 ///
-/// Plan 519: the task owns its whole world — the owner, the transport
+/// The task owns its whole world — the owner, the transport
 /// capability, the identity, the store handle and the inbox — so the
 /// transport's service loop holds **none** of the publication's state and
 /// there is exactly one owner of the cycle.
@@ -148,20 +148,20 @@ pub struct RouterInfoPublicationTask {
     pub dial_timeout: std::time::Duration,
     /// The SSU2 qualification profile the dial is built under.
     pub qualification_profile: crate::config::Ssu2QualificationProfile,
-    /// Plan 520: the owner of the router's own published address.
+    /// The owner of the router's own published address.
     ///
     /// The owner is constructed once, from the operator's opt-in, and it
     /// runs on the publication's **own** task: it starts no timer and no
     /// listener of its own, and the transport's service loop never awaits
     /// it.
     pub self_publication: crate::self_publication::SelfPublicationOwner,
-    /// Plan 525: the live cell the owner's counter snapshot is published
+    /// The live cell the owner's counter snapshot is published
     /// into, so the running router's own published-address posture is
     /// observable through the inspection plane.
     ///
     /// The cell carries counts and stable reason labels only.
     pub self_publication_counters: Arc<crate::i2pcontrol_inspection::SelfPublicationCounterCell>,
-    /// Plan 547: the NTCP2 endpoint the re-dated record's NTCP2 address must
+    /// The NTCP2 endpoint the re-dated record's NTCP2 address must
     /// name before the SSU2 owner will install it.
     ///
     /// The endpoint is the router's **separately bound** listener, supplied
@@ -172,7 +172,7 @@ pub struct RouterInfoPublicationTask {
     /// `None` means the router has no NTCP2 listener, and a record that
     /// names an NTCP2 address is then refused exactly as before.
     pub ntcp2_endpoint: Option<std::net::SocketAddr>,
-    /// Plan 547: the scope the NTCP2 endpoint is allowed to live in.
+    /// The scope the NTCP2 endpoint is allowed to live in.
     ///
     /// The scope is supplied by the composition root and is never widened
     /// here: an endpoint outside the scope is refused exactly as the
@@ -182,7 +182,7 @@ pub struct RouterInfoPublicationTask {
 
 impl std::fmt::Debug for RouterInfoPublicationTask {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Plan 519: the identity bundle carries private key material and
+        // The identity bundle carries private key material and
         // has no debug representation of its own, so this prints no field
         // at all.
         formatter

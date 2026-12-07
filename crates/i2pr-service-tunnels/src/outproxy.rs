@@ -1,4 +1,4 @@
-//! Plan 342: the runtime-neutral outproxy provider policy.
+//! The runtime-neutral outproxy provider policy.
 //!
 //! # Why this module exists
 //!
@@ -565,7 +565,7 @@ pub enum OutproxyRoute {
     },
     /// The target is a clearnet authority and **no outproxy can carry it**.
     ///
-    /// Plan 342. This variant exists because the enum previously had no way
+    /// This variant exists because the enum previously had no way
     /// to say "no", and its absence was a live hazard rather than a cosmetic
     /// gap: when no outproxy was configured, or when an attempt index ran past
     /// the end of the list, `route` and `route_attempt` returned
@@ -763,7 +763,7 @@ impl OutproxyConfig {
 
 /// What a client request target is, decided before any socket is opened.
 ///
-/// Plan 342 makes this the single decision point for the HTTP, CONNECT, and
+/// Makes this the single decision point for the HTTP, CONNECT, and
 /// SOCKS request paths. One function, three request paths, so the guarantee
 /// cannot hold in one of them and not another.
 ///
@@ -1308,7 +1308,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Plan 342: `classify_client_target` — the one decision every client
+    // `Classify_client_target` — the one decision every client
     // request path makes before it opens anything.
     // ------------------------------------------------------------------
 
@@ -1533,7 +1533,7 @@ mod tests {
                 assert_eq!(kind, OutproxyType::HttpConnect);
                 assert_eq!(attempt, 0);
             }
-            // Plan 342: `Refused` is now the only other answer. Before it
+            // `Refused` is now the only other answer. Before it
             // existed this arm could only be `DirectI2p`, which for a
             // clearnet target is a direct-clearnet instruction.
             other => panic!("a clearnet target must not route directly, got {other:?}"),
@@ -1948,7 +1948,7 @@ mod tests {
         );
     }
 
-    // --- Plan 342: the route decision cannot become a direct clearnet route ----------------------
+    // --- The route decision cannot become a direct clearnet route ----------------------
 
     /// The headline negative row: with **no outproxy configured**, a clearnet
     /// target is refused, and the refusal is a distinct enum variant rather

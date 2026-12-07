@@ -1,4 +1,4 @@
-//! Plan 518 — the lane for the publication's **freshness**.
+//! The lane for the publication's **freshness**.
 //!
 //! The router's own RouterInfo carries the publication date the router
 //! signed at **startup**, so it ages out of the network's view: the netdb's
@@ -251,7 +251,7 @@ fn the_re_dating_is_deterministic() {
 
 #[test]
 fn the_cycle_holds_one_record_for_every_rung() {
-    // Plan 518, invariant 7: every rung of a cycle publishes **one** record.
+    // Invariant 7: every rung of a cycle publishes **one** record.
     // The record is the cycle's, and the cycle's record lives in the owner,
     // so a rung reads it back rather than reading a copy out of the runtime.
     let (_bundle, encoded) = local_record(T0);
@@ -289,7 +289,7 @@ fn the_cycle_holds_one_record_for_every_rung() {
 
 #[test]
 fn the_publication_fan_out_is_unchanged() {
-    // Plan 518 does not touch the selection: the fan-out stays at the
+    // Does not touch the selection: the fan-out stays at the
     // tree's three.
     assert_eq!(PUBLICATION_FLOODFILLS, 3);
 }

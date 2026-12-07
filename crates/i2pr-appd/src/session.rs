@@ -1,4 +1,4 @@
-//! Plan 369 §E — binding the managed-app v1 application protocol session.
+//! Binding the managed-app v1 application protocol session.
 //!
 //! # What a session is
 //!

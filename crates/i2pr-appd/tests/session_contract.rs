@@ -1,4 +1,4 @@
-//! Plan 369 WP4 §E — managed-app v1 session evidence.
+//! Managed-app v1 session evidence.
 //!
 //! # What is exercised
 //!

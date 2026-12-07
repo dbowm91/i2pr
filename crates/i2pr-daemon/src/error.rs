@@ -106,7 +106,7 @@ pub enum DaemonError {
     RuntimeBootstrap(String),
     /// One or more configured reseed anchors failed the trust rules.
     ///
-    /// Plan 551: the operator's pre-flight reports every refusal, so the
+    /// The operator's pre-flight reports every refusal, so the
     /// message names counts and stable reasons and never a path, a key or a
     /// certificate byte.
     #[error(
@@ -123,7 +123,7 @@ pub enum DaemonError {
         /// Refusals, one per stable reason.
         refusals: Vec<crate::bootstrap::AnchorRefusalCount>,
     },
-    /// Plan 560: `i2pr advertisement verify` found no admissible evidence.
+    /// `I2pr advertisement verify` found no admissible evidence.
     ///
     /// The message names the first unmet predicate plus the counts the same
     /// read produced, so the operator can tell an absent record from a record
@@ -144,7 +144,7 @@ pub enum DaemonError {
         /// Counts from the same read of the record.
         counts: crate::advertisement::AdvertisementEvidenceCounts,
     },
-    /// Plan 560: the advertisement pre-flight could not load this router's
+    /// The advertisement pre-flight could not load this router's
     /// identity.
     ///
     /// An evidence record is bound to one router, so verification cannot
@@ -155,7 +155,7 @@ pub enum DaemonError {
         "advertisement evidence cannot be matched to this router: the router identity is missing or invalid; run `i2pr identity generate` first"
     )]
     AdvertisementIdentityMissing,
-    /// Plan 555: `i2pr health` found no usable router identity.
+    /// `I2pr health` found no usable router identity.
     ///
     /// The health report itself is not an error: an empty peer set is a
     /// posture the operator must be able to read. A missing identity is
@@ -198,7 +198,7 @@ impl DaemonError {
             // configuration defect, not a runtime failure: no network call
             // was made and no state was written.
             Self::AnchorsRefused { .. } => ExitCode::ConfigSemantic,
-            // Plan 560: the record was read and refused by a named predicate.
+            // The record was read and refused by a named predicate.
             // No network call was made and no state was written, so this is a
             // semantic verdict, not a runtime failure. A refusal is data the
             // operator must see; it is never silently upgraded to success.

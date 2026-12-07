@@ -1,4 +1,4 @@
-//! Plan 178 IRC hard ceilings.
+//! IRC hard ceilings.
 //!
 //! All parser/storage ceilings live in one place so every other
 //! module can import them by name. The Plan 178 ceilings are tight

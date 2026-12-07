@@ -276,7 +276,7 @@ pub struct DataPacketIngressAccounting {
     pub rejected: u64,
     /// Application payload bytes admitted by the receive window.
     pub payload_bytes_admitted: u64,
-    /// Plan 487 WP2 **manager-arrival** stage: inbound packets that
+    /// **Manager-arrival** stage: inbound packets that
     /// reached the manager's application receive window as *new* data
     /// (the `Delivered` decision). This is strictly narrower than
     /// `accepted`: a control packet is accepted but is not a manager
@@ -304,7 +304,7 @@ impl DataPacketIngressAccounting {
     }
 }
 
-/// Plan 487 WP2 **ACK-generated** stage: the acknowledgements the
+/// **ACK-generated** stage: the acknowledgements the
 /// manager produced, and the negative control that proves none of
 /// them were suppressed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -328,7 +328,7 @@ pub struct AckGenerationAccounting {
     /// **suppressed** an acknowledgement.
     ///
     /// This is a permanent negative control. Plan 487 WP1 removed the
-    /// Plan 152 D1 drain-coupled suppression, so this counter must
+    /// Drain-coupled suppression, so this counter must
     /// stay at zero; a non-zero value means an acknowledgement was
     /// withheld from the peer and the receiver-ACK contract regressed.
     pub no_ack_emitted: u64,

@@ -1,4 +1,4 @@
-//! Plan 557's guard: the transports' address scope is an operator
+//! 'S guard: the transports' address scope is an operator
 //! precondition, and the four permissions stay four.
 //!
 //! The lane proves the **behaviour**. This guard proves the **shape**, which
@@ -12,7 +12,7 @@
 //! 3. **the private-LAN profiles are not widened** — their admission arms
 //!    still test the RFC1918 set, and a configuration that sets an operator
 //!    key on one is refused;
-//! 4. **Plan 546's predicates are untouched** — one publication authority,
+//! 4. **the predicates are untouched** — one publication authority,
 //!    still called by the corroboration recorder, and the floodfill still
 //!    re-checks routability;
 //! 5. **client and administrative listeners are unchanged** — a non-loopback
@@ -361,7 +361,7 @@ fn rule_the_private_lan_profiles_are_not_widened(sources: &Sources) -> Option<St
     None
 }
 
-// ---- 4. Plan 546's predicates are untouched ------------------------------
+// ---- 4. the predicates are untouched ------------------------------
 
 fn rule_the_publication_predicates_are_untouched(sources: &Sources) -> Option<String> {
     let Some(publish) = item_body(

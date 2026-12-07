@@ -1,6 +1,6 @@
 //! Typed comparison of the published `router.version` API level.
 //!
-//! Plan 491. The I2NP specification's API-version table is the authority for
+//! The I2NP specification's API-version table is the authority for
 //! two *minimum-peer obligations*:
 //!
 //! ```text

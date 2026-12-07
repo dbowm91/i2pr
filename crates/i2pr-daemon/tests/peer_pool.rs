@@ -1,4 +1,4 @@
-//! Plan 522's lane — the router holds a bounded pool of outbound peer
+//! 'S lane — the router holds a bounded pool of outbound peer
 //! sessions.
 //!
 //! The router used to dial per need and hold nothing between needs, so the

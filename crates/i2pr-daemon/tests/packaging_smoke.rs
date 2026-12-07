@@ -1,4 +1,4 @@
-//! Plan 555: the packaged artifacts are what the documents say they are.
+//! The packaged artifacts are what the documents say they are.
 //!
 //! The static rules live in `scripts/check-packaging-boundary.py`. This test
 //! covers the one thing a text scan cannot: whether the shipped example

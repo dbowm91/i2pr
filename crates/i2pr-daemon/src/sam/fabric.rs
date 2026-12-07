@@ -1,4 +1,4 @@
-//! Plan 149 §4 — explicit SAM localhost product fabric.
+//! Explicit SAM localhost product fabric.
 //!
 //! Milestone 7 is not yet backed by live router-to-router tunnel
 //! construction. The localhost SAM product therefore needs an explicit
@@ -131,7 +131,7 @@ impl SamLocalProductFabric {
 /// horizon must cover minute-scale acceptance streams: at the
 /// reference delayed-ACK clock a multi-megabyte backpressure test
 /// legitimately spans several minutes, and a 60-second horizon
-/// killed every stream mid-transfer (Plan 151 slow-peer evidence).
+/// killed every stream mid-transfer.
 /// Rotation remains future Milestone 8 pool work; the horizon here
 /// only bounds how long one self-contained localhost session stays
 /// usable and changes no wire semantics.
@@ -350,14 +350,14 @@ impl InboundTunnelFactory for LocalhostInboundTunnelFactory {
     fn build_inbound_tunnel(&self) -> Result<EstablishedTunnel, InboundTunnelBuildError> {
         // Re-mix the seed against the OS CSPRNG so each call returns a
         // fresh shape. We never reuse the same inbound tunnel twice
-        // because the Plan 129 local seam consumes its argument once.
+        // because the local seam consumes its argument once.
         let mut os_rng = OsRng;
         let mut rng = rand_core::UnwrapMut(&mut os_rng);
         Ok(random_inbound_tunnel(&self.seed, &mut rng))
     }
 }
 
-/// Returned when the Plan 149 local product fabric cannot source a
+/// Returned when the local product fabric cannot source a
 /// usable outbound tunnel for a `TransportSendRequest`. Surfaced
 /// through the SAM runtime driver (see
 /// [`crate::sam::raw_stream`]) so the runtime driver can wake waiters
@@ -395,11 +395,11 @@ impl std::fmt::Display for LocalDeliveryDegradation {
 impl std::error::Error for LocalDeliveryDegradation {}
 
 /// Counters returned by the runtime driver after one delivery sweep.
-/// Plan 149 §8 requires the driver to record every typed bounded
+/// Requires the driver to record every typed bounded
 /// failure; the SAM service exposes the counters for the FORWARD and
 /// PLAN 149 fault tests.
 ///
-/// Plan 478 send-side attribution: the aggregate `delivery_failed`
+/// Send-side attribution: the aggregate `delivery_failed`
 /// is additionally split by cause so a SYN-send failure names its
 /// owner (peer LS2 missing vs invalid vs install vs the
 /// `bridge_to_peer` seam). The four split fields always sum to the

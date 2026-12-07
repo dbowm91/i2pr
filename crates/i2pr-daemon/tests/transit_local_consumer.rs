@@ -1,6 +1,6 @@
-//! Plan 554 lane: the daemon's LOCAL transit consumer.
+//! Lane: the daemon's LOCAL transit consumer.
 //!
-//! Plan 502 recorded that a LOCAL OBEP delivery action had **no** production
+//! Recorded that a LOCAL OBEP delivery action had **no** production
 //! consumer, so every one of them fell through to
 //! `TransitLiveError::NoLocalConsumer` — one opaque refusal, no counter, and no
 //! statement about *why* there was no consumer. This lane measures the consumer

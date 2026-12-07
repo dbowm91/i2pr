@@ -1,6 +1,6 @@
 //! Lookup policy and bounded candidate selection.
 //!
-//! Plan 105 §2 defines a `LookupPolicy` object that bounds the active
+//! Defines a `LookupPolicy` object that bounds the active
 //! query work and selects the eligible floodfill candidates from the
 //! local store. The selector is deterministic for deterministic inputs;
 //! the optional `Rng` lets an injector produce a deterministic shuffle
@@ -304,7 +304,7 @@ fn nearest_floodfill_candidates(
 
 /// Computes the nearest **peers** for a routing key, whatever they advertise.
 ///
-/// Plan 545. [`nearest_floodfill_candidates`] is floodfill-only because a
+/// [`Nearest_floodfill_candidates`] is floodfill-only because a
 /// lookup must ask a floodfill. A dial does not: any version-eligible peer can
 /// carry a session, and a private-LAN lab has no floodfill at all, because
 /// floodfill eligibility requires a publicly routable address
@@ -314,7 +314,7 @@ fn nearest_floodfill_candidates(
 /// floodfill form, so a caller that prefers floodfills and falls back to this
 /// gets one order, not two.
 ///
-/// Plan 561 adds the **allowed set**. A caller that may only ask peers the
+/// Adds the **allowed set**. A caller that may only ask peers the
 /// operator named passes `Some(&set)` and gets the same ordering and the same
 /// ceiling over that intersection; a caller with no such restriction passes
 /// `None` and gets today's set. The filter lives here, in the **one** peer
@@ -349,7 +349,7 @@ fn nearest_peer_candidates(
     candidates
 }
 
-/// Selects the nearest **listed lab** targets for a publication (Plan 561).
+/// Selects the nearest **listed lab** targets for a publication.
 ///
 /// The candidate set is restricted to the router hashes the operator listed,
 /// and every candidate still passes the same `gate_candidates` API-version
@@ -462,7 +462,7 @@ pub fn select_version_gated_floodfills(
 /// Selects the nearest **peers** whose published API version satisfies the
 /// DSM floor, whether or not they advertise floodfill.
 ///
-/// Plan 545. This is the fallback a caller uses when the floodfill set is
+/// This is the fallback a caller uses when the floodfill set is
 /// empty, so a router keeps sessions with the peers it has actually learned.
 /// The eligibility rule, the refusal counting and the
 /// `examined == accepted + refused` identity are the floodfill selector's own,

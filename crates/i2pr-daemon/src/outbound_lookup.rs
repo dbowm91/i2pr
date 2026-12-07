@@ -1,4 +1,4 @@
-//! Plan 117 §8 outbound `DatabaseLookup` composition.
+//! Outbound `DatabaseLookup` composition.
 //!
 //! The composition root takes a [`LookupAction::SendDatabaselookup`]
 //! action and produces the typed transport dispatch the runtime
@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! typed DatabaseLookupMessage
-//!  -> standard I2NP envelope (Plan 117 §8.1)
+//!  -> standard I2NP envelope
 //!  -> TunnelPayloadHeader { ROUTER delivery }
 //!  -> OutboundGatewayRole::forward_cells
 //!  -> outbound OBGW TunnelData cells
@@ -128,7 +128,7 @@ pub fn encode_standard_envelope(
 /// Wrap a typed [`DatabaseStoreMessage`] in the standard I2NP
 /// envelope the runtime transport boundary consumes. The helper is
 /// the canonical envelope writer for outbound RouterInfo
-/// publication (Plan 117 §10.1).
+/// publication.
 pub fn encode_store_envelope(
     store: &DatabaseStoreMessage,
     message_id: u32,

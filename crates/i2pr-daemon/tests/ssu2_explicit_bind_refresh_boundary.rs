@@ -1,7 +1,7 @@
-//! Plan 535's guard -- the router must keep its own bound address counted as
+//! 'S guard -- the router must keep its own bound address counted as
 //! reachability evidence.
 //!
-//! Plan 530 made the router record its **own** bound sockets as the
+//! Made the router record its **own** bound sockets as the
 //! explicit-bind corroboration class. That class is a **standing** fact -- the
 //! socket is bound and stays bound -- but the transport's reachability model
 //! holds every signal as a *timed observation*, so the class **lapses** after
@@ -51,7 +51,7 @@ const PREDECESSOR_GUARD: &str =
 
 /// The transport's tracker's public surface, exactly as Plan 530 left it.
 ///
-/// Plan 535 adds **no** method to the tracker: the re-assertion *records* into
+/// Adds **no** method to the tracker: the re-assertion *records* into
 /// the tracker through the method the transport already offers.
 const EXPECTED_TRACKER_METHODS: [&str; 8] = [
     "new",
@@ -846,7 +846,7 @@ fn every_re_assertion_is_counted() {
     assert_eq!(reason, None, "{reason:?}");
 }
 
-/// Plan 530's guard stays in force.
+/// 'S guard stays in force.
 ///
 /// This plan changes the runtime's recorder's **neighbour**, not the
 /// recorder, so the predecessor's guard must still be present and must still

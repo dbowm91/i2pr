@@ -1,7 +1,7 @@
 //! I2CP SessionConfig option disposition table and bounded projection
 //! into `i2pr_client::DestinationConfig`.
 //!
-//! Plan 165 §6 owns this table. Every supported key has one explicit
+//! Owns this table. Every supported key has one explicit
 //! disposition: applied to the typed [`ProjectedPolicy`], rejected with
 //! a typed error, or silently ignored when the specification explicitly
 //! defines ignore semantics. Router-wide ceilings remain authoritative:
@@ -14,7 +14,7 @@
 //!
 //! This module owns no sockets, timers, Tokio tasks, or destination
 //! secret material. The returned [`ProjectedPolicy`] is typed and
-//! transport-safe; the daemon (Plan 167) is responsible for handing it
+//! transport-safe; the daemon is responsible for handing it
 //! to `i2pr-client`.
 
 use i2pr_client::{DestinationConfig, DestinationConfigError, RegistryConfig};
@@ -41,7 +41,7 @@ pub const M9_LEASE_SET_ENC_TYPE: u8 = 4;
 pub const M9_MESSAGE_RELIABILITY_BEST_EFFORT: &str = "BestEffort";
 
 /// Default I2CP fast-receive posture for M9: only fast receive is
-/// delivered by the Plan 168 data plane.
+/// delivered by the data plane.
 pub const M9_FAST_RECEIVE_DEFAULT: bool = true;
 
 /// Per-option disposition classification.
@@ -74,16 +74,16 @@ pub struct OptionNote {
 /// onto [`DestinationConfig`]. The `destination_config` field is the
 /// canonical typed output; the `registry_config` field is unchanged for
 /// M9 (per-connection session limits live in the session registry,
-/// Plan 165 §4).
+/// ).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedPolicy {
     /// The bounded destination configuration honored by `i2pr-client`.
     /// For `LocalZeroHop` mode this carries a valid remote placeholder
     /// (length 2) plus the explicit mode; the daemon creates the real
-    /// local routes via the Plan 166 pool seam. The remote minimum-hop
+    /// local routes via the pool seam. The remote minimum-hop
     /// invariant is never lowered to make length 0 pass.
     pub destination_config: DestinationConfig,
-    /// Explicit tunnel mode (Plan 172 §8).
+    /// Explicit tunnel mode.
     pub tunnel_mode: i2pr_client::DestinationTunnelMode,
     /// Recorder of every option disposition seen during projection.
     pub notes: Vec<OptionNote>,
@@ -101,12 +101,12 @@ pub struct ProjectedPolicy {
     pub outbound_allow_zero_hop: bool,
     /// `i2cp.dontPublishLeaseSet` selection. `true` installs the
     /// client-signed LS2 locally without public NetDB publication;
-    /// local/cross-client routing may still use it (Plan 172 §10).
+    /// local/cross-client routing may still use it.
     pub dont_publish_lease_set: bool,
 }
 
 /// Validated SessionConfig ceilings; the same limits apply to every
-/// Plan 165 verification pass.
+/// Verification pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionConfigLimits {
     /// Maximum SessionConfig entries.
@@ -466,7 +466,7 @@ pub fn project_options(
         }
     }
 
-    // Plan 172 §8: explicit local zero-hop profile. Remote
+    // Explicit local zero-hop profile. Remote
     // one-plus-hop behavior is unchanged; the remote minimum is never
     // lowered to make length 0 pass as remote.
     let inbound_is_zero = inbound_length == Some(0);
@@ -688,7 +688,7 @@ fn projection_error_to_i2cp(error: DestinationConfigError) -> I2cpError {
     }
 }
 
-/// Reconfiguration classification for the Plan 165 reconfigure model.
+/// Reconfiguration classification for the reconfigure model.
 ///
 /// Every known option is tagged with one of the four canonical classes.
 /// A reconfigure request must be fully classified and validated before
@@ -788,7 +788,7 @@ pub fn default_tunnel_lifetime() -> Result<TunnelLifetime, i2pr_tunnel::TunnelLi
 }
 
 /// Re-exposes the plan-level ceilings used during the option projection
-/// so tests and the Plan 167 daemon can verify the same constants.
+/// so tests and the daemon can verify the same constants.
 pub mod ceilings {
     pub use super::MAX_SESSION_CONFIG_KEY_BYTES;
     pub use super::MAX_SESSION_CONFIG_OPTIONS;

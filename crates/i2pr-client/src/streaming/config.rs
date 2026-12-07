@@ -2,7 +2,7 @@
 
 //! Streaming configuration with hard bounds.
 //!
-//! Plan 123 defines the mandatory resource limits for the minimal
+//! Defines the mandatory resource limits for the minimal
 //! streaming core. Every bound is enforced at configuration time so
 //! the runtime never needs to check ceilings after construction.
 
@@ -14,9 +14,9 @@ pub const MAX_PACKET_PAYLOAD_BYTES: usize = i2pr_proto::streaming::MAX_STREAMING
 
 /// Per-packet payload bytes i2pr **advertises** in the SYN
 /// MAX_PACKET_SIZE option: the qualified i2pd-compatible service
-/// profile from Plan 312/313.
+/// profile from .
 ///
-/// Plan 313 §5.3 requires the service profile to be centralized
+/// Requires the service profile to be centralized
 /// separately from hard safety ceilings, so this constant deliberately
 /// does not alias [`MAX_PACKET_PAYLOAD_BYTES`]. Any value that records
 /// or constrains what we *promise* (a connection's
@@ -28,7 +28,7 @@ pub const MAX_PACKET_PAYLOAD_BYTES: usize = i2pr_proto::streaming::MAX_STREAMING
 pub const MAX_ADVERTISED_PACKET_PAYLOAD_BYTES: u16 =
     i2pr_proto::streaming::DEFAULT_ADVERTISED_MAX_PAYLOAD;
 
-/// Compile-time invariant (Plan 313 §5.3): the advertised service
+/// Compile-time invariant: the advertised service
 /// profile may never exceed the hard safety ceiling, and the two must
 /// stay distinct values so the decoupling cannot silently collapse.
 /// Mirrors the invariant asserted in `i2pr-proto`.
@@ -87,7 +87,7 @@ pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 300_000;
 /// Default close timeout in milliseconds.
 pub const DEFAULT_CLOSE_TIMEOUT_MS: u64 = 10_000;
 
-/// Default delayed-ACK deadline in milliseconds (Plan 130 §7 D3).
+/// Default delayed-ACK deadline in milliseconds.
 /// The current I2P reference default is 750 ms
 /// (`i2p.streaming.initialAckDelay`); a receiver coalesces the
 /// acknowledgements of packets arriving inside one deadline into a
@@ -134,12 +134,12 @@ pub struct StreamingConfig {
     pub idle_timeout_ms: u64,
     /// Close timeout in milliseconds.
     pub close_timeout_ms: u64,
-    /// Delayed-ACK deadline in milliseconds (Plan 130 §7 D3).
+    /// Delayed-ACK deadline in milliseconds.
     pub delayed_ack_ms: u64,
     /// Maximum pre-SYN reorder buffer size.
     pub max_pre_syn_buffer: u16,
     /// Maximum age of one listener-backlog entry in milliseconds
-    /// (Plan 486). Entries older than this are evicted instead of
+    ///. Entries older than this are evicted instead of
     /// being handed to a later acceptor.
     pub max_listener_backlog_entry_age_ms: u64,
 }
@@ -303,7 +303,7 @@ impl StreamingConfig {
         )
         .expect("balanced streaming config is within every ceiling")
     }
-    /// Interactive profile (Plan 292): constrained windows and a
+    /// Interactive profile: constrained windows and a
     /// short delayed-ACK deadline for latency-sensitive tunnels.
     ///
     /// The mechanism follows the Proposal reference (the interactive

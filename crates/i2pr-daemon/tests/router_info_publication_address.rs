@@ -1,4 +1,4 @@
-//! Plan 520's lane — the router publishes its own qualified SSU2 address.
+//! 'S lane — the router publishes its own qualified SSU2 address.
 //!
 //! The router publishes its own RouterInfo to the network. Plan 520 gives
 //! that record an address a peer can **qualify**: the direct SSU2 form,
@@ -104,7 +104,7 @@ fn qualified_address(
 ///
 /// This is the form the composition has always published. It is **not**
 /// a form the netdb's own qualification accepts, and it is not the form
-/// Plan 520 publishes: the plan publishes the transport's qualified
+/// Publishes: the plan publishes the transport's qualified
 /// address, and reverts to this one when the evidence lapses.
 fn plain_address(
     bound: SocketAddr,
@@ -430,9 +430,9 @@ async fn the_redated_record_still_carries_the_address() {
         .service()
         .install_local_router_info(encoded, now)
         .expect("addressed record installed");
-    // Plan 518's re-dating must not change the record's shape.
+    // 'S re-dating must not change the record's shape.
     //
-    // Plan 547: the re-dating path carries the router's NTCP2 endpoint and
+    // The re-dating path carries the router's NTCP2 endpoint and
     // the scope that endpoint is admitted in. This record names **no** NTCP2
     // address, so it keeps the plain install form; the endpoint is absent
     // and the plain form's own gate requires exactly that.

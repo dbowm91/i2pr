@@ -1,6 +1,6 @@
-//! Plan 496 — the profile-aware NTCP2 activation gate.
+//! The profile-aware NTCP2 activation gate.
 //!
-//! Plan 101 refused every NTCP2 activation that was not the explicit
+//! Refused every NTCP2 activation that was not the explicit
 //! controlled-loopback profile. Plan 496 keeps that refusal for every
 //! configuration the old guard rejected, and adds one narrowly-scoped
 //! operator profile — a guarded, RFC1918-only, non-public private LAN —
@@ -43,10 +43,10 @@ pub enum Ntcp2ActivationRefusal {
     NonPrivateLanBind,
     /// The selected port is privileged.
     PrivilegedPort,
-    /// Plan 557: an operator address-scope key was set with a profile it
+    /// An operator address-scope key was set with a profile it
     /// does not widen.
     OperatorScopeRequiresControlledProfile,
-    /// Plan 557: the public-bind authority was set with a bind address the
+    /// The public-bind authority was set with a bind address the
     /// authority does not admit.
     NonOperatorBind,
 }
@@ -85,7 +85,7 @@ pub fn ntcp2_activation_scope(
     if !config.enabled {
         return Err(Ntcp2ActivationRefusal::Disabled);
     }
-    // Plan 557: the operator keys widen the controlled profile only. A
+    // The operator keys widen the controlled profile only. A
     // configuration constructed directly cannot use them to widen the
     // private-LAN profile, which keeps its RFC1918 admission unchanged.
     if (config.public_bind || config.public_dial)
@@ -363,7 +363,7 @@ mod tests {
         assert!(private_lan.admits("192.168.10.25".parse().expect("address")));
     }
 
-    /// Plan 557: a configuration with the two operator keys, so each
+    /// A configuration with the two operator keys, so each
     /// direction can be exercised on its own.
     fn operator_config(
         qualification_profile: Ntcp2QualificationProfile,

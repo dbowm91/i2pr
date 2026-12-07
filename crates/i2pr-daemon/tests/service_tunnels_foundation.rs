@@ -1,4 +1,4 @@
-//! Plan 174 §9 focused service-tunnel foundation tests.
+//! Focused service-tunnel foundation tests.
 //!
 //! Black-box coverage for the daemon configuration surface:
 //! - disabled-by-default leaves the daemon graph unchanged;
@@ -122,7 +122,7 @@ fn enabled_generic_client_tunnel_is_accepted() {
 #[test]
 fn enabled_unknown_service_tunnel_is_rejected() {
     let directory = tempfile::tempdir().expect("temp directory");
-    // Plan 179 enables every currently-defined service-tunnel
+    // Enables every currently-defined service-tunnel
     // kind. There is no further kind kept behind the
     // not-yet-available gate; a hypothetical kind remains
     // rejected so the gate stays meaningful.

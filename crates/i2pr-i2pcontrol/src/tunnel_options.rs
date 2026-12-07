@@ -3,7 +3,7 @@
 //!
 //! Every option carries an explicit [`OptionSensitivity`]: there is no
 //! unclassified option. Secret values use redacted wrappers downstream and
-//! are filtered from `rawConfig` output, errors, and logs (Plan 292 rule).
+//! are filtered from `rawConfig` output, errors, and logs.
 //! Applicability is a 12-bit mask over [`crate::tunnel::TUNNEL_TYPES`] in
 //! canonical order (bit `i` = `TUNNEL_TYPES[i]`).
 
@@ -61,7 +61,7 @@ pub const MASK_CLIENT_FAMILIES: u16 = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 6) 
 pub const MASK_SERVER_FAMILIES: u16 = (1 << 1) | (1 << 8) | (1 << 9);
 pub const MASK_STREAMR: u16 = (1 << 10) | (1 << 11);
 pub const MASK_PROXY_AUTH: u16 = (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7);
-/// Plan 342: the proxy client kinds that may declare an I2P-routed
+/// The proxy client kinds that may declare an I2P-routed
 /// outproxy provider (`httpclient`, `socks`, `connectclient`,
 /// `socksirc`).
 ///
@@ -326,8 +326,8 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "encrypt_lease_set",
-        // Plan 334: Proposal 170 types `EncryptLeaseSet` as one of ten
-        // enumeration *strings*, so the Plan 293 "Boolean" determination was
+        // Proposal 170 types `EncryptLeaseSet` as one of ten
+        // enumeration *strings*, so the "Boolean" determination was
         // wrong about the wire type and is corrected here. Plan 293 carried
         // this to Plan 295 as wire-shape divergence item 1.
         value_type: OptionValueType::String,
@@ -336,7 +336,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "leaseset_password",
-        // Plan 334: this slot is the Proposal 170 `OptionalLookup` field. The
+        // This slot is the Proposal 170 `OptionalLookup` field. The
         // ELS2 specification defines exactly one lookup secret, so this is
         // the single canonical spelling; `leaseset_blinding_secret` below is
         // refused as a duplicate rather than treated as a second secret.
@@ -346,7 +346,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "leaseset_blinding_secret",
-        // Plan 334: retired as a duplicate spelling. Kept in the inventory so
+        // Retired as a duplicate spelling. Kept in the inventory so
         // the closed envelope still names it in its refusal, but it has no
         // owner and must never be read as a second lookup secret.
         value_type: OptionValueType::String,
@@ -355,7 +355,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "leaseset_client_auth",
-        // Plan 334: the Proposal 170 `LeaseSetClientAuths` array, carried
+        // The Proposal 170 `LeaseSetClientAuths` array, carried
         // durably in the bounded encoding from
         // `proposal_leaseset_mode::encode_lease_set_client_auths`.
         value_type: OptionValueType::String,
@@ -364,7 +364,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "use_outproxy_plugin",
-        // Plan 342. Plan 293 had typed this `String` because no provider
+        // Had typed this `String` because no provider
         // existed to give the flag a meaning; Proposal 170 spells it a
         // Boolean and the envelope's adapter check compares the wire type
         // against this one, so a `String` row would have refused a
@@ -381,7 +381,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "proxy_list",
-        // Plan 342: the Proposal 170 `ProxyList`. A bounded, comma or
+        // The Proposal 170 `ProxyList`. A bounded, comma or
         // whitespace separated list of I2P destinations or `.i2p` names.
         // Every entry is validated by `OutproxyEndpoint::parse`, which
         // refuses a clearnet host before the value reaches a definition.
@@ -391,7 +391,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "outproxy_auth",
-        // Plan 342: Proposal 170's `OutproxyAuth`, the credential
+        // Proposal 170's `OutproxyAuth`, the credential
         // declaration for the *upstream outproxy*. Distinct from
         // `proxy_auth`, which authenticates the local listener.
         value_type: OptionValueType::Boolean,
@@ -400,7 +400,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "outproxy_username",
-        // Plan 342: an identifier, not a credential. Never echoed into a
+        // An identifier, not a credential. Never echoed into a
         // `Debug`, an error, or control output — `OutproxyConfig` has no
         // `Display` and no codec error interpolates it.
         value_type: OptionValueType::String,
@@ -409,8 +409,8 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "outproxy_password",
-        // Plan 342: the outbound credential. Never stored in the clear:
-        // `normalize_definition` replaces it with the Plan 341 sealed
+        // The outbound credential. Never stored in the clear:
+        // `normalize_definition` replaces it with the sealed
         // stored form before the definition reaches a generation file, and
         // it is opened only inside `RouterOutproxyProvider::auth_header`.
         value_type: OptionValueType::String,
@@ -419,7 +419,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "outproxy_type",
-        // Plan 342: the finite `OutproxyType` vocabulary. It is a dialect
+        // The finite `OutproxyType` vocabulary. It is a dialect
         // identifier, never a provider name, a path, or a command.
         value_type: OptionValueType::String,
         sensitivity: OptionSensitivity::Public,
@@ -427,7 +427,7 @@ pub const TUNNEL_OPTIONS: [TunnelOption; 52] = [
     },
     TunnelOption {
         name: "ssl_proxies",
-        // Plan 342: the Proposal 170 `SSLProxies` subset. Parsed with the
+        // The Proposal 170 `SSLProxies` subset. Parsed with the
         // same `OutproxyEndpoint` grammar as `proxy_list` and required to
         // be a subset of it, so a tunnelled outproxy can never be one the
         // failover policy never rotates into.
@@ -443,11 +443,11 @@ pub const SECRET_OPTIONS: [&str; 5] = [
     "leaseset_password",
     "leaseset_blinding_secret",
     "leaseset_client_auth",
-    // Plan 342: the upstream outproxy credential. Its presence here is
+    // The upstream outproxy credential. Its presence here is
     // what the daemon's persistence mask uses to keep the plaintext out of
     // a generation file — the sealed stored form is *not* secret-classified
     // at the wire layer, because by the time a value is stored it is
-    // ciphertext produced by Plan 341's owner.
+    // ciphertext produced by the owner.
     "outproxy_password",
 ];
 

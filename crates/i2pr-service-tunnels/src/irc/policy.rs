@@ -1,4 +1,4 @@
-//! Plan 178 typed IRC command classification and allowlist.
+//! Typed IRC command classification and allowlist.
 //!
 //! Classifies an IRC command (post-tag core) into the typed
 //! [`IrcCommand`] identity. The classifier enforces the typed
@@ -208,7 +208,7 @@ fn classify_command_name(name: &str) -> IrcCommandClass {
         "KICK" => IrcCommandClass::Known(IrcCommand::Kick),
         "USERHOST" => IrcCommandClass::Known(IrcCommand::Userhost),
         // Server-originated commands documented as accepted
-        // inbound (Plan 178 §4) but not classified as one of the
+        // inbound but not classified as one of the
         // above client-issued variants. The classification still
         // returns Known(ServerCommand) so the caller can apply
         // inbound allowlist policy.
@@ -293,7 +293,7 @@ fn parse_args(tail: &[u8]) -> (Vec<String>, bool) {
 ///
 /// Client-to-server admits the full Plan 178 §4 client set.
 /// Server-to-client admits numeric replies, the documented
-/// server-originated commands (Plan 178 §4 inbound list), plus
+/// server-originated commands, plus
 /// the relayed channel/messaging commands ordinary operation
 /// requires (PRIVMSG/NOTICE still pass through the CTCP filter;
 /// PONG answers client lag-check PINGs).

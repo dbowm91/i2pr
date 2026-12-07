@@ -1,4 +1,4 @@
-//! Plan 500: the daemon's routing driver counts the lookup engine's peer
+//! The daemon's routing driver counts the lookup engine's peer
 //! budget exhaustion as its own reason.
 //!
 //! The engine now stops a lookup that spent its per-lookup peer budget

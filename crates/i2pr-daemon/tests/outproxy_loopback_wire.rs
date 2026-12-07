@@ -1,4 +1,4 @@
-//! Plan 342: the self-composed in-tree loopback outproxy wire lane.
+//! The self-composed in-tree loopback outproxy wire lane.
 //!
 //! # What this is, and what it is not
 //!
@@ -49,7 +49,7 @@
 //!
 //! # What each row proves
 //!
-//! # Plan 376: live failover and a request across a restart
+//! # Live failover and a request across a restart
 //!
 //! The rows below close the two absences Plan 342 deliberately left. They
 //! extend the composition above rather than replacing it: the same
@@ -72,7 +72,7 @@
 //! ## What Plan 376 changed to make these rows reachable
 //!
 //! Three defects were found while writing them, all in production code and all
-//! invisible to the Plan 342 rows because each row used exactly one endpoint:
+//! invisible to the rows because each row used exactly one endpoint:
 //!
 //! 1. **The declared backoff was never applied.** `OutproxyPolicy::backoff_ms`
 //!    had existed since Plan 342 and the route owner never called it, so a
@@ -529,7 +529,7 @@ fn edit_request(name: &str, options: BTreeMap<String, String>) -> TunnelManagerR
 
 /// The client-tunnel options map, with or without the complete outproxy block.
 ///
-/// The block is all-or-none by Plan 342's rule, so it is built here whole or
+/// The block is all-or-none by the rule, so it is built here whole or
 /// not at all. `extra_proxy` lets the failover row name a dead outproxy first.
 fn client_options(
     kind: TunnelType,
@@ -1184,7 +1184,7 @@ fn base64_of(input: &str) -> String {
 /// A configured outproxy that cannot be reached terminates the request in
 /// bounded time with a typed reason, and never leaves a half-open route.
 ///
-/// This is the half of Plan 342's failover row that a loopback lane can
+/// This is the half of the failover row that a loopback lane can
 /// actually prove. What it cannot prove is the *rotation* — see the limitation
 /// note in the module header. What it does prove is the property that makes
 /// rotation safe to have at all: the request does not hang, and the counters
@@ -1268,7 +1268,7 @@ async fn start_refusing_origin() -> RefusingOrigin {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 376 — live multi-endpoint failover, and a routed request across a
+// Live multi-endpoint failover, and a routed request across a
 // product restart.
 // ---------------------------------------------------------------------------
 //
@@ -1735,7 +1735,7 @@ struct Generation {
 /// Generation one: reconcile the operator's `create` into a fresh manager, then
 /// start the manager's runtimes.
 ///
-/// The order matters and it is the order Plan 342's lane uses. A `create`
+/// The order matters and it is the order the lane uses. A `create`
 /// reconciles the definition and installs the outproxy provider into the
 /// registry; `manager.prepare()` then builds a runtime for every spec,
 /// including the control-owned client tunnel, and `start_supervisors` starts
@@ -1812,7 +1812,7 @@ async fn recover_generation(
     }
 }
 
-/// Plan 376 restart requirements 1–4: the canonical block survives a real
+/// Restart requirements 1–4: the canonical block survives a real
 /// restart, the sealed password is still recoverable, the provider registry is
 /// rebuilt before a request is served, and a post-restart CONNECT carries
 /// application data.
@@ -1971,7 +1971,7 @@ async fn plan376_a_routed_request_survives_a_product_restart() {
         .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
 }
 
-/// Plan 376 restart requirements 5 and 6: `.i2p` traffic still bypasses the
+/// Restart requirements 5 and 6: `.i2p` traffic still bypasses the
 /// provider after a restart, and a tunnel whose provider was never configured
 /// fails closed on a clearnet target instead of opening a direct socket.
 #[tokio::test(flavor = "current_thread")]
@@ -2135,7 +2135,7 @@ async fn plan376_after_restart_i2p_traffic_bypasses_and_removing_the_provider_fa
         .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
 }
 
-/// Plan 376 restart requirement 7, and the security claim it rests on: a
+/// Restart requirement 7, and the security claim it rests on: a
 /// copied configuration directory without the matching router secret cannot
 /// recover the credential, so it cannot present one.
 #[tokio::test(flavor = "current_thread")]

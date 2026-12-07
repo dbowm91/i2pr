@@ -1,4 +1,4 @@
-//! Plan 369 §7 — AppManager ↔ apphost bootstrap contract.
+//! AppManager ↔ apphost bootstrap contract.
 //!
 //! This is a **one-way authority handoff**: the trusted manager sends exactly one
 //! bounded launch request, apphost replies with a typed ready/failure result, and

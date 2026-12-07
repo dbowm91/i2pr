@@ -1,4 +1,4 @@
-//! Plan 174 §4/§6 runtime-neutral service-tunnel configuration model.
+//! /§6 runtime-neutral service-tunnel configuration model.
 //!
 //! Bounded typed identifiers, kinds, destination policy, listener and
 //! target shapes, resource limits, timeouts, and the validated set.
@@ -184,7 +184,7 @@ pub type ServiceClientGroupId = DestinationGroupId;
 /// Every variant parses from its kebab-case configuration spelling.
 /// No listener is active in Plan 174; the daemon rejects
 /// `enabled = true` entries as not-yet-available until Plan 175.
-/// Plan 290 adds the four composed Proposal 170 families
+/// Adds the four composed Proposal 170 families
 /// (`connect-client`, `socks-irc`, `http-server`,
 /// `http-bidir-server`) over the existing streaming/HTTP/SOCKS/IRC
 /// primitives.
@@ -202,24 +202,24 @@ pub enum ServiceTunnelKind {
     IrcClient,
     /// IRC server tunnel profile.
     IrcServer,
-    /// Strict HTTP CONNECT-only client (Plan 290).
+    /// Strict HTTP CONNECT-only client.
     ConnectClient,
     /// SOCKS negotiation with the IRC client privacy filter on all
-    /// post-CONNECT traffic (Plan 290).
+    /// post-CONNECT traffic.
     SocksIrc,
-    /// Filtered HTTP server (Plan 290).
+    /// Filtered HTTP server.
     HttpServer,
     /// Deprecated bidirectional HTTP server: filtered HTTP server
     /// half plus a no-outproxy HTTP client half under one lifecycle
-    /// generation and one persistent server identity (Plan 290).
+    /// generation and one persistent server identity.
     HttpBidirServer,
     /// Streamr media subscriber: repliable-datagram subscribes to
     /// a configured producer, raw-datagram media to a loopback UDP
-    /// target (Plan 291).
+    /// target.
     StreamrClient,
     /// Streamr media publisher: persistent destination, loopback
     /// UDP media source, bounded authenticated subscriber table,
-    /// raw-datagram fanout (Plan 291).
+    /// raw-datagram fanout.
     StreamrServer,
 }
 
@@ -267,13 +267,13 @@ impl ServiceTunnelKind {
     /// Returns `true` for server-side kinds that terminate at a
     /// loopback/Unix target.
     ///
-    /// Plan 290: `HttpServer` is server-side. `HttpBidirServer`
+    /// `HttpServer` is server-side. `HttpBidirServer`
     /// reports client-side here because it always carries a
     /// loopback listener (its server half is visible through the
     /// dedicated destination identity, not through this bit); the
     /// daemon builds both a listener and a server target for it.
     ///
-    /// Plan 291: `StreamrServer` is server-side (it publishes one
+    /// `StreamrServer` is server-side (it publishes one
     /// persistent destination and terminates inbound subscribes at
     /// a loopback UDP source); the daemon carves it out of the TCP
     /// target path because it carries UDP endpoints, not a TCP
@@ -491,7 +491,7 @@ impl LocalListenerSpec {
 
     /// Returns whether this listener binds an OS-assigned ephemeral port.
     ///
-    /// Plan 381: two port-0 listener specs never collide — each bind gets a
+    /// Two port-0 listener specs never collide — each bind gets a
     /// distinct OS port — so the static duplicate-listener checks exempt
     /// them. A fixed port still collides with itself, and a bind-time
     /// conflict (the OS handing an ephemeral bind a port another spec
@@ -597,7 +597,7 @@ pub struct ServiceResourceLimits {
 }
 
 impl ServiceResourceLimits {
-    /// Returns the Plan 174 default ceilings.
+    /// Returns the default ceilings.
     pub fn defaults() -> Self {
         Self {
             max_active_connections_per_service: MAX_ACTIVE_CONNECTIONS_PER_SERVICE,
@@ -671,7 +671,7 @@ pub struct ServiceTimeouts {
 }
 
 impl ServiceTimeouts {
-    /// Returns the Plan 174 default deadlines.
+    /// Returns the default deadlines.
     pub fn defaults() -> Self {
         Self {
             connect_timeout_ms: 10_000,
@@ -729,20 +729,20 @@ pub const MAX_TUNNEL_QUANTITY: u8 = 6;
 /// Proposal 170 tunnel length ceiling (0..=3 on the wire; 0 is
 /// rejected by service-destination policy, see [`TunnelShaping`]).
 pub const MAX_TUNNEL_LENGTH_HOPS: u8 = 3;
-/// Proposal 170 backup-quantity ceiling (Plan 296): 0..=3 standby
+/// Proposal 170 backup-quantity ceiling: 0..=3 standby
 /// tunnels held ready beyond the per-direction quantity target.
 pub const MAX_TUNNEL_BACKUP_QUANTITY: u8 = 3;
-/// Proposal 170 length-variance bound (Plan 296): per-build hop
+/// Proposal 170 length-variance bound: per-build hop
 /// adjustment sampled uniformly from `-variance..=+variance`.
 pub const MAX_TUNNEL_LENGTH_VARIANCE: i8 = 2;
 /// Directional pool maximum mirrored from the destination tunnel
-/// pool ceiling (Plan 296): a per-direction quantity plus backup
+/// pool ceiling: a per-direction quantity plus backup
 /// may not exceed the tunnels the pool can hold. The destination
 /// crate owns the authoritative ceiling; the daemon cross-checks
 /// equality in its shaping tests so the mirror cannot drift.
 pub const MAX_EFFECTIVE_DIRECTION_TUNNELS: u8 = 8;
 
-/// Validated per-tunnel pool shaping (Plan 292, extended by Plan 296).
+/// Validated per-tunnel pool shaping.
 ///
 /// `tunnel_quantity` is the symmetric default; `inbound_quantity` and
 /// `outbound_quantity` override per direction. `tunnel_length` is the
@@ -753,7 +753,7 @@ pub const MAX_EFFECTIVE_DIRECTION_TUNNELS: u8 = 8;
 /// `Remote` tunnel mode and the destination policy does not permit
 /// zero-hop service pools.
 ///
-/// Plan 296: `backup_quantity` (0..=3) holds that many extra tunnels
+/// `Backup_quantity` (0..=3) holds that many extra tunnels
 /// ready beyond each per-direction quantity target; established
 /// tunnels past the base target count as standby and promote
 /// automatically when a base tunnel fails. The per-direction
@@ -849,7 +849,7 @@ impl TunnelShaping {
 }
 
 /// Round-robin dial start for one multihomed server connection
-/// (Plan 296): the `connection_sequence`-th connection starts at
+///: the `connection_sequence`-th connection starts at
 /// `sequence % target_count`, then fails over sequentially. The
 /// daemon owns the per-runtime monotonic sequence counter; this
 /// helper pins the rotation contract. An empty list selects 0
@@ -862,7 +862,7 @@ pub fn multihoming_start_index(connection_sequence: usize, target_count: usize) 
     connection_sequence % target_count
 }
 
-/// Minimum idle deadline in milliseconds (Plan 292).
+/// Minimum idle deadline in milliseconds.
 pub const MIN_IDLE_TIMEOUT_MS: u64 = 1_000;
 /// Maximum idle deadline in milliseconds (24 hours).
 pub const MAX_IDLE_TIMEOUT_MS: u64 = 86_400_000;
@@ -873,7 +873,7 @@ pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 600_000;
 /// 9999 minutes (converted to milliseconds at the control boundary).
 pub const MAX_PROPOSAL_IDLE_TIMEOUT_MS: u64 = 9999 * 60 * 1000;
 
-/// Validated per-tunnel idle policy (Plan 292).
+/// Validated per-tunnel idle policy.
 ///
 /// A deadline with no action flag is inert, so it is rejected;
 /// action flags without a deadline take [`DEFAULT_IDLE_TIMEOUT_MS`]
@@ -1043,20 +1043,20 @@ pub struct ServiceTunnelSpec {
     /// Pool shaping (length/quantity projection into the destination
     /// tunnel pool). Defaults to [`TunnelShaping::balanced`].
     pub shaping: TunnelShaping,
-    /// Interactive streaming profile (Plan 292): selects the
+    /// Interactive streaming profile: selects the
     /// constrained-window streaming configuration for
     /// latency-sensitive tunnels. `false` keeps the balanced
     /// windows. Streamr kinds must leave this unset (the datagram
     /// path has no streaming windows).
     pub streaming_interactive: bool,
-    /// Idle policy (Plan 292): deadline-gated close, pool rebuild,
+    /// Idle policy: deadline-gated close, pool rebuild,
     /// or pool reduction for quiet tunnels. Disabled by default.
     pub idle: IdlePolicy,
-    /// Inbound peer allow/deny policy (Plan 292). Only server kinds
+    /// Inbound peer allow/deny policy. Only server kinds
     /// may carry entries; every other kind must stay empty.
     pub access: crate::access::ServerAccessPolicy,
     /// Per-peer loopback source bind on server-to-target dials
-    /// (Plan 292 `unique_local_address`). When set, the server
+    ///. When set, the server
     /// dials its TCP target from a deterministic 127/8 address
     /// derived from the peer hash instead of the default
     /// wildcard source. Only the masked server kinds
@@ -1064,7 +1064,7 @@ pub struct ServiceTunnelSpec {
     /// option has no consuming dial for any other kind.
     pub unique_local_address: bool,
     /// Server target selection across the configured target list
-    /// (Plan 296 `multihoming`). When set, each inbound connection
+    ///. When set, each inbound connection
     /// dials a round-robin-selected target with sequential failover
     /// instead of the first target only; the flag requires at
     /// least two configured targets. Unset keeps first-target
@@ -1073,14 +1073,14 @@ pub struct ServiceTunnelSpec {
     /// bidirectional) may set it.
     pub multihoming: bool,
     /// Garlic reply bundling on the destination delivery path
-    /// (Plan 296 `reply_bundling`). When set, the outbound sweep
+    ///. When set, the outbound sweep
     /// may carry multiple same-remote application payloads as
     /// multiple data cloves in one New Session Reply garlic
     /// message. Unset keeps one payload per garlic message. All
     /// kinds may set it.
     pub reply_bundling: bool,
     /// TLS to the loopback target on server-to-target dials
-    /// (Plan 297 `use_ssl`). When set, the server negotiates TLS
+    ///. When set, the server negotiates TLS
     /// to the configured loopback target using the daemon's
     /// explicit TLS identity/trust policy before proxying
     /// application bytes; verification failure fails the
@@ -1153,7 +1153,7 @@ impl ServiceTunnelSpec {
                 reason: "delay open applies to client service tunnels only",
             });
         }
-        // Plan 351 Gate 1 — an encrypted remote target is permitted only on
+        // Gate 1 — an encrypted remote target is permitted only on
         // a client whose remote peer may fail independently of the product.
         //
         // This is a containment rule answering a measured defect, not a
@@ -1265,7 +1265,7 @@ impl ServiceTunnelSpec {
                     });
                 }
             }
-            // Plan 290: the bidirectional HTTP server carries both a
+            // The bidirectional HTTP server carries both a
             // loopback client listener and a loopback/unix server
             // target under one lifecycle generation and one
             // persistent server identity. It never carries a remote
@@ -1303,7 +1303,7 @@ impl ServiceTunnelSpec {
                     });
                 }
             }
-            // Plan 291: the Streamr subscriber carries no TCP
+            // The Streamr subscriber carries no TCP
             // listener and no TCP target. It resolves the
             // configured producer destination, subscribes over
             // repliable datagrams, and forwards raw media to the
@@ -1339,7 +1339,7 @@ impl ServiceTunnelSpec {
                     });
                 }
             }
-            // Plan 291: the Streamr publisher carries no TCP
+            // The Streamr publisher carries no TCP
             // listener, no TCP target, and no remote destination.
             // It publishes one persistent destination, receives
             // media on the loopback UDP source, and fans raw media
@@ -1382,7 +1382,7 @@ impl ServiceTunnelSpec {
                 reason: "inbound_port is only valid for server services",
             });
         }
-        // Plan 176 + Plan 290: http-client and the http-bidir-server
+        // + Plan 290: http-client and the http-bidir-server
         // client half must carry HTTP profile options; non-HTTP
         // kinds must not.
         match self.kind {
@@ -1404,7 +1404,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // Plan 177 + Plan 290: socks5-client and socks-irc must
+        // + Plan 290: socks5-client and socks-irc must
         // carry SOCKS5 profile options; other kinds must not.
         match self.kind {
             ServiceTunnelKind::Socks5Client | ServiceTunnelKind::SocksIrc => {
@@ -1425,7 +1425,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // Plan 178 + Plan 290: irc-client and socks-irc must carry
+        // + Plan 290: irc-client and socks-irc must carry
         // IRC profile options; other kinds must not.
         match self.kind {
             ServiceTunnelKind::IrcClient | ServiceTunnelKind::SocksIrc => {
@@ -1446,7 +1446,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // Plan 290: connect-client must carry strict CONNECT profile
+        // Connect-client must carry strict CONNECT profile
         // options; other kinds must not.
         match self.kind {
             ServiceTunnelKind::ConnectClient => {
@@ -1467,7 +1467,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // Plan 291: streamr halves must carry Streamr profile
+        // Streamr halves must carry Streamr profile
         // options with the half-appropriate UDP endpoint present;
         // other kinds must not.
         match self.kind {
@@ -1516,7 +1516,7 @@ impl ServiceTunnelSpec {
                 }
             }
         }
-        // Plan 292: the interactive streaming profile needs the
+        // The interactive streaming profile needs the
         // streaming stack, which Streamr kinds do not have.
         if self.streaming_interactive
             && matches!(
@@ -1529,7 +1529,7 @@ impl ServiceTunnelSpec {
                 reason: "streaming_interactive must not be set for Streamr kinds",
             });
         }
-        // Plan 292: a deadline with no action is inert; name the
+        // A deadline with no action is inert; name the
         // service (the constructor cannot).
         if (self.idle.timeout_ms.is_some()
             || self.idle.close_timeout_ms.is_some()
@@ -1555,7 +1555,7 @@ impl ServiceTunnelSpec {
                 reason: "Destination rotation on idle requires Close and a dedicated client Destination",
             });
         }
-        // Plan 292: only server kinds terminate inbound I2P streams,
+        // Only server kinds terminate inbound I2P streams,
         // so only they may carry a peer policy.
         if !self.access.is_empty()
             && !matches!(
@@ -1586,7 +1586,7 @@ impl ServiceTunnelSpec {
                 reason: "connection-rate controls require a server or Streamr publisher",
             });
         }
-        // Plan 292: the deterministic source bind consumes the
+        // The deterministic source bind consumes the
         // server-to-target dial, which only the masked server
         // kinds perform.
         if self.unique_local_address
@@ -1602,7 +1602,7 @@ impl ServiceTunnelSpec {
                 reason: "unique_local_address applies to server kinds only",
             });
         }
-        // Plan 292: the presentation gates consume the HTTP
+        // The presentation gates consume the HTTP
         // server filter, which only the HTTP server kinds run.
         if self.http_policy != crate::http::HttpServerPolicy::default()
             && !matches!(
@@ -1644,7 +1644,7 @@ impl ServiceTunnelSpec {
                 reason: "HTTP server User-Agent blocking requires at least one rule",
             });
         }
-        // Plan 296: multihoming consumes the server-to-target
+        // Multihoming consumes the server-to-target
         // dial target list, which only the masked server kinds
         // perform. The flag additionally requires at least two
         // configured targets: with a single target there is
@@ -1687,7 +1687,7 @@ impl ServiceTunnelSpec {
                 });
             }
         }
-        // Plan 297: server TLS terminates on the loopback TCP
+        // Server TLS terminates on the loopback TCP
         // target leg, which only the masked server kinds dial;
         // Unix-domain targets have no TLS handshake.
         if self.use_ssl
@@ -1773,7 +1773,7 @@ impl ServiceTunnelSet {
                     reason: "server inbound_port must be unique within a Destination group",
                 });
             }
-            // Plan 381: ephemeral (port-0) listeners never collide
+            // Ephemeral (port-0) listeners never collide
             // statically — see `LocalListenerSpec::is_ephemeral`. Two
             // default clients via I2PControl previously rejected the
             // second with a duplicate that could never happen at bind.
@@ -1930,7 +1930,7 @@ mod tests {
 
     #[test]
     fn streamr_with_interactive_profile_is_contradictory() {
-        // Plan 292: Streamr kinds ride the datagram path, so the
+        // Streamr kinds ride the datagram path, so the
         // interactive streaming bit must stay unset for them.
         let base = client_spec("alpha", "127.0.0.1:8080", &canonical_b32());
         let mut spec = ServiceTunnelSpec {
@@ -1953,8 +1953,8 @@ mod tests {
 
     #[test]
     fn shaping_bounds_follow_proposal_ceilings() {
-        // Plan 292: quantity 1..=6, length 1..=3; zero-hop rejected.
-        // Plan 296: backup 0..=3, variance -2..=+2, and each
+        // Quantity 1..=6, length 1..=3; zero-hop rejected.
+        // Backup 0..=3, variance -2..=+2, and each
         // direction's quantity plus backup fits the pool maximum.
         let shaped = TunnelShaping::try_new(4, 5, 3, 0, 0).expect("shaping");
         assert_eq!(shaped.inbound_quantity, 4);
@@ -1984,7 +1984,7 @@ mod tests {
 
     #[test]
     fn shaping_backup_and_variance_bounds() {
-        // Plan 296: Proposal bounds bind (backup 0..=3, variance
+        // Proposal bounds bind (backup 0..=3, variance
         // -2..=+2); per-direction quantity plus backup fits the
         // pool directional maximum of 8.
         let shaped = TunnelShaping::try_new(2, 3, 2, 3, -2).expect("shaping");
@@ -2013,7 +2013,7 @@ mod tests {
 
     #[test]
     fn multihoming_needs_server_kind_and_two_targets() {
-        // Plan 296: multihoming consumes the server dial target
+        // Multihoming consumes the server dial target
         // list; client kinds and single-target servers reject it.
         let mut server = ServiceTunnelSpec {
             id: ServiceTunnelId::parse("mh-server").expect("id"),
@@ -2062,7 +2062,7 @@ mod tests {
 
     #[test]
     fn use_ssl_needs_server_kind_and_tcp_targets() {
-        // Plan 297: server TLS terminates on the loopback TCP
+        // Server TLS terminates on the loopback TCP
         // target leg; client kinds and Unix targets reject it.
         let mut server = ServiceTunnelSpec {
             id: ServiceTunnelId::parse("tls-server").expect("id"),
@@ -2108,7 +2108,7 @@ mod tests {
 
     #[test]
     fn multihoming_selection_rotates_in_order() {
-        // Plan 296: the rotation contract is sequence modulo
+        // The rotation contract is sequence modulo
         // target count; an empty list selects 0 and fails closed
         // at the dial.
         assert_eq!(multihoming_start_index(0, 3), 0);
@@ -2121,7 +2121,7 @@ mod tests {
 
     #[test]
     fn idle_policy_bounds_and_inert_rejection() {
-        // Plan 292: deadlines are milliseconds within
+        // Deadlines are milliseconds within
         // 1000..=86400000; disabled is the default.
         assert!(!IdlePolicy::disabled().enabled());
         let armed = IdlePolicy::try_new(Some(60_000), true, false, false).expect("armed");
@@ -2211,7 +2211,7 @@ mod tests {
 
     #[test]
     fn ephemeral_listeners_never_collide() {
-        // Plan 381: two default (port-0) clients must validate — each bind
+        // Two default (port-0) clients must validate — each bind
         // gets a distinct OS port — while a fixed port colliding with
         // itself, or with an ephemeral spec naming no port at all, keeps
         // failing exactly as before.
@@ -2647,7 +2647,7 @@ mod tests {
         assert!(spec.validate().is_err());
     }
 
-    // --- Plan 351: Gate 1, the containment rule, as a negative configuration row ---------------
+    // --- Gate 1, the containment rule, as a negative configuration row ---------------
 
     /// The headline negative row.
     ///

@@ -1,4 +1,4 @@
-//! Plan 502 — the transit data-plane owner in the product composition.
+//! The transit data-plane owner in the product composition.
 //!
 //! The module owns the derivation the production composition needs and
 //! constructs the live transit owner. It is a pure function of the
@@ -666,7 +666,7 @@ data_dir = \"./state\"
         );
     }
 
-    /// Plan 502: the peer index is reconciled against the **live** session
+    /// The peer index is reconciled against the **live** session
     /// set.
     ///
     /// The index is the owner's record of which routers it can reach.

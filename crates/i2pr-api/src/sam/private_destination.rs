@@ -21,7 +21,7 @@
 //! (i2pd `libi2pd/Base.cpp`, Java I2P `PrivateKeyFile.java`,
 //! `i2plib/sam.py`).
 //!
-//! ## Reference-compatibility invariant (Plan 146)
+//! ## Reference-compatibility invariant
 //!
 //! i2pr's SAM `PRIV` is the **standard Java I2P `PrivateKeyFile`
 //! concatenation**: the destination's encryption public field (the
@@ -171,7 +171,7 @@ impl SamPrivateDestination {
         static_secret.copy_from_slice(&bytes[PUB_LENGTH..PUB_LENGTH + 32]);
         // Reuse the destination verbatim; do not force the destination's
         // encryption public field to equal X25519(static_secret).
-        // Plan 146 documents this tolerance for the standard Java I2P
+        // Documents this tolerance for the standard Java I2P
         // `PrivateKeyFile` and i2pd `IdentityEx` destination layout.
         // The reconstructed identity is not stored alongside the raw
         // bytes; callers that need the [`DestinationIdentity`] obtain

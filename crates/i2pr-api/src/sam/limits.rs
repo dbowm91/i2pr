@@ -1,6 +1,6 @@
 //! Bounded SAM service limits.
 //!
-//! Plan 137 §3 requires a strict `[sam]` configuration section that
+//! Requires a strict `[sam]` configuration section that
 //! validates every numerical field against documented ceilings. This
 //! module is the runtime-neutral defaults + ceiling definitions. The
 //! daemon `i2pr_daemon::config` composes a typed [`SamLimits`]

@@ -1,4 +1,4 @@
-//! Plan 491 — the router's own peer-eligibility policy.
+//! The router's own peer-eligibility policy.
 //!
 //! The comparator and the specification's obligation table live in
 //! `i2pr-proto` (`i2pr_proto::common::version`). This module binds them to

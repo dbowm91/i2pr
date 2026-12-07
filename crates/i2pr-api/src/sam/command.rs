@@ -1,6 +1,6 @@
 //! Typed SAM v3.1 command surface.
 //!
-//! Plan 136 recognises the Milestone 7 command vocabulary even when
+//! Recognises the Milestone 7 command vocabulary even when
 //! later plans own execution. Recognition does **not** imply feature
 //! support; the typed model carries enough information for later
 //! handlers to distinguish:

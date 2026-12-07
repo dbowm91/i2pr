@@ -1,4 +1,4 @@
-//! Plan 541's lane -- the router's floodfill selection must see the router's
+//! 'S lane -- the router's floodfill selection must see the router's
 //! floodfill advertisers.
 //!
 //! The router's **authoritative** floodfill selection store -- the

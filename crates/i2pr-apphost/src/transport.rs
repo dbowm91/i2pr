@@ -1,4 +1,4 @@
-//! Plan 369 §3 — the inherited anonymous apphost transport.
+//! The inherited anonymous apphost transport.
 //!
 //! `i2pr-appd` gives `i2pr-apphost` exactly one logical duplex byte stream,
 //! realized as **two inherited anonymous pipes**. There is no listening socket,

@@ -1,4 +1,4 @@
-//! Plan 508 — the out-of-crate live lane for the transit
+//! The out-of-crate live lane for the transit
 //! creator-correlation retention window.
 //!
 //! The lane drives the **public** daemon API only: the transit owner's
@@ -167,7 +167,7 @@ fn bypassed(
     )
 }
 
-/// Plan 508 requirement 1: a fact inside its window still bypasses transit.
+/// Requirement 1: a fact inside its window still bypasses transit.
 ///
 /// The bypass is the invariant the facts exist for, and the window must
 /// never be shorter than the coordinator's own memory.
@@ -188,7 +188,7 @@ fn a_fact_inside_the_window_still_bypasses_transit() {
     );
 }
 
-/// Plan 508 requirement 2: a fact is **never** declined early.
+/// Requirement 2: a fact is **never** declined early.
 ///
 /// The lane checks the last instant the fact is inside its window.
 #[test]
@@ -209,7 +209,7 @@ fn a_fact_at_the_last_live_instant_still_bypasses_transit() {
     );
 }
 
-/// Plan 508 requirement 3: an expired fact is declined.
+/// Requirement 3: an expired fact is declined.
 ///
 /// The bypass is a *decline*, so an expired fact is the benign error: the
 /// owner stops bypassing and the message takes the transit path.
@@ -231,7 +231,7 @@ fn an_expired_fact_no_longer_bypasses_transit() {
     );
 }
 
-/// Plan 508 requirement 4: the sweep bounds the facts over many builds.
+/// Requirement 4: the sweep bounds the facts over many builds.
 ///
 /// The insert-only scheme the plan replaces would have held every fact.
 #[test]
@@ -253,7 +253,7 @@ fn the_sweep_bounds_the_facts_over_many_builds() {
     );
 }
 
-/// Plan 508 requirement 5: the counts are the observability seam.
+/// Requirement 5: the counts are the observability seam.
 #[test]
 fn the_counts_are_the_observability_seam() {
     let mut owner = live_owner_for_test();
@@ -273,7 +273,7 @@ fn the_counts_are_the_observability_seam() {
     assert_eq!(counts.builds, 0);
 }
 
-/// Plan 508 requirement 6: the window is the coordinator's own bound.
+/// Requirement 6: the window is the coordinator's own bound.
 #[test]
 fn the_window_covers_the_coordinator_s_own_bounds() {
     assert!(

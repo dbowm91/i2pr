@@ -1,4 +1,4 @@
-//! Plan 294 canonical address-book owner.
+//! Canonical address-book owner.
 //!
 //! This crate owns i2pr `.i2p` naming: four independent administrative
 //! books (private, local, router, published) with fixed lookup

@@ -1,4 +1,4 @@
-//! Plan 128 §12 / §9 / §6 deterministic Streaming manager trajectories.
+//! / §9 / §6 deterministic Streaming manager trajectories.
 //!
 //! Fast Streaming-only tests over the corrected Plan 128 wire format:
 //!
@@ -149,7 +149,7 @@ fn establish_pair(
     )
 }
 
-/// Plan 128 §12: full handshake plus one ordinary data packet each
+/// Full handshake plus one ordinary data packet each
 /// direction with exact stream-id field assertions.
 #[test]
 fn plan128_manager_handshake_and_bidirectional_data_stream_ids() {
@@ -186,7 +186,7 @@ fn plan128_manager_handshake_and_bidirectional_data_stream_ids() {
         )
         .expect("alice data");
     let from_alice = alice_mgr.drain_outbound();
-    // Plan 130: the first ordinary application packet carries
+    // The first ordinary application packet carries
     // sequence 1; sequence 0 is owned by the SYN / SYN-response /
     // plain-ACK forms.
     let ping = from_alice
@@ -286,7 +286,7 @@ fn bob_conn_id_raw(
         .local_stream_id()
 }
 
-/// Plan 128 §9: emitted CLOSE carries flags 0x000A with the raw final
+/// Emitted CLOSE carries flags 0x000A with the raw final
 /// signature, and the receiver verifies it against the retained peer
 /// identity without any FROM option.
 #[test]
@@ -366,7 +366,7 @@ fn plan128_close_shape_and_retained_peer_verification() {
     );
 }
 
-/// Plan 128 §9: emitted RESET carries flags 0x000C with the raw final
+/// Emitted RESET carries flags 0x000C with the raw final
 /// signature, and an unsigned RESET fails closed on receipt.
 #[test]
 fn plan128_reset_shape_and_unsigned_control_rejection() {
@@ -454,7 +454,7 @@ fn plan128_reset_shape_and_unsigned_control_rejection() {
     );
 }
 
-/// Plan 128 §9: a signed standalone control packet delivered to an
+/// A signed standalone control packet delivered to an
 /// unknown stream has no identity context and fails closed.
 #[test]
 fn plan128_unknown_standalone_signed_control_fails_closed() {
@@ -498,7 +498,7 @@ fn plan128_unknown_standalone_signed_control_fails_closed() {
     );
 }
 
-/// Plan 128 §6: negotiated payload max is `min(local advertised,
+/// Negotiated payload max is `min(local advertised,
 /// remote advertised)` using intentionally different values.
 #[test]
 fn plan128_negotiated_max_is_min_of_both_advertisements() {
@@ -540,7 +540,7 @@ fn plan128_negotiated_max_is_min_of_both_advertisements() {
     );
 }
 
-/// Plan 313 §5.3: a freshly constructed connection seeds its
+/// A freshly constructed connection seeds its
 /// `local_advertised_max_payload` from the qualified service profile
 /// (`DEFAULT_ADVERTISED_MAX_PAYLOAD`, 1812), never from the hard
 /// decode ceiling (`MAX_STREAMING_PAYLOAD_BYTES`, 2048).
@@ -624,7 +624,7 @@ fn plan313_fresh_connection_advertises_service_profile_not_hard_ceiling() {
     }
 }
 
-/// Plan 128 §12 / Plan 125 §6: the originator remains
+/// / Plan 125 §6: the originator remains
 /// `OutboundSynSent` after connect and only transitions to
 /// `Established` once the valid signed SYN response is processed.
 #[test]
@@ -707,7 +707,7 @@ fn plan128_originator_stays_outbound_syn_sent_until_valid_response() {
     );
 }
 
-/// Plan 128 §7: the initial SYN carries the Proposal 164 replay
+/// The initial SYN carries the Proposal 164 replay
 /// binding (eight NACK words holding the receiver destination hash)
 /// and the signature covers that replay hash.
 #[test]

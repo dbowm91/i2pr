@@ -1,4 +1,4 @@
-//! SAM v3.1 connection state machine (Plan 137 §5, Plan 138 §3/§7/§8).
+//! SAM v3.1 connection state machine.
 //!
 //! Each accepted TCP socket progresses through a deterministic
 //! state machine:
@@ -11,8 +11,8 @@
 //!   -- SESSION CREATE --> SessionControl { session_id, destination_id }
 //!   -- PING --> UtilityReady (echo reply)
 //!   -- QUIT | STOP | EXIT --> Closed
-//!   -- STREAM CONNECT --> RequireStreamConnect (Plan 138)
-//!   -- STREAM ACCEPT --> RequireStreamAccept (Plan 138)
+//!   -- STREAM CONNECT --> RequireStreamConnect
+//!   -- STREAM ACCEPT --> RequireStreamAccept
 //!   -- STREAM FORWARD --> UtilityReady (daemon-owned registration)
 //!   -- NAMING LOOKUP --> UtilityReady (daemon-owned local lookup)
 //! SessionControl
@@ -21,8 +21,8 @@
 //!   -- DEST GENERATE --> SessionControl (reply only)
 //!   -- second SESSION CREATE --> SessionControl (DUPLICATED_ID /
 //!     DUPLICATED_DESTINATION / I2P_ERROR)
-//!   -- STREAM CONNECT --> RequireStreamConnect (Plan 138)
-//!   -- STREAM ACCEPT --> RequireStreamAccept (Plan 138)
+//!   -- STREAM CONNECT --> RequireStreamConnect
+//!   -- STREAM ACCEPT --> RequireStreamAccept
 //!   -- STREAM FORWARD --> SessionControl (daemon-owned registration)
 //!   -- NAMING LOOKUP --> SessionControl (daemon-owned local lookup)
 //! ```
@@ -109,7 +109,7 @@ pub enum DispatchOutcome {
         /// Validated `STREAM ACCEPT` request.
         request: Box<StreamAcceptRequest>,
     },
-    /// Plan 147: the runtime has finished the pre-raw STREAM STATUS
+    /// The runtime has finished the pre-raw STREAM STATUS
     /// exchange and is now handing the underlying TCP socket to the
     /// per-stream raw-mode driver. The connection state machine
     /// stops tracking line mode after this outcome; the TCP reader
@@ -909,7 +909,7 @@ pub struct NamingLookupFailed {
     pub message: String,
 }
 
-/// Plan 147: encode the per-connection raw-mode handoff into the
+/// Encode the per-connection raw-mode handoff into the
 /// dispatch outcome.
 #[derive(Debug)]
 pub enum StreamRawTransition {

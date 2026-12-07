@@ -1,15 +1,15 @@
-//! Plan 125 deterministic local Streaming corrective closure.
+//! Deterministic local Streaming corrective closure.
 //!
-//! Plan 125 owns the local-product closure of the Streaming core
+//! Owns the local-product closure of the Streaming core
 //! over the corrected Plan 122 destination-routing pipeline. The
 //! trajectories below exercise:
 //!
 //! - Phase A: RFC 1952 gzip client payload wire format.
 //! - Phase C/D: Real SYN / SYN-response lifecycle with stream id
 //!   ownership.
-//! - Phase F: SystemClock monotonicity (Plan 125 §1.4 defect fix).
+//! - Phase F: SystemClock monotonicity.
 //! - Phase G/H: Streaming-to-destination-routing adapter integration
-//!   over the Plan 122 outbound composition + DestinationDispatcher
+//!   over the outbound composition + DestinationDispatcher
 //!   inbound path.
 //!
 //! No sockets, no DNS, no real I2P reference. The trajectory uses the

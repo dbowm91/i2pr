@@ -1,4 +1,4 @@
-//! Plan 523's lane — the SSU2 introducer set is the specification's form.
+//! 'S lane — the SSU2 introducer set is the specification's form.
 //!
 //! The SSU2 **introducer set** — the peers that will introduce this router
 //! to others — is the only way a firewalled router is reachable at all.

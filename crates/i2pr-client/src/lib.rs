@@ -1,7 +1,7 @@
 //! Local I2P destination lifecycle, destination-specific tunnel pools, and
 //! LeaseSet2 generation.
 //!
-//! Plan 120 owns the first real `i2pr-client` destination runtime. The crate
+//! Owns the first real `i2pr-client` destination runtime. The crate
 //! composes [`i2pr_core`] service/lifecycle patterns with [`i2pr_crypto`]
 //! signing/encryption primitives, [`i2pr_proto`] common structures, the
 //! [`i2pr_netdb`] Plan 119 LeaseSet2 validation path, and the shared bounded

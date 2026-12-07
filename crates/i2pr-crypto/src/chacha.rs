@@ -1,6 +1,6 @@
 //! Raw ChaCha20 keystream for the I2P layer-encryption primitive.
 //!
-//! Plan 332 needs the raw RFC 7539 §2.4 stream cipher, not an AEAD: the
+//! Needs the raw RFC 7539 §2.4 stream cipher, not an AEAD: the
 //! encrypted LeaseSet2 layers derive a fresh key from a fresh random salt on
 //! every publication, so integrity is supplied by the Red25519 signature that
 //! covers the whole record rather than by a per-layer authenticator.

@@ -1,4 +1,4 @@
-//! Plan 561's lane: a lab store exchange is explicit and both-sided.
+//! 'S lane: a lab store exchange is explicit and both-sided.
 //!
 //! The rule adds one key and two narrow admissions. This lane drives the real
 //! parser, the real selection functions, and the real coordinator gates; it

@@ -38,7 +38,7 @@ pub enum Command {
     },
     /// Verify the advertisement evidence record without touching the network.
     ///
-    /// Plan 560: this is the operator's pre-flight for a capability claim. It
+    /// This is the operator's pre-flight for a capability claim. It
     /// applies exactly the rule the daemon's capability seam applies, reports
     /// counts and stable refusal labels only, and never issues a permit on the
     /// strength of configuration.
@@ -49,7 +49,7 @@ pub enum Command {
     },
     /// Report the router's own health from its data directory, offline.
     ///
-    /// Plan 555: this is the operator's surface. It opens no listener, makes
+    /// This is the operator's surface. It opens no listener, makes
     /// no network call and reports counts and stable labels only, so it can be
     /// run against a stopped router, a router on a host with no console, and a
     /// data directory copied off a dead machine.

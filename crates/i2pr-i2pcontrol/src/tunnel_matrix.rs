@@ -1,4 +1,4 @@
-//! Plan 292: exact tunnel-type x option disposition matrix.
+//! Exact tunnel-type x option disposition matrix.
 //!
 //! The frozen inventory ([`crate::tunnel_options::TUNNEL_OPTIONS`]) states
 //! which of the 46 wire keys applies to which of the 12 tunnel types (336
@@ -29,13 +29,13 @@
 //! - [`CellDisposition::CorrectivePending`]: applicable, but the required
 //!   primitive needs a new corrective plan. All Plan 296 residuals
 //!   closed into apply owners (pool shaping, multihoming, reply
-//!   bundling) as did the Plan 297 `use_ssl` local-TLS-identity
+//!   bundling) as did the `use_ssl` local-TLS-identity
 //!   cell; the variant remains for future correctives.
 //!
 //! Semantic grounding: Proposal 170 revision 2026-05-20 plus the Java
 //! PR6 `TunnelManager` reference (`ClientTunnelCreator` management,
 //! proxy, and filtering semantics; `ServiceTunnelCreator` server and
-//! access-list semantics) and the Plan 291 Streamr freeze
+//! access-list semantics) and the Streamr freeze
 //! (`specs/protocols/12-repliable-datagrams-streamr.md`). Donor
 //! extensions without a pinned reference value (`interactive`,
 //! `idle_timeout`, `address_helper`, `jump_list`, `remote_udp_host`,
@@ -45,7 +45,7 @@
 
 use crate::tunnel_options::TUNNEL_OPTIONS;
 
-/// Plan 292 disposition of one applicable (type, option) cell, with Plan
+/// Disposition of one applicable (type, option) cell, with Plan
 /// 293 determinations applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CellDisposition {
@@ -80,7 +80,7 @@ pub struct MatrixCell {
     pub type_index: usize,
     /// Index into [`crate::tunnel_options::TUNNEL_OPTIONS`].
     pub option_index: usize,
-    /// Matrix disposition (Plan 292 assignment, Plan 293 determinations applied).
+    /// Matrix disposition.
     pub disposition: CellDisposition,
 }
 
@@ -249,7 +249,7 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
             limitation: "dynamic destination SigType has no key-generation owner (Ed25519-only)",
         },
         // 41 encrypt_lease_set / 42 leaseset_password / 44 leaseset_client_auth:
-        // Plan 334 supersedes the Plan 293 determination. All three now have a
+        // Supersedes the determination. All three now have a
         // real consuming owner — the control surface resolves the block,
         // validates it, persists it, and re-exposes a redacted projection —
         // and the ELS2 publication owner in `i2pr-daemon::service_els2` builds
@@ -281,16 +281,16 @@ const fn cell_disposition(option_index: usize, type_index: usize) -> CellDisposi
         },
         // 45 use_outproxy_plugin, 46 proxy_list, 47 outproxy_auth,
         // 48 outproxy_username, 49 outproxy_password, 50 outproxy_type,
-        // 51 ssl_proxies: the Plan 342 outproxy provider block.
+        // 51 ssl_proxies: the outproxy provider block.
         //
-        // Plan 293 recorded index 45 as an explicit incompatibility
+        // Recorded index 45 as an explicit incompatibility
         // ("outproxy provider semantics have no I2P-routed provider").
         // That limitation named the *missing provider*, and Plan 342
         // supplied one: an I2P-routed, static, configured provider whose
         // only route is Streaming to an I2P destination. The determination
         // is therefore superseded rather than rewritten — the historical
         // record stands in `specs/protocols/14-tunnel-deep-option-determinations.md`
-        // and Plan 293's closure record is not edited.
+        // and the closure record is not edited.
         //
         // All seven cells share one owner because they are one block. Plan
         // 342 refuses a partial block, so a cell that applied to only some
@@ -398,18 +398,18 @@ const fn count_corrective(plan: u16) -> usize {
     n
 }
 
-/// Apply cells: every one needs a named runtime owner (Plan 292 target).
+/// Apply cells: every one needs a named runtime owner.
 pub const APPLY_CELLS: usize = count_apply();
 /// Refined not-applicable cells (kind lacks the consuming layer).
 pub const NOT_APPLICABLE_CELLS: usize = count_not_applicable();
-/// Plan 293 explicit incompatibilities (signature, LeaseSet, outproxy
+/// Explicit incompatibilities (signature, LeaseSet, outproxy
 /// provider): applicable keys that fail before allocation with a named
 /// limitation carried by Plan 295.
 pub const INCOMPATIBLE_CELLS: usize = count_incompatible();
-/// Plan 296 residual cells (pool shaping, multihoming, reply bundling).
+/// Residual cells (pool shaping, multihoming, reply bundling).
 /// Closed: every residual now has a named apply owner.
 pub const CORRECTIVE_296_CELLS: usize = count_corrective(296);
-/// Plan 297 residual cells (local TLS identity). Closed: the
+/// Residual cells (local TLS identity). Closed: the
 /// server `use_ssl` cells now have a named apply owner.
 pub const CORRECTIVE_297_CELLS: usize = count_corrective(297);
 

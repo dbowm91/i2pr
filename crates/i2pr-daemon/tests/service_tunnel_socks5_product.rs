@@ -1,8 +1,8 @@
-//! Plan 177 §10 service-tunnel SOCKS5 product black-box tests.
+//! Service-tunnel SOCKS5 product black-box tests.
 //!
 //! Tests exercise the daemon-side SOCKS5 `.i2p` CONNECT proxy
 //! service after listener startup and drive behavior only through
-//! TCP/SOCKS5. The tests cover the Plan 177 §10 black-box matrix
+//! TCP/SOCKS5. The tests cover the §10 black-box matrix
 //! that does not require the I2P Streaming round-trip (Plan 180
 //! reconcile work):
 //!
@@ -40,7 +40,7 @@
 //! tunnels. Plan 177 does not silently weaken that criterion: these
 //! tests prove every M10 product behavior that is testable without
 //! the runtime driver loop, while the byte round-trip remains a
-//! Plan 180 deliverable.
+//! Deliverable.
 
 #![forbid(unsafe_code)]
 

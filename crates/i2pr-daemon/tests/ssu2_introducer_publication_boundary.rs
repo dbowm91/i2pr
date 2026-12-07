@@ -1,4 +1,4 @@
-//! Plan 525's structural guard for the router's own published address.
+//! 'S structural guard for the router's own published address.
 //!
 //! A router behind a firewall publishes an **introducer-only** address: no
 //! `host`, no `port`, and the introducers that will vouch for it. The pinned
@@ -43,7 +43,7 @@
 //! mutates an **in-memory copy** of the source, so no file on disk is
 //! written.
 //!
-//! **Plan 558 re-derivation (2026-12-06).** Two rules were written against an
+//! **Re-derivation (2026-12-06).** Two rules were written against an
 //! owner whose halves had one form each, and Plan 558 gave each half an
 //! NTCP2-carrying form the plain entry points now **forward** to. Rule 6
 //! therefore follows the owner's own forwarding instead of assuming the ask
@@ -328,7 +328,7 @@ fn item_body(code: &str, signature: &str) -> Option<String> {
 /// Collects the bodies that are **reachable** from `root` by the owner's own
 /// forwarding, as one text.
 ///
-/// Plan 558 split each of the owner's halves into a plain entry point and a
+/// Split each of the owner's halves into a plain entry point and a
 /// form that also carries the NTCP2 authority, so a rule that asserts "the
 /// owner does X" must follow the owner's forwarding -- in the direction the
 /// owner wrote it. The walk starts at the entry point, and a link is visited
@@ -503,7 +503,7 @@ fn check_the_daemon_matches_on_the_typed_form(owner: &str) -> Option<String> {
             ));
         }
     }
-    // Plan 558 re-derivation: the plain entry point now forwards to the form
+    // Re-derivation: the plain entry point now forwards to the form
     // that also carries the NTCP2 authority, so the ask sits one link further
     // in. The rule follows the owner's own forwarding and fails closed on a
     // broken chain -- an owner that asks for one form alone still has no
@@ -522,7 +522,7 @@ fn check_the_daemon_matches_on_the_typed_form(owner: &str) -> Option<String> {
     let Some(build) = item_body(&code, "fn build_record") else {
         return Some("the owner's record builder is absent".to_owned());
     };
-    // Plan 526 moved the typed-form match into its own helper, because the
+    // Moved the typed-form match into its own helper, because the
     // owner now carries a **third** published form: the direct form **with**
     // the introducer role letter. The invariant is unchanged -- the owner
     // builds the record from the **typed** form and never infers one -- and
@@ -635,7 +635,7 @@ fn check_the_counters_distinguish_the_forms(owner: &str) -> Option<String> {
     let Some(snapshot) = item_body(&code, "pub fn snapshot(&self)") else {
         return Some("the owner's counter snapshot is absent".to_owned());
     };
-    // Plan 526 added a third published form: the direct form **with** the
+    // Added a third published form: the direct form **with** the
     // introducer role letter. The aggregate is now the sum of the three,
     // and the rule is **stronger**: it names all three and requires the
     // aggregate to be their sum.
@@ -706,7 +706,7 @@ fn check_the_counters_reach_the_inspection_seam(
 /// The owner is a boolean and a fixed set of counters. It runs on the
 /// publication's own task and adds no infrastructure of its own.
 ///
-/// Plan 558 re-derivation. The ban was spelled `std::net`, and Plan 558 gave
+/// Re-derivation. The ban was spelled `std::net`, and Plan 558 gave
 /// the owner a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
 /// which the runtime's scoped install form checks the signed record against.
 /// An address **value** is not a socket, so the ban names the constructs that
@@ -1158,7 +1158,7 @@ pub fn build_record(&self) {
     );
 }
 
-/// Plan 558: the owner must ask for the **composed** form. Its forwarding is
+/// The owner must ask for the **composed** form. Its forwarding is
 /// followed by rule 6, so an owner that asks for one form alone -- here by
 /// naming the single-form ask -- is still reported.
 #[test]
@@ -1178,7 +1178,7 @@ pub fn refresh(&self, bundle: &RouterIdentityBundle, service: &Ssu2RuntimeServic
     );
 }
 
-/// Plan 558: the narrowed ban still refuses a socket.
+/// The narrowed ban still refuses a socket.
 #[test]
 fn the_guard_reports_an_owner_that_names_a_socket_type() {
     let violating = "\
@@ -1199,7 +1199,7 @@ pub fn refresh(&self) -> u64 {
     );
 }
 
-/// Plan 558: the address-value allow-set is asserted, not assumed.
+/// The address-value allow-set is asserted, not assumed.
 #[test]
 fn the_guard_reports_an_owner_that_reaches_the_resolver() {
     let violating = "\

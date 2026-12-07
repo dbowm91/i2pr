@@ -1,4 +1,4 @@
-//! Plan 254 live ingress/body-threading integration tests.
+//! Live ingress/body-threading integration tests.
 //!
 //! Every test begins with a real `Ssu2InboundI2np` and traverses the
 //! production owner method
@@ -76,7 +76,7 @@ fn service_for_test() -> TransitBuildService {
 
 /// The M11 qualification posture.
 ///
-/// Plan 492: the transit machinery is admitted only through a participation
+/// The transit machinery is admitted only through a participation
 /// posture. The M11 lane qualifies the *machinery*, so it installs the
 /// loosest bounded posture: the transit service's own admission policy
 /// (`max_active = 4`, `max_active_per_peer = 2`) stays the governing limit,
@@ -240,7 +240,7 @@ fn inbound_with(bytes: Vec<u8>) -> Ssu2InboundI2np {
     }
 }
 
-/// Plan 254 §A.1: a valid authenticated STBM through the current live
+/// A valid authenticated STBM through the current live
 /// path reaches `TransitBuildService` only via the production owner.
 #[test]
 fn plan254_a1_live_stbm_reaches_service_through_production_owner() {
@@ -261,7 +261,7 @@ fn plan254_a1_live_stbm_reaches_service_through_production_owner() {
     ));
 }
 
-/// Plan 254 §A.2: `dispatch_short_build` receives the exact body, not
+/// `Dispatch_short_build` receives the exact body, not
 /// an empty shim.
 #[test]
 fn plan254_a2_dispatch_receives_exact_body() {
@@ -278,7 +278,7 @@ fn plan254_a2_dispatch_receives_exact_body() {
     assert_eq!(body, payload);
 }
 
-/// Plan 254 §A.3: the daemon-level test traverses
+/// The daemon-level test traverses
 /// `handle_inbound`, not `dispatch_short_build` directly.
 #[test]
 fn plan254_a3_production_owner_traversal() {
@@ -299,7 +299,7 @@ fn plan254_a3_production_owner_traversal() {
     ));
 }
 
-/// Plan 254 §A.4: a transit-owned TunnelData cell is reachable
+/// A transit-owned TunnelData cell is reachable
 /// through the real inbound pump.
 #[test]
 fn plan254_a4_transit_tunnel_data_reachable_through_pump() {
@@ -335,7 +335,7 @@ fn plan254_a4_transit_tunnel_data_reachable_through_pump() {
     ));
 }
 
-/// Plan 254 §A.5: an OBEP `Deliver` is consumed by the live owner
+/// An OBEP `Deliver` is consumed by the live owner
 /// through the installed LOCAL sink.
 #[test]
 fn plan254_a5_obep_deliver_reaches_local_sink() {
@@ -369,7 +369,7 @@ fn plan254_a5_obep_deliver_reaches_local_sink() {
     assert_eq!(*seen.lock().expect("lock"), vec![0x1234]);
 }
 
-/// Plan 254 §A.6: IBGW `TunnelGateway` ingress has a live owner path.
+/// IBGW `TunnelGateway` ingress has a live owner path.
 #[test]
 fn plan254_a6_ibgw_gateway_has_live_owner_path() {
     let mut owner = live_owner_for_test();
@@ -403,7 +403,7 @@ fn plan254_a6_ibgw_gateway_has_live_owner_path() {
     assert!(matches!(outcome, LiveInboundOutcome::Gateway(_)));
 }
 
-/// Plan 254 §B.8: standard-header STBM yields exact body + peer/link.
+/// Standard-header STBM yields exact body + peer/link.
 #[test]
 fn plan254_b8_standard_stbm_exact_body() {
     let probe = service_for_test();
@@ -418,7 +418,7 @@ fn plan254_b8_standard_stbm_exact_body() {
     assert_eq!(bodies.short_build_body.expect("body"), payload);
 }
 
-/// Plan 254 §B.9: short-transport-header STBM yields the same typed
+/// Short-transport-header STBM yields the same typed
 /// body semantics.
 #[test]
 fn plan254_b9_short_transport_stbm_same_body() {
@@ -432,7 +432,7 @@ fn plan254_b9_short_transport_stbm_same_body() {
     assert_eq!(bodies.short_build_body.expect("body"), payload);
 }
 
-/// Plan 254 §B.10: OTBRM cannot be misclassified as inbound transit
+/// OTBRM cannot be misclassified as inbound transit
 /// build.
 #[test]
 fn plan254_b10_otbrm_never_yields_build_body() {
@@ -483,7 +483,7 @@ fn plan254_b10_otbrm_never_yields_build_body() {
     assert_eq!(outcome, LiveInboundOutcome::ReplyIgnored);
 }
 
-/// Plan 254 §B.11: malformed/expired/far-future input fails before
+/// Malformed/expired/far-future input fails before
 /// transit sees any body.
 #[test]
 fn plan254_b11_invalid_input_fails_before_transit() {
@@ -501,7 +501,7 @@ fn plan254_b11_invalid_input_fails_before_transit() {
     assert!(dispatch_router_i2np_with_transit_bodies(&inbound_with(far), NOW_MS).is_err());
 }
 
-/// Plan 254 §B.12: maximum-size boundary remains enforced.
+/// Maximum-size boundary remains enforced.
 #[test]
 fn plan254_b12_max_size_enforced() {
     let oversized = vec![0x19; i2pr_transport::MAX_I2NP_MESSAGE_BYTES + 1];
@@ -509,7 +509,7 @@ fn plan254_b12_max_size_enforced() {
     assert!(result.is_err());
 }
 
-/// Plan 254 §B.13: one canonical decode only (static guard proves no
+/// One canonical decode only (static guard proves no
 /// second decoder in `transit_owner.rs`; this test proves the body
 /// equals the classified message).
 #[test]
@@ -527,7 +527,7 @@ fn plan254_b13_single_decode_body_matches_classification() {
     assert!(bodies.tunnel_gateway.is_none());
 }
 
-/// Plan 254 §C.14: disabled live owner preserves reserved behavior.
+/// Disabled live owner preserves reserved behavior.
 #[test]
 fn plan254_c14_disabled_preserves_reserved() {
     let mut owner = live_owner_for_test();
@@ -544,7 +544,7 @@ fn plan254_c14_disabled_preserves_reserved() {
     );
 }
 
-/// Plan 254 §C.15: enabled live owner receives exact STBM body and
+/// Enabled live owner receives exact STBM body and
 /// invokes transit once.
 #[test]
 fn plan254_c15_enabled_invokes_transit_once() {
@@ -563,7 +563,7 @@ fn plan254_c15_enabled_invokes_transit_once() {
     ));
 }
 
-/// Plan 254 §C.16: authenticated peer/link seen by transit match
+/// Authenticated peer/link seen by transit match
 /// `Ssu2InboundI2np`.
 #[test]
 fn plan254_c16_peer_link_match_inbound() {
@@ -578,7 +578,7 @@ fn plan254_c16_peer_link_match_inbound() {
     assert_eq!(outcome.link_id(), test_link());
 }
 
-/// Plan 254 §C.17: creator-correlated build bypasses transit.
+/// Creator-correlated build bypasses transit.
 #[test]
 fn plan254_c17_creator_bypass() {
     let mut owner = live_owner_for_test();
@@ -597,7 +597,7 @@ fn plan254_c17_creator_bypass() {
     );
 }
 
-/// Plan 254 §C.18: valid policy rejection is delivered through the
+/// Valid policy rejection is delivered through the
 /// live owner (terminal result observed, no registration).
 #[test]
 fn plan254_c18_policy_rejection_terminal() {
@@ -622,7 +622,7 @@ fn plan254_c18_policy_rejection_terminal() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// Plan 254 §C.19/20: accepted dispatch commits; terminal delivery
+/// /20: accepted dispatch commits; terminal delivery
 /// failure rolls back through the live owner.
 #[test]
 fn plan254_c19_c20_commit_and_rollback_through_live_owner() {
@@ -645,7 +645,7 @@ fn plan254_c19_c20_commit_and_rollback_through_live_owner() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// Plan 254 §C.21: outer cancellation token cancellation drains
+/// Outer cancellation token cancellation drains
 /// transit and prevents further delivery.
 #[test]
 fn plan254_c21_outer_cancellation_drains() {
@@ -664,7 +664,7 @@ fn plan254_c21_outer_cancellation_drains() {
     let _ = outcome;
 }
 
-/// Plan 254 §D.22: creator/service-owned receive id never reaches
+/// Creator/service-owned receive id never reaches
 /// transit.
 #[test]
 fn plan254_d22_creator_data_never_reaches_transit() {
@@ -689,7 +689,7 @@ fn plan254_d22_creator_data_never_reaches_transit() {
     );
 }
 
-/// Plan 254 §D.23: transit-owned receive id reaches transit exactly
+/// Transit-owned receive id reaches transit exactly
 /// once.
 #[test]
 fn plan254_d23_transit_data_exactly_once() {
@@ -726,7 +726,7 @@ fn plan254_d23_transit_data_exactly_once() {
     );
 }
 
-/// Plan 254 §D.24: unknown receive id mutates neither owner.
+/// Unknown receive id mutates neither owner.
 #[test]
 fn plan254_d24_unknown_id_fails_closed() {
     let mut owner = live_owner_for_test();
@@ -750,7 +750,7 @@ fn plan254_d24_unknown_id_fails_closed() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// Plan 254 §D.25: wrong authenticated peer fails in transit without
+/// Wrong authenticated peer fails in transit without
 /// falling back.
 #[test]
 fn plan254_d25_wrong_peer_no_fallback() {
@@ -787,9 +787,9 @@ fn plan254_d25_wrong_peer_no_fallback() {
     );
 }
 
-/// Plan 254 §D.26 covered by `plan254_d23` second-cell assertion
+/// Covered by `plan254_d23` second-cell assertion
 /// (replay dropped once, not retried).
-/// Plan 254 §E.27–29: OBEP LOCAL/ROUTER/TUNNEL delivery wiring.
+/// 29: OBEP LOCAL/ROUTER/TUNNEL delivery wiring.
 #[test]
 fn plan254_e27_local_reaches_consumer() {
     let mut owner = live_owner_for_test();
@@ -877,7 +877,7 @@ fn plan254_e29_tunnel_preserves_target() {
     ));
 }
 
-/// Plan 254 §E.30–32: fragmented/duplicate/failure OBEP semantics are
+/// 32: fragmented/duplicate/failure OBEP semantics are
 /// owned by the runtime-neutral data plane (regression guard: LOCAL
 /// without a sink is explicit, never silent).
 #[test]
@@ -898,7 +898,7 @@ fn plan254_e30_local_without_sink_is_explicit() {
     );
 }
 
-/// Plan 254 §F.33–34: transit IBGW receives a real TunnelGateway
+/// 34: transit IBGW receives a real TunnelGateway
 /// through the live owner; unknown gateway fails closed.
 #[test]
 fn plan254_f33_unknown_gateway_fails_closed() {
@@ -936,7 +936,7 @@ fn plan254_f33_unknown_gateway_fails_closed() {
     ));
 }
 
-/// Plan 254 §F.35: creator/service-owned gateway bypasses transit.
+/// Creator/service-owned gateway bypasses transit.
 #[test]
 fn plan254_f35_creator_gateway_bypass() {
     let mut owner = live_owner_for_test();
@@ -973,7 +973,7 @@ fn plan254_f35_creator_gateway_bypass() {
     );
 }
 
-/// Plan 254 §F.36–38: unknown gateway fails closed; multi-cell
+/// 38: unknown gateway fails closed; multi-cell
 /// delivery is bounded; cancellation stops delivery.
 #[test]
 fn plan254_f36_cancel_stops_gateway_delivery() {
@@ -1017,7 +1017,7 @@ fn plan254_f36_cancel_stops_gateway_delivery() {
     }
 }
 
-/// Plan 254 §G.39: owner cancellation drains state immediately.
+/// Owner cancellation drains state immediately.
 #[test]
 fn plan254_g39_cancel_drains_immediately() {
     let mut owner = live_owner_for_test();
@@ -1036,7 +1036,7 @@ fn plan254_g39_cancel_drains_immediately() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// Plan 254 §G.40: session close removes the mapped peer.
+/// Session close removes the mapped peer.
 #[test]
 fn plan254_g40_session_close_removes_peer() {
     let mut owner = live_owner_for_test();
@@ -1055,7 +1055,7 @@ fn plan254_g40_session_close_removes_peer() {
     assert!(!owner.note_session_closed(&peer));
 }
 
-/// Plan 254 §G.41: cancelled build delivery returns Cancelled and
+/// Cancelled build delivery returns Cancelled and
 /// leaves no registration.
 #[test]
 fn plan254_g41_cancelled_build_leaves_no_registration() {
@@ -1072,7 +1072,7 @@ fn plan254_g41_cancelled_build_leaves_no_registration() {
     assert_eq!(owner.active_count(), 0);
 }
 
-/// Plan 262 WP D/E — self-delivery loopback corrective.
+/// Self-delivery loopback corrective.
 // A decoded OBEP TUNNEL action whose target router is i2pr itself
 // must enter the local IBGW registration through the
 // source-neutral seam without synthetic peer state. Unknown/zero/
@@ -1316,9 +1316,9 @@ fn m11_i2pr_self_tunnel_cancelled_owner_refuses_unit() {
     ));
 }
 
-/// Plan 254 §G.42 covered by `plan254_g39` (repeated shutdown/drop
+/// Covered by `plan254_g39` (repeated shutdown/drop
 /// idempotent).
-/// Plan 254 bulk dispatch-shape guard: every dispatch through the
+/// Bulk dispatch-shape guard: every dispatch through the
 /// live owner used the outer token path (no fresh token), the exact
 /// canonical body, and complete I2NP envelopes on delivery.
 #[test]

@@ -1,4 +1,4 @@
-//! Plan 156 establishment trajectories through the public state machines.
+//! Establishment trajectories through the public state machines.
 //!
 //! Every test here is deterministic: fixed keys, fixed connection IDs,
 //! fixed timestamps, caller-supplied clocks, and `ChaCha8Rng` seeds.
@@ -366,7 +366,7 @@ fn full_tokenless_retry_trajectory_reaches_matching_keys() {
     assert_eq!(opened, probe);
 }
 
-/// Plan 529: the specification's Address block carries "Alice's address,
+/// The specification's Address block carries "Alice's address,
 /// sent to Alice by Bob, or Bob's address, sent to Bob by Alice" -- the
 /// address at which the **recipient** sees the **sender**. The responder
 /// put its own bound address there before this plan, which told the
@@ -392,7 +392,7 @@ fn the_session_created_carries_the_initiator_address_not_the_responder_own() {
     );
 }
 
-/// Plan 529: the block is symmetric. The initiator reports the address at
+/// The block is symmetric. The initiator reports the address at
 /// which it sees the responder in the Session Request, and the responder
 /// reads it out of the authenticated payload.
 #[test]
@@ -416,7 +416,7 @@ fn the_session_request_carries_alices_view_of_bob_and_the_responder_reads_it() {
     );
 }
 
-/// Plan 529: the Retry is sent by the same responder for the same request,
+/// The Retry is sent by the same responder for the same request,
 /// so it must not carry a different address. The Retry is sealed outside
 /// the Noise transcript, so it stays a weaker fact: the tree's `parse_retry`
 /// keeps discarding it, and it is never a reachability observation.
@@ -486,7 +486,7 @@ fn the_retry_carries_the_observed_source_address() {
     );
 }
 
-/// Plan 529: a missing Address block is **evidence absent**, never a
+/// A missing Address block is **evidence absent**, never a
 /// handshake requirement. The session is established and the receiver
 /// observes nothing.
 #[test]
@@ -525,7 +525,7 @@ fn tokenless_trajectory_carries_no_establishment_token() {
     // (data-phase announcement only), so a local-only handshake offers
     // the initiator nothing to cache. Independent peers that do embed
     // the block are consumed via `find_establishment_token` (unit) and
-    // the Plan 161 external driver (live).
+    // the external driver (live).
     let (alice, bob) = full_tokenless_handshake();
     assert!(alice.peer_new_token().is_none());
     assert!(bob.peer_new_token().is_none());
@@ -611,7 +611,7 @@ fn cached_valid_token_trajectory_skips_retry() {
 
 #[test]
 fn responder_reuses_retry_conn_id_for_session_created() {
-    // Regression (Plan 161 direction B): the Retry source ID and the
+    // Regression: the Retry source ID and the
     // SessionCreated source ID must match. The initiator latches the
     // Retry ID and echoes it in SessionConfirmed; minting a second ID
     // for Created breaks the peer's routing while loopback tests stay

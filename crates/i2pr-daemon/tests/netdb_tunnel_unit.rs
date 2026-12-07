@@ -1,4 +1,4 @@
-//! Plan 186 unit rows for the daemon-owned NetDB-over-tunnels coordinator.
+//! Unit rows for the daemon-owned NetDB-over-tunnels coordinator.
 //!
 //! Every row drives [`i2pr_daemon::netdb_tunnels::NetDbTunnelCoordinator`]
 //! without sockets, tasks, or external processes. The suite proves:
@@ -45,7 +45,7 @@ fn floodfill_info(
 ) -> i2pr_proto::RouterInfo {
     let mut options = Mapping::builder();
     options.insert("caps".to_owned(), "f".to_owned()).unwrap();
-    // Plan 491: a publication target must publish a comparable API version
+    // A publication target must publish a comparable API version
     // at or above the DSM minimum-version floor.
     options
         .insert(

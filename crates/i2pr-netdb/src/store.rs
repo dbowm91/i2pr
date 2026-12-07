@@ -77,14 +77,14 @@ pub struct RouterInfoStoreStats {
 
 /// A bounded in-memory store of validated RouterInfos.
 ///
-/// Plan 103 §3 forbids an `insert_unchecked` bypass; the only public
+/// Forbids an `insert_unchecked` bypass; the only public
 /// insertion path is `insert`, which consumes a [`ValidatedRouterInfo`].
 #[derive(Debug)]
 pub struct RouterInfoStore {
     records: BTreeMap<RouterHash, ValidatedRouterInfo>,
     /// The retained records' publication times, ordered.
     ///
-    /// Plan 540: this is **maintained**, not derived. The store maintains it
+    /// This is **maintained**, not derived. The store maintains it
     /// on exactly the paths that maintain the record map -- the new-key path,
     /// the replacement path and the removal path -- so the prune can find the
     /// stale records without walking every retained record. An entry is the
@@ -98,7 +98,7 @@ pub struct RouterInfoStore {
     ages: BTreeSet<(u64, RouterHash)>,
     /// The retained floodfill advertisers' hashes, ordered.
     ///
-    /// Plan 541: this is **maintained**, not derived. The store maintains it
+    /// This is **maintained**, not derived. The store maintains it
     /// on exactly the paths that maintain the record map and the floodfill
     /// advertiser count -- the new-key path, the replacement path and the
     /// removal path -- so the selection walks the advertisers instead of
@@ -112,7 +112,7 @@ pub struct RouterInfoStore {
     total_encoded_bytes: usize,
     /// The number of retained records that advertise the `f` capability.
     ///
-    /// Plan 538: this is **accounted**, not derived. The store maintains it
+    /// This is **accounted**, not derived. The store maintains it
     /// on the same paths that maintain the byte total, so it can never
     /// disagree with the set of retained records, and reading it costs
     /// nothing where a scan of every record would cost the population.
@@ -199,7 +199,7 @@ impl RouterInfoStore {
             if existing_floodfill != incoming_floodfill {
                 self.adjust_floodfill_advertiser_count(incoming_floodfill);
             }
-            // Plan 541: the advertiser index follows the capability, so a
+            // The advertiser index follows the capability, so a
             // replacement that publishes a different capability set swaps
             // the entry. The note is idempotent, so it is made on every
             // replacement rather than only when the capability changed.
@@ -257,7 +257,7 @@ impl RouterInfoStore {
                 if removed.advertises_floodfill() {
                     self.adjust_floodfill_advertiser_count(false);
                 }
-                // Plan 541: the index releases the entry with the record.
+                // The index releases the entry with the record.
                 self.note_advertiser(*key, false);
                 true
             }
@@ -267,7 +267,7 @@ impl RouterInfoStore {
 
     /// Notes the record's floodfill capability in the advertiser index.
     ///
-    /// Plan 541: the index is maintained at the **same** decision points as
+    /// The index is maintained at the **same** decision points as
     /// the floodfill advertiser count, so the count and the set can never
     /// disagree about which records are advertisers. The call is idempotent:
     /// noting the same capability twice changes nothing.
@@ -281,7 +281,7 @@ impl RouterInfoStore {
 
     /// Adjusts the maintained floodfill advertiser count.
     ///
-    /// Plan 538: the count is **accounted** on the same paths that maintain
+    /// The count is **accounted** on the same paths that maintain
     /// the byte total, so it can never disagree with the set of retained
     /// records. An adjustment that would drive the count below zero, or past
     /// the platform's `usize` ceiling, is a defect in the accounting, and it
@@ -322,7 +322,7 @@ impl RouterInfoStore {
 
     /// Returns a privacy-safe aggregate snapshot.
     ///
-    /// Plan 538: every number here is **maintained**, not derived, so this
+    /// Every number here is **maintained**, not derived, so this
     /// method is O(1) and never walks the record map. The floodfill
     /// advertiser count is maintained on the same paths that maintain the
     /// byte total, so it is exact at every point in time.
@@ -344,11 +344,11 @@ impl RouterInfoStore {
     /// Prunes records whose publication timestamp falls outside the
     /// supplied freshness policy. Returns the count of removed records.
     ///
-    /// Plan 103 §3.4 prefers explicit prune over silent eviction. The
+    /// Prefers explicit prune over silent eviction. The
     /// caller supplies the current `now` so the operation is
     /// deterministic.
     pub fn prune(&mut self, now: Date, max_age_ms: u64) -> usize {
-        // Plan 540: a record is stale when its age exceeds the window, and
+        // A record is stale when its age exceeds the window, and
         // the age is a **saturating** subtraction, so a record published in
         // the future is not stale and a `now` below the window has no stale
         // record at all. That is exactly a publication time strictly before
@@ -377,7 +377,7 @@ impl RouterInfoStore {
     /// Returns an iterator over records that advertise the
     /// `f` capability.
     pub fn floodfill_advertisers(&self) -> impl Iterator<Item = &ValidatedRouterInfo> {
-        // Plan 541: the walk is over the maintained advertiser index, so it
+        // The walk is over the maintained advertiser index, so it
         // is proportional to the number of advertisers and not to the
         // population. The filter is what makes the selection **exact**: a
         // peer whose own record does not advertise `f` is never yielded,
@@ -390,7 +390,7 @@ impl RouterInfoStore {
 
     /// Returns the retained floodfill advertisers' records.
     ///
-    /// Plan 541: this is the set the router's floodfill **selection** needs,
+    /// This is the set the router's floodfill **selection** needs,
     /// and it is **not** an arbitrary prefix of the population. The copy is
     /// bounded by the store's own record ceiling, so it cannot become an
     /// unbounded one.

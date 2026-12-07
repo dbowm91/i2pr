@@ -1,6 +1,6 @@
 //! SAM v3 version negotiation.
 //!
-//! Plan 368 advertises the qualified SAM V3 range **3.1–3.3**. The
+//! Advertises the qualified SAM V3 range **3.1–3.3**. The
 //! parser rejects malformed, signed, overflowing, extra-component,
 //! empty, or whitespace-contaminated version strings. Negotiation
 //! returns the highest mutually supported version from the explicit

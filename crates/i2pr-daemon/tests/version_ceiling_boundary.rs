@@ -1,13 +1,13 @@
-//! Plan 511 static boundary guard for the version comparator's component
+//! Static boundary guard for the version comparator's component
 //! ceiling.
 //!
-//! Plan 491 recorded **F5**: *"The comparator's four-component ceiling is an
+//! Recorded **F5**: *"The comparator's four-component ceiling is an
 //! unstated assumption in the specification's terms."* The specification's
 //! API-version table contains a four-component row (`0.6.1.10`), but the
 //! tree holds only the table's **minimum-peer obligation** rows as data, so
 //! the row the ceiling depends on lived in a prose comment.
 //!
-//! Plan 511 makes that row a **held record** and the ceiling a **derivation**
+//! Makes that row a **held record** and the ceiling a **derivation**
 //! from it. The guard pins the ten properties the derivation rests on:
 //!
 //! 1. **The ceiling is derived from the held row**, not a literal beside it.

@@ -1,9 +1,9 @@
-//! Plan 187 daemon-owned destination LeaseSet2 and Garlic routing
+//! Daemon-owned destination LeaseSet2 and Garlic routing
 //! coordinator (extended by Plan 190 with the typed inbound-gateway
 //! route adapter).
 //!
 //! The coordinator connects the existing destination message plane to
-//! the live Plan 185/186 tunnel and NetDB substrate:
+//! the live tunnel and NetDB substrate:
 //!
 //! ```text
 //! application/destination asks for remote peer
@@ -23,7 +23,7 @@
 //!
 //! - one bounded authoritative [`i2pr_netdb::RouterInfoStore`]
 //!   populated only by validated signed RouterInfo records; the live
-//!   LeaseSet2 lookup path never consults the Plan 122 placeholder
+//!   LeaseSet2 lookup path never consults the placeholder
 //!   empty store (Plan 187 §5 drives
 //!   [`crate::netdb_seam::NetDbSeam::begin_lease_set2_lookup_with_store`]);
 //! - bootstrap traverses the same parser/signature/freshness
@@ -48,7 +48,7 @@
 //! - destination tunnel material is verified remote: counted rows
 //!   reject `LocalZeroHop` registrations and require usable real
 //!   inbound lease sources plus a real outbound route;
-//! - the `reply_path_for_inbound_route` adapter (Plan 190) is the only
+//! - the `reply_path_for_inbound_route` adapter is the only
 //!   place production code constructs a tunneled-reply `ReplyPath`:
 //!   it derives the path from the typed
 //!   [`i2pr_tunnel::data_plane_registry::InboundGatewayRoute`] so the
@@ -95,7 +95,7 @@ pub const MAX_RETAINED_LEASE_REPLY_PATHS: usize = 8;
 /// Maximum concurrent local LeaseSet2 publications.
 pub const MAX_CONCURRENT_LEASE_PUBLICATIONS: usize = 8;
 /// Minimum interval between two local LeaseSet2 publications of the
-/// same destination, in milliseconds (Plan 487 WP4).
+/// same destination, in milliseconds.
 ///
 /// The publish-and-acknowledge loop rate-limits the wire: a floodfill
 /// store is an expensive, stateful operation, and a destination that
@@ -103,11 +103,11 @@ pub const MAX_CONCURRENT_LEASE_PUBLICATIONS: usize = 8;
 /// and race its own acknowledgement.
 pub const MIN_LS2_PUBLICATION_INTERVAL_MS: u64 = 1_000;
 /// Maximum acknowledged local LeaseSet2 publications retained for
-/// inspection (Plan 487 WP4).
+/// inspection.
 pub const MAX_RETAINED_LS2_PUBLICATION_ACKS: usize = 8;
 /// How long a pending local LeaseSet2 publication waits for its
 /// correlated `DeliveryStatus` before it is reaped, in milliseconds
-/// (Plan 487 WP4).
+///.
 pub const LS2_PUBLICATION_ACK_DEADLINE_MS: u64 = 30_000;
 /// Maximum lookup retries before the coordinator reports peer-exhausted.
 pub const MAX_LEASE_LOOKUP_RETRIES: u32 = 3;
@@ -224,7 +224,7 @@ pub struct DestinationTunnelCounters {
     pub publications_started: u64,
     /// Publications acknowledged via protocol-derived evidence.
     pub publications_acked: u64,
-    /// Plan 487 WP4 — local LeaseSet2 publications reaped because no
+    /// Local LeaseSet2 publications reaped because no
     /// correlated `DeliveryStatus` arrived within the deadline.
     pub publications_timed_out: u64,
     /// Search-reply responses processed (bounded).
@@ -255,54 +255,54 @@ pub struct DestinationTunnelCounters {
     pub retained_paths: usize,
     /// Pending publications at the snapshot.
     pub pending_publications: usize,
-    /// Plan 201 §G diagnostic — lookup key matches the requested
+    /// Diagnostic — lookup key matches the requested
     /// destination hash on a tunnel-recovered LS2 store response.
     /// Distinct from the coordinator-level mismatch rejection so a
     /// Branch G probe can tell apart the lookup-key check from the
     /// reply-path derivation from the LS2 decode/signature chain.
     pub lookup_key_matches: u64,
-    /// Plan 201 §G diagnostic — lookup key did NOT match the
+    /// Diagnostic — lookup key did NOT match the
     /// requested destination hash on a tunnel-recovered LS2 store
     /// response. Increments on every Branch G key-mismatch probe.
     pub lookup_key_mismatches: u64,
-    /// Plan 201 §G diagnostic — floodfill selection produced at
+    /// Diagnostic — floodfill selection produced at
     /// least one candidate when a lookup started.
     pub floodfill_candidates_present: u64,
-    /// Plan 201 §G diagnostic — floodfill selection produced zero
+    /// Diagnostic — floodfill selection produced zero
     /// candidates when a lookup started.
     pub floodfill_candidates_absent: u64,
-    /// Plan 201 §G diagnostic — reply-path derivation succeeded for
+    /// Diagnostic — reply-path derivation succeeded for
     /// the active lookup.
     pub reply_paths_derived: u64,
-    /// Plan 201 §G diagnostic — reply-path derivation returned a
+    /// Diagnostic — reply-path derivation returned a
     /// typed error (missing route, zero tunnel id, local-id collision).
     pub reply_paths_unresolved: u64,
-    /// Plan 201 §G diagnostic — DatabaseStore LS2 records that
+    /// Diagnostic — DatabaseStore LS2 records that
     /// decoded cleanly during the lookup response ingestion.
     pub ls2_records_decoded: u64,
-    /// Plan 201 §G diagnostic — DatabaseStore LS2 records rejected
+    /// Diagnostic — DatabaseStore LS2 records rejected
     /// at the decoder layer (truncated, malformed, type-byte mismatch).
     pub ls2_records_decode_rejected: u64,
-    /// Plan 201 §G diagnostic — DatabaseStore LS2 records rejected
-    /// at the signature-verification layer (Plan 190/192 invariants).
+    /// Diagnostic — DatabaseStore LS2 records rejected
+    /// at the signature-verification layer (invariants).
     pub ls2_records_signature_rejected: u64,
-    /// Plan 201 §G diagnostic — tunnel-recovered inbound cells that
+    /// Diagnostic — tunnel-recovered inbound cells that
     /// produced a complete Garlic envelope for a destination delivery.
     pub inbound_cells_garlic_completed: u64,
-    /// Plan 201 §G diagnostic — tunnel-recovered inbound cells that
+    /// Diagnostic — tunnel-recovered inbound cells that
     /// were accepted but produced no terminal envelope within the
     /// bounded window.
     pub inbound_cells_garlic_incomplete: u64,
 }
 
-// Plan 220 D220-9 historical note: the Plan 219 typed-fact
+// 9 historical note: the typed-fact
 // surface (per-stage counters, the aggregator struct, the
 // terminal enum, and the typed-fact writer) lived here only for
 // external interoperability classification and had no production
 // runtime consumer, so it moved out of production source. The
 // corrected P220 tri-state classifier lives in the external test
 // driver (`crates/i2pr-daemon/tests/java_tunnel_external.rs`).
-// Plan 201 §G counters above retain independent runtime value.
+// Counters above retain independent runtime value.
 
 /// Proof that one destination lookup traversed the tunnel path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -371,7 +371,7 @@ pub enum LeaseStoreIngestOutcome {
     Continue,
     /// The state machine was already terminal; the response was ignored.
     Ignored,
-    /// Plan 351: a bounded **type-5** `DatabaseStore` arrived for a pending
+    /// A bounded **type-5** `DatabaseStore` arrived for a pending
     /// encrypted lookup and is ready for the ELS2 owner.
     ///
     /// Deliberately a separate variant rather than a widened `Completed`: a
@@ -392,7 +392,7 @@ pub enum LeaseStoreIngestOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PendingLeaseLookup {
     lookup_id: LookupId,
-    /// The key this lookup is filed under, verbatim (Plan 351).
+    /// The key this lookup is filed under, verbatim.
     ///
     /// On the ordinary path this is `router_hash_from_destination(hash)`.
     /// On the encrypted path it is the day's blinded storage key, which is
@@ -415,29 +415,29 @@ struct PendingLeaseLookup {
 struct PendingLeasePublication {
     intent: PublicationIntent,
     message_id: u32,
-    /// Plan 487 WP4 — the destination the publication belongs to. The
+    /// The destination the publication belongs to. The
     /// ledger is keyed by destination, so the acknowledgement can be
     /// attributed without re-deriving it from the request id.
     destination: Option<i2pr_client::DestinationId>,
-    /// Plan 487 WP4 — the monotonic time at which the store was
+    /// The monotonic time at which the store was
     /// emitted. The pending entry is reaped when the correlated
     /// `DeliveryStatus` does not arrive within the deadline.
     sent_at_ms: Option<u64>,
-    /// Plan 487 WP4 — the record's `published` timestamp, in seconds.
+    /// The record's `published` timestamp, in seconds.
     published_seconds: u32,
-    /// Plan 487 WP4 — the oldest advertised lease's expiration, in
+    /// The oldest advertised lease's expiration, in
     /// milliseconds.
     oldest_lease_expiry_ms: u64,
-    /// Plan 487 WP4 — the previous publication's `published` second,
+    /// The previous publication's `published` second,
     /// captured when this publication was recorded. The delta against
     /// it is the record's advance over its predecessor.
     previous_published_seconds: Option<u32>,
-    /// Plan 487 WP4 — the previous publication's oldest advertised
+    /// The previous publication's oldest advertised
     /// lease expiration, in milliseconds.
     previous_oldest_lease_expiry_ms: Option<u64>,
 }
 
-/// Plan 487 WP4 — the ledger of one destination's most recent local
+/// The ledger of one destination's most recent local
 /// LeaseSet2 publication.
 ///
 /// The ledger is what makes the publish-and-acknowledge loop's three
@@ -460,7 +460,7 @@ pub struct PublicationLedgerEntry {
     pub reply_token: u32,
 }
 
-/// Plan 487 WP4 — one acknowledged local LeaseSet2 publication.
+/// One acknowledged local LeaseSet2 publication.
 ///
 /// The record carries counts and the inbound tunnel the correlated
 /// `DeliveryStatus` arrived on. It never carries a key, a signature,
@@ -500,7 +500,7 @@ pub struct PublicationAcknowledgement {
 
 /// The state of one reserved local LeaseSet2 publication intent.
 ///
-/// Plan 487 WP5 (Plan 393): an intent exists from the moment the
+/// An intent exists from the moment the
 /// coordinator's bounded capacity is reserved, **before** the store
 /// record is composed. The compose, request-construction, and delivery
 /// failure classes each release the reservation through
@@ -538,7 +538,7 @@ impl i2pr_netdb::ReplyPathProvider for LeaseReplyProvider {
     }
 }
 
-/// Failures for [`reply_path_for_inbound_route`] (Plan 190 §5.2).
+/// Failures for [`reply_path_for_inbound_route`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplyPathDerivationError {
     /// The supplied local receive tunnel id does not map to an
@@ -574,7 +574,7 @@ impl std::fmt::Display for ReplyPathDerivationError {
 
 impl std::error::Error for ReplyPathDerivationError {}
 
-/// Plan 190 §5.2 daemon-owned adapter that converts one registered
+/// Daemon-owned adapter that converts one registered
 /// inbound exploratory route into an `i2pr_netdb::ReplyPath`.
 ///
 /// The adapter is the **only** place production code constructs a
@@ -628,17 +628,17 @@ pub struct DestinationTunnelCoordinator {
     pending: BTreeMap<u64, PendingLeaseLookup>,
     retained_paths: BTreeMap<u64, ReplyPath>,
     publications: BTreeMap<u64, PendingLeasePublication>,
-    /// Plan 487 WP4 — the per-destination publication ledger.
+    /// The per-destination publication ledger.
     publication_ledger: BTreeMap<i2pr_client::DestinationId, PublicationLedgerEntry>,
-    /// Plan 487 WP4 — the bounded record of acknowledged publications.
+    /// The bounded record of acknowledged publications.
     publication_acks: VecDeque<PublicationAcknowledgement>,
-    /// Plan 492 — the bounded per-peer participation ledger for the
+    /// The bounded per-peer participation ledger for the
     /// router's own build-hop selection.
     hop_participation: i2pr_netdb::ParticipationLedger,
-    /// Plan 492 — the Plan 488 diversity rules the ordinary build-hop
+    /// The Plan 488 diversity rules the ordinary build-hop
     /// selection honours.
     hop_diversity: crate::destination_peers::HopDiversityPolicy,
-    /// Plan 503 — the live owner of the peer-eligibility receipts. The
+    /// The live owner of the peer-eligibility receipts. The
     /// coordinator records one receipt per live peer-eligibility decision:
     /// the tunnel-build gate and the DSM-target gate. A coordinator without
     /// an owner records nothing.
@@ -676,7 +676,7 @@ impl DestinationTunnelCoordinator {
 
     /// Attaches the live peer-eligibility receipt owner.
     ///
-    /// Plan 503: the coordinator records one receipt per live
+    /// The coordinator records one receipt per live
     /// peer-eligibility decision — the tunnel-build gate and the DSM-target
     /// gate — so the running router's decisions are observable. A
     /// coordinator without an owner records nothing.
@@ -696,7 +696,7 @@ impl DestinationTunnelCoordinator {
     /// Prunes the authoritative store with the supplied retention window
     /// and returns the number of records removed.
     ///
-    /// Plan 507: the coordinator's store is fed by the startup seed and by
+    /// The coordinator's store is fed by the startup seed and by
     /// the live peer-knowledge reconcile, and `RouterInfoStore::insert`
     /// **refuses** at the quota and never evicts -- so a store that filled
     /// up would refuse every new peer, permanently. The prune is the tree's
@@ -724,7 +724,7 @@ impl DestinationTunnelCoordinator {
     /// Returns the bounded, privacy-safe build-candidate projection of the
     /// authoritative validated RouterInfo store.
     ///
-    /// Plan 492: the projection applies the per-peer participation cap, so
+    /// The projection applies the per-peer participation cap, so
     /// a peer that already accumulated its share of build-hop selections is
     /// not offered again. The refusal is counted in the summary.
     pub fn destination_peer_candidates(
@@ -738,7 +738,7 @@ impl DestinationTunnelCoordinator {
             self.hop_participation.counts(),
             &self.hop_diversity,
         );
-        // Plan 503: the tunnel-build gate is a live peer-eligibility
+        // The tunnel-build gate is a live peer-eligibility
         // decision, so it leaves a receipt. The receipt counts the version
         // refusals only; the projection's other refusal reasons are counted
         // in the summary.
@@ -753,7 +753,7 @@ impl DestinationTunnelCoordinator {
 
     /// Records one peer-eligibility receipt when the live owner is attached.
     ///
-    /// Plan 503. A coordinator without an owner records nothing: the
+    /// A coordinator without an owner records nothing: the
     /// controlled helper and the integration lanes construct one without the
     /// owner and are unaffected.
     fn record_version_receipt(
@@ -768,7 +768,7 @@ impl DestinationTunnelCoordinator {
     /// Records one build-hop selection against the bounded per-peer
     /// participation ledger.
     ///
-    /// Plan 492: the ledger is what the per-peer participation cap is
+    /// The ledger is what the per-peer participation cap is
     /// measured against, so a selection that is never recorded would make
     /// the cap advisory. The ledger saturates at the policy's cap and
     /// evicts the least recently recorded peer when its own bound is
@@ -792,7 +792,7 @@ impl DestinationTunnelCoordinator {
         &self.lease_store
     }
 
-    /// Plan 201 §G — records one Branch G observation without
+    /// Records one Branch G observation without
     /// touching protocol state. The diagnostic surface lets the
     /// external driver attribute a stuck Branch G lookup to a
     /// specific upstream boundary even when the lookup's
@@ -800,7 +800,7 @@ impl DestinationTunnelCoordinator {
     /// ingest transitions) cannot distinguish "no response"
     /// from "response rejected at the seam".
     ///
-    /// The label is the boundary key from the Plan 201 §G
+    /// The label is the boundary key from the §G
     /// inspection order:
     ///
     /// ```text
@@ -988,7 +988,7 @@ impl DestinationTunnelCoordinator {
     /// Returns the version-gated floodfill candidates for the supplied
     /// destination/routing key through the authoritative store.
     ///
-    /// Plan 503: a floodfill that publishes no API version, an uncomparable
+    /// A floodfill that publishes no API version, an uncomparable
     /// API version, or an API version below the DSM floor is **never** a DSM
     /// target. Every refusal is counted by reason, and the decision leaves a
     /// receipt. The selection is the same shape as
@@ -1009,7 +1009,7 @@ impl DestinationTunnelCoordinator {
     /// Returns the version-gated floodfill candidates for the router's own
     /// RouterInfo publication.
     ///
-    /// Plan 503: the creator RouterInfo publication is a `DatabaseStore`, so
+    /// The creator RouterInfo publication is a `DatabaseStore`, so
     /// the DSM floor applies to it exactly as it applies to a LeaseSet2
     /// publication. Our own hash is excluded and is the routing key, which
     /// is the shape the publication path has always used.
@@ -1051,7 +1051,7 @@ impl DestinationTunnelCoordinator {
     }
 
     /// Verifies the destination pool owns real non-zero-hop tunnel
-    /// material for a counted remote row (Plan 187 §4).
+    /// material for a counted remote row.
     ///
     /// Any registered `LocalZeroHop` entry rejects the proof: counted
     /// i2pr remote evidence must traverse real established material.
@@ -1089,7 +1089,7 @@ impl DestinationTunnelCoordinator {
     /// authoritative bounded store for real candidate selection.
     ///
     /// The caller supplies the real inbound exploratory reply path
-    /// (selected from the Plan 185 registry pair). The returned
+    /// (selected from the registry pair). The returned
     /// action must be [`LookupAction::SendDatabaselookup`] for a
     /// counted row. Terminal `NoEligibleCandidates` outcomes
     /// terminate honestly rather than spinning.
@@ -1107,7 +1107,7 @@ impl DestinationTunnelCoordinator {
         )
     }
 
-    /// Plan 351 — begins one remote **encrypted** (type-5) LeaseSet2 lookup
+    /// Begins one remote **encrypted** (type-5) LeaseSet2 lookup
     /// filed under a daily blinded storage key.
     ///
     /// The sibling of [`Self::begin_lease_lookup`], and the reason that
@@ -1356,7 +1356,7 @@ impl DestinationTunnelCoordinator {
                 self.counters.ls2_records_decode_rejected.saturating_add(1);
             return Err(DestinationTunnelError::Malformed);
         }
-        // Plan 201 §G — peek at the response key BEFORE handing the
+        // Peek at the response key BEFORE handing the
         // envelope to the seam. Distinguishes a key-mismatch Branch G
         // outcome from a decode/signature Branch G outcome. The
         // boolean records whether the envelope body shape was a
@@ -1385,7 +1385,7 @@ impl DestinationTunnelCoordinator {
                             self.counters.lookup_key_mismatches.saturating_add(1);
                     }
                 }
-                // Plan 351: a type-5 reply for an encrypted lookup. Counted as
+                // A type-5 reply for an encrypted lookup. Counted as
                 // a decoded record and compared against the **lookup key** —
                 // today's blinded storage key — not against
                 // `pending.destination`, which is `None` here by design.
@@ -1460,7 +1460,7 @@ impl DestinationTunnelCoordinator {
                     self.retained_paths.remove(&request_id);
                     Ok(LeaseStoreIngestOutcome::Completed { lookup_id, summary })
                 }
-                // Plan 351: a type-5 record arrived for a blinded storage key.
+                // A type-5 record arrived for a blinded storage key.
                 //
                 // Nothing is validated, decrypted, or installed here — the key
                 // match and the record-type check already happened inside the
@@ -1500,7 +1500,7 @@ impl DestinationTunnelCoordinator {
                 // Continue; the lookup stays alive and bounded.
                 self.counters.mismatched_rejected =
                     self.counters.mismatched_rejected.saturating_add(1);
-                // Plan 201 §G — only attribute the Continue to a
+                // Only attribute the Continue to a
                 // signature/validity failure when the body shape
                 // was actually a LeaseSet2. A wrong-key or wrong-
                 // body Continue is still a Continue but not a
@@ -1633,7 +1633,7 @@ impl DestinationTunnelCoordinator {
     }
 
     /// Begins one local Standard or encrypted LeaseSet2 publication
-    /// attempt against an eligible floodfill peer (Plan 187 §8, Plan 395).
+    /// attempt against an eligible floodfill peer.
     ///
     /// The supplied store message must carry the destination's own
     /// signed record describing its real inbound tunnel; the stored
@@ -1695,7 +1695,7 @@ impl DestinationTunnelCoordinator {
     /// publication and returns its request id, **before** the store
     /// record is composed.
     ///
-    /// Plan 487 WP5 (Plan 393): the product publication path must hold
+    /// The product publication path must hold
     /// an intent for the whole attempt, so that the compose and
     /// request-construction failure classes have an intent to release.
     /// The reservation is completed by
@@ -1861,7 +1861,7 @@ impl DestinationTunnelCoordinator {
     /// LeaseSet2 publication. A mismatched token is a typed rejection;
     /// only protocol-derived acknowledgement completes the row.
     ///
-    /// Plan 487 WP4 — the correlated status is attributed to the
+    /// The correlated status is attributed to the
     /// inbound tunnel it arrived on. That is the whole point of the
     /// publish-and-acknowledge loop: a publication is acknowledged
     /// only when the floodfill's `DeliveryStatus` comes back **through
@@ -1919,7 +1919,7 @@ impl DestinationTunnelCoordinator {
         Ok(acknowledgement)
     }
 
-    /// Plan 487 WP4 — admits one local LeaseSet2 publication for a
+    /// Admits one local LeaseSet2 publication for a
     /// destination, enforcing the publication bounds the
     /// publish-and-acknowledge loop requires.
     ///
@@ -1966,7 +1966,7 @@ impl DestinationTunnelCoordinator {
         Ok(())
     }
 
-    /// Plan 487 WP4 — records the emitted publication on the
+    /// Records the emitted publication on the
     /// coordinator: the pending entry keeps its reply token, and the
     /// per-destination ledger advances so the next publication is
     /// checked against this one.
@@ -2003,13 +2003,13 @@ impl DestinationTunnelCoordinator {
         Ok(())
     }
 
-    /// Plan 487 WP4 — returns the bounded record of acknowledged local
+    /// Returns the bounded record of acknowledged local
     /// LeaseSet2 publications, oldest first.
     pub fn publication_acknowledgements(&self) -> Vec<PublicationAcknowledgement> {
         self.publication_acks.iter().copied().collect()
     }
 
-    /// Plan 487 WP4 — reaps pending publications whose correlated
+    /// Reaps pending publications whose correlated
     /// `DeliveryStatus` did not arrive within the deadline.
     ///
     /// A publication that is never acknowledged is a publication the
@@ -2067,7 +2067,7 @@ impl DestinationTunnelCoordinator {
     }
 
     /// Recovers one destination `Garlic` envelope through the
-    /// supplied registry (Plan 187 §7).
+    /// supplied registry.
     ///
     /// The cell must traverse an activated real inbound endpoint;
     /// unknown tunnel ids never allocate state. The returned bytes

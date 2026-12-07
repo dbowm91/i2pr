@@ -1,9 +1,9 @@
-//! Plan 559's lane — a non-loopback bind can corroborate reachability from a
+//! 'S lane — a non-loopback bind can corroborate reachability from a
 //! peer test, attributed and counted once.
 //!
-//! Plan 547 moved the router's own peer test beside the SSU2 service and Plan
+//! Moved the router's own peer test beside the SSU2 service and Plan
 //! 550 joined its completed round trip to the runtime's reachability recorder.
-//! Plan 559's registration prose predates both, so the wiring it asked for is
+//! 'S registration prose predates both, so the wiring it asked for is
 //! already in the tree. What was never executed is the **join's** own lane:
 //! the existing lanes drive `PeerTestOwner` and call the recorder by hand, and
 //! the existing guards pin source shapes. Neither proves that the production
@@ -25,7 +25,7 @@
 //! 5. a verdict whose link is no longer a live session is refused by the
 //!    runtime, and the evidence already recorded is unchanged;
 //! 6. two completed tests leave the class set exactly where one left it,
-//!    because Plan 552's dedupe key is the class set;
+//!    because the dedupe key is the class set;
 //! 7. the default posture — no `ssu2.peer_test` — builds no owner and the
 //!    pre-existing three classes still reach `Reachable`.
 //!
@@ -71,7 +71,7 @@ const PEER_TEST_ABSENT: &str =
 
 /// The corroboration class a completed peer test contributes.
 ///
-/// Plan 552's mask names it; the transport's own `corroboration_class` maps
+/// 'S mask names it; the transport's own `corroboration_class` maps
 /// `PeerTestResult` to 3, and the guard pins that mapping.
 const PEER_TEST_CLASS: u8 = 3;
 
@@ -337,7 +337,7 @@ fn the_owner_is_built_from_the_peer_test_key_alone() {
         "no startup service tunnel is enabled"
     );
 
-    // Plan 547's construction is `enabled.then(|| PeerTestOwner::new(true))`;
+    // 'S construction is `enabled.then(|| PeerTestOwner::new(true))`;
     // the guard pins that the daemon passes this exact key and no other gate.
     let runtime = PeerTestRuntime::new(config.ssu2.peer_test);
     assert!(
@@ -622,7 +622,7 @@ fn the_default_posture_builds_no_owner_and_still_reaches_reachable() {
 
 #[test]
 fn the_missing_peer_test_class_is_named_by_the_mask() {
-    // A verdict is evidence for one class, and Plan 552's mask names it. The
+    // A verdict is evidence for one class, and the mask names it. The
     // guard pins the transport mapping; the lane states the expectation.
     let mask = ReachabilityClassMask::from_bits(1 << PEER_TEST_CLASS);
     assert!(mask.contains(PEER_TEST_CLASS));

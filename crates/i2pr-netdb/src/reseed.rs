@@ -1,6 +1,6 @@
 //! SU3 / reseed verification and ingestion.
 //!
-//! This module owns the Plan 104 SU3/reseed pipeline. It is **pure**:
+//! This module owns the SU3/reseed pipeline. It is **pure**:
 //! it never opens sockets, never touches the filesystem, never logs.
 //! It consumes raw bytes, validates the SU3 container structure,
 //! verifies the SU3 signature against an explicitly configured signer
@@ -262,7 +262,7 @@ pub enum ReseedParseError {
     /// The version field could not be decoded as UTF-8.
     #[error("SU3 version field is not valid UTF-8")]
     InvalidVersion,
-    /// The signature type is not in the Plan 104 allowlist.
+    /// The signature type is not in the allowlist.
     #[error("SU3 signature type {actual} is not supported")]
     UnsupportedSignatureType {
         /// Actual signature type.
@@ -942,7 +942,7 @@ fn verify_rsa_sha512_signature(
         .map_err(|_| ReseedParseError::SignatureInvalid)
 }
 
-/// Verifies the inner ZIP archive against the Plan 104 limits and
+/// Verifies the inner ZIP archive against the limits and
 /// validates every RouterInfo through Plan 103.
 ///
 /// The function never mutates external state: the composition owner
@@ -980,7 +980,7 @@ pub fn verify_su3_archive(
         let mut file = zip
             .by_index(index)
             .map_err(|_| ReseedParseError::ZipDecode)?;
-        // Plan 487 WP6 (zip 9): the entry name is now fallible.
+        // (Zip 9): the entry name is now fallible.
         let raw_name = file
             .name()
             .map_err(|_| ReseedParseError::ZipDecode)?
@@ -992,7 +992,7 @@ pub fn verify_su3_archive(
             return Err(ReseedParseError::DuplicateEntry { name: raw_name });
         }
         if file.is_dir() {
-            // Plan 104 rejects archive directories outright.
+            // Rejects archive directories outright.
             return Err(ReseedParseError::InvalidPath { name: raw_name });
         }
         let method = file.compression();
@@ -1252,7 +1252,7 @@ mod tests {
         {
             let cursor = std::io::Cursor::new(&mut buf);
             let mut zip = zip::ZipWriter::new(cursor);
-            // Plan 487 WP6 (zip 9): `FileOptions` gained a second
+            // (Zip 9): `FileOptions` gained a second
             // lifetime parameter (the name borrow).
             let opts: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
@@ -1394,7 +1394,7 @@ mod tests {
 
     /// A deterministic "now" timestamp for all reseed tests so the
     /// RouterInfo publication dates and validation-context timestamps
-    /// stay within the Plan 103 freshness window.
+    /// stay within the freshness window.
     const TEST_NOW_MS: u64 = 1_700_000_000_000; // 2023-11-14T22:13:20Z
 
     #[test]

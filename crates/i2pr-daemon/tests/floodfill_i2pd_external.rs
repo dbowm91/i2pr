@@ -1,4 +1,4 @@
-//! Plan 278 — exact-pinned i2pd 2.61.0 controlled floodfill qualification driver.
+//! Exact-pinned i2pd 2.61.0 controlled floodfill qualification driver.
 //!
 //! Extended by Plan 279 with the exact-pinned Java I2P 2.13.0 second-family
 //! lane. Both lanes drive the same production inbound/dispatch/delivery path
@@ -14,7 +14,7 @@
 //! Phase 1 [`floodfill_prepare_against_i2pd`] binds the controlled identity on a
 //! fixed loopback port, runs the real Plan 283 controlled activation, and writes
 //! the installed `caps=fR` RouterInfo (peer-test-confirmed reachability,
-//! Plan 306 / ADR 0030) plus the transport material into the attempt
+//! / ADR 0030) plus the transport material into the attempt
 //! state directory. The runner then seeds that exact RouterInfo into the
 //! reference client's `netDb` before the reference starts, so the reference's own
 //! known-floodfill selection sees i2pr. The identity and transport material are
@@ -68,7 +68,7 @@ use rand_core::{OsRng, TryRngCore};
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_RECORD_AGE_MS: u64 = 3_600_000;
-/// Plan 279 §3 publisher rendezvous: the stock Java publisher needs a
+/// Publisher rendezvous: the stock Java publisher needs a
 /// live floodfill for its own exploration before its client session (and
 /// LeaseSet) exists, so the Java lane creates the lane destination only
 /// after P signals live. Coarse bound for the whole handshake; the
@@ -446,7 +446,7 @@ fn seed_replica(coordinator: &mut FloodfillCoordinator, info: &RouterInfo) -> Ro
 
 // -------------------------------------------------------------- phase 1
 
-/// Plan 278 phase 1: establish the stable controlled identity and publish the
+/// Phase 1: establish the stable controlled identity and publish the
 /// `caps=fR` RouterInfo the reference client will be seeded with.
 #[tokio::test]
 #[ignore = "requires exact-pinned i2pd 2.61.0 lane environment"]
@@ -531,13 +531,13 @@ struct Observed {
     maintenance_examined: u64,
     role_state: String,
     queue_full: u64,
-    // Plan 302 §12.2 observability: insert-outcome class per accepted store
+    // Observability: insert-outcome class per accepted store
     // plus whether the service offered a replication candidate. Counts and
     // category labels only; no payloads, no keys.
     store_insert_outcomes: Vec<String>,
     replication_offered: u64,
     replication_absent: u64,
-    // Plan 279 §3 observability: stored-record family per accepted store,
+    // Observability: stored-record family per accepted store,
     // as the `RecordId` type discriminant (0 RouterInfo, 1 LeaseSet,
     // 3 LeaseSet2, 7 MetaLeaseSet). Discriminants only; no keys.
     store_family_types: Vec<u8>,
@@ -741,7 +741,7 @@ fn observed_slot() -> Shared {
     })
 }
 
-/// Plan 278 phase 2 / Plan 279 Java phase 2: the shared qualification
+/// Phase 2 / Plan 279 Java phase 2: the shared qualification
 /// matrix against live exact-pinned reference peers. The two lane
 /// wrappers below select it by name; the body is identical so both
 /// families face the same rows.
@@ -757,7 +757,7 @@ async fn qualify_matrix() {
     );
 
     // Matrix A/C/F references: two stock floodfill peers plus one stock client.
-    // Plan 303 §3: only the two floodfill peers are seeded as replication
+    // Only the two floodfill peers are seeded as replication
     // targets and lookup fixtures. The reference client (C) is deliberately
     // NOT seeded so its first publication inserts (rather than re-states) and
     // offers a replication candidate for matrix F. C's record exists in the
@@ -812,7 +812,7 @@ async fn qualify_matrix() {
     ));
     let _ = tokio::time::timeout(POLL_INTERVAL, probe_rx).await;
 
-    // ---- Plan 279 §3 publisher rendezvous --------------------------------
+    // ---- Publisher rendezvous --------------------------------
     // The stock Java publisher needs a live floodfill for its own
     // exploration before its client session (and LeaseSet) exists, so the
     // Java lane creates the lane destination only after P signals live.
@@ -869,7 +869,7 @@ async fn qualify_matrix() {
         "acknowledgement delivery failures: {:?}",
         acked.store_ack_failed
     );
-    // Plan 302 §12.2: recorded right after matrix A so the outcome class and
+    // Recorded right after matrix A so the outcome class and
     // the offered/absent split survive even if matrix F later stops the lane.
     record(
         "publisher-store-insert-outcome",
@@ -878,7 +878,7 @@ async fn qualify_matrix() {
             acked.store_insert_outcomes, acked.replication_offered, acked.replication_absent
         ),
     );
-    // Plan 279 §3: stored-record families observed so far (type
+    // Stored-record families observed so far (type
     // discriminants only). Recorded early for the same reason.
     let mut early_families = acked.store_family_types.clone();
     early_families.sort_unstable();
@@ -939,7 +939,7 @@ async fn qualify_matrix() {
         "replication-tunnel-fallback-absent",
         "zero-token-direct-only",
     );
-    // Plan 279 §3: final stored-record family census for the lane
+    // Final stored-record family census for the lane
     // (type discriminants only: 0 RouterInfo, 1 LeaseSet, 3
     // LeaseSet2, 7 MetaLeaseSet).
     let census = share(&observed).clone();
@@ -968,7 +968,7 @@ async fn qualify_matrix() {
     record("queue-full-drops", &format!("count={}", drained.queue_full));
 }
 
-/// Plan 278 phase 2 entry point: selects the shared matrix for the
+/// Phase 2 entry point: selects the shared matrix for the
 /// exact-pinned i2pd lane.
 #[tokio::test]
 #[ignore = "requires exact-pinned i2pd 2.61.0 lane environment"]
@@ -976,7 +976,7 @@ async fn floodfill_qualify_against_i2pd() {
     qualify_matrix().await;
 }
 
-/// Plan 279 phase 2 entry point: selects the shared matrix for the
+/// Phase 2 entry point: selects the shared matrix for the
 /// exact-pinned Java I2P 2.13.0 second-family lane.
 #[tokio::test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 floodfill lane environment"]
@@ -984,7 +984,7 @@ async fn floodfill_qualify_against_java() {
     qualify_matrix().await;
 }
 
-/// Plan 279 phase 3: health withdrawal against the Java lane.
+/// Phase 3: health withdrawal against the Java lane.
 ///
 /// Reloads the same controlled identity, re-activates against the
 /// live Java peers, then drives a real eligibility loss through the
@@ -1074,7 +1074,7 @@ async fn floodfill_withdraw_against_java() {
     live.shutdown().await;
 }
 
-/// Plan 279 lane tooling: prints the i2p-base64 ident hash of the
+/// Lane tooling: prints the i2p-base64 ident hash of the
 /// RouterInfo file at `$FLOODFILL_IDENT_OF` as `IDENT_B64=<hash>` so the
 /// runner can seed reference netDb file layouts. Test-only, `#[ignore]`-
 /// gated and fail-closed like every other entry here; it satisfies no
@@ -1091,7 +1091,7 @@ fn floodfill_ident_of() {
 
 // ------------------------------------------------------- diagnostic probe
 
-/// Plan 278 boundary probe. Rebuilds the controlled identity's RouterInfo with
+/// Boundary probe. Rebuilds the controlled identity's RouterInfo with
 /// one additional options entry (`router.version`) and hands it to the runner
 /// so a second reference client can be seeded with it. Nothing here is
 /// production code and nothing here may satisfy a matrix row: it exists only to
@@ -1154,7 +1154,7 @@ async fn floodfill_diagnose_version_gate() {
     );
 }
 
-/// Plan 278 boundary probe. Parses two RouterInfo files with the production
+/// Boundary probe. Parses two RouterInfo files with the production
 /// codec and reports their structure side by side. Pure diagnosis: it produces
 /// no matrix evidence and asserts nothing.
 #[test]

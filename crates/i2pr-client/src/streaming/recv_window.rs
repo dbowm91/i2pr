@@ -16,7 +16,7 @@ use crate::streaming::config::StreamingConfig;
 pub const MAX_NACK_COUNT: usize = 255;
 
 /// The next application sequence a fresh post-handshake receive
-/// window expects (Plan 130 §6 C2). Sequence 0 was consumed by the
+/// window expects. Sequence 0 was consumed by the
 /// SYN / SYN-response handshake; ordinary data begins at 1. A
 /// non-SYN sequence-zero packet is the plain-ACK control form and
 /// never enters this window.
@@ -99,7 +99,7 @@ pub struct RecvWindowPolicy {
 
 impl RecvWindowPolicy {
     /// Creates a new receive window policy. The window expects the
-    /// first application packet at sequence **1** (Plan 130 §6 C2);
+    /// first application packet at sequence **1**;
     /// sequence 0 belonged to the handshake.
     pub fn new(config: RecvWindowConfig) -> Self {
         Self {

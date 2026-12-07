@@ -1,4 +1,4 @@
-//! Plan 346: the bounded type-11 signature-profile boundary for encrypted LeaseSet2.
+//! The bounded type-11 signature-profile boundary for encrypted LeaseSet2.
 //!
 //! # The problem this owns
 //!

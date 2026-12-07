@@ -1,4 +1,4 @@
-//! Plan 132 — Milestone 6 final evidence and transactional closure:
+//! Milestone 6 final evidence and transactional closure:
 //! layer-isolated replay trajectories and transactional send evidence.
 //!
 //! Each trajectory below targets one Plan 132 acceptance criterion. The
@@ -332,7 +332,7 @@ fn preresolve_remote(side: &mut Side, remote: &Side) {
 }
 
 // =============================================================================
-// Plan 132 Phase B0 — artifact-preserving test seam
+// Phase B0 — artifact-preserving test seam
 // =============================================================================
 
 /// Drives one outbound delivery plan through the outbound participant
@@ -531,7 +531,7 @@ fn feed_action(receiver: &mut Side, action: &RouterDeliveryAction) -> Vec<u8> {
 }
 
 // =============================================================================
-// Plan 132 Phase B — three real layer-isolated replay trajectories
+// Phase B — three real layer-isolated replay trajectories
 // =============================================================================
 
 // ---- §6 B1: exact same retained tunnel cell is rejected by the duplicate window ----
@@ -660,7 +660,7 @@ fn plan132_consumed_es_ciphertext_rewrapped_in_fresh_tunnel_is_rejected_by_ecies
 
     // ---- A1: retain and prove the exact original ECIES artifact ---------------
     // The first application transmission is an Existing Session
-    // form (Plan 127 §1 / Plan 126 §2). We drive the outbound
+    // form. We drive the outbound
     // adapter once, recover the inner I2NP Garlic bytes, decode the
     // ECIES Existing Session message out of the recovered payload,
     // and retain its cleartext tag and encrypted payload section
@@ -1128,7 +1128,7 @@ fn pipe_through_first_plan(
 }
 
 // =============================================================================
-// Plan 132 Phase C — transactional `send_data`, `send_close`, `send_reset`
+// Phase C — transactional `send_data`, `send_close`, `send_reset`
 // =============================================================================
 
 #[test]
@@ -1386,7 +1386,7 @@ fn plan132_send_reset_port_tuple_mismatch_is_precommit() {
 }
 
 // =============================================================================
-// Plan 132 Phase D — direct session-layer replay evidence (sanity)
+// Phase D — direct session-layer replay evidence (sanity)
 // =============================================================================
 
 #[test]

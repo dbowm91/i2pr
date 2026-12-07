@@ -1,15 +1,15 @@
 //! Local destination identity and secret ownership.
 //!
-//! Plan 120 §2 requires an explicit local destination identity owner that is
+//! Requires an explicit local destination identity owner that is
 //! independent of the router identity. A [`DestinationIdentity`] owns the
 //! destination signing private key and the static X25519 private key used for
-//! ECIES destination encryption (Plan 121). Neither secret is reachable
+//! ECIES destination encryption. Neither secret is reachable
 //! through `Debug`, `Clone`, or any public accessor; the only secret-consuming
 //! operation exposed is [`DestinationIdentity::sign`].
 //!
-//! Plan 166 adds a parallel client-owned capability surface. The router-owned
+//! Adds a parallel client-owned capability surface. The router-owned
 //! mode retains the [`DestinationIdentity`] seam unchanged so Plan 149 /
-//! Plan 151 SAM regressions continue to share one private identity allocation
+//! SAM regressions continue to share one private identity allocation
 //! between the runtime and the SAM bridge. The client-owned mode is
 //! capability-oriented: the public [`Destination`] plus an [`InboundDecryptionCapability`]
 //! that proves the client supplied the matching X25519 private decryption
@@ -32,7 +32,7 @@ use rand_core::TryCryptoRng;
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
-/// Plan 223 D1 — explicit crypto-layer separation for router-owned
+/// Explicit crypto-layer separation for router-owned
 /// Destinations.
 ///
 /// Java I2P 2.13.0 `OutboundClientMessageOneShotJob.runJob()` rejects any
@@ -99,7 +99,7 @@ impl DestinationId {
 
 /// Ownership mode for one local destination runtime.
 ///
-/// Plan 166 §2 requires the runtime to differentiate two ownership modes
+/// Requires the runtime to differentiate two ownership modes
 /// without duplicating the destination stack. Router-owned destinations
 /// (SAM, local SAM-generated private destinations) keep their signing key
 /// inside the runtime; client-owned destinations (I2CP, future plan hooks)
@@ -155,7 +155,7 @@ impl DestinationPublic {
                 signing_type: signing_type.code(),
             });
         }
-        // Plan 170 §6: the Destination's encryption key type is the
+        // The Destination's encryption key type is the
         // legacy I2P 0.6 era field. Every modern reference client
         // (Java I2P 2.13.0, go-i2cp, i2pd) ships ElGamal (type 0)
         // here even when the LeaseSet2 install path uses X25519
@@ -177,7 +177,7 @@ impl DestinationPublic {
         // field. For legacy ElGamal destinations the field is
         // 256 bytes (unused since I2P 0.6, 2005); we zero the slot
         // because the actual X25519 keypair material arrives later
-        // through the Plan 166 LeaseSet2 install path.
+        // through the LeaseSet2 install path.
         let static_public_bytes = if encryption_type == ROUTER_CRYPTO_KEY_TYPE {
             extract_x25519_public_bytes(destination.public_key().as_bytes())
                 .ok_or(DestinationIdentityError::StaticPublicLengthMismatch)?
@@ -228,7 +228,7 @@ fn extract_x25519_public_bytes(bytes: &[u8]) -> Option<[u8; X25519_KEY_LENGTH]> 
 
 /// Client-supplied X25519 inbound decryption private key material.
 ///
-/// Plan 166 §7 requires the smallest possible secret-bearing wrapper
+/// Requires the smallest possible secret-bearing wrapper
 /// for the inbound decryption capability a client supplies alongside a
 /// Standard LeaseSet2. The wrapper:
 ///
@@ -353,7 +353,7 @@ impl DestinationIdentity {
     /// Generates a fresh router-owned destination identity from the supplied
     /// CSPRNG.
     ///
-    /// Plan 223 D2: the generated Destination uses the Java-compatible
+    /// The generated Destination uses the Java-compatible
     /// legacy identity shape (ElGamal/type 0, 256-byte public slot,
     /// Ed25519/type 7, 96-byte padding) while the owned X25519 static key
     /// remains independent for Standard-LS2 X25519/type-4 advertisement.
@@ -380,7 +380,7 @@ impl DestinationIdentity {
 
     /// Reconstructs a router-owned destination identity from explicit
     /// signing/X25519 secrets plus explicit public legacy identity
-    /// material (Plan 223 D4).
+    /// material.
     ///
     /// - `signing`: Ed25519 seed;
     /// - `static_secret`: X25519 static secret for LS2/ECIES (never embedded
@@ -475,7 +475,7 @@ impl DestinationIdentity {
     /// Reconstructs a destination identity from explicit private key bytes and
     /// an exact identity padding buffer plus explicit legacy public filler.
     ///
-    /// Plan 223 D4: this is the deterministic form of
+    /// This is the deterministic form of
     /// [`Self::from_explicit_parts`]. The legacy filler is public
     /// non-secret caller input; it must not be derived from secret bytes.
     pub fn from_private_bytes(
@@ -634,7 +634,7 @@ pub enum DestinationIdentityError {
         signing_type: u16,
     },
     /// The destination encryption key type is outside the supported set.
-    /// Plan 223: router-owned Destinations use ElGamal/type 0 legacy
+    /// Router-owned Destinations use ElGamal/type 0 legacy
     /// identity material; Standard LS2 uses X25519/type 4. Both are
     /// accepted in the Destination slot; X25519 is enforced at the LS2
     /// install path, never by downgrading LS2.
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn generated_identity_exposes_x25519_and_ed25519_public_material() {
-        // Plan 223 F1/F2: generated Destination uses legacy ElGamal/type 0
+        // /F2: generated Destination uses legacy ElGamal/type 0
         // identity material while LS2/X25519 stays independent.
         let identity = identity_for(1);
         assert_eq!(
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn destination_public_rejects_wrong_encryption_curve() {
-        // Plan 223: router-owned ElGamal Destinations carry legacy filler;
+        // Router-owned ElGamal Destinations carry legacy filler;
         // DestinationPublic zeroes the X25519 slot for them because the
         // active key arrives via LS2. X25519-slot Destinations (legacy
         // pre-223 shape) still expose the static key directly.
@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn imported_java_compatible_destination_is_preserved() {
-        // Plan 223 F3: Java-compatible legacy Destination fixture parses
+        // Java-compatible legacy Destination fixture parses
         // and remains accepted without rewriting its public field.
         // Construct a Java-style ElGamal/type-0 Destination directly via
         // proto (256-byte filler, Ed25519, 96-byte padding).
@@ -924,7 +924,7 @@ mod tests {
             public.encryption_public_key_type(),
             DESTINATION_IDENTITY_LEGACY_CRYPTO_TYPE
         );
-        // Import preserves bytes verbatim (Plan 146 tolerance).
+        // Import preserves bytes verbatim.
         let static_secret = [0x11_u8; X25519_KEY_LENGTH];
         let imported = DestinationIdentity::from_imported(decoded.clone(), signing, static_secret)
             .expect("import");

@@ -1,4 +1,4 @@
-//! Plan 539's guard -- the routing table's population must not hold the
+//! 'S guard -- the routing table's population must not hold the
 //! router's NetDB lock.
 //!
 //! The composition root populated the router's **routing table** by walking
@@ -24,7 +24,7 @@
 //! 6. **no** configuration key is added, **no** task, timer, listener or
 //!    socket is added, **no** advertisement is made, and the population
 //!    rides the **existing** tick;
-//! 7. Plan 536's, Plan 537's and Plan 538's lanes and guards stay
+//! 7. Plan 536's, the and the lanes and guards stay
 //!    **byte-identical**.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory
@@ -57,27 +57,27 @@ const PLAN537_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_requester_lock_
 const PLAN538_LANE: &str = "crates/i2pr-daemon/tests/floodfill_statistic_accounting.rs";
 const PLAN538_GUARD: &str = "crates/i2pr-daemon/tests/floodfill_statistic_accounting_boundary.rs";
 
-/// Plan 536's lane, byte for byte.
+/// 'S lane, byte for byte.
 const PLAN536_LANE_SHA256: &str =
     "911b19d357d9eecaab10bcd5026f4098ae195a54c7a44ec389e80a01b72d4d43";
 
-/// Plan 536's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
     "ea2ec6f7a6874f896a6c05a7f8c32352fb6320f90b4b35a34fda925087fe594a";
 
-/// Plan 537's lane, byte for byte.
+/// 'S lane, byte for byte.
 const PLAN537_LANE_SHA256: &str =
     "b6728b985b07a2c58697f508c2ae09e6c710cf8507e45cd4108ed1088fd6df2f";
 
-/// Plan 537's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PLAN537_GUARD_SHA256: &str =
     "145ec3bfdaa629538c0741fd894f7659ebaa56b4bf23591968556cf4c18d5213";
 
-/// Plan 538's lane, byte for byte.
+/// 'S lane, byte for byte.
 const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 
-/// Plan 538's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
     "ff92326c2b0b4bb314153fa7c86cd25990c0b47b11c4aeb0c46637fd02aeedc1";
 

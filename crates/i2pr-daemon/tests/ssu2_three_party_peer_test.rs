@@ -1,4 +1,4 @@
-//! Plan 550 — the production three-party peer test records two facts.
+//! The production three-party peer test records two facts.
 //!
 //! The lane drives the runtime production peer-test API as **Alice** and
 //! asserts what one completed exchange leaves behind:

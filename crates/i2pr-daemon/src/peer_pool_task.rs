@@ -1,4 +1,4 @@
-//! Plan 522 — the outbound peer-session pool's **own** task.
+//! The outbound peer-session pool's **own** task.
 //!
 //! ## Why the pool has a task
 //!
@@ -50,7 +50,7 @@ pub struct PeerPoolTask {
     pub dial_timeout: Duration,
     /// The qualification profile the dial target is built under.
     pub qualification_profile: crate::config::Ssu2QualificationProfile,
-    /// Plan 557: whether the operator authorized public SSU2 dials.
+    /// Whether the operator authorized public SSU2 dials.
     pub public_dial: bool,
     /// The live counter cell the composition publishes into the
     /// inspection plane.

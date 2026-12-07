@@ -1,4 +1,4 @@
-//! Plan 555: the operator's offline health surface.
+//! The operator's offline health surface.
 //!
 //! `i2pr health --config <path>` answers "what does this router know about
 //! itself right now" from the configuration and the data directory alone. It

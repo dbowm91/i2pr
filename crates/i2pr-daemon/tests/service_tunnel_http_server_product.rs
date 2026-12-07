@@ -1,4 +1,4 @@
-//! Plan 290 §httpserver black-box product tests.
+//! Black-box product tests.
 //!
 //! The filtered HTTP server terminates inbound I2P Streaming at a
 //! bounded loopback target: origin-form enforcement, required
@@ -755,7 +755,7 @@ async fn http_server_siblings_are_isolated() {
     }
 }
 
-/// Plan 292: a closed helper gate refuses the helper class with
+/// A closed helper gate refuses the helper class with
 /// 403 before the local target is touched, while the jump class
 /// and ordinary content still forward.
 #[tokio::test(flavor = "current_thread")]
@@ -821,7 +821,7 @@ async fn http_server_closed_helper_gate_refuses() {
     );
 }
 
-/// Plan 292: a closed jump gate refuses the jump class with 403
+/// A closed jump gate refuses the jump class with 403
 /// before the local target is touched, while the helper class
 /// still forwards.
 #[tokio::test(flavor = "current_thread")]

@@ -1,4 +1,4 @@
-//! Plan 138 / Plan 143 real-loopback integration tests for the
+//! / Plan 143 real-loopback integration tests for the
 //! SAM v3.1 STREAM bridge.
 //!
 //! Each test binds the SAM listener to `127.0.0.1:0` (ephemeral
@@ -7,7 +7,7 @@
 //! local product path (no `CapturedOutbound` test seam); the
 //! streaming handshake completion is driven through the
 //! `bridge_to_peer` runtime-neutral local delivery pump, exactly
-//! the way Plan 129's trajectory tests pipe outbound I2NP between
+//! the way the trajectory tests pipe outbound I2NP between
 //! side A and side B without external network involvement.
 
 #![allow(clippy::too_many_lines)]

@@ -1,4 +1,4 @@
-//! Plan 527's guard -- the router's reachability has one owner and one reader.
+//! 'S guard -- the router's reachability has one owner and one reader.
 //!
 //! Before this plan the router's reachability had **two** trackers: the
 //! runtime owned one and the product read it, and the peer-relay service
@@ -396,7 +396,7 @@ fn check_the_runtime_compares_with_the_bound_address(runtime: &str) -> Option<St
             "the comparison must be made against the router's own bound address".to_owned(),
         );
     }
-    // Plan 528 extended this rule. A disagreement must contradict the
+    // Extended this rule. A disagreement must contradict the
     // router's reachability, and the contradiction is now the router's
     // own **firewalled verdict**, so either contradicting kind satisfies
     // it. The rule is extended, not weakened: a comparison that
@@ -703,7 +703,7 @@ fn the_guard_reports_a_comparison_that_is_not_against_the_bound_address() {
 #[test]
 fn the_guard_reports_a_comparison_that_never_contradicts() {
     let mut violating = source_of(RUNTIME_MODULE);
-    // Plan 528: the comparison records the firewalled verdict, so the
+    // The comparison records the firewalled verdict, so the
     // mutation turns that verdict into a confirmation.
     violating = violating.replace(
         "outcome: PeerTestOutcomeKind::FirewalledLikely",

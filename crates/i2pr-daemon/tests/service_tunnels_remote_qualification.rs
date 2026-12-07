@@ -1,4 +1,4 @@
-//! Plan 181 §6 remote independent-I2P qualification attempt.
+//! Remote independent-I2P qualification attempt.
 //!
 //! This test is `#[ignore]`d for ordinary libtest execution and runs
 //! only through explicit selection by
@@ -188,7 +188,7 @@ async fn m10_remote_independent_router_unreachable_blocker() {
     println!("REMOTE_QUALIFY_UNKNOWN_PEER={unknown_peer}");
     println!("REMOTE_QUALIFY_DELIVERED={delivered}");
     println!("REMOTE_QUALIFY_FAILED_CONNECTS={failed}");
-    // Plan 181 §6.3 stop condition, asserted as specified: the
+    // Stop condition, asserted as specified: the
     // peer parses (unknown_peer, not a decode failure), nothing
     // routes (delivered == 0), nothing establishes, and the
     // attempt fails closed. If M6 mixed-router work ever lands,

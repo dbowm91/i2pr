@@ -1,4 +1,4 @@
-//! Plan 178 IRC line parser and filter driver.
+//! IRC line parser and filter driver.
 //!
 //! The line parser is a runtime-neutral state machine that:
 //!
@@ -53,7 +53,7 @@ pub enum LineParserOutcome {
 }
 
 /// IRC line parser state. The parser owns:
-/// - the partial-line buffer (Plan 178 §3.1 line-buffer ceiling);
+/// - the partial-line buffer;
 /// - the tag envelope parser (state-machine ready);
 /// - the per-direction PING/PONG rewrite token table (one entry
 ///   per connection).

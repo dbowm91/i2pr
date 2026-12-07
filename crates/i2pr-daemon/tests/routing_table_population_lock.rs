@@ -1,4 +1,4 @@
-//! Plan 539's lane -- the routing table's population must not hold the
+//! 'S lane -- the routing table's population must not hold the
 //! router's NetDB lock.
 //!
 //! The composition root populated the router's **routing table** by walking

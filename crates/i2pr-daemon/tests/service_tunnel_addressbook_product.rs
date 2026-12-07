@@ -1,4 +1,4 @@
-//! Plan 294 address-book product tests (black-box through the manager).
+//! Address-book product tests (black-box through the manager).
 //!
 //! The tests drive the production [`ServiceTunnelManager`] plus the
 //! canonical [`AddressBookManager`](i2pr_daemon::addressbook::AddressBookManager)

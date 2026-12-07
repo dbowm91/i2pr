@@ -1,4 +1,4 @@
-//! Plan 296 `multihoming` product tests.
+//! `Multihoming` product tests.
 //!
 //! Black-box over loopback TCP only: a multihomed generic server
 //! selects its TCP target per connection in round-robin order with

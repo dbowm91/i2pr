@@ -1,4 +1,4 @@
-//! Plan 333 end-to-end evidence for authorized encrypted-LeaseSet2 publication
+//! End-to-end evidence for authorized encrypted-LeaseSet2 publication
 //! and retrieval.
 //!
 //! These rows drive the public client surface only — the same publisher,

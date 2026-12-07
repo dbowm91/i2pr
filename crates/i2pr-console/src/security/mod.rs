@@ -1,6 +1,6 @@
 //! The console browser-security guard stack.
 //!
-//! Plan 357. The stack is applied in a fixed order, before any route
+//! The stack is applied in a fixed order, before any route
 //! handler runs, so no handler has to remember to re-check anything:
 //!
 //! 1. syntactic bounds on the authority/origin headers;

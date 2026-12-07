@@ -1,7 +1,7 @@
-//! Plan 559's guard — the peer-test join stays attributed, ungated and inside
+//! 'S guard — the peer-test join stays attributed, ungated and inside
 //! the unchanged class model.
 //!
-//! Plan 559's registration prose predates Plans 547 and 550, which already
+//! 'S registration prose predates Plans 547 and 550, which already
 //! moved the owner and joined the verdict. The guard therefore pins the three
 //! invariants that make the wiring safe, so a later edit cannot quietly undo
 //! it:

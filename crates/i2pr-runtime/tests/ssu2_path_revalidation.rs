@@ -1,9 +1,9 @@
-//! Plan 549 — the path in use must be able to prove itself again.
+//! The path in use must be able to prove itself again.
 //!
 //! `Reachable` needs three distinct corroboration classes inside the
 //! transport's observation lifetime. Two of them have producers that keep
 //! firing on a **stable** session: the explicit bind, re-asserted on the
-//! runtime's maintenance pass (Plan 535), and the peer test, which completes
+//! runtime's maintenance pass, and the peer test, which completes
 //! every five minutes. The third — `ValidatedPath` — was produced only while a
 //! *candidate* path was being migrated to, so a healthy long-lived session
 //! produced no path evidence at all and its state decayed to exactly the

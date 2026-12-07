@@ -1,4 +1,4 @@
-//! Plan 105 §11: DatabaseStore ingestion outside an active lookup.
+//! DatabaseStore ingestion outside an active lookup.
 //!
 //! The handler is the only path the runtime adapter uses to accept a
 //! `DatabaseStore` message that arrived without a corresponding
@@ -272,7 +272,7 @@ mod tests {
         // the validator's freshness window and then call the
         // handler with `now = published + max_age + 1`; the
         // validator must reject the record as stale, proving that
-        // decompression alone does not bypass the Plan 103 path.
+        // decompression alone does not bypass the path.
         let signer = bundle(0x840);
         let published_ms = 0u64;
         let info = signer

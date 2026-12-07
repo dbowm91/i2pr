@@ -1,11 +1,11 @@
-//! Plan 512 out-of-crate lane for the destination-role tunnel liveness.
+//! Out-of-crate lane for the destination-role tunnel liveness.
 //!
-//! Plan 487's F3 recorded that the destination inbound pool has no
+//! 'S F3 recorded that the destination inbound pool has no
 //! transit-hop failure detection: a dead transit hop is invisible to the
 //! router until the tunnel expires, so a destination whose tunnels die
 //! with a hop is not replenished until the lease expires.
 //!
-//! This lane proves the **behaviour** the Plan 512 mechanism is supposed to
+//! This lane proves the **behaviour** the mechanism is supposed to
 //! produce, through the **public** daemon API only — no private internals, no
 //! `pub(crate)` reach-ins.
 //!
@@ -259,7 +259,7 @@ fn drive_first_test(scheduler: &mut TunnelLivenessScheduler) -> u32 {
     }
 }
 
-/// Plan 512 requirement 1: the destination population pairs a destination's own
+/// Requirement 1: the destination population pairs a destination's own
 /// outbound role with its own inbound role.
 #[test]
 fn the_destination_population_pairs_the_outbound_and_the_inbound_of_one_destination() {
@@ -279,7 +279,7 @@ fn the_destination_population_pairs_the_outbound_and_the_inbound_of_one_destinat
     );
 }
 
-/// Plan 512 requirement 2: the population never pairs **across** destinations.
+/// Requirement 2: the population never pairs **across** destinations.
 ///
 /// A cross-destination pair would let one destination's dead outbound fail
 /// another destination's inbound, which is a false failure the plan must not
@@ -321,7 +321,7 @@ fn the_destination_population_never_pairs_across_destinations() {
     }
 }
 
-/// Plan 512 requirement 3: a destination with no outbound role produces no
+/// Requirement 3: a destination with no outbound role produces no
 /// pair, and an inbound with no local receive id is not paired either.
 #[test]
 fn the_destination_population_is_empty_without_a_complete_destination_role() {
@@ -344,7 +344,7 @@ fn the_destination_population_is_empty_without_a_complete_destination_role() {
     );
 }
 
-/// Plan 512 requirement 4: the destination probe reads the inbound's gateway
+/// Requirement 4: the destination probe reads the inbound's gateway
 /// route from the shared registry.
 #[test]
 fn the_destination_probe_reads_the_gateways_route_from_the_shared_registry() {
@@ -391,7 +391,7 @@ fn the_destination_probe_reads_the_gateways_route_from_the_shared_registry() {
     );
 }
 
-/// Plan 512 requirement 5: the destination composition does **not** impose the
+/// Requirement 5: the destination composition does **not** impose the
 /// exploratory same-peer precondition.
 ///
 /// The destination role's two directions are built in separate rounds from
@@ -447,7 +447,7 @@ fn the_destination_composition_does_not_require_the_pair_to_share_one_peer() {
     );
 }
 
-/// Plan 512 requirement 6: a *matching* authenticated response proves the
+/// Requirement 6: a *matching* authenticated response proves the
 /// destination pair.
 #[test]
 fn a_matching_authenticated_response_proves_the_destination_pair() {
@@ -475,9 +475,8 @@ fn a_matching_authenticated_response_proves_the_destination_pair() {
     assert_eq!(scheduler.counters().successful_responses, 1);
 }
 
-/// Plan 512 requirement 7: a pair that has **never** answered is never torn
+/// Requirement 7: a pair that has **never** answered is never torn
 /// down — the proven-pair gate, the safety property the plan inherits from
-/// Plan 504.
 #[test]
 fn an_unproven_destination_pair_is_never_torn_down() {
     let mut scheduler = scheduler_with_one_pair();
@@ -505,7 +504,7 @@ fn an_unproven_destination_pair_is_never_torn_down() {
     );
 }
 
-/// Plan 512 requirement 8: a **proven** pair that misses two consecutive
+/// Requirement 8: a **proven** pair that misses two consecutive
 /// responses is reported unhealthy, with the pair's slots so the pump can
 /// route the failure to the destination that owns the inbound.
 #[test]
@@ -552,7 +551,7 @@ fn a_proven_destination_pair_that_misses_two_consecutive_responses_is_reported_u
     assert_eq!(scheduler.counters().unhealthy_marks, 1);
 }
 
-/// Plan 512 requirement 9: the failure decision fails the destination's
+/// Requirement 9: the failure decision fails the destination's
 /// inbound pool slot.
 #[test]
 fn the_failure_decision_fails_the_destinations_inbound_pool_slot() {
@@ -570,7 +569,7 @@ fn the_failure_decision_fails_the_destinations_inbound_pool_slot() {
     );
 }
 
-/// Plan 512 requirement 10: the destination's **last** inbound tunnel is never
+/// Requirement 10: the destination's **last** inbound tunnel is never
 /// failed, exactly as i2pd 2.61.0 refuses to fail the last tunnel
 /// (`libi2pd/TunnelPool.cpp:360`).
 #[test]
@@ -592,7 +591,7 @@ fn the_last_inbound_tunnel_of_a_destination_is_never_failed() {
     );
 }
 
-/// Plan 512 requirement 11: a failing slot without a binding is not a
+/// Requirement 11: a failing slot without a binding is not a
 /// destination failure.
 #[test]
 fn a_failing_slot_without_a_binding_is_not_a_destination_failure() {
@@ -603,7 +602,7 @@ fn a_failing_slot_without_a_binding_is_not_a_destination_failure() {
     );
 }
 
-/// Plan 512 requirement 12: failing the destination's tunnel removes its lease
+/// Requirement 12: failing the destination's tunnel removes its lease
 /// from the pool, and the changed lease set is the *tunnel set change* that
 /// must be republished.
 ///
@@ -666,7 +665,7 @@ fn failing_the_destination_tunnel_changes_the_lease_set_and_must_be_republished(
     );
 }
 
-/// Plan 512 requirement 13: the binding table is bounded.
+/// Requirement 13: the binding table is bounded.
 #[test]
 fn the_binding_table_is_bounded() {
     let ceiling = MAX_DESTINATION_ROLE_BINDINGS;

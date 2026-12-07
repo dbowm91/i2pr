@@ -1,4 +1,4 @@
-//! Plan 369 §C — the manager's launch and session registry.
+//! The manager's launch and session registry.
 //!
 //! # Bounded by construction
 //!

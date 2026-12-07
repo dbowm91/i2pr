@@ -1,4 +1,4 @@
-//! Plan 249 runtime-neutral transit admission / short-build participant foundation.
+//! Runtime-neutral transit admission / short-build participant foundation.
 //!
 //! This module is the M11 vertical slice that turns the existing
 //! runtime-neutral short-build surface into a bounded transit
@@ -788,7 +788,7 @@ impl TransitHopRegistration {
 /// role classification so the secrets stay attached to their role's
 /// specific storage.
 ///
-/// Plan 253 deliberately keeps this state inside the registry entry
+/// Deliberately keeps this state inside the registry entry
 /// so the daemon never observes raw layer keys outside the lifetime
 /// of a single cell-processing call. The `Drop` impl zeroizes the
 /// role-specific material on registry eviction.
@@ -849,7 +849,7 @@ pub struct TransitParticipantData {
     pub duplicates: DuplicateWindow,
     /// Next IBGW fragment message id for this registration.
     ///
-    /// Plan 260 corrective: IBGW fragmentation must not reuse the
+    /// Corrective: IBGW fragmentation must not reuse the
     /// constant `message_id: 1` across ingresses, or concurrent
     /// fragmented ingresses to the same downstream reassembler
     /// can cross-assemble. The counter is per-registration state
@@ -916,7 +916,7 @@ impl Default for TransitParticipantData {
 /// message addressed by live receive tunnel id, builds one or more
 /// `TunnelData` cells, and forwards them.
 ///
-/// Plan 262 corrective: this is a dedicated move-only object that
+/// Corrective: this is a dedicated move-only object that
 /// owns only IBGW-specific bounded state. It deliberately does NOT
 /// contain `locked_previous_peer` and does NOT inherit the
 /// Participant-only exact-replay window or source-affinity
@@ -1187,7 +1187,7 @@ impl TransitHopRegistration {
         }
         let locked_peer_hash = self.previous_peer.hash();
         if locked_peer_hash != *previous_peer {
-            // Plan 253 §B invariant: wrong peer fails before any
+            // Invariant: wrong peer fails before any
             // replay-window mutation.
             return Ok(TransitDataOutcome::PreviousPeerMismatch);
         }
@@ -1234,7 +1234,7 @@ impl TransitHopRegistration {
                 next_tunnel,
                 layer_keys,
             } => {
-                // Plan 262: the IBGW TunnelData path shares the
+                // The IBGW TunnelData path shares the
                 // registration's build-provenance gate above
                 // (`registration.previous_peer`, checked before the
                 // role dispatch) but owns no data-plane peer lock or
@@ -1307,7 +1307,7 @@ impl TransitHopRegistration {
     /// and returns the next-hop cells the daemon dispatches through
     /// the bounded router-delivery seam.
     ///
-    /// Plan 262 corrective: authorization is by live receive tunnel
+    /// Corrective: authorization is by live receive tunnel
     /// id + IBGW role + expiry + bounded resource state. The
     /// function deliberately takes NO `previous_peer` argument and
     /// performs NO creator-peer affinity check. The build creator
@@ -1395,7 +1395,7 @@ impl TransitHopRegistration {
             .map_err(|error| {
                 TransitDataFatalError::TunnelMessage(format!("nested-encode: {error:?}"))
             })?;
-        // Plan 260 corrective: claim a per-registration fragment
+        // Corrective: claim a per-registration fragment
         // message id instead of the historical constant `1`, so
         // concurrent fragmented ingresses on this registration
         // cannot cross-assemble at the downstream reassembler.
@@ -1451,7 +1451,7 @@ pub struct TransitGatewayForward {
 // the canonical [`OutboundEndpointRole::process`]) so the daemon
 // owner can dispatch the bytes.
 //
-// Plan 253 keeps the OBEP variant simple: full reassembly is
+// Keeps the OBEP variant simple: full reassembly is
 // already covered by the canonical [`crate::roles::OutboundEndpointRole`]
 // helper the existing tests prove; this helper produces the typed
 // `RouterDeliveryAction` surface the daemon requires.
@@ -1589,7 +1589,7 @@ fn cell_split_payload(cell: &TunnelDataMessage) -> [u8; TUNNEL_PAYLOAD_LEN] {
     out
 }
 
-/// Plan 258 failure telemetry: classifies one IBGW nested-message
+/// Failure telemetry: classifies one IBGW nested-message
 /// length with the exact per-cell capacity the canonical
 /// `fragment_complete_message` + `build_cells` emission path
 /// enforces. Returns `true` when the nested message is
@@ -1842,7 +1842,7 @@ pub struct TransitBuildContext<'a> {
 }
 
 /// Non-secret typed summary of one decoded build-option
-/// disposition (Plan 257 work package E).
+/// disposition.
 ///
 /// The summary is produced once by the runtime-neutral
 /// transaction from the already-decoded [`TransitBandwidthRequest`]
@@ -1924,7 +1924,7 @@ pub struct TransitBuildOutcome {
     pub sealed_reply: [u8; SHORT_BUILD_RECORD_SIZE],
     /// The decoded non-secret bandwidth request from the
     /// already-parsed `BuildOptions`. Present on both accept and
-    /// reject paths (Plan 257 work package E); the daemon copies
+    /// reject paths; the daemon copies
     /// it onto typed evidence without re-decoding the `Mapping`.
     pub bandwidth_request: TransitBandwidthRequest,
     /// The accepted bandwidth reply (when accepted). `None` on
@@ -1975,16 +1975,16 @@ pub enum TransitFatalError {
     /// The supplied RNG could not produce output.
     #[error("short-build RNG unavailable")]
     RandomnessUnavailable,
-    /// Plan 252 message-level transaction found no wire slot whose
+    /// Message-level transaction found no wire slot whose
     /// 16-byte identity prefix matched the local hop.
     #[error("transit message processor found no matching local hash-prefix slot")]
     HopHashNotFound,
-    /// Plan 252 message-level transaction found multiple wire slots
+    /// Message-level transaction found multiple wire slots
     /// whose 16-byte identity prefix matched the local hop; the
     /// input is malformed and fails closed.
     #[error("transit message processor found multiple matching local hash-prefix slots")]
     DuplicateHopHash,
-    /// Plan 252 message-level transaction observed a
+    /// Message-level transaction observed a
     /// [`crate::multirecord::MultiRecordError`] while decoding or
     /// transforming the surrounding record set.
     #[error("multi-record envelope failed: {0}")]
@@ -2011,7 +2011,7 @@ impl TransitAdmissionState {
         self.pending_by_peer.get(&peer.hash()).copied().unwrap_or(0)
     }
     /// Number of distinct peers with outstanding reservations
-    /// (Plan 257 work package C snapshot dimension).
+    ///.
     pub fn pending_peer_entries(&self) -> usize {
         self.pending_by_peer.len()
     }
@@ -2128,7 +2128,7 @@ impl TransitAdmissionReservation {
 }
 
 /// Builds the role-classification state for the supplied record,
-/// deriving [`LayerKeys`] through the canonical Plan 109/111 KDF.
+/// deriving [`LayerKeys`] through the canonical KDF.
 fn build_role_state(
     record: &ShortRequestRecord,
     noise_state: &NoiseRequestState,
@@ -2319,10 +2319,10 @@ where
 }
 
 /// Builds the role-classification state for the supplied record,
-/// derives [`LayerKeys`] through the canonical Plan 109/111 KDF,
+/// derives [`LayerKeys`] through the canonical KDF,
 /// and seals a hop-own reply envelope using the local slot.
 /// The helper is the single shared staging step used by both the
-/// per-record Plan 250 transaction and the Plan 252 message-level
+/// per-record Plan 250 transaction and the message-level
 /// full-message transaction so neither path re-decrypts or
 /// re-derives secrets when processing the same production request.
 ///
@@ -2436,7 +2436,7 @@ where
 }
 
 // ============================================================================
-// Plan 252 message-level transit transaction
+// Message-level transit transaction
 // ============================================================================
 
 /// Authenticated routing facts decoded from the local hop's own
@@ -2529,7 +2529,7 @@ pub struct TransitBuildMessageOutcome {
     pub reject_reason: Option<TransitAdmissionError>,
     /// Decoded non-secret bandwidth request from the
     /// already-parsed `BuildOptions`. Present on both accept and
-    /// reject paths (Plan 257 work package E).
+    /// reject paths.
     pub bandwidth_request: TransitBandwidthRequest,
     /// Accepted bandwidth reply; `Some` only on the accept path
     /// when the request carried `m` or `r`. The sealed reply
@@ -2602,7 +2602,7 @@ fn build_route_from_decoded(decoded: &ShortRequestRecord) -> TransitBuildRoute {
     }
 }
 
-/// Plan 252 production runtime-neutral message-level short-build
+/// Production runtime-neutral message-level short-build
 /// transaction. Consumes the complete count-prefixed STBM payload
 /// the daemon dispatches from an authenticated router-I2NP handoff
 /// and produces the transformed payload the daemon forwards as
@@ -2619,7 +2619,7 @@ fn build_route_from_decoded(decoded: &ShortRequestRecord) -> TransitBuildRoute {
 /// 3. open the local request envelope exactly once and decode the
 ///    authenticated request record;
 /// 4. validate the request time and typed bandwidth options;
-/// 5. reserve the admission token (Plan 250 transaction semantics);
+/// 5. reserve the admission token;
 /// 6. derive the reply/layer keys exactly once through the shared
 ///    hop-reply sealing helper;
 /// 7. seal the local 0/30 reply envelope;
@@ -2877,7 +2877,7 @@ mod tests {
     use rand_chacha::ChaCha8Rng;
     use rand_core::{RngCore, SeedableRng};
 
-    // Plan 258 §5.2: the nested size classifier shares the exact
+    // The nested size classifier shares the exact
     // per-cell emission boundary — single-cell at/below
     // `MAX_FRAGMENT_BODY_BYTES`, multi-cell-capable strictly
     // above it. The lane's 1,500-byte datagram batches are
@@ -4429,7 +4429,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Plan 252 message-level transaction tests
+    // Message-level transaction tests
     // ------------------------------------------------------------------
 
     /// Build a 4-record STBM payload containing exactly one slot
@@ -5540,7 +5540,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Plan 253 transit data-plane tests (work package §B 10-18).
+    // Transit data-plane tests (work package §B 10-18).
     // ------------------------------------------------------------------
 
     /// 10. Participant transformed bytes match a fixed canonical
@@ -5823,7 +5823,7 @@ mod tests {
         }
     }
 
-    // Plan 258 WP C (H3-production): the corrected emission path
+    // (H3-production): the corrected emission path
     // fragments every nested batch above the per-cell capacity. A
     // 62,000-byte nested message emits 2+ next-hop cells; the
     // lane's 1,500-byte datagram size emits exactly two fragments
@@ -5881,7 +5881,7 @@ mod tests {
         );
     }
 
-    // Plan 258 WP C receipt-gap tiebreak: simulates the reference
+    // Receipt-gap tiebreak: simulates the reference
     // endpoint's byte-level parse over OUR emitted cells (tunnel-layer
     // inversion + zero-delimiter sync + record parse + fragment
     // reassembly, the same shape as i2pd's
@@ -6011,7 +6011,7 @@ mod tests {
     /// Decrypts IBGW-emitted cells with the role keys and parses
     /// them exactly as the next hop does, returning the fragment
     /// message id carried by every fragment record. Used by the
-    /// Plan 260 fragment-id regressions to prove per-ingress
+    /// Fragment-id regressions to prove per-ingress
     /// uniqueness without touching the wire format.
     fn ibgw_emitted_fragment_ids(
         cells: &[TransitGatewayForward],
@@ -6050,7 +6050,7 @@ mod tests {
         }
     }
 
-    // Plan 260 §16.17: two fragmented ingresses on one IBGW
+    // Two fragmented ingresses on one IBGW
     // registration use distinct fragment message ids. The lane's
     // 1,500-byte datagram nested emits exactly two cells per
     // ingress; the claimed ids must both be nonzero and differ.
@@ -6093,7 +6093,7 @@ mod tests {
         );
     }
 
-    // Plan 260 §16.18: every fragment of one IBGW ingress shares
+    // Every fragment of one IBGW ingress shares
     // the claimed id, so the downstream reassembler groups the
     // ingress as one message.
     #[test]
@@ -6122,7 +6122,7 @@ mod tests {
         );
     }
 
-    // Plan 260 §16.19: the per-registration sequence wraps while
+    // The per-registration sequence wraps while
     // skipping zero, so the zero id (rejected by the bounded
     // reassembler) is never emitted.
     #[test]
@@ -6149,7 +6149,7 @@ mod tests {
         assert_ne!(other_seed, 0);
     }
 
-    // Plan 260 §16.20: interleaved two-message downstream
+    // Interleaved two-message downstream
     // reassembly returns both exact byte strings once with no
     // cross-assembly. Two fragmented messages with distinct ids
     // arrive interleaved at one bounded reassembler keyed by
@@ -6259,7 +6259,7 @@ mod tests {
         assert_eq!(second_done.1, second_bytes, "no cross-assembly into second");
     }
 
-    // Plan 262 WP C — IBGW ingress ownership corrective.
+    // IBGW ingress ownership corrective.
     //
     // The IBGW `TunnelGateway` authorization is by live receive
     // tunnel id + IBGW role + expiry + bounded resource state. It
@@ -6289,7 +6289,7 @@ mod tests {
         }
     }
 
-    /// Plan 262 §16.4: dedicated `TransitGatewayData` has no
+    /// Dedicated `TransitGatewayData` has no
     /// previous-peer lock. The `Debug` shape reports only
     /// IBGW-specific bounded state and never exposes peer-lock or
     /// replay state.
@@ -6324,7 +6324,7 @@ mod tests {
         assert_eq!(data.claim_ibgw_fragment_id(&mut rng), 1);
     }
 
-    /// Plan 262 §16.5/6: IBGW exact receive-id match required;
+    /// /6: IBGW exact receive-id match required;
     /// wrong receive id drops, zero id fails closed, non-IBGW and
     /// expired registrations drop.
     #[test]
@@ -6404,7 +6404,7 @@ mod tests {
         assert!(expired_out.is_none(), "expired IBGW must drop");
     }
 
-    /// Plan 262 §16.7: IBGW data sender may differ from build
+    /// IBGW data sender may differ from build
     /// creator. The build creator provenance stays on the
     /// registration for admission/accounting/reply routing but is
     /// never consulted for gateway authorization. Ingress succeeds
@@ -6454,7 +6454,7 @@ mod tests {
         );
     }
 
-    /// Plan 262 §16.7/24: third-party authenticated peer accepted.
+    /// /24: third-party authenticated peer accepted.
     /// A valid `TunnelGateway` from a different router than the
     /// build creator reaches the live IBGW registration when the
     /// receive id is correct. This is the runtime-neutral half;
@@ -6492,7 +6492,7 @@ mod tests {
         assert!(dropped.is_none(), "wrong id must drop even for third party");
     }
 
-    /// Plan 262 §16.8: Participant wrong previous peer still drops.
+    /// Participant wrong previous peer still drops.
     /// The IBGW corrective must not change Participant/OBEP
     /// hop-provenance semantics.
     #[test]
@@ -6546,7 +6546,7 @@ mod tests {
         ));
     }
 
-    // Plan 253 test fixtures
+    // Test fixtures
     // ============================================================================
 
     fn canonical_role_keys(seed: u8) -> LayerKeys {

@@ -1,4 +1,4 @@
-//! Plan 369 WP5 — black-box qualification of the whole managed-application path.
+//! Black-box qualification of the whole managed-application path.
 //!
 //! # What is actually under test
 //!
@@ -413,7 +413,7 @@ mod tests {
     /// The daemon-side transport: two anonymous pipes, no listening socket.
     ///
     /// Built from the same `tokio::net::unix::pipe` primitives production uses,
-    /// in one object rather than a pair, because the Plan-368 codec splits it
+    /// in one object rather than a pair, because the codec splits it
     /// with `tokio::io::split` and needs a single duplex.
     struct DaemonTransport {
         read: Receiver,
@@ -1000,7 +1000,7 @@ mod tests {
 
     // -- the two required black-box end-to-end paths ------------------------
 
-    /// Plan 369 "End-to-end": fixture → managed SAM HELLO/session path through
+    /// "End-to-end": fixture → managed SAM HELLO/session path through
     /// the private daemon gateway, with no listener bound.
     #[tokio::test]
     async fn a_real_fixture_reaches_sam_over_the_private_gateway() {
@@ -1029,7 +1029,7 @@ mod tests {
         );
     }
 
-    /// Plan 369 "End-to-end": fixture → managed I2CP protocol-byte/GetDate path.
+    /// "End-to-end": fixture → managed I2CP protocol-byte/GetDate path.
     #[tokio::test]
     async fn a_real_fixture_reaches_i2cp_over_the_private_gateway() {
         let outcome = run("i2cp", Plan::new("i2cp-happy-path", "sam,i2cp")).await;
@@ -1052,7 +1052,7 @@ mod tests {
 
     // -- capability and identity refusal ------------------------------------
 
-    /// Plan 369 invariant 8: a permission request cannot change effective
+    /// Invariant 8: a permission request cannot change effective
     /// capabilities. It must be denied and must leave the granted set alone.
     #[tokio::test]
     async fn a_permission_request_is_denied_and_mutates_nothing() {
@@ -1099,7 +1099,7 @@ mod tests {
 
     // -- the refusals that must kill the launch -----------------------------
 
-    /// Plan 369 invariant 7: hello identity must exactly match the
+    /// Invariant 7: hello identity must exactly match the
     /// manager-created launch identity. A mismatch kills the launch.
     #[tokio::test]
     async fn a_hello_whose_identity_differs_from_the_authority_kills_the_launch() {
@@ -1457,7 +1457,7 @@ mod tests {
 
     // -- production manager does not name fixture tooling -------------------
 
-    /// Plan 369 §G / Plan 383: the fixture is evidence tooling. Production
+    /// / Plan 383: the fixture is evidence tooling. Production
     /// launch authority comes only from the persistent local policy catalog;
     /// the shipped manager never names the fixture executable.
     #[test]

@@ -1,4 +1,4 @@
-//! Plan 158 local real-UDP acceptance suite.
+//! Local real-UDP acceptance suite.
 //!
 //! Two independent i2pr SSU2 runtime instances drive complete
 //! authenticated sessions through real localhost datagrams. No private
@@ -310,7 +310,7 @@ async fn tokenless_establishment_over_real_udp() {
     b.shutdown_scope().await;
 }
 
-/// Plan 295: the bounded active-peer-hash projection names exactly the
+/// The bounded active-peer-hash projection names exactly the
 /// live session peer on both directions and goes empty after release.
 #[tokio::test]
 async fn active_peer_hashes_names_live_session_peers() {
@@ -436,7 +436,7 @@ async fn bidirectional_i2np_exchange_with_fragmentation() {
     b.shutdown_scope().await;
 }
 
-/// Plan 480 source-owner receipt contract: an explicitly enabled offline
+/// Source-owner receipt contract: an explicitly enabled offline
 /// observer sees the real UDP session, exact authenticated ingress, and only
 /// the I2NP ID whose encrypted datagram was accepted by the socket writer.
 #[tokio::test]
@@ -825,7 +825,7 @@ fn inbound_handoff_shape_is_transport_neutral() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 499 — the live relay-tag request path (WP2) and the outbound relay
+// The live relay-tag request path (WP2) and the outbound relay
 // carriage API (WP3).
 // ---------------------------------------------------------------------------
 
@@ -885,7 +885,7 @@ async fn wait_for_tag_requests(fixture: &Fixture, expected: u64) {
     }
 }
 
-/// Plan 499 (WP2): a live peer that asks for a relay tag over a real
+/// (WP2): a live peer that asks for a relay tag over a real
 /// session receives one, and the tag resolves to the **requesting** peer's
 /// router hash — the sharp half of the row, because it proves the tag is
 /// bound to the handshake-authenticated requester and to nobody else.
@@ -944,7 +944,7 @@ async fn live_relay_tag_request_answers_with_a_tag_bound_to_the_requester() {
     b.shutdown_scope().await;
 }
 
-/// Plan 499 (WP2): with the operator's default-off introducer opt-in, a
+/// (WP2): with the operator's default-off introducer opt-in, a
 /// relay-tag request is refused by reason. No tag is issued, no answer is
 /// queued, and nothing resolves to an owner.
 #[tokio::test]
@@ -988,7 +988,7 @@ async fn relay_tag_request_is_refused_when_the_introducer_is_disabled() {
     b.shutdown_scope().await;
 }
 
-/// Plan 499 (WP3): a queued relay block leaves on the next Data packet of
+/// (WP3): a queued relay block leaves on the next Data packet of
 /// the live session and the peer decodes it intact.
 #[tokio::test]
 async fn queued_relay_intro_reaches_the_peer_intact() {
@@ -1023,7 +1023,7 @@ async fn queued_relay_intro_reaches_the_peer_intact() {
     b.shutdown_scope().await;
 }
 
-/// Plan 499 (WP3): a peer with no live session is refused; the runtime
+/// (WP3): a peer with no live session is refused; the runtime
 /// never guesses a destination.
 #[tokio::test]
 async fn relay_carriage_without_a_live_session_is_refused() {
@@ -1061,7 +1061,7 @@ async fn relay_carriage_without_a_live_session_is_refused() {
     a.shutdown_scope().await;
 }
 
-/// Plan 499 (WP3): once the session is terminated the runtime releases
+/// (WP3): once the session is terminated the runtime releases
 /// the link and the peer index in the same locked operation, so the
 /// carriage is refused instead of being carried by a dead session.
 ///
@@ -1097,7 +1097,7 @@ async fn relay_carriage_after_the_session_terminates_is_refused() {
     b.shutdown_scope().await;
 }
 
-/// Plan 499 (WP3): the transport's control queue is bounded at
+/// (WP3): the transport's control queue is bounded at
 /// `DATA_MAX_SENT_PACKETS` (256). Once it is at that ceiling the runtime
 /// refuses the carriage with `ControlQueueFull` instead of growing the
 /// queue.
@@ -1146,7 +1146,7 @@ async fn relay_carriage_is_refused_once_the_control_queue_is_full() {
     a.shutdown_scope().await;
 }
 
-/// Plan 499: the carriage refusal reasons have stable, count-only keys.
+/// The carriage refusal reasons have stable, count-only keys.
 #[test]
 fn relay_queue_error_reason_keys_are_stable() {
     assert_eq!(Ssu2RelayQueueError::NoSession.reason(), "no_session");

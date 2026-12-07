@@ -1,4 +1,4 @@
-//! Plan 105 §10: local RouterInfo publication coordinator.
+//! Local RouterInfo publication coordinator.
 //!
 //! The coordinator emits one bounded `DatabaseStore` attempt per
 //! nearest eligible floodfill without becoming a live effects
@@ -26,7 +26,7 @@ pub const MAX_PUBLICATION_ATTEMPTS: usize = 32;
 
 /// The eligible DSM publication targets and the counted API-version refusals.
 ///
-/// Plan 491. The targets are the floodfills that satisfy the DSM
+/// The targets are the floodfills that satisfy the DSM
 /// minimum-version floor; the refusals count the floodfills that did not,
 /// by reason. No peer hash, address, key, or payload is retained here beyond
 /// the target set the coordinator must already hold.
@@ -155,7 +155,7 @@ pub struct PublicationSnapshot {
 /// The record a publication publishes: the local RouterHash and the
 /// encoded RouterInfo bytes, taken from **one** record.
 ///
-/// Plan 516: the store message's key, its reply gateway and its payload
+/// The store message's key, its reply gateway and its payload
 /// must all describe the same record. Registering the record explicitly,
 /// rather than re-encoding a snapshot at attempt time, is what makes that
 /// provable rather than incidental.
@@ -182,7 +182,7 @@ impl PublicationLocalRecord {
     }
 }
 
-/// Plan 105 §10 publication coordinator.
+/// Publication coordinator.
 #[derive(Clone, Debug)]
 pub struct PublicationCoordinator {
     policy: LookupPolicy,
@@ -211,7 +211,7 @@ impl PublicationCoordinator {
     /// record; retried publication attempts reuse the supplied
     /// bytes.
     ///
-    /// Plan 516: the snapshot becomes the coordinator's **record**, so the
+    /// The snapshot becomes the coordinator's **record**, so the
     /// key, the reply gateway and the payload are one record by
     /// construction. A record that cannot be encoded leaves the
     /// coordinator without one, and every attempt is refused — the
@@ -226,7 +226,7 @@ impl PublicationCoordinator {
 
     /// Registers the record a publication publishes.
     ///
-    /// Plan 516: the router registers the record it **installed** — the
+    /// The router registers the record it **installed** — the
     /// bytes it hands to its peers' handshakes, which are the bytes that
     /// name the router's address — rather than a re-encoded copy of a
     /// different record. The key, the reply gateway and the payload then
@@ -239,7 +239,7 @@ impl PublicationCoordinator {
     /// RouterHash. The selector uses the policy's
     /// `max_candidates_considered` ceiling.
     ///
-    /// Plan 491: the returned set contains only floodfills that satisfy the
+    /// The returned set contains only floodfills that satisfy the
     /// DSM minimum-version floor. A floodfill that publishes no comparable
     /// API version, or one below the floor, is never a publication target.
     pub fn nearest_floodfills(&self, store: &RouterInfoStore) -> Vec<RouterHash> {
@@ -255,7 +255,7 @@ impl PublicationCoordinator {
     /// refused, counted by reason, and excluded from the target set. The
     /// refusal is never a silent skip.
     ///
-    /// Plan 503: the selection is the shared
+    /// The selection is the shared
     /// [`crate::lookup_policy::select_version_gated_floodfills`], so this
     /// enforcement point and the live publication paths share one
     /// implementation. The routing key is the local RouterHash and the local
@@ -311,7 +311,7 @@ impl PublicationCoordinator {
         if encoded.len() > i2pr_proto::MAX_I2NP_PAYLOAD_SIZE - 64 {
             return Err(PublicationError::NoLocalSnapshot);
         }
-        // Plan 516: the correlation token reaches the wire, so the peer can
+        // The correlation token reaches the wire, so the peer can
         // answer with the DeliveryStatus that carries it. The reply form
         // is the reference's **direct** reply: a zero reply tunnel id
         // means "send the DeliveryStatus straight back to me"
@@ -538,7 +538,7 @@ pub struct PublicationCorrelation {
 /// `DatabaseStore` `RouterInfoCompressed` payload. The helper is
 /// `pub(crate)` so production callers can verify the publication
 /// payload independently decompresses to the local RouterInfo
-/// snapshot (Plan 117 §5.3 acceptance criterion).
+/// snapshot.
 pub(crate) fn gzip_encode(input: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     use std::io::Write as _;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -754,7 +754,7 @@ mod tests {
         assert!(!hashes.contains(&router_hash(plain.identity()).unwrap()));
     }
 
-    /// Plan 491: a floodfill below the DSM floor, or one that publishes no
+    /// A floodfill below the DSM floor, or one that publishes no
     /// comparable version, is never a publication target — and every refusal
     /// is counted by reason.
     #[test]
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(selection.refusals().total(), 3);
     }
 
-    /// Plan 503: the coordinator's publication selection and the shared
+    /// The coordinator's publication selection and the shared
     /// version-gated selection are one implementation, so they produce the
     /// same targets and the same counted refusals.
     #[test]
@@ -862,7 +862,7 @@ mod tests {
 
     /// A floodfill record that publishes an explicit API version.
     ///
-    /// Plan 491: a publication target must publish a comparable API version
+    /// A publication target must publish a comparable API version
     /// at or above the DSM floor, so the fixture states one explicitly.
     fn floodfill_helper_with_version(
         b: &RouterIdentityBundle,

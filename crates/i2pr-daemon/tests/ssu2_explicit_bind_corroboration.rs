@@ -1,8 +1,8 @@
-//! Plan 530's lane — the router must record its own bound address.
+//! 'S lane — the router must record its own bound address.
 //!
 //! The transport's reachability model says `Reachable` needs **three distinct
 //! supporting classes**. Two of them had ordinary producers: Plan 529's
-//! handshake observation (class 1) and Plan 521's peer test (class 3). The
+//! handshake observation (class 1) and the peer test (class 3). The
 //! third — the router's own configured bind (class 0) — had exactly **one**
 //! recorder, and the tree's only caller was the controlled floodfill
 //! activation. So a router running in ordinary operation could never publish a

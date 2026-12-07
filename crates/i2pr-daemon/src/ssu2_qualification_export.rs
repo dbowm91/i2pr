@@ -1,6 +1,6 @@
-//! Plan 476 local qualification receipt export.
+//! Local qualification receipt export.
 //!
-//! The Plan 480 observer and the Plan 480 collector are in-process
+//! The Plan 480 observer and the collector are in-process
 //! only: the observer is an in-memory event queue and the collector is
 //! a pure projection with no serialization. A guarded *per-host process
 //! executor* runs as a separate process, so it needs a readout channel
@@ -26,7 +26,7 @@
 //!   exported `error` field carries the collector's refusal code and
 //!   the consumer must fail closed on it.
 //! * `live_qualification` is always `"not-run"`. A local export is not
-//!   a two-host claim; the Plan 476 executor owns that claim.
+//!   a two-host claim; the executor owns that claim.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -45,7 +45,7 @@ use crate::ssu2_qualification_receipts::{
 pub const EXPORT_SCHEMA: &str = "i2pr-plan476-local-receipt-v1";
 
 /// Sanitized projection of the local observer epoch, written for the
-/// Plan 476 per-host executor.
+/// Per-host executor.
 pub struct LocalReceiptExporter {
     collector: LocalReceiptCollector,
     destination: PathBuf,

@@ -1,4 +1,4 @@
-//! Plan 286 contract tests: exact inventories, deterministic parsing,
+//! Contract tests: exact inventories, deterministic parsing,
 //! typed literal failures, max/max+1 bounds, secret classification.
 
 use i2pr_i2pcontrol::{
@@ -277,7 +277,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         })
         .count();
     assert_eq!(backend_count, 6);
-    // Plan 290 adds the four composed families; only the two
+    // Adds the four composed families; only the two
     // Streamr families stay without a backend until Plan 291.
     let backend290_count = TUNNEL_TYPES
         .iter()
@@ -288,7 +288,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         })
         .count();
     assert_eq!(backend290_count, 10);
-    // Plan 291 adds the two Streamr families; all twelve Proposal
+    // Adds the two Streamr families; all twelve Proposal
     // types have backends and Plan 292 becomes ready.
     let backend291_count = TUNNEL_TYPES
         .iter()
@@ -769,7 +769,7 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
     // + 16 Plan 295 sources) + 1 publish-gated (router.hash, in-plan
     // 288) + 1 unavailable (router news, unsupported by Plan 295
     // determination) + 1 permitted-neutral (clock skew, justified by
-    // Plan 295 from the Proposal's null allowance).
+    // From the Proposal's null allowance).
     let mut available = 0;
     let mut gated = 0;
     let mut gated_288 = 0;
@@ -1503,7 +1503,7 @@ fn plan289_tunnel_request_envelope_rules() {
         )),
         "arbitrary CustomOptions are explicitly rejected without a typed allowlist"
     );
-    // Plan 380: the *typed object* form is the one exception, and it is narrow on purpose.
+    // The *typed object* form is the one exception, and it is narrow on purpose.
     // These rows sit beside the refusal above so the two are read together — the untyped blob is
     // still refused, and what is accepted in its place is a closed, namespaced allowlist.
     let credential = decode_extension_request(serde_json::json!({
@@ -1584,7 +1584,7 @@ fn plan289_tunnel_request_envelope_rules() {
         }))),
         Err(TunnelRequestError::BadValue("JumpList".to_owned()))
     );
-    // Plan 334: the LeaseSet security block is no longer unavailable. The
+    // The LeaseSet security block is no longer unavailable. The
     // envelope now accepts all nine applied modes with their own companions
     // and refuses the tenth (`encrypted (aes)`) by name.
     for (value, lookup, clients) in [
@@ -1688,7 +1688,7 @@ fn plan289_tunnel_request_envelope_rules() {
         }))),
         Err(TunnelRequestError::BadValue(_))
     ));
-    // Plan 381: the ELS2 *consumer* shape bypasses the publisher block. A
+    // The ELS2 *consumer* shape bypasses the publisher block. A
     // client naming an encrypted-service target with a lookup secret and no
     // `EncryptLeaseSet` decodes: the secret derives the lookup key, and the
     // daemon's `is_encrypted_consumer` enforces the exact shape downstream.

@@ -1,8 +1,8 @@
-//! Plan 537's guard -- the relay requester must ask a peer for a relay
+//! 'S guard -- the relay requester must ask a peer for a relay
 //! **without holding the router's NetDB lock**, and its refusal to ask must
 //! never be **skipped silently**.
 //!
-//! Plan 531 built the requester role: the router that cannot reach a peer
+//! Built the requester role: the router that cannot reach a peer
 //! directly asks the peer's published introducer to relay toward it. But the
 //! composition root drove that outbound step **inside the bootstrap's mutex**
 //! -- the router's NetDB lock -- for the whole step: the step scans the
@@ -35,7 +35,7 @@
 //! 6. the transport's requester table and its refusal order are **untouched**;
 //! 7. **no** configuration key is added, **no** task, timer, listener or socket
 //!    is added, and the outbound step rides the **existing** tick;
-//! 8. Plan 531's lane and guard stay **byte-identical**, and Plan 531's guard
+//! 8. the lane and guard stay **byte-identical**, and the guard
 //!    still finds the strings it looks for.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory
@@ -60,7 +60,7 @@ const PREDECESSOR_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_requester_b
 const PLAN536_LANE: &str = "crates/i2pr-daemon/tests/ssu2_relay_target_lock.rs";
 const PLAN536_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_target_lock_boundary.rs";
 
-/// Plan 531's lane, byte for byte.
+/// 'S lane, byte for byte.
 ///
 /// The predecessor's lane is **evidence**: this plan changes the requester's
 /// material **source**, not its semantics, so the predecessor's evidence must
@@ -68,18 +68,18 @@ const PLAN536_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_target_lock_bou
 const PREDECESSOR_LANE_SHA256: &str =
     "c59714846086ba5a209002e15c0b63f8bc2ccd3a8437d6a5860ddf1cda4de64d";
 
-/// Plan 531's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
     "36bd51fb125cf1c4ba5724f0cc9a4483a476a8c4fce9f9753abe45e177c56cb8";
 
-/// Plan 536's lane, byte for byte.
+/// 'S lane, byte for byte.
 ///
-/// Plan 537 touches the same composition root as Plan 536, so Plan 536's
+/// Touches the same composition root as Plan 536, so Plan 536's
 /// evidence must remain exactly as it was too.
 const PLAN536_LANE_SHA256: &str =
     "911b19d357d9eecaab10bcd5026f4098ae195a54c7a44ec389e80a01b72d4d43";
 
-/// Plan 536's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
     "ea2ec6f7a6874f896a6c05a7f8c32352fb6320f90b4b35a34fda925087fe594a";
 

@@ -1,4 +1,4 @@
-//! Plan 188 narrow build-reply Garlic unwrap.
+//! Narrow build-reply Garlic unwrap.
 //!
 //! Exact-pinned i2pd 2.61.0 garlic-wraps one-hop outbound endpoint
 //! replies (`ShortTunnelBuildReply` type 26) inside a `TunnelGateway`

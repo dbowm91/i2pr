@@ -1,4 +1,4 @@
-//! Plan 360 — `i2pr run` must actually start the router.
+//! `I2pr run` must actually start the router.
 //!
 //! These rows are deliberately **black-box**: they drive the shipped `i2pr`
 //! executable through its CLI exactly as an operator does, then observe the

@@ -1,4 +1,4 @@
-//! Plan 500: the lookup engine's per-lookup peer budget is load-bearing.
+//! The lookup engine's per-lookup peer budget is load-bearing.
 //!
 //! `LookupPolicy::max_peers_per_lookup` was declared, validated at
 //! construction and exposed by an accessor — and read by nothing. The
@@ -18,7 +18,7 @@
 //! - the budget binds on **every** entry point — `start`,
 //!   `start_with_candidates` and `start_with_preferred` — and not on
 //!   one of them only;
-//! - Plan 489's frozen candidate list and Plan 497's preference prefix
+//! - 'S frozen candidate list and the preference prefix
 //!   are unchanged under the budget: the candidate set is the same,
 //!   only the number of queried peers differs.
 //!
@@ -357,7 +357,7 @@ fn the_budget_binds_on_every_entry_point() {
 
 #[test]
 fn the_pinned_candidate_list_is_unchanged_under_the_budget() {
-    // Plan 489's invariant: the caller's list is the candidate list,
+    // 'S invariant: the caller's list is the candidate list,
     // and the budget applies to how many of them are *queried*, not to
     // which ones exist.
     let budget = 3usize;
@@ -407,7 +407,7 @@ fn the_pinned_candidate_list_is_unchanged_under_the_budget() {
 
 #[test]
 fn the_preferred_path_still_reaches_a_peer_ingested_mid_lookup_under_the_budget() {
-    // Plan 497's invariant: the preference is a priority prefix, not a
+    // 'S invariant: the preference is a priority prefix, not a
     // closed set, so the store is re-selected on every advance and a
     // peer ingested while the lookup runs is still eligible.
     let budget = 2usize;

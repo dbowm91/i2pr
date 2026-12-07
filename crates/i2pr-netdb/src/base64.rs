@@ -3,7 +3,7 @@
 //! I2P uses a variant of Base64 that differs from RFC 4648 in one
 //! place: bytes `0x2D` (`-`) and `0x7E` (`~`) replace the RFC `+` and
 //! `/` characters respectively; padding still uses `=`. This is the
-//! Plan 142 canonical form, frozen against three external sources
+//! Canonical form, frozen against three external sources
 //! (i2pd `Base.h`/`Base.cpp`, Java I2P `PrivateKeyFile`, i2plib
 //! `I2P_B64_CHARS = "-~"`); see `plans/closure/sam/142-status.md`.
 //! Filenames that embed the I2P Base64 router hash must use exactly
@@ -65,7 +65,7 @@ pub enum I2pBase64Error {
 }
 
 /// Encodes `bytes` into the I2P Base64 alphabet with `=` padding
-/// (Plan 142 canonical form).
+///.
 ///
 /// `MAX_DECODED_LEN` applies to the input length. The output length is
 /// always `4 * ceil(bytes.len() / 3)`.
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn i2p_alphabet_differs_from_rfc4648_in_plus_and_slash() {
         // Bytes that would encode to '+' and '/' in RFC 4648 must encode
-        // to '-' and '~' under I2P Base64 (Plan 142 canonical form).
+        // to '-' and '~' under I2P Base64.
         let input = [0xFB, 0xEF, 0xFF];
         let encoded = encode(&input).expect("encode");
         assert!(encoded.bytes().all(|byte| byte != b'+' && byte != b'/'));
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn tilde_is_value_63_not_padding() {
-        // Plan 142 frozen vectors: `~` is the value-63 digit, `=` pads.
+        // Frozen vectors: `~` is the value-63 digit, `=` pads.
         assert_eq!(decode("----").expect("decode"), vec![0xFB, 0xEF, 0xBE]);
         assert_eq!(decode("~~8=").expect("decode"), vec![0xFF, 0xFF]);
         assert_eq!(decode("~~~8").expect("decode"), vec![0xFF, 0xFF, 0xFC]);

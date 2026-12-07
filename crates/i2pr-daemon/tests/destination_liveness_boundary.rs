@@ -1,12 +1,12 @@
-//! Plan 512 static boundary guard for the destination-role tunnel liveness.
+//! Static boundary guard for the destination-role tunnel liveness.
 //!
-//! Plan 487's F3 recorded that the destination inbound pool has no
+//! 'S F3 recorded that the destination inbound pool has no
 //! transit-hop failure detection: a dead transit hop is invisible to the
 //! router until the tunnel expires, so a destination whose tunnels die with a
 //! hop is not replenished until the lease expires.
 //!
 //! This guard is deliberately **structural**. A whole-file token search would
-//! not have caught Plan 487's gap — the scheduler existed, the population
+//! not have caught the gap — the scheduler existed, the population
 //! function existed in another role, and every token existed — so a rule that
 //! greps the file for a name proves nothing about the *composition*. Every
 //! rule below asserts that a **named function's own body** contains the
@@ -18,7 +18,7 @@
 //!
 //! 1. **The live tick registers the destination-role population.** The body of
 //!    `sync_liveness_pairs` must call `destination_liveness_pairs(`. Without
-//!    it, the destination role is never tracked and Plan 487's F3 stays open.
+//!    it, the destination role is never tracked and the F3 stays open.
 //! 2. **The population is formed within one destination.** The body of
 //!    `destination_liveness_pairs` must look the inbound list up **by
 //!    destination**. Without it, the population is a global zip, and one
@@ -54,12 +54,12 @@
 //!    shared registry, not in the exploratory pool.
 //! 9. **The exploratory composition keeps its same-peer precondition.** The
 //!    body of `compose_liveness_probe` must still contain
-//!    `gateway != outbound_first_hop`. Without it, Plan 504's exploratory
+//!    `gateway != outbound_first_hop`. Without it, the exploratory
 //!    contract changes under this plan.
 //! 10. **The exploratory population is unchanged.** The body of
 //!     `exploratory_liveness_pairs` must not mention a destination role.
 //!     Without it, the exploratory population and the destination population
-//!     are one population, and Plan 504's lane's
+//!     are one population, and the lane's
 //!     `a_destination_tunnel_never_appears_in_the_tracked_exploratory_pairs`
 //!     would be describing a different tree.
 //! 11. **The proven-pair gate governs the destination arm.** The body of the
@@ -76,7 +76,7 @@
 //!     must name a pool slot and must name no peer, router hash or address.
 //!     Without it, a peer-side fact could leak into the router's own
 //!     reaction, and a local condition could be written into a peer.
-//! 14. **Plan 504's guard and lane are byte-identical.** Their SHA-256
+//! 14. **the guard and lane are byte-identical.** Their SHA-256
 //!     digests are pinned. Without it, a successor could quietly rewrite the
 //!     predecessor's guard and this plan's "the exploratory role is
 //!     unchanged" claim would be unverifiable.
@@ -99,7 +99,7 @@
 //! detecting its violation, its probe fails.
 //!
 //! The helpers below are duplicated from
-//! `crates/i2pr-daemon/tests/tunnel_liveness_boundary.rs` (Plan 504's guard),
+//! `crates/i2pr-daemon/tests/tunnel_liveness_boundary.rs`,
 //! which is the best structural guard in the repository. Each integration test
 //! is its own crate, so the helpers cannot be shared by import; the
 //! duplication is a consequence of Rust's integration-test model, not a
@@ -129,9 +129,9 @@ const SAME_PEER_PRECONDITION: &str = "gateway != outbound_first_hop";
 /// has never answered — removes this token and trips rule 11.
 const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 
-/// The pinned SHA-256 digests of Plan 504's guard and lane.
+/// The pinned SHA-256 digests of the guard and lane.
 ///
-/// Plan 504's rule was that the exploratory role's behaviour is unchanged by
+/// 'S rule was that the exploratory role's behaviour is unchanged by
 /// this plan. The digests make that claim checkable rather than asserted.
 const PLAN_504_GUARD_SHA256: &str =
     "b06df9204c51b93707d7f7fc449a409d46d35bbf75eae715372fe34ccf6406f0";
@@ -695,7 +695,7 @@ fn the_failure_decision_carries_no_peer_identity() {
     );
 }
 
-/// Rule 14: Plan 504's guard and lane are byte-identical.
+/// Rule 14: the guard and lane are byte-identical.
 #[test]
 fn the_predecessors_guard_and_lane_are_byte_identical() {
     assert_eq!(

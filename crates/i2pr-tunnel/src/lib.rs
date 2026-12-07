@@ -4,7 +4,7 @@
 //! `i2pr`.
 //!
 //! This crate is the Milestone 5 implementation surface (Plans 107,
-//! 108, 109, 111–115, and the Plan 116 local tunnel data plane +
+//! 108, 109, 111–115, and the local tunnel data plane +
 //! final closure pass). It owns:
 //!
 //! - typed tunnel identity ([`identity`])
@@ -15,7 +15,7 @@
 //!   `i2pr_proto::DeferredBuildRecords` codec and the canonical
 //!   wire constants for short and variable builds
 //! - the [`build_crypto::BuildCryptography`] seam together with the
-//!   Plan 109 ECIES-X25519 Noise-N primitive that protects short
+//!   ECIES-X25519 Noise-N primitive that protects short
 //!   tunnel-build request and reply records
 //! - the typed short-build request/reply records ([`short`] and the
 //!   [`short_record`] module) and the per-hop crypto contexts that
@@ -23,7 +23,7 @@
 //! - the [`short_state::ShortBuildStateMachine`] runtime-neutral
 //!   build state machine and the
 //!   [`short::ShortBuildStateMachine::take_established_material`]
-//!   success-only one-shot material transfer (Plan 116 F1)
+//!   success-only one-shot material transfer
 //! - the [`short_state::ShortBuildRegistrar`] that registers a
 //!   fully validated build in the [`pool::ExploratoryPool`] only
 //!   after every hop has accepted, with the canonical
@@ -35,11 +35,11 @@
 //! - the [`provider::ExploratoryPoolReplyPathProvider`] that turns
 //!   the pool into a [`i2pr_netdb::ReplyPath`] source the Plan 105
 //!   lookup state machine can consume
-//! - the Plan 115 canonical production I2NP bridge
+//! - the canonical production I2NP bridge
 //!   ([`bridge::ShortBuildI2npBridge`]) that wraps a
 //!   `ShortBuildAction::Deliver` in a complete I2NP type-25 message
 //!   without double-prefixing the STBM record count byte
-//! - the Plan 116 local tunnel data plane:
+//! - the local tunnel data plane:
 //!   - AES-256 ECB/CBC/ECB layer transforms and the duplicate
 //!     window in [`layer`]
 //!   - canonical I2P Tunnel Message Specification checksum builder
@@ -55,7 +55,7 @@
 //! - the runtime-neutral outbound/inbound/local role composition
 //!   with multi-cell `forward_cells` / `process_cells` seams in
 //!   [`roles`]
-//! - the Plan 249/250 M11 transit admission / short-build participant
+//! - the M11 transit admission / short-build participant
 //!   foundation ([`transit`]) with the typed `m` / `r` / `l` / `b`
 //!   bandwidth interpretation, the
 //!   `TransitAdmissionPolicy` / `TransitAdmissionState` /
@@ -153,7 +153,7 @@ pub use pool::{
 };
 pub use provider::ExploratoryPoolReplyPathProvider;
 
-/// Plan 120 shared bounded tunnel-pool abstraction.
+/// Shared bounded tunnel-pool abstraction.
 ///
 /// The exploratory pool's slot lifetime, activation ownership, failure
 /// accounting, and expiry logic are direction- and policy-neutral. Plan 120
@@ -162,7 +162,7 @@ pub use provider::ExploratoryPoolReplyPathProvider;
 pub type BoundedTunnelPool = ExploratoryPool;
 
 /// Bounded configuration shared by the router-wide exploratory pool and
-/// destination-owned pools (Plan 120).
+/// destination-owned pools.
 pub type BoundedTunnelPoolConfig = ExploratoryPoolConfig;
 pub use responder::{DeterministicResponder, ResponderError};
 pub use roles::{

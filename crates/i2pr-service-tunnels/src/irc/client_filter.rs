@@ -1,21 +1,21 @@
-//! Plan 178 client-to-network privacy filter and rewrite surface.
+//! Client-to-network privacy filter and rewrite surface.
 //!
 //! Implements the typed [`FilterOutcome`] dispositions and the
 //! named rewrites documented in Plan 178 §6:
 //!
 //! - `USER` hostname -> [`DEFAULT_USER_HOSTNAME`],
-//!   servername -> [`DEFAULT_USER_SERVERNAME`] (Plan 178 §6.1);
+//!   servername -> [`DEFAULT_USER_SERVERNAME`];
 //! - `PING <nonce> <location>` strips/rewrites the location
 //!   while retaining one bounded per-connection token so the
 //!   corresponding `PONG` shape presented back to the client can
-//!   be reconstructed (Plan 178 §6.2);
+//!   be reconstructed;
 //! - `QUIT/PART <reason>` rewrites the reason when the
 //!   configured [`ReasonRewritePolicy`] selects
-//!   [`ReasonRewritePolicy::ReplaceStable`] (Plan 178 §6.3);
+//!   [`ReasonRewritePolicy::ReplaceStable`];
 //! - `PRIVMSG`/`NOTICE` CTCP delimiter handling: allow `ACTION`,
 //!   drop malformed/multi-delimiter messages, drop
 //!   address-bearing `DCC`, drop other CTCP requests by default
-//!   (Plan 178 §7).
+//!.
 //!
 //! The filter is structured around typed `Allow` / `Rewrite` / `Drop`
 //! outcomes so the daemon executor can apply accounting without

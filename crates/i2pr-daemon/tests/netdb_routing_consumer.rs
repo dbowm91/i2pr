@@ -1,4 +1,4 @@
-//! Plan 497 — the routing table's consumer seam.
+//! The routing table's consumer seam.
 //!
 //! Plans 488 and 489 built the peer-profile store, the floodfill-indexed
 //! routing table and the optimized lookup plan, and both recorded that

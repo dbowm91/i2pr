@@ -1,4 +1,4 @@
-//! Plan 533 — the relay establishment's **own** task.
+//! The relay establishment's **own** task.
 //!
 //! ## Why the establishment has a task
 //!
@@ -57,7 +57,7 @@ pub struct RelayEstablishmentTask {
     /// The cell holds counts only. It names no peer, no address, no key
     /// and no token.
     pub counters_cell: Arc<StdMutex<RelayEstablishmentCounters>>,
-    /// Plan 534 — the local observation table.
+    /// The local observation table.
     ///
     /// The table records that this router reached a peer through a relay.
     /// It is a **local** fact about this router's session: nothing is
@@ -78,7 +78,7 @@ fn publish_counters(
     }
 }
 
-/// Plan 534 — records that this router reached a peer through a relay.
+/// Records that this router reached a peer through a relay.
 ///
 /// The observation is a **local** fact: it says that this router's session
 /// with the peer is established, and it writes nothing into the peer's
@@ -157,7 +157,7 @@ pub async fn run_relay_establishment_task(
                         &cancellation,
                     )
                     .await;
-                // Plan 534: a successful establishment is the router's
+                // A successful establishment is the router's
                 // deliberate reach. It is recorded as a **local** observation
                 // of this router's session, and the route takes it from
                 // there. A refusal records nothing.

@@ -1,4 +1,4 @@
-//! Plan 290 Milestone 10 SOCKS + IRC filter composition executor.
+//! Milestone 10 SOCKS + IRC filter composition executor.
 //!
 //! Java I2PTunnel's "SOCKS IRC" client mode is a SOCKS proxy whose
 //! post-CONNECT traffic passes through the IRC client command
@@ -76,7 +76,7 @@ pub async fn run_socks_irc_connection(
     let limits = Socks5Limits::defaults();
     let mut stream = stream;
     let negotiation =
-        // Plan 342: `socks-irc` is refused the seven-field outproxy block by
+        // `Socks-irc` is refused the seven-field outproxy block by
         // `kind_accepts_outproxy_block`, so its parser stays `.i2p`-only. The
         // explicit argument records that as a decision rather than an omission.
         match negotiate_socks_destination(
@@ -280,7 +280,7 @@ pub async fn run_socks_irc_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,

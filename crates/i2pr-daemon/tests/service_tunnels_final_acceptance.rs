@@ -1,12 +1,12 @@
-//! Plan 180 §11/§12/§13 service-tunnel composition final acceptance.
+//! /§12/§13 service-tunnel composition final acceptance.
 //!
-//! Black-box tests of the Plan 180 reconcile and draining surface.
+//! Black-box tests of the reconcile and draining surface.
 //! Tests bind the daemon-side service-tunnel manager directly and
 //! drive behavior only through the public API; no private
 //! delivery injection or fixture installation moves application
 //! bytes after the manager is constructed.
 //!
-//! Matrix coverage (Plan 180 §12):
+//! Matrix coverage:
 //!
 //! 1. no-op reconcile retains services and public server identity;
 //! 2. add one service without disturbing existing connections;
@@ -27,7 +27,7 @@
 //!     residual connections;
 //! 12. repeated reconcile cycles do not increase resource baselines.
 //!
-//! Plus the Plan 180 §13 cross-service adversarial matrix cases
+//! Plus the §13 cross-service adversarial matrix cases
 //! (resource baselines + drain cancellation).
 
 #![forbid(unsafe_code)]
@@ -361,7 +361,7 @@ async fn change_server_target_keeps_identity_stable() {
         .find(|entry| entry.id == "alpha-server")
         .expect("alpha-server diff entry");
     assert!(matches!(entry.class, DiffClass::ReplaceDestination));
-    // Plan 180 §6: a server identity MUST NOT rotate across an
+    // A server identity MUST NOT rotate across an
     // unchanged-identity reconcile. The target change is in scope
     // for the listener/destination but the persistent destination
     // record is keyed by the spec id, so the public base64 must

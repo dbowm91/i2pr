@@ -1,4 +1,4 @@
-//! Plan 369 — the `i2pr-apphost` process entry point.
+//! The `i2pr-apphost` process entry point.
 //!
 //! `i2pr-appd` launches this binary as its own child with two inherited
 //! anonymous pipes on file descriptors 0 and 1, sends exactly one bounded

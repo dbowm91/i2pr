@@ -151,18 +151,18 @@ pub const MAX_BLOCK_COUNT: usize = 64;
 /// tested, unlike a frame-scale budget.
 pub const MAX_UNKNOWN_BLOCK_BYTES: usize = 1024;
 /// Maximum RouterInfo bytes retained in one RouterInfo block. Wire-fit
-/// against the path MTU is a Plan 156 establishment concern; this is
+/// against the path MTU is a establishment concern; this is
 /// the per-block parser ceiling.
 pub const MAX_ROUTER_INFO_BLOCK_BYTES: usize = 4096;
 /// Maximum I2NP fragments tracked per message (spec practical limit is
 /// 63 or fewer; the wire fragment number allows 1..=127). The session
-/// reassembly state machine (Plan 157) enforces this; this bounds block
+/// reassembly state machine enforces this; this bounds block
 /// metadata.
 pub const MAX_I2NP_FRAGMENTS: usize = 64;
 /// Largest wire fragment number accepted in a follow-on fragment.
 pub const MAX_FRAGMENT_NUMBER: u8 = 127;
 /// Maximum ACK ranges retained in one ACK block. The session loss
-/// interpretation (Plan 157) consumes this; this bounds block structure.
+/// interpretation consumes this; this bounds block structure.
 pub const MAX_ACK_RANGES: usize = 128;
 /// Maximum additional termination bytes accepted and then discarded.
 pub const MAX_TERMINATION_ADDITIONAL_BYTES: usize = 256;
@@ -265,20 +265,20 @@ pub const DATA_REPLAY_WINDOW_PACKETS: usize = 128;
 /// implementation).
 pub const DATA_MAX_FUTURE_JUMP: u32 = 1024;
 /// Maximum congestion-controlled sent packets retained for loss
-/// recovery (Plan 157 local policy).
+/// recovery.
 pub const DATA_MAX_SENT_PACKETS: usize = 256;
 /// Maximum semantic fragments queued for fresh retransmission
-/// (Plan 157 local policy; ciphertext is never retained).
+///.
 pub const DATA_MAX_PENDING_RETRANSMIT_FRAGMENTS: usize = 256;
 /// Maximum times one semantic fragment is retransmitted before its
 /// message fails while the session stays usable (Plan 157 local
 /// policy; the specification leaves delivery failure open).
 pub const DATA_MAX_FRAGMENT_RETRANSMISSIONS: u8 = 5;
 /// Maximum I2NP messages reassembled concurrently in one session
-/// (Plan 157 local policy).
+///.
 pub const DATA_MAX_REASSEMBLY_MESSAGES: usize = 16;
 /// Maximum aggregate reassembly bytes retained in one session
-/// (Plan 157 local policy).
+///.
 pub const DATA_MAX_REASSEMBLY_BYTES: usize = 262_144;
 /// Maximum recently-delivered I2NP message IDs retained for duplicate
 /// suppression at the delivery boundary (Plan 157 local policy; the
@@ -286,7 +286,7 @@ pub const DATA_MAX_REASSEMBLY_BYTES: usize = 262_144;
 /// a size).
 pub const DATA_DUP_CACHE_ENTRIES: usize = 128;
 /// Duplicate-suppression retention in seconds after delivery
-/// (Plan 157 local policy keyed to I2NP lifetime).
+///.
 pub const DATA_DUP_RETENTION_SECONDS: u64 = 600;
 /// Initial retransmission timeout in milliseconds (RFC 6298 §2.1;
 /// the SSU2 specification defers to RFC 6298/9002 and names a 1 s
@@ -308,11 +308,11 @@ pub const DATA_DEFAULT_IMMEDIATE_ACK_DELAY_MS: u64 = 5;
 /// accounting (1220 bytes = 1280-MTU IPv4 budget per the data-phase
 /// `MTU - 60` rule).
 pub const DATA_MSS_BYTES: usize = 1220;
-/// Minimum congestion window in bytes (Plan 157 local policy).
+/// Minimum congestion window in bytes.
 pub const DATA_MIN_CWND_BYTES: usize = 2 * DATA_MSS_BYTES;
-/// Default congestion window in bytes (Plan 157 local policy).
+/// Default congestion window in bytes.
 pub const DATA_DEFAULT_CWND_BYTES: usize = 10 * DATA_MSS_BYTES;
-/// Maximum congestion window in bytes (Plan 157 local policy).
+/// Maximum congestion window in bytes.
 pub const DATA_MAX_CWND_BYTES: usize = 60_000;
 /// Default data-phase idle timeout in milliseconds (Plan 157 local
 /// policy; the specification defines the idle-timeout reason without
@@ -324,14 +324,14 @@ pub const DATA_DEFAULT_IDLE_TIMEOUT_MS: u64 = 300_000;
 pub const DATA_MAX_CONSECUTIVE_RTO_BEFORE_TERMINATE: u32 = 5;
 /// The keepalive's payload size, in bytes.
 ///
-/// Plan 522: the reference's keepalive is a twenty-byte padding
+/// The reference's keepalive is a twenty-byte padding
 /// block and nothing else (`libi2pd/SSU2Session.cpp:269`), so a
 /// keepalive carries **no** I2NP message and adds **no** new
 /// block type.
 pub const DATA_KEEPALIVE_PAYLOAD_BYTES: usize = 20;
 /// The keepalive's unanswered deadline, in intervals.
 ///
-/// Plan 522: the keepalive refreshes the session's **send**
+/// The keepalive refreshes the session's **send**
 /// timestamp, so the idle timeout -- which reads the *maximum*
 /// of the send and receive timestamps -- cannot notice a peer
 /// that stopped answering. The keepalive therefore carries its
@@ -340,7 +340,7 @@ pub const DATA_KEEPALIVE_PAYLOAD_BYTES: usize = 20;
 pub const DATA_KEEPALIVE_TIMEOUT_INTERVALS: u64 = 3;
 /// The keepalive interval, in milliseconds.
 ///
-/// Plan 522: this is the transport's own cadence and the single
+/// This is the transport's own cadence and the single
 /// source of truth for it. The daemon derives the runtime's
 /// keepalive from this constant rather than configuring a second
 /// value, and refuses a pool whose idle timeout is too short for

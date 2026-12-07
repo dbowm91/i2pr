@@ -1,4 +1,4 @@
-//! Plan 346 evidence at the encrypted-LeaseSet2 type-5 boundary.
+//! Evidence at the encrypted-LeaseSet2 type-5 boundary.
 //!
 //! The crypto-level differential lives in
 //! `i2pr-crypto/tests/red25519_deployed_els2_profile.rs`. This file is the other half: it

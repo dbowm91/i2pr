@@ -1,10 +1,10 @@
 //! AES-256 tunnel layer transforms.
 //!
-//! Plan 116 §3.5 and §15 own the canonical participant layer
+//! And §15 own the canonical participant layer
 //! transform and the inverse creator / inbound-endpoint transforms.
 //! The transforms operate over fixed-size buffers and use the
 //! per-hop `LayerKeys::layer_key()` and `iv_key()` derived from the
-//! Plan 109 short-build KDF chain.
+//! Short-build KDF chain.
 //!
 //! The module also owns the duplicate fingerprint function and a
 //! bounded exact-match replay window the transit role uses.

@@ -1,6 +1,6 @@
-//! Plan 514's structural guard for the live exploratory request's target.
+//! 'S structural guard for the live exploratory request's target.
 //!
-//! Plan 513 landed the live NetDB discovery spine, but the request it sent
+//! Landed the live NetDB discovery spine, but the request it sent
 //! was aimed wrongly: the live path picked the **lowest-hash** floodfill
 //! advertiser in the flat store and sent the request to it, so every
 //! exploration asked the **same** peer. The routing table's closest-first
@@ -19,7 +19,7 @@
 //! 6. the operator's switch is **read**;
 //! 7. the switch gates the **exploration only** -- the RouterInfo-kind
 //!    resolution stays above it, so the routing table keeps its production
-//!    reader and Plan 497's M2 is not reopened;
+//!    reader and the M2 is not reopened;
 //! 8. the configuration key is **consumed** by the daemon.
 //!
 //! The rules are **structural**: they assert that a *named function's own
@@ -457,7 +457,7 @@ fn check_the_operator_switch_is_read(source: &str) -> Option<String> {
 ///
 /// The RouterInfo-kind resolution must come **before** the switch. If the
 /// switch were checked first, the resolution would be gated too, the routing
-/// table would lose its production reader, and Plan 497's M2 would reopen.
+/// table would lose its production reader, and the M2 would reopen.
 fn check_the_switch_gates_the_exploration_only(source: &str) -> Option<String> {
     let Some(body) = item_body(source, "fn drive_discovery(") else {
         return Some("`fn drive_discovery` must exist in the production surface".to_owned());

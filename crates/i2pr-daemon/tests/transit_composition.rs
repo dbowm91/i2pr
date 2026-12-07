@@ -1,4 +1,4 @@
-//! Plan 502 evidence lane: the transit data-plane owner in the product
+//! Evidence lane: the transit data-plane owner in the product
 //! composition, observed through the daemon's public API.
 //!
 //! The lane proves three things and nothing else:

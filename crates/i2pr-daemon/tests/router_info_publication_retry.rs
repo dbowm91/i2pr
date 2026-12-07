@@ -1,4 +1,4 @@
-//! Plan 517 — the lane for the publication's **retry**.
+//! The lane for the publication's **retry**.
 //!
 //! A publication is a **cycle**: a bounded ladder of **batches**, each
 //! batch being the closest eligible targets the cycle has not already

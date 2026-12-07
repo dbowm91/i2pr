@@ -1,7 +1,7 @@
-//! Plan 105 §5 action vocabulary and bounded decompression.
+//! Action vocabulary and bounded decompression.
 //!
 //! The state machine produces typed actions rather than effects. A
-//! later runtime adapter (Plan 106 / Milestone 5) translates each
+//! later runtime adapter translates each
 //! action into a real transport or tunnel operation. The vocabulary is
 //! intentionally small:
 //!

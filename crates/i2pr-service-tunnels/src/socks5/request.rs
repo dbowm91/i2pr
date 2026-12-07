@@ -1,4 +1,4 @@
-//! Plan 177 SOCKS5 CONNECT request parser and central state
+//! SOCKS5 CONNECT request parser and central state
 //! machine.
 //!
 //! Parses the RFC 1928 CONNECT request (`VER + CMD + RSV + ATYP +
@@ -93,7 +93,7 @@ pub struct RequestParser {
     buffer: Vec<u8>,
     domain_length: usize,
     domain: Vec<u8>,
-    /// Plan 342: whether a well-formed clearnet domain is a parseable target.
+    /// Whether a well-formed clearnet domain is a parseable target.
     /// Defaults to `.i2p`-only, so every pre-Plan-342 construction site keeps
     /// its exact previous behaviour.
     policy: TargetPolicy,
@@ -113,7 +113,7 @@ impl RequestParser {
 
     /// Creates a request parser under an explicit target policy.
     ///
-    /// Plan 342: `TargetPolicy::AllowsClearnet` lets a well-formed clearnet
+    /// `TargetPolicy::AllowsClearnet` lets a well-formed clearnet
     /// domain through this parser so the daemon's `classify_client_target` can
     /// decide its route. It grants no egress on its own — with no provider
     /// installed the classifier refuses, and the negotiator's reply is written
@@ -160,7 +160,7 @@ impl RequestParser {
         limits: Socks5Limits,
     ) -> Result<Option<RequestOutcome>, Socks5Error> {
         let rejected = |kind, reason| Socks5Error::new(kind, reason);
-        // Plan 177 §8: never allocate proportional to attacker-
+        // Never allocate proportional to attacker-
         // provided counts; every read appends to the bounded buffer.
         // The request header is exactly 4 bytes (VER/CMD/RSV/ATYP),
         // so the per-state ceiling is implicit. The retained
@@ -326,7 +326,7 @@ impl RequestParser {
 /// policy outcomes (clearnet, IP literal, localhost, mixed-suffix,
 /// malformed alias).
 ///
-/// Shared with the Plan 290 SOCKS4a parser (`super::socks4a`), which
+/// Shared with the SOCKS4a parser (`super::socks4a`), which
 /// enforces the identical `.i2p`-only policy on 4a domains.
 pub(crate) fn validate_domain_policy(
     bytes: &[u8],
@@ -357,7 +357,7 @@ pub(crate) fn validate_domain_policy(
     }
     if !host.ends_with(".i2p") {
         if policy.admits_clearnet() {
-            // Plan 342: structurally fine, and deliberately so. The IP
+            // Structurally fine, and deliberately so. The IP
             // literal and `localhost` refusals above are not policy-gated,
             // because an outproxy carrying a numeric authority has no name to
             // apply a `Host`-based policy to, and one carrying a loopback name

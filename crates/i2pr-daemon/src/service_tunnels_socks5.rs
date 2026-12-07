@@ -1,4 +1,4 @@
-//! Plan 177 Milestone 10 SOCKS5 `.i2p` CONNECT proxy executor.
+//! Milestone 10 SOCKS5 `.i2p` CONNECT proxy executor.
 //!
 //! The Plan 177 SOCKS5 client proxy is the second M10 application
 //! profile that owns a bounded protocol parser. The runtime-neutral
@@ -313,11 +313,11 @@ pub struct SocksNegotiation {
 /// negotiated target, or the connection outcome after flushing
 /// the terminal reply and shutting the socket down.
 ///
-/// Plan 290: shared by the ordinary `socks` backend (pinned
+/// Shared by the ordinary `socks` backend (pinned
 /// SOCKS 4/4a/5 parity) and the `socks-irc` composition. The
 /// success reply is NOT emitted here: it goes out only after real
 /// Streaming establishment, per profile.
-/// `policy` is Plan 342's request-target policy. `TargetPolicy::AllowsClearnet`
+/// `policy` is the request-target policy. `TargetPolicy::AllowsClearnet`
 /// lets a well-formed clearnet domain through the grammar so the caller's
 /// `classify_client_target` can decide its route; `I2pOnly` is the pre-Plan-342
 /// behaviour and is what the `socks-irc` caller passes, because that kind
@@ -448,7 +448,7 @@ pub async fn negotiate_socks_destination(
 }
 
 /// Runs one RFC 1929 username/password subnegotiation and verifies
-/// it against the tunnel credentials (Plan 292).
+/// it against the tunnel credentials.
 ///
 /// Replies `01 00` and proceeds on verified credentials, `01 01`
 /// and closes when the complete section parses but verification
@@ -579,7 +579,7 @@ async fn write_socks4a_reply(stream: &mut TcpStream, granted: bool) -> std::io::
 /// 8-byte 91 framing or SOCKS5 10-byte RFC 1928 framing) and shuts
 /// the socket down.
 ///
-/// Plan 290: shared with the `socks-irc` composition.
+/// Shared with the `socks-irc` composition.
 pub async fn reject_socks_request(
     stream: &mut TcpStream,
     via_socks4a: bool,
@@ -598,7 +598,7 @@ pub async fn reject_socks_request(
 /// proxy only forwards requests whose host matches the configured
 /// service destination (Base32) or an entry in the alias table.
 ///
-/// Plan 290: shared with the `socks-irc` composition (identical
+/// Shared with the `socks-irc` composition (identical
 /// resolution policy after either SOCKS version negotiates).
 pub fn resolve_target_for_service(
     manager: &ServiceTunnelManager,
@@ -614,7 +614,7 @@ pub fn resolve_target_for_service(
         })?;
     match manager.resolve_reference(&reference) {
         Ok(client) => Ok(client),
-        // Plan 214 — non-local references resolve through the
+        // Non-local references resolve through the
         // requesting runtime's installed router-backed remote
         // LeaseSet2 mirror. No local fallback.
         Err(DestinationFailure::LookupRequired { hash, .. }) => manager
@@ -635,7 +635,7 @@ pub fn resolve_target_for_service(
 /// Opens a Streaming connection to the supplied remote destination
 /// and waits until `Established` (or returns a typed error).
 ///
-/// Plan 290: shared with the `socks-irc` composition.
+/// Shared with the `socks-irc` composition.
 pub async fn open_streaming(
     manager: &ServiceTunnelManager,
     spec_id: &str,
@@ -695,7 +695,7 @@ pub async fn open_streaming(
             ));
         }
     };
-    // Plan 182: kick the delivery driver so the queued SYN is
+    // Kick the delivery driver so the queued SYN is
     // routed immediately instead of waiting for the fallback tick.
     manager.notify_outbound_signal(destination_id);
     wait_for_established(manager, destination_id, connection_id, timeout_ms)
@@ -707,7 +707,7 @@ pub async fn open_streaming(
 /// Bounded wait for one Streaming connection to reach
 /// `Established`.
 ///
-/// Plan 290: shared with the `socks-irc` composition.
+/// Shared with the `socks-irc` composition.
 pub async fn wait_for_established(
     manager: &ServiceTunnelManager,
     destination_id: i2pr_client::DestinationId,
@@ -735,7 +735,7 @@ pub async fn wait_for_established(
 /// Closes the Streaming connection after the per-connection pump
 /// exits. Emits a CLOSE packet on success and a RESET on error.
 ///
-/// Plan 290: shared with the `socks-irc` composition.
+/// Shared with the `socks-irc` composition.
 pub fn terminate_streaming(
     manager: &ServiceTunnelManager,
     destination_id: i2pr_client::DestinationId,
@@ -785,9 +785,9 @@ pub fn terminate_streaming(
 /// + CONNECT) or bare SOCKS4a CONNECT through the shared Plan 290
 ///   negotiator, opens Streaming, sends the version-appropriate
 ///   success reply only after `Established`, and runs the shared
-///   Plan 174 byte pump.
+///   Byte pump.
 ///
-/// Plan 342: answers a SOCKS client with success and pumps the outproxy
+/// Answers a SOCKS client with success and pumps the outproxy
 /// route.
 ///
 /// Split out of `run_socks5_connection` because the success reply must be
@@ -875,7 +875,7 @@ pub async fn run_socks5_connection(
     let mut stream = stream;
     // Steps 1-2: version dispatch + negotiation (replies for
     // rejections are emitted inside the negotiator).
-    // Plan 342: the negotiator parses under the tunnel's target policy, decided
+    // The negotiator parses under the tunnel's target policy, decided
     // by `ServiceTunnelManager::target_policy` from the provider registry. With
     // no provider installed this is `I2pOnly`, so a clearnet domain is refused
     // inside the negotiator exactly as before Plan 342.
@@ -905,7 +905,7 @@ pub async fn run_socks5_connection(
         .await;
         return Socks5ConnectionOutcome::Forbidden;
     }
-    // Plan 342: the same classification the HTTP and CONNECT paths use.
+    // The same classification the HTTP and CONNECT paths use.
     //
     // The order is the guarantee. An `.i2p` destination goes straight down
     // and no provider is consulted; a clearnet name goes to the configured
@@ -1104,7 +1104,7 @@ pub async fn run_socks5_connection(
 
 /// Looks up the configured connect deadline for one service.
 ///
-/// Plan 290: shared with the `socks-irc` composition.
+/// Shared with the `socks-irc` composition.
 pub fn lookup_connect_timeout(manager: &ServiceTunnelManager, spec_id: &str) -> u64 {
     manager
         .config()
@@ -1142,7 +1142,7 @@ pub async fn run_socks5_client_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,
@@ -1176,7 +1176,7 @@ pub async fn run_socks5_client_loop(
         let cancellation_for_task = cancellation.clone();
         let spec_id_for_log = runtime.spec_id.clone();
         tokio::spawn(async move {
-            // Plan 182: hold the aggregate slot for the connection
+            // Hold the aggregate slot for the connection
             // lifetime; the previous let-else binding released it
             // at spawn time so the ceiling never engaged.
             let _permit_for_task = permit_for_task;

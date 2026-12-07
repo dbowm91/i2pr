@@ -1,6 +1,6 @@
 //! I2CP SessionConfig canonical verification.
 //!
-//! Plan 165 §3 owns the verification pass that runs before any
+//! Owns the verification pass that runs before any
 //! destination resource reservation. The verifier operates over the
 //! exact received signed region (the Destination || Mapping ||
 //! creation-timestamp bytes retained by [`crate::i2cp::SessionConfig`])
@@ -21,7 +21,7 @@
 //!    within the named ceilings.
 //!
 //! The output [`VerifiedSessionConfig`] is the only typed value that
-//! may reach the Plan 166 destination-reservation action.
+//! may reach the destination-reservation action.
 
 use core::fmt;
 
@@ -34,7 +34,7 @@ use super::config::SessionConfigLimits;
 use super::error::I2cpError;
 use super::message::{SESSION_CONFIG_MAX_SKEW_MS, SessionConfig};
 
-/// Maximum I2CP creation-timestamp skew in milliseconds (Plan 165 §3).
+/// Maximum I2CP creation-timestamp skew in milliseconds.
 ///
 /// The structural layer exposes `SESSION_CONFIG_MAX_SKEW_MS` from Plan 164
 /// for the same ±30-second window; the verifier enforces it via an
@@ -169,7 +169,7 @@ pub fn verify_session_config(
     // ship ElGamal-2048 (type 0) here even when the actual LeaseSet2
     // uses X25519. The Plan 170 lane therefore accepts any encryption
     // key type the Destination carries; the runtime LeaseSet2 install
-    // path (Plan 166 `install_client_lease_set2`) is the actual M9
+    // path is the actual M9
     // X25519 enforcement point.
     let _ = encryption_type;
     if !certificate_matches_legacy(signing_type, encryption_type, destination.certificate()) {
@@ -214,7 +214,7 @@ fn m9_signing_type_allowed(signing_type: SigningKeyType) -> bool {
     matches!(signing_type, SigningKeyType::EdDsaSha512Ed25519)
 }
 
-/// Plan 170 §6 relaxed the certificate check: the M9 profile accepts
+/// Relaxed the certificate check: the M9 profile accepts
 /// every Destination whose `signing_type` matches its embedded
 /// signing public key AND whose `Certificate::Key` signing type
 /// matches that key (the legacy `crypto_type` slot is read but not
@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn legacy_elgamal_slot_is_accepted_at_session_config() {
-        // Plan 170 policy relocation: the Destination encryption-key
+        // Policy relocation: the Destination encryption-key
         // slot is an I2P legacy field (unused since 2005) that every
         // unmodified client (Java I2P 2.13.0, go-i2cp, i2pd) still
         // populates with ElGamal-2048 even for X25519 LeaseSet2

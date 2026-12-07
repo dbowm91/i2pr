@@ -1,6 +1,6 @@
 //! Runtime-neutral SAM 3.1 STREAM socket ownership surface.
 //!
-//! Plan 138 owns the bounded per-session stream-socket registry that the
+//! Owns the bounded per-session stream-socket registry that the
 //! daemon's loopback listener composes into a TCP STREAM bridge. The
 //! module is runtime-neutral: every state machine runs behind a single
 //! [`std::sync::Mutex`], the registry never holds secret material, and
@@ -695,7 +695,7 @@ impl SamStreamRegistry {
         Ok(true)
     }
 
-    /// Plan 486 — returns whether any `STREAM ACCEPT` waiter is
+    /// Returns whether any `STREAM ACCEPT` waiter is
     /// currently parked for the supplied destination, across every
     /// session. A waiter counts while its stream id is a member of
     /// its session's `pending_accepts` FIFO and its attachment names

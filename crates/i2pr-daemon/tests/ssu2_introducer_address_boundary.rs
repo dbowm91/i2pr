@@ -1,4 +1,4 @@
-//! Plan 523's structural guard for the SSU2 introducer address form.
+//! 'S structural guard for the SSU2 introducer address form.
 //!
 //! The SSU2 **introducer set** — the peers that will introduce this router
 //! to others — is the only way a firewalled router is reachable at all.

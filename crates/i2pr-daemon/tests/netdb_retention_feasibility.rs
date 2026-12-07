@@ -1,4 +1,4 @@
-//! Plan 507 — the WP1 feasibility artefact.
+//! The WP1 feasibility artefact.
 //!
 //! The question WP1 had to answer by running code:
 //!
@@ -26,7 +26,7 @@
 //! - **No unbounded waiting.** The lane never sleeps to make an assertion
 //!   pass.
 //!
-//! The **negative controls** are recorded in Plan 507's closure record: two
+//! The **negative controls** are recorded in the closure record: two
 //! mutations of the real `i2pr-netdb` prune — one that removes everything
 //! regardless of the window, one that removes the record without releasing
 //! its bytes — were applied to the real tree, run against this artefact,

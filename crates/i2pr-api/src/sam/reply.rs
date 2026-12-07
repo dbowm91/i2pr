@@ -408,11 +408,11 @@ impl SessionStatus {
     /// for reconnect. Callers obtain the matching public key via
     /// `NAMING LOOKUP NAME=ME` after the session is created.
     ///
-    /// Plan 149 originally emitted the public destination here so
+    /// Originally emitted the public destination here so
     /// the black-box self-composed test could pass it straight to
     /// `STREAM CONNECT` without an extra round-trip; that
     /// convenience was a deviation from the spec and was rejected
-    /// by the Plan 150 external-client matrix (libsam3 and i2psam
+    /// by the external-client matrix (libsam3 and i2psam
     /// both expect the private key in this field).
     pub fn ok(private_destination: &str) -> Self {
         assert!(

@@ -1,10 +1,10 @@
-//! Plan 488/489 static boundary guard for the `i2pr-netdb` crate.
+//! static boundary guard for the `i2pr-netdb` crate.
 //!
-//! Plan 488's first invariant is that the crate stays runtime-neutral: it
+//! 'S first invariant is that the crate stays runtime-neutral: it
 //! gains no `tokio::*`, no `std::net`, no `std::fs`, no `async fn`, no
 //! task ownership, and no unchecked RouterInfo insertion path.
 //!
-//! Plan 489 adds a second, sharper invariant to the same guard: the
+//! Adds a second, sharper invariant to the same guard: the
 //! routing table, the exploration job and the optimized lookup plan must
 //! not read a clock. Every time input they use — the publication date,
 //! the day boundary, the exploration deadline — is supplied by the
@@ -265,7 +265,7 @@ const PLAN_489_MODULES: &[&str] = &["bucket_set.rs", "exploration.rs", "optimize
 fn the_guard_scans_the_plan_489_modules() {
     // The guard scans the whole `src/` directory, so a new module is
     // covered by construction. This test makes that coverage explicit:
-    // if a Plan 489 module were renamed or dropped, the guard would
+    // if a module were renamed or dropped, the guard would
     // notice instead of silently scanning less.
     let root = crate_source();
     let mut scanned: Vec<String> = fs::read_dir(&root)
@@ -290,7 +290,7 @@ fn the_guard_scans_the_plan_489_modules() {
 
 #[test]
 fn the_guard_reports_a_clock_read() {
-    // The inverted probe for the Plan 489 invariant: a source that
+    // The inverted probe for the invariant: a source that
     // reads a clock must be reported, in the same way a source that
     // owns a task is.
     let violating = "fn now() -> std::time::Instant { std::time::Instant::now() }";

@@ -164,7 +164,7 @@ impl std::fmt::Debug for FloodfillAdvertisementPermit {
 }
 
 /// Opaque proof that a controlled peer-test exchange confirmed inbound
-/// reachability of the advertised bound address (Plan 306, ADR 0030).
+/// reachability of the advertised bound address.
 ///
 /// The token carries no evidence itself: only the controlled activation
 /// owner may mint it, and only beside a
@@ -262,7 +262,7 @@ pub fn is_qualified_ssu2_address(address: &RouterAddress) -> bool {
 
 /// Validates an SSU2 address in the **role-bearing** direct form.
 ///
-/// Plan 526. The specification's Relay capability is advertised with a
+/// The specification's Relay capability is advertised with a
 /// `"C"` in the address's `caps` option, and the reference publishes it on
 /// the **published** form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`),
 /// because its peer-side check demands an endpoint for an introducer
@@ -350,7 +350,7 @@ pub fn is_qualified_ssu2_relay_role_address(address: &RouterAddress) -> bool {
 
 /// Validates an SSU2 address in the specification's introducer-only form.
 ///
-/// Plan 523. The SSU2 specification forbids publishing a host or a port
+/// The SSU2 specification forbids publishing a host or a port
 /// in an address that publishes introducers, and defines the SSU2
 /// introducer group as `ih[N]` (the introducer's router hash), `iexp[N]`
 /// (its expiry) and `itag[N]` (its relay tag). The SSU 1 introducer

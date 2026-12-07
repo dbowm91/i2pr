@@ -1,7 +1,7 @@
-//! Plan 380 — black-box I2PControl evidence for the ELS2 **consumer client
+//! Black-box I2PControl evidence for the ELS2 **consumer client
 //! credential**.
 //!
-//! Plan 380's production change is that a consumer of a `.b33` which declares
+//! 'S production change is that a consumer of a `.b33` which declares
 //! `B32_FLAG_REQUIRES_CLIENT_KEY` can now supply the PSK or DH key the service
 //! published for it, instead of failing with "no lookup produced a record". The
 //! value is the operator's, it arrives as one control option, and it is the only

@@ -1,10 +1,10 @@
 //! Bounded local destination payload contracts.
 //!
-//! Plan 120 §10 defines only the local message contracts Plan 122 will consume.
+//! Defines only the local message contracts Plan 122 will consume.
 //! There is deliberately no streaming protocol, no Garlic wrapping, and no
 //! plaintext tunnel-delivery shortcut: an accepted outbound payload is retained
-//! in a bounded queue and reported as not routable until the Plan 121 ECIES
-//! Garlic session layer and the Plan 122 destination routing land.
+//! in a bounded queue and reported as not routable until the ECIES
+//! Garlic session layer and the destination routing land.
 
 use core::fmt;
 use std::collections::VecDeque;
@@ -59,10 +59,10 @@ impl DestinationPayload {
 /// Why a queued outbound payload cannot yet be routed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoutingUnavailable {
-    /// The ECIES Garlic session layer (Plan 121) is not implemented, so the
+    /// The ECIES Garlic session layer is not implemented, so the
     /// payload cannot be sealed for a remote destination.
     AwaitingGarlicSessionLayer,
-    /// Remote LeaseSet2 resolution and destination routing (Plan 122) are not
+    /// Remote LeaseSet2 resolution and destination routing are not
     /// implemented.
     AwaitingDestinationRouting,
 }

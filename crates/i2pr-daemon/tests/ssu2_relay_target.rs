@@ -1,8 +1,8 @@
-//! Plan 532's lane -- the router must answer a relay introduction when it
+//! 'S lane -- the router must answer a relay introduction when it
 //! is the target.
 //!
 //! The tree implemented the SSU2 relay protocol's **introducer** side (Plan
-//! 490 and its successors) and the **requester** side (Plan 531), but the
+//! 490 and its successors) and the **requester** side, but the
 //! **target** side had no producer: the transport's target state machine
 //! was complete, the runtime held the table and exposed the seam, and
 //! nothing in production called the seam. A router that was the peer an

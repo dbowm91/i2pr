@@ -1,4 +1,4 @@
-//! Plan 294 canonical AddressBook runtime owner (daemon half).
+//! Canonical AddressBook runtime owner (daemon half).
 //!
 //! [`AddressBookManager`] owns the validated `[addressbook]`
 //! configuration, the committed [`AddressBook`],

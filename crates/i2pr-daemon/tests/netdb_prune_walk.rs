@@ -1,4 +1,4 @@
-//! Plan 540's lane -- the NetDB's prune must not walk the population.
+//! 'S lane -- the NetDB's prune must not walk the population.
 //!
 //! The validated store's prune finds the stale records by walking **every**
 //! retained record, and the daemon's peer reconcile calls it **under the

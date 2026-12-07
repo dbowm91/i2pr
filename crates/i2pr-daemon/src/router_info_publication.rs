@@ -1,4 +1,4 @@
-//! Plan 515 — the router's **own** RouterInfo publication.
+//! The router's **own** RouterInfo publication.
 //!
 //! Until this plan the router published its own RouterInfo **once**, from
 //! the service-tunnel provisioning path, and never again. A record that is
@@ -26,21 +26,21 @@
 //!    router-level refresh, so there is one publication and one set of
 //!    rules rather than two.
 //!
-//! Plan 516 adds the **acknowledgement**. The store message carries the
+//! Adds the **acknowledgement**. The store message carries the
 //! correlator's minted reply token, in the reference's direct-reply form,
 //! so the floodfill answers with a `DeliveryStatus` that carries the token
 //! back. The publication's outcome stays a **delivery** outcome; the
 //! acknowledgement is a separate fact, counted separately, and it arrives
 //! on the inbound path rather than inside the publication's own call.
 //!
-//! Plan 517 adds the **retry**. One publication is a **cycle**: a bounded
+//! Adds the **retry**. One publication is a **cycle**: a bounded
 //! ladder of **batches**, each batch being the closest eligible targets the
 //! cycle has not already asked. A batch the network does not acknowledge
 //! within the reference's `ROUTER_INFO_CONFIRMATION_TIMEOUT` is followed by
 //! the next one, and a confirmation ends the cycle. The deadline rides the
 //! composition root's existing tick, so no new timer is introduced.
 //!
-//! Plan 519 adds the publication's **execution context**. The publication
+//! Adds the publication's **execution context**. The publication
 //! used to run inside the SSU2 service's `select!` loop, where its
 //! delivery awaited a session establishment and stalled the loop's relay
 //! drain and its inbound acknowledgement owner. The publication now runs
@@ -84,7 +84,7 @@ pub const PUBLICATION_FLOODFILLS: usize = 3;
 
 /// The netdb's acceptance window for a published record, in milliseconds.
 ///
-/// Plan 518: this is the netdb's **own** window
+/// This is the netdb's **own** window
 /// (`i2pr_netdb::DEFAULT_MAX_AGE`), not a second constant. The refusal must
 /// fire exactly when a peer would refuse the record, so the two may not
 /// drift apart.
@@ -92,7 +92,7 @@ pub const PUBLICATION_MAX_RECORD_AGE_MS: u64 = i2pr_netdb::DEFAULT_MAX_AGE.as_se
 
 /// The netdb's tolerated clock skew, in milliseconds.
 ///
-/// Plan 518: a record dated too far in the future is refused for the same
+/// A record dated too far in the future is refused for the same
 /// reason a stale one is: the netdb rejects it too
 /// (`i2pr_netdb::DEFAULT_MAX_FUTURE_SKEW`).
 pub const PUBLICATION_MAX_FUTURE_SKEW_MS: u64 =
@@ -118,7 +118,7 @@ pub const PUBLICATION_CYCLE_TARGETS: usize = 15;
 
 /// The publication's own bounded delivery timeout, in milliseconds.
 ///
-/// Plan 519: the timeout belongs to the **publication**, not to the
+/// The timeout belongs to the **publication**, not to the
 /// transport's service loop. The reference bounds one store attempt the
 /// same way -- Java's `PUBLISH_TIMEOUT` is 90 seconds
 /// (`router/java/src/net/i2p/router/networkdb/FloodfillNetworkDatabaseFacade.java:174`),
@@ -132,7 +132,7 @@ pub const PUBLICATION_DELIVERY_TIMEOUT_MS: u64 = 90_000;
 
 /// A reading of the current time, in milliseconds.
 ///
-/// Plan 517: the confirmation deadline is measured from the moment the
+/// The confirmation deadline is measured from the moment the
 /// batch went **out**, exactly as the reference arms its resend timer after
 /// the publish returns (`libi2pd/RouterContext.cpp:1476`). The module
 /// therefore asks its **caller** for the reading rather than reading a
@@ -166,7 +166,7 @@ pub enum RouterInfoPublicationOutcome {
     /// The record was older than the netdb's acceptance window, so it was
     /// not published.
     ///
-    /// Plan 518: publishing a record the network would refuse wastes a
+    /// Publishing a record the network would refuse wastes a
     /// delivery and hides the fault, so the record is refused and counted
     /// under its own reason.
     RefusedStaleRecord,
@@ -177,7 +177,7 @@ pub enum RouterInfoPublicationOutcome {
     },
     /// The delivery did not finish inside the publication's own timeout.
     ///
-    /// Plan 519: the timeout belongs to the publication, so a hung
+    /// The timeout belongs to the publication, so a hung
     /// handshake ends the attempt under **its own reason** and the ladder
     /// moves to the next target.
     DeliveryTimedOut {
@@ -212,19 +212,17 @@ pub struct RouterInfoPublicationCounters {
     /// The number of attempts refused because the record was older than the
     /// netdb's acceptance window.
     ///
-    /// Plan 518.
     pub refused_stale_record: u64,
     /// The number of attempts refused by the transport.
     pub deliveries_refused: u64,
     /// The number of attempts whose delivery did not finish inside the
     /// publication's own timeout.
     ///
-    /// Plan 519.
     pub deliveries_timed_out: u64,
     /// The number of targets the publication skipped for want of an
     /// established session.
     ///
-    /// Plan 519: the publication prefers a peer it is already connected
+    /// The publication prefers a peer it is already connected
     /// to, and the targets it skipped for want of one are counted here,
     /// so the preference is visible rather than silent.
     pub skipped_no_session: u64,
@@ -232,30 +230,29 @@ pub struct RouterInfoPublicationCounters {
     pub cancelled: u64,
     /// The number of publications the network acknowledged.
     ///
-    /// Plan 516: an acknowledgement is a **separate** fact from a delivery.
+    /// An acknowledgement is a **separate** fact from a delivery.
     /// A store the transport accepted is not a record the network holds.
     pub confirmed: u64,
     /// The number of acknowledgements that matched no live attempt.
     ///
-    /// Plan 516: an unmatched acknowledgement is refused and counted under
+    /// An unmatched acknowledgement is refused and counted under
     /// its own reason. It never confirms anything and is never dropped
     /// silently.
     pub unmatched: u64,
     /// The number of publication batches asked beyond the first.
     ///
-    /// Plan 517: a batch that the network did not acknowledge within the
+    /// A batch that the network did not acknowledge within the
     /// reference's confirmation timeout is followed by the next batch.
     pub retries: u64,
     /// The number of cycles that reached the reference's bound without an
     /// acknowledgement.
     ///
-    /// Plan 517: the cycle ends and the next period starts a fresh one.
+    /// The cycle ends and the next period starts a fresh one.
     pub cycles_exhausted: u64,
 }
 
 /// The outcome of one inbound acknowledgement.
 ///
-/// Plan 516.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PublicationConfirmation {
     /// The acknowledgement matched a live attempt.
@@ -269,7 +266,7 @@ pub enum PublicationConfirmation {
 
 /// Correlates one inbound `DeliveryStatus` with the live attempts.
 ///
-/// Plan 516: this is the runtime-neutral seam between the inbound path
+/// This is the runtime-neutral seam between the inbound path
 /// and the correlator. An acknowledgement whose token matches no live
 /// attempt is **refused** — it confirms nothing, and it is reported as
 /// [`PublicationConfirmation::Unmatched`] so the caller can count it under
@@ -289,11 +286,11 @@ pub fn confirm_publication(
 /// One publication cycle: the ladder of batches a single publication
 /// makes.
 ///
-/// Plan 517. The reference asks one floodfill at a time, waits
+/// The reference asks one floodfill at a time, waits
 /// `ROUTER_INFO_CONFIRMATION_TIMEOUT` milliseconds for the answer, and asks
 /// the next closest one if the answer has not arrived
 /// (`libi2pd/RouterContext.cpp:1560`). This tree asks a **batch** at a
-/// time -- Plan 515's fan-out of three -- so the batch is the ladder's
+/// time -- the fan-out of three -- so the batch is the ladder's
 /// rung. The targets already asked are the cycle's **exclusion set**, and
 /// a target is never asked twice in one cycle.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -334,7 +331,7 @@ impl RouterInfoPublicationCycle {
 
 /// The cycle's next step.
 ///
-/// Plan 517: the decision is **runtime-neutral**. It reads the store and
+/// The decision is **runtime-neutral**. It reads the store and
 /// the cycle's own state and never a clock, so the whole retry decision is
 /// provable without a socket, a wall clock or a sleep.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -354,7 +351,7 @@ pub enum RouterInfoPublicationStep {
 
 /// Whether a record may be published.
 ///
-/// Plan 518: a record older than the netdb's acceptance window is refused.
+/// A record older than the netdb's acceptance window is refused.
 /// The network would not accept it, so publishing it wastes a delivery and
 /// hides the fault. A record dated too far in the future is refused for the
 /// same reason: the netdb rejects it too.
@@ -418,7 +415,7 @@ impl RouterInfoPublicationSchedule {
 
     /// Records one inbound acknowledgement.
     ///
-    /// Plan 516: a confirmed acknowledgement and an unmatched one are
+    /// A confirmed acknowledgement and an unmatched one are
     /// counted under their own reasons, and neither is counted as a
     /// publication.
     pub fn record_confirmation(&mut self, outcome: PublicationConfirmation) {
@@ -432,7 +429,7 @@ impl RouterInfoPublicationSchedule {
 
     /// Records one acknowledgement that matched no live attempt.
     ///
-    /// Plan 519: an acknowledgement the publication's task could not even
+    /// An acknowledgement the publication's task could not even
     /// hand over -- because the bounded channel was full -- is refused and
     /// counted under the **same** reason, so it is never dropped
     /// silently.
@@ -442,7 +439,7 @@ impl RouterInfoPublicationSchedule {
 
     /// Records a count of acknowledgements that matched no live attempt.
     ///
-    /// Plan 519: the publication's task folds in the acknowledgements the
+    /// The publication's task folds in the acknowledgements the
     /// bounded handoff could not take, and they are refused under the
     /// **same** reason as one that names no live attempt.
     pub fn record_unmatched_count(&mut self, count: u64) {
@@ -452,7 +449,6 @@ impl RouterInfoPublicationSchedule {
     /// Records the targets the publication skipped for want of an
     /// established session.
     ///
-    /// Plan 519.
     pub fn record_skipped_no_session(&mut self, skipped: usize) {
         let skipped = u64::try_from(skipped).unwrap_or(u64::MAX);
         self.counters.skipped_no_session = self.counters.skipped_no_session.saturating_add(skipped);
@@ -460,7 +456,7 @@ impl RouterInfoPublicationSchedule {
 
     /// Records a cancelled publication.
     ///
-    /// Plan 519: the cancellation is counted under its own reason, and it
+    /// The cancellation is counted under its own reason, and it
     /// is **not** an attempt -- the period is not moved by a cancellation.
     pub fn record_cancelled(&mut self) {
         self.count_attempt(RouterInfoPublicationOutcome::Cancelled);
@@ -478,7 +474,7 @@ impl RouterInfoPublicationSchedule {
 
     /// Records one **retry** and its outcome.
     ///
-    /// Plan 517: a retry is an attempt, so it is counted under its own
+    /// A retry is an attempt, so it is counted under its own
     /// outcome like any other. The **period is not moved**: the reference
     /// arms its publish timer once, at the cycle's start
     /// (`libi2pd/RouterContext.cpp:1470-1476`), so the next period is
@@ -534,7 +530,7 @@ impl RouterInfoPublicationSchedule {
 ///
 /// The rule is the reference's and the coordinator's: the routing key is
 /// **our own** hash, our own hash is excluded, and every candidate goes
-/// through Plan 503's API-version floor. The refusal counts travel with
+/// through the API-version floor. The refusal counts travel with
 /// the answer, so a publication that was refused by the version gate is
 /// distinguishable from one that found no floodfill at all.
 pub fn publication_targets(
@@ -547,9 +543,9 @@ pub fn publication_targets(
 
 /// The publication's selection, with the cycle's exclusion set.
 ///
-/// Plan 517: the targets a cycle has already asked are excluded, so a
+/// The targets a cycle has already asked are excluded, so a
 /// target is never asked twice in one cycle. The version gate is the same
-/// function, so Plan 503's API-version floor holds for every target of
+/// function, so the API-version floor holds for every target of
 /// every batch.
 pub fn publication_targets_excluding(
     store: &RouterInfoStore,
@@ -563,7 +559,7 @@ pub fn publication_targets_excluding(
     select_version_gated_floodfills(store, local_hash, &exclusions, policy)
 }
 
-/// The publication's selection drawn from the operator's lab set (Plan 561).
+/// The publication's selection drawn from the operator's lab set.
 ///
 /// Same exclusions, same policy ceiling, same API-version gate as the floodfill
 /// form; only the candidate set differs, and it is the operator's own list.
@@ -583,7 +579,6 @@ pub fn publication_lab_targets_excluding(
 /// The publication's batch, with the established-session preference
 /// applied.
 ///
-/// Plan 519.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouterInfoPublicationPreference {
     /// The targets to ask: the ones holding an established session, in the
@@ -595,7 +590,7 @@ pub struct RouterInfoPublicationPreference {
 
 /// Applies the established-session preference to one batch.
 ///
-/// Plan 519: i2pd's `IsConnected`
+/// I2pd's `IsConnected`
 /// (`libi2pd/RouterContext.cpp:1502-1521`) and Java's `isEstablished`
 /// (`router/java/src/net/i2p/router/networkdb/kademlia/StoreJob.java:392-410`)
 /// both prefer a peer the router is already connected to, because that is
@@ -636,7 +631,7 @@ pub enum RouterInfoPublicationPlan {
         targets: Vec<RouterHash>,
         /// The encoded RouterInfo the publication publishes.
         ///
-        /// Plan 516: the plan names the **record**, not the store message.
+        /// The plan names the **record**, not the store message.
         /// The store message is composed by the correlator, once per
         /// target, with that target's own minted reply token.
         record: Vec<u8>,
@@ -648,7 +643,7 @@ pub enum RouterInfoPublicationPlan {
 impl RouterInfoPublicationPlan {
     /// Builds the publication plan for a named target set and record.
     ///
-    /// Plan 516: the plan names the **record**, not the store message. The
+    /// The plan names the **record**, not the store message. The
     /// store message is composed by the correlator, once per target, with
     /// that target's own minted reply token.
     pub fn publish(targets: Vec<RouterHash>, record: Vec<u8>) -> Self {
@@ -685,13 +680,13 @@ pub struct RouterInfoPublicationOwner {
     schedule: RouterInfoPublicationSchedule,
     local_hash: RouterHash,
     policy: LookupPolicy,
-    /// Plan 516: the correlator that mints the reply token, composes the
+    /// The correlator that mints the reply token, composes the
     /// store message and holds the bounded attempt book.
     coordinator: PublicationCoordinator,
-    /// Plan 517: the cycle -- the exclusion set of the targets already
+    /// The cycle -- the exclusion set of the targets already
     /// asked, and the confirmation deadline.
     cycle: RouterInfoPublicationCycle,
-    /// Plan 518: the **cycle's record** -- the bytes every rung of the cycle
+    /// The **cycle's record** -- the bytes every rung of the cycle
     /// publishes.
     ///
     /// The record is set once, at the cycle's start, by the composition
@@ -701,7 +696,7 @@ pub struct RouterInfoPublicationOwner {
     /// cannot change under it -- and the correlator's registered record
     /// stays the record the acknowledgement names.
     cycle_record: Option<Vec<u8>>,
-    /// Plan 561: the operator's authorized lab peers, used as a publication
+    /// The operator's authorized lab peers, used as a publication
     /// target **fallback** when the network supplied no floodfill at all.
     ///
     /// Empty on every router that has not listed peers, which is every router
@@ -723,7 +718,7 @@ impl RouterInfoPublicationOwner {
         }
     }
 
-    /// Installs the operator's authorized lab peers (Plan 561).
+    /// Installs the operator's authorized lab peers.
     ///
     /// The set is a **fallback** target list, not a preference: a real
     /// version-gated floodfill always wins, and the set is consulted only when
@@ -735,7 +730,7 @@ impl RouterInfoPublicationOwner {
         self
     }
 
-    /// The lab peers this owner was given (Plan 561).
+    /// The lab peers this owner was given.
     pub fn lab_targets(&self) -> &[RouterHash] {
         &self.lab_targets
     }
@@ -743,7 +738,7 @@ impl RouterInfoPublicationOwner {
     /// Sets the **cycle's record**: the bytes every rung of the cycle
     /// publishes.
     ///
-    /// Plan 518: the composition root calls this once, at the cycle's start,
+    /// The composition root calls this once, at the cycle's start,
     /// with the record it has just re-dated and re-signed. The rungs read it
     /// back through `cycle_record`, so the cycle's record is decided once
     /// and cannot change under the cycle.
@@ -757,7 +752,7 @@ impl RouterInfoPublicationOwner {
 
     /// The **cycle's record**, if the cycle has one.
     ///
-    /// Plan 518: this is what every rung of the cycle publishes. It is
+    /// This is what every rung of the cycle publishes. It is
     /// `None` before the cycle's first batch, and a publication with no
     /// cycle record is refused under its own reason rather than published
     /// from some other copy.
@@ -767,7 +762,7 @@ impl RouterInfoPublicationOwner {
 
     /// The owner's correlator, mutably.
     ///
-    /// Plan 516: the correlator owns the minted tokens and the bounded
+    /// The correlator owns the minted tokens and the bounded
     /// attempt book, so the publication's delivery outcomes and the
     /// inbound acknowledgements are recorded in one place.
     pub fn coordinator_mut(&mut self) -> &mut PublicationCoordinator {
@@ -776,14 +771,14 @@ impl RouterInfoPublicationOwner {
 
     /// Correlates one inbound acknowledgement with the live attempts.
     ///
-    /// Plan 516: an acknowledgement that matches no live attempt is
+    /// An acknowledgement that matches no live attempt is
     /// refused and counted under its own reason. It never confirms
     /// anything, and it is never dropped silently.
     pub fn confirm(&mut self, message_id: u32) -> PublicationConfirmation {
         let outcome = confirm_publication(&mut self.coordinator, message_id);
         self.schedule.record_confirmation(outcome);
         if matches!(outcome, PublicationConfirmation::Confirmed { .. }) {
-            // Plan 517: a confirmation ends the cycle. The reference clears
+            // A confirmation ends the cycle. The reference clears
             // its exclusion set and schedules the next publish at the full
             // interval (`libi2pd/RouterContext.cpp:1321-1328`).
             self.end_cycle();
@@ -813,7 +808,7 @@ impl RouterInfoPublicationOwner {
 
     /// Starts a publication cycle, if none is in progress.
     ///
-    /// Plan 517: a cycle is the ladder of batches one publication makes.
+    /// A cycle is the ladder of batches one publication makes.
     /// Only one cycle is in progress at a time, and a cycle that is already
     /// running is **left alone** -- the periodic tick must not start a
     /// second one over the first.
@@ -843,7 +838,7 @@ impl RouterInfoPublicationOwner {
 
     /// The cycle's next step.
     ///
-    /// Plan 517: the step is runtime-neutral -- it reads the store and the
+    /// The step is runtime-neutral -- it reads the store and the
     /// cycle's own state, and never a clock -- so the whole retry decision
     /// is provable without a socket, a wall clock or a sleep.
     pub fn cycle_step(&self, store: &RouterInfoStore) -> RouterInfoPublicationStep {
@@ -874,7 +869,7 @@ impl RouterInfoPublicationOwner {
             .take(PUBLICATION_FLOODFILLS)
             .take(remaining)
             .collect();
-        // Plan 561: the lab set is a **fallback**, never a displacement. It is
+        // The lab set is a **fallback**, never a displacement. It is
         // consulted only when the network supplied no target at all, so a real
         // floodfill always wins and this rule cannot narrow the search. Every
         // lab candidate still passes the same API-version gate.
@@ -902,7 +897,7 @@ impl RouterInfoPublicationOwner {
 
     /// Records a batch that was sent, and arms the confirmation deadline.
     ///
-    /// Plan 517: the deadline is the reference's
+    /// The deadline is the reference's
     /// `ROUTER_INFO_CONFIRMATION_TIMEOUT` from the moment the batch went
     /// out (`libi2pd/RouterContext.h:37`).
     pub fn record_batch(&mut self, now_ms: u64, targets: &[RouterHash]) {
@@ -934,7 +929,7 @@ impl RouterInfoPublicationOwner {
 
     /// Abandons the awaited batch, so the next one may be asked.
     ///
-    /// Plan 517: a batch the network did not acknowledge within the
+    /// A batch the network did not acknowledge within the
     /// reference's timeout is followed by the next batch, and a batch the
     /// transport refused is followed at once. The **retry** itself is
     /// counted when the next batch is asked, not here, so the counter
@@ -949,7 +944,7 @@ impl RouterInfoPublicationOwner {
 
     /// Ends the cycle: the next period starts a fresh one.
     ///
-    /// Plan 517: a confirmation ends the cycle -- the reference clears its
+    /// A confirmation ends the cycle -- the reference clears its
     /// exclusion set and schedules the next publish at the full interval
     /// (`libi2pd/RouterContext.cpp:1321-1328`).
     pub fn end_cycle(&mut self) {
@@ -958,7 +953,7 @@ impl RouterInfoPublicationOwner {
 
     /// Halts the cycle, keeping the targets it asked for the record.
     ///
-    /// Plan 517: a cycle that reached the reference's bound, or one with
+    /// A cycle that reached the reference's bound, or one with
     /// no eligible target left, is over. Its exclusion set is **kept** so
     /// the targets it asked can be counted, and the next period starts a
     /// fresh cycle.
@@ -1028,11 +1023,11 @@ pub async fn refresh_router_info<R: RngCore>(
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
 ) -> RouterInfoPublicationOutcome {
-    // Plan 515: the attempt's clock reading is taken **before** the send,
+    // The attempt's clock reading is taken **before** the send,
     // so the period stays anchored to the attempt and not to the moment
     // the delivery finished.
     let attempt_ms = clock();
-    // Plan 518: the record is the **cycle's** record, read from the owner,
+    // The record is the **cycle's** record, read from the owner,
     // so the first batch and every rung publish the same bytes.
     let local_record = owner.cycle_record().map(<[u8]>::to_vec);
     let outcome = publish_once(
@@ -1054,7 +1049,7 @@ pub async fn refresh_router_info<R: RngCore>(
 /// Advances the publication cycle: asks the next batch when the awaited
 /// confirmation's deadline has passed.
 ///
-/// Plan 517. The reference asks the next closest floodfill every
+/// The reference asks the next closest floodfill every
 /// `ROUTER_INFO_CONFIRMATION_TIMEOUT` milliseconds
 /// (`libi2pd/RouterContext.cpp:1560`) until one of them acknowledges
 /// (`libi2pd/RouterContext.cpp:1321-1328`) or the exclusion set reaches
@@ -1076,7 +1071,7 @@ pub async fn advance_publication_cycle<R: RngCore>(
         return None;
     }
     let attempt_ms = clock();
-    // Plan 518: the rung publishes the **cycle's** record, read from the
+    // The rung publishes the **cycle's** record, read from the
     // owner. A rung never reads a copy back out of the runtime, so the
     // record the correlator registered at the cycle's start is still the
     // record this rung publishes.
@@ -1104,7 +1099,7 @@ pub async fn advance_publication_cycle<R: RngCore>(
 
 /// Publishes once, without touching the schedule.
 ///
-/// Plan 517: this is where the cycle learns what the attempt's outcome
+/// This is where the cycle learns what the attempt's outcome
 /// means for it. A batch that went **out** is awaited -- the confirmation
 /// deadline is armed and the ladder waits for the answer. A **refused**
 /// delivery is abandoned at once, so the next batch is asked without waiting
@@ -1123,7 +1118,7 @@ async fn publish_once<R: RngCore>(
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
 ) -> RouterInfoPublicationOutcome {
-    // Plan 518: a record the network would refuse is never published. The
+    // A record the network would refuse is never published. The
     // refusal is counted under its own reason, so the fault is visible
     // rather than silent, and it ends the cycle through the same decision
     // every other refusal uses.
@@ -1151,7 +1146,7 @@ async fn publish_once<R: RngCore>(
         RouterInfoPublicationOutcome::Published { .. } => {}
         RouterInfoPublicationOutcome::DeliveryRefused { .. }
         | RouterInfoPublicationOutcome::DeliveryTimedOut { .. } => {
-            // Plan 519: a delivery that was refused, or that did not
+            // A delivery that was refused, or that did not
             // finish inside the publication's own timeout, is abandoned at
             // once, so the ladder moves to the next target.
             owner.abandon_batch(clock());
@@ -1181,7 +1176,7 @@ async fn publish_once_inner<R: RngCore>(
         return RouterInfoPublicationOutcome::RefusedNoTarget;
     };
     let local_hash = *owner.local_hash();
-    // Plan 519: the peers the router is already connected to are read
+    // The peers the router is already connected to are read
     // **outside** the store's lock: the reading is the runtime's own, and
     // the store must not be held for it.
     let established = ssu2_handle.established_peer_hashes();
@@ -1189,7 +1184,7 @@ async fn publish_once_inner<R: RngCore>(
         let Ok(guard) = bootstrap.lock() else {
             return RouterInfoPublicationOutcome::RefusedNoTarget;
         };
-        // Plan 517: the batch is the cycle's next set of targets, and the
+        // The batch is the cycle's next set of targets, and the
         // targets the cycle has already asked are excluded from it.
         let targets = match owner.cycle_step(guard.store()) {
             RouterInfoPublicationStep::Ask(targets) => targets,
@@ -1205,7 +1200,7 @@ async fn publish_once_inner<R: RngCore>(
                 return RouterInfoPublicationOutcome::RefusedNoTarget;
             }
         };
-        // Plan 519: the publication **prefers** a peer it is already
+        // The publication **prefers** a peer it is already
         // connected to, and counts the targets it skipped for want of
         // one.
         //
@@ -1246,7 +1241,7 @@ async fn publish_once_inner<R: RngCore>(
         cancellation,
     )
     .await;
-    // Plan 517: the deadline is armed from the moment the batch went out.
+    // The deadline is armed from the moment the batch went out.
     // The reading is the one taken **after** the send, exactly as the
     // reference arms its resend timer after the publish returns
     // (`libi2pd/RouterContext.cpp:1476`). A batch the transport refused is
@@ -1257,7 +1252,7 @@ async fn publish_once_inner<R: RngCore>(
 
 /// The attempts of one publication, begun against the store.
 ///
-/// Plan 516: the correlator composes each target's `DatabaseStore`, with
+/// The correlator composes each target's `DatabaseStore`, with
 /// that target's own minted reply token on the wire. The attempts are
 /// begun under the store's lock and sent outside it, because a publication
 /// that dials a peer can take seconds and the store must not be held for
@@ -1309,7 +1304,7 @@ pub async fn publish_router_info<R: RngCore>(
         if cancellation.is_cancelled() {
             return RouterInfoPublicationOutcome::Cancelled;
         }
-        // Plan 519: the delivery timeout belongs to the **publication**.
+        // The delivery timeout belongs to the **publication**.
         // The whole attempt -- the session establishment and the send --
         // is bounded by it, so a hung handshake holds neither the
         // transport's loop nor the publication's task.
@@ -1340,7 +1335,7 @@ pub async fn publish_router_info<R: RngCore>(
                 let _ = coordinator.mark_delivery_failed(request_id);
             }
             Err(_) => {
-                // Plan 519: the attempt did not finish inside the
+                // The attempt did not finish inside the
                 // publication's own timeout. It is refused under its own
                 // reason and counted, and the ladder moves on.
                 let _ = coordinator.mark_delivery_failed(request_id);
@@ -1367,11 +1362,11 @@ pub async fn publish_router_info<R: RngCore>(
 
 /// Delivers one attempt's store message to its target.
 ///
-/// Plan 516: the store message was composed by the correlator, so the
+/// The store message was composed by the correlator, so the
 /// wire message carries this target's own minted reply token and the
 /// attempt was already in the bounded book before anything was sent.
 ///
-/// Plan 519: the attempt is bounded by the publication's own delivery
+/// The attempt is bounded by the publication's own delivery
 /// timeout, so it can never hold the publication's task.
 #[allow(clippy::too_many_arguments)]
 async fn deliver_publication_attempt<R: RngCore>(
@@ -1399,7 +1394,7 @@ async fn deliver_publication_attempt<R: RngCore>(
             crate::service_product::DestinationDialPurpose::CreatorRouterInfoPublication,
             dial_timeout,
             qualification_profile,
-            // Plan 557: the publication task is not given the public-dial
+            // The publication task is not given the public-dial
             // grant, so its dial stays on the profile's own scope.
             false,
             cancellation,

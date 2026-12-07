@@ -1,4 +1,4 @@
-//! Composition owner for the Plan 104 NetDB cache loader and SU3 reseed
+//! Composition owner for the NetDB cache loader and SU3 reseed
 //! ingestion.
 //!
 //! `i2pr-netdb-persist` owns the seam between the bounded raw-byte cache
@@ -12,10 +12,10 @@
 //! - [`cache_loader`] loads and revalidates cached RouterInfo bytes
 //!   into a `RouterInfoStore`.
 //! - [`reseed_ingest`] ingests verified SU3/reseed bytes through the
-//!   Plan 103 validator into a `RouterInfoStore`.
+//!   Validator into a `RouterInfoStore`.
 //! - [`floodfill_records`] provides a versioned/checksummed durable envelope; every restored
 //!   payload must be decoded and revalidated, and restored provenance narrows to replica.
-//! - [`routing_table`] persists the Plan 489 floodfill-indexed routing table as a bounded,
+//! - [`routing_table`] persists the floodfill-indexed routing table as a bounded,
 //!   sanitized, digest-framed projection. The table is derived state: a missing, corrupt or
 //!   expired projection is discarded and the router rebuilds the table through exploration.
 //!

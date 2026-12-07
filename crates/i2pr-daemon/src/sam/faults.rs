@@ -1,4 +1,4 @@
-//! Plan 151 §8 — deterministic pre-start delivery fault seam.
+//! Deterministic pre-start delivery fault seam.
 //!
 //! The localhost SAM product delivers Streaming packets between two
 //! in-process destination bridges through

@@ -1,6 +1,6 @@
-//! Plan 110 multi-record short tunnel-build construction surface.
+//! Multi-record short tunnel-build construction surface.
 //!
-//! Plan 110 §6-§17 own the typed representation, fake-record
+//! §17 own the typed representation, fake-record
 //! construction, raw-ChaCha20 per-record transform, creator request
 //! preprocessing, deterministic per-hop processing, creator reply
 //! postprocessing, exact STBM/OTBRM one-byte-count payload codec,
@@ -25,8 +25,8 @@
 //! - `preprocess_creator_request` that applies the iterative
 //!   symmetric ChaCha20 transforms required so each real hop only
 //!   sees its own record at its stage;
-//! - [`MessageHopProcessor`] (the Plan 110 replacement for the
-//!   Plan 109 single-record `DeterministicResponder`) that scans a
+//! - [`MessageHopProcessor`] (the replacement for the
+//!   Single-record `DeterministicResponder`) that scans a
 //!   multi-record payload, opens its own request, seals a reply,
 //!   and transforms every other record once;
 //! - [`CreatorReplyPostprocessor`] that undoes the accumulated
@@ -652,7 +652,7 @@ fn sha256_of(input: &[u8]) -> [u8; 32] {
 /// Validates the canonical remote-hop role topology for a short
 /// tunnel build. This shared helper is used by both the public
 /// multi-record builder and the high-level state-machine path so a
-/// caller cannot bypass Plan 112's direction/role boundary by using
+/// caller cannot bypass the direction/role boundary by using
 /// the lower-level API directly.
 pub(crate) fn validate_role_topology(
     direction: TunnelDirection,
@@ -865,7 +865,7 @@ pub fn prepare_short_build_message<R: CryptoRng + RngCore>(
     }
     let roles: Vec<HopRole> = path_hops.iter().map(|hop| hop.role).collect();
     validate_role_topology(direction, &roles)?;
-    // Plan 114 §4.4: enforce the intermediate tunnel-id
+    // Enforce the intermediate tunnel-id
     // forwarding chain at the lower-level API so callers cannot
     // bypass the high-level invariant by going through
     // `MultiRecordHopSpec` directly.
@@ -1240,7 +1240,7 @@ pub struct ProcessedHopResult {
 }
 
 /// Standalone message-level hop processor. The processor is the
-/// Plan 110 replacement for the Plan 109 single-record
+/// Replacement for the single-record
 /// `DeterministicResponder`; it consumes one decoded STBM payload,
 /// finds the slot whose 16-byte hash prefix matches the hop
 /// identity, opens the hop's own request, derives layer keys, seals
@@ -1287,7 +1287,7 @@ impl MessageHopProcessor {
             hop_static_priv,
             hop_identity.as_bytes(),
         )?;
-        // Plan 111 defect 7: the authenticated hop role is
+        // Defect 7: the authenticated hop role is
         // decoded from the request plaintext rather than flattened
         // to participant.
         let decoded_record = ShortRequestRecord::decode(opened.plaintext.as_ref())
@@ -1377,7 +1377,7 @@ impl CreatorReplyPostprocessor {
                 )?;
             }
         }
-        // Inbound originator-fake handling (Plan 188).
+        // Inbound originator-fake handling.
         //
         // The originator fake is privacy padding that hides the real
         // hop count, exactly like padding fakes (which are already
@@ -1749,7 +1749,7 @@ mod tests {
 
     #[test]
     fn chacha20_transform_nonzero_slot_changes_iv() {
-        // Plan 111 defect 3: a nonzero slot byte at offset 4 must
+        // Defect 3: a nonzero slot byte at offset 4 must
         // produce a different first keystream block from a zero
         // slot byte; the transform must not place the slot byte at
         // offset 11. The first keystream block difference is
@@ -1818,7 +1818,7 @@ mod tests {
     #[test]
     fn role_aware_processor_decodes_authenticated_role() {
         let mut rng = ChaCha8Rng::seed_from_u64(0xCAFE_F00D);
-        // Plan 111 defect 7: the per-hop processor must decode
+        // Defect 7: the per-hop processor must decode
         // the role from the authenticated request plaintext
         // rather than flatten to participant. An OBEP role in the
         // authenticated plaintext must surface as
@@ -2134,7 +2134,7 @@ mod tests {
             canonical_index: 0,
             router_hash: &Hash::from_bytes([0x10_u8; 32]),
             static_encryption_key: &[0xAA_u8; 32],
-            // Plan 112 §6: this outbound test uses a remote
+            // This outbound test uses a remote
             // participant first; the creator is not represented by
             // an inbound-gateway remote-hop role.
             role: HopRole::Participant,
@@ -2248,7 +2248,7 @@ mod tests {
                 router_hash: &hop_hashes[index],
                 static_encryption_key: &hop_keys[index],
                 role: roles[index],
-                // Plan 114 §4.4: every intermediate hop's
+                // Every intermediate hop's
                 // `next_tunnel` equals the following hop's
                 // `receive_tunnel`. The terminal hop's
                 // `next_tunnel` is the explicit reply tunnel id
@@ -2382,7 +2382,7 @@ mod tests {
 
     #[test]
     fn verify_originator_fake_rejects_tampered_bytes() {
-        // Plan 112 §7: the public production inbound builder is
+        // The public production inbound builder is
         // gated behind the typed reconciliation error. The
         // component-level verification primitive remains
         // testable without bypassing the gate. Mutate a single
@@ -2413,7 +2413,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase B: the lower-level multi-record builder
+    /// Phase B: the lower-level multi-record builder
     /// rejects inconsistent intermediate tunnel-id chains when
     /// `MultiRecordHopSpec` values are supplied directly. A
     /// caller must not be able to bypass the high-level invariant

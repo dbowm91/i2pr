@@ -1,6 +1,6 @@
-//! Plan 552 — the publication refusal names the class that lapsed.
+//! The publication refusal names the class that lapsed.
 //!
-//! Plan 550 measured nineteen floodfill withdrawals in ninety-five
+//! Measured nineteen floodfill withdrawals in ninety-five
 //! minutes and could not say **which** corroboration class had gone:
 //! the snapshot carried a count, and the withdrawal line carried the
 //! categorical reasons. The two candidate causes -- a peer test that

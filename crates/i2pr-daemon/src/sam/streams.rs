@@ -1,14 +1,14 @@
-//! Plan 138 / Plan 139 / Plan 143 SAM 3.1 STREAM bridge runtime
+//! / Plan 139 / Plan 143 SAM 3.1 STREAM bridge runtime
 //! surface.
 //!
-//! Plan 143 replaces the captured-outbound test seam with the
+//! Replaces the captured-outbound test seam with the
 //! full Plan 129 local destination product path. Each SAM
 //! destination owns one [`SamDestinationBridge`] backed by the
 //! production destination runtime: signed LeaseSet2, signed
 //! ECIES session manager, destination dispatcher, destination
 //! routing, the `StreamingManager`, and the
 //! outbound tunnel role. The bridge keeps the per-stream task
-//! lock brief and replaces the plan-138 `record_captured` /
+//! lock brief and replaces the `record_captured` /
 //! `adapter_send` test seam with a real
 //! [`i2pr_client::deliver`] call.
 //!
@@ -58,7 +58,7 @@ use crate::sam::SamServiceError;
 /// only a safety belt under failure.
 pub const MAX_BRIDGE_DIAGNOSTIC_QUEUE: usize = 1024;
 
-/// Plan 143 removed the captured-outbound test seam. The diagnostic
+/// Removed the captured-outbound test seam. The diagnostic
 /// counter below preserves bounded observability without retaining
 /// application payloads or destination-bearing transport requests.
 #[derive(Clone, Debug, Default)]
@@ -120,7 +120,7 @@ impl BridgeDiagnostics {
         self.inbound_observations
     }
 
-    /// Plan 478 garlic-arrival attribution: folds one router-inbound
+    /// Garlic-arrival attribution: folds one router-inbound
     /// dispatch report into the cumulative outcome counters. Counts
     /// only — no identities, keys, payloads, or rejection strings.
     /// Existing `inbound_dispatched` / `inbound_observations` calls
@@ -160,7 +160,7 @@ impl BridgeDiagnostics {
     }
 }
 
-/// Plan 212 §4 — router-backed per-service Destination network
+/// Router-backed per-service Destination network
 /// state.
 ///
 /// `SamLocalProductFabric` remains the explicitly local/co-owned
@@ -322,7 +322,7 @@ impl RouterDestinationNetworkState {
     }
 }
 
-/// Plan 212 §14 — read-only diagnostic summary for router-backed
+/// Read-only diagnostic summary for router-backed
 /// state. Exposes only service id-neutral counts/ids/expiry; never
 /// secret material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -337,14 +337,14 @@ pub struct RouterNetworkSummary {
     pub inbound_expires_at_ms: u64,
     /// Number of leases in the installed real local LS2.
     ///
-    /// Plan 213 §E2 — the qualification driver derives the
+    /// The qualification driver derives the
     /// real-lease-count fact from this typed field instead of
     /// asserting a literal success.
     pub lease_count: usize,
     /// Whether every installed inbound receive id currently
     /// resolves to a registered inbound tunnel owner.
     ///
-    /// Plan 213 §E2 — filled by the manager (which owns the
+    /// Filled by the manager (which owns the
     /// inbound-owner registry), not by the bridge. The bridge
     /// leaves the default `false`; see
     /// `ServiceTunnelManager::service_router_network_summary`.
@@ -363,7 +363,7 @@ impl RouterNetworkSummary {
     }
 }
 
-/// Plan 212 §14 — outcome of draining authenticated destination
+/// Outcome of draining authenticated destination
 /// payloads into canonical Streaming.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RouterInboundDispatchReport {
@@ -391,7 +391,7 @@ pub struct RouterInboundDispatchReport {
     /// dequeued).
     pub streaming_rejected: usize,
     /// Number of repliable/raw datagram payloads authenticated
-    /// and queued on the bridge datagram manager (Plan 291).
+    /// and queued on the bridge datagram manager.
     pub datagrams_accepted: usize,
 }
 
@@ -440,37 +440,37 @@ pub struct SamDestinationBridge {
     receiver_session: EciesSessionManager,
     receiver_routing: DestinationRouting,
     receiver_streaming: StreamingManager,
-    /// Plan 291: connectionless repliable/raw datagram manager. A
+    /// Connectionless repliable/raw datagram manager. A
     /// single manager serves both directions because datagrams
     /// carry no connection state (no initiator/mirror split).
     datagrams: i2pr_client::datagram::DatagramManager,
     receiver_lease_set2_store: LeaseSet2Store,
     receiver_now_seconds: u32,
     diagnostics: BridgeDiagnostics,
-    /// Plan 147 §10: test-only inbound-tunnel factory used by the
+    /// Test-only inbound-tunnel factory used by the
     /// per-destination runtime driver to construct a fresh
     /// `EstablishedTunnel` per delivery. Production deployments
     /// install a real inbound-tunnel pool here.
     inbound_tunnel_factory: Option<Arc<dyn InboundTunnelFactory>>,
-    /// Plan 212 §4/§6 — optional router-backed network state for
+    /// /§6 — optional router-backed network state for
     /// remote-capable service Destinations. `None` for local-only
     /// / co-owned traffic (which keeps using `SamLocalProductFabric`
     /// material). Remote compose must explicitly select this state
     /// and fail closed when it is missing or expired; it must never
     /// fall back to the local fabric.
     router_network: Option<RouterDestinationNetworkState>,
-    /// Plan 487 WP3 — one-shot latch for the live DATA-phase stall
+    /// One-shot latch for the live DATA-phase stall
     /// attribution. The close receipt cannot serve that purpose: by the
     /// time the pump finishes, the session teardown has already
     /// removed the destination bridge, so every delta reads zero by
     /// construction. The live receipt is emitted at most once per
     /// destination, while the state is still readable.
     data_phase_stall_reported: bool,
-    /// Plan 487 WP3 — the monotonic time at which this destination's
+    /// The monotonic time at which this destination's
     /// streaming connection first reached the established state, used
     /// to bound the stall window before the live attribution fires.
     established_since_ms: Option<u64>,
-    /// Plan 487 WP3 — the number of application payload bytes the
+    /// The number of application payload bytes the
     /// ACCEPT-side pump has actually handed to the application.
     ///
     /// This is the **delivery** stage's own counter: it separates "the
@@ -512,11 +512,11 @@ impl SamDestinationBridge {
     /// Builds the sender-side bridge plus the receiver-side mirror for one
     /// destination using an existing `Arc<DestinationIdentity>` allocation.
     ///
-    /// Plan 149 §3 Option A: the SAM service builds one secret allocation
+    /// Option A: the SAM service builds one secret allocation
     /// per logical destination and shares the `Arc` with the destination
     /// runtime. The bridge never reconstructs a second private identity.
     ///
-    /// Plan 292: the streaming profile selects the window/ACK
+    /// The streaming profile selects the window/ACK
     /// configuration for both managers (balanced default, interactive
     /// for latency-sensitive service tunnels).
     pub fn with_shared_identity(
@@ -562,7 +562,7 @@ impl SamDestinationBridge {
         receiver_dispatcher
             .bind_destination_hash(identity.id(), identity.id().as_netdb_key())
             .expect("destination hash bind");
-        // Plan 213 corrective: the canonical dispatcher serves the
+        // Corrective: the canonical dispatcher serves the
         // router-backed inbound path
         // (`dispatch_router_garlic_to_canonical_streaming` drains
         // `pop_payload` from it). It needs the same local
@@ -617,9 +617,9 @@ impl SamDestinationBridge {
         self.outbound_role.as_ref()
     }
 
-    /// Plan 208 — mutable accessor for the per-destination outbound
+    /// Mutable accessor for the per-destination outbound
     /// role. Production compose paths (`bridge_to_peer` and the
-    /// Plan 208 remote-route helper) own the swap-and-restore cycle
+    /// Remote-route helper) own the swap-and-restore cycle
     /// that consumes the role by move; the accessor is only used
     /// inside the daemon, never exposed over the public API.
     pub fn outbound_role_mut(&mut self) -> Option<&mut DestinationOutboundRole> {
@@ -664,7 +664,7 @@ impl SamDestinationBridge {
 
     /// Returns the bridge's connectionless datagram manager. The
     /// manager authenticates inbound repliable datagrams and queues
-    /// raw media events for the owning service runtime (Plan 291).
+    /// raw media events for the owning service runtime.
     pub fn datagrams(&self) -> &i2pr_client::datagram::DatagramManager {
         &self.datagrams
     }
@@ -687,13 +687,13 @@ impl SamDestinationBridge {
         let _ = self.receiver_streaming.poll_acks(now_ms);
     }
 
-    /// Plan 487 WP3 — records application payload bytes handed to the
+    /// Records application payload bytes handed to the
     /// application by the pump.
     pub(crate) fn note_app_bytes_drained(&mut self, bytes: usize) {
         self.app_bytes_drained = self.app_bytes_drained.saturating_add(bytes as u64);
     }
 
-    /// Plan 487 WP3 — records the monotonic time at which this
+    /// Records the monotonic time at which this
     /// destination's streaming connection first reached the
     /// established state. The first observation wins; a later
     /// re-establishment does not reset the window.
@@ -703,7 +703,7 @@ impl SamDestinationBridge {
         }
     }
 
-    /// Plan 487 WP3 — the live DATA-phase stall snapshot for one
+    /// The live DATA-phase stall snapshot for one
     /// destination, or `None` when the destination is not stalled.
     ///
     /// A destination is *stalled* when the receiver mirror owns an
@@ -738,7 +738,7 @@ impl SamDestinationBridge {
         Some(self.build_data_phase_stall_snapshot(now_ms, ack_egress))
     }
 
-    /// Plan 487 WP3 — the **terminal** live DATA-phase stall snapshot:
+    /// The **terminal** live DATA-phase stall snapshot:
     /// the same four stages, read at the moment the data phase ends
     /// instead of after a bounded window.
     ///
@@ -784,7 +784,7 @@ impl SamDestinationBridge {
         Some(self.build_data_phase_stall_snapshot(now_ms, ack_egress))
     }
 
-    /// Plan 487 WP3 — reads the four DATA-phase stages from their own
+    /// Reads the four DATA-phase stages from their own
     /// counters. Every stage is read from the counter that owns it; no
     /// stage is inferred from another.
     fn build_data_phase_stall_snapshot(
@@ -858,9 +858,9 @@ impl SamDestinationBridge {
     }
 
     /// Installs the per-destination inbound-tunnel factory used by
-    /// the Plan 147 runtime driver. The factory is called once per
+    /// the runtime driver. The factory is called once per
     /// outbound `TransportSendRequest`; each call returns a fresh
-    /// `EstablishedTunnel` because the Plan 129 local seam
+    /// `EstablishedTunnel` because the local seam
     /// consumes its argument. Returns the previous factory, if any.
     pub fn install_inbound_tunnel_factory(
         &mut self,
@@ -893,7 +893,7 @@ impl SamDestinationBridge {
         self.lease_set2.is_some() && self.outbound_role.is_some()
     }
 
-    /// Plan 210 §E — runs the canonical
+    /// Runs the canonical
     /// [`i2pr_client::StreamingDestinationAdapter::send`] against the
     /// bridge's **real** mutable state without swapping in any
     /// placeholder routing / session / outbound role. The borrow
@@ -953,7 +953,7 @@ impl SamDestinationBridge {
         .map_err(|error| error.to_string())
     }
 
-    /// Plan 210 §G — decodes one recovered standard I2NP envelope
+    /// Decodes one recovered standard I2NP envelope
     /// recovered from a remote `TunnelData` cell, runs the bridge's
     /// canonical `DestinationDispatcher::dispatch_garlic_envelope`
     /// against the canonical `EciesSessionManager` + identity +
@@ -1000,7 +1000,7 @@ impl SamDestinationBridge {
         // dispatcher using the canonical session_manager + identity
         // + lease_set2_store. The dispatcher authenticates the
         // ECIES session, classifies the inbound payload blocks
-        // (Plan 127 order), and binds any validated remote
+        //, and binds any validated remote
         // LeaseSet2 to the canonical outbound routing pipeline.
         let local_id = self.identity.id();
         let local_static_secret = *self.identity.static_secret_bytes();
@@ -1036,15 +1036,15 @@ impl SamDestinationBridge {
         }
     }
 
-    /// Plan 210 §G — read-only accessor for the bridge's diagnostic
+    /// Read-only accessor for the bridge's diagnostic
     /// surface. The production composition reads this value before
-    /// and after a Garlic dispatch so the Plan 210 §14 tests can
+    /// and after a Garlic dispatch so the §14 tests can
     /// observe a typed counter delta.
     pub fn diagnostics_snapshot(&self) -> &BridgeDiagnostics {
         &self.diagnostics
     }
 
-    /// Plan 212 §6 — installs router-backed network state onto the
+    /// Installs router-backed network state onto the
     /// service bridge.
     ///
     /// Fail-closed rules:
@@ -1097,7 +1097,7 @@ impl SamDestinationBridge {
         Ok(())
     }
 
-    /// Plan 212 §6 — explicit replacement path. Fails when no state
+    /// Explicit replacement path. Fails when no state
     /// is installed or when the replacement belongs to a different
     /// Destination identity or is already expired.
     #[allow(dead_code)]
@@ -1115,13 +1115,13 @@ impl SamDestinationBridge {
         Ok(self.router_network.replace(material))
     }
 
-    /// Plan 212 §6 — removes router-backed state. Returns the
+    /// Removes router-backed state. Returns the
     /// removed state, if any. Local/co-owned material is untouched.
     pub(crate) fn clear_router_network_state(&mut self) -> Option<RouterDestinationNetworkState> {
         self.router_network.take()
     }
 
-    /// Plan 212 §6 — returns true when router-backed state is
+    /// Returns true when router-backed state is
     /// installed and unexpired at `now_ms`.
     pub(crate) fn has_router_network_state(&self, now_ms: u64) -> bool {
         self.router_network
@@ -1129,7 +1129,7 @@ impl SamDestinationBridge {
             .is_some_and(|state| !state.is_expired(now_ms))
     }
 
-    /// Plan 212 §6 — read-only diagnostic summary. Exposes only
+    /// Read-only diagnostic summary. Exposes only
     /// destination hash, receive tunnel ids count, expiry, and
     /// counts; never secret material.
     pub(crate) fn router_network_summary(&self) -> Option<RouterNetworkSummary> {
@@ -1150,7 +1150,7 @@ impl SamDestinationBridge {
         })
     }
 
-    /// Plan 212 §6 — returns the installed inbound receive ids, if
+    /// Returns the installed inbound receive ids, if
     /// any. Used by production provisioning to register
     /// `register_inbound_tunnel_owner` for every live receive id.
     pub(crate) fn router_inbound_receive_ids(&self) -> Vec<u32> {
@@ -1269,7 +1269,7 @@ impl SamDestinationBridge {
         Ok(())
     }
 
-    /// Plan 212 §13 — clones the router-backed signed LS2 for
+    /// Clones the router-backed signed LS2 for
     /// server-side publication. Returns `None` when no
     /// router-backed state is installed. The LS2 is public
     /// material (destination + leases + signature); no secret
@@ -1280,7 +1280,7 @@ impl SamDestinationBridge {
             .and_then(|state| state.lease_set2.clone())
     }
 
-    /// Plan 212 §12 — borrows the router-backed outbound role for
+    /// Borrows the router-backed outbound role for
     /// NetDB lookup/publication composition. Returns `None` when
     /// no router-backed state is installed. The borrow never moves
     /// the role; installation ownership stays with the service
@@ -1301,7 +1301,7 @@ impl SamDestinationBridge {
         None
     }
 
-    /// Plan 212 §11 — installs a validated remote LeaseSet2 into
+    /// Installs a validated remote LeaseSet2 into
     /// the router-backed routing state (never the local fabric
     /// routing). Fails when router-backed state is missing or
     /// expired.
@@ -1317,7 +1317,7 @@ impl SamDestinationBridge {
         if state.is_expired(now_ms) {
             return Err("router-backed network state expired (NoTunnelMaterial)".to_owned());
         }
-        // Plan 213 corrective: mirror the validated reference LS2
+        // Corrective: mirror the validated reference LS2
         // into the bridge-level sender-resolution directory. The
         // router-state routing store drives outbound composition,
         // but `dispatch_router_garlic_to_canonical_streaming` resolves
@@ -1331,7 +1331,7 @@ impl SamDestinationBridge {
             .map_err(|error| error.to_string())
     }
 
-    /// Plan 213 — returns the validated remote LeaseSet2 the
+    /// Returns the validated remote LeaseSet2 the
     /// authenticated inbound path mirrored into the bridge-level
     /// sender-resolution directory (`install_remote_lease_set2_into_router_state`),
     /// keyed by NetDB destination hash. The production remote route
@@ -1346,7 +1346,7 @@ impl SamDestinationBridge {
         self.lease_set2_store.get(key).cloned()
     }
 
-    /// Plan 212 §11 — runs the canonical
+    /// Runs the canonical
     /// [`StreamingDestinationAdapter::send`] explicitly against
     /// router-backed state (never the local fabric fields).
     ///
@@ -1406,7 +1406,7 @@ impl SamDestinationBridge {
     }
 }
 
-/// Plan 486 — which `StreamingManager` owns one dequeued inbound
+/// Which `StreamingManager` owns one dequeued inbound
 /// payload. The canonical manager owns outbound SYN state; the
 /// receiver mirror owns the inbound listener surface that STREAM
 /// ACCEPT and FORWARD drain.
@@ -1416,7 +1416,7 @@ pub(crate) enum InboundStreamingTarget {
     Mirror,
 }
 
-/// Plan 486 — how one dequeued payload settled, so the drain loop
+/// How one dequeued payload settled, so the drain loop
 /// can attribute it without re-matching the adapter outcome.
 enum DequeuedPayloadOutcome {
     StreamingAccepted,
@@ -1424,8 +1424,8 @@ enum DequeuedPayloadOutcome {
     DatagramAccepted,
 }
 
-/// Plan 486 — waiter-scoped inbound-SYN classification. Server
-/// profiles always feed the receiver mirror (Plan 213, unchanged).
+/// Waiter-scoped inbound-SYN classification. Server
+/// profiles always feed the receiver mirror.
 /// Client profiles feed the mirror only when a STREAM ACCEPT waiter
 /// is parked for the destination AND the payload has the inbound-SYN
 /// shape (SYNCHRONIZE set, originator stream ids); every other
@@ -1454,14 +1454,14 @@ pub(crate) fn classify_inbound_streaming_target(
     }
 }
 
-/// Plan 487 WP3 — the bounded window after the streaming connection
+/// The bounded window after the streaming connection
 /// reaches the established state before the live stall attribution is
 /// emitted. The window must be long enough for a healthy data phase
 /// to deliver, and short enough that the receipt is still inside the
 /// driver's read timeout.
 pub(crate) const DATA_PHASE_STALL_WINDOW_MS: u64 = 20_000;
 
-/// Plan 487 WP3 — the live DATA-phase stall snapshot: the four
+/// The live DATA-phase stall snapshot: the four
 /// stages, each read from its own counter, plus the per-manager
 /// ingress split that separates "the DATA never arrived" from "the
 /// DATA arrived in the wrong manager".
@@ -1492,7 +1492,7 @@ pub(crate) struct DataPhaseStallSnapshot {
     pub(crate) ack_egress_dropped: u64,
 }
 
-/// Plan 487 WP2 — logs one four-stage DATA-phase attribution receipt.
+/// Logs one four-stage DATA-phase attribution receipt.
 ///
 /// The local-only (SAM-side) and the router-network (service-side)
 /// driver each own a destination's streaming state in their own mode,
@@ -1537,7 +1537,7 @@ pub(crate) fn log_data_phase_stall_attribution(snapshot: &DataPhaseStallSnapshot
     );
 }
 
-/// Plan 487 WP3 — the shape of one already garlic-authenticated
+/// The shape of one already garlic-authenticated
 /// inbound payload, as a single bounded peek.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboundPayloadShape {
@@ -1555,7 +1555,7 @@ pub(crate) enum InboundPayloadShape {
     Other,
 }
 
-/// Plan 487 WP3 — bounded shape peek over an already garlic
+/// Bounded shape peek over an already garlic
 /// authenticated inner I2NP short-transport message. Requires the
 /// I2NP Data body and the I2CP streaming-protocol envelope, and
 /// applies the manager's own originator-SYN rule (SYNCHRONIZE set,
@@ -1606,14 +1606,14 @@ fn inbound_payload_shape(payload_bytes: &[u8]) -> InboundPayloadShape {
 }
 
 impl SamDestinationBridge {
-    /// Plan 486 — routes one already-dequeued inbound payload to
+    /// Routes one already-dequeued inbound payload to
     /// its owning `StreamingManager` (waiter-scoped per
     /// [`classify_inbound_streaming_target`]) and feeds it through
     /// [`StreamingDestinationAdapter::receive`]. Extracted verbatim
     /// from the drain loop so the routing decision is unit-testable
     /// without ECIES/garlic material; the loop only attributes the
     /// returned outcome.
-    /// Plan 487 WP3 — the manager that owns one local receive stream
+    /// The manager that owns one local receive stream
     /// id.
     ///
     /// An accepted (inbound) connection lives in the receiver mirror;
@@ -1641,14 +1641,14 @@ impl SamDestinationBridge {
         None
     }
 
-    /// Plan 487 WP3 — resolves the manager that owns one inbound
+    /// Resolves the manager that owns one inbound
     /// payload.
     ///
     /// An established-phase packet (DATA, ACK, CLOSE, RESET, SYN-ACK)
     /// belongs to a connection that already exists, so it is routed to
     /// that connection's owner.
     ///
-    /// Plan 486's waiter-scoped rule moved only the inbound SYN to the
+    /// 'S waiter-scoped rule moved only the inbound SYN to the
     /// mirror and kept profile routing for every other packet. That
     /// mis-routed the inbound DATA of an accepted connection to the
     /// canonical manager, where no application reads it: the payload
@@ -1710,7 +1710,7 @@ impl SamDestinationBridge {
                 destination_port,
                 payload,
             }) => {
-                // Plan 291: repliable datagrams authenticate
+                // Repliable datagrams authenticate
                 // here; raw datagrams bound-check here. Either
                 // rejection counts against the datagram path,
                 // never the streaming path.
@@ -1735,7 +1735,7 @@ impl SamDestinationBridge {
         }
     }
 
-    /// Plan 212 §14 — decodes one recovered standard I2NP Garlic
+    /// Decodes one recovered standard I2NP Garlic
     /// envelope against router-backed ECIES/session/routing state,
     /// drains every authenticated destination payload via
     /// `DestinationDispatcher::pop_payload(local_destination)`, and
@@ -1882,7 +1882,7 @@ impl SamDestinationBridge {
             self.diagnostics.record_dispatch_report(&report);
             return Ok(report);
         };
-        // Plan 478 handshake attribution: snapshot the target
+        // Handshake attribution: snapshot the target
         // manager's SYN-response accounting around the payload drain
         // so arrival (`observed`) and acceptance (`accepted`) are
         // distinguished by source-owned counts.
@@ -2047,7 +2047,7 @@ impl SamDestinationHandle {
     }
 
     /// Installs the per-destination inbound-tunnel factory used by
-    /// the Plan 147 runtime driver.
+    /// the runtime driver.
     pub fn install_inbound_tunnel_factory(
         &self,
         factory: Arc<dyn InboundTunnelFactory>,
@@ -2066,7 +2066,7 @@ impl SamDestinationHandle {
 #[derive(Default)]
 pub struct SamDestinations {
     by_id: HashMap<DestinationId, SamDestinationHandle>,
-    /// Plan 144: peer-destination-hash -> local-destination-id reverse
+    /// Peer-destination-hash -> local-destination-id reverse
     /// index. Lets the per-stream raw byte bridge look up the peer
     /// bridge from a SAM `TransportSendRequest.destination_hash`
     /// without scanning every bridge.
@@ -2102,7 +2102,7 @@ impl SamDestinations {
     ) -> SamDestinationHandle {
         let peer_hash = bridge.identity_destination_hash();
         let handle = SamDestinationHandle::new(bridge);
-        // Plan 144: the per-stream raw byte bridge uses the
+        // The per-stream raw byte bridge uses the
         // `destination_hash` carried on every `TransportSendRequest`
         // to route outbound traffic to the correct peer. Map both keys
         // so a single `install` call wires the reverse index.
@@ -2116,7 +2116,7 @@ impl SamDestinations {
         handle
     }
 
-    /// Plan 180 §3 install path: accepts a pre-built
+    /// Install path: accepts a pre-built
     /// [`SamDestinationHandle`] instead of consuming the bridge by
     /// value. Used when the same bridge handle is shared with the
     /// staged `ServiceRuntime` and the manager-level mirror.
@@ -2437,7 +2437,7 @@ fn checkout_delivery(
 
 /// Moves checked-out delivery fields back into their owning bridges.
 ///
-/// Plan 149 §7: the receiver routing was extracted from the peer's
+/// The receiver routing was extracted from the peer's
 /// CANONICAL `routing` field, so the modified routing (with the
 /// freshly installed remote LeaseSet2) must land back in the
 /// canonical field. The original `receiver_routing` mirror field
@@ -2571,7 +2571,7 @@ pub fn bridge_to_peer<R: CryptoRng + RngCore>(
 /// Drives a same-remote batch of `TransportSendRequest`s from one
 /// bridge into the peer bridge's receiver mirror as one bundled New
 /// Session Reply when the destination's reply-bundling policy enables
-/// it (Plan 296).
+/// it.
 ///
 /// The swap discipline, carrier contract, and diagnostics recording
 /// match [`bridge_to_peer`]; only payload assembly differs (one
@@ -2670,7 +2670,7 @@ fn empty_dispatcher() -> DestinationDispatcher {
 /// Factory trait that constructs a fresh inbound `EstablishedTunnel`
 /// for the bridge's destination. The runtime driver calls this
 /// once per outbound `TransportSendRequest`; each call returns a
-/// new tunnel because the Plan 129 local seam consumes its
+/// new tunnel because the local seam consumes its
 /// argument. Production deployments bind a real inbound-tunnel
 /// pool here; tests bind the deterministic fixture
 /// `established_inbound(seed)` builder.
@@ -2695,7 +2695,7 @@ pub enum InboundTunnelBuildError {
 /// `(DestinationId, SigningPublicKey, StaticPublicKey)` triple.
 /// Retained for backwards compatibility with the Plan 138
 /// test seam. Only X25519/type-4 Destinations carry the static key
-/// directly; ElGamal/type-0 Destinations (Plan 223) return
+/// directly; ElGamal/type-0 Destinations return
 /// `StaticPublicKeyLength` so the caller resolves the active X25519 key
 /// via the local LeaseSet2 directory instead of the Destination field.
 pub fn decode_destination_triple(
@@ -2732,7 +2732,7 @@ pub fn decode_destination_triple(
 /// `(DestinationId, SigningPublicKey)` pair without requiring the
 /// Destination encryption field to carry the X25519 static key.
 ///
-/// Plan 223: router-owned Destinations use ElGamal/type-0 legacy identity
+/// Router-owned Destinations use ElGamal/type-0 legacy identity
 /// material (256-byte filler) while the active X25519 key lives in
 /// Standard LS2. STREAM CONNECT resolves that key via the local LS2
 /// directory; this helper supplies the id + signing key for both shapes.
@@ -2937,7 +2937,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn parked_client_syn_reaches_mirror_backlog() {
-        // Plan 486 WP1 lane shape: GenericClient-profiled bridge
+        // Lane shape: GenericClient-profiled bridge
         // (`is_server = false`), mirror wildcard bound exactly as
         // `execute_stream_accept` binds it, stock-shaped inbound SYN
         // (wire destination port 0), ACCEPT waiter parked.
@@ -3003,7 +3003,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn parked_client_synack_stays_canonical() {
-        // Plan 486 forward-guard: with an ACCEPT waiter parked, only
+        // Forward-guard: with an ACCEPT waiter parked, only
         // inbound SYNs move. A SYN-ACK answering the canonical
         // outbound CONNECT keeps profile routing so the working
         // forward leg never migrates.
@@ -3091,7 +3091,7 @@ mod router_network_bridge_tests {
     #[test]
     fn server_profile_ignores_parked_flag() {
         // Server profiles feed the mirror with or without a waiter
-        // (Plan 213, unchanged by the waiter-scoped rule).
+        //.
         let (recipient, mut bridge) = plan486_bridge();
         bridge
             .receiver_streaming_mut()
@@ -3140,7 +3140,7 @@ mod router_network_bridge_tests {
         assert_eq!(bridge.streaming().syn_ingress().observed, 0);
     }
 
-    /// Plan 487 WP3 — builds the inner-I2NP bytes a peer would send
+    /// Builds the inner-I2NP bytes a peer would send
     /// for one established-phase DATA packet on `local_receive_stream_id`.
     fn plan487_inner_i2np_data_bytes(
         local_receive_stream_id: u32,
@@ -3180,7 +3180,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn established_phase_data_reaches_the_manager_that_owns_the_connection() {
-        // Plan 487 WP3: an accepted (inbound) connection lives in the
+        // An accepted (inbound) connection lives in the
         // receiver mirror. Its DATA must be routed there by the
         // connection's owner, **not** by whether a STREAM ACCEPT
         // waiter is still parked: the waiter is satisfied by the
@@ -3267,7 +3267,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn established_phase_shape_reports_the_send_stream_id() {
-        // Plan 487 WP3: the shape peek must report the packet's
+        // The shape peek must report the packet's
         // `send_stream_id` as the local receive stream id. A peer
         // addresses us with `sendStreamId = <our receive id>` and
         // `receiveStreamId = <the peer's own id>`; the manager
@@ -3302,7 +3302,7 @@ mod router_network_bridge_tests {
         );
     }
 
-    /// Plan 487 WP3 — drives one accepted (inbound) connection to the
+    /// Drives one accepted (inbound) connection to the
     /// established state and returns the bridge plus the connection's
     /// two stream ids. The originator burns one stream id first so the
     /// peer's id and ours differ, exactly as they do with a real peer.
@@ -3348,7 +3348,7 @@ mod router_network_bridge_tests {
 
     #[test]
     fn terminal_stall_snapshot_classifies_a_data_phase_that_never_arrived() {
-        // Plan 487 WP3: the data phase ends with no DATA at either
+        // The data phase ends with no DATA at either
         // manager. The terminal snapshot must fire (the window-based
         // live receipt cannot cover a phase that ends early) and it
         // must read every stage from its own counter.

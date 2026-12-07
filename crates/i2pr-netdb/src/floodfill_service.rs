@@ -1072,7 +1072,7 @@ mod tests {
         assert!(replication.is_none());
     }
 
-    /// Plan 483 — replication candidacy (dissemination) is caps-agnostic.
+    /// Replication candidacy (dissemination) is caps-agnostic.
     /// A controlled tiered-`fN` record is offered for direct replication
     /// exactly like classless `f`; role advertisement is a separate
     /// decision owned by the candidate scan, not the store path.
@@ -1111,7 +1111,7 @@ mod tests {
         assert!(replication.is_some());
     }
 
-    /// Plan 483 — the tiered-addressed (`L`, non-`f`) record still reaches
+    /// The tiered-addressed (`L`, non-`f`) record still reaches
     /// the network through replication, but never as a floodfill referral:
     /// the candidate scan admits it only to the non-floodfill set, while
     /// the tiered-`fN` record is admitted only to the floodfill set. This

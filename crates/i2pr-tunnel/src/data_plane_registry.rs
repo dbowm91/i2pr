@@ -1,4 +1,4 @@
-//! Plan 117 bounded runtime-side data-plane role registry
+//! Bounded runtime-side data-plane role registry
 //! (extended by Plan 190 with the typed inbound-gateway route).
 //!
 //! The registry is the explicit owner of activated local roles:
@@ -8,7 +8,7 @@
 //! - one inbound [`TunnelSlot`] maps to one local receive tunnel id and
 //!   [`LocalInboundEndpointRole`].
 //!
-//! Plan 190 adds the [`InboundGatewayRoute`] struct so the reply
+//! Adds the [`InboundGatewayRoute`] struct so the reply
 //! path advertised on a tunneled `DatabaseLookup` can be derived from
 //! the remote inbound-gateway tuple `(gateway_router,
 //! gateway_receive_tunnel)` rather than the local endpoint receive
@@ -52,7 +52,7 @@ pub struct DataPlaneCapacity {
 /// Typed public routing metadata for one activated inbound
 /// exploratory tunnel.
 ///
-/// Plan 190 owns this surface so the reply path advertised on a
+/// Owns this surface so the reply path advertised on a
 /// tunneled `DatabaseLookup` can be derived from real installed
 /// material instead of being reconstructed from a single id. The
 /// three independent tunnel-id concepts the I2P protocol
@@ -167,7 +167,7 @@ pub struct DataPlaneRegistry {
     /// activation so the registry can serve reply-path selection
     /// without cloning the role's secret material.
     inbound_first_hop: BTreeMap<TunnelId, i2pr_proto::Hash>,
-    /// Plan 190 typed inbound-gateway route metadata: keeps the
+    /// Typed inbound-gateway route metadata: keeps the
     /// remote gateway router hash, the remote gateway receive
     /// tunnel id, and the local creator endpoint receive tunnel id
     /// together so the three concepts cannot be confused at any
@@ -291,7 +291,7 @@ impl DataPlaneRegistry {
         if self.inbound.len() >= self.capacity.inbound as usize {
             return Err(RegistryError::InboundFull);
         }
-        // Plan 190: read the inbound-gateway tuple from the
+        // Read the inbound-gateway tuple from the
         // established tunnel **before** it is consumed by
         // `LocalInboundEndpointRole::new`. The metadata survives
         // activation as a public, non-secret surface so reply-path
@@ -391,7 +391,7 @@ impl DataPlaneRegistry {
     pub fn remove_inbound(&mut self, local_receive: TunnelId) -> Option<LocalInboundEndpointRole> {
         let role = self.inbound.remove(&local_receive);
         self.inbound_first_hop.remove(&local_receive);
-        // Plan 190: clean the typed gateway-route metadata
+        // Clean the typed gateway-route metadata
         // atomically with the inbound role so callers cannot
         // resolve a stale reply path after the role is gone.
         self.inbound_gateway_route.remove(&local_receive);
@@ -536,7 +536,7 @@ mod tests {
             registry.inbound_first_hop(local_receive),
             Some(peer(0x20).hash())
         );
-        // Plan 190: the typed route exposes the remote IBGW
+        // The typed route exposes the remote IBGW
         // receive tunnel id separately from the local creator
         // endpoint receive tunnel id; the helper fixture here
         // derives the IBGW receive from `creator + 0x20`.
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn inbound_activation_preserves_three_public_facts_with_unequal_ids() {
-        // Plan 190 explicit unequal-id regression: the controlled
+        // Explicit unequal-id regression: the controlled
         // one-hop shape uses IBGW_RECEIVE = 0x9601 (remote) and
         // IBGW_NEXT = 0x9602 (local creator endpoint). The fixture
         // proves the registry preserves all three facts separately.
@@ -608,7 +608,7 @@ mod tests {
             route.gateway_receive_tunnel, route.local_receive_tunnel,
             "Plan 190 requires the two IDs to be distinguishable"
         );
-        // `inbound_first_hop` keeps its Plan 117 shape; callers that
+        // `inbound_first_hop` keeps its shape; callers that
         // do not need the gateway receive tunnel id can still use it.
         assert_eq!(
             registry.inbound_first_hop(local_receive),
@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn remove_inbound_clears_typed_gateway_route_metadata() {
-        // Plan 190: lifecycle removal must clear the typed route
+        // Lifecycle removal must clear the typed route
         // metadata atomically so callers cannot resolve a stale
         // reply path after the role is gone.
         let mut registry = DataPlaneRegistry::new(DataPlaneCapacity::new(4, 4));
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn remove_slot_clears_typed_gateway_route_metadata() {
-        // Plan 190: pool-driven slot removal must also drop the
+        // Pool-driven slot removal must also drop the
         // typed route metadata.
         let mut registry = DataPlaneRegistry::new(DataPlaneCapacity::new(4, 4));
         let (local_receive, tunnel) = inbound_established();

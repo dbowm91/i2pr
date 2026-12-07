@@ -1,4 +1,4 @@
-//! Plan 531 — the router reaches a peer through the peer's introducer.
+//! The router reaches a peer through the peer's introducer.
 //!
 //! The tree implements the SSU2 relay protocol's **introducer** side and
 //! the **target's** tag acquisition, but the **requester** side is
@@ -26,7 +26,7 @@
 //!
 //! The owner holds **no** task, **no** timer, **no** listener and **no**
 //! socket. The daemon's product tick drives it, exactly as it drives
-//! Plan 524's own relay-tag request, and the runtime owns the sockets,
+//! 'S own relay-tag request, and the runtime owns the sockets,
 //! the session, the bounded tables and the transport's verification.
 //!
 //! # What a completed exchange means
@@ -95,7 +95,7 @@ pub const RELAY_REQUEST_LIFETIME_MS: u64 = 10_000;
 pub const PUBLISHED_INTRODUCER_EXPIRY_MARGIN_SECS: u64 = 600;
 
 /// The maximum number of hole punches the owner holds while it waits for
-/// their accept (Plan 533).
+/// their accept.
 ///
 /// A hole punch travels **one** hop and the accept travels **two**, so on
 /// loopback the punch reaches the requester's handoff first and the
@@ -106,7 +106,7 @@ pub const PUBLISHED_INTRODUCER_EXPIRY_MARGIN_SECS: u64 = 600;
 pub const MAX_DEFERRED_PUNCHES: usize = 8;
 
 /// The maximum number of establishments the owner holds for its task
-/// (Plan 533).
+///.
 ///
 /// The owner publishes one establishment per completed exchange, and the
 /// task takes them. The bound is the owner's own view and is enforced
@@ -356,22 +356,22 @@ pub enum RelayRequesterRefusal {
     /// The target's signing key is unknown to the validated store, so the
     /// inbound event's signature cannot be verified.
     TargetUnknown,
-    /// The deferred-punch buffer is full (Plan 533).
+    /// The deferred-punch buffer is full.
     ///
     /// A hole punch that arrived before its accept could not be held, so
     /// the exchange for that nonce is lost. The loss is counted and never
     /// silent.
     DeferralFull,
-    /// The establishment could not be published (Plan 533).
+    /// The establishment could not be published.
     ///
     /// The establishment table is full, or the accept carried no endpoint
     /// or no token. Either way the router cannot reach the peer it was
     /// relayed to, and it says so under its own reason.
     EstablishmentUnavailable,
-    /// The handoff to the establishment task is full (Plan 533).
+    /// The handoff to the establishment task is full.
     EstablishmentQueueFull,
     /// The router holds no usable validated store, so the material the
-    /// requester needs cannot be read (Plan 537).
+    /// requester needs cannot be read.
     ///
     /// This is a fact about **this router**, not about any peer. The
     /// requester needs the router's peer population, and a router that
@@ -440,7 +440,7 @@ impl RelayRequesterMaterialSource for i2pr_netdb::RouterInfoStore {
     }
 }
 
-/// Plan 537 - the **production** material source.
+/// The **production** material source.
 ///
 /// The router's validated `RouterInfoStore` is the bootstrap's, and the
 /// bootstrap's mutex is the router's NetDB lock. The requester needs the
@@ -546,9 +546,9 @@ pub struct RelayRequesterCounters {
     pub hole_punches_ready: u64,
     /// Relay-firewalled indications recorded.
     pub firewalled_recorded: u64,
-    /// Hole punches held until their accept arrived (Plan 533).
+    /// Hole punches held until their accept arrived.
     pub punches_deferred: u64,
-    /// Establishments published for the task to perform (Plan 533).
+    /// Establishments published for the task to perform.
     pub establishments_ready: u64,
     /// Refusals because the operator left the opt-in off.
     pub refusals_disabled: u64,
@@ -623,7 +623,7 @@ impl std::fmt::Debug for RelayRequestContext {
 }
 
 /// The material of one establishment the requester is ready to perform
-/// (Plan 533).
+///.
 ///
 /// The establishment is the requester's **ordinary** session establishment
 /// with the peer it reached through a relay. The accept carries the
@@ -719,7 +719,7 @@ pub enum RelayRequesterOutcome {
     HolePunchReady,
     /// The hole punch was correlated but the exchange was not accepted.
     HolePunchNotReady,
-    /// The hole punch arrived before its accept and was held (Plan 533).
+    /// The hole punch arrived before its accept and was held.
     ///
     /// This is **not** a refusal. The transport requires the accept
     /// before a hole punch, and the punch travels one hop while the
@@ -758,7 +758,7 @@ impl LocalIdentitySigner {
     ///
     /// The seed never leaves the bundle: the seam signs one preimage and
     /// returns the signature bytes, so no caller can copy the seed into a
-    /// struct, a log or an assertion. Plan 532's target owner signs its
+    /// struct, a log or an assertion. the target owner signs its
     /// accept through this same seam, so there is **one** implementation
     /// of the router's own signing.
     pub fn sign(&self, preimage: &[u8]) -> Option<Vec<u8>> {
@@ -801,7 +801,7 @@ pub struct RelayRequesterOwner {
     next_at_ms: u64,
     /// The live requests, by nonce.
     live: BTreeMap<u32, LiveRelayRequest>,
-    /// The hole punches that arrived before their accept (Plan 533).
+    /// The hole punches that arrived before their accept.
     ///
     /// The transport's requester table refuses a hole punch until the
     /// accept is correlated, and the punch travels one hop while the
@@ -809,7 +809,7 @@ pub struct RelayRequesterOwner {
     /// losing it, and presents it again once the transport's
     /// precondition holds.
     deferred: BTreeMap<u32, DeferredPunch>,
-    /// The establishments the owner has published (Plan 533).
+    /// The establishments the owner has published.
     ///
     /// One per completed exchange. The owner publishes them and its task
     /// takes them; the owner holds no socket and dials nothing.
@@ -828,7 +828,7 @@ struct LiveRelayRequest {
     accept_token: Option<u64>,
 }
 
-/// One hole punch held until its accept arrives (Plan 533).
+/// One hole punch held until its accept arrives.
 #[derive(Clone)]
 struct DeferredPunch {
     /// The authenticated hole punch.
@@ -1175,7 +1175,7 @@ impl RelayRequesterOwner {
     /// tracker itself — and never into a peer's profile.
     ///
     /// A punch that arrives **before** its accept is **held**, not
-    /// refused (Plan 533). The transport's requester table requires the
+    /// refused. The transport's requester table requires the
     /// accept before a hole punch, and the punch travels one hop while
     /// the accept travels two, so on loopback the punch arrives first.
     /// Holding it is what lets the exchange complete at all; the hold is
@@ -1466,7 +1466,7 @@ impl RelayRequesterOwner {
 
 /// Drives one requester window on the daemon's existing tick.
 ///
-/// Plan 531. This is the daemon's **outbound** half of the requester
+/// This is the daemon's **outbound** half of the requester
 /// role: it reads the candidates' **published** introducer sets out of
 /// the validated store, resolves the named introducer **by hash** from
 /// the same store, draws a fresh nonzero nonce, signs the request with
@@ -1513,7 +1513,7 @@ pub fn drive_relay_request(
     // sessions. The store is bounded, and the window is bounded on top
     // of it.
     //
-    // Plan 537: the pool is **one short, self-contained read**. The
+    // The pool is **one short, self-contained read**. The
     // source releases the router's NetDB lock before the read returns, so
     // nothing below holds it.
     let pool = match source.peer_pool() {

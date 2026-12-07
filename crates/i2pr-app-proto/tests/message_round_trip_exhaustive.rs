@@ -250,7 +250,7 @@ fn every_host_to_admin_variant_round_trips_in_both_directions() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 1 and 2: the defect itself, as a regression.
+// Acceptance criterion 1 and 2: the defect itself, as a regression.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -294,7 +294,7 @@ fn the_pre_fix_numeric_spelling_is_rejected_and_the_canonical_string_is_accepted
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 3: canonical-form rejection, each case proven.
+// Acceptance criterion 3: canonical-form rejection, each case proven.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -363,7 +363,7 @@ fn hello_still_rejects_unknown_and_duplicate_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 4 and 5: goldens and one representation.
+// Acceptance criterion 4 and 5: goldens and one representation.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -423,7 +423,7 @@ fn principal_and_owned_resource_present_exactly_one_representation() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 invariant 2: the id keeps its full range and still rejects zero.
+// Invariant 2: the id keeps its full range and still rejects zero.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -441,7 +441,7 @@ fn instance_id_keeps_the_full_128_bit_range_and_rejects_zero() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 invariant 3: no byte path yields effective authority.
+// Invariant 3: no byte path yields effective authority.
 // ---------------------------------------------------------------------------
 
 #[test]

@@ -1,4 +1,4 @@
-//! Plan 179 Milestone 10 IRC `.i2p` server tunnel profile executor.
+//! Milestone 10 IRC `.i2p` server tunnel profile executor.
 //!
 //! The Plan 179 IRC server tunnel is the fourth M10 application
 //! profile. The runtime-neutral registration interceptor, USER
@@ -18,11 +18,11 @@
 //!
 //! The tunnel is loopback-only on the target side, disabled by
 //! default, and uses the existing Plan 175 persistent server
-//! destination plus the Plan 174 shared socket <-> Streaming pump.
+//! destination plus the shared socket <-> Streaming pump.
 //! No new Garlic/I2NP/Streaming implementation is introduced.
 //!
 //! The full I2P Streaming byte round-trip over local TCP for the
-//! IRC server profile is owned by the Plan 180 reconcile pass,
+//! IRC server profile is owned by the reconcile pass,
 //! which generalizes the per-destination runtime driver to service
 //! tunnels. Plan 179 ships the bounded executor skeleton; the
 //! black-box matrix in `service_tunnel_irc_server_product.rs`
@@ -193,7 +193,7 @@ pub struct ChannelInterceptionSource {
 }
 
 /// Bounded capacity for the test interception source channel. The
-/// production path uses the Plan 149 streaming manager queue, so
+/// production path uses the streaming manager queue, so
 /// this value only has to be large enough to drive the
 /// `service_tunnel_irc_server_product` tests without backpressuring
 /// the producer.
@@ -435,7 +435,7 @@ pub async fn run_irc_server_connection(
 }
 
 /// Per-service supervisor loop for an IRC server tunnel. Drives
-/// the Plan 175 server accept loop, dispatches each accepted
+/// the server accept loop, dispatches each accepted
 /// connection to a per-connection task, and applies the per-listener
 /// permit / accounting budget.
 pub async fn run_irc_server_loop(
@@ -453,7 +453,7 @@ pub async fn run_irc_server_loop(
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;
-    // Plan 182: wildcard port 0 matches the port-0 client SYNs per
+    // Wildcard port 0 matches the port-0 client SYNs per
     // the SAM convention (see `build_service_runtime`). The stored
     // port is always `Some(0)` for server tunnels; the fallback
     // stays 0 so a missing value can never resurrect the old
@@ -464,7 +464,7 @@ pub async fn run_irc_server_loop(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop polling promptly (see
+            // Drained runtimes stop polling promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             _ = ticker.tick() => {}
@@ -494,7 +494,7 @@ pub async fn run_irc_server_loop(
             if !crate::service_tunnels::admit_server_peer(runtime, peer_hash) {
                 continue;
             }
-            // Plan 182: answer the SYN before waiting for
+            // Answer the SYN before waiting for
             // Established. Without the SYN response the handshake
             // can never complete; see `accept_irc_inbound_syn`.
             let Some(()) = accept_irc_inbound_syn(manager, runtime, connection_id) else {

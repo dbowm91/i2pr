@@ -1,4 +1,4 @@
-//! Plan 369 §G — the managed-application fixture's scenario engine.
+//! The managed-application fixture's scenario engine.
 //!
 //! # What this is, and what it is not
 //!
@@ -278,7 +278,7 @@ impl FixtureArgs {
         })
     }
 
-    /// Parses only appd's reserved launch context for the Plan-374 persistent
+    /// Parses only appd's reserved launch context for the persistent
     /// catalog qualification. Scenario selection is derived from the signed
     /// test package's AppId, and the transcript path is local evidence output;
     /// neither value is supplied by launch authority.
@@ -493,7 +493,7 @@ mod tests {
 
     #[test]
     fn plan_369_section_g_requirements_are_all_represented() {
-        // Plan 369 §G enumerates the behaviors the fixture must be able to
+        // Enumerates the behaviors the fixture must be able to
         // perform. Each is asserted against a concrete scenario so dropping one
         // is a failing test rather than a silent coverage loss.
         for required in [

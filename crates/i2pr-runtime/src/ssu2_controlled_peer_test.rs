@@ -1,4 +1,4 @@
-//! Bounded controlled peer-test evidence driver (Plan 283).
+//! Bounded controlled peer-test evidence driver.
 //!
 //! This module runs one complete three-party SSU2 peer-test exchange on
 //! loopback UDP and returns Alice's typed table outcome. Alice is always
@@ -11,7 +11,7 @@
 //! cross real UDP datagrams between three distinct bound sockets,
 //! sessions authenticate every in-session block, intro-key AEAD
 //! authenticates every out-of-session block, and every table transition
-//! passes the Plan 160 correlation/role/sender/freshness/signature
+//! passes the correlation/role/sender/freshness/signature
 //! gates. The driver never substitutes an endpoint it did not genuinely
 //! observe: Msgs 1–5 carry the configured claim under test (fixed at
 //! `start_controlled_peer_test` like every table), while the verdict
@@ -30,7 +30,7 @@
 //!
 //! Failure is fail-closed: any refused call, missed deadline or
 //! cancelled step aborts the exchange. A **verdict** is not a failure:
-//! Plan 528 made every outcome the exchange can reach a typed fact,
+//! Made every outcome the exchange can reach a typed fact,
 //! including the ones that are not a confirmation, and the service
 //! records each one in the router's single reachability tracker. The
 //! general production peer-test driver (unsolicited tests, production
@@ -71,7 +71,7 @@ pub type ControlledPeerTestSigner<'a> =
 
 /// What the controlled exchange proved about Alice.
 ///
-/// Plan 528: the exchange's verdict is a **fact**, not a failure. The
+/// The exchange's verdict is a **fact**, not a failure. The
 /// enum grew the verdicts the tree used to throw away: a peer test
 /// that concludes the router is not directly reachable is exactly as
 /// much a result as one that confirms it, and a caller must be able to
@@ -805,7 +805,7 @@ async fn drive_exchange(
         params.alice.controlled_test_outcome(nonce).ok().flatten()
     })
     .await?;
-    // Plan 528: the verdict is a fact. The exchange reached a typed
+    // The verdict is a fact. The exchange reached a typed
     // outcome, so the driver returns it -- the table already recorded
     // it in the router's single reachability tracker, and throwing it
     // away here is what made a disagreement look like a failed test.

@@ -69,7 +69,7 @@ pub const MAX_MESSAGE_STATUS_CODE: u8 = 23;
 
 /// SessionConfig creation-time skew window in milliseconds (±30 s).
 ///
-/// Recorded here; enforcement belongs to the Plan 165 session state
+/// Recorded here; enforcement belongs to the session state
 /// machine, not to this structural layer.
 pub const SESSION_CONFIG_MAX_SKEW_MS: u64 = 30_000;
 
@@ -476,7 +476,7 @@ impl SetDate {
 /// A signed session configuration (CreateSession/ReconfigureSession).
 ///
 /// The `signed_region` retains the exact received
-/// Destination || Mapping || Date bytes so Plan 165/166 verify the
+/// Destination || Mapping || Date bytes so verify the
 /// signature over wire bytes rather than a reserialization.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionConfig {

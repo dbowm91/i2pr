@@ -1,4 +1,4 @@
-//! Plan 505 — the exploratory build driver in the product composition.
+//! The exploratory build driver in the product composition.
 //!
 //! The mechanism that builds a one-hop exploratory tunnel already exists:
 //! [`ExploratoryBuildCoordinator::rebuild_exploratory`] is a complete
@@ -7,7 +7,7 @@
 //! observation of the outcome. This module owns exactly that input and
 //! nothing else:
 //!
-//! * the peer is chosen through Plan 491's version-gated
+//! * the peer is chosen through the version-gated
 //!   [`PeerParticipationDriver::select_tunnel_build_peers`](crate::netdb_participation::PeerParticipationDriver::select_tunnel_build_peers),
 //!   so a peer below the floor is refused and counted by reason, never
 //!   silently skipped;
@@ -350,7 +350,7 @@ pub struct ExploratoryDriverCounters {
     pub named_targets_refused: u64,
 }
 
-/// Plan 534 — whether a named target may be built toward.
+/// Whether a named target may be built toward.
 ///
 /// The named target is gated by **exactly** the gate the selection applies
 /// to a drawn candidate. The one extra case is a **local** condition: the
@@ -488,7 +488,7 @@ pub struct ExploratoryDriver {
     counters: ExploratoryDriverCounters,
     /// The driver's clock, advanced by [`Self::drive`].
     now_ms: u64,
-    /// Plan 534 — the local observations of the peers this router reached
+    /// The local observations of the peers this router reached
     /// through a relay. The handle is present only when the operator has
     /// asked for the requester role.
     relay_sessions: Option<crate::relay_session_peer::RelaySessionPeerHandle>,
@@ -524,7 +524,7 @@ impl ExploratoryDriver {
     /// Constructs a driver that may name the peers this router reached
     /// through a relay.
     ///
-    /// Plan 534. The handle is the **local observation** table: the
+    /// The handle is the **local observation** table: the
     /// establishment's task records into it, and the driver takes from it.
     /// `None` means the router has not asked for the requester role, and the
     /// driver names no relayed peer.
@@ -753,12 +753,12 @@ impl ExploratoryDriver {
         }
     }
 
-    /// Selects one peer through Plan 491's version-gated selection.
+    /// Selects one peer through the version-gated selection.
     ///
     /// The refusals the gate counted are added to the driver's own counters
     /// by reason, so a peer below the floor is never a silent skip.
     fn select_peer(&mut self, now_ms: u64) -> Option<SelectedPeer> {
-        // Plan 534 — the peer this router reached through a relay is the
+        // The peer this router reached through a relay is the
         // route's **subject**, not one more candidate. The deliberate reach
         // is taken from the local observation table and honoured when it is
         // eligible; the store's selection is the fallback.
@@ -818,7 +818,7 @@ impl ExploratoryDriver {
 
     /// Takes the oldest live local observation, if there is one.
     ///
-    /// Plan 534. The observation is **consumed**: the route builds toward a
+    /// The observation is **consumed**: the route builds toward a
     /// peer this router reached through a relay once, and a router that
     /// wants to reach the peer again reaches it again through the relay.
     fn take_relay_session_peer(&mut self, now_ms: u64) -> Option<RouterHash> {
@@ -829,7 +829,7 @@ impl ExploratoryDriver {
     /// Applies the **same** version floor to a named target that the
     /// selection applies to a drawn candidate.
     ///
-    /// Plan 534. The floor is not bypassed for a peer the router deliberately
+    /// The floor is not bypassed for a peer the router deliberately
     /// reached: a peer below the floor cannot complete the build, and a
     /// build that cannot complete burns a tunnel slot and a coordinator
     /// lease.
@@ -909,7 +909,7 @@ impl ExploratoryDriver {
 
 #[cfg(test)]
 mod exploratory_driver_tests {
-    //! Plan 505 WP1 — the feasibility artefact.
+    //! The feasibility artefact.
     //!
     //! The artefact answers one question by running code: can the driver,
     //! against the **real** [`ExploratoryBuildCoordinator`], the **real**
@@ -918,7 +918,7 @@ mod exploratory_driver_tests {
     //! the pool and the registry, and record the outcome — with no
     //! wire-format change and no new dependency?
     //!
-    //! The controlled mesh is the Plan 185 shape: two real SSU2 services on
+    //! The controlled mesh is the shape: two real SSU2 services on
     //! loopback, one real dial, and a responder that applies the canonical
     //! [`MessageHopProcessor`] to the inbound short tunnel build.
     //!
@@ -1190,7 +1190,7 @@ mod exploratory_driver_tests {
 
     /// The controlled peer that answers a short tunnel build.
     ///
-    /// Plan 505: the hop is processed with the peer's **identity**
+    /// The hop is processed with the peer's **identity**
     /// encryption key — the key the production `peer_static_encryption_key`
     /// seam publishes as the peer's public static encryption key.
     struct BuildResponder {
@@ -1563,7 +1563,7 @@ mod exploratory_driver_tests {
         assert!(!super::is_exploratory_scoped(&outcome));
     }
 
-    /// **Plan 505's safety property on the peer profile.** A terminal outcome
+    /// **'S safety property on the peer profile.** A terminal outcome
     /// that is *this router's* condition — the local pool refused the
     /// registration, the local registration was invalid, the coordinator
     /// refused the submission, the path was invalid, or the attempt was
@@ -1682,7 +1682,7 @@ mod exploratory_driver_tests {
         assert_eq!(driver.counters().attempts, 0);
     }
 
-    /// Plan 505 WP1 — the feasibility gate.
+    /// The feasibility gate.
     ///
     /// The whole loop runs against the real coordinator, the real
     /// peer-profile store and the real delivery seam.

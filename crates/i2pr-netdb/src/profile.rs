@@ -1,4 +1,4 @@
-//! Plan 488 peer profile vocabulary: capacity tier, reachability state, and
+//! Peer profile vocabulary: capacity tier, reachability state, and
 //! the bounded, explainable score.
 //!
 //! The Plan 103 store keeps a *flat* map of validated RouterInfos: every

@@ -1,8 +1,8 @@
-//! Plan 127 Milestone 6 destination-session routing final closure.
+//! Milestone 6 destination-session routing final closure.
 //!
-//! The master trajectory composes the Plan 126 corrected ECIES
+//! The master trajectory composes the corrected ECIES
 //! ratchet with Standard LeaseSet2 binding, destination-owned tunnel
-//! pools, the Plan 124 Garlic-through-tunnel path, destination
+//! pools, the Garlic-through-tunnel path, destination
 //! ownership, reverse routing, and application delivery:
 //!
 //! ```text
@@ -864,7 +864,7 @@ fn plan_127_ns_with_valid_ls2_but_mismatched_static_key_rejected() {
     );
     assert_eq!(side_b.dispatcher.accepted_lease_set2_count(), 0);
     // The reply context was dropped: no NSR can be emitted for the
-    // unbindable session (Plan 127 §2).
+    // unbindable session.
     assert!(
         !side_b
             .session
@@ -1477,7 +1477,7 @@ fn plan_127_malformed_remote_does_not_poison_valid_session() {
     assert_eq!(plan.encrypted_message.form_name(), "existing-session");
     let recovered = seam_deliver(&side_a, &mut side_b, &plan);
     expect_processed_ok(side_b.dispatch(&recovered_envelope(recovered)));
-    // Plan 296: the dispatcher queue is FIFO (oldest first), so the
+    // The dispatcher queue is FIFO (oldest first), so the
     // handshake-era "bootstrap-a" payload queued during
     // `establish_pair` drains before the fresh payload. Both must
     // decode intact and in order.

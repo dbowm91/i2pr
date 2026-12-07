@@ -9,7 +9,7 @@ pub enum DatabaseStoreType {
     RouterInfo,
     /// Classic LeaseSet.
     LeaseSet,
-    /// Standard LeaseSet2 (Plan 119 ordinary online-signed subset).
+    /// Standard LeaseSet2.
     LeaseSet2,
     /// EncryptedLeaseSet, whose semantics are deferred.
     EncryptedLeaseSet,

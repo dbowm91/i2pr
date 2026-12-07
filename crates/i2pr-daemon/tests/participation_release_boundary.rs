@@ -1,4 +1,4 @@
-//! Plan 543's guard -- the participation ledger must not exhaust the
+//! 'S guard -- the participation ledger must not exhaust the
 //! exploratory pool.
 //!
 //! `ParticipationLedger` records how often each peer has been selected, and the

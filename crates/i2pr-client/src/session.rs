@@ -1,6 +1,6 @@
 //! Bounded ECIES-X25519-AEAD-Ratchet destination session manager.
 //!
-//! Plan 126 replaces the Plan 121 i2pr-internal ECIES dialect with
+//! Replaces the i2pr-internal ECIES dialect with
 //! the normative I2P ECIES-X25519-AEAD-Ratchet contract. The manager
 //! owns one paired ECIES session per remote static key per local
 //! destination:
@@ -321,7 +321,7 @@ impl EciesSessionManager {
     /// Reports the destination-scoped outbound form the manager
     /// will emit for the next send to `remote_static_public`.
     ///
-    /// Plan 127 owns the unambiguous precedence:
+    /// Owns the unambiguous precedence:
     ///
     /// 1. a retained New Session Reply context (the first reply to
     ///    an accepted inbound bound New Session must ride the Plan
@@ -352,7 +352,7 @@ impl EciesSessionManager {
     /// binding of an accepted inbound bound New Session fails (for
     /// example the bundled sender LeaseSet2 is invalid or its
     /// type-4 key does not match the authenticated static key):
-    /// Plan 127 §2 forbids emitting a New Session Reply for a
+    /// Forbids emitting a New Session Reply for a
     /// session whose remote identity could not be bound.
     pub fn drop_provisional_responder(
         &mut self,
@@ -883,7 +883,7 @@ pub fn decode_decrypted_payload(plaintext: &[u8]) -> Result<GarlicCloveBlock, Ec
 /// Encode a Garlic Clove into the I2P ECIES payload block sequence.
 pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, EciesPayloadError> {
     let mut sequence = EciesPayloadSequence::empty();
-    // Plan 121 §4 mandates a DateTime first block in a New
+    // Mandates a DateTime first block in a New
     // Session payload. Existing Session messages may omit the
     // DateTime because they ride an installed session. The
     // caller decides which case applies; the ECIES layer
@@ -936,7 +936,7 @@ pub enum EciesPayloadError {
     #[error("ECIES decrypted payload did not contain a Garlic Clove")]
     NoClove,
     /// A reply/existing payload carried more application data cloves
-    /// than the bundling bound accepts (Plan 296).
+    /// than the bundling bound accepts.
     #[error("ECIES payload carries {actual} data cloves, maximum {maximum}")]
     TooManyDataCloves {
         /// Supplied data clove count.

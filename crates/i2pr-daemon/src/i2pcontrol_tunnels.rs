@@ -1,6 +1,6 @@
-//! Plan 289 TunnelManager control state and existing service-runtime adapter.
+//! TunnelManager control state and existing service-runtime adapter.
 //!
-//! # Ownership (Plan 337 — one manager, as Plan 289 required)
+//! # Ownership
 //!
 //! This module owns "the one existing M10 [`ServiceTunnelManager`]" and never
 //! creates a second service/destination/tunnel runtime. That claim was false
@@ -10,9 +10,9 @@
 //! site installed a router delivery capability on the control-owned manager —
 //! so a control-created server published no LeaseSet2 at all. Plan 334 recorded
 //! that as doc-versus-source drift (`plans/closure/i2pcontrol-proposal-170/
-//! 334-status.md`) rather than rewriting Plan 289's invariant.
+//! 334-status.md`) rather than rewriting the invariant.
 //!
-//! Plan 337 made the source match. The composition root now builds the manager
+//! Made the source match. The composition root now builds the manager
 //! **once** and injects it into both owners, so a control-created runtime is the
 //! same runtime the product layer delivers and publishes through. Two
 //! consequences are load-bearing and must not be undone:
@@ -113,7 +113,7 @@ const FILTER_DIRECTORY: &str = "filters";
 pub const CONTROL_DRAIN_DEADLINE: Duration = Duration::ZERO;
 /// Hard deadline for reconcile-back after a publish failure.
 pub const CONTROL_ROLLBACK_DEADLINE: Duration = Duration::from_secs(5);
-/// Plan 289 supported option subset (real effect each; see module docs).
+/// Supported option subset (real effect each; see module docs).
 pub const SUPPORTED_289_OPTIONS: [&str; 7] = [
     "target_destination",
     "target_host",
@@ -123,7 +123,7 @@ pub const SUPPORTED_289_OPTIONS: [&str; 7] = [
     "start_on_load",
     "max_streams",
 ];
-/// Plan 291 Streamr option keys with real effects. `remote_udp_host`
+/// Streamr option keys with real effects. `remote_udp_host`
 /// stays unsupported until Plan 292 assigns it meaning (never
 /// accepted inertly).
 pub const SUPPORTED_291_OPTIONS: [&str; 7] = [
@@ -135,7 +135,7 @@ pub const SUPPORTED_291_OPTIONS: [&str; 7] = [
     "streamr_max_subscribers",
     "streamr_payload_limit",
 ];
-/// Plan 292 option keys: shaping, lifecycle, proxy authentication,
+/// Option keys: shaping, lifecycle, proxy authentication,
 /// access policy, presentation policy, and the Streamr sink redirect.
 /// Membership admits a key to definitions; each key additionally
 /// needs a `build_control_spec` owner arm (the `other` arm still
@@ -163,7 +163,7 @@ pub const SUPPORTED_292_OPTIONS: [&str; 21] = [
     "unique_local_address",
     "remote_udp_host",
 ];
-/// Plan 296 residual option keys with real owners: pool
+/// Residual option keys with real owners: pool
 /// backup/variance shaping, server multihoming target selection,
 /// and garlic reply bundling. Membership admits a key to
 /// definitions; each key additionally needs a `build_control_spec`
@@ -175,13 +175,13 @@ pub const SUPPORTED_296_OPTIONS: [&str; 4] = [
     "multihoming",
     "reply_bundling",
 ];
-/// Plan 297 option key with a real owner: server `use_ssl` rides
+/// Option key with a real owner: server `use_ssl` rides
 /// the daemon's explicit TLS identity/trust policy. Membership
 /// admits the key to definitions; the `build_control_spec` owner
 /// arm below consumes it (the `other` arm still rejects ownerless
 /// keys before any allocation).
 pub const SUPPORTED_297_OPTIONS: [&str; 1] = ["use_ssl"];
-/// Plan 323 TunnelManager metadata and runtime options with typed owners.
+/// TunnelManager metadata and runtime options with typed owners.
 pub const SUPPORTED_323_OPTIONS: [&str; 33] = [
     "description",
     "proxy_auth",
@@ -217,11 +217,11 @@ pub const SUPPORTED_323_OPTIONS: [&str; 33] = [
     "filter_file_path",
     "priv_key_file",
 ];
-/// Plan 324 exposes only algorithms supported by the current
+/// Exposes only algorithms supported by the current
 /// destination-identity and LeaseSet2 encryption owners.
 pub const SUPPORTED_324_OPTIONS: [&str; 2] = ["sig_type", "enc_type"];
 
-/// Plan 334: the three LeaseSet security options that now have real owners.
+/// The three LeaseSet security options that now have real owners.
 ///
 /// `encrypt_lease_set` is the Proposal 170 `EncryptLeaseSet` mode,
 /// `leaseset_password` is its `OptionalLookup` field, and
@@ -237,7 +237,7 @@ pub const SUPPORTED_334_OPTIONS: [&str; 3] = [
     "leaseset_password",
     "leaseset_client_auth",
 ];
-/// Plan 342: the seven Proposal 170 outproxy fields, admitted as a
+/// The seven Proposal 170 outproxy fields, admitted as a
 /// **complete set or not at all**.
 ///
 /// Membership here only admits the keys to a definition; whether the set is
@@ -248,7 +248,7 @@ pub const SUPPORTED_334_OPTIONS: [&str; 3] = [
 /// acceptance Plan 342 forbids.
 pub const SUPPORTED_342_OPTIONS: [&str; 7] = crate::outproxy_options::OUTPROXY_BLOCK_KEYS;
 
-/// Plan 380: the ELS2 **consumer** client credential, admitted here rather
+/// The ELS2 **consumer** client credential, admitted here rather
 /// than in the frozen Proposal 170 option inventory.
 ///
 /// Proposal 170 has no such field, and adding one would advertise a Proposal
@@ -259,7 +259,7 @@ pub const SUPPORTED_342_OPTIONS: [&str; 7] = crate::outproxy_options::OUTPROXY_B
 /// projection.
 ///
 /// Opt-in and absent by default: a definition that does not set it is byte-for-
-/// byte the Plan 351 definition it was before this plan.
+/// byte the definition it was before this plan.
 pub const SUPPORTED_380_OPTIONS: [&str; 1] =
     [crate::encrypted_target_credential::ELS2_CREDENTIAL_OPTION];
 /// Default per-service connection ceiling for control-created tunnels.
@@ -299,7 +299,7 @@ pub struct ControlDefinition {
 }
 
 impl ControlDefinition {
-    /// Plan 334: the resolved LeaseSet security posture of this definition.
+    /// The resolved LeaseSet security posture of this definition.
     ///
     /// Derived from `options` on every call rather than stored alongside them,
     /// so the two cannot drift: there is no state in which a definition's
@@ -322,7 +322,7 @@ impl ControlDefinition {
 pub fn lease_set_security_plan(
     options: &BTreeMap<String, String>,
 ) -> Result<LeaseSetSecurityPlan, ControlError> {
-    // Plan 351 Gate 2 — the consumer shape is exempt from the *publisher* LeaseSet security
+    // Gate 2 — the consumer shape is exempt from the *publisher* LeaseSet security
     // block, because a client that consumes a `.b33` publishes nothing.
     //
     // Without this exemption the block validator refuses a client for configuring
@@ -360,7 +360,7 @@ pub fn lease_set_security_plan(
     })
 }
 
-/// Plan 351 Gate 2 — whether one options map is an ELS2 **consumer** shape.
+/// Gate 2 — whether one options map is an ELS2 **consumer** shape.
 ///
 /// True only when the map supplies a lookup secret and names an encrypted-service target and
 /// does not publish. Deliberately computable from options alone, so `normalize_definition` and
@@ -411,7 +411,7 @@ pub fn lease_set_security_projection(definition: &ControlDefinition) -> serde_js
         "clientAuthCount": plan.client_count(),
         "requiresBlindingSecret": flags.requires_blinding_secret(),
         "requiresClientKey": flags.requires_client_key(),
-        // Plan 380: the **consumer** credential, which is a different value
+        // The **consumer** credential, which is a different value
         // from `clientAuthCount` above — that is how many clients the
         // *publisher* admits, this is whether *this* router holds one of them.
         // A boolean only: the value is raw key material, its length is
@@ -448,9 +448,9 @@ pub enum ControlError {
     NameCollision(String),
     /// Attempted mutation of a startup-owned definition.
     StartupMutationRejected(String),
-    /// Proposal type without a Plan 290 runtime backend.
+    /// Proposal type without a runtime backend.
     UnsupportedType(String),
-    /// Option outside the Plan 289 supported subset.
+    /// Option outside the supported subset.
     UnsupportedOption(String),
     /// Supported option with an unparsable value.
     InvalidOption {
@@ -459,7 +459,7 @@ pub enum ControlError {
         /// Static reason (never echoes the value).
         reason: &'static str,
     },
-    /// Plan 334: the LeaseSet security block is internally inconsistent — a
+    /// The LeaseSet security block is internally inconsistent — a
     /// mode that needs `OptionalLookup` or `LeaseSetClientAuths` did not get
     /// it, or got one its mode does not consume, or the mode itself is one
     /// i2pr refuses.
@@ -477,7 +477,7 @@ pub enum ControlError {
         /// Static reason.
         reason: &'static str,
     },
-    /// Plan 342: the outproxy block is internally inconsistent — a partial
+    /// The outproxy block is internally inconsistent — a partial
     /// block, a disabled provider declaration, an incomplete credential
     /// triple, or a block on a kind with no clearnet request target.
     ///
@@ -776,7 +776,7 @@ impl ControlStore {
             }
             let tunnel_type =
                 TunnelType::parse(&stored.tunnel_type).map_err(|_| StoreError::Corrupt("type"))?;
-            // Plan 334: the stored LeaseSet security block is re-validated on
+            // The stored LeaseSet security block is re-validated on
             // load, not trusted. A generation written under an older or
             // different rule that no longer satisfies the frozen mapping fails
             // the whole load closed rather than starting a service in a posture
@@ -1002,7 +1002,7 @@ fn temp_counter() -> u64 {
 }
 
 /// Maps a Proposal type onto the existing M10 runtime family.
-/// Plan 290 added the four composed families over the existing
+/// Added the four composed families over the existing
 /// manager and shared primitives; Plan 291 adds the two Streamr
 /// families over the repliable-datagram substrate. All twelve
 /// Proposal types map; unknown spellings never reach this point
@@ -1015,13 +1015,13 @@ pub fn map_tunnel_type(tunnel_type: TunnelType) -> Result<ServiceTunnelKind, Con
         TunnelType::Socks => Ok(ServiceTunnelKind::Socks5Client),
         TunnelType::IrcClient => Ok(ServiceTunnelKind::IrcClient),
         TunnelType::IrcServer => Ok(ServiceTunnelKind::IrcServer),
-        // Plan 290: composed families over the existing M10
+        // Composed families over the existing M10
         // manager and shared primitives.
         TunnelType::ConnectClient => Ok(ServiceTunnelKind::ConnectClient),
         TunnelType::SocksIrc => Ok(ServiceTunnelKind::SocksIrc),
         TunnelType::HttpServer => Ok(ServiceTunnelKind::HttpServer),
         TunnelType::HttpBidirServer => Ok(ServiceTunnelKind::HttpBidirServer),
-        // Plan 291: Streamr families over the repliable-datagram
+        // Streamr families over the repliable-datagram
         // substrate. The match is exhaustive over the frozen
         // twelve-type inventory, so a thirteenth type fails at
         // compile time (fail-closed); runtime rejection of
@@ -1123,7 +1123,7 @@ fn read_confined_filter_file(root: &Path, relative: &str) -> Result<String, &'st
     String::from_utf8(contents).map_err(|_| "FilterFilePath must contain UTF-8 text")
 }
 
-/// Parses a Proposal tunnel length (Plan 292 shaping: 1..=3).
+/// Parses a Proposal tunnel length.
 /// Length 0 is rejected: service destinations run in Remote tunnel
 /// mode and the destination policy does not permit zero-hop pools.
 fn parse_shaping_length(option: &str, value: &str) -> Result<u8, ControlError> {
@@ -1143,7 +1143,7 @@ fn parse_shaping_length(option: &str, value: &str) -> Result<u8, ControlError> {
 }
 
 /// Realm binding proxy credentials to their listener family
-/// (Plan 292): verifiers never cross families.
+///: verifiers never cross families.
 fn proxy_realm_for_kind(kind: ServiceTunnelKind) -> &'static str {
     match kind {
         ServiceTunnelKind::ConnectClient => PROXY_AUTH_REALM_CONNECT,
@@ -1194,7 +1194,7 @@ fn proxy_credentials_for(
     }
 }
 
-/// Parses a Proposal tunnel quantity (Plan 292 shaping: 1..=6).
+/// Parses a Proposal tunnel quantity.
 fn parse_shaping_quantity(option: &str, value: &str) -> Result<u8, ControlError> {
     let quantity = value
         .parse::<u8>()
@@ -1214,7 +1214,7 @@ fn parse_shaping_quantity(option: &str, value: &str) -> Result<u8, ControlError>
 /// Builds a validated [`ServiceTunnelSpec`] from a control definition.
 ///
 /// Only options with a real owner are accepted (Plans 289, 291, the
-/// Plan 292 option slice, the Plan 296 residual slice, the Plan 297
+/// Option slice, the residual slice, the Plan 297
 /// TLS slice, and implemented Plan 323 fields); every other supplied option fails as unsupported
 /// (never accepted inertly). Secret-classified options are rejected
 /// even though the subset contains none, so a future subset
@@ -1241,7 +1241,7 @@ pub fn build_control_spec_with_filter_root(
     let mut listen_host: Option<std::net::IpAddr> = None;
     let mut listen_port: u16 = 0;
     let mut max_connections = DEFAULT_CONTROL_MAX_CONNECTIONS;
-    // Plan 292 shaping inputs (symmetric defaults plus per-direction
+    // Shaping inputs (symmetric defaults plus per-direction
     // overrides; ranges enforced per key at parse time).
     let mut symmetric_length: Option<u8> = None;
     let mut symmetric_quantity: Option<u8> = None;
@@ -1249,14 +1249,14 @@ pub fn build_control_spec_with_filter_root(
     let mut outbound_length: Option<u8> = None;
     let mut inbound_quantity: Option<u8> = None;
     let mut outbound_quantity: Option<u8> = None;
-    // Plan 296 standby/variance inputs (ranges enforced per key at
+    // Standby/variance inputs (ranges enforced per key at
     // parse time; the per-direction pool-maximum sum check runs at
     // spec validation through `TunnelShaping::try_new`).
     let mut backup_quantity: Option<u8> = None;
     let mut length_variance: Option<i8> = None;
-    // Plan 292 profile selection (OR-combined effective bit).
+    // Profile selection (OR-combined effective bit).
     let mut profile_interactive = false;
-    // Plan 292 idle inputs (pairing enforced at build time).
+    // Idle inputs (pairing enforced at build time).
     let mut idle_timeout_ms: Option<u64> = None;
     let mut idle_close = false;
     let mut idle_new_dest = false;
@@ -1265,7 +1265,7 @@ pub fn build_control_spec_with_filter_root(
     let mut idle_close_timeout_ms: Option<u64> = None;
     let mut idle_reduce_timeout_ms: Option<u64> = None;
     let mut idle_reduce_count: Option<u8> = None;
-    // Plan 292 proxy authentication inputs (both halves required;
+    // Proxy authentication inputs (both halves required;
     // plaintext is scrubbed to the marked verifier in normalize).
     let mut proxy_username: Option<String> = None;
     let mut proxy_password: Option<String> = None;
@@ -1287,7 +1287,7 @@ pub fn build_control_spec_with_filter_root(
     let mut allow_referer: Option<bool> = None;
     let mut allow_accept: Option<bool> = None;
     let mut allow_internal_ssl: Option<bool> = None;
-    // Plan 292 access inputs (raw values per source key so failures
+    // Access inputs (raw values per source key so failures
     // name the offending key, never the value).
     let mut access_allow_sources: Vec<(String, String)> = Vec::new();
     let mut access_deny_sources: Vec<(String, String)> = Vec::new();
@@ -1295,24 +1295,24 @@ pub fn build_control_spec_with_filter_root(
     let mut proposal_access_option: Option<String> = None;
     let mut filter_file_path: Option<String> = None;
     let mut connection_rates = i2pr_service_tunnels::ServerConnectionRateLimits::default();
-    // Plan 292 server dial/presentation inputs (kind-gated at
+    // Server dial/presentation inputs (kind-gated at
     // parse; defaults preserve the historical behavior).
     let mut unique_local_address = false;
-    // Plan 296 delivery inputs: multihoming is kind-gated at parse
+    // Delivery inputs: multihoming is kind-gated at parse
     // like the other server dial options; reply bundling applies to
     // every kind through the destination delivery path. Defaults preserve the historical behavior.
     let mut multihoming = false;
     let mut reply_bundling = false;
-    // Plan 297 server TLS input (kind-gated at parse like the other
+    // Server TLS input (kind-gated at parse like the other
     // server dial options; the default preserves plaintext).
     let mut use_ssl = false;
     let mut http_policy = i2pr_service_tunnels::HttpServerPolicy::default();
-    // Plan 291 Streamr inputs (validated per kind below; ranges
+    // Streamr inputs (validated per kind below; ranges
     // enforced by `StreamrOptions::validate` through the final
     // spec validation).
     let mut local_udp_host: Option<std::net::IpAddr> = None;
     let mut local_udp_port: Option<u16> = None;
-    // Plan 292 subscriber media-sink redirect (streamr-client
+    // Subscriber media-sink redirect (streamr-client
     // only): the host media is sent to; the port comes from
     // local_udp_port, exactly as the matrix owner states.
     let mut remote_udp_host: Option<std::net::IpAddr> = None;
@@ -1725,7 +1725,7 @@ pub fn build_control_spec_with_filter_root(
                     _ => unreachable!(),
                 }
             }
-            // Plan 292: pool shaping. `tunnel_length` and
+            // Pool shaping. `tunnel_length` and
             // `tunnel_quantity` are symmetric defaults; the
             // per-direction keys override. Proposal bounds bind
             // (length 1..=3, quantity 1..=6); length 0 is rejected
@@ -1748,7 +1748,7 @@ pub fn build_control_spec_with_filter_root(
             "outbound_quantity" => {
                 outbound_quantity = Some(parse_shaping_quantity(key, value)?);
             }
-            // Plan 296: standby quantity (Proposal bound 0..=3) and
+            // Standby quantity (Proposal bound 0..=3) and
             // per-build length variance (Proposal bound -2..=+2).
             "tunnel_backup_quantity" => {
                 let backup = value
@@ -1780,7 +1780,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 length_variance = Some(variance);
             }
-            // Plan 292: streaming profile. Only "interactive" is
+            // Streaming profile. Only "interactive" is
             // special (PR6 reference: it constrains the streaming
             // window); any other value must be the explicit "bulk"
             // default. The boolean is OR-combined: either knob
@@ -1820,7 +1820,7 @@ pub fn build_control_spec_with_filter_root(
                     profile_interactive = true;
                 }
             }
-            // Plan 292: idle policy. The deadline is milliseconds;
+            // Idle policy. The deadline is milliseconds;
             // flags without a deadline take the documented default
             // at build time, while a deadline without flags is
             // rejected by spec validation (inert configuration).
@@ -1913,7 +1913,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 idle_reduce_count = Some(count);
             }
-            // Plan 292: listener proxy authentication (proxy client
+            // Listener proxy authentication (proxy client
             // kinds only; both halves required together, PR6 rule).
             "proxy_username" => {
                 if !matches!(
@@ -2001,7 +2001,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 filter_file_path = Some(value.clone());
             }
-            // Plan 292: inbound peer policy (server kinds only;
+            // Inbound peer policy (server kinds only;
             // access_list unions white_list, black_list denies).
             "access_list" => {
                 if !matches!(
@@ -2045,7 +2045,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 access_deny_sources.push((key.clone(), value.clone()));
             }
-            // Plan 291: Streamr UDP endpoints and cadence policy.
+            // Streamr UDP endpoints and cadence policy.
             // The loopback shape is enforced here; numeric ranges
             // are enforced by `StreamrOptions::validate` through
             // the final spec validation.
@@ -2212,7 +2212,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 unique_local_address = parse_bool_option("unique_local_address", value)?;
             }
-            // Plan 296: multihoming consumes the server dial target
+            // Multihoming consumes the server dial target
             // list (server kinds only); reply bundling applies to
             // every kind through the destination delivery path.
             "multihoming" => {
@@ -2232,7 +2232,7 @@ pub fn build_control_spec_with_filter_root(
             "reply_bundling" => {
                 reply_bundling = parse_bool_option("reply_bundling", value)?;
             }
-            // Plan 297: server TLS to the loopback target (server
+            // Server TLS to the loopback target (server
             // kinds only; the daemon TLS policy owns identity and
             // trust, so Unix targets cannot apply here — the
             // control surface only builds loopback-TCP targets).
@@ -2304,7 +2304,7 @@ pub fn build_control_spec_with_filter_root(
                 }
                 http_policy.block_referers = parse_bool_option(key, value)?;
             }
-            // Plan 334: the three LeaseSet security options are consumed by
+            // The three LeaseSet security options are consumed by
             // the ELS2 publication path, not by the traffic specification, so
             // the M10 spec has nothing to project from them. The block's
             // cross-field rule is enforced once, as a whole, in
@@ -2324,7 +2324,7 @@ pub fn build_control_spec_with_filter_root(
                         | ServiceTunnelKind::HttpBidirServer
                         | ServiceTunnelKind::StreamrServer
                 );
-                // Plan 351 Gate 2: a client may also need the lookup secret,
+                // Gate 2: a client may also need the lookup secret,
                 // but as a *consumer* rather than a publisher — it is what
                 // derives the blinded storage key it must look up. That is the
                 // same secret and the same option name, so this is symmetric
@@ -2357,7 +2357,7 @@ pub fn build_control_spec_with_filter_root(
                     return Err(ControlError::UnsupportedOption(key.clone()));
                 }
             }
-            // Plan 342: the seven outproxy fields are consumed as a whole,
+            // The seven outproxy fields are consumed as a whole,
             // not one key at a time. They carry no per-key `match` arm on
             // purpose: a key that parsed on its own is exactly the inert
             // acceptance the whole-block rule forbids, so the block is
@@ -2368,7 +2368,7 @@ pub fn build_control_spec_with_filter_root(
             // these arms bind nothing, so the block parser below re-reads the
             // values from `definition.options` in one place.
             key if SUPPORTED_342_OPTIONS.contains(&key) => {}
-            // Plan 380: the consumer client credential is consumed whole, by
+            // The consumer client credential is consumed whole, by
             // the sync pass and then by the resolve path, and the M10 traffic
             // spec has nothing to project from it. Like the outproxy block it
             // binds no variable here; its cross-field rule is enforced once,
@@ -2494,7 +2494,7 @@ pub fn build_control_spec_with_filter_root(
     // Per-kind required-field completion with real defaults.
     // Server targets require both halves explicitly: no silent default
     // for where tunneled traffic exits.
-    // Plan 292: resolve shaping. Per-direction lengths must agree:
+    // Resolve shaping. Per-direction lengths must agree:
     // the pool uses a single hop length and the control plane must
     // not silently drop a requested value. Per-key ranges were
     // enforced at parse time, so the literal below is in-bounds
@@ -2516,7 +2516,7 @@ pub fn build_control_spec_with_filter_root(
         backup_quantity: backup_quantity.unwrap_or(0),
         length_variance: length_variance.unwrap_or(0),
     };
-    // Plan 296: each direction's quantity plus backup must fit the
+    // Each direction's quantity plus backup must fit the
     // pool directional maximum (checked again by spec validation;
     // named here so the failure cites the option pair).
     if shaping
@@ -2533,7 +2533,7 @@ pub fn build_control_spec_with_filter_root(
             reason: "quantity plus tunnel_backup_quantity exceeds the pool directional maximum of 8",
         });
     }
-    // Plan 292: resolve the idle policy. Flags without a deadline
+    // Resolve the idle policy. Flags without a deadline
     // take the documented default; a deadline without flags flows
     // to spec validation, which rejects it as inert with the
     // service id. Ranges were enforced per key at parse time.
@@ -2557,7 +2557,7 @@ pub fn build_control_spec_with_filter_root(
         reduce_timeout_ms: idle_reduce_timeout_ms,
         reduce_count: idle_reduce_count,
     };
-    // Plan 292: resolve proxy credentials and the access policy.
+    // Resolve proxy credentials and the access policy.
     // Failures name the offending key, never the value.
     if let Some(enabled) = proxy_auth_declared
         && enabled != (proxy_username.is_some() && proxy_password.is_some())
@@ -2598,7 +2598,7 @@ pub fn build_control_spec_with_filter_root(
                 reason: "server connection rate is outside the bounded range",
             })?,
     };
-    // Plan 296: multihoming needs two configured targets, but the
+    // Multihoming needs two configured targets, but the
     // control surface carries a singular target (no multi-target
     // wire key exists and none may be added here). The key parses
     // through its real owner arm and kind gate above; the
@@ -2661,7 +2661,7 @@ pub fn build_control_spec_with_filter_root(
             ));
         }
     }
-    // Plan 342: the route policy rides on the spec so the runtime request
+    // The route policy rides on the spec so the runtime request
     // paths can reach the provider. Re-derived from `definition.options`
     // rather than carried from normalize, which is why the same parse is
     // safe to run twice: on the second pass `outproxy_password` holds the
@@ -2732,7 +2732,7 @@ pub fn build_control_spec_with_filter_root(
             options.outproxy = outproxy.clone();
             (None, None, None, Some(options), None)
         }
-        // Plan 291: Streamr endpoints are explicit (no silent
+        // Streamr endpoints are explicit (no silent
         // default for where media enters or exits); cadence
         // policy defaults to the freeze and honors supplied
         // overrides through spec validation.
@@ -2747,7 +2747,7 @@ pub fn build_control_spec_with_filter_root(
             };
             let options = i2pr_service_tunnels::StreamrOptions {
                 local_udp,
-                // Plan 292: the redirect host pairs with the
+                // The redirect host pairs with the
                 // local media port; the loopback shape was
                 // enforced at parse time and re-checked by
                 // spec validation.
@@ -2777,7 +2777,7 @@ pub fn build_control_spec_with_filter_root(
             Some(i2pr_service_tunnels::DEFAULT_STREAMING_CONNECT_DELAY_MS);
     }
     timeouts.delay_open = delay_open;
-    // Plan 351 Gate 2 — the consumer-side counterpart of the mask rule that
+    // Gate 2 — the consumer-side counterpart of the mask rule that
     // let `leaseset_password` through for a client kind. Both cross-field
     // conditions are checked here rather than inside the option loop because
     // `target_destination` sorts after `leaseset_password`, so `destination` is
@@ -2805,7 +2805,7 @@ pub fn build_control_spec_with_filter_root(
             reason: "leaseset_password on a client tunnel requires target_destination to be an encrypted-service address (.b33.i2p)",
         });
     }
-    // Plan 380 — the consumer credential's own pairing rule, and a *stricter*
+    // The consumer credential's own pairing rule, and a *stricter*
     // one than the lookup secret's above.
     //
     // A `leaseset_password` with an ordinary target is refused too, but the
@@ -2978,7 +2978,7 @@ fn seal_outproxy_credential(
     // stored form *as text*, which the provider then presented to the outproxy as the password. The
     // outproxy answers 407 and there is nothing in any status surface to say why.
     //
-    // Plan 342's rows could not see this because they exercised a generation round trip, which
+    // 'S rows could not see this because they exercised a generation round trip, which
     // never re-runs the seal step, and no Plan 342 or Plan 376 row edited an outproxy tunnel.
     // `plan342_sealed_block_survives_a_generation_round_trip` carried the comment "so an untouched
     // credential survives an edit" — the first clause was true and the second was untested. It is
@@ -2993,7 +2993,7 @@ fn seal_outproxy_credential(
                  and no listener or destination was allocated"
             )));
     }
-    // Plan 342 invariant 3, enforced here and nowhere else: a credential that
+    // Invariant 3, enforced here and nowhere else: a credential that
     // cannot be sealed fails the transaction before any listener or
     // destination is allocated. Falling back to plaintext storage is not an
     // option — it is the specific thing this owner exists to prevent.
@@ -3021,7 +3021,7 @@ fn seal_outproxy_credential(
     Ok(())
 }
 
-/// Plan 380 — seals an ELS2 consumer client credential into `persisted`,
+/// Seals an ELS2 consumer client credential into `persisted`,
 /// replacing the plaintext before the definition can reach a generation file.
 ///
 /// The grammar is checked here rather than at the sync pass, so a malformed
@@ -3033,7 +3033,7 @@ fn seal_outproxy_credential(
 /// — is built later, in the sync pass, where the composition root's `Arc` is
 /// in hand. Sealing through a borrowed capability and adopting the stored form
 /// through the owned one keeps exactly one place that holds an `Arc`, which is
-/// the property Plan 341's "derive once" discipline is actually about.
+/// the property the "derive once" discipline is actually about.
 ///
 /// Every reason is a literal naming the rule, never the offending value. That
 /// matters more here than for the outproxy credential: the value is raw key
@@ -3135,7 +3135,7 @@ pub fn normalize_definition(
 }
 
 /// Normalizes a definition, validates file-backed options against an
-/// explicitly owned filter root, and resolves the Plan 342 outproxy block
+/// explicitly owned filter root, and resolves the outproxy block
 /// through `store`.
 ///
 /// `store` is the composition root's single
@@ -3175,7 +3175,7 @@ pub fn normalize_definition_with_filter_root(
             )));
         }
     }
-    // Plan 292: scrub proxy plaintext before it can reach the
+    // Scrub proxy plaintext before it can reach the
     // definition mirror or the store: the persisted password is
     // always the marked verifier. Both halves are required
     // together; a marked value round-trips through the stored form
@@ -3207,7 +3207,7 @@ pub fn normalize_definition_with_filter_root(
             });
         }
     }
-    // Plan 342: resolve the outproxy block as a whole, then seal its
+    // Resolve the outproxy block as a whole, then seal its
     // credential before the definition can reach a generation file.
     //
     // The order inside this arm is load-bearing. The block rule runs first,
@@ -3224,7 +3224,7 @@ pub fn normalize_definition_with_filter_root(
         // the spec build re-derives from `persisted` rather than carrying
         // across, so nothing observable escapes this arm.
     }
-    // Plan 380: seal the ELS2 consumer client credential, by the same rule and
+    // Seal the ELS2 consumer client credential, by the same rule and
     // for the same reason as the outproxy credential above — a value that
     // cannot be sealed fails the transaction before any listener or
     // destination is allocated, and falling back to plaintext storage is never
@@ -3251,7 +3251,7 @@ pub fn normalize_definition_with_filter_root(
     // Validate the full mapping now, before any side effect. The
     // returned spec is discarded; the coordinator rebuilds it.
     let _ = build_control_spec_with_filter_root(&definition, filter_root)?;
-    // Plan 334: the LeaseSet security block is a cross-field constraint, so it
+    // The LeaseSet security block is a cross-field constraint, so it
     // is validated as a whole block, after the per-key mask check inside
     // `build_control_spec` has already scoped these keys to kinds that publish
     // a LeaseSet. The identical rule also ran in the request envelope; running
@@ -3285,7 +3285,7 @@ pub struct TunnelControlState {
     /// The one M10 manager (Plan 337: shared with the product layer, not
     /// control-only).
     manager: Arc<ServiceTunnelManager>,
-    /// Plan 342: the outbound-credential owner, shared with the runtime.
+    /// The outbound-credential owner, shared with the runtime.
     ///
     /// Held as the runtime-neutral `Arc<dyn OutboundSecretStore>` trait, not
     /// the concrete router-bound type, so this layer can seal and open
@@ -3325,11 +3325,11 @@ pub struct IdleSweepApplied {
     pub action: &'static str,
 }
 
-/// Plan 292 idle-sweep interval. Per-tunnel deadlines gate action;
+/// Idle-sweep interval. Per-tunnel deadlines gate action;
 /// the tick itself carries no policy.
 pub const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Serializes the Plan 297 TLS state object for one control-owned
+/// Serializes the TLS state object for one control-owned
 /// tunnel, or `None` when the definition does not enable `use_ssl`
 /// (existing output shapes stay unchanged). The object carries the
 /// verification mode, the provisioned identity expiry (rotation
@@ -3392,7 +3392,7 @@ impl TunnelControlState {
     /// **one** shared service manager, with the store beneath the router data
     /// dir and the startup inventory from the configured service set.
     ///
-    /// Plan 337: the manager is no longer constructed here. The composition
+    /// The manager is no longer constructed here. The composition
     /// root builds it once and injects the same instance into the product
     /// layer, so a control-created runtime is the same runtime the product
     /// delivers and publishes through. The startup inventory stays a read-only
@@ -3412,7 +3412,7 @@ impl TunnelControlState {
         ))
     }
 
-    /// The installed outbound-credential owner (Plan 342).
+    /// The installed outbound-credential owner.
     ///
     /// Public because the runtime that actually opens a credential needs the
     /// same `Arc`; it is the owner, not a capability any caller may invent.
@@ -3515,7 +3515,7 @@ impl TunnelControlState {
     /// Stops every **control-owned** runtime by reconciling the shared
     /// manager back to the startup-owned set.
     ///
-    /// Plan 337: this is deliberately not a manager-wide shutdown. The
+    /// This is deliberately not a manager-wide shutdown. The
     /// manager is the one shared product-layer instance, so tearing it
     /// down would stop startup-owned services and any sibling the product
     /// layer owns. Reconciling to the startup-only set removes exactly the
@@ -3531,7 +3531,7 @@ impl TunnelControlState {
     }
 
     /// The published `.b32.i2p` address for one control-owned service, if it
-    /// publishes an encrypted LeaseSet (Plan 334).
+    /// publishes an encrypted LeaseSet.
     ///
     /// Returns `None` for a service that publishes nothing, for a stopped
     /// service, and for a name this coordinator does not own — so a caller
@@ -3545,7 +3545,7 @@ impl TunnelControlState {
     }
 
     /// The published addresses of every control-owned encrypted service,
-    /// keyed by name (Plan 334). Bounded by the number of definitions.
+    /// keyed by name. Bounded by the number of definitions.
     pub fn encrypted_addresses(&self) -> std::collections::BTreeMap<String, String> {
         let names: Vec<String> = lock(&self.definitions).keys().cloned().collect();
         names
@@ -3574,7 +3574,7 @@ impl TunnelControlState {
     /// persisted intent lives on the definition.)
     fn candidate_set(&self) -> Result<ServiceTunnelSet, ControlError> {
         let mut tunnels = Vec::new();
-        // Plan 337: this manager is the one shared product-layer manager,
+        // This manager is the one shared product-layer manager,
         // and `reconcile` is a whole-set transactional replace. The
         // candidate must therefore describe the entire runtime surface it
         // owns. Startup-owned specs are carried through **verbatim** as
@@ -3623,13 +3623,13 @@ impl TunnelControlState {
             }
         }
         for spec in &candidate.tunnels {
-            // Plan 337: the candidate carries startup-owned specs verbatim
+            // The candidate carries startup-owned specs verbatim
             // (see `candidate_set`); comparing one against itself is not
             // a collision.
             if self.startup_name(spec.id.as_str()).is_some() {
                 continue;
             }
-            // Plan 381: ephemeral listeners are exempt — each port-0 bind
+            // Ephemeral listeners are exempt — each port-0 bind
             // gets a distinct OS port. A startup spec holding a fixed port
             // still collides with a control spec naming the same socket.
             if let Some(listener) = spec.listener
@@ -3648,7 +3648,7 @@ impl TunnelControlState {
     /// this check is the fail-closed guard for stopped rows shadowing
     /// startup-owned sockets).
     fn check_listener_against_startup(&self, spec: &ServiceTunnelSpec) -> Result<(), ControlError> {
-        // Plan 381: ephemeral listeners are exempt on either side — each
+        // Ephemeral listeners are exempt on either side — each
         // port-0 bind gets a distinct OS port, matching
         // `ServiceTunnelSet::validate` and the reconcile bind-collision
         // check. (The error variant is pre-existing and misnamed; a
@@ -3754,7 +3754,7 @@ impl TunnelControlState {
         for name in names {
             lock(&self.transitioning).remove(name);
         }
-        // Plan 337: with the manager committed, every control-owned
+        // With the manager committed, every control-owned
         // service's persisted identity exists, so encrypted-LeaseSet2
         // publication material can be derived and handed to the product's
         // publication path. A failure here reconciles back rather than
@@ -3766,7 +3766,7 @@ impl TunnelControlState {
                 reconciled_back: back,
             });
         }
-        // Plan 351: the consumer-side mirror runs in the same reconciliation
+        // The consumer-side mirror runs in the same reconciliation
         // and with the same rollback semantics. A definition that has been
         // published but whose consumer secret could not be installed would
         // otherwise look configured while resolving against the address-only
@@ -3779,7 +3779,7 @@ impl TunnelControlState {
                 reconciled_back: back,
             });
         }
-        // Plan 342: the sealed outproxy credential is installed in the same
+        // The sealed outproxy credential is installed in the same
         // reconciliation with the same rollback semantics, for the same
         // reason. A published definition whose credential the request path
         // cannot find would look configured and fail every clearnet request
@@ -3792,7 +3792,7 @@ impl TunnelControlState {
                 reconciled_back: back,
             });
         }
-        // Plan 380: the sealed ELS2 consumer credential joins the same
+        // The sealed ELS2 consumer credential joins the same
         // reconciliation with the same rollback semantics, for a sharper
         // reason than the outproxy case above. A published definition whose
         // credential the resolve path cannot find does not merely fail every
@@ -3813,7 +3813,7 @@ impl TunnelControlState {
     }
 
     /// Installs or drops encrypted-LeaseSet2 publication material for every
-    /// control-owned definition (Plan 337).
+    /// control-owned definition.
     ///
     /// A definition whose resolved mode publishes a type-5 record gets
     /// material derived from **its own** persisted identity, so the
@@ -3867,7 +3867,7 @@ impl TunnelControlState {
         Ok(())
     }
 
-    /// Plan 351 Gate 2 — installs the ELS2 **consumer** lookup secret for
+    /// Gate 2 — installs the ELS2 **consumer** lookup secret for
     /// every control-owned definition that names an encrypted-service target,
     /// and drops it for every definition that does not.
     ///
@@ -3878,7 +3878,7 @@ impl TunnelControlState {
     ///
     /// An **absent** `leaseset_password` is not an error and installs nothing.
     /// A `.b33` address alone derives today's blinded storage key; the secret
-    /// Plan 342 — installs each definition's **sealed** `outproxy_password`
+    /// Installs each definition's **sealed** `outproxy_password`
     /// for the request paths, and drops the ones that no longer have one.
     ///
     /// The same shape as `sync_els2_materials` and
@@ -3905,7 +3905,7 @@ impl TunnelControlState {
             };
             // The stored form, or `None` when the block declares no
             // credential. `String`, not `Zeroizing`: on this pass the value is
-            // already ciphertext produced by the Plan 341 owner, and the
+            // already ciphertext produced by the owner, and the
             // provider wraps it.
             let sealed = definition
                 .options
@@ -3938,7 +3938,7 @@ impl TunnelControlState {
         Ok(())
     }
 
-    /// Plan 351 Gate 2 — installs the ELS2 **consumer** lookup secret for
+    /// Gate 2 — installs the ELS2 **consumer** lookup secret for
     /// every control-owned definition that names an encrypted-service target,
     /// and drops it for every definition that does not.
     ///
@@ -3994,7 +3994,7 @@ impl TunnelControlState {
         Ok(())
     }
 
-    /// Plan 380 — installs the sealed ELS2 **consumer credential** for every
+    /// Installs the sealed ELS2 **consumer credential** for every
     /// control-owned definition that names an encrypted-service target, and
     /// drops it for every definition that does not.
     ///
@@ -4136,7 +4136,7 @@ impl TunnelControlState {
     /// running control-owned name has a manager runtime, and no runtime
     /// exists that this coordinator does not own.
     ///
-    /// Plan 337: the manager is shared with the product layer, so a
+    /// The manager is shared with the product layer, so a
     /// startup-owned runtime is not an "extra" runtime for this
     /// coordinator. Any other unexplained spec id still is.
     fn verify_agreement(&self) -> Result<(), ControlError> {
@@ -4305,7 +4305,7 @@ impl TunnelControlState {
             "destination": destination,
             "active_connections": connections,
         });
-        // Plan 297: the TLS state object appears only on `use_ssl`
+        // The TLS state object appears only on `use_ssl`
         // tunnels, so every existing output shape is unchanged.
         if let Some(tls) = control_tls_state(&self.manager, name, definition) {
             response
@@ -4313,7 +4313,7 @@ impl TunnelControlState {
                 .expect("tunnel response is an object")
                 .insert("tls".to_owned(), tls);
         }
-        // Plan 334: the LeaseSet security projection reports which mode is
+        // The LeaseSet security projection reports which mode is
         // stored and whether each secret is configured, never a byte of
         // either. It appears on every tunnel — an ordinary one reports the
         // ordinary posture — so a client never has to infer the absence of
@@ -4323,7 +4323,7 @@ impl TunnelControlState {
                 "lease_set_security".to_owned(),
                 lease_set_security_projection(definition),
             );
-            // Plan 337: a service that publishes an encrypted LeaseSet now
+            // A service that publishes an encrypted LeaseSet now
             // has a real published address, so the control surface reports
             // it. Without this an operator has no way to hand a client
             // something that resolves. The address is a public
@@ -4474,7 +4474,7 @@ impl TunnelControlState {
         {
             return Err(ControlError::NameCollision(target_name.to_owned()));
         }
-        // Plan 292: changing the proxy username without
+        // Changing the proxy username without
         // re-supplying the password would silently bind the new
         // name to the old verifier (one-way and undetectable
         // later), so it fails explicitly here.
@@ -4566,7 +4566,7 @@ impl TunnelControlState {
         prior: &ControlDefinition,
         running_before: &BTreeSet<String>,
     ) -> Result<serde_json::Value, ControlError> {
-        // Plan 292: the restaged runtime rebuilds from the edited
+        // The restaged runtime rebuilds from the edited
         // definition, so any sweep reduction override is dropped
         // before the rebuild (explicit configuration supersedes
         // sweep state; failures leave a stopped runtime that an
@@ -4698,7 +4698,7 @@ impl TunnelControlState {
         lock(&self.definitions).remove(name);
         lock(&self.running).remove(name);
         lock(&self.failed).remove(name);
-        // Plan 292: a deleted service drops its sweep reduction
+        // A deleted service drops its sweep reduction
         // override so a later same-name tunnel starts fresh.
         self.manager.clear_reduced_shaping(name);
         lock(&self.transitioning).insert(name.to_owned());
@@ -4813,7 +4813,7 @@ impl TunnelControlState {
         }
     }
 
-    /// Plan 292 idle sweep over control-owned runtimes: computes
+    /// Idle sweep over control-owned runtimes: computes
     /// decisions from the manager, then applies each through the
     /// existing stop/restart transactions. Reduction overrides
     /// install during computation; a failed restart drops its
@@ -4914,7 +4914,7 @@ impl TunnelControlState {
                 definition.tunnel_type.name().to_owned(),
             ));
         }
-        // Plan 292: an operator start builds fresh pools from the
+        // An operator start builds fresh pools from the
         // stored definition, dropping any sweep reduction override
         // (sweep restarts preserve it; only explicit starts clear).
         self.manager.clear_reduced_shaping(name);
@@ -4938,7 +4938,7 @@ impl TunnelControlState {
     /// commit. Staged-but-unpublished generation files are orphans;
     /// retention and startup cleanup remove them.
     /// Rolls the in-memory mirror back to its prior state **and** reconciles
-    /// the shared manager to the rolled-back candidate (Plan 338).
+    /// the shared manager to the rolled-back candidate.
     ///
     /// The reconcile is not optional. `commit_locked` stages and commits
     /// runtimes before it can fail on a supervisor start, a store publish, or
@@ -5103,7 +5103,7 @@ fn unknown_or_startup(name: &str, startup: &ServiceTunnelSet) -> ControlError {
     }
 }
 
-/// Plan 510: the value-free classes of a manager configuration rejection.
+/// The value-free classes of a manager configuration rejection.
 ///
 /// Each entry is a **marker** — a stable phrase that appears inside the
 /// daemon's own `InvalidConfig` detail — and the **class** the operator
@@ -5261,7 +5261,7 @@ const MANAGER_CONFIG_GENERIC: &str = "manager configuration rejected";
 
 /// Classifies a manager configuration rejection into a value-free class.
 ///
-/// Plan 510: the daemon's `InvalidConfig` detail names its class in prose
+/// The daemon's `InvalidConfig` detail names its class in prose
 /// and the reason used to discard it, so a rejection could not be
 /// attributed. The classification reads the detail, matches a pinned
 /// marker, and returns the class. A detail that matches no marker keeps
@@ -5314,7 +5314,7 @@ fn static_control_reason(error: &ControlError) -> &'static str {
         // recovery paths get a static label instead. That is also the safer
         // choice: `static_control_reason` feeds bounded diagnostic strings.
         ControlError::LeaseSetSecurityRejected(_) => "invalid LeaseSet security block",
-        // Plan 342: same reasoning — the outproxy block's reason names the
+        // Same reasoning — the outproxy block's reason names the
         // seven keys, so recovery paths get a static label instead.
         ControlError::OutproxyBlockRejected(_) => "invalid outproxy block",
         ControlError::ContradictoryOptions { reason, .. } => reason,
@@ -5360,7 +5360,7 @@ mod tests {
         )
     }
 
-    /// Plan 337: exactly **one** manager owns every service runtime.
+    /// Exactly **one** manager owns every service runtime.
     ///
     /// This is the positive form of the row Plan 334 could only state
     /// negatively. `TunnelControlState` is handed the composition root's
@@ -5408,7 +5408,7 @@ mod tests {
         );
     }
 
-    /// Plan 337: a control-owned server is a real definition **and** it
+    /// A control-owned server is a real definition **and** it
     /// reaches the product layer's publication path, because the manager
     /// it reconciles onto is the one the product layer sweeps.
     ///
@@ -5459,12 +5459,12 @@ mod tests {
         );
     }
 
-    /// Plan 338: a control-created **encrypted** server publishes a type-5
+    /// A control-created **encrypted** server publishes a type-5
     /// record at the day's blinded storage key and exposes a resolving
     /// address.
     ///
     /// This is the positive form of the row Plan 337 could only state as a
-    /// refusal. Plan 337's failure was a **store-path** error, not a missing
+    /// refusal. the failure was a **store-path** error, not a missing
     /// capability: every server group is already persistent
     /// (`ServiceTunnelSet::destination_groups` sets `persistent` for
     /// `kind.is_server()`), so the manager has always written a
@@ -5533,7 +5533,7 @@ mod tests {
         assert_eq!(parsed.requires_client_key(), material.requires_client_key());
     }
 
-    /// Plan 338: the same path with a mode that does carry a lookup secret and
+    /// The same path with a mode that does carry a lookup secret and
     /// a client authorization, so the address carries **both** flag bits. The
     /// row above cannot cover this: it uses a mode with neither.
     #[test]
@@ -5586,7 +5586,7 @@ mod tests {
         assert!(!status.contains(client_key.as_str()));
     }
 
-    /// Plan 338: the coordinator's rollback leaves **no** ghost runtime.
+    /// The coordinator's rollback leaves **no** ghost runtime.
     ///
     /// `commit_locked` stages and commits runtimes before it can fail on a
     /// supervisor start (`sync_names`), a store publish, or the ELS2 material
@@ -5707,10 +5707,10 @@ mod tests {
         }
     }
 
-    /// Plan 338 negative: a mode that names a client-authorization scheme the
+    /// Negative: a mode that names a client-authorization scheme the
     /// service cannot satisfy is still refused, and a supplied-but-unused
     /// secret is still an error. The ELS2 path being wired must not weaken any
-    /// Plan 334 validation rule.
+    /// Validation rule.
     #[test]
     fn plan338_els2_wiring_does_not_weaken_the_block_validation() {
         let directory = TempDir::new().expect("temp dir");
@@ -5749,7 +5749,7 @@ mod tests {
         assert!(shared.els2_material_for_spec("unused").is_none());
     }
 
-    /// Plan 337 isolation: a control delete removes only its own runtime.
+    /// Isolation: a control delete removes only its own runtime.
     /// A startup-owned sibling sharing the manager survives untouched —
     /// the property that made a shared manager safe to adopt.
     #[test]
@@ -5861,7 +5861,7 @@ mod tests {
         }
     }
 
-    /// Plan 342: the fail-closed outbound-credential owner.
+    /// The fail-closed outbound-credential owner.
     ///
     /// Tests that do not exercise a credential get `NoOutboundSecrets`, which
     /// is the honest value: no identity was loaded, so no store exists. A test
@@ -5924,7 +5924,7 @@ mod tests {
 
     #[test]
     fn plan297_use_ssl_generations_carry_no_key_material() {
-        // Plan 297: `use_ssl` persists as a boolean; TLS identity
+        // `Use_ssl` persists as a boolean; TLS identity
         // and trust material lives only in daemon configuration
         // files, never in control definitions, mirrors, or
         // generation files.
@@ -6103,7 +6103,7 @@ mod tests {
             (TunnelType::Socks, ServiceTunnelKind::Socks5Client),
             (TunnelType::IrcClient, ServiceTunnelKind::IrcClient),
             (TunnelType::IrcServer, ServiceTunnelKind::IrcServer),
-            // Plan 290: composed families over the existing M10
+            // Composed families over the existing M10
             // manager and shared primitives.
             (TunnelType::ConnectClient, ServiceTunnelKind::ConnectClient),
             (TunnelType::SocksIrc, ServiceTunnelKind::SocksIrc),
@@ -6112,7 +6112,7 @@ mod tests {
                 TunnelType::HttpBidirServer,
                 ServiceTunnelKind::HttpBidirServer,
             ),
-            // Plan 291: Streamr families over the
+            // Streamr families over the
             // repliable-datagram substrate.
             (TunnelType::StreamrClient, ServiceTunnelKind::StreamrClient),
             (TunnelType::StreamrServer, ServiceTunnelKind::StreamrServer),
@@ -7000,7 +7000,7 @@ mod tests {
             let error = normalize_definition("alpha", TunnelType::Client, &options, true)
                 .expect_err("secret rejected");
             if secret == "proxy_password" {
-                // Plan 292: the paired-halves check fires before
+                // The paired-halves check fires before
                 // the secret gate for a lone password half; both
                 // reject before storage and both name the key.
                 assert_eq!(
@@ -7011,7 +7011,7 @@ mod tests {
                     }
                 );
             } else if secret == "leaseset_password" {
-                // Plan 351 Gate 2 — an intentional change to this row, not a
+                // Gate 2 — an intentional change to this row, not a
                 // regression.
                 //
                 // `leaseset_password` on a client is no longer refused by the
@@ -7034,7 +7034,7 @@ mod tests {
                     }
                 );
             } else if secret == "outproxy_password" {
-                // Plan 342 — an intentional change to this row, not a
+                // An intentional change to this row, not a
                 // regression.
                 //
                 // `outproxy_password` is no longer refused by the *mask*; it
@@ -7060,7 +7060,7 @@ mod tests {
                 assert_eq!(error, ControlError::UnsupportedOption(secret.to_owned()));
             }
         }
-        // Plan 334: on a *publishing* kind the two real LeaseSet secrets are
+        // On a *publishing* kind the two real LeaseSet secrets are
         // accepted by the supported-subset gate, and are then refused by the
         // cross-field rule instead — a supplied secret for a mode that does
         // not consume it is an error, never a silent no-op. The retired
@@ -7331,10 +7331,10 @@ mod tests {
                 Err(ControlError::InvalidOption { .. })
             ));
         }
-        // Plan 342: the outproxy provider residual is no longer a residual.
-        // Plan 293 recorded this cell as an explicit incompatibility
+        // The outproxy provider residual is no longer a residual.
+        // Recorded this cell as an explicit incompatibility
         // ("outproxy provider semantics have no I2P-routed provider") and
-        // Plan 342 supplied the provider, so the row that asserted the
+        // Supplied the provider, so the row that asserted the
         // determination no longer describes the code.
         //
         // What replaced it is a stronger property, not a weaker one: the
@@ -7353,7 +7353,7 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
-        // Plan 297: `use_ssl` applies on server kinds through the
+        // `Use_ssl` applies on server kinds through the
         // daemon TLS policy owner.
         for value in ["true", "false"] {
             let mut options = server_options("127.0.0.1:9090");
@@ -7382,7 +7382,7 @@ mod tests {
             matches!(&error, ControlError::InvalidOption { option, .. } if option == "use_ssl"),
             "unexpected error: {error:?}"
         );
-        // Plan 297: the TLS state object appears only on `use_ssl`
+        // The TLS state object appears only on `use_ssl`
         // definitions.
         let manager = crate::service_tunnels::ServiceTunnelManager::new(
             crate::service_tunnels::ServiceTunnelManagerConfig {
@@ -7405,7 +7405,7 @@ mod tests {
             control_tls_state(&manager, "srvplain", &plain_definition).is_none(),
             "plain tunnels carry no TLS state"
         );
-        // Plan 297: a `use_ssl` definition reports its verification
+        // A `use_ssl` definition reports its verification
         // mode, identity expiry, and handshake counters — and never
         // key material or certificate bytes.
         let pinned = {
@@ -7444,7 +7444,7 @@ mod tests {
             !rendered.contains("-----BEGIN"),
             "certificate bytes never appear in control output"
         );
-        // Plan 296: backup quantity and length variance apply to
+        // Backup quantity and length variance apply to
         // shaping with Proposal bounds; the pool-maximum sum check
         // rejects contradictory combinations.
         for (key, value) in [("tunnel_backup_quantity", "2"), ("tunnel_variance", "-1")] {
@@ -7501,7 +7501,7 @@ mod tests {
             matches!(&error, ControlError::ContradictoryOptions { .. }),
             "unexpected error: {error:?}"
         );
-        // Plan 296: reply bundling applies to every kind through
+        // Reply bundling applies to every kind through
         // the destination delivery flag.
         for tunnel_type in [TunnelType::Client, TunnelType::Server] {
             let mut options = if tunnel_type == TunnelType::Server {
@@ -7528,7 +7528,7 @@ mod tests {
             matches!(&error, ControlError::InvalidOption { option, .. } if option == "reply_bundling"),
             "unexpected error: {error:?}"
         );
-        // Plan 296: multihoming parses on server kinds but needs two
+        // Multihoming parses on server kinds but needs two
         // configured targets; the control surface carries a singular
         // target, so the two-target minimum rejects it here while
         // the dial-selection owner serves multi-target specs.
@@ -7551,7 +7551,7 @@ mod tests {
             matches!(&error, ControlError::ContradictoryOptions { .. }),
             "unexpected error: {error:?}"
         );
-        // Plan 296: the service-tunnels pool-maximum mirror equals
+        // The service-tunnels pool-maximum mirror equals
         // the destination directional ceilings it shadows.
         assert_eq!(
             u16::from(MAX_EFFECTIVE_DIRECTION_TUNNELS),
@@ -7649,7 +7649,7 @@ mod tests {
                 ));
             }
         }
-        // Plan 334 supersedes the Plan 293 LeaseSet block. On every
+        // Supersedes the LeaseSet block. On every
         // publishing kind, all nine applied modes now normalize with their own
         // companions; the tenth is recognized and refused by name; and the
         // retired duplicate secret slot keeps its own refusal. Every failure
@@ -7767,7 +7767,7 @@ mod tests {
                 );
             }
         }
-        // Plan 342: the outproxy provider limitation Plan 293 recorded for
+        // The outproxy provider limitation Plan 293 recorded for
         // the proxy kinds is resolved, so these rows no longer assert it.
         //
         // A lone `use_outproxy_plugin` — whatever its value, including a
@@ -8484,7 +8484,7 @@ mod tests {
             control.get(Some("alpha")),
             Err(ControlError::UnknownTunnel("alpha".to_owned()))
         );
-        // Plan 291: streamrclient validates its required fields
+        // Streamrclient validates its required fields
         // before any side effect (missing destination and UDP
         // endpoint: no store file, no runtime, empty mirror).
         let error = block_on(control.create(&create_request(
@@ -8856,7 +8856,7 @@ mod tests {
         );
     }
 
-    // --- Plan 351 Gate 2: the control surface --------------------------------------------------
+    // --- Gate 2: the control surface --------------------------------------------------
 
     /// A structurally valid `.b33` address, built through the protocol constructor.
     fn plan351_encrypted_address() -> String {
@@ -8924,7 +8924,7 @@ mod tests {
     /// The publisher-side secret keys keep their existing meaning on a server, and the two
     /// client-inapplicable keys stay refused there.
     ///
-    /// Plan 351 widened exactly one key's reach (`leaseset_password`, as a consumer). A widening
+    /// Widened exactly one key's reach (`leaseset_password`, as a consumer). A widening
     /// is the kind of change that quietly carries others along with it, so the untouched keys are
     /// asserted rather than assumed.
     #[test]
@@ -8943,7 +8943,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Plan 342: the outproxy block at the control boundary.
+    // The outproxy block at the control boundary.
     // ------------------------------------------------------------------
 
     /// A real router-bound store, so a sealing test cannot pass against a
@@ -9251,7 +9251,7 @@ mod tests {
         );
     }
 
-    /// Plan 380, correcting forward: an edit that changes nothing about a sealed credential must
+    /// Correcting forward: an edit that changes nothing about a sealed credential must
     /// leave the sealed form **byte-identical**, for both sealed-credential domains.
     ///
     /// This is the row Plan 342 and Plan 376 could not write. Both exercised generation round
@@ -9267,7 +9267,7 @@ mod tests {
     fn plan380_an_unrelated_edit_leaves_the_sealed_credential_unchanged() {
         let store = plan342_store();
 
-        // Domain one: the Plan 342 outproxy credential.
+        // Domain one: the outproxy credential.
         let outproxy_options = plan342_http_options(Some(("operator", "s3cret!")));
         let outproxy = normalize_definition_with_filter_root(
             "editoutproxy",
@@ -9284,7 +9284,7 @@ mod tests {
             .expect("a credential was sealed")
             .clone();
 
-        // Domain two: the Plan 380 ELS2 consumer credential.
+        // Domain two: the ELS2 consumer credential.
         // A real `.b33`, not a well-shaped string: the pairing rule parses it, so a synthetic
         // label would be refused before the seal step ever ran and this row would prove nothing.
         let target = i2pr_proto::EncryptedServiceAddress::new(
@@ -9415,7 +9415,7 @@ mod tests {
         );
     }
 
-    /// Plan 342 — the whole chain that makes a clearnet request reachable, in
+    /// The whole chain that makes a clearnet request reachable, in
     /// one row: definition → reconciliation → provider registry → the tunnel's
     /// request-target policy.
     ///

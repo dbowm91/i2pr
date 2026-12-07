@@ -1,4 +1,4 @@
-//! Plan 341: the runtime-neutral capability that owns outbound proxy
+//! The runtime-neutral capability that owns outbound proxy
 //! secrets.
 //!
 //! [`crate::auth::ProxyCredentials`] is deliberately **one-way**: it keeps
@@ -42,7 +42,7 @@ pub const OUTBOUND_SECRET_MARKER: &str = "$i2pr1o$";
 
 /// Marker prefix on every persisted ELS2 consumer-credential form.
 ///
-/// Plan 380 adds a second sealed secret under the same router identity, and it
+/// Adds a second sealed secret under the same router identity, and it
 /// gets its own marker for the same reason [`OUTBOUND_SECRET_MARKER`] is
 /// distinct from [`crate::auth::PROXY_VERIFIER_MARKER`]: three kinds of value
 /// that must never be mistaken for one another. A stored form carrying this
@@ -167,10 +167,10 @@ pub trait OutboundSecretStore: Send + Sync {
     fn is_available(&self) -> bool;
 }
 
-/// A router-bound owner of **both** sealed secret domains (Plan 380).
+/// A router-bound owner of **both** sealed secret domains.
 ///
-/// Plan 341 established one router-bound key for the outbound proxy credential.
-/// Plan 380 needs a second sealed secret — the ELS2 consumer client credential
+/// Established one router-bound key for the outbound proxy credential.
+/// Needs a second sealed secret — the ELS2 consumer client credential
 /// — under the same router identity, but deliberately **not** under the same
 /// key: the concrete implementation derives each domain from a distinct HKDF
 /// label and authenticates a distinct marker, so a stored form from one domain
@@ -218,7 +218,7 @@ impl OutboundSecretStore for NoOutboundSecrets {
     }
 }
 
-/// Plan 380: the fail-closed default refuses the consumer credential too, and
+/// The fail-closed default refuses the consumer credential too, and
 /// the reason is deliberately the same one an operator sees for an outproxy
 /// credential. "No secret owner is installed" is a composition-root fact, and
 /// the two domains are not distinguishable to an operator who has not fixed the

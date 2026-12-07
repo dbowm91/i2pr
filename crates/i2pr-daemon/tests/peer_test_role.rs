@@ -1,8 +1,8 @@
-//! Plan 521's lane — the router runs its own peer test.
+//! 'S lane — the router runs its own peer test.
 //!
 //! The ordinary router can run an I2NP peer test against a peer it already
 //! holds a session with, and a **confirmed** exchange records the router's
-//! **own** reachability. That is Plan 520's open **Medium** finding **M1**:
+//! **own** reachability. That is the open **Medium** finding **M1**:
 //! the published SSU2 address needs three distinct corroboration classes, and
 //! the third -- a confirmed peer test -- was recorded in production only by
 //! the controlled floodfill activation.

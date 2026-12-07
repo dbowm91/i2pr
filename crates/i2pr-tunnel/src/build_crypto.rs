@@ -1,6 +1,6 @@
 //! ECIES-X25519 short tunnel-build cryptography seam.
 //!
-//! Plan 109 §7-§11 own the typed seam over the short tunnel-build
+//! §11 own the typed seam over the short tunnel-build
 //! cryptography primitive. The module exposes:
 //!
 //! - [`BuildCryptography`] — a trait that every live build
@@ -10,7 +10,7 @@
 //!   Noise-N implementation that protects a 154-byte plaintext
 //!   request into a 218-byte sealed envelope and authenticates /
 //!   decrypts the 202-byte hop-own reply.
-//! - [`NoBuildCryptography`] — the Plan 107 fail-closed placeholder.
+//! - [`NoBuildCryptography`] — the fail-closed placeholder.
 //! - [`ValidatedRecordSlot`] and the [`record_slot`] helper for
 //!   the per-record hop-own reply nonce domain.
 //!
@@ -431,7 +431,7 @@ impl fmt::Debug for LayerKeys {
 
 /// Trait every build-cryptography implementation must satisfy.
 ///
-/// Plan 109 reduces the trait to the four exact operations the
+/// Reduces the trait to the four exact operations the
 /// I2P specification mandates: seal/open a 218-byte encrypted
 /// short request and seal/open a 218-byte hop-own reply record.
 pub trait BuildCryptography {
@@ -956,7 +956,7 @@ mod tests {
 
     #[test]
     fn noise_request_state_starts_with_null_prologue_hash() {
-        // Plan 111 defect 1: the initial state must include the
+        // Defect 1: the initial state must include the
         // null-prologue `MixHash`.
         let state = NoiseRequestState::new_for_short_build();
         assert_eq!(state.transcript_hash(), noise_init_h());
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn record_slot_nonce_places_slot_byte_at_offset_4() {
-        // Plan 111 defect 3: the slot byte must live at offset 4
+        // Defect 3: the slot byte must live at offset 4
         // (the eight-byte little-endian nonce occupies bytes 4..11).
         for slot in 0u8..=7 {
             let validated = ValidatedRecordSlot::new(slot).expect("ok");
@@ -1176,8 +1176,8 @@ mod tests {
             .expect("seal");
         let derived = derive_layer_keys(&sealed.state, true).expect("derive obep");
         assert!(derived.garlic_reply_key().is_some());
-        // Plan 111 defect 4: the OBEP garlic reply tag is exactly
-        // 8 bytes (Plan 109 used 16 bytes).
+        // Defect 4: the OBEP garlic reply tag is exactly
+        // 8 bytes.
         assert_eq!(
             derived.garlic_reply_tag().map(|t| t.len()),
             Some(GARLIC_REPLY_TAG_LEN)

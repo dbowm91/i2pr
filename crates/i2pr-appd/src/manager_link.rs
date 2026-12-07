@@ -1,4 +1,4 @@
-//! Plan 369 — the manager side of the Plan 368 private protocol.
+//! The manager side of the private protocol.
 //!
 //! # Direction is the load-bearing detail here
 //!
@@ -680,7 +680,7 @@ mod tests {
         }
     }
 
-    /// Plan 369 WP5 regression: every frame must reach the pipe immediately.
+    /// Regression: every frame must reach the pipe immediately.
     ///
     /// The manager writes over an inherited anonymous pipe whose daemon end is a
     /// `tokio::io::Stdout`, and that type is **line buffered**. A control frame

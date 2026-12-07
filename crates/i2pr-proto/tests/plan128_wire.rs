@@ -1,4 +1,4 @@
-//! Plan 128 §11 Streaming packet wire fixture/reference tests.
+//! Streaming packet wire fixture/reference tests.
 //!
 //! These tests are independent of `StreamingManager` behavior: they
 //! pin the normative flag constants, option-region layout, MAX_
@@ -102,7 +102,7 @@ fn plan128_size_constants_separate_payload_from_packet_bounds() {
     // i2pd 2.61.0 (pin 635b013a612ff47278ef02acf8580a28e10e26c5).
     assert_eq!(DEFAULT_ADVERTISED_MAX_PAYLOAD, 1812);
     // The hard safety ceiling is declared independently of the profile
-    // (Plan 313 §5.3), so it is NOT equal to the advertised value and
+    //, so it is NOT equal to the advertised value and
     // it is still not the packet ceiling minus the header.
     assert_eq!(MAX_STREAMING_PAYLOAD_BYTES, 2048);
     assert_ne!(
@@ -113,7 +113,7 @@ fn plan128_size_constants_separate_payload_from_packet_bounds() {
         MAX_STREAMING_PAYLOAD_BYTES,
         MAX_STREAMING_PACKET_BYTES - MIN_STREAMING_HEADER_BYTES
     );
-    // Plan 313 §5.3 invariant, asserted at runtime as well as at compile
+    // Invariant, asserted at runtime as well as at compile
     // time: the profile must never exceed the hard safety ceiling.
     assert!(
         DEFAULT_ADVERTISED_MAX_PAYLOAD as usize <= MAX_STREAMING_PAYLOAD_BYTES,
@@ -140,8 +140,8 @@ fn plan128_size_constants_separate_payload_from_packet_bounds() {
 #[test]
 fn plan313_service_profile_is_decoupled_from_the_hard_safety_ceiling() {
     // The advertised service Streaming profile is the value qualified by
-    // Plan 313 against exact-pinned i2pd 2.61.0 (pin
-    // 635b013a612ff47278ef02acf8580a28e10e26c5): Plan 312's matrix
+    // Against exact-pinned i2pd 2.61.0 (pin
+    // 635b013a612ff47278ef02acf8580a28e10e26c5): the matrix
     // registered `max_payload` as the only remotely observable
     // difference, in both roles.
     assert_eq!(DEFAULT_ADVERTISED_MAX_PAYLOAD, 1812);

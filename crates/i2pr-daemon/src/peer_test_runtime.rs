@@ -1,13 +1,13 @@
-//! Plan 547 — this router's **own** peer test, owned beside the SSU2 service.
+//! This router's **own** peer test, owned beside the SSU2 service.
 //!
-//! Plan 521 gave the router an I2NP peer test and put its owner inside the
+//! Gave the router an I2NP peer test and put its owner inside the
 //! destination-group product. That was the only place the owner could live
 //! while the product was the only component that owned an inbound path — but
 //! the product is built only when a destination group can exist at all, so a
 //! router that runs **only** SSU2 had no owner, sent no probe, and could
 //! never corroborate its own reachability.
 //!
-//! Plan 546 relaxed the publication policy so that a bound address *may* be
+//! Relaxed the publication policy so that a bound address *may* be
 //! published, and left the corroboration the policy needs with nowhere to
 //! come from. The owner lives here now, with the transport it measures:
 //!
@@ -63,7 +63,7 @@ pub const PEER_TEST_LIFETIME_MS: u64 = 60_000;
 /// The bounded outbound deadline for one probe or one answer.
 const PEER_TEST_DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Plan 547 — the router's own peer test, owned beside the SSU2 service.
+/// The router's own peer test, owned beside the SSU2 service.
 ///
 /// The runtime holds the bounded [`PeerTestOwner`], the entropy source the
 /// owner's identifiers are drawn from, and the cadence of this router's own
@@ -175,7 +175,7 @@ impl PeerTestRuntime {
                         "the router's own confirmed peer test was not recorded"
                     );
                 } else {
-                    // Plan 547: the round trip is the router's own reachability
+                    // The round trip is the router's own reachability
                     // evidence, so it is reported. The report carries the
                     // **measured** round-trip time and nothing else: no peer,
                     // no address, no key and no payload.
@@ -220,7 +220,7 @@ impl PeerTestRuntime {
                 "a peer-test answer was refused by the transport"
             );
         } else {
-            // Plan 547: the answer is the **responder's** half of the round
+            // The answer is the **responder's** half of the round
             // trip, and a router that answers nobody can never corroborate
             // anybody's reachability. The report carries counts only.
             tracing::info!(
@@ -262,7 +262,7 @@ impl PeerTestRuntime {
             // No peer with a session: the attempt is refused and counted by
             // the retry delay, never queued.
             //
-            // Plan 547: the refusal is **reported**. A peer test that never
+            // The refusal is **reported**. A peer test that never
             // leaves the router and a peer test that is never started read
             // exactly the same in a log that says nothing, and the two have
             // opposite causes.
@@ -306,7 +306,7 @@ impl PeerTestRuntime {
                 Ok(request) => request,
                 Err(_) => return,
             };
-        // Plan 547: the probe is **reported**. The report names no peer and
+        // The probe is **reported**. The report names no peer and
         // no address: it says that a probe left this router and that the
         // transport accepted it, which is the difference between "the peer
         // test never ran" and "the peer never answered".

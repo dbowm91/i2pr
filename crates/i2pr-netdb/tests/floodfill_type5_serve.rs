@@ -1,4 +1,4 @@
-//! Plan 350: the controlled floodfill must store and then **serve** an encrypted LeaseSet2
+//! The controlled floodfill must store and then **serve** an encrypted LeaseSet2
 //! (record type 5) so a stock reference client can resolve it.
 //!
 //! # The bug this pins
@@ -327,7 +327,7 @@ fn served_a_record(effect: &FloodfillLookupEffect) -> bool {
 /// The headline row: a deployed-transcript type-5 record is stored by the floodfill and then
 /// returned byte-identically to a blinded-key LeaseSet lookup.
 ///
-/// This is the exact store→lookup chain Plan 347's `i2pr → reference` directions need, and it
+/// This is the exact store→lookup chain the `i2pr → reference` directions need, and it
 /// failed on both halves before Plan 350.
 #[test]
 fn a_type5_record_is_stored_and_served_to_a_blinded_key_lease_lookup() {
@@ -550,7 +550,7 @@ fn the_served_record_revalidates_and_keeps_its_transcript_profile() {
     );
     // The record a consumer receives must decrypt back to the inner LeaseSet2 that was
     // published, using the publisher's own blinded material. This is the end of the chain
-    // Plan 347's `i2pr -> reference` row depends on, exercised here with the local
+    // 'S `i2pr -> reference` row depends on, exercised here with the local
     // reimplementation as the consumer.
     let decrypted = i2pr_netdb::decrypt_no_auth_outer_ciphertext(
         &encrypted.credentials,

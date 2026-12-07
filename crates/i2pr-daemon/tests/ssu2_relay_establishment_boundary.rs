@@ -1,7 +1,7 @@
-//! Plan 533's guard -- the router must establish a session with the peer it
+//! 'S guard -- the router must establish a session with the peer it
 //! reached through the relay.
 //!
-//! Plan 531 gave the SSU2 relay protocol's requester side and Plan 532 gave
+//! Gave the SSU2 relay protocol's requester side and Plan 532 gave
 //! its target side, but the exchange ended at a hole punch: the accept's
 //! token had **no consumer** -- the target drew it from the daemon's own
 //! randomness while the only possible consumer is the target's responder,

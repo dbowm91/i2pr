@@ -1,4 +1,4 @@
-//! Plan 295 final public-contract census.
+//! Final public-contract census.
 //!
 //! Every Proposal 170 dimension counted in one place, generated from
 //! the frozen inventories (never prose-counted). Qualitative
@@ -18,7 +18,7 @@ use i2pr_i2pcontrol::{
 #[test]
 fn plan295_final_public_contract_census() {
     // Methods: Authenticate + RouterInfo + AddressBook + TunnelManager
-    // + ClientServicesInfo (Plan 286 frozen, unchanged).
+    // + ClientServicesInfo.
     assert_eq!(METHODS.len(), 5);
 
     // RouterInfo selectors: 30 frozen keys with the final source
@@ -55,15 +55,15 @@ fn plan295_final_public_contract_census() {
 
     // Type-by-option cells: 309 apply + 37 not-applicable + 16
     // explicit incompatibilities + 0 corrective-296
-    // (Plan 296 closed every residual into an apply owner) +
-    // 0 corrective-297 (Plan 297 closed the TLS residual).
+    // +
+    // 0 corrective-297.
     //
-    // Plan 334 moved 12 cells: the three LeaseSet security options
+    // Moved 12 cells: the three LeaseSet security options
     // (`encrypt_lease_set`, `leaseset_password`, `leaseset_client_auth`) on
     // the four publishing kinds went from incompatible to apply, because
     // they now have the real ELS2 owners.
     //
-    // Plan 342 added 26 cells and moved 2: the seven outproxy options
+    // Added 26 cells and moved 2: the seven outproxy options
     // (`use_outproxy_plugin`, `proxy_list`, `outproxy_auth`,
     // `outproxy_username`, `outproxy_password`, `outproxy_type`,
     // `ssl_proxies`) each apply to the four proxy client kinds, because the

@@ -1,6 +1,6 @@
 //! Runtime-neutral SSU2 v2 protocol implementation.
 //!
-//! Plan 155 established strict, vector-backed address/header/block
+//! Established strict, vector-backed address/header/block
 //! primitives. Plan 156 adds the complete establishment protocol:
 //! the Noise XK transcript (`crypto`), the TokenRequest/Retry/
 //! SessionRequest/SessionCreated/SessionConfirmed codecs with cheap
@@ -10,7 +10,7 @@
 //!
 //! This crate owns protocol values and sequencing only: no Tokio, no
 //! sockets, no filesystem I/O, no async functions, no timers, and no
-//! task ownership. The data phase lives in `session` (Plan 157); the
+//! task ownership. The data phase lives in `session`; the
 //! supervised UDP adapter in `i2pr-runtime` belongs to Plan 158.
 //!
 //! Normative traceability: `specs/protocols/09-ssu2.md` and the

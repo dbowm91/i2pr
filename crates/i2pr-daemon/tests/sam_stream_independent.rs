@@ -1,4 +1,4 @@
-//! Plan 144 per-stream raw byte bridge end-to-end product test.
+//! Per-stream raw byte bridge end-to-end product test.
 //!
 //! This is the canonical Plan 144 evidence for in-process real byte
 //! flow between two SAM destinations. Two SAM destinations wire up
@@ -14,10 +14,10 @@
 //!    the inbound delivered bytes on B,
 //! 6. verifies byte-for-byte equality across the bridge.
 //!
-//! The test never touches the Plan 138 captured-outbound seam, never
+//! The test never touches the captured-outbound seam, never
 //! uses an i2pr Rust test peer as an "independent client", and never
 //! relies on wall-clock sleeps. Every step uses the canonical
-//! runtime-neutral local delivery seam (Plan 129 + Plan 143).
+//! runtime-neutral local delivery seam.
 
 #![allow(clippy::too_many_lines)]
 

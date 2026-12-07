@@ -1,4 +1,4 @@
-//! Plan 547's guard — an SSU2-only router can prove its own reachability,
+//! 'S guard — an SSU2-only router can prove its own reachability,
 //! and a re-dated dual-transport record is installable.
 //!
 //! The lane proves the **behaviour**. This guard proves the **shape**, and

@@ -1,6 +1,6 @@
 //! Destination-owned tunnel pool policy.
 //!
-//! Plan 120 §5/§6 requires destination-specific pool ownership without forking
+//! /§6 requires destination-specific pool ownership without forking
 //! tunnel cryptography or the data plane. The pool below reuses the shared
 //! bounded container [`BoundedTunnelPool`] from `i2pr-tunnel` (the exploratory
 //! pool's slot lifetime, expiry, activation ownership, and failure accounting)
@@ -106,7 +106,7 @@ pub struct DestinationTunnelPool {
     zero_hop_outbound: Option<(TunnelSlot, LocalZeroHopOutbound)>,
     next_zero_hop_slot: u32,
     /// Cumulative standby-to-base promotions since construction or
-    /// the last [`Self::release_all`] (Plan 296).
+    /// the last [`Self::release_all`].
     standby_promotions: u64,
     /// Pool slot to local inbound endpoint receive tunnel id, for
     /// every live remote or zero-hop inbound registration. The
@@ -153,7 +153,7 @@ impl DestinationTunnelPool {
         slot
     }
 
-    /// Registers one bounded local zero-hop inbound tunnel (Plan 172 §6.1).
+    /// Registers one bounded local zero-hop inbound tunnel.
     ///
     /// The gateway must be the actual local router hash; the tunnel id
     /// must be fresh, non-zero, and non-sentinel. Capacity follows the
@@ -201,11 +201,11 @@ impl DestinationTunnelPool {
         Ok(slot)
     }
 
-    /// Registers one bounded local zero-hop outbound path (Plan 172 §6.2).
+    /// Registers one bounded local zero-hop outbound path.
     ///
     /// The entry is the destination tunnel product's local route, not a
     /// fabricated transport peer. Local cross-destination routing may
-    /// continue to use the Plan 168 shortcut; this entry makes
+    /// continue to use the shortcut; this entry makes
     /// [`Self::is_usable`] honest about the outbound route.
     pub fn register_local_zero_hop_outbound(
         &mut self,
@@ -264,7 +264,7 @@ impl DestinationTunnelPool {
             });
         }
         // Capture the local endpoint receive id before the material
-        // moves into the shared pool (Plan 478).
+        // moves into the shared pool.
         let local_receive = established.local_inbound_receive();
         let outcome = self
             .inner
@@ -274,7 +274,7 @@ impl DestinationTunnelPool {
         // id, which never reaches the data plane or the owner
         // table; record the local endpoint id from the pre-move
         // material so refresh/eviction translate slots without
-        // mixing the namespaces (Plan 478). Insert-if-absent: a
+        // mixing the namespaces. Insert-if-absent: a
         // duplicate registration names an already-mapped slot.
         self.inbound_local_receive
             .entry(outcome.slot())
@@ -307,7 +307,7 @@ impl DestinationTunnelPool {
     /// through the same deterministic clock and are removed so the
     /// lease source disappears.
     ///
-    /// Plan 296: remote evictions that standby tunnels cover count
+    /// Remote evictions that standby tunnels cover count
     /// as standby promotions (a standby moves into base coverage).
     pub fn advance_time(&mut self, now_seconds: u64) -> Vec<TunnelSlot> {
         let standby_in_before = self.standby_inbound();
@@ -368,7 +368,7 @@ impl DestinationTunnelPool {
     /// Marks a slot failed, removing it and incrementing the bounded failure
     /// counter. Zero-hop slots are removed from the zero-hop tables.
     ///
-    /// Plan 296: losing a remote slot while standby tunnels are held
+    /// Losing a remote slot while standby tunnels are held
     /// counts one standby promotion (a standby moves into base
     /// coverage, so usability computed on the base target is
     /// preserved). Deliberate [`Self::remove`] capacity changes do
@@ -438,7 +438,7 @@ impl DestinationTunnelPool {
     }
 
     /// Established remote inbound tunnels held ready beyond the base
-    /// quantity target (Plan 296 standby). Zero-hop local routes are
+    /// quantity target. Zero-hop local routes are
     /// not standby: they are not built spares. Standby tunnels
     /// promote automatically when a base tunnel fails or expires
     /// (see [`Self::standby_promotions`]).
@@ -560,7 +560,7 @@ impl DestinationTunnelPool {
     /// exists. The replenishment counts only the tunnels that still
     /// cover the rotation horizon, so the replacement is built while the
     /// old tunnel is still alive and the destination never has an
-    /// unresolvable gap (Plan 487 WP4).
+    /// unresolvable gap.
     ///
     /// The count is bounded by the pool's own inbound registrations; the
     /// zero-hop local route counts when its own advertised lease covers
@@ -676,7 +676,7 @@ impl DestinationTunnelPool {
     /// zero-hop inbound registration. The shared pool registrations
     /// key on the creator tunnel id; this is the durable
     /// translation to the id the data plane, the owner table, and
-    /// the bridge key on (Plan 478). Returns `None` for unknown,
+    /// the bridge key on. Returns `None` for unknown,
     /// outbound, or already-removed slots.
     pub fn inbound_local_receive(&self, slot: TunnelSlot) -> Option<TunnelId> {
         self.inbound_local_receive.get(&slot).copied()
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn inbound_covering_count_withdraws_a_tunnel_inside_the_rotation_window() {
-        // Plan 487 WP4 regression: the replenishment must count the
+        // Regression: the replenishment must count the
         // tunnels whose advertised lease still outlives the rotation
         // horizon, so the replacement is built while the old tunnel is
         // still alive. Counting the raw registration instead left the
@@ -892,7 +892,7 @@ mod tests {
 
     #[test]
     fn standby_tunnels_promote_on_primary_failure() {
-        // Plan 296: base target 2 plus backup 2 holds two standby
+        // Base target 2 plus backup 2 holds two standby
         // inbound tunnels; failing base tunnels promotes standby
         // (usability on the base target preserved) while failures
         // still count toward the replacement threshold. Plan 487 WP4
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(pool.standby_outbound(), 0);
         assert_eq!(pool.standby_promotions(), 0);
         assert!(pool.is_usable(0));
-        // The effective target plus the Plan 487 WP4 replacement headroom
+        // The effective target plus the WP4 replacement headroom
         // bounds registration: one more inbound tunnel stands by, and
         // the next has nowhere to stand by.
         assert!(
@@ -950,7 +950,7 @@ mod tests {
 
     #[test]
     fn standby_expiry_promotes_and_release_resets() {
-        // Plan 296: expiry promotes like failure; release_all
+        // Expiry promotes like failure; release_all
         // returns the pool (and the promotion counter) to baseline.
         let config =
             DestinationConfig::try_new(2, 2, 1, 2, 1, 0, false, 600, 2, 8, 64, 1024, 60, 120)
@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(pool.outbound_registrations().len(), 2);
         assert_eq!(pool.inbound_lease_sources(0).len(), 2);
 
-        // Plan 487 WP4: the inbound pool carries one replacement headroom
+        // The inbound pool carries one replacement headroom
         // so the tunnel that replaces an expiring lease can be admitted
         // while that tunnel is still alive. The outbound pool keeps its
         // plain target bound.
@@ -1036,7 +1036,7 @@ mod tests {
         assert!(pool.inbound_lease_sources(u64::MAX).is_empty());
     }
 
-    /// Plan 478 — the pool records the local endpoint receive id
+    /// The pool records the local endpoint receive id
     /// per inbound slot, distinct from the creator id the shared
     /// registrations key on. The data plane, the owner table, and
     /// the bridge all key on the local id; this translation is what
@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(registration.tunnel_id(), creator);
     }
 
-    /// Plan 478 — every removal path drops the local translation:
+    /// Every removal path drops the local translation:
     /// expiry eviction, explicit failure, unconditional removal,
     /// and full release. A stale translation would resurrect a
     /// dead endpoint id into a later refresh.

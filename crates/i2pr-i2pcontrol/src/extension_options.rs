@@ -1,14 +1,14 @@
-//! Plan 380: the i2pr **typed extension seam** on the Proposal 170 `CustomOptions` field.
+//! The i2pr **typed extension seam** on the Proposal 170 `CustomOptions` field.
 //!
 //! # Why this exists
 //!
 //! Every service-tunnel option i2pr accepts today reaches the daemon because Proposal 170
 //! *defines a wire field for it*: `leaseset_password` ← `OptionalLookup`, `leaseset_client_auth`
-//! ← `LeaseSetClientAuths`, the Plan 342 outproxy block ← `ProxyList` / `Outproxy*`. The parser
+//! ← `LeaseSetClientAuths`, the outproxy block ← `ProxyList` / `Outproxy*`. The parser
 //! admits a top-level field only when `proposal_wire::proposal_tunnel_value_type` recognises it,
 //! and that function is gated on the frozen `PROPOSAL_TUNNEL_MANAGER_FIELDS` inventory.
 //!
-//! Plan 380 needs a consumer client credential — the PSK or DH key a `.b33` publisher authorised
+//! Needs a consumer client credential — the PSK or DH key a `.b33` publisher authorised
 //! this router to use. Proposal 170 has no such field, and there is nothing to map it onto. So
 //! either the frozen inventory gains a name Proposal does not define, or i2pr needs a seam of its
 //! own. This is the seam, and it is deliberately built so that the first option is not taken.
@@ -82,7 +82,7 @@ const EXTENSION_ALLOWLIST: [(&str, &str); 1] = [(
     LEASE_SET_CLIENT_CREDENTIAL_OPTION,
 )];
 
-/// Plan 380: the internal option name for the ELS2 consumer client credential.
+/// The internal option name for the ELS2 consumer client credential.
 ///
 /// Exported so the daemon can name the same constant instead of repeating the literal. The Plan
 /// 342 outproxy block does this the same way — `SUPPORTED_342_OPTIONS` is built from

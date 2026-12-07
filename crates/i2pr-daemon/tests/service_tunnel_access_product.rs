@@ -1,4 +1,4 @@
-//! Plan 292 access-list product tests.
+//! Access-list product tests.
 //!
 //! Black-box over loopback TCP only: the pre-SYN gate enforces the
 //! installed policy against the observed caller hash. Client

@@ -1,4 +1,4 @@
-//! Plan 480 local qualification receipts: permission-gated collector,
+//! Local qualification receipts: permission-gated collector,
 //! direct NetDB product-effect fixture, and negative provenance matrix.
 //!
 //! Loopback only, controlled profile only. The collector projects drained

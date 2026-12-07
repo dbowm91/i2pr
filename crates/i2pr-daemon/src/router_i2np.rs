@@ -1,4 +1,4 @@
-//! Plan 184 authenticated router-I2NP dispatch spine.
+//! Authenticated router-I2NP dispatch spine.
 //!
 //! The daemon-owned SSU2 runtime delivers authenticated inbound I2NP
 //! through [`i2pr_runtime::Ssu2InboundI2np`]. This module owns the
@@ -35,7 +35,7 @@
 //! - `ShortTunnelBuild` / `OutboundTunnelBuildReply`: typed hook
 //!   reserved for Plan 185 (no tunnel-build claim in Plan 184);
 //! - `TunnelData`: typed hook into the existing data-plane
-//!   registry/`inbound_dispatch` seam (Plan 185 owns the live cells);
+//!   registry/`inbound_dispatch` seam;
 //! - `DatabaseStore` / `DatabaseLookup` / `DatabaseSearchReply` /
 //!   `DeliveryStatus`: typed router-control/NetDB hooks (Plan 186
 //!   owns live NetDB exchange);
@@ -102,17 +102,17 @@ pub enum RouterI2npHeaderKind {
 /// Typed router-I2NP body classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouterI2npKind {
-    /// Short tunnel-build request (Plan 185 reserved).
+    /// Short tunnel-build request.
     ShortTunnelBuild,
-    /// Short tunnel-build reply (Plan 185 reserved).
+    /// Short tunnel-build reply.
     OutboundTunnelBuildReply,
-    /// Tunnel data cell (Plan 185 live path).
+    /// Tunnel data cell.
     TunnelData,
-    /// RouterInfo/LeaseSet store (Plan 186 live path).
+    /// RouterInfo/LeaseSet store.
     DatabaseStore,
-    /// RouterInfo lookup (Plan 186 live path).
+    /// RouterInfo lookup.
     DatabaseLookup,
-    /// NetDB search reply (Plan 186 live path).
+    /// NetDB search reply.
     DatabaseSearchReply,
     /// Delivery confirmation (preflight observable control).
     DeliveryStatus,
@@ -124,7 +124,7 @@ pub enum RouterI2npKind {
 /// the live runtime handoff. Lengths are reported, never payloads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouterI2npOutcome {
-    /// Short-build request/reply reserved for the Plan 185 tunnel
+    /// Short-build request/reply reserved for the tunnel
     /// coordinator. No build is attempted in Plan 184.
     TunnelBuildReserved {
         /// Which reserved build body arrived.
@@ -198,7 +198,7 @@ pub enum RouterI2npOutcome {
         /// Identifier of the message this control body acknowledges,
         /// when the body carries one.
         ///
-        /// Plan 504: the `DeliveryStatus` body already carries the
+        /// The `DeliveryStatus` body already carries the
         /// acknowledged message id in
         /// [`i2pr_proto::DeliveryStatusMessage::message_id`]. The
         /// dispatcher used to discard it, so an inbound echo could
@@ -272,7 +272,7 @@ impl RouterI2npOutcome {
     /// Returns the identifier of the message this outcome
     /// acknowledges, when the body carries one.
     ///
-    /// Plan 504: only a `DeliveryStatus` body names the message it
+    /// Only a `DeliveryStatus` body names the message it
     /// acknowledges. The value is the acknowledged message id, never
     /// the transport `message_id` of the arriving message. `None`
     /// means the outcome carries no acknowledgement, so it is not
@@ -740,7 +740,7 @@ fn classify_message(
             peer,
             link_id,
             encoded_len,
-            // Plan 504: the body names the message it acknowledges;
+            // The body names the message it acknowledges;
             // the dispatcher used to discard it, so an inbound echo
             // could not be attributed to the probe that caused it.
             acknowledged_message_id: Some(status.message_id),
@@ -1513,14 +1513,14 @@ pub fn ssu2_runtime_config_from(
             max_outbound_datagrams: config.max_datagram_queue_items,
             max_outbound_bytes: config.max_datagram_queue_bytes,
             max_inbound_i2np_queue: config.max_inbound_i2np_queue,
-            // Plan 490: the relay handoff is a separate bounded queue.
+            // The relay handoff is a separate bounded queue.
             max_inbound_relay_queue: default_limits.max_inbound_relay_queue,
         },
         deadlines: Ssu2RuntimeDeadlines {
             handshake: config.handshake_timeout,
             dial,
             idle: config.idle_timeout,
-            // Plan 522: the keepalive rides the **existing** session
+            // The keepalive rides the **existing** session
             // scheduler, so it is a deadline and not a task. Its
             // interval is the transport's own constant, so there is no
             // second value to disagree with. A router without the
@@ -1533,7 +1533,7 @@ pub fn ssu2_runtime_config_from(
             scheduler_poll_max: config.scheduler_poll_max,
         },
         prefixes: i2pr_runtime::IpPrefixPolicy::default(),
-        // Plan 535: the observation lifetime is the transport's own, and the
+        // The observation lifetime is the transport's own, and the
         // runtime reads it back from the tracker's policy. The daemon's
         // configuration surface gains no key for it.
         reachability: i2pr_runtime::Ssu2RuntimeReachability::default(),
@@ -1542,19 +1542,19 @@ pub fn ssu2_runtime_config_from(
         // inert -- but it still records only through the narrow bind note, and
         // only when `publish_bound_address` admits the bind. With the key off,
         // the runtime still refuses every non-loopback publication.
-        // Plan 549: the runtime's own cadence for re-proving the path in use.
+        // The runtime's own cadence for re-proving the path in use.
         // The daemon passes the default; this is a runtime knob, not an
         // operator key, and no configuration surface gains a field for it.
         path_revalidation_interval_ms: i2pr_runtime::PATH_REVALIDATION_INTERVAL_MS,
         explicit_bind_corroboration: true,
-        // Plan 546: may the bound address be published? Off by default; the
+        // May the bound address be published? Off by default; the
         // operator's key is the only thing that widens it.
         publish_bound_address: config.publish_bound_address,
-        // Plan 550: the operator's existing `ssu2.peer_test` opt-in gates the
+        // The operator's existing `ssu2.peer_test` opt-in gates the
         // in-band three-party peer test. No second key is added: a separate
         // switch would let an operator enable half a protocol.
         peer_test: config.peer_test,
-        // Same posture for the controlled peer-test evidence path (Plan 283): the
+        // Same posture for the controlled peer-test evidence path: the
         // service parses and routes peer-test datagrams but never responds on its
         // own, records nothing without a live started test, and starts tests only
         // through the narrow controlled APIs the M12 activation composition calls.
@@ -1564,11 +1564,11 @@ pub fn ssu2_runtime_config_from(
         // qualification modes; ordinary/default-off startup never constructs
         // this runtime observer.
         qualification_observer: true,
-        // Plan 490: the introducer (Bob) role runs only behind the
+        // The introducer (Bob) role runs only behind the
         // explicit `ssu2.introducer_service` opt-in. It stays
         // non-advertised and default-off.
         introducer_service: config.introducer_service,
-        // Plan 531: the requester (Alice) role runs only behind the
+        // The requester (Alice) role runs only behind the
         // explicit `ssu2.relay_requester` opt-in. It stays
         // non-advertised and default-off.
         relay_requester: config.relay_requester,
@@ -1598,7 +1598,7 @@ pub fn ssu2_socket_config_from(config: &Ssu2Config) -> Result<Ssu2SocketConfig, 
             "SSU2 service requires enabled = true".to_owned(),
         ));
     }
-    // Plan 520: the router may publish **its own** SSU2 address behind an
+    // The router may publish **its own** SSU2 address behind an
     // explicit opt-in. The publication is confined to the controlled
     // loopback profile: the runtime's publication material is refused for
     // any non-loopback bind, so a private-LAN bind could never earn the
@@ -1638,9 +1638,9 @@ pub fn ssu2_socket_config_from(config: &Ssu2Config) -> Result<Ssu2SocketConfig, 
     };
     let ipv6 = match config.bind_ipv6 {
         Some(ip) => {
-            // Plan 557: IPv6 has one shape only — loopback, or a non-loopback
+            // IPv6 has one shape only — loopback, or a non-loopback
             // unicast literal the operator's bind authority admits. There is no
-            // private-LAN IPv6 arm, because Plan 496's operator profile is
+            // private-LAN IPv6 arm, because the operator profile is
             // RFC1918 IPv4 by contract.
             let allowed = ip.is_loopback()
                 || (config.public_bind
@@ -1661,7 +1661,7 @@ pub fn ssu2_socket_config_from(config: &Ssu2Config) -> Result<Ssu2SocketConfig, 
 }
 
 /// I2P Base64 alphabet (`A-Za-z0-9-~`, `=` padding) for controlled
-/// RouterInfo construction. Matches the Plan 142 SAM correction.
+/// RouterInfo construction. Matches the SAM correction.
 fn i2p_b64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
     let mut output = String::new();
@@ -1734,7 +1734,7 @@ pub fn generate_controlled_identity_with_keys(
 
 /// Re-dates and re-signs the router's own RouterInfo, and installs it.
 ///
-/// Plan 518: the record the router publishes carries the publication date
+/// The record the router publishes carries the publication date
 /// the router signed at **startup**, so it ages out of the network's view.
 /// The netdb's acceptance window is 24 hours
 /// (`i2pr_netdb::DEFAULT_MAX_AGE`), and the reference's own netdb expires
@@ -1765,7 +1765,7 @@ pub fn refresh_local_router_info_record(
         Date::from_millis(now_ms),
     ) {
         Ok(fresh) => {
-            // Plan 547: a record that names **both** transports is
+            // A record that names **both** transports is
             // installed through the scoped form, so the install gate
             // still verifies that the record's NTCP2 address names the
             // separately bound endpoint and falls inside the scope.
@@ -1799,7 +1799,7 @@ pub fn refresh_local_router_info_record(
 
 /// Whether one encoded RouterInfo names an NTCP2 address.
 ///
-/// Plan 547: the re-dating path chooses between the plain install form and
+/// The re-dating path chooses between the plain install form and
 /// the scoped dual-transport form by the record's **own** content, because
 /// the two forms partition: the plain form requires a record that names no
 /// NTCP2 address, and the scoped form requires a record that names exactly
@@ -1921,7 +1921,7 @@ pub fn generate_controlled_dual_transport_router_info(
 /// Builds one signed RouterInfo for the guarded operator profile, whose two
 /// transports both live on the same RFC1918 IPv4 private LAN.
 ///
-/// Plan 496. The record is held locally and is never published to the
+/// The record is held locally and is never published to the
 /// NetDB; the operator hands it to a lab peer out of band.
 pub fn generate_private_lan_dual_transport_router_info(
     bundle: &RouterIdentityBundle,
@@ -2069,7 +2069,7 @@ pub fn generate_scoped_dual_transport_router_info(
     Ok(encoded)
 }
 
-/// Plan 558: builds the **published** NTCP2 address for the endpoint the
+/// Builds the **published** NTCP2 address for the endpoint the
 /// socket actually bound.
 ///
 /// This is the one place an NTCP2 address is constructed for publication, and
@@ -2268,7 +2268,7 @@ impl Ssu2DaemonService {
                 "SSU2 service requires enabled = true".to_owned(),
             ));
         }
-        // Plan 520: the router may publish **its own** SSU2 address behind
+        // The router may publish **its own** SSU2 address behind
         // an explicit opt-in. The publication is confined to the
         // controlled loopback profile: the runtime's publication material
         // is refused for any non-loopback bind, so a private-LAN bind
@@ -2330,7 +2330,7 @@ impl Ssu2DaemonService {
     /// Installs one dual-family record only when its NTCP2 endpoint matches
     /// the separately configured live listener and falls inside `scope`.
     ///
-    /// Plan 496: the controlled profile stays loopback-only; the guarded
+    /// The controlled profile stays loopback-only; the guarded
     /// operator profile admits an RFC1918 IPv4 endpoint. The scope is the
     /// caller's and is never widened here.
     pub fn install_scoped_dual_router_info(
@@ -2405,7 +2405,7 @@ impl Ssu2DaemonHandle {
     /// Installs one dual-family record only when its NTCP2 endpoint matches
     /// the separately configured live listener and falls inside `scope`.
     ///
-    /// Plan 496: the controlled profile stays loopback-only; the guarded
+    /// The controlled profile stays loopback-only; the guarded
     /// operator profile admits an RFC1918 IPv4 endpoint. The scope is the
     /// caller's and is never widened here.
     pub fn install_scoped_dual_router_info(
@@ -2452,7 +2452,7 @@ impl Ssu2DaemonHandle {
 
     /// Receives the next authenticated inbound relay block without waiting.
     ///
-    /// Plan 498: the daemon's live inbound loop drains the runtime's relay
+    /// The daemon's live inbound loop drains the runtime's relay
     /// handoff on a bounded tick. This is the non-blocking counterpart of
     /// the I2NP handoff's `next_inbound`.
     pub fn try_next_relay_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRelay> {
@@ -2460,7 +2460,7 @@ impl Ssu2DaemonHandle {
     }
 
     /// Receives the next inbound requester event without waiting
-    /// (Plan 531).
+    ///.
     ///
     /// The requester's inbound events have their own bounded handoff: a
     /// Relay Response that correlates with one of the router's own live
@@ -2469,7 +2469,7 @@ impl Ssu2DaemonHandle {
         self.handle.try_next_requester_event()
     }
 
-    /// Receives the next inbound target event without waiting (Plan 532).
+    /// Receives the next inbound target event without waiting.
     pub fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
         self.handle.try_next_target_event()
     }
@@ -2486,7 +2486,7 @@ impl Ssu2DaemonHandle {
     }
 
     /// Receives the next authenticated inbound relay block and delivers
-    /// it to the introducer (Bob) role owner (Plan 490).
+    /// it to the introducer (Bob) role owner.
     ///
     /// The dispatch order is **service first, transit second, unknown
     /// fail-closed**: the service owner (the introducer) sees a Relay
@@ -2528,7 +2528,7 @@ impl Ssu2DaemonHandle {
 
     /// Returns the narrow capability the router's own publication needs.
     ///
-    /// Plan 519: the publication runs on its **own task**, so it cannot
+    /// The publication runs on its **own task**, so it cannot
     /// hold this handle: the handle owns the runtime's inbound handoff and
     /// is not cloneable. The capability carries only what a publication
     /// touches, and it hands out no authority the handle does not already
@@ -2543,7 +2543,7 @@ impl Ssu2DaemonHandle {
 
 /// The narrow capability the router's own RouterInfo publication uses.
 ///
-/// Plan 519: the publication is a **task of its own**, and a task that is
+/// The publication is a **task of its own**, and a task that is
 /// not the transport's service loop cannot hold the service's handle --
 /// that handle owns the runtime's inbound handoff and is not cloneable.
 /// This capability is the publication's whole view of the transport: the
@@ -2572,7 +2572,7 @@ impl Ssu2PublicationHandle {
     /// Returns the router hashes of the peers holding at least one live
     /// session link.
     ///
-    /// Plan 519: the publication **prefers** a peer it is already connected
+    /// The publication **prefers** a peer it is already connected
     /// to, because that is the peer whose send needs no handshake. The set
     /// is a point-in-time reading and is bounded by the runtime's own
     /// active-session ceiling.
@@ -3655,7 +3655,7 @@ mod tests {
 
     #[test]
     fn socket_config_permits_the_controlled_advertisement_opt_in() {
-        // Plan 520: the router may publish **its own** SSU2 address behind
+        // The router may publish **its own** SSU2 address behind
         // an explicit opt-in, and the introducer role is available behind
         // its own. The socket layer's independent gate is the **profile**:
         // the controlled loopback profile may opt in, and the private-LAN

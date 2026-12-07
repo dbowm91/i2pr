@@ -1,4 +1,4 @@
-//! Plan 534 — the router names the peer it reached through a relay.
+//! The router names the peer it reached through a relay.
 //!
 //! The lane drives the **public** daemon API only: the driver, the
 //! coordinator, the peer-profile store, the delivery seam, the local
@@ -29,7 +29,7 @@
 //!   lane never sleeps to make an assertion pass, it waits for a state and
 //!   fails when the state does not arrive.
 //!
-//! The controlled mesh is the Plan 185 shape: two real SSU2 services on
+//! The controlled mesh is the shape: two real SSU2 services on
 //! loopback, one real dial, and a responder that applies the canonical
 //! [`MessageHopProcessor`] to the inbound short tunnel build. The responder
 //! answers with the peer's **identity** encryption key
@@ -288,7 +288,7 @@ fn daemon_ssu2_config() -> Ssu2Config {
 
 /// The controlled peer that answers a short tunnel build.
 ///
-/// Plan 505: the hop is processed with the peer's **identity** encryption
+/// The hop is processed with the peer's **identity** encryption
 /// key — the key the production `peer_static_encryption_key` seam publishes
 /// as the peer's public static encryption key.
 struct BuildResponder {
@@ -690,11 +690,11 @@ fn driver_over(
 ///   seam exposes the counts only.
 ///
 /// The driver's own version-gated selection, its single build path and its
-/// refusal accounting are Plan 505's obligations and are proven by Plan
+/// refusal accounting are the obligations and are proven by Plan
 /// 505's own lane; this lane adds only the named target and the local
 /// observation table on top of them.
 ///
-/// Plan 534's obligation, in one row: the peer this router reached through
+/// 'S obligation, in one row: the peer this router reached through
 /// a relay is observed as a **local** fact, the route names it, and the
 /// build toward it installs.
 ///

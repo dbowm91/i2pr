@@ -1,4 +1,4 @@
-//! Plan 508 — the feasibility artefact for the transit creator-correlation
+//! The feasibility artefact for the transit creator-correlation
 //! retention window.
 //!
 //! The artefact answers the plan's own question with running code, before

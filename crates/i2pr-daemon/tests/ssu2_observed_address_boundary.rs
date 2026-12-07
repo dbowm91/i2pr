@@ -1,4 +1,4 @@
-//! Plan 529's guard -- the router must learn the address at which a peer sees it.
+//! 'S guard -- the router must learn the address at which a peer sees it.
 //!
 //! The SSU2 specification's Address block carries "Alice's address, sent to
 //! Alice by Bob, or Bob's address, sent to Bob by Alice" -- the address at
@@ -13,7 +13,7 @@
 //! 1. the responder's Address block carries the **observed source address**;
 //! 2. the initiator **reads** the Address block out of the Session Created
 //!    payload;
-//! 3. the observation reaches Plan 527's comparison, against the router's
+//! 3. the observation reaches the comparison, against the router's
 //!    **own bound socket**;
 //! 4. the transport's reachability **model** is untouched;
 //! 5. the plan adds no configuration key and no infrastructure;
@@ -366,7 +366,7 @@ fn check_the_initiator_reads_the_address_block(
     None
 }
 
-// ---- 3. the observation reaches Plan 527's comparison -------------------
+// ---- 3. the observation reaches the comparison -------------------
 fn check_the_observation_reaches_the_comparison(runtime: &str) -> Option<String> {
     let code = &code_view(runtime);
 

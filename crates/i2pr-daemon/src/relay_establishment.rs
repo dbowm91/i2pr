@@ -1,4 +1,4 @@
-//! Plan 533 — the requester establishes a session with the peer it reached
+//! The requester establishes a session with the peer it reached
 //! through the relay.
 //!
 //! ## Why the establishment exists

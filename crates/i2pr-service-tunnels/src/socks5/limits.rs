@@ -1,4 +1,4 @@
-//! Plan 177 SOCKS5 hard ceilings.
+//! SOCKS5 hard ceilings.
 //!
 //! All parser/storage ceilings live in one place so every other
 //! module can import them by name. SOCKS5 is a small protocol with
@@ -19,12 +19,12 @@
 //!
 //! Every ceiling is also a hard maximum: callers must reject inputs
 //! at or beyond the ceiling. The `default_*` helpers return the
-//! Plan 177 values; tests use `custom` to verify exact-boundary
+//! Values; tests use `custom` to verify exact-boundary
 //! rejection.
 
 #![forbid(unsafe_code)]
 
-/// Central hard ceilings for the Plan 177 SOCKS5 parser.
+/// Central hard ceilings for the SOCKS5 parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Socks5Limits {
     /// Maximum number of methods offered by a client in the
@@ -49,7 +49,7 @@ pub struct Socks5Limits {
 }
 
 impl Socks5Limits {
-    /// Plan 177 conservative defaults compatible with ordinary
+    /// Conservative defaults compatible with ordinary
     /// `curl --socks5-hostname` and browser SOCKS clients.
     pub fn defaults() -> Self {
         Self {

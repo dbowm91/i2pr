@@ -1,6 +1,6 @@
-//! Plan 504 static boundary guard for the live tunnel-liveness composition.
+//! Static boundary guard for the live tunnel-liveness composition.
 //!
-//! Plan 185 delivered a tunnel-liveness scheduler
+//! Delivered a tunnel-liveness scheduler
 //! (`crates/i2pr-daemon/src/tunnel_liveness.rs`) that the production daemon
 //! **never constructed**. It was the only public module in the daemon crate
 //! with zero production users, so every behavioural test of the scheduler
@@ -8,7 +8,7 @@
 //! this guard is the control that keeps it installed.
 //!
 //! The guard is deliberately **structural**. A whole-file token search would
-//! not have caught Plan 185's gap — the module existed, the names existed,
+//! not have caught the gap — the module existed, the names existed,
 //! the tokens existed — so a rule that greps the file for a name proves
 //! nothing about the *composition*. Every rule below asserts that a
 //! **named function's own body** contains the required **call**, matched with
@@ -21,7 +21,7 @@
 //!    `ServiceProduct::start` and `ServiceProduct::start_over_existing_daemon`
 //!    must contain `TunnelLivenessScheduler::new(`. Without it, the daemon
 //!    ships a scheduler module with zero production owners again — exactly
-//!    Plan 185's gap, reintroduced.
+//!    'S gap, reintroduced.
 //! 2. **The live inbound path routes through the liveness seam.** Each live
 //!    inbound-routing function must contain a liveness-seam call. Without it,
 //!    an inbound `DeliveryStatus` never reaches the scheduler, so the
@@ -73,7 +73,7 @@
 //! detecting its violation, its probe fails.
 //!
 //! The helpers below are duplicated from
-//! `crates/i2pr-daemon/tests/version_floor_boundary.rs` (Plan 503's guard),
+//! `crates/i2pr-daemon/tests/version_floor_boundary.rs`,
 //! which is the best structural guard in the repository. Each integration test
 //! is its own crate, so the helpers cannot be shared by import; the
 //! duplication is a consequence of Rust's integration-test model, not a
@@ -962,7 +962,7 @@ mod tests {
 /// sibling function must not satisfy a rule that names one function's body.
 ///
 /// This is the property a whole-file token search cannot have, and it is the
-/// property Plan 185's gap needed: the scheduler module existed with every
+/// property the gap needed: the scheduler module existed with every
 /// token in it, and a whole-file search would have found all of them while
 /// the daemon still owned no scheduler at all.
 #[test]

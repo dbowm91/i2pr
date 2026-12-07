@@ -1,4 +1,4 @@
-//! Bounded runtime-owned SSU2 PeerTest and relay coordination (Plan 160).
+//! Bounded runtime-owned SSU2 PeerTest and relay coordination.
 //!
 //! This module is the runtime side of Plan 160 §2:
 //!
@@ -29,7 +29,7 @@
 //! loopback `UdpSocket`s and call this service after `recv_from`
 //! (source address + datagram length drive admission before parsing).
 //! Production socket integration for out-of-session messages belongs to
-//! Plan 161 (interop); in-session relay/peer-test carriage over live
+//! (Interop); in-session relay/peer-test carriage over live
 //! `Ssu2RuntimeService` sessions is proven at the sealed-packet layer
 //! (`i2pr-transport-ssu2/tests/peer_relay.rs`) plus the session queue
 //! APIs (`Ssu2Session::queue_relay_request` et al.).
@@ -67,7 +67,7 @@ pub const PEER_RELAY_MAX_SIGNERS: usize = 128;
 /// Maximum response bytes per request byte (anti-amplification).
 pub const PEER_RELAY_RESPONSE_BUDGET_NUMERATOR: usize = 3;
 
-/// Plan 524: the margin an introducer record's expiry is pulled back by.
+/// The margin an introducer record's expiry is pulled back by.
 ///
 /// A tag whose own expiry is within this margin is not a usable
 /// introducer: the tag would be at the end of its life before the peers
@@ -135,7 +135,7 @@ pub struct Ssu2PeerRelayService {
     introducer: Mutex<RelayIntroducer>,
     target: Mutex<RelayTarget>,
     introducers: Mutex<IntroducerTable>,
-    /// Plan 527: this service no longer owns a reachability tracker. The
+    /// This service no longer owns a reachability tracker. The
     /// router's reachability has **one** owner -- the runtime -- and the
     /// tracker that lived here was written and never read, so every
     /// contradicting signal the router could produce was invisible to the
@@ -144,7 +144,7 @@ pub struct Ssu2PeerRelayService {
     signers: Mutex<HashMap<[u8; 32], SigningPublicKey>>,
     rates: Mutex<HashMap<IpAddr, RateWindow>>,
     counters: Mutex<SnapCounters>,
-    /// Plan 531: the nonces of this router's live relay requests.
+    /// The nonces of this router's live relay requests.
     ///
     /// The table is a **routing** table, not a second copy of the
     /// transport's requester table: it holds a nonce and its deadline
@@ -283,7 +283,7 @@ impl Ssu2PeerRelayService {
     /// Feeds one authenticated peer-test block to its test and returns the
     /// typed outcome (family-only).
     ///
-    /// Plan 527: the caller records the outcome. The service no longer
+    /// The caller records the outcome. The service no longer
     /// keeps a reachability tracker, so a contradicting outcome cannot be
     /// written into a tracker the product never reads.
     #[allow(clippy::too_many_arguments)]
@@ -479,7 +479,7 @@ impl Ssu2PeerRelayService {
 
     /// Counts one relay response.
     ///
-    /// Plan 527: the count stays with the service -- only the tracker
+    /// The count stays with the service -- only the tracker
     /// moved. The router's reachability has one owner, and this service is
     /// not it.
     fn count_relay_response(&self) {
@@ -514,7 +514,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Returns whether one nonce belongs to a live relay request of this
-    /// router (Plan 531).
+    /// router.
     ///
     /// The check is a **routing** decision, not a verification: the
     /// signature is verified later, when the requester owner hands the
@@ -566,7 +566,7 @@ impl Ssu2PeerRelayService {
                 .map_err(|_| RelayError::TooManyRequests)?
                 .on_response(block, sender_hash, bob_hash, None, now_secs, now_ms)?;
             if state == i2pr_transport_ssu2::relay::RequesterState::Completed {
-                // Plan 527: a completed request is the **requester's**
+                // A completed request is the **requester's**
                 // firewalled fact -- the requester needed a relay, so it
                 // is not directly reachable. The service keeps the count;
                 // the runtime owns the router's reachability and records
@@ -607,7 +607,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Handles one authenticated RelayResponse for a requester whose
-    /// target's signing key the caller already resolved (Plan 531).
+    /// target's signing key the caller already resolved.
     ///
     /// The table's own variant resolves the signer from the registered
     /// signer table; the requester side resolves it from the target's
@@ -668,7 +668,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Handles one authenticated HolePunch whose target's signing key the
-    /// caller already resolved (Plan 531).
+    /// caller already resolved.
     ///
     /// The correlation, the connection-ID check, the freshness window and
     /// the signature verification are the transport's own; only the
@@ -699,7 +699,7 @@ impl Ssu2PeerRelayService {
                     if let Ok(mut nonces) = self.requester_nonces.lock() {
                         nonces.remove(&message.response.nonce());
                     }
-                    // Plan 527: a ready hole punch is the requester's
+                    // A ready hole punch is the requester's
                     // firewalled fact. The service keeps the count; the
                     // runtime records the indication.
                     self.count_relay_response();
@@ -742,7 +742,7 @@ impl Ssu2PeerRelayService {
                         .lock()
                         .map_err(|_| RelayError::TooManyRequests)? = trial;
                     if ready {
-                        // Plan 527: a ready hole punch is the requester's
+                        // A ready hole punch is the requester's
                         // firewalled fact. The service keeps the count; the
                         // runtime records the indication.
                         self.count_relay_response();
@@ -930,7 +930,7 @@ impl Ssu2PeerRelayService {
     /// The response is correlated against the live request table; only a
     /// response whose sender is the Charlie the request named, and whose
     /// signature verifies, is forwarded to the requester. Every refusal
-    /// is typed and leaves no state behind (Plan 490).
+    /// is typed and leaves no state behind.
     pub fn on_introducer_relay_response(
         &self,
         block: &i2pr_transport_ssu2::RelayResponseBlock,
@@ -966,7 +966,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Handles one authenticated RelayIntro (Charlie) whose requester's
-    /// signing key the caller already resolved (Plan 531).
+    /// signing key the caller already resolved.
     ///
     /// The target role's verification is the transport's own: the
     /// forwarded RelayRequest view is reconstructed and Alice's signature
@@ -1027,7 +1027,7 @@ impl Ssu2PeerRelayService {
             )
     }
 
-    /// Consumes one pending relay introduction (Plan 532).
+    /// Consumes one pending relay introduction.
     ///
     /// The transport's target table owns the pending introduction; this
     /// releases it after the hole punch has been emitted, so a replayed
@@ -1076,7 +1076,7 @@ impl Ssu2PeerRelayService {
 
     /// Returns the current state of one tracked test, if present.
     ///
-    /// Read-only diagnostics for the controlled driver (Plan 283):
+    /// Read-only diagnostics for the controlled driver:
     /// lets the orchestrator advance causally on table transitions
     /// without touching table state.
     pub fn peer_test_state(&self, nonce: u32) -> Option<i2pr_transport_ssu2::PeerTestState> {
@@ -1084,7 +1084,7 @@ impl Ssu2PeerRelayService {
     }
 
     /// Feeds one authenticated peer-test block to its test against **one**
-    /// caller-resolved signer key (Plan 550).
+    /// caller-resolved signer key.
     ///
     /// The table-driven variant tries every registered key in hash order, which
     /// is right for a controlled driver that registers both helpers and wrong
@@ -1191,7 +1191,7 @@ impl Ssu2PeerRelayService {
 
     /// Polls the **peer-test** table alone and counts what it expired.
     ///
-    /// Plan 550 needs this separate from `poll_expired` because the runtime
+    /// Needs this separate from `poll_expired` because the runtime
     /// releases exactly the nonces the peer-test table dropped from its own
     /// production set. `poll_expired` folds five tables into one list, so a
     /// nonce that `requester`, `introducer` or `target` expired would be
@@ -1327,7 +1327,7 @@ impl Ssu2PeerRelayService {
     /// Inserts a validated introducer record from authenticated session
     /// evidence (provenance-tagged for publication selection).
     ///
-    /// Plan 524. `now_secs` is the **wall clock**: it is the clock the
+    /// `Now_secs` is the **wall clock**: it is the clock the
     /// table sweeps expired records against. The margin belongs to the
     /// *record*, not to the clock — a tag whose own expiry is within
     /// [`INTRODUCER_EXPIRY_MARGIN_SECS`] is not a usable introducer, so

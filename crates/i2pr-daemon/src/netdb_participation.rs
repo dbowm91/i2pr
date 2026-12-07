@@ -1,6 +1,6 @@
-//! Plan 488 daemon-side peer participation driver.
+//! Daemon-side peer participation driver.
 //!
-//! The driver is the daemon's owner of the Plan 488 peer profile store. It
+//! The driver is the daemon's owner of the peer profile store. It
 //! does three things and nothing else:
 //!
 //! - it **feeds** the store with the outcomes the router observes — a peer
@@ -20,7 +20,7 @@
 //! wiring is the consumer's change and belongs to the participation
 //! phases that follow.
 //!
-//! Plan 497 is that consumer phase. It adds
+//! Is that consumer phase. It adds
 //! [`RoutingTableConsumer`]: the daemon owns one, populates it from its own
 //! NetDB, and the live lookup path asks it for the closest-first verified
 //! floodfills for a key. The table stays a cache of derived state and the
@@ -49,7 +49,7 @@ use i2pr_proto::{
 /// The peer-eligibility decision surface moved to [`crate::version_eligibility`]
 /// in Plan 503, so the live gates and this driver share one receipt shape.
 ///
-/// The re-export keeps Plan 491's public paths — the
+/// The re-export keeps the public paths — the
 /// `netdb_participation::VersionEligibilityReceipt` and
 /// `netdb_participation::VersionDecisionKind` paths — unchanged for the
 /// crates and the lanes that already use them.
@@ -61,7 +61,7 @@ pub const DEFAULT_MAX_RECEIPTS: usize = 256;
 /// The largest maintenance period the daemon accepts.
 pub const MAX_MAINTENANCE_PERIOD: Duration = Duration::from_secs(3600);
 
-/// Plan 513: the maximum number of unresolved peers the discovery spine
+/// The maximum number of unresolved peers the discovery spine
 /// remembers.
 ///
 /// The spine names peers an exploration found; each named peer then needs
@@ -228,7 +228,7 @@ impl PeerParticipationDriver {
     /// Advances the driver's clock.
     pub fn advance_time(&mut self, now_ms: u64) {
         self.clock_ms = now_ms;
-        // Plan 543: the ledger's release rides the clock the driver
+        // The ledger's release rides the clock the driver
         // already advances, so a peer whose participation is outside the
         // window is selectable again and the pool cannot be exhausted
         // for ever.
@@ -250,7 +250,7 @@ impl PeerParticipationDriver {
 
     /// Returns the bounded log of peer-eligibility receipts.
     ///
-    /// Plan 491. The log is separate from the participation receipts because
+    /// The log is separate from the participation receipts because
     /// it describes a *decision* — the two enforcement points — rather than
     /// the store's observed state.
     pub fn version_receipts(&self) -> Vec<VersionEligibilityReceipt> {
@@ -390,7 +390,7 @@ impl PeerParticipationDriver {
 
     /// Draws the peers eligible to build a tunnel through.
     ///
-    /// Plan 491. The specification's API-version table attaches "minimum
+    /// The specification's API-version table attaches "minimum
     /// peers will build tunnels through" to the level this router declares.
     /// A peer whose published API version is unknown, uncomparable, or below
     /// the floor is refused: each refusal is counted by reason and recorded
@@ -405,7 +405,7 @@ impl PeerParticipationDriver {
 
     /// Draws the floodfills eligible to receive a DSM.
     ///
-    /// Plan 491. The specification's API-version table attaches "minimum
+    /// The specification's API-version table attaches "minimum
     /// floodfill peers will send DSM to" to the level this router declares.
     /// A floodfill whose published API version is unknown, uncomparable, or
     /// below the floor is refused and counted by reason.
@@ -593,7 +593,7 @@ pub async fn run_profile_maintenance(
     }
 }
 
-/// Plan 542 — the NetDB's retention counters.
+/// The NetDB's retention counters.
 ///
 /// The step either ran, had nothing to do, or could not run. A step that
 /// could not run is **counted**, never reported as a prune that happened:
@@ -640,7 +640,7 @@ impl NetDbRetentionCounters {
     }
 }
 
-/// Plan 542 — prunes the router's NetDB once, under its lock.
+/// Prunes the router's NetDB once, under its lock.
 ///
 /// This is the router's retention **policy** applied from a second caller:
 /// the window is the reconcile's own [`crate::peer_reconcile::RETENTION_WINDOW_MS`],
@@ -677,7 +677,7 @@ pub enum NetDbRetentionExit {
     InvalidPeriod,
 }
 
-/// Plan 542 — runs the NetDB's retention step on the participation cadence.
+/// Runs the NetDB's retention step on the participation cadence.
 ///
 /// The router's retention policy must not be a property of its
 /// service-tunnel posture: a router that holds a NetDB and runs no
@@ -774,7 +774,7 @@ fn receipt_digest(stats: &ProfileStoreStats, selected_count: u32) -> [u8; 32] {
     digest
 }
 
-/// Plan 539 - why the routing table's population could not be read.
+/// Why the routing table's population could not be read.
 ///
 /// Every refusal is a fact about **this router**, never about a peer, and
 /// none of them writes anything into a peer's profile.
@@ -784,7 +784,7 @@ pub enum RoutingPopulationRefusal {
     StoreUnavailable,
 }
 
-/// Plan 539 - the material the routing table's population is drawn from.
+/// The material the routing table's population is drawn from.
 ///
 /// The population is the router's **floodfill advertisers**: every validated
 /// peer the NetDB holds whose **own** signed record advertises the `f`
@@ -804,7 +804,7 @@ pub trait RoutingTablePopulationSource {
     fn advertisers(&self) -> Result<Vec<ValidatedRouterInfo>, RoutingPopulationRefusal>;
 }
 
-/// Plan 539 - the store's own population.
+/// The store's own population.
 ///
 /// The store's **selection** is unchanged: the advertisers are exactly the
 /// records whose own signed RouterInfo advertises the `f` capability. The
@@ -818,7 +818,7 @@ impl RoutingTablePopulationSource for i2pr_netdb::RouterInfoStore {
     }
 }
 
-/// Plan 539 - the **production** population source.
+/// The **production** population source.
 ///
 /// The router's validated `RouterInfoStore` is the bootstrap's, and the
 /// bootstrap's mutex is the router's NetDB lock. The population needs the
@@ -869,7 +869,7 @@ impl RoutingTablePopulationSource for ValidatedStorePopulationSource<'_> {
 
 /// The daemon-side consumer seam for the floodfill-indexed routing table.
 ///
-/// Plan 497. Plans 488 and 489 delivered the peer-profile store, the
+/// Plans 488 and 489 delivered the peer-profile store, the
 /// floodfill-indexed routing table and the optimized lookup plan, and both
 /// recorded that nothing in the daemon called them. This seam is that
 /// consumer's surface: the daemon owns one, populates it from its own NetDB,
@@ -1083,7 +1083,7 @@ impl RoutingTableConsumer {
         }
     }
 
-    /// Plan 513: sets the reply path the consumer's requests carry.
+    /// Sets the reply path the consumer's requests carry.
     ///
     /// The reply path is the **inbound** exploratory tunnel: the answer
     /// to an exploratory request and to a peer resolution travels it. The
@@ -1098,7 +1098,7 @@ impl RoutingTableConsumer {
         }
     }
 
-    /// Plan 513: starts one exploration on the consumer's private driver.
+    /// Starts one exploration on the consumer's private driver.
     ///
     /// The driver is private inside the consumer's own state, so this is
     /// the production entry point that reaches it. The request is an
@@ -1110,7 +1110,7 @@ impl RoutingTableConsumer {
     /// [`RoutingTableFallback::Unavailable`]: the exploration terminates
     /// honestly rather than silently doing nothing.
     ///
-    /// Plan 514: the peer the exploration asks is the routing table's
+    /// The peer the exploration asks is the routing table's
     /// **closest** verified floodfill for the search key's routing key.
     /// The flat store's iteration order is not a selection: it named the
     /// same peer for every exploration, so a peer that did not answer was
@@ -1141,7 +1141,7 @@ impl RoutingTableConsumer {
             .begin_exploration(store, search_key, routing_key)
     }
 
-    /// Plan 513: advances the active exploration to its next peer.
+    /// Advances the active exploration to its next peer.
     ///
     /// The exploration's peer budget and deadline gate the advance, exactly
     /// as they gate the driver's own advance.
@@ -1160,7 +1160,7 @@ impl RoutingTableConsumer {
         guard.driver.exploration_next(store)
     }
 
-    /// Plan 513: ingests one exploration reply.
+    /// Ingests one exploration reply.
     ///
     /// The reply's peers are offered to the routing table as
     /// **suggestions**. A suggestion is never evidence: the suggesting peer
@@ -1178,7 +1178,7 @@ impl RoutingTableConsumer {
         guard.driver.ingest_search_reply(lookup_id, reply)
     }
 
-    /// Plan 513: the peer-resolution path.
+    /// The peer-resolution path.
     ///
     /// This answers [`RoutingLookupOutcome::NeedsPeerResolution`]: the
     /// table holds peers whose records the router has not resolved, so the
@@ -1207,7 +1207,7 @@ impl RoutingTableConsumer {
             .begin_peer_resolution(store, target, routing_key)
     }
 
-    /// Plan 513: the exploration budget and deadline policy the consumer's
+    /// The exploration budget and deadline policy the consumer's
     /// private driver was configured with.
     pub fn exploration_policy(&self) -> ExplorationPolicy {
         self.inner
@@ -1216,7 +1216,7 @@ impl RoutingTableConsumer {
             .unwrap_or_default()
     }
 
-    /// Plan 514: the routing table's **closest** verified floodfill.
+    /// The routing table's **closest** verified floodfill.
     ///
     /// The answer is the table's closest-first selection for the key,
     /// restricted to the peers that advertise `f` and that the flat store
@@ -1241,7 +1241,7 @@ impl RoutingTableConsumer {
         }
     }
 
-    /// Plan 513: the routing table's **preference** over a candidate list.
+    /// The routing table's **preference** over a candidate list.
     ///
     /// The returned list is the table's closest-first answer. The caller
     /// hands it to the lookup state machine's preferred start, which
@@ -1265,7 +1265,7 @@ impl RoutingTableConsumer {
     }
 }
 
-/// Plan 513: how one discovery request must be delivered.
+/// How one discovery request must be delivered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiscoveryDelivery {
     /// The request rides the **outbound** exploratory tunnel to the named
@@ -1283,7 +1283,7 @@ pub enum DiscoveryDelivery {
     Direct,
 }
 
-/// Plan 513: one discovery request the spine has composed.
+/// One discovery request the spine has composed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DiscoveryDispatch {
     /// The request must reach the named peer.
@@ -1311,7 +1311,7 @@ pub enum DiscoveryDispatch {
     },
 }
 
-/// Plan 513: the counted outcomes of the live discovery spine.
+/// The counted outcomes of the live discovery spine.
 ///
 /// Every refusal is counted by reason. A fallback that is not counted here
 /// is a defect, not a fallback.
@@ -1353,7 +1353,7 @@ pub struct NetDbDiscoveryCounters {
     /// RouterInfo-kind lookups the wire never answered before the lookup
     /// policy's total deadline passed.
     pub resolutions_expired: u64,
-    /// Plan 514: exploratory requests the routing table named **no**
+    /// Exploratory requests the routing table named **no**
     /// floodfill to ask.
     ///
     /// The request is refused when this counter moves. It is never
@@ -1362,7 +1362,7 @@ pub struct NetDbDiscoveryCounters {
     pub explorations_refused_no_target: u64,
 }
 
-/// Plan 513: the live NetDB discovery spine.
+/// The live NetDB discovery spine.
 ///
 /// One bounded owner of the router's DHT discovery:
 ///
@@ -1424,7 +1424,7 @@ struct NetDbDiscoveryState {
     resolving_expires_ms: u64,
 }
 
-/// Plan 513: the active exploration's bounded state.
+/// The active exploration's bounded state.
 struct ExplorationState {
     /// The peer budget and deadline authority.
     job: ExplorationJob,
@@ -1433,7 +1433,7 @@ struct ExplorationState {
     asked: Option<RouterHash>,
 }
 
-/// Plan 513: the outcome of one ingested exploratory reply.
+/// The outcome of one ingested exploratory reply.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DiscoveryOutcome {
     /// The named peers the reply carried.
@@ -1450,7 +1450,7 @@ pub struct DiscoveryOutcome {
     pub resolved: bool,
 }
 
-/// Plan 513: the failure modes of the live discovery spine.
+/// The failure modes of the live discovery spine.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DiscoveryError {
     /// No exploratory lookup is active, so the reply has nowhere to go.
@@ -1490,7 +1490,7 @@ impl NetDbDiscoverySpine {
         }
     }
 
-    /// Plan 513: records the inbound exploratory tunnel's reply path.
+    /// Records the inbound exploratory tunnel's reply path.
     ///
     /// The reply to every request the spine composes travels this tunnel.
     /// The owner that holds the exploratory pool refreshes it; `None` means
@@ -1502,12 +1502,12 @@ impl NetDbDiscoverySpine {
         }
     }
 
-    /// Plan 513: returns the inbound exploratory tunnel's reply path.
+    /// Returns the inbound exploratory tunnel's reply path.
     pub fn reply_path(&self) -> Option<ReplyPath> {
         self.inner.lock().ok().and_then(|guard| guard.reply_path)
     }
 
-    /// Plan 513: records the request the transport owner has not delivered
+    /// Records the request the transport owner has not delivered
     /// yet.
     ///
     /// The slot holds **one** request. A request that is still waiting when
@@ -1519,7 +1519,7 @@ impl NetDbDiscoverySpine {
         }
     }
 
-    /// Plan 513: returns the request the transport owner has not delivered
+    /// Returns the request the transport owner has not delivered
     /// yet, and clears the slot.
     pub fn take_dispatch(&self) -> Option<DiscoveryDispatch> {
         self.inner
@@ -1567,7 +1567,7 @@ impl NetDbDiscoverySpine {
             .unwrap_or_default()
     }
 
-    /// Plan 513: advances the seam's RouterInfo-kind validation clock.
+    /// Advances the seam's RouterInfo-kind validation clock.
     ///
     /// A RouterInfo record is validated against the clock the caller
     /// supplies. A stale clock would refuse every record the router
@@ -1578,7 +1578,7 @@ impl NetDbDiscoverySpine {
         }
     }
 
-    /// Plan 513: records the outcome of one delivery attempt.
+    /// Records the outcome of one delivery attempt.
     ///
     /// The transport owner calls this after it hands a composed request to
     /// the transport. A refusal is counted: a request that never reached
@@ -1596,7 +1596,7 @@ impl NetDbDiscoverySpine {
         }
     }
 
-    /// Plan 513: returns `true` while an exploration awaits its reply.
+    /// Returns `true` while an exploration awaits its reply.
     ///
     /// One exploration at a time: a new exploration replaces a finished
     /// one, never a running one. The router therefore never owes the wire
@@ -1609,7 +1609,7 @@ impl NetDbDiscoverySpine {
             .unwrap_or(false)
     }
 
-    /// Plan 513: returns `true` while a RouterInfo-kind lookup awaits its
+    /// Returns `true` while a RouterInfo-kind lookup awaits its
     /// reply.
     pub fn resolution_in_flight(&self) -> bool {
         self.inner
@@ -1619,7 +1619,7 @@ impl NetDbDiscoverySpine {
             .unwrap_or(false)
     }
 
-    /// Plan 513: returns the named peer the router should resolve next.
+    /// Returns the named peer the router should resolve next.
     ///
     /// The peer is one an exploration named and the router has not yet
     /// resolved. A peer already in the store is not returned: the router
@@ -1633,7 +1633,7 @@ impl NetDbDiscoverySpine {
             .find(|peer| !store.contains(peer))
     }
 
-    /// Plan 513: the unresolved peers the spine remembers.
+    /// The unresolved peers the spine remembers.
     pub fn pending_resolutions(&self) -> Vec<RouterHash> {
         self.inner
             .lock()
@@ -1641,7 +1641,7 @@ impl NetDbDiscoverySpine {
             .unwrap_or_default()
     }
 
-    /// Plan 513: starts the **exploratory lookup** against the named
+    /// Starts the **exploratory lookup** against the named
     /// floodfill.
     ///
     /// The request is an exploratory `DatabaseLookup` — wire lookup type
@@ -1667,7 +1667,7 @@ impl NetDbDiscoverySpine {
             };
         };
         let now_ms = guard.now_ms;
-        // Plan 514: the peer the exploration asks is the routing table's
+        // The peer the exploration asks is the routing table's
         // **closest** verified floodfill for the search key's routing key.
         // The flat store's iteration order is not a selection -- it named
         // the same peer for every exploration.
@@ -1716,7 +1716,7 @@ impl NetDbDiscoverySpine {
         dispatch
     }
 
-    /// Plan 513: starts the **RouterInfo-kind lookup** that resolves the
+    /// Starts the **RouterInfo-kind lookup** that resolves the
     /// named peer.
     ///
     /// The request is a RouterInfo `DatabaseLookup` — wire lookup type `2`
@@ -1795,7 +1795,7 @@ impl NetDbDiscoverySpine {
         dispatch
     }
 
-    /// Plan 513: ingests one `DatabaseStore` into the active RouterInfo-kind
+    /// Ingests one `DatabaseStore` into the active RouterInfo-kind
     /// lookup.
     ///
     /// The record is validated by the lookup engine's own rules and
@@ -1831,7 +1831,7 @@ impl NetDbDiscoverySpine {
         })
     }
 
-    /// Plan 513: ingests one exploratory `DatabaseSearchReply`.
+    /// Ingests one exploratory `DatabaseSearchReply`.
     ///
     /// The reply's named peers are merged into the lookup's bounded
     /// suggestion buffer and offered to the routing table as
@@ -1860,7 +1860,7 @@ impl NetDbDiscoverySpine {
         let (accepted, dropped, unknown_peer) = match guard.exploration.as_mut() {
             Some(exploration) => {
                 let result = exploration.job.record_reply(&source, &suggested);
-                // Plan 489: only a peer the exploration actually asked may
+                // Only a peer the exploration actually asked may
                 // introduce new peers. The job already flags an unknown
                 // peer; the spine refuses the named peers outright.
                 let known = exploration.asked == Some(source);
@@ -2251,7 +2251,7 @@ mod tests {
 }
 
 // ===========================================================================
-// Plan 489: the daemon-side floodfill-indexed routing table driver.
+// The daemon-side floodfill-indexed routing table driver.
 // ===========================================================================
 
 use std::fmt;
@@ -2852,7 +2852,7 @@ impl RoutingTableDriver {
         }
     }
 
-    /// Plan 513: starts the `LookupKind::RouterInfo` lookup that resolves
+    /// Starts the `LookupKind::RouterInfo` lookup that resolves
     /// a named peer the table holds but the router has not resolved.
     ///
     /// This is the **peer-resolution path**. [`Self::begin_lookup`] refuses
@@ -3639,7 +3639,7 @@ mod routing_tests {
         assert_eq!(message.lookup_type, 2);
     }
 
-    // Plan 497 — the consumer seam's counted outcomes ---------------
+    // The consumer seam's counted outcomes ---------------
 
     #[test]
     fn the_consumer_answers_from_the_table_and_counts_it() {

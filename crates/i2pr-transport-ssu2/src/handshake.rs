@@ -463,7 +463,7 @@ pub fn build_retry(
     }
     let mut blocks = Vec::with_capacity(5);
     blocks.push(Block::Timestamp(TimestampBlock::new(timestamp)));
-    // Plan 529: the Address block carries the address at which this
+    // The Address block carries the address at which this
     // responder sees the initiator, which the responder learns from the
     // request's source. A source that cannot be expressed as an SSU2
     // endpoint yields no block, and the peer then declines the Retry
@@ -983,7 +983,7 @@ pub fn validate_router_info(
             || address.options().get("iexp0").is_some()
             || address.options().get("itag0").is_some()
         {
-            // Plan 523: the introducer marker in an SSU2 address is the
+            // The introducer marker in an SSU2 address is the
             // specification's own group (`ih0`/`iexp0`/`itag0`). The SSU 1
             // introducer options are not part of an SSU2 address and are
             // refused by the strict parser, so naming them here would
@@ -1067,7 +1067,7 @@ pub fn require_timestamp(payload: &[u8]) -> Result<u32, HandshakeError> {
 
 /// Extracts the Address block of an authenticated handshake payload.
 ///
-/// Plan 529: the specification's Address block carries "Alice's
+/// The specification's Address block carries "Alice's
 /// address, sent to Alice by Bob, or Bob's address, sent to Bob by
 /// Alice" -- the address at which the **recipient** sees the
 /// **sender**. The block arrives inside an authenticated handshake

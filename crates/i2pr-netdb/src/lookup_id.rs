@@ -1,7 +1,7 @@
 //! Lookup identity, exploratory reply-path tokens, and duplicate
 //! coalescing primitives.
 //!
-//! Plan 105 §3 owns the typed lookup identity, the bounded waiter
+//! Owns the typed lookup identity, the bounded waiter
 //! list, and the bounded coalescing state. Plan 105 §4 owns the
 //! outbound `DatabaseLookup` reply-path requirement — the explicit
 //! handoff between the pure state machine and the future Milestone 5
@@ -20,7 +20,7 @@ pub enum LookupKind {
     RouterInfo,
     /// Standard `DatabaseLookup` for a Standard `LeaseSet2` record.
     LeaseSet2,
-    /// Plan 489: exploratory `DatabaseLookup`. The request carries a
+    /// Exploratory `DatabaseLookup`. The request carries a
     /// random search key; the peer answers with the peers closest to
     /// that key's routing position rather than with a stored record.
     ///
@@ -79,7 +79,7 @@ impl LookupId {
 }
 
 /// Maximum number of local waiters that may share one active lookup.
-/// Plan 105 §3.4 requires a bounded waiter count; this constant is the
+/// Requires a bounded waiter count; this constant is the
 /// enforced ceiling.
 pub const MAX_WAITERS_PER_LOOKUP: usize = 32;
 
@@ -255,7 +255,7 @@ pub fn router_hash_from_proto_hash(hash: Hash) -> RouterHash {
     RouterHash::from_hash(hash)
 }
 
-/// Plan 122 helper: project a [`crate::DestinationHash`] into the
+/// Helper: project a [`crate::DestinationHash`] into the
 /// [`RouterHash`] the lookup state machine uses as its
 /// per-target identifier. The two types wrap the same 32-byte SHA-256
 /// digest, so the conversion is a strict byte copy.
@@ -272,10 +272,10 @@ pub fn router_hash_from_destination(destination: crate::DestinationHash) -> Rout
 /// return one valid `ReplyPath`. A `None` result tells the seam to
 /// stop the lookup with [`crate::LookupFinalState::PathUnavailable`].
 ///
-/// Plan 107 wires `i2pr_tunnel::ExploratoryPoolReplyPathProvider` to
+/// Wires `i2pr_tunnel::ExploratoryPoolReplyPathProvider` to
 /// this trait. The seam will only consult a provider that is
 /// actually injected; without an injection, the seam continues to
-/// report the Plan 106 blocked status.
+/// report the blocked status.
 pub trait ReplyPathProvider: Send + Sync {
     /// Returns `true` when at least one inbound exploratory tunnel is
     /// currently registered and unexpired.

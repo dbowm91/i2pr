@@ -1,4 +1,4 @@
-//! Plan 369 — the `i2pr-appd` process entry point.
+//! The `i2pr-appd` process entry point.
 //!
 //! The daemon launches this binary as its own child with two inherited
 //! anonymous pipes on file descriptors 0 and 1. There is no flag, no config

@@ -1,4 +1,4 @@
-//! Plan 203 — M10 positive remote HTTP and IRC application interop
+//! M10 positive remote HTTP and IRC application interop
 //! external driver.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback.
@@ -9,7 +9,7 @@
 //! final evidence keys the static checker reads.
 //!
 //! The driver shares the Plan 184–193 router-stack boot path the
-//! Plan 187 destination driver and the Plan 193 streaming driver
+//! Destination driver and the streaming driver
 //! use. The full application-layer byte round-trip through the
 //! M10 `run_client_connection`/`run_server_connection` loops is
 //! wired by Plan 204 (Milestone 10 final M10 closure). This driver
@@ -754,7 +754,7 @@ async fn m10_positive_remote_http_and_irc_application_interop() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting

@@ -1,4 +1,4 @@
-//! Plan 290 §httpbidirserver black-box product tests.
+//! Black-box product tests.
 //!
 //! The deprecated bidirectional HTTP server composes the filtered
 //! HTTP server half and the no-outproxy HTTP client half under one

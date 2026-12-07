@@ -1,15 +1,15 @@
-//! Plan 137 supervised SAM v3.1 service with loopback and private stream origins.
+//! Supervised SAM v3.1 service with loopback and private stream origins.
 //!
 //! The service is the single composition root for the SAM protocol in
 //! `i2pr`. It owns:
 //!
 //! - the optional loopback [`TcpListener`] admission adapter;
 //! - one [`SamSessionRegistry`] for the SAM session-ID/destination-ID
-//!   map (Plan 137 §7);
+//!   map;
 //! - one router-local [`DestinationRegistry`] for the underlying
-//!   `DestinationRuntime` instances (Plan 120);
+//!   `DestinationRuntime` instances;
 //! - the per-destination [`i2pr_client::streaming::StreamingManager`]
-//!   pool used by the Plan 138 stream path and Plan 139 forward bridge;
+//!   pool used by the stream path and Plan 139 forward bridge;
 //! - the supervised child scope that owns per-connection tasks;
 //! - the shutdown deadline.
 //!
@@ -216,7 +216,7 @@ impl Drop for StreamAttachmentLease {
 }
 
 /// One per-destination [`i2pr_client::streaming::StreamingManager`].
-/// Plan 137 creates the manager; Plans 138–139 attach stream and
+/// Creates the manager; Plans 138–139 attach stream and
 /// forwarding lifecycle state to this pool.
 pub struct StreamingPools {
     managers: HashMap<DestinationId, i2pr_client::streaming::StreamingManager>,
@@ -307,12 +307,12 @@ pub struct SamServiceState {
     forwardings: Arc<Mutex<HashMap<SamSessionId, ForwardRegistration>>>,
     next_forward_owner: AtomicU64,
     destination_config: DestinationConfig,
-    /// Plan 147 §8 step 5: per-destination outbound-signal notifications.
+    /// Step 5: per-destination outbound-signal notifications.
     /// `send_data_segment` and `deliver_outbound` notify the entry;
     /// the corresponding per-destination driver task wakes and drains
     /// the outbound queue, polls retransmits, and polls acks.
     outbound_notify: Arc<Mutex<HashMap<DestinationId, Arc<tokio::sync::Notify>>>>,
-    /// Plan 147 §8 step 4: per-destination established-signal
+    /// Step 4: per-destination established-signal
     /// notifications. `execute_stream_connect` and
     /// `execute_stream_accept` `await` on the entry; the per-destination
     /// driver task notifies when it observes `ConnectionState::Established`.
@@ -320,7 +320,7 @@ pub struct SamServiceState {
     /// One explicit cancellation capability per live destination driver.
     /// Session teardown cancels it before removing the bridge.
     destination_drivers: Arc<Mutex<HashMap<DestinationId, CancellationToken>>>,
-    /// Plan 485: sessions with a live SAM control socket. A socket
+    /// Sessions with a live SAM control socket. A socket
     /// enters the set when its connection state advances to
     /// `SessionControl` and leaves it when the connection task ends
     /// (close, error, or raw transition — a raw socket can never
@@ -334,12 +334,12 @@ pub struct SamServiceState {
     session_control_sockets: Arc<Mutex<HashSet<SamSessionId>>>,
     /// Latest bounded delivery accounting for each live destination.
     delivery_counters: Arc<Mutex<HashMap<DestinationId, DeliverySweepCounters>>>,
-    /// Plan 151 §8 deterministic pre-start delivery fault profile.
+    /// Deterministic pre-start delivery fault profile.
     /// Inert by default; tests install an armed profile before the
     /// listener starts serving. Consulted once per drained delivery
     /// sweep. Never retains payloads, identities, or keys.
     fault_profile: Arc<Mutex<SamDeliveryFaultProfile>>,
-    /// Plan 294 canonical address-book resolver cell. Empty unless
+    /// Canonical address-book resolver cell. Empty unless
     /// the composition root installs the active subsystem's shared
     /// handle; session-registry and Base32 paths always precede it.
     addressbook: Mutex<crate::addressbook::SharedAddressBook>,
@@ -442,7 +442,7 @@ impl SamServiceState {
         })
     }
 
-    /// Installs the canonical address-book resolver cell (Plan 294).
+    /// Installs the canonical address-book resolver cell.
     /// The installed clone shares one `Arc` with the subsystem, so
     /// later commits propagate without re-installation.
     pub fn set_addressbook_handle(&self, handle: crate::addressbook::SharedAddressBook) {
@@ -572,7 +572,7 @@ impl SamServiceState {
     /// its public SAM Base64 text. Used by `execute_stream_accept` to
     /// populate the non-silent ACCEPT peer-Destination line; the value
     /// always comes from the peer's `Arc<DestinationIdentity>`
-    /// (Plan 149 §9) so the daemon never fabricates metadata from a
+    /// so the daemon never fabricates metadata from a
     /// request string or a test fixture.
     pub fn local_peer_public_destination(&self, peer_hash: &[u8; 32]) -> Option<String> {
         let handle = self
@@ -647,7 +647,7 @@ impl SamServiceState {
         }
     }
 
-    /// Installs the Plan 151 §8 deterministic delivery fault profile.
+    /// Installs the §8 deterministic delivery fault profile.
     /// Test-only: call before the listener starts serving. After
     /// startup, behavior-driving interactions must remain SAM TCP
     /// only; tests read back [`Self::fault_counters`] to prove each
@@ -700,7 +700,7 @@ impl SamServiceState {
     /// identity or a strict-decoded imported `SamPrivateDestination`.
     /// The source is consumed so secret material is never cloned.
     ///
-    /// Plan 149 §5: a successful transaction self-composes the entire
+    /// A successful transaction self-composes the entire
     /// localhost STREAM product from protocol commands alone. By the
     /// time this returns `Ok`, the following have been installed
     /// before any caller sees the `SESSION STATUS RESULT=OK` line:
@@ -1188,7 +1188,7 @@ impl SamServiceState {
         }
     }
 
-    /// Drops control-socket tracking for a session (Plan 485).
+    /// Drops control-socket tracking for a session.
     /// Called when the owning connection task ends or the state
     /// leaves `SessionControl`; idempotent. Counts only.
     pub(crate) fn forget_control_socket(&self, session_id: &SamSessionId) {
@@ -1198,7 +1198,7 @@ impl SamServiceState {
     }
 
     /// Whether the session still owns a live SAM control socket
-    /// (Plan 485). Fail-closed `false` on lock failure. Read by the
+    ///. Fail-closed `false` on lock failure. Read by the
     /// standalone last-stream cleanup so sessions with an open
     /// control socket survive zero-attachment gaps.
     pub(crate) fn control_socket_live(&self, session_id: &SamSessionId) -> bool {
@@ -1212,7 +1212,7 @@ impl SamServiceState {
     /// control-socket teardown path and from the supervisor shutdown
     /// path. Idempotent.
     ///
-    /// Plan 478 session-lifecycle attribution: every call emits one
+    /// Session-lifecycle attribution: every call emits one
     /// INFO `session_teardown` line with a numeric cause code and
     /// two 0/1 flags (`session_live` proves a live registry entry
     /// was removed; `driver_live` proves a driver entry was still
@@ -1253,7 +1253,7 @@ impl SamServiceState {
         if let Ok(mut pools) = self.streaming_pools.lock() {
             pools.remove(&destination_id);
         }
-        // Plan 487 WP3: classify the data phase that just ended,
+        // Classify the data phase that just ended,
         // BEFORE the destination bridge is removed. Once the bridge is
         // gone every stage counter reads zero by construction, so the
         // four-stage attribution would be vacuous. The window-based
@@ -1265,7 +1265,7 @@ impl SamServiceState {
             bridges.remove(destination_id);
         }
         self.drop_destination_signals(destination_id);
-        // Plan 478 two-recorder union: the sweep driver lives in the
+        // Two-recorder union: the sweep driver lives in the
         // SAM map only in local-only mode and in the service map in
         // router-network mode, so liveness is presence in EITHER
         // map. Reading only the SAM map vacuous-zeros the gauge in
@@ -1770,10 +1770,10 @@ impl SamServiceState {
         Ok(socket)
     }
 
-    /// Spawns the Plan 147 per-destination runtime driver task for
+    /// Spawns the per-destination runtime driver task for
     /// `destination_id`. The driver wakes on the destination's
     /// outbound-signal [`tokio::sync::Notify`] and drains queued
-    /// `TransportSendRequest`s through the Plan 129 local seam into
+    /// `TransportSendRequest`s through the local seam into
     /// the registered peer bridge (looked up by destination hash via
     /// [`streams::SamDestinations::lookup_by_peer_hash`]). It also
     /// polls the canonical + receiver-mirror `StreamingManager`s for
@@ -2286,7 +2286,7 @@ impl SessionCreateError {
     }
 }
 
-/// Plan 147 §8: the per-connection transition state produced by
+/// The per-connection transition state produced by
 /// `dispatch_command`. The connection loop reads this and either
 /// continues parsing commands, closes the socket, or hands the socket
 /// off to the raw-mode driver task.
@@ -2301,7 +2301,7 @@ pub enum ConnectionDisposition {
     /// Close the connection without transitioning to raw mode. Any
     /// reply has already been written.
     Close,
-    /// Plan 147 §8: the runtime reports a successful STREAM CONNECT or
+    /// The runtime reports a successful STREAM CONNECT or
     /// STREAM ACCEPT that must transition to raw byte mode. The
     /// connection loop constructs the [`RawStreamHandoff`] from this
     /// payload plus the line reader's buffered bytes, transfers the
@@ -2309,7 +2309,7 @@ pub enum ConnectionDisposition {
     RawTransition(RawTransitionPayload),
 }
 
-/// Plan 147 §8: data the connection loop needs to construct the
+/// Data the connection loop needs to construct the
 /// [`RawStreamHandoff`] when `dispatch_command` reports
 /// `ConnectionDisposition::RawTransition`. The `TcpStream` is not
 /// inside this struct because `dispatch_command` still owns the
@@ -2357,7 +2357,7 @@ async fn handle_connection(
 
     let mut reader = LineReader::new();
     let mut connection_state = ServerConnectionState::AwaitHello;
-    // Plan 147 §8: when `dispatch_command` reports a raw-mode
+    // When `dispatch_command` reports a raw-mode
     // transition the connection loop hands the `TcpStream` over to
     // `run_raw_stream` and exits. The `Vec<u8>` here captures any
     // bytes the `LineReader` buffered past the final command
@@ -2452,7 +2452,7 @@ async fn handle_connection(
     }
     state.teardown_forward_owner(connection_owner);
 
-    // Plan 147 §8: when this handle_connection loop exits because
+    // When this handle_connection loop exits because
     // the connection transitioned to raw mode, the bridge must
     // stay installed — the dedicated raw-stream driver
     // (`run_raw_stream`) takes ownership of the socket and keeps
@@ -2460,7 +2460,7 @@ async fn handle_connection(
     // Calling `teardown_session` here would `bridges.remove(...)`
     // and orphan the runtime driver, dropping every queued SYN
     // response before it ever reaches the peer.
-    // Plan 485: the owning control socket is gone here in every
+    // The owning control socket is gone here in every
     // case (close, error, or raw transition — a raw socket can
     // never issue control commands again), so release tracking
     // before the teardown guard below reads session state.
@@ -2481,10 +2481,10 @@ async fn handle_connection(
         );
     }
 
-    // Plan 147 §8: on `ConnectionDisposition::RawTransition` the
+    // On `ConnectionDisposition::RawTransition` the
     // connection task transfers the `TcpStream` ownership to
     // `run_raw_stream`. We drain the line reader's buffered bytes
-    // (Plan 147 §6) before the handoff so no byte can ever be
+    // before the handoff so no byte can ever be
     // mis-parsed as a SAM command after the socket enters raw mode.
     if let Some(payload) = pending_raw.take() {
         let initial_raw_bytes = reader.take_buffered();
@@ -2507,7 +2507,7 @@ async fn handle_connection(
             connection_id: handoff.connection_id,
             peer_destination: handoff.peer_destination.clone(),
             direction: handoff.direction,
-            // Plan 478: inbound streams carry the data-phase
+            // Inbound streams carry the data-phase
             // baseline so the close attributes the ACCEPT data
             // phase; outbound streams close unattributed.
             data_phase_baseline: if handoff.direction == RawDirection::Inbound {
@@ -2516,7 +2516,7 @@ async fn handle_connection(
                 None
             },
         };
-        // Plan 151: when the scope rejects the raw driver (live task
+        // When the scope rejects the raw driver (live task
         // ceiling), unwind the just-allocated attachment through the
         // normal finish path instead of leaking it. The peer observes
         // a prompt CLOSE/EOF rather than a hung stream, and the last
@@ -2553,7 +2553,7 @@ async fn handle_connection(
     let _ = stream.shutdown().await;
 }
 
-/// Plan 147 §8: applies one `ConnectionDisposition` produced by
+/// Applies one `ConnectionDisposition` produced by
 /// `dispatch_command` to the per-connection loop state. Plan 485
 /// also tracks live SAM control sockets per session here: entering
 /// `SessionControl` registers the socket, leaving it releases the
@@ -2917,7 +2917,7 @@ async fn dispatch_command(
     }
 }
 
-/// Plan 147 §8 step 1 / Plan 149 §9: convert the STREAM CONNECT/ACCEPT
+/// Step 1 / Plan 149 §9: convert the STREAM CONNECT/ACCEPT
 /// `DispatchOutcome` into a `ConnectionDisposition`. On `StreamRawMode`
 /// the dispatcher writes the SAM `STREAM STATUS RESULT=OK` reply (and
 /// the authenticated peer Destination line for non-silent ACCEPT),
@@ -2926,7 +2926,7 @@ async fn dispatch_command(
 /// connection loop MUST NOT touch the socket after it observes
 /// `ConnectionDisposition::RawTransition`.
 ///
-/// Plan 149 §9 freezes the byte-exact raw transition:
+/// Freezes the byte-exact raw transition:
 ///
 /// - `STREAM CONNECT SILENT=false`:
 ///   `STREAM STATUS RESULT=OK\n<raw bytes>`
@@ -2992,7 +2992,7 @@ async fn handle_stream_connect_outcome(
                     peer_destination_b64,
                 ),
             };
-            // Plan 149 §9: write the OK line only when the request
+            // Write the OK line only when the request
             // was not silent. Once written, the raw driver owns every
             // subsequent byte.
             if !silent {
@@ -3138,7 +3138,7 @@ fn execute_naming_lookup(
             }
         }
     } else {
-        // Plan 294: ordinary `.i2p` names consult the canonical address
+        // Ordinary `.i2p` names consult the canonical address
         // book when the subsystem is active; session-registry and Base32
         // paths above always precede it. Inactive or absent stays
         // KeyNotFound, exactly as before Plan 294. One trailing dot is
@@ -3205,7 +3205,7 @@ fn execute_naming_lookup(
 /// route queued `TransportSendRequest`s through the local product
 /// fabric and `StreamingDestinationAdapter`.
 ///
-/// Plan 138 §7 forbids emitting `STREAM STATUS RESULT=OK` before
+/// Forbids emitting `STREAM STATUS RESULT=OK` before
 /// the underlying Streaming connection is `Established`. The
 /// self-composed local product driver drives the SYN response
 /// inbound; this function returns only once the connection state is
@@ -3262,7 +3262,7 @@ async fn execute_stream_connect(
     let default_from_port = entry.from_port();
     let default_to_port = entry.to_port();
 
-    // Plan 223: decode the supplied Destination for both legacy shapes.
+    // Decode the supplied Destination for both legacy shapes.
     // ElGamal/type-0 Destinations carry filler, not the X25519 static key;
     // the active key is resolved via the local LS2 directory below.
     // X25519/type-4 Destinations (pre-223) still carry the static directly
@@ -3313,10 +3313,10 @@ async fn execute_stream_connect(
         "SAM STREAM CONNECT accepted for processing",
     );
 
-    // Plan 149 §7: when the target destination is locally owned, resolve
+    // When the target destination is locally owned, resolve
     // the peer's validated LeaseSet2 through the SAM service's local
     // directory and install it into the sender's routing state. This is
-    // the production analog of the Plan 147 test's manual cross-install.
+    // the production analog of the test's manual cross-install.
     // We never call the private `install_remote_lease_set2` from a test
     // here; the SAM service owns the local directory and only hands out
     // records it has validated itself. Unknown remote destinations skip
@@ -3421,13 +3421,13 @@ async fn execute_stream_connect(
         }
     };
 
-    // Plan 143: drive StreamingManager::connect via the full Plan 129
+    // Drive StreamingManager::connect via the full Plan 129
     // local delivery pump. The connect call returns a SYN; the
     // per-destination driver task drains the outbound queue into
     // the peer's bridge through `bridge_to_peer` once the SYN
     // response arrives.
     //
-    // Plan 147 §11: production SAM CONNECT uses the OS CSPRNG, never
+    // Production SAM CONNECT uses the OS CSPRNG, never
     // a deterministic seed. The streaming manager's `connect` accepts
     // any `CryptoRng + RngCore`; we use the same `UnwrapMut(OsRng)`
     // wrap the runtime delivery path uses.
@@ -3469,18 +3469,18 @@ async fn execute_stream_connect(
             message: "connect produced no SYN".to_owned(),
         });
     };
-    // Plan 147 §7: kick the per-destination driver so it drains
+    // Kick the per-destination driver so it drains
     // the newly queued SYN immediately instead of waiting for the
     // driver ticker. The driver will notify the established signal
     // once the SYN response arrives back on the same manager.
     state.notify_outbound_signal(destination_id);
     let stream_id = connection_id.raw();
 
-    // Plan 147 §7: STREAM CONNECT must observe the real
+    // STREAM CONNECT must observe the real
     // `ConnectionState::Established` transition before it returns
     // OK. The SYN was queued on the local outbound queue and the
     // per-destination driver task will pick it up and deliver it
-    // through the Plan 143 `bridge_to_peer` seam. We park here on
+    // through the `bridge_to_peer` seam. We park here on
     // the destination's established-signal until the manager
     // transitions to Established or the deadline expires.
     //
@@ -3507,7 +3507,7 @@ async fn execute_stream_connect(
     )
     .await;
     if !established {
-        // Plan 478 handshake attribution: the wait ended without
+        // Handshake attribution: the wait ended without
         // Established. Report how many SYN-responses the destination's
         // managers classified during the wait (counts only) so the
         // lane can distinguish "no SYN-ACK ever arrived" (transit
@@ -3517,7 +3517,7 @@ async fn execute_stream_connect(
         let synack_observed = synack_after.0.saturating_sub(synack_before.0);
         let synack_accepted = synack_after.1.saturating_sub(synack_before.1);
         let synack_rejected = synack_after.2.saturating_sub(synack_before.2);
-        // Plan 478 garlic-arrival attribution: deltas of the bridge's
+        // Garlic-arrival attribution: deltas of the bridge's
         // cumulative garlic-dispatch outcomes over the same wait, so the
         // lane can split "nothing reached the bridge" (all zero alongside
         // synack_observed=0) from "garlic arrived but ECIES-rejected"
@@ -3527,7 +3527,7 @@ async fn execute_stream_connect(
         let garlic_rejected = garlic_after.1.saturating_sub(garlic_before.1);
         let payloads_dequeued = garlic_after.2.saturating_sub(garlic_before.2);
         let streaming_accepted = garlic_after.3.saturating_sub(garlic_before.3);
-        // Plan 478 §6 below-bridge arrival attribution: deltas of the
+        // Below-bridge arrival attribution: deltas of the
         // manager-level mirrors over the same wait. TunnelData
         // received with zero cells accepted dies in dispatch;
         // cells accepted with zero owner matches never reached a
@@ -3540,7 +3540,7 @@ async fn execute_stream_connect(
         let garlic_owner_matches = arrival_after.2.saturating_sub(arrival_before.2);
         let garlic_owner_misses = arrival_after.3.saturating_sub(arrival_before.3);
         let direct_garlic_received = arrival_after.4.saturating_sub(arrival_before.4);
-        // Plan 478 owner-miss taxonomy: splits the miss count into
+        // Owner-miss taxonomy: splits the miss count into
         // service-but-unowned divergence (live destination role,
         // no owner — the daemon dropping its own return),
         // own-exploratory, retired-service (stale lease), and
@@ -3552,7 +3552,7 @@ async fn execute_stream_connect(
         let miss_exploratory_known = miss_taxonomy_after.1.saturating_sub(miss_taxonomy_before.1);
         let miss_retired_service = miss_taxonomy_after.2.saturating_sub(miss_taxonomy_before.2);
         let miss_unknown = miss_taxonomy_after.3.saturating_sub(miss_taxonomy_before.3);
-        // Plan 478 send-side attribution: deltas of the
+        // Send-side attribution: deltas of the
         // destination's delivery-sweep counters over the same
         // wait. `send_delivered == 0` means no SYN cell ever left
         // the driver; a nonzero `send_delivery_failed` is split by
@@ -3569,7 +3569,7 @@ async fn execute_stream_connect(
         let send_failed_ls2_invalid = send_after.6.saturating_sub(send_before.6);
         let send_failed_ls2_install = send_after.7.saturating_sub(send_before.7);
         let send_failed_bridge = send_after.8.saturating_sub(send_before.8);
-        // Plan 478 never-sent split: the sweep-activity delta over
+        // Never-sent split: the sweep-activity delta over
         // the same wait plus the queue-depth gauge at both ends.
         // `send_sweeps == 0` means the driver never ran;
         // `sweeps > 0` with zero delivered/failed and nonzero queue
@@ -3674,7 +3674,7 @@ async fn execute_stream_connect(
     })
 }
 
-/// Plan 478 handshake attribution: sums the redacted SYN-response
+/// Handshake attribution: sums the redacted SYN-response
 /// ingress counters across the destination's canonical and receiver
 /// managers as `(observed, accepted, rejected)` counts. No stream
 /// ids, ports, hashes, or payload material cross this boundary.
@@ -3700,7 +3700,7 @@ fn syn_response_ingress_totals(
     })
 }
 
-/// Plan 486 per-instance ACCEPT-side SYN attribution: reads the
+/// Per-instance ACCEPT-side SYN attribution: reads the
 /// destination's receiver-mirror (the instance STREAM ACCEPT
 /// drains) and canonical (the instance client-profile dispatch
 /// feeds) inbound-SYN ingress counters separately, each as
@@ -3747,7 +3747,7 @@ fn syn_ingress_snapshot(
     ]
 }
 
-/// Plan 486 — renders the STREAM ACCEPT SYN-wait expiry message
+/// Renders the STREAM ACCEPT SYN-wait expiry message
 /// from the per-instance ingress deltas. The 18 `key=value` pairs
 /// are the lane parser's contract
 /// (`tests/integration/core-router-recovery/run_plan458_sam_product.py`
@@ -3802,7 +3802,7 @@ fn accept_syn_wait_expiry_message(
     )
 }
 
-/// Plan 486 — sweeps the destination bridge's receiver-mirror
+/// Sweeps the destination bridge's receiver-mirror
 /// listener backlogs for age-evicted entries. Counts only (the
 /// manager's `backlog_evicted` counter observes it); fail-closed
 /// no-op when the bridge is absent.
@@ -3821,7 +3821,7 @@ fn evict_stale_accept_backlog(state: &SamServiceState, destination_id: Destinati
     });
 }
 
-/// Plan 478 ACCEPT-side backlog gauge: the receiver-mirror
+/// ACCEPT-side backlog gauge: the receiver-mirror
 /// listener backlog depth for one port as a snapshot. Counts
 /// only; no identities or payload material. Fail-closed zero
 /// when the bridge is absent. Read at ACCEPT-wait start and end:
@@ -3845,7 +3845,7 @@ fn accept_backlog_depth(
     })
 }
 
-/// Plan 478 garlic-arrival attribution: reads the destination bridge's
+/// Garlic-arrival attribution: reads the destination bridge's
 /// cumulative garlic-dispatch outcome counters as
 /// `(authenticated, rejected, payloads_dequeued, streaming_accepted)`.
 /// Counts only; no identities, keys, payloads, or rejection detail.
@@ -3870,7 +3870,7 @@ fn bridge_garlic_totals(
         )
     })
 }
-/// Plan 478 §6 below-bridge arrival attribution: reads the
+/// Below-bridge arrival attribution: reads the
 /// attached router-network manager's cumulative inbound-arrival
 /// mirrors as `(tunnel_data_received, cells_accepted,
 /// owner_matches, owner_misses, direct_garlic_received)`. Counts
@@ -3886,7 +3886,7 @@ fn product_inbound_arrival_totals(state: &SamServiceState) -> (u64, u64, u64, u6
     };
     manager.inbound_arrival_totals()
 }
-/// Plan 478 owner-miss taxonomy attribution: reads the attached
+/// Owner-miss taxonomy attribution: reads the attached
 /// router-network manager's `(service_unowned, exploratory_known,
 /// retired_service, unknown)` miss-class counters. Counts only;
 /// fails closed to zeros when no manager is attached.
@@ -3900,7 +3900,7 @@ fn product_owner_miss_taxonomy_totals(state: &SamServiceState) -> (u64, u64, u64
     manager.inbound_owner_miss_taxonomy_totals()
 }
 
-/// Plan 478 send-side attribution: reads the SERVICE manager's
+/// Send-side attribution: reads the SERVICE manager's
 /// cumulative delivery-sweep counters for one destination. Counts
 /// only; no identities, keys, or payload material. Reads fail
 /// closed to zeros when no router-network manager is attached
@@ -3918,7 +3918,7 @@ fn service_delivery_counters(
     manager.delivery_counters(destination_id)
 }
 
-/// Plan 478 two-recorder union: fieldwise saturating sum of the SAM
+/// Two-recorder union: fieldwise saturating sum of the SAM
 /// and service delivery-sweep snapshots. Exactly one side records
 /// per product mode — the SAM driver runs only in local-only
 /// self-composition (its spawn lives in the non-router-network
@@ -3937,7 +3937,7 @@ fn union_delivery_counters(
     union
 }
 
-/// Plan 478 send-side attribution: reads the destination's
+/// Send-side attribution: reads the destination's
 /// cumulative delivery-sweep counters as `(delivered,
 /// unknown_peer, missing_factory, factory_exhausted,
 /// delivery_failed, failed_ls2_missing, failed_ls2_invalid,
@@ -3971,7 +3971,7 @@ fn delivery_send_totals(
     )
 }
 
-/// Plan 478 never-sent split: the live outbound queue depth of one
+/// Never-sent split: the live outbound queue depth of one
 /// destination (canonical + receiver-mirror streaming queues plus
 /// the datagram queue) as a gauge snapshot. Counts only; no
 /// identities, keys, or payload material. Fail-closed zero when
@@ -3998,7 +3998,7 @@ fn delivery_queue_depth(state: &SamServiceState, destination_id: DestinationId) 
 }
 
 impl SamServiceState {
-    /// Plan 487 WP3 — emits the live DATA-phase stall attribution for
+    /// Emits the live DATA-phase stall attribution for
     /// one destination, once, while the bridge is still installed.
     ///
     /// The receipt separates the three candidate causes of a reverse
@@ -4045,7 +4045,7 @@ impl SamServiceState {
         crate::sam::streams::log_data_phase_stall_attribution(&snapshot, false);
     }
 
-    /// Plan 487 WP3 — emits the terminal four-stage DATA-phase
+    /// Emits the terminal four-stage DATA-phase
     /// attribution when a data phase ends with no DATA at either
     /// manager.
     ///
@@ -4076,7 +4076,7 @@ impl SamServiceState {
     }
 }
 
-/// Plan 478 ACCEPT data-phase baseline: snapshots the destination
+/// ACCEPT data-phase baseline: snapshots the destination
 /// bridge ingress counters at the moment an inbound stream enters
 /// its data phase. Fail-closed zeros when no bridge is installed
 /// (mirrors `bridge_garlic_totals`). Counts only; no identities,
@@ -4118,7 +4118,7 @@ fn accept_data_phase_baseline(
     })
 }
 
-/// Plan 487 WP2 **ACK-egress** stage mirror: reads the attached
+/// **ACK-egress** stage mirror: reads the attached
 /// router-network manager's `(sent, dropped)` acknowledgement egress
 /// counters. Counts only; fails closed to zeros when no manager is
 /// attached.
@@ -4132,7 +4132,7 @@ fn product_ack_egress_totals(state: &SamServiceState) -> (u64, u64) {
     manager.ack_egress_totals()
 }
 
-/// Plan 478 ACCEPT data-phase close receipt: the
+/// ACCEPT data-phase close receipt: the
 /// per-accepted-stream ingress attribution as owned counts.
 /// `bridge_present = false` means the destination bridge was
 /// already gone when the pump finished (teardown won the race):
@@ -4153,7 +4153,7 @@ pub(crate) struct AcceptDataPhaseCloseReceipt {
     pub undrained_bytes: u64,
     pub reset: bool,
     pub bridge_present: bool,
-    // ---- Plan 487 WP2 four-stage DATA-phase attribution ----
+    // ---- Four-stage DATA-phase attribution ----
     //
     // Each stage is counted by its own counter. No stage is inferred
     // from another stage's count.
@@ -4209,7 +4209,7 @@ impl AcceptDataPhaseCloseReceipt {
 }
 
 impl SamServiceState {
-    /// Plan 478 ACCEPT data-phase close attribution: diffs the
+    /// ACCEPT data-phase close attribution: diffs the
     /// destination bridge ingress counters against the handoff
     /// baseline into a per-accepted-stream receipt. Must run
     /// before the connection is removed — the close-time state is
@@ -4226,7 +4226,7 @@ impl SamServiceState {
     /// No-op when the cleanup carries no baseline (outbound
     /// CONNECT streams). Counts only; no identities, keys, ports,
     /// or payload material.
-    /// Plan 478 ACCEPT data-phase close snapshot: diffs the
+    /// ACCEPT data-phase close snapshot: diffs the
     /// destination bridge ingress counters against the handoff
     /// baseline. Returns `None` when the cleanup carries no baseline
     /// (outbound CONNECT streams close unattributed by design).
@@ -4282,7 +4282,7 @@ impl SamServiceState {
                 u64::try_from(manager.pending_bytes_for(cleanup.connection_id)).unwrap_or(u64::MAX);
             let mirror = mirror_now.delta_since(baseline.mirror_data);
             let canonical = canonical_now.delta_since(baseline.canonical_data);
-            // Plan 487 WP2 four-stage attribution. Stage 1 (manager
+            // Four-stage attribution. Stage 1 (manager
             // arrival) comes from the owning manager's ingress
             // accounting; stage 2 (ACK generated) from its
             // ACK-generation accounting; stage 3 (ACK egress) from
@@ -4362,7 +4362,7 @@ impl SamServiceState {
         );
     }
 }
-/// Plan 147 §7: parks the caller until `manager.get_connection(id)`
+/// Parks the caller until `manager.get_connection(id)`
 /// reports `ConnectionState::Established`, or returns `false` once
 /// `deadline` expires. The destination's runtime driver notifies
 /// this wait whenever a connection in the destination transitions to
@@ -4502,7 +4502,7 @@ async fn execute_stream_accept(
         release_on_drop: true,
     };
 
-    // Plan 147 §7: bind the listener on the BRIDGE's receiver-mirror
+    // Bind the listener on the BRIDGE's receiver-mirror
     // `StreamingManager` (the manager that actually receives the
     // inbound SYN through the local seam), not on the SESSION CREATE
     // `streaming_pools` manager — those are two separate instances.
@@ -4533,7 +4533,7 @@ async fn execute_stream_accept(
         }
     }
 
-    // Plan 147 §7: STREAM ACCEPT must observe an inbound SYN, drive
+    // STREAM ACCEPT must observe an inbound SYN, drive
     // the SYN response through `accept_inbound_syn`, and observe the
     // local connection transition to `Established` before returning
     // OK. Park here on the destination's established-signal until the
@@ -4541,7 +4541,7 @@ async fn execute_stream_accept(
     let deadline = Duration::from_secs(20);
     let established_notify = state.established_signal(destination_id);
     state.notify_outbound_signal(destination_id);
-    // Plan 478 ACCEPT-side SYN attribution: baseline the
+    // ACCEPT-side SYN attribution: baseline the
     // acceptor ingress counters and the listener backlog so an
     // expiry can split "no SYN ever arrived" (all zero) from
     // "SYNs arrived but never reached a backlog" (observed >
@@ -4561,7 +4561,7 @@ async fn execute_stream_accept(
         {
             Some(value) => value,
             None => {
-                // Plan 486: sweep backlog entries orphaned by this
+                // Sweep backlog entries orphaned by this
                 // wait before snapshotting, so `accept_backlog_end`
                 // reports live entries and no later waiter inherits
                 // a stale handshake.
@@ -4689,7 +4689,7 @@ async fn execute_stream_accept(
     })
 }
 
-/// Plan 147 §7: parks the caller until the receiver mirror's
+/// Parks the caller until the receiver mirror's
 /// listener backlog on port 0 produces an inbound connection that
 /// transitions to `ConnectionState::Established`. Returns the
 /// connection id and the authenticated peer destination (extracted
@@ -4717,7 +4717,7 @@ async fn wait_for_accept_established(
             i2pr_client::streaming::manager::RemoteDestination,
             Option<String>,
         )> = {
-            // Plan 147: poll the BRIDGE's receiver-mirror
+            // Poll the BRIDGE's receiver-mirror
             // StreamingManager (installed in `sam_destinations`),
             // not the `streaming_pools` manager — those are two
             // separate instances.
@@ -4791,7 +4791,7 @@ async fn wait_for_accept_established(
                     .as_ref()
                     .and_then(encode_destination_public);
                 accepted = Some((cid, peer.clone(), peer_destination_b64.clone()));
-                // Plan 147 §7: wake the per-destination driver so it
+                // Wake the per-destination driver so it
                 // routes the just-queued SYN response back to the
                 // peer through the local seam. Without this, the
                 // ticker is only a fallback wake source.
@@ -4815,7 +4815,7 @@ async fn wait_for_accept_established(
                 final_state,
                 Some(i2pr_client::streaming::connection::ConnectionState::Established)
             ) {
-                // Plan 487 WP2 — the accept is the moment the inbound
+                // The accept is the moment the inbound
                 // connection reaches the established state, so it is
                 // the moment the DATA-phase stall window opens.
                 // Recording the marker here — where the transition
@@ -5149,12 +5149,12 @@ async fn run_forward_worker(
     }
 }
 
-/// Plan 147 §8 step 5/6: per-destination runtime driver loop.
+/// Step 5/6: per-destination runtime driver loop.
 ///
 /// Wakes on the destination's outbound-signal `Notify`. Drains
 /// `TransportSendRequest`s from both the canonical and
 /// receiver-mirror `StreamingManager`s and routes each through the
-/// Plan 129 local seam (`bridge_to_peer`) into the registered peer
+/// Local seam (`bridge_to_peer`) into the registered peer
 /// bridge. Polls retransmits and acks on a fixed cadence. Wakes any
 /// `await`er on the established-signal whenever a connection in this
 /// destination has transitioned to
@@ -5231,7 +5231,7 @@ async fn run_destination_driver(
         }
         if bridge_established_now {
             established_notify.notify_one();
-            // Plan 487 WP3: bound the live stall window from the moment
+            // Bound the live stall window from the moment
             // the connection reached the established state.
             let destinations = state.sam_destinations();
             if let Ok(destinations) = destinations.lock()
@@ -5240,7 +5240,7 @@ async fn run_destination_driver(
                 handle.with(|bridge| bridge.note_established_at(now_ms));
             }
         }
-        // Plan 487 WP3: the live DATA-phase stall attribution. The
+        // The live DATA-phase stall attribution. The
         // close receipt cannot serve this purpose — by the time the
         // pump finishes, the session teardown has already removed the
         // destination bridge, so every delta reads zero by
@@ -5593,7 +5593,7 @@ mod tests {
 
     #[test]
     fn accept_syn_wait_expiry_message_carries_all_parser_keys() {
-        // Plan 486 daemon↔parser contract: the TIMEOUT message must
+        // Daemon↔parser contract: the TIMEOUT message must
         // carry exactly the 18 keys the lane parser requires (mirror
         // `syn_*` + canonical `canon_syn_*` + backlog pair), with
         // values rendered in column order. The offline receipt tests

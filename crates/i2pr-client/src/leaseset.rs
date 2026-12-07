@@ -1,12 +1,12 @@
 //! Local Standard LeaseSet2 construction, signing, and lifecycle.
 //!
-//! Plan 120 §7/§8/§9 owns the client-side LeaseSet2 path. The destination
+//! /§8/§9 owns the client-side LeaseSet2 path. The destination
 //! signing private key never leaves `i2pr-client`: this module builds the
 //! canonical unsigned Plan 119 LeaseSet2, signs the `0x03 || signed_bytes`
 //! preimage with the destination key, and then self-validates the finalized
 //! record through the same `i2pr-netdb` validation used for received entries.
 //!
-//! Plan 166 preserves this path for router-owned destinations and adds a
+//! Preserves this path for router-owned destinations and adds a
 //! parallel client-owned lifecycle that never signs locally: the validated
 //! `Standard LeaseSet2` and matching inbound-decryption capability arrive
 //! from the I2CP client; the lifecycle only stores them, requests a refresh
@@ -95,7 +95,7 @@ pub enum LeaseSetRotationCause {
     /// rotation, where the pool's replenishment replaced the tunnel whose
     /// advertised lease was about to die.
     ///
-    /// Plan 487 WP4: the margin is the rotation **deadline**, not a second
+    /// The margin is the rotation **deadline**, not a second
     /// regeneration trigger. A replacement is signed only when the pool's
     /// usable tunnel set actually changed.
     ApproachingExpiry,
@@ -133,7 +133,7 @@ pub enum LeaseSetDecision {
     RequestClientRefresh(ClientRefreshCause),
 }
 
-/// Typed LeaseSet2 rotation outcome for the Plan 167 daemon to project
+/// Typed LeaseSet2 rotation outcome for the daemon to project
 /// into an I2CP `RequestVariableLeaseSet` material. The router never
 /// signs the result; the daemon transmits the request to the client and
 /// the client supplies the signed Standard LeaseSet2 in return.
@@ -226,7 +226,7 @@ impl ClientOwnedLeaseSet {
 /// The lifecycle never reads a wall clock: callers supply a deterministic
 /// `now_seconds`.
 ///
-/// Plan 166 preserves the router-owned refresh path and adds the
+/// Preserves the router-owned refresh path and adds the
 /// `install_external` plus `evaluate_client_refresh` entry points for
 /// client-owned destinations. Both share the same `Retain` /
 /// `NotPublishable` / `Stopping` semantics; only the regeneration
@@ -354,7 +354,7 @@ impl LeaseSetLifecycle {
     /// extend the record: the advertised lease still dies at the same
     /// second, so the floodfill stores a record that is no better than the
     /// one it replaces while the `published` timestamp keeps advancing.
-    /// Plan 487 WP4 (live qualification) measured the cost of that rule
+    /// (Live qualification) measured the cost of that rule
     /// in the product: five publications inside 21 s, none of which
     /// advanced the oldest advertised lease, followed by a hard
     /// `LeaseAlreadyExpired` rejection once `published` reached the lease
@@ -458,7 +458,7 @@ impl LeaseSetLifecycle {
 
     /// Refreshes a client-owned lifecycle: never signs a replacement,
     /// only records whether the next I2CP-supplied LeaseSet2 should be
-    /// requested. The decision must be paired with a Plan 167 daemon
+    /// requested. The decision must be paired with a daemon
     /// action; the router does not synthesize replacement material.
     pub fn refresh_client(
         &mut self,
@@ -490,7 +490,7 @@ impl LeaseSetLifecycle {
     /// [`ValidatedLeaseSet2::from_lease_set2`] against the destination
     /// hash and the supplied lease set. Validation succeeds only when:
     ///
-    /// - the structural decoder accepted the bytes (Plan 164);
+    /// - the structural decoder accepted the bytes;
     /// - the LeaseSet2 is a supported `type 3` Standard LeaseSet2;
     /// - the signature verifies against the contained destination's
     ///   signing public key;
@@ -500,7 +500,7 @@ impl LeaseSetLifecycle {
     ///   rotation horizon, or duplicates another lease in the same
     ///   record;
     /// - the encryption public key matches the supplied decryption
-    ///   capability's public key (Plan 166 §6 step 9).
+    ///   capability's public key.
     ///
     /// On success the validated record is installed as the current
     /// client-owned lease set and the publication lifecycle is reset;
@@ -570,7 +570,7 @@ impl LeaseSetLifecycle {
             }
             matched.push(source);
         }
-        // Plan 166 §6 step 7: only supported encryption public key type
+        // Step 7: only supported encryption public key type
         // (X25519 / type 4) is acceptable in M9.
         let ls2_key = lease_set2
             .usable_x25519_key()
@@ -615,7 +615,7 @@ impl LeaseSetLifecycle {
             return Err(LeaseSetError::NoUsableInboundTunnels);
         }
         let now = u32::try_from(now_seconds).map_err(|_| LeaseSetError::TimestampOverflow)?;
-        // Plan 120 §9: `published` has one-second resolution, so a replacement
+        // `Published` has one-second resolution, so a replacement
         // generated inside the same second must still advance or NetDB
         // replacement would be refused.
         let published = match self.last_published_seconds {
@@ -676,7 +676,7 @@ pub fn build_signed_lease_set2(
     }
     let offset = u16::try_from(latest_expiry.saturating_sub(published_seconds))
         .map_err(|_| LeaseSetError::ExpirationOffsetOverflow)?;
-    // Plan 223 D3: LS2 encryption stays X25519/type 4 sourced from the
+    // LS2 encryption stays X25519/type 4 sourced from the
     // owned static secret, never from `destination.public_key()` (legacy
     // ElGamal filler after the corrective).
     let encryption_keys = vec![
@@ -768,7 +768,7 @@ pub enum LeaseSetError {
     #[error("local lease set failed self-validation: {0}")]
     SelfValidation(#[from] LeaseSet2ValidationError),
     /// The destination lifecycle is stopping; no further install is
-    /// accepted (Plan 166 §4 step 9 rollback).
+    /// accepted.
     #[error("cannot install LeaseSet2 while destination is stopping")]
     InstallWhileStopping,
     /// The supplied Standard LeaseSet2 has no usable inbound leases.
@@ -991,7 +991,7 @@ mod tests {
 
     #[test]
     fn plan223_ls2_remains_ecies_while_destination_is_legacy() {
-        // Plan 223 F2: generated Destination is ElGamal/type-0/256 while
+        // Generated Destination is ElGamal/type-0/256 while
         // Standard LS2 (DatabaseStore type 3) stays exactly one
         // X25519/type-4/32 key sourced from the static secret, never from
         // the Destination field.
@@ -1059,7 +1059,7 @@ mod tests {
 
     #[test]
     fn approaching_expiry_does_not_resign_an_unchanged_lease_set() {
-        // Plan 487 WP4 regression. The approaching-expiry margin is the
+        // Regression. The approaching-expiry margin is the
         // rotation *deadline*, not a second regeneration trigger: a
         // replacement is signed only when the pool's usable tunnel set
         // actually changed. Re-signing the same expiring lease set
@@ -1101,7 +1101,7 @@ mod tests {
 
     #[test]
     fn the_pool_replacement_inside_the_rotation_window_is_the_margin_rotation() {
-        // Plan 487 WP4: the margin-driven rotation is the *changed* tunnel
+        // The margin-driven rotation is the *changed* tunnel
         // set that lands inside the rotation window — the replacement the
         // pool built for the approaching expiry.
         let identity = identity(124);
@@ -1149,7 +1149,7 @@ mod tests {
 
     #[test]
     fn a_rotation_never_signs_a_record_whose_lease_cannot_outlive_published() {
-        // Plan 487 WP4 regression: the live qualification's fatal error
+        // Regression: the live qualification's fatal error
         // was `lease end N is not after published N`. A rotation that
         // carries a lease which cannot outlive the record's own
         // `published` timestamp is rejected by the builder, and the

@@ -1,4 +1,4 @@
-//! Plan 288 black-box inspection-plane tests.
+//! Black-box inspection-plane tests.
 //!
 //! Each test binds the I2PControl listener to `127.0.0.1:0` (ephemeral
 //! port) and drives it through real TLS + TCP after listener startup.
@@ -529,7 +529,7 @@ fn transit_volume_handles(
     inspection
 }
 
-/// Plan 340: a product router publishes the disabled posture, and all
+/// A product router publishes the disabled posture, and all
 /// three selectors answer with the truth about a router that relays
 /// nothing. The zeros are not substituted for a missing measurement — the
 /// disabled posture owns no counters at all.
@@ -576,7 +576,7 @@ async fn proposal_transit_volume_reflects_the_published_posture_over_wire() {
     );
 }
 
-/// Plan 340: a participating router reports the volume its forward path
+/// A participating router reports the volume its forward path
 /// actually measured, and the share ratio is measured against the attested
 /// sent total rather than assumed.
 #[tokio::test]
@@ -647,7 +647,7 @@ async fn proposal_transit_volume_reports_a_participating_router_measured_volume(
     );
 }
 
-/// Plan 340: a ratio needs a denominator. While the router participates,
+/// A ratio needs a denominator. While the router participates,
 /// an unattested sent total is a gap, not a `0.0` — while the two byte
 /// counters keep answering, because they do not need one.
 #[tokio::test]
@@ -826,7 +826,7 @@ fn per_family_handles(known_peers: Option<Vec<String>>) -> Arc<InspectionHandles
     inspection
 }
 
-/// Plan 339: with a registered transport owner and an attested populated
+/// With a registered transport owner and an attested populated
 /// NetDB, all five selectors return exact i2pd-enumeration integers. The
 /// baseline is the honest one — no status claim, no error, and not testing —
 /// because this router has never observed reachability.
@@ -884,7 +884,7 @@ async fn proposal_per_family_network_condition_over_wire() {
     }
 }
 
-/// Plan 339: an *attested* empty NetDB is `NoDescriptors` (5) on both family
+/// An *attested* empty NetDB is `NoDescriptors` (5) on both family
 /// selectors, while a populated one is `None` (0). The error rows therefore
 /// read a real owner rather than a constant.
 #[tokio::test]
@@ -920,7 +920,7 @@ async fn proposal_per_family_error_tracks_the_attested_netdb() {
     );
 }
 
-/// Plan 339: gating is per key. With no attested NetDB the two error rows
+/// Gating is per key. With no attested NetDB the two error rows
 /// fail the request closed and name Plan 339, because "no descriptors" is a
 /// claim about the NetDB — while `status.v6` and `testing.v6`, which do not
 /// depend on it, still answer.
@@ -996,7 +996,7 @@ async fn proposal_per_family_error_fails_closed_without_an_attested_netdb() {
     );
 }
 
-/// Plan 339: with no transport owner registered at all, all five rows fail
+/// With no transport owner registered at all, all five rows fail
 /// closed and name Plan 339. The previous fail-closed behavior is preserved,
 /// not weakened by the new owner.
 #[tokio::test]

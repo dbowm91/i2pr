@@ -1,9 +1,9 @@
 //! TunnelManager domain: seven actions, twelve tunnel types, names,
 //! lifecycle/status/result vocabulary.
 //!
-//! The twelve types are the six families i2pr already implements (Plan 289),
-//! the four composed families (Plan 290), and the two Streamr families
-//! (Plan 291). Types without a runtime backend return explicit unsupported
+//! The twelve types are the six families i2pr already implements,
+//! the four composed families, and the two Streamr families
+//!. Types without a runtime backend return explicit unsupported
 //! and allocate no listener/destination/task.
 
 use crate::errors::ContractError;
@@ -108,17 +108,17 @@ pub enum TunnelType {
     IrcClient,
     /// IRC server.
     IrcServer,
-    /// Strict HTTP CONNECT client (Plan 290).
+    /// Strict HTTP CONNECT client.
     ConnectClient,
-    /// SOCKS + IRC filter composition (Plan 290).
+    /// SOCKS + IRC filter composition.
     SocksIrc,
-    /// Filtered HTTP server (Plan 290).
+    /// Filtered HTTP server.
     HttpServer,
-    /// Deprecated bidirectional HTTP server (Plan 290).
+    /// Deprecated bidirectional HTTP server.
     HttpBidirServer,
-    /// Repliable-datagram subscriber (Plan 291).
+    /// Repliable-datagram subscriber.
     StreamrClient,
-    /// Repliable-datagram publisher (Plan 291).
+    /// Repliable-datagram publisher.
     StreamrServer,
 }
 
@@ -161,8 +161,8 @@ impl TunnelType {
     }
 
     /// Whether i2pr already has a real backend at Plan 289 scope (the six
-    /// M10 families). Plan 290/291 families report explicit unsupported
-    /// until their plans close. Retained as the Plan 289 floor pin.
+    /// M10 families). families report explicit unsupported
+    /// until their plans close. Retained as the floor pin.
     pub const fn has_plan289_backend(self) -> bool {
         matches!(
             self,
@@ -196,7 +196,7 @@ impl TunnelType {
     }
 
     /// Whether i2pr has a real backend at Plan 291 scope: the ten
-    /// Plan 290 backends plus the two Streamr families. All twelve
+    /// Backends plus the two Streamr families. All twelve
     /// Proposal types map after Plan 291 closes.
     pub const fn has_plan291_backend(self) -> bool {
         matches!(
@@ -243,7 +243,7 @@ impl TunnelType {
     }
 }
 
-/// Per-name supervisor snapshot classification (Plan 289 §Runtime state).
+/// Per-name supervisor snapshot classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TunnelStatus {
     /// No backend for this type yet.

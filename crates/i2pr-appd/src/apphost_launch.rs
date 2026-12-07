@@ -1,4 +1,4 @@
-//! Plan 369 §D — the manager side of the apphost bootstrap.
+//! The manager side of the apphost bootstrap.
 //!
 //! # What this module does
 //!
@@ -8,7 +8,7 @@
 //!
 //! # Why it has no production caller yet
 //!
-//! Plan 369 WP2 made `i2pr-appd` **refuse every manager request** with a typed
+//! Made `i2pr-appd` **refuse every manager request** with a typed
 //! `UnsupportedOperation`, because there is no package or grant owner in this
 //! plan, and therefore no source of a trusted [`LaunchRequest`]. This module is
 //! the other half of that decision: it is fully implemented and exercised, but

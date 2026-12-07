@@ -1,11 +1,11 @@
-//! Plan 527's lane — the router's reachability has one owner and one reader.
+//! 'S lane — the router's reachability has one owner and one reader.
 //!
 //! Before this plan the router's reachability had **two** trackers. The
 //! runtime owned one and the product read it; the peer-relay service owned
 //! another, and **every** contradicting signal was written into that one
 //! and read by nothing. So the tracker the product read could only ever be
 //! *confirmed*, `ReachabilityState::Firewalled` and `Unreachable` were
-//! unreachable states, and Plan 524's firewalled gate read `false` for
+//! unreachable states, and the firewalled gate read `false` for
 //! ever.
 //!
 //! The lane drives the **producer**, not an injected flag:
@@ -17,7 +17,7 @@
 //! 3. a contradiction is never also a corroboration;
 //! 4. the product reads that one tracker, and sees the contradiction;
 //! 5. two contradicting classes reach `Firewalled`;
-//! 6. Plan 524's gate asks **only** on the state the tracker really holds,
+//! 6. the gate asks **only** on the state the tracker really holds,
 //!    and refuses otherwise;
 //! 7. a router with no contradiction asks nobody;
 //! 8. an unknown family records nothing;
@@ -223,7 +223,7 @@ async fn an_observation_that_differs_from_the_bound_address_contradicts() {
 
     service.note_observed_external_address(other);
 
-    // Plan 528: the disagreement between the observed address and the
+    // The disagreement between the observed address and the
     // router's own bound socket is this router's own **firewalled
     // verdict** -- the peer sees the router at an address it does not own,
     // so the router is behind a NAT. The verdict is the same fact the

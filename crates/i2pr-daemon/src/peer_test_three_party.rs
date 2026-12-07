@@ -1,4 +1,4 @@
-//! Plan 550 — the SSU2 three-party peer test, driven in production.
+//! The SSU2 three-party peer test, driven in production.
 //!
 //! Reachability corroboration class 1 (AuthenticatedPeerObservedExternalAddress)
 //! refreshes today only when a peer sends an SSU2 Address block, and in ordinary

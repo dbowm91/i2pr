@@ -1,6 +1,6 @@
-//! Plan 182 local-delivery round-trip tests.
+//! Local-delivery round-trip tests.
 //!
-//! Proves the Plan 182 corrective end to end: a client tunnel and a
+//! Proves the corrective end to end: a client tunnel and a
 //! server tunnel owned by one [`ServiceTunnelManager`] establish
 //! Streaming through the per-destination delivery driver and move
 //! application bytes in both directions. Every test binds

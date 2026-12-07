@@ -1,5 +1,5 @@
-//! Bounded I2NP peer testing (Plan 285), and this router's **own** peer test
-//! (Plan 521).
+//! Bounded I2NP peer testing, and this router's **own** peer test
+//!.
 //!
 //! A peer-testing message carries a message identifier and a timestamp. The
 //! responder echoes both unchanged; the originator matches the echoed
@@ -21,7 +21,7 @@
 //! time by comparing it against local time. Round-trip time is measured by the
 //! originator from the wall clock it recorded when it sent the probe.
 //!
-//! **Plan 521.** The module was complete and unwired: the responder's echo,
+//! **** The module was complete and unwired: the responder's echo,
 //! the bounded table and the dispatcher hook all existed, and none of them
 //! had a production caller. This plan gives the module an **owner** — the
 //! bounded [`PeerTestOwner`] that originates the router's own probes and

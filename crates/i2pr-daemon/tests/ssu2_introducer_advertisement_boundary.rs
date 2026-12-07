@@ -1,4 +1,4 @@
-//! Plan 526's structural guard for the router's own introducer-role
+//! 'S structural guard for the router's own introducer-role
 //! advertisement.
 //!
 //! The specification's Relay capability is advertised with a `"C"` in the

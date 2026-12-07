@@ -1,4 +1,4 @@
-//! Plan 524 — the router asks a peer for a relay tag.
+//! The router asks a peer for a relay tag.
 //!
 //! A router behind a firewall cannot be reached directly, so it needs an
 //! **introducer**: a peer that will introduce it to the peers that want to

@@ -1,4 +1,4 @@
-//! Plan 105 §7-9: iterative `RouterInfo` lookup state machine.
+//! 9: iterative `RouterInfo` lookup state machine.
 //!
 //! The state machine consumes the validated in-memory store plus the
 //! injected [`ReplyPathSink`] and emits typed
@@ -9,7 +9,7 @@
 //! Two paths are exposed:
 //!
 //! - [`RouterInfoLookup`] — a synchronous, step-wise driver the
-//!   runtime adapter (Plan 106) drives one tick at a time.
+//!   runtime adapter drives one tick at a time.
 //! - [`handle_response`] / [`handle_delivery_outcome`] — typed
 //!   response ingestion helpers the runtime invokes when an I2NP
 //!   message arrives.
@@ -83,7 +83,7 @@ pub enum LookupResult {
         /// Validated target `LeaseSet2`.
         lease_set2: Box<ValidatedLeaseSet2>,
     },
-    /// Plan 351: a `LeaseSet2`-kind lookup completed with a **type-5**
+    /// A `LeaseSet2`-kind lookup completed with a **type-5**
     /// `EncryptedLeaseSet2` record filed under the day's blinded storage
     /// key.
     ///
@@ -154,12 +154,12 @@ pub struct ActiveLookup {
     suggestions: Vec<RouterHash>,
     attempts: usize,
     suggestions_merged: usize,
-    /// Plan 489: the ordered candidate list the caller supplied for
+    /// The ordered candidate list the caller supplied for
     /// this lookup. When present, the state machine draws its
     /// candidates from this list instead of re-selecting against the
     /// flat store.
     pinned: Option<Vec<RouterHash>>,
-    /// Plan 497: the routing table's preferred peers for this lookup.
+    /// The routing table's preferred peers for this lookup.
     ///
     /// Unlike `pinned`, this is a **priority prefix**, not a closed
     /// set. The flat store's current selection still follows it, so a
@@ -178,7 +178,7 @@ impl ActiveLookup {
     /// Returns the frozen candidate list of the active lookup
     /// (test-only).
     ///
-    /// Plan 489's list is the caller's list; the accessor lets a test
+    /// 'S list is the caller's list; the accessor lets a test
     /// prove that the peer budget narrows the **attempts** and leaves
     /// the candidate list itself alone.
     #[doc(hidden)]
@@ -236,7 +236,7 @@ impl ActiveLookup {
     }
 }
 
-/// Plan 489: the maximum number of pinned candidates a lookup may
+/// The maximum number of pinned candidates a lookup may
 /// carry. The list is a bounded view of the routing table, never an
 /// unbounded channel.
 pub const MAX_PINNED_CANDIDATES: usize = 64;
@@ -315,7 +315,7 @@ impl RouterInfoLookup {
         self.handle_start_outcome(result, lookup_id)
     }
 
-    /// Plan 489: starts a lookup whose candidates come from an
+    /// Starts a lookup whose candidates come from an
     /// explicit, ordered list rather than from the flat store.
     ///
     /// The optimized routing table supplies the list: the peers it
@@ -356,7 +356,7 @@ impl RouterInfoLookup {
         self.handle_start_outcome(result, lookup_id)
     }
 
-    /// Plan 497: starts a lookup whose **preferred** peers are tried
+    /// Starts a lookup whose **preferred** peers are tried
     /// first, without freezing the candidate set.
     ///
     /// The caller supplies the routing table's closest-first answer.
@@ -376,7 +376,7 @@ impl RouterInfoLookup {
     /// closed list. On every later advance the state machine re-selects
     /// against the authoritative store and puts the preferred peers
     /// first, so a peer ingested while the lookup runs is still queried.
-    /// Plan 489's exploratory path keeps its closed-list behaviour.
+    /// 'S exploratory path keeps its closed-list behaviour.
     ///
     /// The deadline, the peer budget, the duplicate coalescing, the
     /// suggestion merging and the fail-closed terminal states are
@@ -479,7 +479,7 @@ impl RouterInfoLookup {
     /// Returns `false` when no lookup is active, the supplied
     /// identity does not match, or the reply path is invalid.
     ///
-    /// Plan 107 §3.6 exposes this method so the runtime adapter
+    /// Exposes this method so the runtime adapter
     /// can convert a `NeedExploratoryReplyPath` action into a real
     /// `SendDatabaselookup` action when the exploratory pool can
     /// supply a `ReplyPath` token.
@@ -529,7 +529,7 @@ impl RouterInfoLookup {
         self.advance_active(store, routing_key)
     }
 
-    /// Plan 489: advances the active lookup after one attempt was
+    /// Advances the active lookup after one attempt was
     /// **answered**.
     ///
     /// An answered attempt is not a failure, but the lookup still has
@@ -585,13 +585,13 @@ impl RouterInfoLookup {
                 lookup_id: active_id,
             });
         }
-        // Plan 489: a lookup that was started with an explicit
+        // A lookup that was started with an explicit
         // candidate list keeps drawing from that list. The list is
         // already ordered closest-first by the routing table, so the
         // state machine never re-sorts it and never consults the flat
         // store behind the caller's back.
         //
-        // Plan 497: the routing table's preferred peers are a
+        // The routing table's preferred peers are a
         // *priority prefix*, not a closed set. The flat store's current
         // selection still follows them, so a peer ingested while the
         // lookup runs is still queried and no candidate the flat store
@@ -707,7 +707,7 @@ impl RouterInfoLookup {
                     return AdvanceOutcome::NeedsPath;
                 }
             };
-            // Plan 500: the policy's per-lookup peer budget is a hard
+            // The policy's per-lookup peer budget is a hard
             // ceiling on the number of attempts. The check sits *before*
             // the peer is pushed onto `queried` and *before* the attempt
             // counter moves, so the budget narrows **attempts** and
@@ -806,7 +806,7 @@ pub fn handle_database_store(
         });
     }
     if active.kind == LookupKind::Exploratory {
-        // Plan 489: an exploratory lookup is answered by a
+        // An exploratory lookup is answered by a
         // `DatabaseSearchReply`, never by a stored record. A
         // `DatabaseStore` that happens to name the random search key
         // must not complete the lookup: the exploration's answer is
@@ -898,7 +898,7 @@ pub fn handle_database_store_lease_set2(
         });
     }
     if active.kind != LookupKind::LeaseSet2 {
-        // Plan 122 §A: only LeaseSet2 lookups accept LS2 responses.
+        // Only LeaseSet2 lookups accept LS2 responses.
         return Ok(ResponseOutcome::Continue);
     }
     // The DatabaseStore key for an LS2 lookup is the SHA-256 of the
@@ -914,7 +914,7 @@ pub fn handle_database_store_lease_set2(
     let expected = DestinationHash::from_hash(i2pr_proto::Hash::from_bytes(*target_bytes));
     let ls2 = match &store_message.data {
         DatabaseStoreData::LeaseSet2(boxed) => boxed,
-        // Plan 351: a type-5 record for a `LeaseSet2`-kind lookup whose key
+        // A type-5 record for a `LeaseSet2`-kind lookup whose key
         // is today's blinded storage key. The key already matched at line
         // 606, which is the only thing this layer can meaningfully check —
         // `ValidatedEncryptedLeaseSet2::validate` needs the blinded key
@@ -1697,7 +1697,7 @@ mod tests {
         assert_eq!(coalesced.target_count(), 0);
     }
 
-    // Plan 497 — the preferred-order path --------------------------
+    // The preferred-order path --------------------------
 
     /// Drives a lookup to its first attempt and returns the peer it
     /// asks.
@@ -1786,7 +1786,7 @@ mod tests {
 
     #[test]
     fn the_preferred_path_still_reaches_a_peer_ingested_mid_lookup() {
-        // Plan 497's no-regression row: the preferred order is a
+        // 'S no-regression row: the preferred order is a
         // priority prefix, not a closed set, so a peer learned while
         // the lookup runs is still queried.
         let mut store = RouterInfoStore::default();
@@ -1822,7 +1822,7 @@ mod tests {
 
     #[test]
     fn the_closed_candidate_list_does_not_reach_a_peer_ingested_mid_lookup() {
-        // The control for the row above: Plan 489's closed list keeps
+        // The control for the row above: the closed list keeps
         // its documented behaviour, which is why Plan 497 needs its own
         // entry point rather than reusing this one.
         let mut store = RouterInfoStore::default();

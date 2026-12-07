@@ -1,4 +1,4 @@
-//! Plan 340: transit volume, trailing-window bandwidth, and the
+//! Transit volume, trailing-window bandwidth, and the
 //! participation-posture owner behind Proposal 170's three remaining
 //! unavailable RouterInfo selectors.
 //!
@@ -20,7 +20,7 @@
 //! posture, and the only way to obtain a non-zero is a real
 //! [`TransitVolumeCounters`] that a real forward dispatch has advanced.
 //!
-//! Plan 502 made the participating profile reachable: when the operator
+//! Made the participating profile reachable: when the operator
 //! opts in, the SSU2 service installs the owner and republishes the posture
 //! as `Enabled` with that service's own counters. The default profile is
 //! unchanged, and the posture — not the instrumentation — is still what

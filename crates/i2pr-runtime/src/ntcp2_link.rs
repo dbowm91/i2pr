@@ -512,7 +512,7 @@ impl AuthenticatedLink {
         Ok(Some(messages))
     }
 
-    /// Plan 093: bounded correlated receive entry point. This method
+    /// Bounded correlated receive entry point. This method
     /// is the link-side handle used by the bounded receive oracle to
     /// drive the receive loop. The method accepts the supplied
     /// cancellation token and returns the next authenticated frame

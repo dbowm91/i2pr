@@ -1,6 +1,6 @@
 //! SAM `SESSION CREATE` private-destination import foundation.
 //!
-//! Plan 136 implements only the pure conversion/validation layer. The
+//! Implements only the pure conversion/validation layer. The
 //! module accepts a typed [`SessionCreateRequest`] and validates the
 //! `DESTINATION=` option (either `TRANSIENT` or a SAM-compatible
 //! `PRIV` value), but does **not** create a session or register the

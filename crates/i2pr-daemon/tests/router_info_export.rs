@@ -1,4 +1,4 @@
-//! Plan 544's lane — the router's own RouterInfo export for an out-of-band
+//! 'S lane — the router's own RouterInfo export for an out-of-band
 //! private-LAN handoff.
 //!
 //! The lane proves the property the peer actually depends on, which is a

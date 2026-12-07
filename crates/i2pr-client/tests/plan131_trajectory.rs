@@ -1,4 +1,4 @@
-//! Plan 131 — Milestone 6 final local correctness closure:
+//! Milestone 6 final local correctness closure:
 //! authoritative full-stack trajectories.
 //!
 //! Each trajectory below targets one Plan 131 acceptance criterion.
@@ -645,7 +645,7 @@ fn plan131_consumed_es_session_tag_replay_rejected_by_session_layer() {
     // the classifier by re-classifying the same first_envelope
     // shape after consumption: the manager's classify() never
     // advances state, but the underlying accept_*() path does.
-    // Plan 131 §6 C2 requires that the receiver never delivers
+    // Requires that the receiver never delivers
     // the Data plaintext for a replay. We verify the integrated
     // outcome: a second end-to-end replay attempt yields no new
     // payload and no fresh receiver-state mutation.
@@ -938,10 +938,10 @@ fn plan131_oversized_send_data_is_side_effect_free() {
 
 #[test]
 fn plan131_full_stack_fixture_still_composes() {
-    // Plan 130 integration surface is unchanged: two real
+    // Integration surface is unchanged: two real
     // destinations, registered listeners, full destination-stack
     // composition, and the integrated SYN/SYN-response/data/CLOSE
-    // handshake. This is a smoke check that Plan 131 has not
+    // handshake. This is a smoke check that has not
     // accidentally broken the upstream fixture.
     let mut side_a = Side::new(A_SEED);
     let mut side_b = Side::new(B_SEED);

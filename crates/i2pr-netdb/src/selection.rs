@@ -1,4 +1,4 @@
-//! Plan 488 pure peer selection policy.
+//! Pure peer selection policy.
 //!
 //! The selection policy is a **pure function** from the profile store and a
 //! set of constraints to a bounded, diverse candidate set. It owns no
@@ -61,7 +61,7 @@ pub struct Candidate {
 
 /// The peer-eligibility gate one selection honours.
 ///
-/// Plan 491. The gate names the *purpose*; the floor itself is policy, owned
+/// The gate names the *purpose*; the floor itself is policy, owned
 /// by the `version` policy module, so a selection never carries its own copy of the
 /// specification's table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -165,7 +165,7 @@ impl SelectionConstraints<'_> {
 
 /// The window inside which a peer's participation counts.
 ///
-/// Plan 543: a participation fact is a fact about a **window**, not about all
+/// A participation fact is a fact about a **window**, not about all
 /// time. The counter saturates at the cap, and the ledger's only other release
 /// is eviction when it is **full** -- but the profile store's population is a
 /// bounded prefix that does not churn, so eviction never fires and a saturated
@@ -193,7 +193,7 @@ pub const fn participation_window_secs() -> u64 {
 #[derive(Clone, Debug)]
 pub struct ParticipationLedger {
     counts: BTreeMap<RouterHash, u32>,
-    /// Plan 543: when each counter was last recorded.
+    /// When each counter was last recorded.
     ///
     /// The count alone cannot say whether a peer has been used a lot
     /// **recently**, and a count that can never fall excludes its peer for
@@ -254,7 +254,7 @@ impl ParticipationLedger {
 
     /// Releases every entry whose last selection is outside the window.
     ///
-    /// Plan 543: the release is a **reclaim on the clock the caller already
+    /// The release is a **reclaim on the clock the caller already
     /// advances**, so the selection's skip rule and the public counter view are
     /// unchanged and the ledger needs no tick of its own. A count that is
     /// released reads zero, exactly as a peer that has never been selected, so
@@ -305,7 +305,7 @@ impl ParticipationLedger {
 /// The function is pure: the same store contents and the same constraints
 /// produce the same candidates, byte for byte, on every run.
 ///
-/// Plan 491: when the constraints name a [`VersionGate`], a peer whose
+/// When the constraints name a [`VersionGate`], a peer whose
 /// published API version is unknown, uncomparable, or below the gate's floor
 /// is not eligible. Use [`select_candidates_with_report`] when the refusals
 /// must be counted.
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(selected.len(), 1);
     }
 
-    /// Plan 491: the version gate refuses peers below the floor, and every
+    /// The version gate refuses peers below the floor, and every
     /// refusal is counted by reason.
     #[test]
     fn the_version_gate_refuses_peers_below_the_floor_and_counts_them() {

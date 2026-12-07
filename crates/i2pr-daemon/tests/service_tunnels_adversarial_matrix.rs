@@ -1,11 +1,11 @@
-//! Plan 180 §13 cross-service adversarial matrix.
+//! Cross-service adversarial matrix.
 //!
 //! Resource and adversarial cases exercised across the unified
 //! service-tunnel subsystem. Every test binds the manager to a
 //! temp data directory and drives behavior only through the
 //! `ServiceTunnelManager` public API.
 //!
-//! Coverage (Plan 180 §13):
+//! Coverage:
 //!
 //! - aggregate connection flood split across HTTP/SOCKS/generic/IRC;
 //! - slowloris HTTP headers and IRC registration simultaneously;

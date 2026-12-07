@@ -1,6 +1,6 @@
 //! Runtime-neutral short tunnel-build state machine.
 //!
-//! Plan 109 §12 owns the bounded state machine that drives one
+//! Owns the bounded state machine that drives one
 //! attempted build from path specification through terminal
 //! outcome. The state machine:
 //!
@@ -9,7 +9,7 @@
 //!   primitive using the canonical Noise-N transcript,
 //! - retains a per-hop crypto context (saved post-request `h`,
 //!   derived `replyKey/layerKey/ivKey`, OBEP garlic material) for
-//!   use by Plan 110's reply processor,
+//!   use by the reply processor,
 //! - emits a runtime-neutral [`ShortBuildAction::Deliver`] action
 //!   that transport adapters may consume,
 //! - accepts events such as `DeliveryAccepted`, `BuildReply`,
@@ -51,7 +51,7 @@ use crate::multirecord::{
 };
 use crate::short_record::{BuildOptions, HopRole, ShortResponseCode};
 
-/// A unique attempt identifier the Plan 109 state machine hands
+/// A unique attempt identifier the state machine hands
 /// to every dispatch. The id is monotonic and never reused so
 /// the caller can correlate external events with build attempts.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -92,7 +92,7 @@ pub struct HopSpec {
     /// The hop's role within the tunnel (gateway/participant/endpoint).
     pub role: HopRole,
     /// Independent receive tunnel identifier this hop is given.
-    /// Plan 111 defect 6: every hop owns its own tunnel id; the
+    /// Defect 6: every hop owns its own tunnel id; the
     /// value is independent from the next router hash and from any
     /// other hop's id.
     pub receive_tunnel: TunnelId,
@@ -214,8 +214,8 @@ impl ShortBuildPath {
 
     /// Validates the path before the state machine accepts it.
     /// The validator enforces Plan 112 §6 direction/role
-    /// topology rules in addition to the Plan 111 hard-field
-    /// invariants and the Plan 114 terminal-routing and
+    /// topology rules in addition to the hard-field
+    /// invariants and the terminal-routing and
     /// intermediate-tunnel-chain invariants.
     pub fn validate(&self) -> Result<(), ShortBuildConstructionError> {
         if self.hops.is_empty() {
@@ -245,7 +245,7 @@ impl ShortBuildPath {
                     reason: "a hop static encryption key is zero",
                 });
             }
-            // Plan 111 defect 6: every hop must own an explicit
+            // Defect 6: every hop must own an explicit
             // nonzero receive tunnel id and an explicit nonzero
             // next tunnel id.
             if hop.receive_tunnel.get() == 0 {
@@ -286,7 +286,7 @@ impl ShortBuildPath {
                 }
             }
         }
-        // Plan 114 §4.4: enforce the intermediate tunnel-id
+        // Enforce the intermediate tunnel-id
         // continuity invariant at the high-level path boundary so a
         // role-valid path cannot encode a broken forwarding chain.
         let intermediate_count = self.hops.len().saturating_sub(1);
@@ -299,7 +299,7 @@ impl ShortBuildPath {
                 });
             }
         }
-        // Plan 112 §6.B1/B2: use the same validator as the public
+        // /B2: use the same validator as the public
         // lower-level multi-record builder so the role boundary is
         // enforced consistently at both API layers.
         let roles: Vec<HopRole> = self.hops.iter().map(|hop| hop.role).collect();
@@ -452,7 +452,7 @@ pub enum ShortBuildConstructionError {
     },
     /// The reply failed multi-record validation (bad hash, modified
     /// originator fake, or other failure surfaced by the
-    /// Plan 110 postprocessor).
+    /// Postprocessor).
     #[error("multi-record reply rejected: {reason}")]
     InvalidReply {
         /// Description of the rejection.
@@ -539,7 +539,7 @@ impl HopCryptoContext {
 
     /// Consumes the per-hop layer keys, leaving a zeroising
     /// placeholder in their place. The call is intended for the
-    /// Plan 116 canonical material-transfer seam that hands the
+    /// Canonical material-transfer seam that hands the
     /// established `EstablishedHop` over to
     /// `EstablishedMaterial`. The placeholder is dropped and
     /// zeroised immediately after the move; the state machine
@@ -695,7 +695,7 @@ impl<C: BuildCryptography> ShortBuildStateMachine<C> {
     /// Returns the OBEP `RGarlicKeyAndTag` material when this build
     /// carries an outbound endpoint hop.
     ///
-    /// Plan 188 narrow seam: exact-pinned i2pd garlic-wraps one-hop
+    /// Narrow seam: exact-pinned i2pd garlic-wraps one-hop
     /// outbound endpoint replies under this key/tag. The caller
     /// retains the copy for inbound `TunnelGateway` + Garlic
     /// correlation; the state machine retains its own copy for the
@@ -727,7 +727,7 @@ impl<C: BuildCryptography> ShortBuildStateMachine<C> {
 
     /// Performs the prepare→protecting transition, sealing every
     /// per-hop request record and assembling the build message.
-    /// Inbound construction follows Plan 113's deployed-reference
+    /// Inbound construction follows the deployed-reference
     /// compatible policy: normal fixed-field request plaintext plus
     /// one separately randomized originator fake.
     pub fn prepare<R: CryptoRng + RngCore>(
@@ -745,7 +745,7 @@ impl<C: BuildCryptography> ShortBuildStateMachine<C> {
         // Build the per-hop request plaintexts, seal them through
         // the canonical Plan 109 EciesX25519 primitive, and shuffle
         // the records into the canonical multi-record layout via
-        // the Plan 110 multirecord API.
+        // the multirecord API.
         let hop_specs = build_hop_specs(&self.path)?;
         let creator_tunnel_id_bytes = self.path.creator_tunnel_id.get().to_be_bytes();
         let request_time_ms = self.path.request_time.as_millis();
@@ -1218,7 +1218,7 @@ pub struct ShortTunnelBuildMessage {
 fn build_hop_specs<'a>(
     path: &'a ShortBuildPath,
 ) -> Result<Vec<MultiRecordHopSpec<'a>>, ShortBuildConstructionError> {
-    // Plan 114 §4.5: the terminal real hop's `next_router_hash`
+    // The terminal real hop's `next_router_hash`
     // comes from the explicit direction-specific routing field on
     // the path. There is no terminal self-hash fallback; both the
     // outbound reply router and the inbound creator identity are
@@ -1382,7 +1382,7 @@ mod tests {
                 next,
             ));
         }
-        // Plan 112 §6.B3: the canonical outbound path has every
+        // The canonical outbound path has every
         // remote hop before the last as a Participant and the
         // final hop as OutboundEndpoint. The previous fixture
         // marked the first remote hop as InboundGateway, which
@@ -1394,7 +1394,7 @@ mod tests {
             }
             TunnelDirection::Inbound => {}
         }
-        // Plan 114 §4.4: every intermediate hop's `next_tunnel`
+        // Every intermediate hop's `next_tunnel`
         // must equal the following hop's `receive_tunnel`. The
         // two-hop fixture used `next = receive | 0x100` which
         // violates the chain invariant; rewrite the values so the
@@ -1478,7 +1478,7 @@ mod tests {
             crate::build::BuildRequestKind::ShortTunnelBuild
         );
         assert_eq!(message.layout, BuildRecordLayout::Short);
-        // Plan 110 reserves four slots for the privacy-preserving
+        // Reserves four slots for the privacy-preserving
         // record-count policy, even when the path declares only
         // two real hops.
         assert_eq!(message.records.len(), 1 + 4 * SHORT_BUILD_RECORD_SIZE);
@@ -1615,7 +1615,7 @@ mod tests {
 
     #[test]
     fn strict_outbound_two_hop_trajectory_deterministic_established() {
-        // Plan 114 §4.5 + Phase E: the matched outbound high-level
+        // + Phase E: the matched outbound high-level
         // trajectory must deterministically reach `Established`.
         // The permissive test that accepted `InvalidReply OR
         // Established` is no longer acceptable; the trajectory is
@@ -1680,7 +1680,7 @@ mod tests {
 
     #[test]
     fn strict_inbound_two_hop_trajectory_deterministic_established() {
-        // Plan 114 Phase E inbound counterpart: the matched
+        // Phase E inbound counterpart: the matched
         // inbound trajectory must deterministically reach
         // `Established`. The path declares an explicit creator
         // identity; the originator fake must verify after reply
@@ -1894,7 +1894,7 @@ mod tests {
 
     #[test]
     fn validation_accepts_path_with_explicit_tunnel_ids() {
-        // Plan 111 defect 6: explicit nonzero per-hop receive and
+        // Defect 6: explicit nonzero per-hop receive and
         // next tunnel identifiers; the validator must accept
         // them.
         let path = build_path(31);
@@ -1906,7 +1906,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_swapped_per_hop_tunnel_ids() {
-        // Plan 114 §4.4 + Plan 111 §6: the intermediate
+        // + Plan 111 §6: the intermediate
         // `next_tunnel == following receive_tunnel` invariant is
         // enforced before cryptographic allocation. Swapping the
         // first hop's receive/next tunnel ids breaks the
@@ -1924,7 +1924,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.B1: outbound paths must reject a non-final
+    /// Outbound paths must reject a non-final
     /// `OutboundEndpoint` role; only the last hop may be the OBEP.
     #[test]
     fn validation_rejects_outbound_obep_before_final_hop() {
@@ -1939,7 +1939,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.B1: outbound paths must reject any hop
+    /// Outbound paths must reject any hop
     /// declared as `InboundGateway`.
     #[test]
     fn validation_rejects_outbound_inbound_gateway_role() {
@@ -1952,7 +1952,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.B1: outbound paths must require the final hop
+    /// Outbound paths must require the final hop
     /// to be `OutboundEndpoint`.
     #[test]
     fn validation_rejects_outbound_missing_final_obep() {
@@ -1966,7 +1966,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.B1: inbound paths must have the first hop as
+    /// Inbound paths must have the first hop as
     /// `InboundGateway`; a Participant first hop fails the
     /// validator.
     #[test]
@@ -1983,7 +1983,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.B1: inbound paths must reject an
+    /// Inbound paths must reject an
     /// `OutboundEndpoint` role on any hop.
     #[test]
     fn validation_rejects_inbound_outbound_endpoint_role() {
@@ -2000,7 +2000,7 @@ mod tests {
         ));
     }
 
-    /// Plan 113: an inbound path without explicit creator identity
+    /// An inbound path without explicit creator identity
     /// is rejected before cryptographic allocation.
     #[test]
     fn state_machine_prepare_requires_inbound_originator_identity() {
@@ -2023,7 +2023,7 @@ mod tests {
         ));
     }
 
-    /// Plan 112 §6.E: `validate_count_prefixed_short_payload`
+    /// `Validate_count_prefixed_short_payload`
     /// rejects a zero-length payload.
     #[test]
     fn validate_count_prefixed_rejects_zero_count() {
@@ -2033,7 +2033,7 @@ mod tests {
         assert!(outcome.is_err());
     }
 
-    /// Plan 112 §6.E: `validate_count_prefixed_short_payload`
+    /// `Validate_count_prefixed_short_payload`
     /// rejects a count > 8.
     #[test]
     fn validate_count_prefixed_rejects_count_above_maximum() {
@@ -2043,7 +2043,7 @@ mod tests {
         assert!(outcome.is_err());
     }
 
-    /// Plan 112 §6.E: `validate_count_prefixed_short_payload`
+    /// `Validate_count_prefixed_short_payload`
     /// accepts a valid count and produces the same slots the
     /// encoder produced.
     #[test]
@@ -2057,7 +2057,7 @@ mod tests {
         assert_eq!(decoded, slots);
     }
 
-    /// Plan 114 Phase A: outbound paths without an explicit
+    /// Phase A: outbound paths without an explicit
     /// reply-router identity are rejected before cryptographic
     /// allocation.
     #[test]
@@ -2071,7 +2071,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase A: inbound paths must not carry an outbound
+    /// Phase A: inbound paths must not carry an outbound
     /// reply-router identity.
     #[test]
     fn validation_rejects_inbound_with_reply_router() {
@@ -2087,7 +2087,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase A: outbound paths must not carry an inbound
+    /// Phase A: outbound paths must not carry an inbound
     /// originator hash.
     #[test]
     fn validation_rejects_outbound_with_originator_hash() {
@@ -2100,7 +2100,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase B: the intermediate next-tunnel/receive-tunnel
+    /// Phase B: the intermediate next-tunnel/receive-tunnel
     /// chain must hold for every adjacent hop pair.
     #[test]
     fn validation_rejects_intermediate_tunnel_chain_mismatch() {
@@ -2115,7 +2115,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase C: the decrypted OBEP request plaintext must
+    /// Phase C: the decrypted OBEP request plaintext must
     /// carry the configured reply router as the terminal
     /// `next_router` and the configured reply tunnel id as the
     /// terminal `next_tunnel`.
@@ -2179,7 +2179,7 @@ mod tests {
         );
     }
 
-    /// Plan 114 Phase C inbound counterpart: the decrypted
+    /// Phase C inbound counterpart: the decrypted
     /// terminal inbound request plaintext must carry the
     /// configured creator identity as the terminal
     /// `next_router`.
@@ -2237,7 +2237,7 @@ mod tests {
         assert_eq!(record.role(), crate::short_record::HopRole::Participant);
     }
 
-    /// Plan 114 Phase C: mutating the configured reply router
+    /// Phase C: mutating the configured reply router
     /// causes deterministic preparation rejection rather than
     /// silently serialising the wrong value into the OBEP record.
     #[test]
@@ -2262,7 +2262,7 @@ mod tests {
         let _ = machine;
     }
 
-    /// Plan 116 F1: taking established material before the state
+    /// Taking established material before the state
     /// machine reaches `Established` fails closed with
     /// `NotEstablished`.
     #[test]
@@ -2276,7 +2276,7 @@ mod tests {
         ));
     }
 
-    /// Plan 116 F1: a second take from the same state machine
+    /// A second take from the same state machine
     /// fails closed with `EstablishedMaterialAlreadyTaken`.
     #[test]
     fn take_established_material_double_take_fails() {
@@ -2331,7 +2331,7 @@ mod tests {
         ));
     }
 
-    /// Plan 116 F1: extracted outbound topology preserves hop
+    /// Extracted outbound topology preserves hop
     /// count/order/roles/router hashes/receive ids.
     #[test]
     fn outbound_take_established_material_topology_round_trip() {
@@ -2416,7 +2416,7 @@ mod tests {
         let _ = expected_hashes;
     }
 
-    /// Plan 116 F1: a real successful inbound trajectory extracts
+    /// A real successful inbound trajectory extracts
     /// `[IBGW, Participant*]` topology with the configured local
     /// receive tunnel id.
     #[test]
@@ -2482,7 +2482,7 @@ mod tests {
         );
     }
 
-    /// Plan 116 F1: a real successful build trajectory registers
+    /// A real successful build trajectory registers
     /// the extracted material into the pool, and the pool exposes
     /// the inserted secret-bearing entry at the assigned slot.
     #[test]

@@ -1,11 +1,11 @@
-//! Plan 121 §13 deterministic two-destination integration
+//! Deterministic two-destination integration
 //! trajectory, corrected by Plan 126 to the normative I2P
 //! ECIES-X25519-AEAD-Ratchet contract.
 //!
 //! Drives two real destination identities through the corrected
 //! bound-session lifecycle at the primitive level:
 //!
-//! 1. Each destination generates a Plan 120 destination identity
+//! 1. Each destination generates a destination identity
 //!    (independent Ed25519 signing + X25519 static keys).
 //! 2. Alice encrypts a bound New Session Garlic Clove to Bob using
 //!    `seal_bound_new_session` and the typed payload block codec.
@@ -172,7 +172,7 @@ fn plan_126_corrected_deterministic_local_trajectory() {
     // Step 6: At the primitive level the ratchet keys remain
     // derivable, so AEAD authentication of a replayed message
     // succeeds; replay REJECTION is the manager's remove-on-hit tag
-    // window responsibility and is covered by the Plan 126 manager
+    // window responsibility and is covered by the manager
     // trajectory.
     let replay_primitive = open_existing_session(&mut bob_in, matched.index, &es_a1)
         .expect("primitive-level replay authenticates");

@@ -1,7 +1,7 @@
-//! Plan 534's guard -- the router must build a tunnel toward the peer it
+//! 'S guard -- the router must build a tunnel toward the peer it
 //! reached through the relay.
 //!
-//! Plan 533 gave the requester an authenticated session with the peer it
+//! Gave the requester an authenticated session with the peer it
 //! reached through a relay. What the router still could not do was **use**
 //! that peer: the tunnel-build route drew its peer from the peer-profile
 //! store's policy selection, so a peer the router had deliberately reached

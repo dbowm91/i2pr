@@ -1,8 +1,8 @@
-//! Plan 533's lane -- the router must establish a session with the peer it
+//! 'S lane -- the router must establish a session with the peer it
 //! reached through the relay.
 //!
-//! Plan 531 gave the SSU2 relay protocol's **requester** side and Plan 532
-//! gave its **target** side, and Plan 532's lane drove all three routers
+//! Gave the SSU2 relay protocol's **requester** side and Plan 532
+//! gave its **target** side, and the lane drove all three routers
 //! over real loopback UDP. But the exchange ended at a hole punch: the
 //! requester never opened a session with the peer it had been relayed to,
 //! and the accept's token had **no consumer** -- the target drew it from
@@ -664,8 +664,8 @@ async fn wire() -> Wired {
         dial_timeout: DIAL_TIMEOUT,
         receiver,
         counters_cell: Arc::clone(&counters),
-        // Plan 534: this lane drives the establishment alone. The local
-        // observation the establishment records is Plan 534's own subject.
+        // This lane drives the establishment alone. The local
+        // observation the establishment records is the own subject.
         relay_sessions: None,
     };
     task_scope

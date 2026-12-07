@@ -1,6 +1,6 @@
 //! Bounded destination configuration and centralized resource defaults.
 //!
-//! Plan 120 §13 requires every destination resource default to live in one
+//! Requires every destination resource default to live in one
 //! place and be test-overridable. Every ceiling below is a documented hard
 //! bound; a configuration that exceeds any ceiling is rejected with a typed
 //! [`DestinationConfigError`].
@@ -23,11 +23,11 @@ pub const MAX_DESTINATION_FAILURE_THRESHOLD: u16 = 16;
 pub const MAX_PENDING_DESTINATION_MESSAGES: u16 = 256;
 /// Maximum aggregate pending application payload bytes per destination.
 pub const MAX_PENDING_DESTINATION_BYTES: usize = 512 * 1024;
-/// Proposal 170 backup-quantity ceiling (Plan 296): 0..=3
+/// Proposal 170 backup-quantity ceiling: 0..=3
 /// standby tunnels held ready per direction beyond the quantity
 /// target.
 pub const MAX_DESTINATION_BACKUP_QUANTITY: u8 = 3;
-/// Proposal 170 length-variance bound (Plan 296): per-build hop
+/// Proposal 170 length-variance bound: per-build hop
 /// adjustment sampled from `-variance..=+variance` (a radius; the
 /// sign carries no direction and is ignored by the sampler).
 pub const MAX_DESTINATION_LENGTH_VARIANCE: i8 = 2;
@@ -48,7 +48,7 @@ pub const DEFAULT_LEASE_PUBLICATION_MARGIN_SECONDS: u32 = 60;
 /// earliest advertised lease is within this window of expiry.
 pub const DEFAULT_LEASE_ROTATION_MARGIN_SECONDS: u32 = 120;
 
-/// Explicit destination tunnel mode (Plan 172 §8).
+/// Explicit destination tunnel mode.
 ///
 /// Remote mode preserves the existing one-plus-hop tunnel policy.
 /// LocalZeroHop mode is the legitimate localhost path where gateway ==
@@ -74,7 +74,7 @@ impl DestinationTunnelMode {
 }
 
 /// Runtime-neutral local-router context for zero-hop composition
-/// (Plan 172 §7).
+///.
 ///
 /// The hash must be the actual configured router identity hash of the
 /// process that owns the I2CP service (an ephemeral test-process
@@ -165,7 +165,7 @@ impl DestinationConfig {
 
     /// Builds a configuration from validated service-tunnel shaping.
     ///
-    /// Plan 292 projection: quantities drive the inbound/outbound pool
+    /// Projection: quantities drive the inbound/outbound pool
     /// targets and the single shared hop length drives both directions
     /// (mirroring the I2CP first-wins rule; the control boundary rejects
     /// differing per-direction lengths). Plan 296 projection: the
@@ -206,7 +206,7 @@ impl DestinationConfig {
     }
 
     /// Returns a copy with the garlic reply-bundling delivery
-    /// policy set (Plan 296). The pool sizing is untouched; the
+    /// policy set. The pool sizing is untouched; the
     /// outbound delivery path consults the flag when batching
     /// same-remote replies.
     pub const fn with_reply_bundling(mut self, reply_bundling: bool) -> Self {
@@ -388,20 +388,20 @@ impl DestinationConfig {
     }
 
     /// Standby tunnels held ready per direction beyond the base
-    /// quantity target (Plan 296).
+    /// quantity target.
     pub const fn backup_quantity(&self) -> u8 {
         self.backup_quantity
     }
 
     /// Per-build hop-length variance radius around
-    /// [`Self::length_hops`] (Plan 296).
+    /// [`Self::length_hops`].
     pub const fn length_variance(&self) -> i8 {
         self.length_variance
     }
 
     /// Whether the outbound delivery path may bundle multiple
     /// same-remote application payloads into one New Session Reply
-    /// garlic message (Plan 296).
+    /// garlic message.
     pub const fn reply_bundling(&self) -> bool {
         self.reply_bundling
     }
@@ -427,7 +427,7 @@ impl DestinationConfig {
     }
 
     /// Samples one build's hop length around `base_hops` within
-    /// `-variance..=+variance` (Plan 296).
+    /// `-variance..=+variance`.
     ///
     /// The variance is a radius: the sign carries no direction, so
     /// `-2` and `+2` sample the same five-point distribution. The
@@ -484,7 +484,7 @@ impl DestinationConfig {
 
     /// Pool capacity for the inbound direction.
     ///
-    /// Plan 487 WP4: the pool must be able to hold the base target **and
+    /// The pool must be able to hold the base target **and
     /// one replacement** while the tunnel whose advertised lease is
     /// inside the rotation window is still alive. The replacement is
     /// what the approaching-expiry rotation publishes — a record whose
@@ -509,7 +509,7 @@ impl DestinationConfig {
     /// Projects the destination policy onto the shared bounded tunnel-pool
     /// configuration owned by `i2pr-tunnel`.
     ///
-    /// Plan 296: the pool maximums are the effective targets (base
+    /// The pool maximums are the effective targets (base
     /// quantity plus standby), so standby tunnels register in the
     /// same bounded container while usability still keys on the
     /// base target. The constructor guarantees the sums fit the
@@ -618,20 +618,20 @@ pub enum DestinationConfigError {
         /// Supplied target.
         target: u16,
     },
-    /// The standby quantity exceeded the Proposal ceiling (Plan 296).
+    /// The standby quantity exceeded the Proposal ceiling.
     BackupExceedsMaximum {
         /// Supplied backup quantity.
         actual: u8,
         /// Accepted ceiling.
         maximum: u8,
     },
-    /// The length variance left the Proposal bound (Plan 296).
+    /// The length variance left the Proposal bound.
     VarianceOutOfRange {
         /// Supplied variance.
         actual: i8,
     },
     /// A direction's base target plus standby exceeded the
-    /// directional pool maximum (Plan 296; never clamped).
+    /// directional pool maximum.
     StandbyExceedsMaximum {
         /// Direction whose effective target overflowed.
         direction: &'static str,
@@ -814,9 +814,9 @@ mod tests {
 
     #[test]
     fn service_shaping_projection_matches_balanced_default() {
-        // Plan 292: (2, 2, 2) reproduces balanced exactly; other
+        // (2, 2, 2) reproduces balanced exactly; other
         // in-bounds shaping projects quantity/length truthfully.
-        // Plan 296: zero backup/variance reproduces balanced.
+        // Zero backup/variance reproduces balanced.
         assert_eq!(
             DestinationConfig::from_service_shaping(2, 2, 2, 0, 0),
             DestinationConfig::balanced()
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn service_shaping_projection_carries_standby_and_variance() {
-        // Plan 296: backup raises the effective pool targets while
+        // Backup raises the effective pool targets while
         // usability keys on the base target; variance is carried
         // for the build sampler; bundling defaults off.
         let shaped = DestinationConfig::from_service_shaping(2, 3, 2, 2, -1);
@@ -850,7 +850,7 @@ mod tests {
 
     #[test]
     fn interactive_streaming_profile_constrains_windows() {
-        // Plan 292: the interactive profile keeps bulk timeouts and
+        // The interactive profile keeps bulk timeouts and
         // stream ceilings but constrains windows and the ACK
         // deadline for responsiveness.
         use crate::streaming::config::StreamingConfig;
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn configuration_rejects_standby_and_variance_excess() {
-        // Plan 296: backup binds 0..=3, variance binds -2..=+2,
+        // Backup binds 0..=3, variance binds -2..=+2,
         // and neither direction's base plus backup may exceed the
         // directional pool maximum (never clamped).
         assert_eq!(
@@ -985,7 +985,7 @@ mod tests {
 
     #[test]
     fn sampled_build_length_covers_variance_window() {
-        // Plan 296: zero variance reproduces the base; nonzero
+        // Zero variance reproduces the base; nonzero
         // variance samples uniformly across the window with
         // injected bytes (never ambient RNG); the pool hop policy
         // floors and ceils the result; the sign is a radius.

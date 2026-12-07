@@ -1,4 +1,4 @@
-//! Plan 092 privacy-safe handshake progress observer.
+//! Privacy-safe handshake progress observer.
 //!
 //! The observer trait records operation metadata only: the bounded
 //! stage name, expected/completed octet counts, the typed I/O result,
@@ -31,7 +31,7 @@ pub enum HandshakeIoResult {
 
 impl HandshakeIoResult {
     /// Returns the bounded lowercase string used by the canonical
-    /// Plan 092 observation schema.
+    /// Observation schema.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",

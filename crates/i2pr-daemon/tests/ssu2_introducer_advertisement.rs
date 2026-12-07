@@ -1,4 +1,4 @@
-//! Plan 526's lane — the router advertises its own introducer role.
+//! 'S lane — the router advertises its own introducer role.
 //!
 //! The specification's Relay capability is advertised with a `"C"` in the
 //! address's `caps` option: "Relay — As advertised with a `"C"` in the

@@ -1,4 +1,4 @@
-//! Plan 187 unit rows for the daemon-owned destination LeaseSet2 /
+//! Unit rows for the daemon-owned destination LeaseSet2 /
 //! Garlic-over-tunnels coordinator.
 //!
 //! Every row drives
@@ -984,7 +984,7 @@ fn failed_publication_cancellation_releases_bounded_capacity() {
 
 #[test]
 fn reserved_publication_intent_covers_the_compose_phase() {
-    // Plan 487 WP5 (Plan 393): a publication intent is reserved
+    // A publication intent is reserved
     // **before** the record is composed, so the compose and
     // request-construction failure classes have an intent to release.
     // A reservation that is never attached is released by
@@ -1082,7 +1082,7 @@ fn garlic_recovery_rejects_unknown_tunnel_id() {
 }
 
 // =====================================================================
-// Plan 190 inbound NetDB reply-path adapter tests
+// Inbound NetDB reply-path adapter tests
 // =====================================================================
 
 /// Constructs a real inbound `EstablishedMaterial` whose remote IBGW
@@ -1114,7 +1114,7 @@ fn inbound_material_unequal(seed: u64) -> EstablishedMaterial {
 
 #[test]
 fn reply_path_adapter_uses_gateway_receive_tunnel_with_unequal_ids() {
-    // Plan 190 §5.4 row 1: the registry preserves all three public
+    // Row 1: the registry preserves all three public
     // facts and the adapter picks the gateway receive tunnel id, not
     // the local endpoint id, for the encoded DatabaseLookup.
     let mut registry = i2pr_tunnel::data_plane_registry::DataPlaneRegistry::new(
@@ -1155,7 +1155,7 @@ fn reply_path_adapter_uses_gateway_receive_tunnel_with_unequal_ids() {
 
 #[test]
 fn reply_path_adapter_encodes_databaselookup_with_gateway_tuple() {
-    // Plan 190 §5.4 rows 5 + 6: build a real LeaseSet2
+    // Rows 5 + 6: build a real LeaseSet2
     // DatabaseLookup through the ordinary begin_lease_lookup path
     // and round-trip the encoded I2NP message to assert the
     // from/reply_tunnelId fields actually carry the gateway tuple.
@@ -1235,7 +1235,7 @@ fn reply_path_adapter_encodes_databaselookup_with_gateway_tuple() {
 
 #[test]
 fn reply_path_adapter_fails_closed_without_route() {
-    // Plan 190 §5.4 row 7: missing registry metadata fails closed
+    // Row 7: missing registry metadata fails closed
     // and never synthesizes a direct reply path.
     let registry = i2pr_tunnel::data_plane_registry::DataPlaneRegistry::new(
         i2pr_tunnel::data_plane_registry::DataPlaneCapacity::new(1, 1),
@@ -1261,7 +1261,7 @@ fn reply_path_adapter_rejects_zero_local_receive() {
 
 #[test]
 fn outbound_request_emits_i2cp_data_body_short_transport_envelope() {
-    // Plan 192 §4 regression row: `OutboundRequest::new` is the
+    // Regression row: `OutboundRequest::new` is the
     // single canonical inner Data envelope construction owner for
     // every counted destination message. The test asserts that the
     // returned envelope is the i2pd-compatible 9-byte NTCP2/SSU2
@@ -1285,7 +1285,7 @@ fn outbound_request_emits_i2cp_data_body_short_transport_envelope() {
     // a wire-format error (this proves we did not regress to the
     // pre-Plan-192 standard-header form).
     // Encode the inner envelope using the i2pd-compatible 9-byte
-    // short-transport form (Plan 192 §1) and decode it back to prove
+    // short-transport form and decode it back to prove
     // round-trip integrity.
     let encoded = request
         .inner_envelope()
@@ -1309,7 +1309,7 @@ fn outbound_request_emits_i2cp_data_body_short_transport_envelope() {
 }
 
 // ---------------------------------------------------------------------
-// Plan 201 §G — Branch G (store-acked-remote-lookup-fails) diagnostic
+// Branch G (store-acked-remote-lookup-fails) diagnostic
 // surface. The coordinator's typed counters must distinguish every
 // boundary in the §G inspection order. The unit rows exercise the
 // observation surface directly so a future i2pr protocol defect on
@@ -1534,7 +1534,7 @@ fn plan201_g_note_lookup_boundary_rejects_unknown_labels() {
 }
 
 // ---------------------------------------------------------------------
-// Plan 217 §6.A — outbound-role transfer-once invariant. The
+// Outbound-role transfer-once invariant. The
 // destination driver transfers an installed outbound role out of
 // `DataPlaneRegistry::remove_outbound` exactly once, into a moved
 // `DestinationOutboundRole`. After the transfer the registry must
@@ -1610,7 +1610,7 @@ fn plan217_outbound_role_transfer_once_invariant() {
 }
 
 // ---------------------------------------------------------------------
-// Plan 220 D220-9 historical note: the 16 Plan 219 typed-fact unit
+// 9 historical note: the 16 Plan 219 typed-fact unit
 // rows lived here alongside the removed production surface. They
 // were deleted in the same commit that moved classification out of
 // production source. The corrected P220 tri-state classifier owns
@@ -1619,11 +1619,11 @@ fn plan217_outbound_role_transfer_once_invariant() {
 // ---------------------------------------------------------------------
 
 // ---------------------------------------------------------------------
-// Plan 487 WP4 — the publish-and-acknowledge loop's publication
+// The publish-and-acknowledge loop's publication
 // bounds and its correlated acknowledgement.
 // ---------------------------------------------------------------------
 
-/// Plan 487 WP4 — the first publication of a destination is admitted
+/// The first publication of a destination is admitted
 /// unconditionally, and the ledger records it.
 #[test]
 fn plan487_first_publication_is_admitted_and_recorded() {
@@ -1639,7 +1639,7 @@ fn plan487_first_publication_is_admitted_and_recorded() {
     assert_eq!(coord.publications_len(), 1);
 }
 
-/// Plan 487 WP4 — the publish is rate limited to less than once per
+/// The publish is rate limited to less than once per
 /// second per destination.
 #[test]
 fn plan487_publication_is_rate_limited_to_one_per_second() {
@@ -1666,7 +1666,7 @@ fn plan487_publication_is_rate_limited_to_one_per_second() {
         .expect("admitted after the interval");
 }
 
-/// Plan 487 WP4 — a rotation must republish with `published` at least
+/// A rotation must republish with `published` at least
 /// one second later than the previous publication. The pinned
 /// reference replaces a stored LeaseSet2 only when the incoming
 /// record's published timestamp is strictly greater, so a record that
@@ -1695,7 +1695,7 @@ fn plan487_rotation_requires_a_strictly_newer_published_second() {
         .expect("admitted");
 }
 
-/// Plan 487 WP4 — the replacement must never advertise a lease that
+/// The replacement must never advertise a lease that
 /// dies earlier than the record it replaces.
 #[test]
 fn plan487_publication_never_regresses_the_oldest_lease_expiry() {
@@ -1717,7 +1717,7 @@ fn plan487_publication_never_regresses_the_oldest_lease_expiry() {
     ));
 }
 
-/// Plan 487 WP4 — the correlated `DeliveryStatus` is attributed to the
+/// The correlated `DeliveryStatus` is attributed to the
 /// inbound tunnel it arrived on, and the acknowledgement records how
 /// far the rotation advanced the record.
 #[test]
@@ -1768,7 +1768,7 @@ fn plan487_acknowledgement_is_attributed_to_its_inbound_tunnel() {
     assert!(matches!(error, DestinationTunnelError::Publication(_)));
 }
 
-/// Plan 487 WP4 — a publication the network never confirmed is reaped
+/// A publication the network never confirmed is reaped
 /// after the acknowledgement deadline, and its destination is handed
 /// back for republication.
 #[test]

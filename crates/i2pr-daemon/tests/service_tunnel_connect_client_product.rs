@@ -1,4 +1,4 @@
-//! Plan 290 §connectclient black-box product tests.
+//! Black-box product tests.
 //!
 //! The strict CONNECT-only client profile reuses the HTTP CONNECT
 //! executor but never forwards ordinary proxy requests: any

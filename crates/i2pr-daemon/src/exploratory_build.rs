@@ -1,4 +1,4 @@
-//! Plan 185 daemon-owned short-build coordinator, extended by Plan 314 to
+//! Daemon-owned short-build coordinator, extended by Plan 314 to
 //! share one attempt owner across exploratory and qualified Destination paths.
 //!
 //! The coordinator owns the bounded, single-scheduler surface that
@@ -17,7 +17,7 @@
 //!     store/config
 //!  -> ShortBuildStateMachine
 //!  -> ShortBuildI2npBridge (canonical production I2NP bridge)
-//!  -> authenticated SSU2 RouterDelivery (Plan 184 narrow seam)
+//!  -> authenticated SSU2 RouterDelivery
 //!  -> authenticated build reply via central I2NP dispatcher
 //!  -> state machine verification
 //!  -> install EstablishedMaterial into existing pool/registry
@@ -54,7 +54,7 @@
 //! spawns tasks, never performs DNS, never touches the filesystem.
 //! All I/O happens through the daemon-owned seams
 //! ([`crate::router_i2np::RouterDeliveryService`] for outbound,
-//! the Plan 184 central dispatcher for inbound). The daemon service
+//! the central dispatcher for inbound). The daemon service
 //! owns exactly one coordinator instance; no hidden second
 //! coordinator coexists with it in counted tests.
 
@@ -112,7 +112,7 @@ pub const BUILD_MESSAGE_REPLAY_RETENTION_MS: u64 = 15 * 60 * 1000;
 const MAX_BUILD_TUNNEL_LIFETIME_MS: u64 = 30 * 60 * 1000;
 const BUILD_TUNNEL_ID_RETENTION_MS: u64 =
     MAX_BUILD_TUNNEL_LIFETIME_MS + BUILD_MESSAGE_REPLAY_RETENTION_MS;
-/// Plan 508: the window a creator-correlated fact must survive.
+/// The window a creator-correlated fact must survive.
 ///
 /// A creator-correlated fact is installed while the coordinator's build is
 /// **pending**; the coordinator's own memory of that build's identifiers
@@ -213,8 +213,8 @@ fn wrap_inner_wire(
 
 /// Composes the outbound tunnel cells for one payload.
 ///
-/// Plan 504: the delivery instruction is a parameter so the build
-/// reply and the Plan 504 liveness probe share this one cell
+/// The delivery instruction is a parameter so the build
+/// reply and the liveness probe share this one cell
 /// composition path — the same outbound role, the same framing, the
 /// same bounded cell ceiling. The build reply asks for
 /// `DeliveryInstruction::Router`; the liveness probe asks for
@@ -272,7 +272,7 @@ fn compose_outbound_build_deliveries<R: CryptoRng + RngCore>(
         .collect()
 }
 
-/// Plan 504 — the public peer material one exploratory rebuild needs.
+/// The public peer material one exploratory rebuild needs.
 ///
 /// The material is public: a peer's router hash and its static
 /// encryption key are both published in the peer's RouterInfo.
@@ -737,22 +737,22 @@ pub struct BuildCoordinatorCounters {
     pub duplicate_replies: u64,
     /// Outbound tunnel-build requests the coordinator emitted.
     pub outbound_builds: u64,
-    /// Plan 504 — liveness probes the coordinator composed and
+    /// Liveness probes the coordinator composed and
     /// delivered through the canonical outbound path.
     pub liveness_probes: u64,
-    /// Plan 504 — liveness probes the coordinator could not deliver.
+    /// Liveness probes the coordinator could not deliver.
     ///
     /// The counter is the operator-visible signal that the probe path
     /// itself is not working; it never counts as a peer failure.
     pub liveness_probe_failures: u64,
-    /// Plan 512 — destination-role liveness probes the coordinator
+    /// Destination-role liveness probes the coordinator
     /// composed and delivered through the canonical outbound path.
     ///
     /// A destination-role probe is addressed to the inbound tunnel's
     /// gateway, so the answer returns through the inbound tunnel the
     /// destination advertises.
     pub liveness_destination_probes: u64,
-    /// Plan 512 — destination-role liveness probes the coordinator
+    /// Destination-role liveness probes the coordinator
     /// could not deliver.
     ///
     /// Like the exploratory arm, the counter is the operator-visible
@@ -827,7 +827,7 @@ struct PendingBuild {
     reserved_tunnel_ids: Vec<u32>,
     /// Creator-supplied `next_tunnel` the reference echoes in its
     /// `TunnelGateway` reply for outbound endpoint builds.
-    /// Plan 188 correlation seam for garlic-wrapped replies.
+    /// Correlation seam for garlic-wrapped replies.
     next_tunnel: TunnelId,
     /// OBEP `RGarlicKeyAndTag` key for garlic-wrapped endpoint
     /// replies (`None` for inbound builds, which never garlic-wrap).
@@ -923,7 +923,7 @@ struct RetainedBuildDeliverySet {
 /// upward from here, so the high bit discriminates a registry slot
 /// bound by [`ExploratoryBuildCoordinator::activate_destination_tunnel`]
 /// from one bound by the exploratory pool. Single source of truth
-/// for the Plan 478 owner-miss taxonomy's service/divergence arm.
+/// for the owner-miss taxonomy's service/divergence arm.
 pub const DESTINATION_ROLE_SLOT_BASE: u32 = 0x8000_0000;
 
 /// Reports whether the supplied data-plane slot was allocated to a
@@ -1290,7 +1290,7 @@ impl ExploratoryBuildCoordinator {
     /// live inbound endpoint of the exploratory pool itself (as
     /// opposed to a destination role sharing the data-plane
     /// registry). Bounded scan over the tiny inbound pool; used by
-    /// the Plan 478 owner-miss taxonomy so the exploratory arm
+    /// the owner-miss taxonomy so the exploratory arm
     /// tests the pool, not the shared registry.
     pub fn exploratory_pool_holds_inbound(&self, receive: TunnelId) -> bool {
         self.pool
@@ -1310,7 +1310,7 @@ impl ExploratoryBuildCoordinator {
         self.registry.usable_outbound_slots(self.now_ms)
     }
 
-    /// Plan 513: returns the exploratory pool's oldest valid **inbound**
+    /// Returns the exploratory pool's oldest valid **inbound**
     /// tunnel as the reply path a discovery request carries.
     ///
     /// The pool's own registrations are consulted, not the shared
@@ -1325,9 +1325,9 @@ impl ExploratoryBuildCoordinator {
             .and_then(|inner| inner.ok())
     }
 
-    /// Plan 513: returns the exploratory pool's usable **outbound** role.
+    /// Returns the exploratory pool's usable **outbound** role.
     ///
-    /// The role is the request half of Plan 102's exploratory-tunnel
+    /// The role is the request half of the exploratory-tunnel
     /// dependency: a RouterInfo-kind lookup leaves through it. The pool's
     /// own registrations are consulted, so a destination-role outbound
     /// slot is never returned; the exploratory distinction is structural,
@@ -1540,7 +1540,7 @@ impl ExploratoryBuildCoordinator {
     /// Composes one Plan 512 destination-role liveness probe through
     /// the coordinator's real outbound path, without delivering it.
     ///
-    /// Plan 512. The destination role's inbound tunnel does not live in
+    /// The destination role's inbound tunnel does not live in
     /// the exploratory pool: it is bound in the shared data-plane
     /// registry under the destination-role slot namespace, so its
     /// routing metadata comes from the registry's typed
@@ -2143,7 +2143,7 @@ impl ExploratoryBuildCoordinator {
             });
         }
         state.mark_dispatched().map_err(map_construction_error)?;
-        // Plan 381: the inbound reply arrives DIRECTLY from the
+        // The inbound reply arrives DIRECTLY from the
         // terminal hop, which forwards the sealed records to the
         // creator (`originator_hash` = us) — not from the first hop
         // we sent to. Correlating on the first hop orphans every
@@ -2159,7 +2159,7 @@ impl ExploratoryBuildCoordinator {
             )?,
         };
         let target_peer = PeerId::from_hash(reply_peer_hash);
-        // Plan 188: retain the OBEP Garlic material for garlic-wrapped
+        // Retain the OBEP Garlic material for garlic-wrapped
         // endpoint replies. The state machine owns the authoritative
         // copy; this is the coordinator's correlation copy for
         // TunnelGateway unwrapping. Inbound builds never garlic-wrap.
@@ -2200,7 +2200,7 @@ impl ExploratoryBuildCoordinator {
     /// typed dispatcher outcomes for non-build replies so the
     /// caller can drive NetDB / control surfaces in later plans.
     ///
-    /// Plan 188 extends the build pipeline beyond direct
+    /// Extends the build pipeline beyond direct
     /// `OutboundTunnelBuildReply`:
     /// - `ShortTunnelBuild` with a matching `(peer, message_id)` for
     ///   a pending inbound attempt is the reference-forwarded
@@ -2844,7 +2844,7 @@ impl ExploratoryBuildCoordinator {
     /// Removes one exploratory pair's slots from the pool and the
     /// registry.
     ///
-    /// Plan 504: only the two supplied slots are removed. The caller
+    /// Only the two supplied slots are removed. The caller
     /// passes the slots the coordinator reported as an *exploratory*
     /// pair (see [`Self::exploratory_liveness_pairs`]), so a
     /// destination-role tunnel is never removed through this path.
@@ -2861,7 +2861,7 @@ impl ExploratoryBuildCoordinator {
     /// Asks the coordinator to rebuild one exploratory tunnel through
     /// its **existing** submit path.
     ///
-    /// Plan 504: the rebuild is the coordinator's own
+    /// The rebuild is the coordinator's own
     /// [`Self::submit`]; the plan adds no second build mechanism. The
     /// replacement peer material is supplied by the caller, because the
     /// coordinator deliberately does not retain a peer's static
@@ -2972,7 +2972,7 @@ pub enum SubmitResult {
 }
 
 /// Typed outcome of routing one inbound authenticated router-I2NP
-/// message through the Plan 184 central dispatcher and the
+/// message through the central dispatcher and the
 /// build coordinator. The dispatcher outcome is preserved so
 /// non-build replies can drive NetDB / control surfaces in later
 /// plans.
@@ -3259,7 +3259,7 @@ mod tests {
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
 
-    /// Plan 478 — the destination-role slot namespace starts at
+    /// The destination-role slot namespace starts at
     /// [`DESTINATION_ROLE_SLOT_BASE`] while exploratory pool slots
     /// allocate upward from zero, so the high bit discriminates a
     /// registry slot bound by `activate_destination_tunnel` from
@@ -3924,7 +3924,7 @@ mod tests {
         assert_eq!(coordinator.pending_destination_len(group_b), 1);
     }
 
-    /// Plan 502: the coordinator's creator-correlation facts are the
+    /// The coordinator's creator-correlation facts are the
     /// `(peer, message_id)` pairs of the router's **own** pending attempts.
     ///
     /// The transit owner matches an inbound build against exactly this
@@ -4268,7 +4268,7 @@ mod tests {
 
 #[cfg(test)]
 mod plan_504_tests {
-    //! Plan 504 WP1 — the live-tunnel-liveness feasibility artefact.
+    //! The live-tunnel-liveness feasibility artefact.
     //!
     //! The artefact drives the *real* composition rather than a
     //! stand-in:
@@ -4276,7 +4276,7 @@ mod plan_504_tests {
     //! 1. it installs one outbound and one inbound exploratory tunnel
     //!    whose first hop is the same peer, through the coordinator's
     //!    own pool and registry;
-    //! 2. it drives the Plan 185 scheduler to a `SendTest` and composes
+    //! 2. it drives the scheduler to a `SendTest` and composes
     //!    the probe through the coordinator's real
     //!    `OutboundGatewayRole` — the same role, cell composition and
     //!    delivery the build reply uses;
@@ -4464,7 +4464,7 @@ mod plan_504_tests {
         (outbound_slot, inbound_slot)
     }
 
-    /// Plan 504 WP1 — the feasibility artefact.
+    /// The feasibility artefact.
     ///
     /// Asserts, in running code, that
     ///

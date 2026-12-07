@@ -1,8 +1,8 @@
-//! Plan 530's guard -- the router must record its own bound address.
+//! 'S guard -- the router must record its own bound address.
 //!
 //! The transport's reachability model says `Reachable` needs **three distinct
-//! supporting classes**. Two had ordinary producers: Plan 529's handshake
-//! observation (class 1) and Plan 521's peer test (class 3). The third -- the
+//! supporting classes**. Two had ordinary producers: the handshake
+//! observation (class 1) and the peer test (class 3). The third -- the
 //! router's own configured bind (class 0) -- had exactly **one** recorder, and
 //! the tree's only caller was the controlled floodfill activation. The daemon
 //! already opted in and the transport already counted the class, so the
@@ -442,7 +442,7 @@ fn check_the_controlled_path_is_unchanged(runtime: &str, floodfill: &str) -> Opt
             "the controlled-qualification recorder must keep recording the class".to_owned(),
         );
     }
-    // Plan 546 retargeted this rule; it was not deleted. The recorder must
+    // Retargeted this rule; it was not deleted. The recorder must
     // still refuse a non-loopback bind, and it must do so through the single
     // publication predicate rather than restating the loopback test -- so the
     // policy lives in one place and the operator's key is the only thing that

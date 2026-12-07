@@ -1,4 +1,4 @@
-//! Plan 520 — the router's own published SSU2 address.
+//! The router's own published SSU2 address.
 //!
 //! The router publishes its own RouterInfo to the network. Plan 520 gives
 //! that record an address a peer can actually **qualify**: the *direct*
@@ -71,7 +71,7 @@ pub enum StandDownReason {
     /// The installed record carries more than one address and it is not
     /// this owner's own dual-transport record.
     ///
-    /// Plan 558: a dual record **is** this owner's to replace when its
+    /// A dual record **is** this owner's to replace when its
     /// NTCP2 address names the endpoint the operator authorized publication
     /// for; without that exception the owner could never withdraw a
     /// published NTCP2 address, because every cycle would stand down on the
@@ -87,7 +87,7 @@ pub enum StandDownReason {
 
 /// The three published forms the router can install.
 ///
-/// Plan 526: the runtime's [`Ssu2PublicationForm`] names the **shape** of
+/// The runtime's [`Ssu2PublicationForm`] names the **shape** of
 /// the address, and the shape has two variants in the direct family. This
 /// enum is the daemon's own view of which of the three forms was published,
 /// so the owner never inspects the address's `caps` option to infer it.
@@ -124,16 +124,16 @@ pub enum SelfPublicationFailure {
     UnqualifiedAddress,
     /// The netdb's own **introducer** qualification refused the address.
     ///
-    /// Plan 525: the two forms are qualified by two **different** rules,
+    /// The two forms are qualified by two **different** rules,
     /// so the rule that refused is part of the reason.
     UnqualifiedIntroducerAddress,
     /// The netdb's own **role-bearing** qualification refused the
     /// address.
     ///
-    /// Plan 526: the three forms are qualified by three **different**
+    /// The three forms are qualified by three **different**
     /// rules, so the rule that refused is part of the reason.
     UnqualifiedRelayRoleAddress,
-    /// Plan 558: the netdb's own **publishable dual-transport**
+    /// The netdb's own **publishable dual-transport**
     /// qualification refused one of the two addresses.
     ///
     /// This is the fourth rule and it is kept apart from the other three
@@ -200,7 +200,7 @@ pub struct SelfPublicationCounters {
 pub struct SelfPublicationCounterSnapshot {
     /// An address was published, in either form.
     ///
-    /// Plan 525: this is the **sum** of the two published forms. It was
+    /// This is the **sum** of the two published forms. It was
     /// previously a count of every successful install, which included the
     /// withdrawal and so did not mean "an address was published".
     pub published: u64,
@@ -210,7 +210,7 @@ pub struct SelfPublicationCounterSnapshot {
     /// The **role-bearing** direct form was published: the address names
     /// the router's host and port **and** advertises the introducer role.
     ///
-    /// Plan 526: this is the form the specification's Relay capability
+    /// This is the form the specification's Relay capability
     /// rides, and it is published **only** while the role is live.
     pub published_direct_relay_role: u64,
     /// The **introducer-only** form was published: the address carries no
@@ -252,7 +252,7 @@ pub struct SelfPublicationCounterSnapshot {
     pub failed_unqualified_introducer_address: u64,
     /// The netdb's **role-bearing** qualification refused the address.
     pub failed_unqualified_relay_role_address: u64,
-    /// Plan 558: the netdb's **publishable dual-transport** qualification
+    /// The netdb's **publishable dual-transport** qualification
     /// refused one of the two addresses.
     pub failed_unqualified_published_address: u64,
     /// The record could not be built or encoded.
@@ -351,7 +351,7 @@ impl SelfPublicationCounters {
     }
 }
 
-/// Plan 558: the NTCP2 address the operator authorized publishing.
+/// The NTCP2 address the operator authorized publishing.
 ///
 /// The daemon supplies three things and decides nothing: the address it
 /// built from the persisted transport material, the endpoint the socket
@@ -391,7 +391,7 @@ impl SelfPublicationOwner {
         Self::new_with_ntcp2(enabled, false)
     }
 
-    /// Plan 558: creates an owner that may also publish the bound NTCP2
+    /// Creates an owner that may also publish the bound NTCP2
     /// address.
     ///
     /// `ntcp2_publish` is `[transport.ntcp2] publish_bound_address`. It is
@@ -463,7 +463,7 @@ impl SelfPublicationOwner {
     /// Decides the router's own published record with the operator's NTCP2
     /// publication authority in view.
     ///
-    /// Plan 558. The extra input is the address the daemon built for the
+    /// The extra input is the address the daemon built for the
     /// endpoint the NTCP2 socket actually bound. Three things are refused
     /// before it is used, each for its own reason:
     ///
@@ -499,7 +499,7 @@ impl SelfPublicationOwner {
         // stand down on the record the previous cycle installed.
         let published = if self.ntcp2_publish { ntcp2 } else { None };
         if self.ntcp2_publish && ntcp2.is_none() {
-            // Plan 558: an authority is not an address. Publishing nothing
+            // An authority is not an address. Publishing nothing
             // new is the correct answer when there is no bound NTCP2 surface
             // to name, and the counter makes that posture observable rather
             // than silent.
@@ -569,7 +569,7 @@ impl SelfPublicationOwner {
         now_ms: u64,
     ) -> SelfPublicationOutcome {
         let installed = service.installed_local_router_info();
-        // Plan 525: the runtime answers **which form** the router
+        // The runtime answers **which form** the router
         // publishes -- the direct one while the reachability evidence
         // admits it, the introducer-only one while it does not -- and the
         // daemon never infers a form from a refusal.
@@ -586,7 +586,7 @@ impl SelfPublicationOwner {
 
     /// Applies the runtime's answer to the installed record and counts it.
     ///
-    /// Plan 526: the owner's **apply** half is separated from its **ask**
+    /// The owner's **apply** half is separated from its **ask**
     /// half. The production path asks the runtime and applies the answer,
     /// and the separation changes nothing about that path -- it lets the
     /// hand-off, the netdb's rule and the counters be exercised with a
@@ -610,7 +610,7 @@ impl SelfPublicationOwner {
     /// Applies the runtime's answer, installing a record that carries an
     /// NTCP2 address through the form that accepts one.
     ///
-    /// Plan 558. The plain install form refuses any record naming an NTCP2
+    /// The plain install form refuses any record naming an NTCP2
     /// address, and it keeps refusing one: this method is the **only** path
     /// that reaches the scoped form, and the scoped form is the only place
     /// where the record's NTCP2 endpoint is checked against the endpoint the
@@ -656,7 +656,7 @@ impl SelfPublicationOwner {
                                     .published_direct
                                     .fetch_add(1, Ordering::Relaxed);
                             }
-                            // Plan 526: the role-bearing form is counted
+                            // The role-bearing form is counted
                             // under its own reason, so a reader can tell a
                             // router that advertises the introducer role
                             // from one that does not.
@@ -705,7 +705,7 @@ impl SelfPublicationOwner {
             // two **different** rules, and each form is built by the
             // builder that carries its own rule.
             Some(material) => match published_form(material) {
-                // Plan 558: the operator's publication authority attaches the
+                // The operator's publication authority attaches the
                 // NTCP2 address to the **plain direct** form and to no other.
                 // The role-bearing and introducer-only forms have their own
                 // qualification rules, each of which describes one SSU2
@@ -730,7 +730,7 @@ impl SelfPublicationOwner {
                     .map_err(|error| {
                         SelfPublicationFailure::from_netdb(error, PublishedForm::Direct)
                     })?,
-                // Plan 526: the role-bearing direct form has the netdb's
+                // The role-bearing direct form has the netdb's
                 // **own** third rule and the **own** third builder. The
                 // direct builder still refuses it, so the two forms can
                 // never be signed by the wrong rule.
@@ -766,7 +766,7 @@ impl SelfPublicationOwner {
 impl SelfPublicationFailure {
     /// Maps the netdb's own refusal onto the reason that names it.
     ///
-    /// Plan 525: the direct form and the introducer-only form are
+    /// The direct form and the introducer-only form are
     /// qualified by two **different** rules, so the rule that refused is
     /// part of the reason. Every other refusal is a construction failure.
     fn from_netdb(error: i2pr_netdb::LocalRouterInfoError, form: PublishedForm) -> Self {
@@ -782,7 +782,7 @@ impl SelfPublicationFailure {
                 i2pr_netdb::LocalRouterInfoError::UnqualifiedAddress,
                 PublishedForm::IntroducerOnly,
             ) => Self::UnqualifiedIntroducerAddress,
-            // Plan 558: the fourth rule has its own reason, so a reader can
+            // The fourth rule has its own reason, so a reader can
             // tell a refused SSU2 address from a dual record that could not
             // carry both transports.
             (i2pr_netdb::LocalRouterInfoError::InvalidPublishedTransportAddresses, _) => {
@@ -843,7 +843,7 @@ fn installed_record_ownership(
 /// Whether a multi-address record is the owner's **own** dual-transport
 /// record.
 ///
-/// Plan 558. The test is content, not intent: exactly one SSU2 address,
+/// The test is content, not intent: exactly one SSU2 address,
 /// exactly one NTCP2 address, and the NTCP2 address names the endpoint the
 /// operator authorized. A record that carries someone else's second address —
 /// or a second NTCP2 address — is still not this owner's to drop.

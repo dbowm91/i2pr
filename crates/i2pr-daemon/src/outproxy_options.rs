@@ -1,8 +1,8 @@
-//! Plan 342: the whole-block rule for the seven canonical outproxy options.
+//! The whole-block rule for the seven canonical outproxy options.
 //!
 //! # Why this is a block and not seven options
 //!
-//! Plan 342 records the sequencing constraint that decides this module's
+//! Records the sequencing constraint that decides this module's
 //! shape: *"the ordering is forced — store plumbing first, then all seven
 //! fields, then the request path, then the wire lane. Nothing in the option
 //! surface is accepted until the route behind it exists."*
@@ -44,7 +44,7 @@
 //! `normalize_definition` parses the block from a **fresh request**, where
 //! `outproxy_password` is plaintext, and seals it. `build_control_spec`
 //! parses the block from the **stored definition**, where the same key holds
-//! the Plan 341 sealed form. The parser therefore never reads the password's
+//! the sealed form. The parser therefore never reads the password's
 //! *content* — only whether it is present and non-empty, which is true in
 //! both cases. The only reader of the plaintext is the seal step, and it
 //! lives in `normalize_definition`, not here.
@@ -164,7 +164,7 @@ pub fn parse_outproxy_block(
         )));
     }
 
-    // Plan 342 invariant 3: `UseOutproxyPlugin` is the declaration that the
+    // Invariant 3: `UseOutproxyPlugin` is the declaration that the
     // tunnel uses a configured provider. i2pr loads no plugins, ever, so the
     // flag can only mean "use the static configured provider path".
     //
@@ -236,7 +236,7 @@ pub fn parse_outproxy_block(
         });
     }
 
-    // Plan 376: the attempt budget follows the operator's list.
+    // The attempt budget follows the operator's list.
     //
     // This was `OutproxyPolicy::default()`, whose attempt count is 2. An
     // operator who configured four outproxies therefore got exactly two

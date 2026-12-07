@@ -1,9 +1,9 @@
-//! Plan 346: the deployed type-11 ELS2 transcript profile, measured against the pinned
+//! The deployed type-11 ELS2 transcript profile, measured against the pinned
 //! Java I2P and i2pd outputs.
 //!
 //! # What changed and why these rows exist
 //!
-//! Plan 335 measured that i2pr's strict Proposal-146 transcript and the transcript stock
+//! Measured that i2pr's strict Proposal-146 transcript and the transcript stock
 //! Java I2P and i2pd use reject each other, and closed with the honest consequence: no
 //! type-5 record was interoperable. Plan 346 corrects the policy without touching the
 //! strict primitive. This file is the measurement that the correction works, plus the

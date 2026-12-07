@@ -1,7 +1,7 @@
 //! SAM v3.1 protocol surface.
 //!
 //! Strict bounded command/reply model, version negotiation, Base64
-//! codec, private-destination format, and (Plan 137) the runtime-neutral
+//! codec, private-destination format, and the runtime-neutral
 //! session/registry/line-reader/server-state surface that the
 //! `i2pr-daemon` loopback listener composes.
 

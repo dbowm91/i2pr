@@ -1,4 +1,4 @@
-//! Plan 290 bounded SOCKS4a CONNECT request parser.
+//! Bounded SOCKS4a CONNECT request parser.
 //!
 //! Java I2PTunnel's historical SOCKS profile accepts SOCKS 4/4a/5
 //! (official I2PTunnel documentation: "SOCKS 4/4a/5 — Enables using
@@ -95,7 +95,7 @@ pub struct Socks4aRequestParser {
     port: u16,
     userid: Vec<u8>,
     domain: Vec<u8>,
-    /// Plan 342: whether a well-formed clearnet domain is a parseable target.
+    /// Whether a well-formed clearnet domain is a parseable target.
     /// Defaults to `.i2p`-only.
     policy: TargetPolicy,
 }
@@ -114,7 +114,7 @@ impl Socks4aRequestParser {
 
     /// Creates a 4a request parser under an explicit target policy.
     ///
-    /// Plan 342: same contract as `RequestParser::with_policy`. SOCKS4a has no
+    /// Same contract as `RequestParser::with_policy`. SOCKS4a has no
     /// authentication stage, so a provider that needs a credential cannot be
     /// used here; the classifier's refusal is the correct answer and the
     /// capability is not enabled on this path.

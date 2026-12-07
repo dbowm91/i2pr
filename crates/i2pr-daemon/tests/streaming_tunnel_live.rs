@@ -1,4 +1,4 @@
-//! Plan 193 §1 / §6 — M6 i2pd mixed-router Streaming qualification:
+//! / §6 — M6 i2pd mixed-router Streaming qualification:
 //! local-product foundation.
 //!
 //! Streaming packets traverse the real mixed-router destination path
@@ -12,10 +12,10 @@
 //! ```text
 //! StreamingManager (per-destination, owned outbound state)
 //!  -> StreamingDestinationAdapter::send
-//!       -> canonical OutboundRequest (Plan 192 i2cp I2CP-style Data body)
-//!       -> compose_outbound_delivery (Plan 122)
-//!  -> real outbound tunnel (Plan 116 OBEP)
-//!  -> real inbound tunnel (Plan 116 IBGW + participant + endpoint)
+//!       -> canonical OutboundRequest
+//!       -> compose_outbound_delivery
+//!  -> real outbound tunnel
+//!  -> real inbound tunnel
 //!  -> DestinationDispatcher
 //!  -> StreamingDestinationAdapter::receive
 //!  -> receiver StreamingManager
@@ -26,7 +26,7 @@
 //! i2pr↔i2pr matrix exercises the same code path the SAM STREAM
 //! product and the service-tunnel profiles already use, but
 //! end-to-end through the real outbound/inbound destination tunnels
-//! the Plan 187 destination plane owns.
+//! the destination plane owns.
 //!
 //! No additional authentication, ECIES, or Streaming wire semantics
 //! are introduced; the tests exist to prove the layered integration
@@ -292,7 +292,7 @@ fn deliver_streaming_request(
         &mut receiver.streaming,
         StreamingManager::new(StreamingConfig::balanced()),
     );
-    // Plan 291: the local seam carries a connectionless datagram
+    // The local seam carries a connectionless datagram
     // manager alongside the streaming halves; no datagrams flow
     // in these streaming trajectories.
     let mut datagrams = i2pr_client::datagram::DatagramManager::new();

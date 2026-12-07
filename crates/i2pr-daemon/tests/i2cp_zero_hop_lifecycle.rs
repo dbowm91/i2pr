@@ -1,4 +1,4 @@
-//! Plan 172 local zero-hop LeaseSet2 lifecycle tests.
+//! Local zero-hop LeaseSet2 lifecycle tests.
 //!
 //! Narrowly named Plan 172 suite (not an overload of the Plan 169
 //! files). Every test binds the listener to `127.0.0.1:0` and drives
@@ -155,7 +155,7 @@ fn build_matching_destination(
             .expect("cert"),
     );
     // Legacy static slot: zeroed 320-byte padding is accepted by the
-    // Plan 170 policy relocation; X25519 is enforced at install.
+    // Policy relocation; X25519 is enforced at install.
     let destination = Destination::new(
         KeyAndCert::new(x25519_public, signing_public, vec![0x33; 320], certificate).expect("keys"),
     )
@@ -364,7 +364,7 @@ fn gzip_payload() -> Vec<u8> {
     out
 }
 
-// ---- Plan 172 §14 item 11: option projection rejects bad zero-hop ----
+// ---- Item 11: option projection rejects bad zero-hop ----
 
 #[test]
 fn allow_zero_hop_false_with_length_zero_is_rejected() {
@@ -440,7 +440,7 @@ fn remote_profile_stays_remote_and_rejects_allow_zero_hop_true() {
     ));
 }
 
-// ---- Plan 172 §5 invariants: typed zero-hop vs remote ----
+// ---- Invariants: typed zero-hop vs remote ----
 
 #[test]
 fn local_zero_hop_rejects_zero_gateway_and_sentinel_id() {

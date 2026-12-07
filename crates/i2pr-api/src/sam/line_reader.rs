@@ -1,6 +1,6 @@
 //! Bounded, runtime-neutral incremental SAM line reader.
 //!
-//! Plan 137 §6 requires:
+//! Requires:
 //!
 //! 1. tolerate TCP segmentation: one command may arrive across many reads;
 //! 2. tolerate multiple complete command lines in one read;
@@ -71,7 +71,7 @@ pub struct LineReader {
 
 impl LineReader {
     /// Constructs a new bounded line reader using the documented
-    /// Plan 137 ceiling.
+    /// Ceiling.
     pub fn new() -> Self {
         Self::with_ceiling(MAX_SAM_LINE_BYTES)
     }
@@ -111,7 +111,7 @@ impl LineReader {
     /// reader had already buffered are preserved as the first raw
     /// bytes flowing into the new raw driver.
     ///
-    /// Plan 147 §4: the leftover bytes are bounded by the
+    /// The leftover bytes are bounded by the
     /// per-line ceiling at command time, the buffer is empty
     /// after the call, and the call never re-validates or
     /// re-parses the bytes — the raw driver owns the post-command

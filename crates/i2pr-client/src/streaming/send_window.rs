@@ -71,7 +71,7 @@ pub struct AckOutcome {
 }
 
 /// The first application sequence number on an established stream
-/// (Plan 130 §6 C1). I2P Streaming reserves sequence 0 for the SYN,
+///. I2P Streaming reserves sequence 0 for the SYN,
 /// the SYN response, and the plain-ACK control form; ordinary post-
 /// SYN data begins at sequence 1 and increments by one per message
 /// except plain ACKs and retransmissions.

@@ -1,4 +1,4 @@
-//! Plan 124 deterministic Plan 122 destination-routing corrective closure.
+//! Deterministic Plan 122 destination-routing corrective closure.
 //!
 //! The Plan 124 trajectory exercises the corrected outbound composition
 //! through a real destination-owned outbound tunnel chain and a real
@@ -580,7 +580,7 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         .dispatcher
         .pop_payload(identity_b.id())
         .expect("B application queue must contain the recovered payload");
-    // Plan 192: the queued Garlic Clove bytes are now an i2np
+    // The queued Garlic Clove bytes are now an i2np
     // 9-byte short-transport Data envelope whose body is the
     // i2pd-compatible I2CP-style Data wire shape. The dispatcher
     // surfaces the inner Data body bytes verbatim; the application

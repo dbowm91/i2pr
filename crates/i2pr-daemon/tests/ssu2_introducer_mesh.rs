@@ -1,4 +1,4 @@
-//! Plan 490 — the private controlled mesh for the SSU2 introducer role.
+//! The private controlled mesh for the SSU2 introducer role.
 //!
 //! The mesh has three peers with real keys and real signatures:
 //!

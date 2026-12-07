@@ -1,6 +1,6 @@
 //! Deterministic short-build peer simulator.
 //!
-//! Plan 109 §11 owns the in-process responder peer the local
+//! Owns the in-process responder peer the local
 //! simulation harness consumes. The simulator is a single-hop
 //! peer that accepts one 218-byte request envelope and produces
 //! a 218-byte reply envelope using the canonical Noise-N derived

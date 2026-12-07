@@ -1,4 +1,4 @@
-//! Plan 506 — the peer-knowledge reconcile.
+//! The peer-knowledge reconcile.
 //!
 //! ## The gap
 //!
@@ -8,7 +8,7 @@
 //! router actually **builds with** — the destination coordinator's
 //! authoritative store and the peer-profile store — were seeded **once at
 //! startup** and never again, so a peer the router learned after startup was
-//! invisible to both. The population Plan 505's exploratory driver draws from
+//! invisible to both. The population the exploratory driver draws from
 //! therefore never grew.
 //!
 //! The router does **not** learn peers from a NetDB lookup: a
@@ -56,7 +56,7 @@ use crate::netdb_participation::{LearnSummary, PeerParticipationHandle};
 
 /// The minimum reconcile cadence, in milliseconds.
 ///
-/// Plan 506: the reconcile reuses the NetDB participation maintenance
+/// The reconcile reuses the NetDB participation maintenance
 /// cadence, whose own floor is one second. The floor is repeated here so a
 /// reconcile constructed outside the configuration parser still refuses an
 /// out-of-range cadence.
@@ -70,7 +70,7 @@ pub const MAX_RECONCILE_PERIOD_MS: u64 = 3_600_000;
 
 /// The router's own RouterInfo **acceptance** window, in milliseconds.
 ///
-/// Plan 507: the retention window is the acceptance window, read from the
+/// The retention window is the acceptance window, read from the
 /// validation policy rather than restated, so the router retains exactly
 /// what it accepts. A second value would be a second source of truth and
 /// could disagree with the validator -- which is the defect this plan
@@ -145,13 +145,13 @@ pub struct PeerReconcileCounters {
     /// Records the peer-profile store refused because the profile tier was at
     /// capacity.
     pub learned_profile_capacity_exceeded: u64,
-    /// Plan 507 — records the bootstrap's NetDB dropped by a retention
+    /// Records the bootstrap's NetDB dropped by a retention
     /// prune.
     pub pruned_bootstrap: u64,
-    /// Plan 507 — records the destination coordinator's store dropped by a
+    /// Records the destination coordinator's store dropped by a
     /// retention prune.
     pub pruned_destination: u64,
-    /// Plan 507 — records a prune that could not run, so the store
+    /// Records a prune that could not run, so the store
     /// kept its contents and the condition stayed visible.
     pub prune_unavailable: u64,
 }
@@ -242,7 +242,7 @@ pub enum PeerReconcileAction {
     },
 }
 
-/// Plan 507 — the outcome of one retention prune.
+/// The outcome of one retention prune.
 ///
 /// The prune either ran, had nothing to do, or could not run. A prune
 /// that could not run is **counted**, never reported as a prune that
@@ -321,7 +321,7 @@ impl PeerReconcile {
     /// The method is a **step**, not a task: it holds no timer and owns no
     /// cancellation. The caller drives it from the product's existing tick.
     ///
-    /// Plan 507: the pass prunes first. The router's peer records must not
+    /// The pass prunes first. The router's peer records must not
     /// outlive the router's own acceptance window, and a store that reaches
     /// its quota must make room rather than refuse every new peer forever.
     /// The prune is the tree's own explicit-prune operation (Plan 103
@@ -339,7 +339,7 @@ impl PeerReconcile {
         }
         self.last_run_ms = Some(now_ms);
         self.counters.runs = self.counters.runs.saturating_add(1);
-        // Plan 507 - the retention prune runs first, on the same cadence
+        // The retention prune runs first, on the same cadence
         // as the reconcile, so the two can never drift apart in time. The
         // prune makes room for the writes below, and the snapshot is the
         // fresh set: a record the prune removed is never carried into the
@@ -358,7 +358,7 @@ impl PeerReconcile {
         // Step 2 — the destination coordinator's lock is taken for the
         // inserts and released before the peer-profile store's lock is taken.
         self.insert_all(&records).await;
-        // Plan 541 — the destination coordinator's store is the **authority**
+        // The destination coordinator's store is the **authority**
         // the router's floodfill selection reads, so the advertisers the
         // NetDB holds must reach it too. The advertiser snapshot is taken
         // under the bootstrap's lock and released before the coordinator's
@@ -374,7 +374,7 @@ impl PeerReconcile {
         }
     }
 
-    /// Plan 507 — prunes the two live stores with the retention window.
+    /// Prunes the two live stores with the retention window.
     ///
     /// The bootstrap's lock is taken and released here, and the destination
     /// coordinator's lock is taken and released after it. The two are never
@@ -415,7 +415,7 @@ impl PeerReconcile {
         }
     }
 
-    /// Plan 507 — prunes the bootstrap's NetDB under its lock.
+    /// Prunes the bootstrap's NetDB under its lock.
     ///
     /// The lock is released when this function returns, before the
     /// destination coordinator's lock is taken.
@@ -432,7 +432,7 @@ impl PeerReconcile {
         PruneOutcome::Removed(guard.prune(now_ms, RETENTION_WINDOW_MS))
     }
 
-    /// Plan 507 — prunes the destination coordinator's authoritative
+    /// Prunes the destination coordinator's authoritative
     /// store under its lock.
     ///
     /// The lock is released when this function returns.
@@ -473,7 +473,7 @@ impl PeerReconcile {
     /// Takes the bootstrap's lock, snapshots the **floodfill advertisers** and
     /// **releases** the lock.
     ///
-    /// Plan 541: the destination coordinator's store is the **authority** the
+    /// The destination coordinator's store is the **authority** the
     /// router's floodfill selection reads, so that store must carry the
     /// advertisers the NetDB holds -- not the group provider's hash-ordered
     /// prefix, which is an arbitrary subset of the population. The snapshot
@@ -502,7 +502,7 @@ impl PeerReconcile {
     /// Inserts every floodfill advertiser into the destination store through
     /// the canonical write API.
     ///
-    /// Plan 541: the coordinator's store is the **authority** the router's
+    /// The coordinator's store is the **authority** the router's
     /// floodfill selection reads, so the advertisers the NetDB holds must
     /// reach it. The store's own capacity policy applies: a refusal is
     /// counted and the batch continues, so one peer at capacity never aborts
@@ -687,7 +687,7 @@ mod tests {
     ///
     /// The question: does a peer the router accepts on a live session become
     /// selectable — and insertable — without a wire change, without a new
-    /// dependency, and without weakening Plan 491's gate?
+    /// dependency, and without weakening the gate?
     ///
     /// The answer is **yes**, and it is measured rather than argued.
     #[tokio::test]
@@ -752,7 +752,7 @@ mod tests {
 
     /// A below-floor peer stays refused after the reconcile.
     ///
-    /// Plan 491's gate lives at **selection**, not at ingestion: the
+    /// 'S gate lives at **selection**, not at ingestion: the
     /// reconcile writes peer records, so a peer below the floor is learned
     /// but never selected, and its refusal is counted.
     #[tokio::test]
@@ -794,7 +794,7 @@ mod tests {
 
     /// The destination projection refuses the below-floor peer too.
     ///
-    /// The projection applies Plan 491's gate per record, so the reconcile
+    /// The projection applies the gate per record, so the reconcile
     /// cannot make a below-floor peer a build candidate through the
     /// destination path either.
     #[tokio::test]

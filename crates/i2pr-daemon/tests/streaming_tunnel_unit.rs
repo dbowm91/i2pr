@@ -1,7 +1,7 @@
-//! Plan 193 §1 / §6 — Streaming-over-destination-tunnel unit suite.
+//! / §6 — Streaming-over-destination-tunnel unit suite.
 //!
 //! The deferred Streaming pass proves the existing
-//! `i2pr_client::streaming` core integrates with the Plan 122/127
+//! `i2pr_client::streaming` core integrates with the 
 //! destination-routing pipeline through `StreamingDestinationAdapter`.
 //! This file holds bounded unit rows that target individual
 //! adapter/manager interactions without spinning up the full local
@@ -9,7 +9,7 @@
 //! trip).
 //!
 //! Each row exercises one Plan 193 §6 robustness behavior or one
-//! Plan 193 §3 architecture-lock guarantee at the smallest possible
+//! Architecture-lock guarantee at the smallest possible
 //! seam so the failure signal points directly at the layer under test.
 
 #![forbid(unsafe_code)]
@@ -53,7 +53,7 @@ fn remote_descriptor(seed: u64) -> RemoteDestination {
 
 #[test]
 fn adapter_ceiling_matches_client_payload_limit() {
-    // Plan 129 §2 source-floor invariant: application_payload on
+    // Source-floor invariant: application_payload on
     // TransportSendRequest is the gzip-encoded complete Streaming
     // packet, so the adapter ceiling must equal the client-payload
     // limit. They are not just approximately equal — the adapter
@@ -194,7 +194,7 @@ fn envelope_payload_decode_round_trips_for_each_protocol() {
 
 #[test]
 fn nine_byte_short_transport_envelope_round_trips() {
-    // Plan 192: the i2pd-compatible Garlic clove content is a
+    // The i2pd-compatible Garlic clove content is a
     // 9-byte NTCP2/SSU2 short-transport header + i2cp I2CP-style
     // Data body. The codec must round-trip the inner I2NP message
     // byte-exact so the inbound StreamingDestinationAdapter can

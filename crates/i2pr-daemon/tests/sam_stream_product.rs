@@ -1,9 +1,9 @@
-//! Plan 143 canonical SAM 3.1 STREAM product bridge test.
+//! Canonical SAM 3.1 STREAM product bridge test.
 //!
 //! This is the canonical Rust product-lane evidence for Plan 143.
 //! The test exercises the full Plan 129 destination stack through
 //! the `bridge_to_peer` runtime-neutral local delivery pump
-//! (`i2pr_client::deliver`), replacing the Plan 138 captured-
+//! (`i2pr_client::deliver`), replacing the captured-
 //! outbound test seam with the real destination path. Two SAM
 //! destinations wire up independent bridges; the test drives a
 //! STREAM CONNECT on bridge A, routes the resulting
@@ -315,7 +315,7 @@ fn plan143_local_seam_pump_drives_synthetic_streaming_packet() {
         "bridge_to_peer returned {delivery:?}, expected Ok"
     );
 
-    // Plan 143: bridge B's streaming manager has now processed the
+    // Bridge B's streaming manager has now processed the
     // inbound SYN through the full destination stack. Verify the
     // bridge diagnostics counters increment as expected.
     let observations = handle_b.with(|bridge| bridge.diagnostics().inbound_observations());

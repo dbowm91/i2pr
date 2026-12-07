@@ -1,4 +1,4 @@
-//! Plan 159 path-validation trajectories through real sealed packets.
+//! Path-validation trajectories through real sealed packets.
 //!
 //! Two paired [`Ssu2Session`] endpoints (built exactly like the Plan
 //! 157 data-phase suite: a real Noise transcript dance to matching

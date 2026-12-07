@@ -6,13 +6,13 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-/// Plan 065 scenario contract. The schema is named "i2pr-launcher-scenario-v2";
+/// Scenario contract. The schema is named "i2pr-launcher-scenario-v2";
 /// it requires the per-run DeliveryStatus ``message_id`` and the exact
 /// 64-lowercase-hex sender/receiver Router Hashes that the i2pr sender and
 /// receiver use to validate the data phase. The plan closes the historical
 /// schema 1 path; primary directions must use schema v2.
 ///
-/// Plan 086 extends the v2 schema with the optional ``topology_kind``
+/// Extends the v2 schema with the optional ``topology_kind``
 /// field. The default remains the synthetic RFC 5737 range; the bounded
 /// ``host-loopback-development`` topology may carry literal IPv4
 /// ``127.0.0.1`` endpoints. The schema keeps the v2 marker and the
@@ -27,26 +27,26 @@ pub const PRIVATE_NETWORK_ID: u16 = 99;
 pub const CURRENT_NETWORK_ID: u16 = 2;
 pub const MAX_DEADLINE_MILLIS: u64 = 3_600_000;
 
-/// Plan 086: the bounded topology kinds that the strict scenario parser
+/// The bounded topology kinds that the strict scenario parser
 /// accepts. The synthetic RFC 5737 range is the default; the
 /// ``host-loopback-development`` topology is the only path that may
 /// carry literal IPv4 loopback addresses. Any other topology value
 /// is refused by the strict parser.
 pub const HOST_LOOPBACK_DEVELOPMENT_TOPOLOGY_KIND: &str = "host-loopback-development";
-/// Plan 410: current network ID is permitted only in this loopback profile.
+/// Current network ID is permitted only in this loopback profile.
 pub const CURRENT_NETWORK_LOOPBACK_TOPOLOGY_KIND: &str = "current-network-loopback";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TopologyKind {
     /// Default synthetic RFC 5737 / 3849 range, used by the isolated
-    /// Plan 046 rootless sealed-namespace lane and the Plan 080
+    /// Rootless sealed-namespace lane and the Plan 080
     /// qualified Multipass guest.
     Synthetic,
-    /// Plan 086 development-only lane. Literal IPv4 ``127.0.0.1`` is
+    /// Development-only lane. Literal IPv4 ``127.0.0.1`` is
     /// accepted only in this topology; the lane is never release or
     /// isolation qualified.
     HostLoopbackDevelopment,
-    /// Plan 410 current-pin profile. Like the historical development
+    /// Current-pin profile. Like the historical development
     /// topology it is restricted to IPv4 loopback, but it is bound to
     /// the current I2P network ID instead of synthetic ID 99.
     CurrentNetworkLoopback,
@@ -76,11 +76,11 @@ pub enum SmokeMessageProfile {
     DeliveryStatus,
     Fixed12BytePayload,
     RouterInfoDatabaseStore,
-    /// Plan 467: signed self-RouterInfo DatabaseStore with a nonzero reply token.
+    /// Signed self-RouterInfo DatabaseStore with a nonzero reply token.
     RouterInfoDatabaseStoreWithReplyToken,
 }
 
-/// Plan 045 directional data-phase selector. The four allowlisted values map
+/// Directional data-phase selector. The four allowlisted values map
 /// one-to-one to the Python harness enum. The default matches the prior
 /// round-trip `DeliveryStatus` behavior so a renderer that does not yet emit
 /// the field still passes the strict parser.
@@ -119,7 +119,7 @@ pub enum ExpectedResultClass {
     DeterministicWinnerAndLoserDrain,
 }
 
-/// Plan 065 reference driver mode. Only the source-locked direct helpers
+/// Reference driver mode. Only the source-locked direct helpers
 /// from Plan 063 (Java) and Plan 064 (i2pd) satisfy a primary direction;
 /// SAM, HTTP, I2PControl, support-topology, and synthetic-fallback modes
 /// are explicitly rejected for a primary direction by the strict parser.
@@ -162,22 +162,22 @@ pub struct Scenario {
     pub data_phase_required_peer_action: DataPhasePeerAction,
     pub data_phase_timeout_ms: Option<u64>,
     pub expected_observation: ExpectedObservation,
-    /// Plan 065: per-run DeliveryStatus message ID; the i2pr sender and
+    /// Per-run DeliveryStatus message ID; the i2pr sender and
     /// receiver verify the exact value during the data phase.
     pub delivery_status_message_id: u32,
-    /// Plan 065: 64-lowercase-hex Router Hash of the local i2pr router.
+    /// 64-lowercase-hex Router Hash of the local i2pr router.
     pub expected_sender_router_hash_sha256: String,
-    /// Plan 065: 64-lowercase-hex Router Hash of the reference driver.
+    /// 64-lowercase-hex Router Hash of the reference driver.
     pub expected_receiver_router_hash_sha256: String,
-    /// Plan 065: reference driver mode. Only the source-locked direct
+    /// Reference driver mode. Only the source-locked direct
     /// helpers from Plan 063 (Java) and Plan 064 (i2pd) satisfy a primary
     /// direction; SAM/HTTP/I2PControl/support-topology modes are rejected
     /// by the strict parser for primary directions.
     pub reference_driver_mode: ReferenceDriverMode,
-    /// Plan 065: per-run identity digest. The plan052 pipeline cross-checks
+    /// Per-run identity digest. The plan052 pipeline cross-checks
     /// every direction record against the recorded run identity.
     pub run_identity_sha256: String,
-    /// Plan 086: optional topology kind. The default is the synthetic
+    /// Optional topology kind. The default is the synthetic
     /// RFC 5737 / 3849 range; the only accepted non-default value is
     /// ``host-loopback-development``, which permits literal IPv4
     /// ``127.0.0.1`` endpoints. The field is optional so existing
@@ -215,17 +215,17 @@ pub enum ScenarioError {
     InvalidDataPhasePeerAction,
     InvalidDataPhaseTimeout,
     InvalidExpectedObservation,
-    /// Plan 065: DeliveryStatus message ID is zero or out of range.
+    /// DeliveryStatus message ID is zero or out of range.
     InvalidDeliveryStatusMessageId,
-    /// Plan 065: expected sender/receiver Router Hash is not 64 lowercase hex.
+    /// Expected sender/receiver Router Hash is not 64 lowercase hex.
     InvalidExpectedRouterHash,
-    /// Plan 065: reference_driver_mode is not a known source-locked helper.
+    /// Reference_driver_mode is not a known source-locked helper.
     InvalidReferenceDriverMode,
-    /// Plan 065: reference_driver_mode does not match the scenario direction.
+    /// Reference_driver_mode does not match the scenario direction.
     ReferenceDriverModeDirectionMismatch,
-    /// Plan 065: run_identity_sha256 is not a 64-lowercase-hex digest.
+    /// Run_identity_sha256 is not a 64-lowercase-hex digest.
     InvalidRunIdentitySha256,
-    /// Plan 086: topology_kind is set to a value outside the bounded allowlist.
+    /// Topology_kind is set to a value outside the bounded allowlist.
     InvalidTopologyKind,
 }
 
@@ -270,7 +270,7 @@ struct RawScenario {
     expected_receiver_router_hash_sha256: String,
     reference_driver_mode: String,
     run_identity_sha256: String,
-    /// Plan 086: optional topology kind. The default is the synthetic
+    /// Optional topology kind. The default is the synthetic
     /// RFC 5737 / 3849 range; the only accepted non-default value is
     /// ``host-loopback-development``.
     topology_kind: Option<String>,
@@ -492,7 +492,7 @@ impl Scenario {
             "i2pd-direct-driver" => ReferenceDriverMode::I2pdDirectDriver,
             _ => return Err(ScenarioError::InvalidReferenceDriverMode),
         };
-        // Plan 065: the reference driver mode must match the direction
+        // The reference driver mode must match the direction
         // encoded by ``scenario_id``. The four canonical directions end
         // with ``-java-ipv4`` (Java reference) or ``-i2pd-ipv4`` (i2pd
         // reference); any other suffix is rejected because primary
@@ -555,7 +555,7 @@ fn validate_scenario_id(value: &str) -> Result<(), ScenarioError> {
     Ok(())
 }
 
-/// Plan 065: the per-run identity is bound into the scenario record. The
+/// The per-run identity is bound into the scenario record. The
 /// strict parser enforces the same lowercase hex pattern as the Python
 /// harness so the Rust launcher and the Python pipeline agree on the
 /// run identifier that the canonical mixed-runner assigns.
@@ -571,7 +571,7 @@ fn validate_run_id(value: &str) -> Result<(), ScenarioError> {
     Ok(())
 }
 
-/// Plan 065: 64-lowercase-hex validation for expected Router Hash fields.
+/// 64-lowercase-hex validation for expected Router Hash fields.
 /// The strict parser refuses any uppercase or non-hex input and any
 /// all-zero provenance digest. The helper returns the validated string
 /// so the caller can move it into the typed scenario record without
@@ -589,7 +589,7 @@ fn validate_router_hash(value: &str) -> Result<String, ScenarioError> {
     Ok(value.to_owned())
 }
 
-/// Plan 065: 64-lowercase-hex validation for the per-run identity digest.
+/// 64-lowercase-hex validation for the per-run identity digest.
 /// The strict parser refuses uppercase, non-hex, all-zero, or empty input.
 /// The Plan 052 run-identity record carries the same shape; the launcher
 /// rejects any value that does not round-trip through the Python pipeline.
@@ -606,7 +606,7 @@ fn validate_run_identity(value: &str) -> Result<String, ScenarioError> {
     Ok(value.to_owned())
 }
 
-/// Plan 086: parse a single endpoint address. The synthetic RFC 5737 /
+/// Parse a single endpoint address. The synthetic RFC 5737 /
 /// 3849 range remains the default; the bounded
 /// ``host-loopback-development`` topology is the only topology that
 /// accepts literal IPv4 ``127.0.0.1``. Every other topology refuses
@@ -1057,7 +1057,7 @@ run_identity_sha256 = "feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacef
         );
     }
 
-    /// Plan 086: ``host-loopback-development`` topology accepts literal
+    /// ``Host-loopback-development`` topology accepts literal
     /// IPv4 ``127.0.0.1`` endpoints. The default synthetic range is
     /// still accepted under the development topology so existing
     /// flows can switch lanes without rewriting the scenario.
@@ -1108,7 +1108,7 @@ topology_kind = "host-loopback-development"
         );
     }
 
-    /// Plan 410 binds the current network ID to a distinct topology
+    /// Binds the current network ID to a distinct topology
     /// selector whose endpoints are still strictly IPv4 loopback.
     #[test]
     fn accepts_current_network_id_only_in_current_loopback_topology() {
@@ -1199,7 +1199,7 @@ topology_kind = "current-network-loopback"
         );
     }
 
-    /// Plan 086: literal IPv4 ``127.0.0.1`` is rejected when the
+    /// Literal IPv4 ``127.0.0.1`` is rejected when the
     /// topology is left at the default synthetic range. The existing
     /// production daemon and the synthetic lanes remain untouched.
     #[test]
@@ -1214,7 +1214,7 @@ topology_kind = "current-network-loopback"
         );
     }
 
-    /// Plan 086: synthetic RFC 5737 addresses (``192.0.2.x``) are
+    /// Synthetic RFC 5737 addresses (``192.0.2.x``) are
     /// rejected under the host-loopback-development topology. The
     /// development lane accepts literal ``127.0.0.1`` only.
     #[test]
@@ -1257,7 +1257,7 @@ topology_kind = "host-loopback-development"
         );
     }
 
-    /// Plan 086: alternate loopback addresses such as ``127.0.0.2``
+    /// Alternate loopback addresses such as ``127.0.0.2``
     /// and ``::1`` are rejected even under the development topology.
     /// Only literal ``127.0.0.1`` is accepted.
     #[test]
@@ -1300,7 +1300,7 @@ topology_kind = "host-loopback-development"
         );
     }
 
-    /// Plan 086: IPv6 addresses are rejected under the development
+    /// IPv6 addresses are rejected under the development
     /// topology; the lane is IPv4-only.
     #[test]
     fn rejects_ipv6_endpoint_in_host_loopback_topology() {
@@ -1339,7 +1339,7 @@ topology_kind = "host-loopback-development"
         );
     }
 
-    /// Plan 086: unknown topology_kind values are rejected.
+    /// Unknown topology_kind values are rejected.
     #[test]
     fn rejects_unknown_topology_kind() {
         let input = VALID.replace(

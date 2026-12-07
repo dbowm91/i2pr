@@ -1,4 +1,4 @@
-//! Plan 522's structural guard for the bounded outbound peer-session pool.
+//! 'S structural guard for the bounded outbound peer-session pool.
 //!
 //! The router dials per need and holds no session between needs, so the
 //! publication's ordinary path is the handshake path. Plan 522 gives the

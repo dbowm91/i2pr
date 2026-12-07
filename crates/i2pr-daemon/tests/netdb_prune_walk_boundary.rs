@@ -1,4 +1,4 @@
-//! Plan 540's guard -- the NetDB's prune must not walk the population.
+//! 'S guard -- the NetDB's prune must not walk the population.
 //!
 //! The validated store's prune found the stale records by walking **every**
 //! retained record, and the daemon's peer reconcile calls it **under the
@@ -22,7 +22,7 @@
 //! 5. **no** configuration key is added, **no** dependency is added, **no**
 //!    task, timer, listener or socket is added, and **nothing** is
 //!    advertised;
-//! 6. Plan 507's, Plan 538's and Plan 539's lanes and guards stay
+//! 6. Plan 507's, the and the lanes and guards stay
 //!    **byte-identical**.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory

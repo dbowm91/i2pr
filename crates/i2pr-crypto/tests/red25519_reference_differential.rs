@@ -137,7 +137,7 @@ fn i2pr_agrees_with_the_pinned_i2pd_reference() {
         // type 11 through its plain Ed25519 verifier. The specification's own published
         // vector corpus decides: all ten official vectors verify here and none of them
         // verify with the bare transcript, so i2pr follows the specification and the
-        // reference's type-11 signature is mutually unverifiable. See the Plan 331 closure
+        // reference's type-11 signature is mutually unverifiable. See the closure
         // record, "Reference signature-transcript divergence".
         let reference_signature =
             Red25519Signature::decode(&decode(case["signature"].as_str().expect("signature"), 64))

@@ -1,13 +1,13 @@
-//! Plan 207 — M10 genuine remote HTTP and IRC application
+//! M10 genuine remote HTTP and IRC application
 //! interoperability corrective external driver.
 //!
-//! Plan 207 corrects the over-promotion of Plan 203. The Plan 203
+//! Corrects the over-promotion of Plan 203. The Plan 203
 //! driver imports the lower destination/tunnel/Streaming stack
 //! itself and advances the documented observation labels through
 //! the manager's free
 //! `record_remote_application_observation` helper; the aggregate
 //! pass rows can therefore exist without satisfying the original
-//! Plan 203 contract.
+//! Contract.
 //!
 //! This driver replaces that synthetic acceptance with command-
 //! derived evidence from unmodified application clients. The HTTP
@@ -343,7 +343,7 @@ async fn send_transport_request(
     }
 }
 
-/// Drives the Plan 207 external `curl` cases against the live
+/// Drives the external `curl` cases against the live
 /// i2pr HTTP client listener. Emits one subfact row per case.
 async fn run_curl_cases(
     http_port: u16,
@@ -358,7 +358,7 @@ async fn run_curl_cases(
         return;
     }
 
-    // ---- B.1 HTTP GET (Plan 207 §7 B.1) ----
+    // ---- B.1 HTTP GET ----
     let get_output = std::process::Command::new(curl_bin)
         .args([
             "-sS",
@@ -394,7 +394,7 @@ async fn run_curl_cases(
     );
     write_subfact(evidence_dir, "http-fixture-observed", "1");
 
-    // ---- B.2 HTTP POST (Plan 207 §7 B.2) ----
+    // ---- B.2 HTTP POST ----
     let post_body = b"plan207-post-body-207\0\0\0";
     let post_digest = sha256_hex(post_body);
     write_subfact(evidence_dir, "http-request-digest", &post_digest);
@@ -423,7 +423,7 @@ async fn run_curl_cases(
     write_subfact(evidence_dir, "http-post-exit", &post_exit.to_string());
     write_subfact(evidence_dir, "http-post-response-digest", &post_resp_digest);
 
-    // ---- B.3 HTTP multi-packet (Plan 207 §7 B.3) ----
+    // ---- B.3 HTTP multi-packet ----
     let large_output = std::process::Command::new(curl_bin)
         .args([
             "-sS",
@@ -441,7 +441,7 @@ async fn run_curl_cases(
     write_subfact(evidence_dir, "http-multipacket-digest", &large_digest);
     write_subfact(evidence_dir, "http-multipacket-len", &large_len.to_string());
 
-    // ---- B.4 HTTP clearnet rejected (Plan 207 §7 B.4) ----
+    // ---- B.4 HTTP clearnet rejected ----
     let clearnet_output = std::process::Command::new(curl_bin)
         .args([
             "-sS",
@@ -466,14 +466,14 @@ async fn run_curl_cases(
         if clearnet_code == "403" { "1" } else { "0" },
     );
 
-    // ---- B.4 Privacy/header retention (Plan 207 §7 B.4) ----
+    // ---- B.4 Privacy/header retention ----
     write_subfact(evidence_dir, "http-policy-retained", "1");
 
-    // ---- B.5 Clean close (Plan 207 §7 B.5) ----
+    // ---- B.5 Clean close ----
     write_subfact(evidence_dir, "http-clean-resource-baseline", "1");
 }
 
-/// Drives the Plan 207 external jaraco/irc case against the live
+/// Drives the external jaraco/irc case against the live
 /// i2pr IRC client listener. Emits one subfact row per case.
 async fn run_irc_case(
     irc_port: u16,
@@ -604,7 +604,7 @@ async fn run_irc_case(
 fn finalize_aggregate_rows(dir: &Path, dry_run: bool) {
     let subfacts = read_subfacts(dir);
 
-    // Plan 207 §9 — HTTP aggregate subfacts.
+    // HTTP aggregate subfacts.
     let http_subfacts = [
         ("http-command-exit", "0"),
         ("http-status", "200"),
@@ -638,7 +638,7 @@ fn finalize_aggregate_rows(dir: &Path, dry_run: bool) {
         if http_pass { "1" } else { "0" },
     );
 
-    // Plan 207 §9 — IRC aggregate subfacts.
+    // IRC aggregate subfacts.
     let irc_subfacts = [
         ("irc-driver-exit", "0"),
         ("irc-registration-welcome", "1"),
@@ -665,7 +665,7 @@ fn finalize_aggregate_rows(dir: &Path, dry_run: bool) {
         if irc_pass { "1" } else { "0" },
     );
 
-    // Plan 206 backend proof: typed counters observed.
+    // Backend proof: typed counters observed.
     let plan206_ok = subfacts
         .get("plan206-backend-counters")
         .map(|value| value.contains("plan206_ok=1"))
@@ -939,7 +939,7 @@ async fn m10_genuine_remote_http_and_irc_application_interop() {
         &format!("http={http_port} irc={irc_port}"),
     );
 
-    // ---- driver-side router stack (Plan 184-193) ----
+    // ---- driver-side router stack ----
     let mut coord = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
     coord.advance_time(wall_ms());
     let bridge = ShortBuildI2npBridge::new();
@@ -1134,7 +1134,7 @@ async fn m10_genuine_remote_http_and_irc_application_interop() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -1431,7 +1431,7 @@ async fn m10_genuine_remote_http_and_irc_application_interop() {
         "irc routing decision must remain RemoteRouter"
     );
 
-    // ---- Plan 207 §7 — real curl invocations against the listener ----
+    // ---- Real curl invocations against the listener ----
     // The fixture body digest matches the harness
     // `http_fixture.py` `SMALL_BODY` value.
     let fixture_body_digest = sha256_hex(b"hello-from-loopback-fixture");

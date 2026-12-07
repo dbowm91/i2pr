@@ -1,4 +1,4 @@
-//! Plan 369 §G — the fixture **manager**.
+//! The fixture **manager**.
 //!
 //! This is the evidence-tooling counterpart to the shipped `i2pr-appd` binary.
 //! It runs the *real* manager (`i2pr_appd::Appd`) over the *real* inherited pipe
@@ -14,7 +14,7 @@
 //! `--scenario` plus a catalog file would be a way for an operator — or anything
 //! that can reach the daemon's process table — to make the router exec an
 //! arbitrary file. Keeping the authority source in a binary that no production
-//! code path can name is what preserves "a Plan 369 router cannot be talked into
+//! code path can name is what preserves "a router cannot be talked into
 //! starting an application". `scripts/check-managed-app-process-boundary.py`
 //! asserts exactly that, and negative-tests the assertion.
 //!

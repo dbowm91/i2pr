@@ -1,4 +1,4 @@
-//! Plan 381 §WP3 — the live **R-side** ELS2 driver against stock i2pd 2.61.0.
+//! The live **R-side** ELS2 driver against stock i2pd 2.61.0.
 //!
 //! WP1 proved the R-side *shape* over loopback I2PControl: a `.b33` target,
 //! `DelayOpen`, and a credential arriving through the typed `CustomOptions`
@@ -29,7 +29,7 @@
 //! are attached by the controlled helper rather than by the shipped daemon,
 //! because the shipped daemon has no configuration surface for learning one
 //! named peer. A product-path lane would need that surface, which is outside
-//! Plan 381's scope; it is recorded as a finding rather than assumed here.
+//! 'S scope; it is recorded as a finding rather than assumed here.
 //!
 //! # Required environment
 //!
@@ -77,7 +77,7 @@ const REVERSE_SERVER_ID: &str = "plan400-i2pr-els2-server";
 /// the bytes crossed I2P and reached the application, not merely that a
 /// connection was accepted.
 const EXPECTED_BANNER: &str = "ELS2-LANE-FIXTURE-OK";
-// Plan 381: covers the 90s cold first-activation budget plus lookup,
+// Covers the 90s cold first-activation budget plus lookup,
 // streaming handshake, and payload return with margin. Single attempt:
 // no reconnect loop.
 const READ_WINDOW_MS: u64 = 150_000;
@@ -346,7 +346,7 @@ async fn els2_i2pr_consumes_reference_published_els2() {
     let reference_endpoint: SocketAddr = env_value("I2PR_ELS2_REFERENCE_ENDPOINT")
         .parse()
         .expect("reference endpoint");
-    // Plan 381: the qualified profile builds exact-three diverse
+    // The qualified profile builds exact-three diverse
     // tunnels, so the lane bootstraps three family-distinct stock
     // references (f/c/n). Missing extra-peer environment fails like
     // every other lane input — never a silent smaller mesh.
@@ -369,12 +369,12 @@ async fn els2_i2pr_consumes_reference_published_els2() {
         },
     ];
     let destination = env_value("I2PR_ELS2_REFERENCE_DEST_B33_I2PD");
-    // Plan 384: the stock reference's ordinary (type-3) publisher is the
+    // The stock reference's ordinary (type-3) publisher is the
     // authority control for the i2pr-side post-start provisioning row.
     let authority_destination = env_value("I2PR_ELS2_REFERENCE_DEST_B32_STD");
     let bind: SocketAddr = env_value("I2PR_ELS2_SSU2_BIND").parse().expect("bind");
     let evidence_dir = env_path("I2PR_ELS2_EVIDENCE_DIR");
-    // Plan 381 WP4: the publisher auth mode and, when it is authorized, the
+    // The publisher auth mode and, when it is authorized, the
     // client credential. The value is used once, in the create below, and is
     // never written to evidence — only the mode and its presence are.
     // A credential with mode `none` (or a mode without its credential) fails
@@ -403,7 +403,7 @@ async fn els2_i2pr_consumes_reference_published_els2() {
         "credential-present",
         &(!credential.is_empty()).to_string(),
     );
-    // Plan 381 WP4 negatives. `I2PR_ELS2_NEGATIVE` is empty for the positive
+    // Negatives. `I2PR_ELS2_NEGATIVE` is empty for the positive
     // rows, `wrong-credential` (PSK lane: the true credential is ignored and
     // a random one is presented), or `wrong-secret` (a well-formed but wrong
     // `leaseset_password` is configured, so the derived storage key misses
@@ -499,15 +499,15 @@ async fn els2_i2pr_consumes_reference_published_els2() {
         options: ServiceProductOptions::default(),
         addressbook: i2pr_daemon::addressbook::SharedAddressBook::new(),
         shared_manager: Some(Arc::clone(&manager)),
-        // Plan 505: this lane does not enable the exploratory build
+        // This lane does not enable the exploratory build
         // posture, so it owns no driver.
         exploratory_driver: None,
-        // Plan 506 — the integration lane owns no bootstrap store and
+        // The integration lane owns no bootstrap store and
         // no peer-profile handle, so its reconcile has no source.
         bootstrap: None,
         peer_profiles: None,
         reconcile_period_ms: i2pr_daemon::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
-        // Plan 513: the qualification lane owns no discovery spine.
+        // The qualification lane owns no discovery spine.
         discovery: None,
     };
 
@@ -566,7 +566,7 @@ async fn els2_i2pr_consumes_reference_published_els2() {
     // The lane's consumer shape, created exactly as the plan requires: a
     // `.b33` target with DelayOpen, since `config.rs:1160-1176` refuses a
     // `.b33` service without it and the TOML path hardcodes it false.
-    // In authorized modes the Plan 380 credential rides the typed
+    // In authorized modes the credential rides the typed
     // `CustomOptions` seam; the lane runner minted it against the same
     // publisher key the reference is publishing with.
     let mut create = serde_json::json!({
@@ -854,7 +854,7 @@ async fn els2_i2pr_consumes_reference_published_els2() {
         );
     }
 
-    // Plan 384 WP3: create an ordinary, non-encrypted client *after* the
+    // Create an ordinary, non-encrypted client *after* the
     // product and its startup provisioning pass are already running. DelayOpen
     // routes its first connection through the product-owned bounded
     // activation request, which must observe the manager's committed control
@@ -977,7 +977,7 @@ async fn els2_i2pr_consumes_reference_published_els2() {
     );
     append_evidence(&evidence_dir, "authority-b32-payload-returned", "true");
 
-    // Plan 396 reverse direction: control-create a real type-5 server on the
+    // Reverse direction: control-create a real type-5 server on the
     // running i2pr product, then consume it through the stock reference's
     // loopback SAM and the same local fixture. The i2pd session receives only
     // the mode-specific client key; evidence records no credential or address.

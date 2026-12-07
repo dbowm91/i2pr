@@ -1,7 +1,7 @@
 //! Application-protocol adapter layer for the `i2pr` router.
 //!
-//! Plan 136 lands the SAM 3.1 protocol and private-destination foundation.
-//! Plan 137 extends `i2pr-api` with the runtime-neutral loopback-server
+//! Lands the SAM 3.1 protocol and private-destination foundation.
+//! Extends `i2pr-api` with the runtime-neutral loopback-server
 //! surface (server state machine, session registry, line reader, and
 //! service limits); Plans 138–139 add the bounded stream and
 //! forward/naming surfaces; **Plan 142 corrects the SAM Base64
@@ -17,12 +17,12 @@
 //! stays runtime-neutral; `i2pr-daemon` wires it into the
 //! supervised loopback listener.
 //!
-//! Plan 164 adds the runtime-neutral I2CP wire/profile foundation
+//! Adds the runtime-neutral I2CP wire/profile foundation
 //! (`i2cp`): strict bounded framing, structural message codecs, and
 //! the explicit M9 compatibility profile, with no sockets, sessions,
 //! or interoperability claim.
 //!
-//! Plan 165 adds the runtime-neutral I2CP connection/session/option
+//! Adds the runtime-neutral I2CP connection/session/option
 //! state machines: typed `ConnectionStateMachine`, canonical
 //! `SessionConfig` signature/date/ceiling verification with an
 //! injected clock, the bounded session registry with reserve/commit/
@@ -40,7 +40,7 @@
 //!          ↑
 //!       i2pr-api
 //!          ↑
-//!     i2pr-daemon (Plan 137)
+//!     i2pr-daemon
 //! ```
 //!
 //! `i2pr-client` must never depend on `i2pr-api`. The SAM command

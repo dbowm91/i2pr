@@ -1,9 +1,9 @@
-//! Plan 176 §10 service-tunnel HTTP product black-box tests.
+//! Service-tunnel HTTP product black-box tests.
 //!
 //! Tests exercise the daemon-side HTTP proxy service after listener
 //! startup and drive behavior only through TCP/HTTP. The tests
-//! cover the Plan 176 §10 black-box matrix that does not require
-//! the I2P Streaming round-trip (Plan 180 reconcile work):
+//! cover the §10 black-box matrix that does not require
+//! the I2P Streaming round-trip:
 //!
 //! - unknown `.i2p` host returns a bounded 502 without any
 //!   Streaming connect (no NetDB lookup, no external I2P traffic);
@@ -29,7 +29,7 @@
 //! tunnels. Plan 176 does not silently weaken the criterion:
 //! these tests prove every M10 product behavior that is testable
 //! without the runtime driver loop, while the byte round-trip
-//! remains a Plan 180 deliverable.
+//! remains a deliverable.
 
 #![forbid(unsafe_code)]
 
@@ -345,7 +345,7 @@ async fn http_proxy_unknown_i2p_returns_502_without_connect() {
     )
     .await;
     let text = std::str::from_utf8(&response).expect("utf-8");
-    // Plan 176 maps unknown-target resolution to Other (400) — the
+    // Maps unknown-target resolution to Other (400) — the
     // proxy never attempts an I2P connect for a host it cannot
     // resolve. Either 400 or 502 are acceptable as long as no
     // Streaming connect happened; the binding assertion is that the

@@ -1,4 +1,4 @@
-//! Plan 489 §3-§5: the floodfill-indexed Kademlia routing table.
+//! §5: the floodfill-indexed Kademlia routing table.
 //!
 //! The table replaces the flat, undifferentiated peer map with a
 //! bounded, day-keyed Kademlia structure over the **floodfill set

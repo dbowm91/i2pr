@@ -1,4 +1,4 @@
-//! Plan 180 §3 committed-generation bookkeeping.
+//! Committed-generation bookkeeping.
 //!
 //! `ServiceTunnelGeneration` is the daemon-side committed-generation
 //! record that the [`ServiceTunnelManager`](crate::service_tunnels::ServiceTunnelManager) owns
@@ -11,7 +11,7 @@
 //! - the per-spec destination bridge map;
 //! - the per-spec destination runtime registry;
 //! - a generation-scoped snapshot the daemon uses for diagnostics
-//!   and the Plan 180 §9 resource accounting matrix.
+//!   and the §9 resource accounting matrix.
 //!
 //! The struct never owns secret bytes; secrets live inside the
 //! `Arc<DestinationIdentity>` shared with the SAM bridge, and the
@@ -21,7 +21,7 @@
 //! new one accepts new traffic), but the manager commits exactly
 //! one authoritative generation per moment.
 //!
-//! Plan 180 §3/§8/§9 requirements:
+//! /§8/§9 requirements:
 //!
 //! - one generation authoritative at a time;
 //! - the manager must be able to stage a replacement while the
@@ -48,7 +48,7 @@ use crate::sam::streams::{SamDestinationHandle, SamDestinations};
 
 use crate::service_tunnels::ServiceRuntime;
 
-/// Bounded counter set the daemon exposes for the Plan 180 §9
+/// Bounded counter set the daemon exposes for the §9
 /// unified resource accounting. Counters are per-generation and
 /// the manager sums active generations in the cross-generation
 /// snapshot path.

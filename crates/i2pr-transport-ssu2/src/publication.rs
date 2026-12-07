@@ -1,4 +1,4 @@
-//! Deterministic SSU2 RouterInfo address-publication snapshots (Plan 159).
+//! Deterministic SSU2 RouterInfo address-publication snapshots.
 //!
 //! This module builds validated SSU2 address-publication material from
 //! a reachability snapshot — never from mutable packet/session state.
@@ -27,7 +27,7 @@
 //!   denies non-empty lists rather than silently dropping them);
 //! - an address that publishes introducers omits host/port and carries
 //!   the family capability the specification demands alongside them
-//!   (Plan 490);
+//!;
 //! - output option entries are canonical (sorted by key) and
 //!   deterministic for identical inputs;
 //! - the snapshot carries the evidence expiry: publication must
@@ -92,7 +92,7 @@ pub enum PublicationError {
     #[error("SSU2 publication MTU is out of range")]
     InvalidMtu,
     /// Non-empty introducers were supplied without validated
-    /// introducer evidence (Plan 160 owns that surface).
+    /// introducer evidence.
     #[error("SSU2 publication introducers are not validated")]
     IntroducersUnvalidated,
     /// The supplied introducers exceed the protocol bound.
@@ -128,7 +128,7 @@ pub enum PublicationOutcome {
     Direct(Ssu2PublicationSnapshot),
     /// Publish the introducer-only form: no host/port, the introducer
     /// groups, and the family capability the specification demands
-    /// alongside them (Plan 490).
+    /// alongside them.
     IntroducerOnly(Ssu2PublicationSnapshot),
     /// Publish the firewalled form (no fabricated direct address).
     Firewalled(Ssu2PublicationSnapshot),
@@ -244,7 +244,7 @@ pub fn build_publication_snapshot(
     let direct_allowed = policy.allow_direct()
         && reachability.state == ReachabilityState::Reachable
         && endpoint.is_some();
-    // Plan 490: an address that publishes introducers omits host/port and
+    // An address that publishes introducers omits host/port and
     // carries the `4`/`6` family capability the specification demands
     // alongside them. The rule follows the published introducer set, not
     // a caller boolean; the reachability state still gates the direct
@@ -637,7 +637,7 @@ mod tests {
         assert!(!rendered.contains("secret"));
     }
 
-    /// Plan 197 — the i2pr publication path must never emit a `pq`
+    /// The i2pr publication path must never emit a `pq`
     /// option. ML-KEM key exchange is not implemented and not
     /// silently enabled by this corrective. i2pd 2.61.0 does not
     /// publish `pq`; Java I2P 2.13.0 does, but i2pr is the policy
@@ -674,7 +674,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Plan 490 — the specification's introducer-only address form.
+    // The specification's introducer-only address form.
     // -------------------------------------------------------------------
 
     /// One SSU2 introducer: the introducer's router hash, its expiry and

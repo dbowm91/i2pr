@@ -1,11 +1,11 @@
-//! Plan 507 — the static guard for the NetDB retention policy.
+//! The static guard for the NetDB retention policy.
 //!
 //! The guard asserts the **structural** shape of the retention policy: the
 //! window is the router's own acceptance window, the prune is the tree's own
 //! explicit prune, the prune runs before the reconcile's snapshot, the locks
 //! are taken one at a time, every prune is counted, no new configuration key
 //! appears, the router's own RouterInfo is never a victim, the prune never
-//! selects, Plan 506's reconcile invariants survive, and the product drives
+//! selects, the reconcile invariants survive, and the product drives
 //! the prune on the tick it already had.
 //!
 //! Properties of the guard:
@@ -44,7 +44,7 @@ const PRODUCT_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 /// The configuration parser, which must gain no retention key.
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
 
-/// The peer-participation module that owns Plan 491's version gate.
+/// The peer-participation module that owns the version gate.
 const PARTICIPATION_MODULE: &str = "crates/i2pr-daemon/src/netdb_participation.rs";
 
 /// The NetDB store that owns the tree's own explicit prune.
@@ -549,7 +549,7 @@ fn rule_window_is_the_acceptance_window(tree: &Landed) -> Option<String> {
 
 /// Rule 2 — the prune is the tree's **own** explicit prune.
 ///
-/// Plan 103 §3.4 prefers an explicit prune over silent eviction. The daemon
+/// Prefers an explicit prune over silent eviction. The daemon
 /// must call the NetDB store's own prune, not re-implement a removal, and
 /// the NetDB store's own signature is pinned so the two cannot drift.
 fn rule_prune_is_the_trees_own(tree: &Landed) -> Option<String> {
@@ -655,7 +655,7 @@ fn rule_local_router_info_is_never_a_victim(tree: &Landed) -> Option<String> {
     check_body_avoids(&tree.bootstrap, "prune", "self.local")
 }
 
-/// Rule 8 — the prune never selects, and Plan 491's gate stays at selection.
+/// Rule 8 — the prune never selects, and the gate stays at selection.
 ///
 /// The prune removes peer **records**. It never selects, so the version gate
 /// is not weakened.
@@ -675,7 +675,7 @@ fn rule_prune_never_selects(tree: &Landed) -> Option<String> {
     )
 }
 
-/// Rule 9 — Plan 506's reconcile invariants survive.
+/// Rule 9 — the reconcile invariants survive.
 ///
 /// The prune is folded into the reconcile, so the reconcile's own shape must
 /// not change: the three steps stay in order and the snapshot still reads
@@ -1011,7 +1011,7 @@ fn the_local_record_rule_fires_when_the_prune_reaches_the_local_record() {
     );
 }
 
-/// Rule 8 — the prune never selects, and Plan 491's gate stays at selection.
+/// Rule 8 — the prune never selects, and the gate stays at selection.
 #[test]
 fn the_prune_must_never_select() {
     assert_eq!(rule_prune_never_selects(&landed()), None);
@@ -1040,7 +1040,7 @@ fn the_selection_rule_fires_when_the_prune_selects() {
     );
 }
 
-/// Rule 9 — Plan 506's reconcile invariants survive.
+/// Rule 9 — the reconcile invariants survive.
 #[test]
 fn the_reconcile_invariants_must_survive() {
     assert_eq!(rule_reconcile_invariants_survive(&landed()), None);

@@ -5,9 +5,9 @@
 //! selection; it never stores full RouterInfos or exposes peer details in
 //! diagnostics.
 //!
-//! Plan 492 adds the **selection diversity** the router's own tunnel hops
+//! Adds the **selection diversity** the router's own tunnel hops
 //! were missing: the /16 network-prefix rule and the per-peer participation
-//! cap, both taken from Plan 488's selection policy in `i2pr-netdb`. The
+//! cap, both taken from the selection policy in `i2pr-netdb`. The
 //! ordinary path is the daemon's build-peer projection, not
 //! `i2pr-client`'s pool: `i2pr-client` owns destination tunnel *lifecycles*
 //! and consumes peers that were already chosen here.
@@ -35,7 +35,7 @@ const MAX_SELECTION_NODES: usize = 4_096;
 
 /// The Plan 488 diversity rules the ordinary build-hop selection honours.
 ///
-/// The values are Plan 488's defaults, taken from `i2pr-netdb` rather than
+/// The values are the defaults, taken from `i2pr-netdb` rather than
 /// restated here: the router's own tunnel hops use the same policy the
 /// profile-store selection uses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -143,7 +143,7 @@ impl DestinationPeerCandidate {
     /// supported public-key material, or address/port facts make the record
     /// unqualified for this profile.
     ///
-    /// Plan 491: a record whose published API version is unknown,
+    /// A record whose published API version is unknown,
     /// uncomparable, or below the tunnel-build floor is refused with the
     /// matching [`CandidateRefusal`] before any other fact is considered. The
     /// refusal is typed, so the caller can count it rather than skip it
@@ -210,7 +210,7 @@ impl DestinationPeerCandidate {
         self.router_hash
     }
 
-    /// Returns the peer's /16 network prefix, as Plan 488's diversity rule
+    /// Returns the peer's /16 network prefix, as the diversity rule
     /// defines it: the leading two bytes of the peer's RouterHash.
     pub const fn prefix16(&self) -> u16 {
         self.prefix16
@@ -276,7 +276,7 @@ pub enum DestinationSelectionError {
 
 /// Projects at most [`MAX_DESTINATION_CANDIDATES`] canonical records.
 ///
-/// Plan 492: a peer whose participation counter reached the policy's
+/// A peer whose participation counter reached the policy's
 /// per-peer cap is not eligible for another hop selection. The refusal is
 /// counted, so a capped peer is never a silent skip.
 pub fn project_validated_store(
@@ -390,7 +390,7 @@ pub(crate) fn test_validated_record(
             .insert("family".to_owned(), family.to_owned())
             .expect("family");
     }
-    // Plan 491: a build peer must publish a comparable API version at or
+    // A build peer must publish a comparable API version at or
     // above the tunnel-build minimum-version floor.
     options
         .insert(
@@ -426,7 +426,7 @@ pub(crate) fn test_validated_record(
 /// address-proximity profile. Candidate order is randomized before bounded
 /// backtracking; no shorter path is returned.
 ///
-/// Plan 492: the selection also honours Plan 488's diversity policy — at
+/// The selection also honours the diversity policy — at
 /// most `max_per_prefix16` peers from one /16 network prefix, and the
 /// per-peer participation cap applied at projection time. A store that
 /// cannot satisfy the rules yields a typed terminal; the selector never
@@ -576,7 +576,7 @@ fn search_path(
         {
             continue;
         }
-        // Plan 492: Plan 488's /16 diversity rule. At most
+        // The /16 diversity rule. At most
         // `max_per_prefix16` peers from one /16 network prefix enter one
         // selection; the rule is never relaxed to reach the hop count.
         let prefix = candidate.prefix16;
@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(summary.unqualified, 0);
     }
 
-    /// Plan 491: a peer below the tunnel-build floor is refused with the
+    /// A peer below the tunnel-build floor is refused with the
     /// matching typed reason, and the projection counts it.
     #[test]
     fn a_peer_below_the_tunnel_build_floor_is_refused_and_counted() {
@@ -808,7 +808,7 @@ mod tests {
         assert_eq!(error, DestinationSelectionError::NoEligibleVersionPeers);
     }
 
-    /// Plan 491: a peer that publishes no comparable API version is refused
+    /// A peer that publishes no comparable API version is refused
     /// before any other fact about it is considered.
     #[test]
     fn a_peer_without_a_comparable_version_is_refused() {
@@ -846,7 +846,7 @@ mod tests {
         }
     }
 
-    /// Plan 492 WP4: at most one peer from one /16 network prefix enters one
+    /// At most one peer from one /16 network prefix enters one
     /// selection, even when the rest of the profile would allow both.
     #[test]
     fn the_prefix16_rule_excludes_two_peers_from_one_network_prefix() {
@@ -869,7 +869,7 @@ mod tests {
         );
     }
 
-    /// Plan 492 WP4: the diversity policy is honoured, and a policy that
+    /// The diversity policy is honoured, and a policy that
     /// allows two peers from one prefix is honoured too.
     #[test]
     fn the_prefix16_policy_is_honoured_explicitly() {
@@ -897,7 +897,7 @@ mod tests {
         );
     }
 
-    /// Plan 492 WP4: the selection is deterministic for a fixed seed.
+    /// The selection is deterministic for a fixed seed.
     #[test]
     fn the_selection_is_deterministic_for_a_fixed_seed() {
         let candidates = vec![
@@ -921,7 +921,7 @@ mod tests {
         );
     }
 
-    /// Plan 492 WP4: a peer that reached the per-peer participation cap is
+    /// A peer that reached the per-peer participation cap is
     /// not offered again, and the refusal is counted.
     #[test]
     fn the_participation_cap_removes_a_capped_peer_from_the_projection() {

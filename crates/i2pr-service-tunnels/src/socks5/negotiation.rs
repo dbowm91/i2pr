@@ -1,4 +1,4 @@
-//! Plan 177 SOCKS5 greeting negotiation.
+//! SOCKS5 greeting negotiation.
 //!
 //! Parses the RFC 1928 greeting (`VER + NMETHODS + METHODS`) from a
 //! bounded byte buffer and selects the no-authentication method
@@ -115,7 +115,7 @@ impl GreetingParser {
         self.select_method(methods, false)
     }
 
-    /// Feeds bytes with authentication required (Plan 292): the
+    /// Feeds bytes with authentication required: the
     /// greeting must offer `0x02` username/password. Same
     /// incremental and bounded contract as [`Self::advance`].
     pub fn advance_auth(
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn auth_greeting_requires_user_pass_method() {
-        // Plan 292: with authentication required, `0x02` negotiates
+        // With authentication required, `0x02` negotiates
         // the RFC 1929 subnegotiation; `0x00`-only is refused.
         let mut parser = GreetingParser::new();
         let bytes = [

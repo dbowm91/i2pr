@@ -1,6 +1,6 @@
 //! Short-build registrar and state-machine exports.
 //!
-//! Plan 116 §3.5 owns the success-gated registrar that converts a
+//! Owns the success-gated registrar that converts a
 //! terminal `ShortBuildStateMachine` `Established` outcome into a
 //! successful `ExploratoryPool` registration by extracting the
 //! real build-derived `EstablishedMaterial`. The registrar is the
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn registrar_rejects_legacy_established_outcome_without_material() {
-        // Plan 116 §3.6: the legacy `admit` surface must fail
+        // The legacy `admit` surface must fail
         // closed with `EstablishedMaterialRequired` when the
         // caller hands in an `Established` outcome without real
         // material. The pool length must remain zero.

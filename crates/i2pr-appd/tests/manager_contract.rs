@@ -1,4 +1,4 @@
-//! Plan 369 WP4 — `i2pr-appd` manager-protocol contract evidence.
+//! `I2pr-appd` manager-protocol contract evidence.
 //!
 //! # The direction rule these tests exist to pin
 //!
@@ -279,7 +279,7 @@ async fn a_correlated_reply_for_a_request_the_manager_never_sent_fails_closed() 
 
 #[tokio::test]
 async fn no_launch_authority_can_be_constructed_from_anything_the_daemon_sends() {
-    // Plan 369 §9: launch authority is manager-created. There is no manager
+    // Launch authority is manager-created. There is no manager
     // protocol message that asks the manager to launch, so the strongest form of
     // this property is structural — but it is worth driving the closest thing
     // that exists (a plausible `create_session`) and asserting the manager never

@@ -40,7 +40,7 @@ fn main() -> ProcessExitCode {
             // `Ok` outcome carries no refusals by construction.
             refusals: _,
         }) => {
-            // Plan 551: counts and stable labels only. No path, no key, no
+            // Counts and stable labels only. No path, no key, no
             // certificate byte reaches the operator's terminal or a log.
             println!(
                 "reseed anchors verified: {verified} of {configured} configured anchor(s) admitted"
@@ -57,7 +57,7 @@ fn main() -> ProcessExitCode {
             ProcessExitCode::SUCCESS
         }
         Ok(i2pr_daemon::CommandOutcome::AdvertisementVerified { counts, tier }) => {
-            // Plan 560: counts and stable labels only. No record path, no
+            // Counts and stable labels only. No record path, no
             // router hash, no peer datum. Reporting the tier is what makes the
             // admission auditable: the operator sees which rung was satisfied,
             // not merely that some check passed.
@@ -71,7 +71,7 @@ fn main() -> ProcessExitCode {
             ProcessExitCode::SUCCESS
         }
         Ok(i2pr_daemon::CommandOutcome::HealthReported { report }) => {
-            // Plan 555: counts and stable labels only. The identity is
+            // Counts and stable labels only. The identity is
             // described by its algorithm type codes, the NetDB by a count,
             // and the anchors by the same labels the pre-flight uses.
             match report.identity {

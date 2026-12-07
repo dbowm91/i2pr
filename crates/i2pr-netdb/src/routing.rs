@@ -1,6 +1,6 @@
 //! Pure routing primitives used by NetDB selection logic.
 //!
-//! Plan 103 §5 owns XOR distance, deterministic tie-breaking, floodfill
+//! Owns XOR distance, deterministic tie-breaking, floodfill
 //! filtering, and bounded nearest-N selection. Plan 105 §1 adds the
 //! daily routing-key derivation (`SHA256(search_key || UTC_yyyyMMdd)`)
 //! and exposes it as a small, deterministic, timezone-explicit helper.

@@ -1,4 +1,4 @@
-//! Plan 185 external exploratory tunnel lane.
+//! External exploratory tunnel lane.
 //!
 //! Single fail-closed driver that proves the Plan 185
 //! coordinator + liveness scheduler against exact-pinned i2pd
@@ -9,7 +9,7 @@
 //! - the daemon dials the exact-pinned i2pd peer using the
 //!   reference RouterInfo;
 //! - the daemon submits one real one-hop outbound exploratory
-//!   build through the Plan 185 coordinator. i2pd accepts the
+//!   build through the coordinator. i2pd accepts the
 //!   build as the outbound endpoint (i2pd logs "endpoint N
 //!   created"). The OTBRM itself is wrapped by i2pd in an
 //!   ECIES-X25519 garlic envelope destined for the creator's
@@ -18,14 +18,14 @@
 //!   i2pd's structured log evidence, not through a local OTBRM
 //!   drain.
 //! - the daemon submits one real one-hop inbound exploratory
-//!   build through the Plan 185 coordinator. i2pd accepts the
+//!   build through the coordinator. i2pd accepts the
 //!   build as the inbound gateway (i2pd logs "gateway N
 //!   created").
 //!
 //! The lane is unprivileged and loopback-only. Required failures
 //! make this test fail closed. Sanitized evidence is recorded
 //! via the standard `EVIDENCE_DIR` driver-evidence TSV contract
-//! reused by the Plan 184 lane.
+//! reused by the lane.
 
 #![forbid(unsafe_code)]
 

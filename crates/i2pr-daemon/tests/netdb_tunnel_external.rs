@@ -1,4 +1,4 @@
-//! Plan 186 external NetDB-over-tunnels lane.
+//! External NetDB-over-tunnels lane.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback:
 //!

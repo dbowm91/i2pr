@@ -1,4 +1,4 @@
-//! Plan 130 — Milestone 6 final wire/runtime corrective closure:
+//! Milestone 6 final wire/runtime corrective closure:
 //! authoritative full-stack trajectories.
 //!
 //! Every trajectory crosses the complete Plan 129 destination stack
@@ -8,7 +8,7 @@
 //! no direct client-to-client transfer and no protocol state rebuilt
 //! merely to make the next packet acceptable.
 //!
-//! Corrective semantics proven here (Plan 130 §10):
+//! Corrective semantics proven here:
 //!
 //! - G1 fresh handshake sequence transition: SYN seq 0, SYN response
 //!   seq 0, first application data seq 1, second seq 2;
@@ -69,7 +69,7 @@ const PORT_B2: u16 = 0x13B1;
 /// Initial retransmission timeout from the streaming config.
 const INITIAL_RTO_MS: u64 = 5_000;
 
-// ---- Deterministic fixture helpers (Plan 129 topology retained) ----
+// ---- Deterministic fixture helpers ----
 
 fn peer(value: Hash) -> TunnelPeer {
     TunnelPeer::from_hash(value)
@@ -332,7 +332,7 @@ impl Side {
     }
 
     /// Inbound adapter boundary. The adapter decodes the wire ports
-    /// itself (Plan 130 §8); there is deliberately no caller-supplied
+    /// itself; there is deliberately no caller-supplied
     /// listener port parameter to misuse.
     fn receive_next_payload(
         &mut self,
@@ -589,7 +589,7 @@ fn decoded_packet(request: &TransportSendRequest) -> i2pr_proto::streaming::Stre
 
 // ---- §4 Phase A2: independent frozen semantic fixtures ----
 
-/// Frozen spec-derived simple-ACK fixture (Plan 130 Phase A2).
+/// Frozen spec-derived simple-ACK fixture.
 ///
 /// The 22-byte header is written literally from the current I2P
 /// Streaming specification field table — not produced by i2pr's
@@ -645,7 +645,7 @@ fn plan130_frozen_spec_simple_ack_fixture_classifies_and_carries_ack_through_two
     );
 }
 
-/// Frozen reference ACK/NACK expectation table (Plan 130 Phase A2).
+/// Frozen reference ACK/NACK expectation table.
 ///
 /// Derived by hand from the Java I2P `MessageInputStream.updateAcks`
 /// algorithm pinned in `specs/references/streaming-packet-wire.md`:
@@ -1606,7 +1606,7 @@ fn plan130_establishment_uses_the_production_randomized_elligator_generator() {
     // Every fresh handshake above seals its bound New Session through
     // `EciesSessionManager`, which generates ephemerals with
     // `EciesEphemeralKeypair::generate` — the production randomized-
-    // representation constructor (Plan 130 §5/§10 G7). Two fresh
+    // representation constructor. Two fresh
     // handshakes between independent destinations therefore exercise
     // randomized representatives end-to-end; neither depends on a
     // specific representative byte string.

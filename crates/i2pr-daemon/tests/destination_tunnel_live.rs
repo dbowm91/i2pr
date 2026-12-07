@@ -1,4 +1,4 @@
-//! Plan 187 live destination message-plane trajectory.
+//! Live destination message-plane trajectory.
 //!
 //! Drives the daemon-owned
 //! [`DestinationTunnelCoordinator`] end-to-end through real
@@ -406,7 +406,7 @@ impl Side {
             .dispatcher
             .pop_payload(self.identity.id())
             .expect("application payload");
-        // Plan 192: the queued Garlic Clove bytes are now the
+        // The queued Garlic Clove bytes are now the
         // i2pd-compatible 9-byte short-transport Data envelope whose
         // body is the i2pd-compatible I2CP-style Data wire shape.
         // The dispatcher surfaces the inner Data body bytes verbatim;

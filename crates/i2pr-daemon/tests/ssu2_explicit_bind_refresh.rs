@@ -1,7 +1,7 @@
-//! Plan 535 — the router must keep its own bound address counted as
+//! The router must keep its own bound address counted as
 //! reachability evidence.
 //!
-//! Plan 530 made the router record its **own** bound sockets as the
+//! Made the router record its **own** bound sockets as the
 //! explicit-bind corroboration class. The class is a **standing** fact —
 //! the socket is bound and stays bound — but the transport's model holds
 //! every signal as a timed observation, so the class **lapses** after the

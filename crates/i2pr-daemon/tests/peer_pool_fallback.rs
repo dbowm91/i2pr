@@ -1,4 +1,4 @@
-//! Plan 545's lane -- the SSU2 pool must not be floodfill-only.
+//! 'S lane -- the SSU2 pool must not be floodfill-only.
 //!
 //! The outbound SSU2 session pool's only candidate source was
 //! `select_version_gated_floodfills`

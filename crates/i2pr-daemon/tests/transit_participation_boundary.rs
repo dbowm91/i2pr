@@ -1,6 +1,6 @@
-//! Plan 492 static boundary guard for the transit participation posture.
+//! Static boundary guard for the transit participation posture.
 //!
-//! Plan 492's invariants are not only behavioural; some of them are
+//! 'S invariants are not only behavioural; some of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **Opt-in only, and default off.** The posture's switch is one boolean
@@ -23,7 +23,7 @@
 //! 6. **No secret in receipts.** A receipt carries counts only: no peer
 //!    identity, no address, no tunnel id, no key, no payload.
 //! 7. **The selection diversity is applied in the ordinary path.** The /16
-//!    rule and the per-peer participation cap come from Plan 488's policy,
+//!    rule and the per-peer participation cap come from the policy,
 //!    and a selection that is never recorded would leave the cap
 //!    advisory.
 //! 8. **The role is not advertised.** The published capability string and
@@ -346,7 +346,7 @@ fn check_receipt_has_no_identity(source: &str) -> Option<String> {
     None
 }
 
-/// Rule 7: the ordinary hop selection honours Plan 488's diversity rules.
+/// Rule 7: the ordinary hop selection honours the diversity rules.
 fn check_selection_diversity(source: &str) -> Option<String> {
     let code = code_view(source);
     for token in ["max_per_prefix16", "max_participation", "prefix16"] {

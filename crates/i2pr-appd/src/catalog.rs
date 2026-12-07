@@ -1,4 +1,4 @@
-//! Plan 369 §9 — the trusted source of launch authority.
+//! The trusted source of launch authority.
 //!
 //! # Why this is a trait with one production implementation
 //!

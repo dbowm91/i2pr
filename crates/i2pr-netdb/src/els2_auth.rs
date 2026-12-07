@@ -1,4 +1,4 @@
-//! Plan 333: per-client authorization for encrypted LeaseSet2.
+//! Per-client authorization for encrypted LeaseSet2.
 //!
 //! # The two mechanisms
 //!

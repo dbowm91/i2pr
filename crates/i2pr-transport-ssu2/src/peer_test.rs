@@ -1,4 +1,4 @@
-//! Bounded runtime-neutral SSU2 PeerTest roles and correlation (Plan 160).
+//! Bounded runtime-neutral SSU2 PeerTest roles and correlation.
 //!
 //! This module owns the session-level PeerTest state machines, not a
 //! special UDP daemon. Responsibilities follow Plan 160 §2:
@@ -101,7 +101,7 @@ pub enum PeerTestState {
     Completed,
 }
 
-/// Typed peer-test reachability outcome (Plan 160 §4).
+/// Typed peer-test reachability outcome.
 ///
 /// The policy layer consumes these with corroboration/expiry rules; a
 /// single unauthenticated datagram never confirms reachability (the
@@ -109,7 +109,7 @@ pub enum PeerTestState {
 /// The specification's peer-test result for one combination of received
 /// messages.
 ///
-/// Plan 528: the SSU2 specification states the peer-test result as a table
+/// The SSU2 specification states the peer-test result as a table
 /// over the messages Alice received -- 4, 5 and 7. The table is transcribed
 /// here as **data**, so the tree's rule is checkable against the
 /// specification rather than only against prose.
@@ -132,7 +132,7 @@ pub enum PeerTestResult {
 
 /// One row of the specification's peer-test result table.
 ///
-/// Plan 528: `msg4`, `msg5` and `msg7` are the messages Alice received.
+/// `Msg4`, `msg5` and `msg7` are the messages Alice received.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PeerTestResultRow {
     /// Alice received message 4 (the answer relayed by the introducer).
@@ -147,7 +147,7 @@ pub struct PeerTestResultRow {
 
 /// The specification's peer-test result table, transcribed.
 ///
-/// Plan 528: the rows are the specification's own, in the specification's
+/// The rows are the specification's own, in the specification's
 /// own order. The table is the tree's authority for the peer-test
 /// verdict, and a test pins it against the specification's wording.
 pub const PEER_TEST_RESULT_TABLE: [PeerTestResultRow; 8] = [
@@ -203,7 +203,7 @@ pub const PEER_TEST_RESULT_TABLE: [PeerTestResultRow; 8] = [
 
 /// Returns the specification's peer-test result for the messages received.
 ///
-/// Plan 528: the lookup is **total** -- every combination of the three
+/// The lookup is **total** -- every combination of the three
 /// messages is a row of the table, so the verdict is never guessed and
 /// never defaulted.
 pub const fn peer_test_result(msg4: bool, msg5: bool, msg7: bool) -> PeerTestResult {
@@ -590,7 +590,7 @@ pub struct PeerTestCounters {
 ///
 /// `Debug` is redacted by construction (counts only): active tests carry
 /// router hashes, nonces, endpoints, and signatures that must never
-/// appear in logs or evidence (Plan 160 §12).
+/// appear in logs or evidence.
 #[derive(Clone, Default)]
 pub struct PeerTestTable {
     entries: HashMap<u32, PeerTestEntry>,
@@ -1037,7 +1037,7 @@ impl PeerTestTable {
 
     /// Returns the current state of one test, if tracked.
     ///
-    /// Read-only diagnostics for the controlled driver (Plan 283):
+    /// Read-only diagnostics for the controlled driver:
     /// lets the orchestrator advance causally on table transitions
     /// without touching table state.
     pub fn test_state(&self, nonce: u32) -> Option<PeerTestState> {
@@ -1062,7 +1062,7 @@ impl PeerTestTable {
 mod tests {
     #[test]
     fn the_specification_result_table_is_transcribed_and_pinned() {
-        // Plan 528: the tree's peer-test verdict is the specification's own
+        // The tree's peer-test verdict is the specification's own
         // table, transcribed as data. The rows below are the
         // specification's, in its order: "4 5 7 Result".
         let rows: [(bool, bool, bool, PeerTestResult); 8] = [

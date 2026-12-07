@@ -1,4 +1,4 @@
-//! Bounded runtime-owned SSU2 UDP socket and session lifecycle (Plan 158).
+//! Bounded runtime-owned SSU2 UDP socket and session lifecycle.
 //!
 //! This module is the production adapter between the runtime-neutral
 //! `i2pr-transport-ssu2` state machines and real UDP sockets. It owns
@@ -20,7 +20,7 @@
 //! (`plans/implementation/ssu2/158-m8-ssu2-udp-runtime-and-local-session-product.md`).
 //! Classical SSU2 v2 only; no public RouterInfo advertisement, no
 //! introducer/relay roles, no endpoint migration (Plans 159-160), no
-//! router-to-router interoperability claim (Plan 161).
+//! router-to-router interoperability claim.
 //!
 //! Design notes for reviewers:
 //!
@@ -62,7 +62,7 @@
 //!   transport-neutral authenticated handoff -> caller/router dispatch)
 //!   until full production router dispatch exists.
 //! - Dial targets must be loopback literals while non-loopback SSU2
-//!   operation is unsupported (Plan 159 owns reachability). The daemon
+//!   operation is unsupported. The daemon
 //!   `[ssu2]` surface stays `enabled = false`; see
 //!   `i2pr-daemon/src/config.rs`.
 
@@ -114,7 +114,7 @@ pub const MAX_SSU2_RUNTIME_DURATION: Duration = Duration::from_secs(3_600);
 
 /// The keepalive's unanswered deadline, in intervals.
 ///
-/// Plan 522: this is the transport's own policy, read rather than
+/// This is the transport's own policy, read rather than
 /// restated, so the runtime and the transport cannot disagree about
 /// when an unanswered keepalive ends a session.
 pub const KEEPALIVE_TIMEOUT_INTERVALS: u32 =
@@ -122,7 +122,7 @@ pub const KEEPALIVE_TIMEOUT_INTERVALS: u32 =
 
 /// The keepalive interval, in milliseconds.
 ///
-/// Plan 522: this is the transport's own cadence, re-exported so the
+/// This is the transport's own cadence, re-exported so the
 /// daemon reads the one value without taking a second dependency on
 /// the transport crate.
 pub const KEEPALIVE_INTERVAL_MS: u64 = i2pr_transport_ssu2::constants::DATA_KEEPALIVE_INTERVAL_MS;
@@ -142,16 +142,16 @@ pub const SSU2_DEFAULT_MTU: u16 = 1280;
 pub const SSU2_CONFIRMED_MTU_PAYLOAD: usize = 1000;
 /// Maximum age of a RouterInfo accepted by `install_local_router_info`.
 ///
-/// Mirrors the Plan 103 `DEFAULT_MAX_AGE` window enforced by
+/// Mirrors the `DEFAULT_MAX_AGE` window enforced by
 /// `i2pr-netdb`; the constant is duplicated here because the
 /// dependency direction forbids `i2pr-runtime` from depending on
 /// `i2pr-netdb`.
 pub const LOCAL_ROUTER_INFO_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 /// Maximum future publication skew accepted by `install_local_router_info`.
-/// Mirrors the Plan 103 `DEFAULT_MAX_FUTURE_SKEW` window (see above).
+/// Mirrors the `DEFAULT_MAX_FUTURE_SKEW` window (see above).
 pub const LOCAL_ROUTER_INFO_MAX_FUTURE_SKEW_SECS: u64 = 60 * 60;
 /// Maximum encoded length accepted by `install_local_router_info`.
-/// Mirrors the Plan 103 `DEFAULT_MAX_ENCODED_LEN` bound (see above); the
+/// Mirrors the `DEFAULT_MAX_ENCODED_LEN` bound (see above); the
 /// establishment decode cap below is stricter and fires first.
 pub const LOCAL_ROUTER_INFO_MAX_ENCODED_LEN: usize = 16 * 1024;
 /// Grace period for a cached-token SessionRequest before the dial
@@ -184,7 +184,7 @@ pub const SSU2_MAX_PATH_CANDIDATES_GLOBAL: usize = 256;
 
 /// How often the path in use is asked to prove itself again.
 ///
-/// Plan 549: a validated path keeps reachability class 2 only while it is
+/// A validated path keeps reachability class 2 only while it is
 /// being re-proved, and the transport's observation TTL is 30 minutes. A
 /// ten-minute cadence leaves two further attempts inside every window, so one
 /// lost datagram cannot cost the class, and it is far below the TTL, so a
@@ -240,7 +240,7 @@ pub struct Ssu2RuntimeLimits {
     /// Maximum inbound authenticated I2NP messages awaiting dispatch.
     pub max_inbound_i2np_queue: usize,
     /// Maximum inbound authenticated relay blocks awaiting the role
-    /// owner (Plan 490).
+    /// owner.
     pub max_inbound_relay_queue: usize,
 }
 
@@ -350,7 +350,7 @@ pub struct Ssu2RuntimeDeadlines {
     pub idle: Duration,
     /// The outbound session keepalive interval.
     ///
-    /// Plan 522: `None` disables the keepalive entirely, so the
+    /// `None` disables the keepalive entirely, so the
     /// default router's wire behaviour is unchanged. When it is
     /// set, the interval must be strictly below the idle timeout:
     /// the keepalive's own unanswered deadline has to fall before
@@ -401,7 +401,7 @@ impl Ssu2RuntimeDeadlines {
         if self.dial < self.handshake {
             return Err(Ssu2RuntimeConfigError::DialShorterThanHandshake);
         }
-        // Plan 522: the keepalive's own unanswered deadline must
+        // The keepalive's own unanswered deadline must
         // fall strictly before the idle timeout.
         if let Some(keepalive) = self.keepalive {
             if keepalive.is_zero() {
@@ -420,7 +420,7 @@ impl Ssu2RuntimeDeadlines {
 
 /// The router's own reachability policy.
 ///
-/// Plan 535: the transport's model holds every reachability signal as a
+/// The transport's model holds every reachability signal as a
 /// **timed observation**, and the observation lifetime is the transport's own
 /// (`DEFAULT_OBSERVATION_TTL`). The runtime uses that value unless it is
 /// configured with another one, and the runtime then reads the lifetime back
@@ -464,7 +464,7 @@ impl Ssu2RuntimeReachability {
     }
 }
 
-/// Plan 535: whether the router's own bound-address fact must be
+/// Whether the router's own bound-address fact must be
 /// re-asserted now.
 ///
 /// The rule is **pure**, so it can be proved rather than described: the
@@ -497,13 +497,13 @@ pub struct Ssu2RuntimeConfig {
     pub deadlines: Ssu2RuntimeDeadlines,
     /// Subnet accounting policy.
     pub prefixes: IpPrefixPolicy,
-    /// The router's own reachability policy (Plan 535).
+    /// The router's own reachability policy.
     ///
     /// The observation lifetime is the transport's own by default; the
     /// runtime reads it back from the tracker's policy rather than
     /// restating it.
     pub reachability: Ssu2RuntimeReachability,
-    /// How often the path in use is asked to prove itself again (Plan 549).
+    /// How often the path in use is asked to prove itself again.
     ///
     /// The default is [`PATH_REVALIDATION_INTERVAL_MS`], which is a third of
     /// the transport's observation lifetime so one lost datagram cannot cost
@@ -526,7 +526,7 @@ pub struct Ssu2RuntimeConfig {
     /// operation is unchanged.
     pub explicit_bind_corroboration: bool,
     /// Permits publication of the router's own **bound** SSU2 address
-    /// (Plan 546).
+    ///.
     ///
     /// When false (the default) `publication_material` and
     /// [`Ssu2RuntimeService::note_explicit_bind_for_controlled_qualification`]
@@ -548,7 +548,7 @@ pub struct Ssu2RuntimeConfig {
     /// The public-address arm of `publication_material`'s reachability test is
     /// **not** relaxed by this field, and neither is the expiry test.
     pub publish_bound_address: bool,
-    /// Permits the controlled peer-test evidence path (Plan 283).
+    /// Permits the controlled peer-test evidence path.
     ///
     /// When false (default) the service ignores every inbound
     /// peer-test datagram, refuses every controlled peer-test call,
@@ -560,7 +560,7 @@ pub struct Ssu2RuntimeConfig {
     /// controlled M12 qualification path; normal operation is
     /// unchanged.
     pub controlled_peer_test: bool,
-    /// Permits the **in-band three-party peer test** (Plan 550).
+    /// Permits the **in-band three-party peer test**.
     ///
     /// The operator's existing `ssu2.peer_test` opt-in is the only gate: a
     /// second key would let an operator enable half a protocol. When false
@@ -574,7 +574,7 @@ pub struct Ssu2RuntimeConfig {
     /// private qualification profile. Disabled for ordinary router operation.
     pub qualification_observer: bool,
     /// Enables the introducer (Bob) role inside the peer/relay
-    /// coordinator (Plan 490).
+    /// coordinator.
     ///
     /// When false (default) the runtime owns a disabled introducer: every
     /// inbound Relay Request is refused with `ServiceDisabled` and no
@@ -583,7 +583,7 @@ pub struct Ssu2RuntimeConfig {
     /// (default off) is the only production gate.
     pub introducer_service: bool,
     /// Enables the requester (Alice) role inside the peer/relay
-    /// coordinator (Plan 531).
+    /// coordinator.
     ///
     /// When false (default) the runtime owns no requester path at all:
     /// the inbound hole-punch route does not exist, no relay request can
@@ -594,7 +594,7 @@ pub struct Ssu2RuntimeConfig {
     pub relay_requester: bool,
 
     /// Enables the target (Charlie) role inside the peer/relay
-    /// coordinator (Plan 532).
+    /// coordinator.
     ///
     /// When false (default) the runtime owns no target path at all: an
     /// inbound Relay Introduction is routed to the introducer's handoff
@@ -619,7 +619,7 @@ impl Ssu2RuntimeConfig {
 
 /// Returns `true` when the runtime may publish the given bound endpoint.
 ///
-/// Plan 546. This is the **single** authority for "may this socket's address
+/// This is the **single** authority for "may this socket's address
 /// appear in a RouterInfo", and both publication entry points call it:
 /// [`Ssu2RuntimeService::publication_material`] and
 /// [`Ssu2RuntimeService::note_explicit_bind_for_controlled_qualification`].
@@ -664,7 +664,7 @@ pub enum Ssu2RuntimeConfigError {
     DialShorterThanHandshake,
     /// The keepalive interval cannot fall before the idle timeout.
     ///
-    /// Plan 522: the keepalive's unanswered deadline has to be
+    /// The keepalive's unanswered deadline has to be
     /// strictly earlier than the session's own idle timeout, or
     /// the two would disagree about when a session dies.
     KeepaliveTooLong,
@@ -701,7 +701,7 @@ impl fmt::Display for Ssu2RuntimeConfigError {
 
 impl std::error::Error for Ssu2RuntimeConfigError {}
 
-/// Failure of a controlled peer-test evidence call (Plan 283).
+/// Failure of a controlled peer-test evidence call.
 ///
 /// Every variant fails closed without recording reachability evidence:
 /// refused calls never touch the tracker, and a failed exchange leaves
@@ -744,7 +744,7 @@ pub enum ControlledPeerTestError {
     ExchangeCancelled,
     /// The exchange completed but its verdict was not a confirmation.
     ///
-    /// Plan 528: the driver no longer raises this for a verdict it
+    /// The driver no longer raises this for a verdict it
     /// received -- every verdict is returned as a typed fact. The
     /// **caller** raises it when a returned verdict is not a
     /// confirmation and it therefore cannot honour the claim it asked
@@ -782,7 +782,7 @@ impl fmt::Display for ControlledPeerTestError {
 
 impl std::error::Error for ControlledPeerTestError {}
 
-/// Single-flight controlled peer-test context (Plan 283).
+/// Single-flight controlled peer-test context.
 ///
 /// Lives only while the controlled driver runs one exchange: the
 /// role/hash/endpoint bindings fixed at start plus the terminal table
@@ -853,7 +853,7 @@ pub enum Ssu2DialTargetError {
     NotLoopback,
     /// The private-LAN qualification constructor accepts RFC1918 IPv4 only.
     NotPrivateLanIpv4,
-    /// Plan 557: the public constructor accepts globally routable unicast
+    /// The public constructor accepts globally routable unicast
     /// literals only.
     NotPublicUnicast,
     /// The peer reference does not match the expected router hash.
@@ -939,7 +939,7 @@ impl Ssu2DialTarget {
         })
     }
 
-    /// Validates a direct dial target under Plan 557's operator public-dial
+    /// Validates a direct dial target under the operator public-dial
     /// authority.
     ///
     /// The constructor accepts only globally routable unicast literals: the
@@ -1074,7 +1074,7 @@ pub struct Ssu2InboundI2np {
 }
 
 /// One authenticated inbound SSU2 relay block at the transport-neutral
-/// handoff (Plan 490).
+/// handoff.
 ///
 /// The runtime decodes and authenticates the block; it never interprets
 /// the relay role. The daemon's role owner owns the disposition.
@@ -1105,7 +1105,7 @@ pub enum Ssu2RelayEvent {
     Tag(u32),
 }
 
-/// One authenticated inbound event on the **requester** side (Plan 531).
+/// One authenticated inbound event on the **requester** side.
 ///
 /// The requester's inbound events are the ones this router's **own**
 /// live relay requests attract: a Relay Response from the introducer it
@@ -1123,7 +1123,7 @@ pub enum Ssu2InboundRequesterEvent {
     HolePunch(Ssu2InboundHolePunch),
 }
 
-/// One authenticated inbound out-of-session HolePunch (Plan 531).
+/// One authenticated inbound out-of-session HolePunch.
 ///
 /// A hole punch travels **out of session**: it is sealed under the
 /// receiver's own introduction key and it names no session and no peer
@@ -1145,7 +1145,7 @@ pub struct Ssu2InboundHolePunch {
     pub message: i2pr_transport_ssu2::HolePunchMessage,
 }
 
-/// One authenticated inbound Relay Introduction (Plan 532).
+/// One authenticated inbound Relay Introduction.
 ///
 /// A Relay Introduction is addressed to **this** router: the introducer
 /// forwards it to the peer its tag named. It therefore belongs to the
@@ -1165,7 +1165,7 @@ pub struct Ssu2InboundTarget {
     pub block: i2pr_transport_ssu2::RelayIntroBlock,
 }
 
-/// The requester's state after one correlated Relay Response (Plan 531).
+/// The requester's state after one correlated Relay Response.
 ///
 /// The transport owns the state machine; the runtime names the two
 /// outcomes the requester owner acts on, so the daemon never has to
@@ -1180,7 +1180,7 @@ pub enum Ssu2RelayRequestState {
     Refused,
 }
 
-/// The reason an outbound relay hole punch could not be staged (Plan 532).
+/// The reason an outbound relay hole punch could not be staged.
 ///
 /// The vocabulary is count-only: it names no peer, no address, no key and
 /// no nonce.
@@ -1198,7 +1198,7 @@ pub enum Ssu2RelayTargetError {
     StagingRefused,
     /// The responder's token store refused the establishment token.
     ///
-    /// Plan 533. The token is issued by the runtime's **own** responder
+    /// The token is issued by the runtime's **own** responder
     /// table, and that table is the only authority on a presented token.
     /// A refusal here is a **local** condition about this router's table,
     /// never a fact about a peer.
@@ -1252,7 +1252,7 @@ impl Ssu2RelayQueueError {
 
 /// Why one relay-tag request was refused, or one tag was not recorded.
 ///
-/// Plan 524. The carriage reasons stay in [`Ssu2RelayQueueError`]: this
+/// The carriage reasons stay in [`Ssu2RelayQueueError`]: this
 /// type carries the two refusals that belong to the *request* rather than
 /// to the block's carriage -- the outstanding set's ceiling, and a tag that
 /// could not be recorded.
@@ -1288,14 +1288,14 @@ impl Ssu2TagRequestError {
     }
 }
 
-/// Plan 524: the ceiling on the peers this router has asked for a relay tag
+/// The ceiling on the peers this router has asked for a relay tag
 /// and has not yet seen the answer for.
 ///
 /// A request beyond the bound is **refused**, never queued, and never
 /// evicts an older request.
 pub const MAX_OUTSTANDING_TAG_REQUESTS: usize = 16;
 
-/// Plan 524: how long a learned relay tag stays usable, in seconds.
+/// How long a learned relay tag stays usable, in seconds.
 ///
 /// The tag itself carries no expiry. This is the router's own lifetime for
 /// a tag it learned over an authenticated session.
@@ -1309,9 +1309,9 @@ pub struct Ssu2InboundBatch {
     pub i2np: Vec<Ssu2InboundI2np>,
     /// Authenticated inbound relay blocks.
     pub relay: Vec<Ssu2InboundRelay>,
-    /// Authenticated inbound requester events (Plan 531).
+    /// Authenticated inbound requester events.
     pub requester: Vec<Ssu2InboundRequesterEvent>,
-    /// Authenticated inbound target events (Plan 532).
+    /// Authenticated inbound target events.
     pub target: Vec<Ssu2InboundTarget>,
 }
 
@@ -1373,16 +1373,16 @@ pub struct Ssu2Snapshot {
     pub relay_tags_issued: u64,
     /// Relay tags observed on an authenticated session.
     pub relay_tags_observed: u64,
-    /// Plan 524: relay-tag requests this router queued toward a peer.
+    /// Relay-tag requests this router queued toward a peer.
     pub relay_tag_requests_queued: u64,
-    /// Plan 524: relay-tag requests refused because the outstanding set was
+    /// Relay-tag requests refused because the outstanding set was
     /// at its ceiling.
     pub relay_tag_requests_refused_capacity: u64,
-    /// Plan 524: relay tags recorded as authenticated introducers.
+    /// Relay tags recorded as authenticated introducers.
     pub relay_tags_recorded: u64,
-    /// Plan 524: relay tags refused because the router never asked the peer.
+    /// Relay tags refused because the router never asked the peer.
     pub relay_tags_refused_unrequested: u64,
-    /// Plan 524: relay tags that answered an outstanding request but could
+    /// Relay tags that answered an outstanding request but could
     /// not be recorded.
     pub relay_tags_refused_record: u64,
     /// Relay blocks queued onto a live session.
@@ -1393,7 +1393,7 @@ pub struct Ssu2Snapshot {
     pub relay_blocks_refused: u64,
     /// Conservative router-level reachability state.
     pub reachability: ReachabilityState,
-    /// Plan 535: the router's own bound-address fact re-asserted, so the
+    /// The router's own bound-address fact re-asserted, so the
     /// class does not lapse while the router runs. Counts only.
     pub explicit_bind_refreshes: u64,
     /// Current pending outbound handshakes.
@@ -1410,7 +1410,7 @@ pub struct Ssu2Snapshot {
     pub local_router_info_generation: u64,
 }
 
-/// Counts-only SSU2 relay counters (Plan 499).
+/// Counts-only SSU2 relay counters.
 ///
 /// Every relay-tag request the runtime observes and every outbound relay
 /// block it refuses is counted here. No field carries a peer hash, a key, a
@@ -1447,7 +1447,7 @@ pub struct Ssu2RelayCounters {
 
 /// The form an SSU2 publication material represents.
 ///
-/// Plan 525: the router publishes **one** SSU2 address, and its shape
+/// The router publishes **one** SSU2 address, and its shape
 /// depends on the router's own posture. The form is a **value** the
 /// caller matches on, never a pair of answers the caller must reconcile
 /// and never a refusal the caller must interpret.
@@ -1469,12 +1469,12 @@ pub struct Ssu2PublicationMaterial {
     pub address: RouterAddress,
     /// The form this material represents.
     ///
-    /// Plan 525: the caller matches on this and hands the address to the
+    /// The caller matches on this and hands the address to the
     /// builder that qualifies **that** form.
     pub form: Ssu2PublicationForm,
     /// Whether the address advertises the router's **introducer role**.
     ///
-    /// Plan 526: the specification's Relay capability is the `"C"` letter
+    /// The specification's Relay capability is the `"C"` letter
     /// in the address's `caps` option. The letter is a **claim** -- a peer
     /// that reads it may ask this router to introduce a third party -- so it
     /// is carried **only** while the role is live. The caller matches on
@@ -1515,7 +1515,7 @@ pub enum Ssu2PublicationUnavailable {
     /// The bound endpoint or generated protocol address was invalid.
     InvalidPublication,
     /// No validated introducer is live, so the introducer-only address
-    /// form cannot be built (Plan 490).
+    /// form cannot be built.
     NoIntroducers,
 }
 
@@ -1629,13 +1629,13 @@ struct ActiveSession {
     /// handshake that established this session. RouterInfos are public
     /// data; later installs never mutate established sessions.
     peer_router_info: Vec<u8>,
-    /// Authenticated path-validation state (Plan 159): the validated
+    /// Authenticated path-validation state: the validated
     /// endpoint starts as the promotion address and only migrates on
     /// matching PathResponse proof.
     path: PathValidator,
     /// When the path in use may next be asked to prove itself again.
     ///
-    /// Plan 549: a validated path keeps its class only while it is being
+    /// A validated path keeps its class only while it is being
     /// re-proved, and the re-proof rides the runtime's existing maintenance
     /// pass. The instant is a local timestamp and names no peer.
     next_revalidation_ms: u64,
@@ -1719,39 +1719,39 @@ struct ServiceState {
     staged_bytes: usize,
     fault_transmits: u64,
     fault_held: Option<StagedDatagram>,
-    /// Router-level reachability policy owner (Plan 159): accumulates
+    /// Router-level reachability policy owner: accumulates
     /// privacy-safe signals (validated paths, observed addresses) into
     /// one conservative state for publication snapshots. Never sees
     /// packet or session objects.
     reachability: ReachabilityTracker,
     /// The reachability state and class count this router last reported.
     ///
-    /// Plan 549: a transition is reported only when it happens, so the log
+    /// A transition is reported only when it happens, so the log
     /// carries the *reason* a floodfill withdrew rather than a periodic poll.
-    /// Plan 552: the key is the state and the **class set**, not the count,
+    /// The key is the state and the **class set**, not the count,
     /// so a class that lapses while another arrives -- same count, different
     /// cause -- is still reported. The key is labels only: no peer, no
     /// address, no key.
     last_logged_reachability: Option<(ReachabilityState, ReachabilityClassMask)>,
-    /// Single-flight controlled peer-test exchange (Plan 283): `None`
+    /// Single-flight controlled peer-test exchange: `None`
     /// unless the controlled driver started one through
     /// `start_controlled_peer_test`.
     controlled_test: Option<ControlledPeerTestContext>,
-    /// Plan 550: the nonces of this router's own live production peer tests.
+    /// The nonces of this router's own live production peer tests.
     ///
     /// The transport's table owns the tests and their lifetimes; this set is
     /// only what lets the runtime answer "is this nonce mine?" without
     /// interpreting a role. It is bounded by the table's own global ceiling
     /// and swept by the same central poll.
     production_peer_tests: BTreeSet<u32>,
-    /// Plan 550: authenticated inbound peer-test blocks awaiting the owner.
+    /// Authenticated inbound peer-test blocks awaiting the owner.
     ///
     /// The runtime authenticates the carrier and hands the block over; the
     /// daemon owns the seven-message orchestration and every signer key. The
     /// queue is bounded by the transport's own global ceiling, and a full
     /// queue drops the oldest block and counts the drop rather than growing.
     peer_test_inbox: VecDeque<Ssu2InboundPeerTest>,
-    /// Plan 535: the families this router's own bound sockets can be
+    /// The families this router's own bound sockets can be
     /// named for, and the time the standing fact was last asserted.
     ///
     /// The explicit bind is a **standing** fact -- the socket is bound and
@@ -1761,11 +1761,11 @@ struct ServiceState {
     /// without a second lock and a second clock: the families are captured
     /// at bind time, because the runtime binds once and does not rebind.
     explicit_bind_families: BTreeSet<AddressFamily>,
-    /// Plan 535: when the standing explicit-bind fact was last asserted.
+    /// When the standing explicit-bind fact was last asserted.
     ///
     /// `None` means it was never asserted, so the re-assertion is due.
     explicit_bind_recorded_at: Option<Duration>,
-    /// Plan 524: the peers this router asked for a relay tag, and has not
+    /// The peers this router asked for a relay tag, and has not
     /// yet seen the answer for.
     ///
     /// Bounded by [`MAX_OUTSTANDING_TAG_REQUESTS`]. A tag that arrives for
@@ -1879,13 +1879,13 @@ struct ServiceCounters {
     controlled_received: AtomicU64,
     controlled_drops: AtomicU64,
     /// The router's **own** confirmed peer tests, recorded from a matched
-    /// echo (Plan 521). Distinct from `controlled_confirmed`, which mirrors
+    /// echo. Distinct from `controlled_confirmed`, which mirrors
     /// the controlled table's outcome.
     confirmed_peer_tests: AtomicU64,
     /// The measured local round-trip time of the most recent confirmed peer
     /// test, in milliseconds; zero when none has been confirmed.
     last_confirmed_peer_test_ms: AtomicU64,
-    /// Plan 535: the router's own bound-address fact re-asserted, so the
+    /// The router's own bound-address fact re-asserted, so the
     /// class does not lapse while the router runs. Counts only.
     explicit_bind_refreshes: AtomicU64,
     relay_tag_requests: AtomicU64,
@@ -1896,16 +1896,16 @@ struct ServiceCounters {
     relay_tag_refused_terminated: AtomicU64,
     relay_tag_refused_control_queue_full: AtomicU64,
     relay_tags_observed: AtomicU64,
-    /// Plan 524: relay-tag requests this router queued toward a peer.
+    /// Relay-tag requests this router queued toward a peer.
     relay_tag_requests_queued: AtomicU64,
-    /// Plan 524: relay-tag requests refused because the outstanding set was
+    /// Relay-tag requests refused because the outstanding set was
     /// at its ceiling.
     relay_tag_requests_refused_capacity: AtomicU64,
-    /// Plan 524: relay tags recorded as authenticated introducers.
+    /// Relay tags recorded as authenticated introducers.
     relay_tags_recorded: AtomicU64,
-    /// Plan 524: relay tags refused because the router never asked the peer.
+    /// Relay tags refused because the router never asked the peer.
     relay_tags_refused_unrequested: AtomicU64,
-    /// Plan 524: relay tags that answered an outstanding request but could
+    /// Relay tags that answered an outstanding request but could
     /// not be recorded.
     relay_tags_refused_record: AtomicU64,
     relay_blocks_queued: AtomicU64,
@@ -1993,7 +1993,7 @@ pub struct Ssu2SocketConfig {
     pub ipv6: Option<SocketAddr>,
 }
 
-/// Privacy-safe per-family network condition for the Plan 339 Proposal 170
+/// Privacy-safe per-family network condition for the Proposal 170
 /// selectors.
 ///
 /// Carries no address, port, endpoint, key, peer identity, or payload — only
@@ -2024,13 +2024,13 @@ pub struct Ssu2ServiceHandle {
     service: Ssu2RuntimeService,
     inbound: mpsc::Receiver<Ssu2InboundI2np>,
     relay: mpsc::Receiver<Ssu2InboundRelay>,
-    /// Plan 531: the bounded requester handoff. It is a separate
+    /// The bounded requester handoff. It is a separate
     /// channel because a hole punch names no session and no peer hash,
     /// and because a Relay Response that correlates with one of the
     /// router's own requests belongs to the requester role. It carries
     /// the same ceiling as the relay handoff.
     requester: mpsc::Receiver<Ssu2InboundRequesterEvent>,
-    /// Plan 532: the bounded target handoff. A Relay Introduction is
+    /// The bounded target handoff. A Relay Introduction is
     /// addressed to this router, so it belongs to the target role and not
     /// to the introducer's. It carries the same ceiling as the relay
     /// handoff.
@@ -2061,14 +2061,14 @@ impl Ssu2ServiceHandle {
     }
 
     /// Receives the next authenticated inbound relay block, or `None`
-    /// after service shutdown drains the handoff queue (Plan 490).
+    /// after service shutdown drains the handoff queue.
     pub async fn next_relay_event(&mut self) -> Option<Ssu2InboundRelay> {
         self.relay.recv().await
     }
 
     /// Receives the next inbound relay block without waiting.
     ///
-    /// Plan 498: the daemon's live inbound loop drains the relay handoff on
+    /// The daemon's live inbound loop drains the relay handoff on
     /// a bounded tick. `next_relay_event` awaits, and `tokio::select!` over
     /// the two handle receivers is impossible because both take `&mut self`
     /// on the same handle — so the loop needs a non-blocking pull.
@@ -2081,7 +2081,7 @@ impl Ssu2ServiceHandle {
         self.relay.try_recv().ok()
     }
 
-    /// Receives the next inbound requester event without waiting (Plan 531).
+    /// Receives the next inbound requester event without waiting.
     ///
     /// The requester's events have their own bounded handoff with the
     /// same ceiling as the relay handoff (`max_inbound_relay_queue`,
@@ -2091,7 +2091,7 @@ impl Ssu2ServiceHandle {
         self.requester.try_recv().ok()
     }
 
-    /// Receives the next inbound target event without waiting (Plan 532).
+    /// Receives the next inbound target event without waiting.
     ///
     /// The target's events have their own bounded handoff with the same
     /// ceiling as the relay handoff (`max_inbound_relay_queue`, default
@@ -2113,7 +2113,7 @@ impl Ssu2ServiceHandle {
 
 /// The messages one peer-test exchange delivered to this router.
 ///
-/// Plan 528: the specification's peer-test result table is a table over
+/// The specification's peer-test result table is a table over
 /// exactly these three messages, so the verdict is the specification's own
 /// and never a guess.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2247,7 +2247,7 @@ impl Ssu2RuntimeService {
             constants::HANDSHAKE_REPLAY_RETENTION_SECONDS,
         )
         .map_err(|_| Ssu2RuntimeConfigError::InconsistentLimits)?;
-        // Plan 535: the lifetime is the runtime's own policy parameter, and
+        // The lifetime is the runtime's own policy parameter, and
         // the tracker publishes it back to the runtime, so the expiry rule
         // keeps exactly one owner. The corroboration floor, the
         // contradiction floor and the explicit-configuration gate are the
@@ -2342,7 +2342,7 @@ impl Ssu2RuntimeService {
 
     /// Returns the router's reachability evidence.
     ///
-    /// Plan 527: the router's reachability has **one** owner -- this
+    /// The router's reachability has **one** owner -- this
     /// runtime -- and the product reads it. The evidence carries the
     /// state, the number of **distinct** corroborating classes behind it,
     /// the family's expiry and the family itself, so a reader can see how
@@ -2427,7 +2427,7 @@ impl Ssu2RuntimeService {
     /// Returns the router hashes of peers holding at least one live
     /// session link, bounded at [`MAX_SSU2_ACTIVE_CEILING`] entries.
     ///
-    /// Read-only public-data observability for the Plan 295 control
+    /// Read-only public-data observability for the control
     /// plane (`transport.ssu2.active_sessions`): peer hashes are
     /// public protocol identity already retained for link routing,
     /// never secrets. The set is point-in-time; links established or
@@ -2481,14 +2481,14 @@ impl Ssu2RuntimeService {
         let (inbound_tx, inbound_rx) =
             mpsc::channel(self.shared.config.limits.max_inbound_i2np_queue);
         let (relay_tx, relay_rx) = mpsc::channel(self.shared.config.limits.max_inbound_relay_queue);
-        // Plan 531: the requester's inbound events travel out of session
+        // The requester's inbound events travel out of session
         // or belong to one of the router's own live requests, so they
         // have their own bounded handoff. The ceiling is the relay
         // handoff's ceiling: one inbound requester queue per router,
         // never one per peer.
         let (requester_tx, requester_rx) =
             mpsc::channel(self.shared.config.limits.max_inbound_relay_queue);
-        // Plan 532: a Relay Introduction is addressed to this router, so it
+        // A Relay Introduction is addressed to this router, so it
         // belongs to the target role and not to the introducer's. It has
         // its own bounded handoff, with the relay handoff's ceiling.
         let (target_tx, target_rx) =
@@ -2572,7 +2572,7 @@ impl Ssu2RuntimeService {
                 crate::ssu2_qualification_observer::Ssu2QualificationEventKind::SocketsBound,
             );
         }
-        // Plan 530: the router's own bound sockets are the explicit-bind
+        // The router's own bound sockets are the explicit-bind
         // corroboration class, and the fact is true from the moment the bind
         // succeeds. The recorder lives in the runtime because the runtime owns
         // both the tracker and the sockets.
@@ -2629,7 +2629,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Returns the privacy-safe per-family network condition used by the
-    /// Plan 339 Proposal 170 `net.status.v6` / `net.error` / `net.testing`
+    /// Proposal 170 `net.status.v6` / `net.error` / `net.testing`
     /// selectors.
     ///
     /// Each family's effective reachability is taken from this service's own
@@ -2770,7 +2770,7 @@ impl Ssu2RuntimeService {
             .load(Ordering::Relaxed)
     }
 
-    /// Returns the counts-only relay counters (Plan 499).
+    /// Returns the counts-only relay counters.
     ///
     /// The per-reason breakdown lives here rather than in
     /// [`Ssu2Snapshot`], whose flat aggregate shape has no reason
@@ -2808,7 +2808,7 @@ impl Ssu2RuntimeService {
     }
 
     // -------------------------------------------------------------------
-    // Plan 499 — the outbound relay carriage API.
+    // The outbound relay carriage API.
     //
     // The runtime owns the session registry and the transport's bounded
     // control queue; the caller owns the block's content. The peer is
@@ -2838,7 +2838,7 @@ impl Ssu2RuntimeService {
     /// whether the *receiving* peer answers is that peer's own introducer
     /// gate (`ssu2.introducer_service`), not the requester's.
     ///
-    /// Plan 524. The peer joins the **outstanding** set, so that a tag
+    /// The peer joins the **outstanding** set, so that a tag
     /// arriving for a peer this router did not ask is refused rather than
     /// recorded. The set is bounded and a request beyond the bound is
     /// refused: it never queues and never evicts an older request.
@@ -2938,7 +2938,7 @@ impl Ssu2RuntimeService {
     /// Resolves `peer` to exactly one live link and queues one control on
     /// it.
     ///
-    /// Plan 524. The caller holds the state lock and owns the refusal
+    /// The caller holds the state lock and owns the refusal
     /// count, so the tag-request path can make the queueing and the
     /// outstanding-set update one step under one lock.
     fn queue_relay_block_on_state<F>(
@@ -2971,11 +2971,11 @@ impl Ssu2RuntimeService {
 
     /// Records one relay tag as an authenticated introducer.
     ///
-    /// Plan 524. The record's `peer_hash` and `relay_tag` are the facts
+    /// The record's `peer_hash` and `relay_tag` are the facts
     /// the SSU2 introducer tuple publishes. The record's `endpoint` and
     /// `intro_key` are **this router's own**: the SSU 1 shape published
     /// the *target's* contact material so that the introducer could reach
-    /// the target, and the SSU2 published form carries neither (Plan 523).
+    /// the target, and the SSU2 published form carries neither.
     ///
     /// The tag arrived over an authenticated session, so the session *is*
     /// the authentication and the provenance is
@@ -3035,7 +3035,7 @@ impl Ssu2RuntimeService {
     }
 
     // -------------------------------------------------------------------
-    // Plan 490 — the introducer (Bob) role, driven by the daemon's role
+    // The introducer (Bob) role, driven by the daemon's role
     // owner. The runtime owns the bounded tables and the socket; the
     // daemon owns the policy and the receipts.
     // -------------------------------------------------------------------
@@ -3048,7 +3048,7 @@ impl Ssu2RuntimeService {
     /// Returns the introducers this router has learned from authenticated
     /// sessions.
     ///
-    /// Plan 524. Read-only public protocol material: the SSU2 introducer
+    /// Read-only public protocol material: the SSU2 introducer
     /// tuple is published in the RouterInfo address, so it is public data
     /// and never a secret. The set is point-in-time, and a record that
     /// expired is not returned.
@@ -3136,7 +3136,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Handles one authenticated inbound Relay Intro for the target
-    /// (Charlie) role (Plan 531).
+    /// (Charlie) role.
     ///
     /// The transport's target table owns the correlation, the replay
     /// suppression and the forwarded-signature verification. The
@@ -3162,7 +3162,7 @@ impl Ssu2RuntimeService {
         )
     }
 
-    /// Consumes one pending relay introduction (Plan 532).
+    /// Consumes one pending relay introduction.
     ///
     /// The transport's target table owns the pending introduction, and the
     /// transport's own replay suppression is the authority on it. This
@@ -3172,7 +3172,7 @@ impl Ssu2RuntimeService {
         self.shared.peer_relay.consume_target_intro(nonce);
     }
 
-    /// Stages one outbound HolePunch for a relay introduction (Plan 532).
+    /// Stages one outbound HolePunch for a relay introduction.
     ///
     /// The datagram is built with the transport's own codec -- so the
     /// transport's state machine is used and not re-implemented -- and it
@@ -3232,7 +3232,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Issues an establishment token for the relay establishment
-    /// (Plan 533).
+    ///.
     ///
     /// The token is issued by the runtime's **own** responder table and
     /// is bound to the requester's exact source address. That table is
@@ -3303,7 +3303,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Handles one inbound Relay Response for the requester's own request
-    /// (Plan 531).
+    ///.
     ///
     /// `bob_hash` is the introducer the request named and `sender_hash`
     /// is the peer the response arrived from; the transport refuses a
@@ -3340,7 +3340,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Handles one inbound HolePunch for the requester's own request
-    /// (Plan 531).
+    ///.
     ///
     /// `true` means the punch is ready: the exchange completed, the peer
     /// is reachable **through the relay**, and the router's own inbound
@@ -3363,12 +3363,12 @@ impl Ssu2RuntimeService {
         )
     }
 
-    /// Cancels one relay request and releases its quota (Plan 531).
+    /// Cancels one relay request and releases its quota.
     pub fn cancel_relay_request(&self, nonce: u32) -> Result<(), i2pr_transport_ssu2::RelayError> {
         self.shared.peer_relay.cancel_relay_request(nonce)
     }
 
-    /// Returns the router's own bound endpoint (Plan 531).
+    /// Returns the router's own bound endpoint.
     ///
     /// The requester's Relay Request carries the router's own endpoint,
     /// and the router must name the endpoint it actually holds: a
@@ -3379,7 +3379,7 @@ impl Ssu2RuntimeService {
             .or_else(|| self.bound_endpoint(AddressFamily::Ipv6))
     }
 
-    /// Returns this router's own 32-byte hash (Plan 532).
+    /// Returns this router's own 32-byte hash.
     ///
     /// The target role's verification is bound to the target, and the
     /// target is this router, so the runtime is the one that knows the
@@ -3389,14 +3389,14 @@ impl Ssu2RuntimeService {
     }
 
     /// Builds the specification's introducer-only publication material
-    /// from the validated introducer set (Plan 490).
+    /// from the validated introducer set.
     ///
     /// The form omits host/port, publishes the introducer groups and the
     /// family capability the specification demands alongside them, and
     /// lists at most three introducers in the table's deterministic
     /// order.
     ///
-    /// Plan 525: the snapshot's **evidence** is the introducer set
+    /// The snapshot's **evidence** is the introducer set
     /// itself, so the evidence expiry is the **earliest** expiry among
     /// the introducers the form publishes. Passing the build time as the
     /// evidence expiry instead -- as this builder used to -- made the
@@ -3416,7 +3416,7 @@ impl Ssu2RuntimeService {
             return Err(Ssu2PublicationUnavailable::NoIntroducers);
         }
         let family = self.bound_family()?;
-        // Plan 526: the introducer-only form carries the **family**
+        // The introducer-only form carries the **family**
         // letter and never the role letter. The form publishes no
         // endpoint, so it is not an introducer to a peer that reads the
         // advertisement -- the reference's own peer-side check demands an
@@ -3498,7 +3498,7 @@ impl Ssu2RuntimeService {
     /// Returns the address family this router's **bound** socket
     /// represents.
     ///
-    /// Plan 525: the introducer-only form publishes a family capability,
+    /// The introducer-only form publishes a family capability,
     /// and the family must be one the router actually has a socket for.
     /// IPv4 is preferred when both are bound, because the tree's SSU2
     /// posture is IPv4-first and the form publishes exactly one family
@@ -3527,7 +3527,7 @@ impl Ssu2RuntimeService {
     /// Records one peer-test exchange's verdict into the router's
     /// reachability.
     ///
-    /// Plan 528: the verdict is the **specification's own** table,
+    /// The verdict is the **specification's own** table,
     /// transcribed as data in the transport
     /// (`i2pr_transport_ssu2::peer_test_result`). A FIREWALLED row is this
     /// router's own firewalled fact and is recorded as the firewalled
@@ -3565,7 +3565,7 @@ impl Ssu2RuntimeService {
 
     /// Records one typed peer-test outcome into the router's reachability.
     ///
-    /// Plan 528: the outcome is recorded **whole**, under its own kind.
+    /// The outcome is recorded **whole**, under its own kind.
     /// The runtime owns the router's reachability, so this is the only
     /// place a peer-test outcome becomes a reachability fact.
     pub fn note_peer_test_outcome(
@@ -3583,7 +3583,7 @@ impl Ssu2RuntimeService {
     /// Records one observed external address against the router's own
     /// bound address.
     ///
-    /// Plan 527: the observation is an authenticated peer's report of the
+    /// The observation is an authenticated peer's report of the
     /// address at which it sees this router. An agreement corroborates the
     /// router's reachability; a disagreement **contradicts** it, because
     /// the router is behind a NAT and must not publish a reachability
@@ -3630,7 +3630,7 @@ impl Ssu2RuntimeService {
                 // contradicts -- and a contradiction never also
                 // corroborates.
                 //
-                // Plan 528: the disagreement is this router's own
+                // The disagreement is this router's own
                 // **firewalled fact**: the peer sees the router at an
                 // address the router does not own, so the router is
                 // behind a NAT. It is therefore recorded as the
@@ -3657,7 +3657,7 @@ impl Ssu2RuntimeService {
 
     /// Returns the router's own bound address for a family.
     ///
-    /// Plan 527: the comparison between an observed address and the
+    /// The comparison between an observed address and the
     /// router's own address is made against the **bound** socket, not
     /// against a configured value the socket may not honour. A family
     /// with no bound socket yields `None`, and the caller refuses the
@@ -3677,7 +3677,7 @@ impl Ssu2RuntimeService {
 
     /// Returns the capability string the router publishes for itself.
     ///
-    /// Plan 526: this is the **same** value the published address carries,
+    /// This is the **same** value the published address carries,
     /// so a reader cannot see a different capability string than the one
     /// the router publishes. The family letter comes from the router's
     /// **bound** socket; the published address's own family comes from the
@@ -3696,7 +3696,7 @@ impl Ssu2RuntimeService {
     /// Returns the capability string for a family, with the role letter
     /// when the role is live.
     ///
-    /// Plan 526: the family letter comes from the router's **bound**
+    /// The family letter comes from the router's **bound**
     /// socket, and the **introducer role** letter is added **only** while
     /// the role is live. The role letter is a claim the router must be able
     /// to honour, so a router whose role owner is not running never
@@ -3731,7 +3731,7 @@ impl Ssu2RuntimeService {
 
     /// Answers which form the router publishes for **itself** now.
     ///
-    /// Plan 525: the router publishes **one** SSU2 address, and its shape
+    /// The router publishes **one** SSU2 address, and its shape
     /// depends on the router's own posture. The **direct** form -- with
     /// host and port -- is published while the router's reachability
     /// evidence admits it. When that evidence does not admit it, the
@@ -3768,7 +3768,7 @@ impl Ssu2RuntimeService {
     ///
     /// The reachability floor is `Reachable` (above-floor corroboration with fresh evidence);
     /// unknown/unreachable/expired evidence is refused. `CandidateReachable` (exactly the
-    /// corroboration floor) is refused: the Plan 159 publication builder only renders a
+    /// corroboration floor) is refused: the publication builder only renders a
     /// direct address for `Reachable`, and this bridge does not weaken that contract.
     /// Static loopback-homogeneous traffic cannot reach `Reachable` (at most the
     /// explicit-bind plus peer-observation classes); heterogeneous reference traffic or a
@@ -3818,7 +3818,7 @@ impl Ssu2RuntimeService {
             )
         };
         if reachability != ReachabilityState::Reachable || expiry <= now {
-            // Plan 549: this refusal is sampled by the floodfill eligibility
+            // This refusal is sampled by the floodfill eligibility
             // evaluation, and a class that expires *inside* this call takes the
             // state below the corroboration threshold for an instant -- long
             // enough to withdraw the role, and invisible to the transition
@@ -3853,7 +3853,7 @@ impl Ssu2RuntimeService {
         }
         let endpoint = Ssu2Endpoint::new(bound.ip(), bound.port())
             .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
-        // Plan 526: the direct form is the only form that may carry the
+        // The direct form is the only form that may carry the
         // introducer role letter, because the reference publishes the role
         // letters on the published form only
         // (`libi2pd/RouterInfo.cpp:1350`-`:1373`) and a peer that reads a
@@ -3912,7 +3912,7 @@ impl Ssu2RuntimeService {
     /// Records the router's **own** bound sockets as the explicit-bind
     /// corroboration class.
     ///
-    /// Plan 530: the transport's reachability model needs **three** distinct
+    /// The transport's reachability model needs **three** distinct
     /// supporting classes before it will say `Reachable`
     /// (`crates/i2pr-transport/src/reachability.rs:66`), and the explicit
     /// bind -- class 0 -- had exactly one recorder, which only the controlled
@@ -3955,7 +3955,7 @@ impl Ssu2RuntimeService {
                     now,
                 );
             }
-            // Plan 535: the standing fact's families and its age are the
+            // The standing fact's families and its age are the
             // re-assertion's inputs, and they are captured here, at the
             // bind, so the re-assertion needs neither the sockets lock nor
             // a second clock.
@@ -4015,7 +4015,7 @@ impl Ssu2RuntimeService {
         Ok(())
     }
 
-    /// Records the router's **own** confirmed peer test (Plan 521).
+    /// Records the router's **own** confirmed peer test.
     ///
     /// This is the production counterpart of the controlled table's outcome
     /// mirror. The controlled mirror takes its outcome from the controlled
@@ -4081,7 +4081,7 @@ impl Ssu2RuntimeService {
 
     /// Records the router's **own** firewalled indication.
     ///
-    /// Plan 527: the relay-success indication is a contradicting signal,
+    /// The relay-success indication is a contradicting signal,
     /// and the router's reachability has exactly one owner -- this
     /// runtime. The peer-relay service used to keep a second tracker for
     /// it, and that tracker was read by nothing, so the indication never
@@ -4123,7 +4123,7 @@ impl Ssu2RuntimeService {
             .load(Ordering::Relaxed)
     }
 
-    /// Starts one single-flight controlled peer-test exchange (Plan 283).
+    /// Starts one single-flight controlled peer-test exchange.
     ///
     /// Binds this service's role, the three router hashes, and the
     /// endpoint under test, then starts the role in the service-owned
@@ -4285,7 +4285,7 @@ impl Ssu2RuntimeService {
         Ok(())
     }
 
-    /// Queues one in-session Address report toward a peer (Plan 283).
+    /// Queues one in-session Address report toward a peer.
     ///
     /// The reported endpoint is not caller-chosen: it is read from the
     /// live session's observed peer address, so the report always names
@@ -4599,7 +4599,7 @@ impl Ssu2RuntimeService {
     }
 
     /// Answers one authenticated relay-tag request on the session it
-    /// arrived on (Plan 499, WP2).
+    /// arrived on.
     ///
     /// The order is fixed and fail-closed at every step:
     ///
@@ -4804,7 +4804,7 @@ impl Ssu2RuntimeService {
                 .controlled_confirmed
                 .fetch_add(1, Ordering::Relaxed);
         }
-        // Plan 527: the outcome is recorded **whole**. Recording only the
+        // The outcome is recorded **whole**. Recording only the
         // confirming kind is what kept the router's reachability from
         // ever being contradicted.
         self.record_peer_test_outcome_locked(state, outcome);
@@ -4815,7 +4815,7 @@ impl Ssu2RuntimeService {
 
     /// Records one typed peer-test outcome into the router's reachability.
     ///
-    /// Plan 527: the outcome is recorded **whole**. A contradicting
+    /// The outcome is recorded **whole**. A contradicting
     /// outcome is evidence like any other, and dropping it is what made
     /// the router publish a reachability claim it could not honour: the
     /// only tracker that received contradicting signals was one the
@@ -4873,7 +4873,7 @@ impl Ssu2RuntimeService {
     /// retain the RouterInfo they already exchanged. Each successful installation bumps the
     /// diagnostics-only generation counter; no session is re-authenticated or mutated.
     ///
-    /// Plan 520: the record may carry **no** SSU2 address. The transport's publication
+    /// The record may carry **no** SSU2 address. The transport's publication
     /// policy renders the endpoint-less form when the router's own reachability evidence
     /// does not admit a direct endpoint, and the router must not keep publishing an
     /// endpoint it can no longer justify. Every SSU2 address the record *does* carry is
@@ -4907,7 +4907,7 @@ impl Ssu2RuntimeService {
     /// address names the separately bound endpoint **and** falls inside
     /// `scope`.
     ///
-    /// Plan 496: the controlled profile keeps the historical loopback-only
+    /// The controlled profile keeps the historical loopback-only
     /// admission. The guarded operator profile admits an RFC1918 IPv4
     /// endpoint instead. The scope is supplied by the caller and is never
     /// widened here: an endpoint outside the scope is refused exactly as the
@@ -5011,7 +5011,7 @@ impl Ssu2RuntimeService {
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
         let expected_static = X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes();
-        // Plan 520: every SSU2 address the record carries must name the
+        // Every SSU2 address the record carries must name the
         // router's own bound endpoint with the router's own static and
         // intro keys. The record may carry **none**: the transport's
         // publication policy renders the endpoint-less form when the
@@ -5030,7 +5030,7 @@ impl Ssu2RuntimeService {
                     && parsed
                         .intro_key()
                         .is_some_and(|key| key.as_bytes() == self.shared.local_intro.as_bytes());
-                // Plan 526: the introducer role letter is a **claim** the
+                // The introducer role letter is a **claim** the
                 // router must be able to honour. A record that carries it
                 // while the role is not live is refused outright, so a
                 // stale letter cannot reach the wire -- and the record
@@ -5039,7 +5039,7 @@ impl Ssu2RuntimeService {
                 if parsed.capabilities().supports_relay() && !self.introducer_service_enabled() {
                     return false;
                 }
-                // Plan 525: the transport's parser refuses an address
+                // The transport's parser refuses an address
                 // carrying both a direct endpoint and introducers, so
                 // the two forms are exclusive and the classification
                 // is total.
@@ -5084,7 +5084,7 @@ impl Ssu2RuntimeService {
 }
 
 /// Returns whether a candidate local RouterInfo publication date is fresh
-/// against the Plan 103 age/skew windows mirrored in
+/// against the age/skew windows mirrored in
 /// `LOCAL_ROUTER_INFO_MAX_AGE_SECS` /
 /// `LOCAL_ROUTER_INFO_MAX_FUTURE_SKEW_SECS`. Pure and unit-testable; the
 /// caller supplies both timestamps so no clock is read inside validation.
@@ -5143,7 +5143,7 @@ impl Ssu2RuntimeService {
         let outcome = self
             .dial_ssu2_inner(target, None, timeout, cancellation)
             .await;
-        // Plan 547: the dial's own typed outcome is **reported**. The peer
+        // The dial's own typed outcome is **reported**. The peer
         // pool reports a coarser reason, and a dial that failed for want of
         // admission reads the same as a dial the peer never answered.
         match &outcome {
@@ -5167,7 +5167,7 @@ impl Ssu2RuntimeService {
     /// Dials one validated target, presenting an **explicit**
     /// establishment token.
     ///
-    /// Plan 533. The relay establishment reaches the peer that was
+    /// The relay establishment reaches the peer that was
     /// reached through a relay with a token the **responder** issued:
     /// the target's accept carries it, and the target's responder holds
     /// it in its own table, bound to this router's exact source address.
@@ -5202,7 +5202,7 @@ impl Ssu2RuntimeService {
 
     /// The one dial, with an optional explicit establishment token.
     ///
-    /// Plan 533. `explicit` is the accept's token when the relay
+    /// `Explicit` is the accept's token when the relay
     /// establishment dials the peer it reached through a relay, and
     /// `None` for every ordinary dial.
     async fn dial_ssu2_inner(
@@ -5303,7 +5303,7 @@ impl Ssu2RuntimeService {
                 expected_router_hash: target.expected_router_hash(),
                 clock: ClockSkewPolicy::handshake(),
                 local_mtu: self.shared.local_mtu,
-                // Plan 529: the initiator reports the address at which
+                // The initiator reports the address at which
                 // it sees the responder, so the responder can compare
                 // that observation with its own bound socket. The
                 // value is the dial target's address -- the address
@@ -5722,7 +5722,7 @@ fn release_active_locked(state: &mut ServiceState, record: &ActiveSession) {
     subnet_down(&mut state.active_subnet, &record.subnet);
 }
 
-/// Resolves one peer to exactly one live link (Plan 499).
+/// Resolves one peer to exactly one live link.
 ///
 /// The session registry keys live links by peer, and the generic
 /// transport manager keeps at most one active link per peer, so the
@@ -6076,7 +6076,7 @@ impl Ssu2RuntimeService {
             .idle
             .as_millis()
             .min(u128::from(u64::MAX)) as u64;
-        // Plan 522: the keepalive is an **outbound** behaviour. An
+        // The keepalive is an **outbound** behaviour. An
         // inbound session's lifetime is exactly what it was before
         // this plan, so the inbound path is untouched.
         let keepalive_interval_ms = match direction {
@@ -6098,7 +6098,7 @@ impl Ssu2RuntimeService {
             idle_timeout_ms: idle_ms,
             keepalive_interval_ms,
         };
-        // Plan 529: the handshake's Address block is the peer's
+        // The handshake's Address block is the peer's
         // authenticated observation of the address at which it sees
         // this router. It is the corroboration class the runtime could
         // not earn before: the data-phase seam existed, but no
@@ -6144,7 +6144,7 @@ impl Ssu2RuntimeService {
     ///
     /// The validated endpoint starts as the authenticated promotion
     /// address with the configured local MTU; migration afterwards
-    /// requires matching PathResponse proof (Plan 159 §2).
+    /// requires matching PathResponse proof.
     fn initial_path(&self, addr: SocketAddr) -> Option<PathValidator> {
         let endpoint = Ssu2Endpoint::from_socket_addr(addr).ok()?;
         PathValidator::new(endpoint, self.shared.local_mtu).ok()
@@ -6558,7 +6558,7 @@ impl Ssu2RuntimeService {
 
 impl Ssu2RuntimeService {
     fn responder_config(&self) -> ResponderConfig {
-        // Plan 529: the responder no longer publishes its own bound
+        // The responder no longer publishes its own bound
         // address. The specification's Address block carries the
         // address at which the **recipient** sees the **sender**, so
         // the responder's block is built from the request's source --
@@ -6576,7 +6576,7 @@ impl Ssu2RuntimeService {
 
     fn count_drop_category(&self, category: DropCategory) {
         let counters = &self.shared.counters;
-        // Plan 547: the drop is **reported**. A silent drop is exactly the
+        // The drop is **reported**. A silent drop is exactly the
         // kind of event that makes a router that is being refused look like
         // a router nobody answers, and the two have opposite causes. The
         // report carries the category only: no peer, no address, no key and
@@ -6607,7 +6607,7 @@ impl Ssu2RuntimeService {
 
     fn count_terminate_reason(&self, reason: TerminateReason) {
         let counters = &self.shared.counters;
-        // Plan 547: the termination is **reported**. Without it, a refused
+        // The termination is **reported**. Without it, a refused
         // establishment reads exactly like an establishment that was never
         // attempted, and a router that is being refused is diagnosed as a
         // router nobody answers. The report carries the reason only.
@@ -7736,10 +7736,10 @@ impl Ssu2RuntimeService {
         };
         match decision {
             Ok(PathEvent::Revalidated { endpoint }) => {
-                // Plan 549: the path **in use** proved itself again. This is
+                // The path **in use** proved itself again. This is
                 // not a migration -- the endpoint is unchanged and nothing
                 // moves -- so only the validated-path evidence is recorded.
-                // Plan 549: the class is refreshed by a genuine authenticated
+                // The class is refreshed by a genuine authenticated
                 // round trip on the path the router publishes.
                 self.record_revalidated_path_locked(state, endpoint);
                 return;
@@ -7793,7 +7793,7 @@ impl Ssu2RuntimeService {
     /// Records one re-validation of the path in use as validated-path
     /// evidence.
     ///
-    /// Plan 549: the evidence is filed under the family of the endpoint that
+    /// The evidence is filed under the family of the endpoint that
     /// proved itself and **nothing else** — one observation is one fact, so a
     /// re-validation never also records a peer test or an address
     /// observation. The endpoint is unchanged: this is not a migration, so no
@@ -7818,7 +7818,7 @@ impl Ssu2RuntimeService {
             .path_revalidations
             .fetch_add(1, Ordering::Relaxed)
             .saturating_add(1);
-        // Plan 549: without this line the probe is counted and never reported,
+        // Without this line the probe is counted and never reported,
         // so "the probe ran and was answered" is indistinguishable from "the
         // probe never ran" -- the trap Plan 545 recorded one layer down.
         tracing::info!(
@@ -7878,7 +7878,7 @@ impl Ssu2RuntimeService {
 
     /// Asks at most one session's path in use to prove itself again.
     ///
-    /// Plan 549: the probe rides this maintenance pass, so the runtime gains
+    /// The probe rides this maintenance pass, so the runtime gains
     /// no task, no timer and no socket. Exactly **one** session is probed per
     /// pass, and only when its cadence is due and it holds no probe already
     /// outstanding, so the work per pass is bounded however many sessions
@@ -8083,7 +8083,7 @@ impl Ssu2RuntimeService {
                     self.note_observed_external_address_locked(state, observed);
                 }
                 SessionEvent::PeerTest(block) => {
-                    // Plan 550: with the operator's peer-test opt-in on, the
+                    // With the operator's peer-test opt-in on, the
                     // session has already authenticated the carrier, so the
                     // block is handed to the owner that can interpret the
                     // role. The runtime never guesses it.
@@ -8100,7 +8100,7 @@ impl Ssu2RuntimeService {
                         );
                     }
                 }
-                // Plan 490: the relay blocks are authenticated by the
+                // The relay blocks are authenticated by the
                 // session before they surface here. The runtime never
                 // interprets the role; the daemon's role owner owns the
                 // disposition.
@@ -8112,7 +8112,7 @@ impl Ssu2RuntimeService {
                     });
                 }
                 SessionEvent::RelayIntro(block) => {
-                    // Plan 532: a Relay Introduction is addressed to THIS
+                    // A Relay Introduction is addressed to THIS
                     // router -- the introducer forwarded it to the peer
                     // its tag named -- so it belongs to the target role
                     // and not to the introducer's. The route exists only
@@ -8135,7 +8135,7 @@ impl Ssu2RuntimeService {
                     }
                 }
                 SessionEvent::RelayResponse(block) => {
-                    // Plan 531: a Relay Response that correlates with one
+                    // A Relay Response that correlates with one
                     // of this router's own live relay requests belongs to
                     // the requester role, not to the introducer role. The
                     // correlation is by nonce, exactly as the transport's
@@ -8162,16 +8162,16 @@ impl Ssu2RuntimeService {
                         });
                     }
                 }
-                // Plan 499 (WP2): a peer asked this router for a relay
+                // (WP2): a peer asked this router for a relay
                 // tag. The tag is minted, bound to the session peer and
                 // answered on the same session; nothing about the
                 // requester is taken from the request itself.
                 SessionEvent::RelayTagRequest => {
                     self.answer_relay_tag_request(state, &link_id, &peer, now_secs);
                 }
-                // Plan 499 (WP2): this router learned a tag from a peer.
+                // (WP2): this router learned a tag from a peer.
                 //
-                // Plan 524. A `Tag` is the answer to *this router's own*
+                // A `Tag` is the answer to *this router's own*
                 // request, so the event is **recorded** here as an
                 // authenticated introducer. A tag for a peer this router
                 // did **not** ask is refused -- a peer may send the block
@@ -8181,7 +8181,7 @@ impl Ssu2RuntimeService {
                 //
                 // The event still reaches the relay handoff: the handoff
                 // is the runtime's public authenticated-event channel, and
-                // Plan 499's live-mesh evidence reads the minted tag
+                // 'S live-mesh evidence reads the minted tag
                 // there. The **daemon's drain** is what no longer hands it
                 // to the introducer role owner, so an answer to the
                 // router's own request is no longer counted as one of the
@@ -8358,7 +8358,7 @@ impl Ssu2RuntimeService {
             .iter()
             .find(|(_, record)| record.session.matches_inbound(bytes))
             .map(|(id, _)| *id);
-        // Plan 524: the router's own bound endpoint, for the introducer
+        // The router's own bound endpoint, for the introducer
         // record's contact material. It is read from the datagram's own
         // local address, so no lock is taken while the state lock is held.
         let local_endpoint = local_addr.and_then(|addr| Ssu2Endpoint::from_socket_addr(addr).ok());
@@ -8467,7 +8467,7 @@ impl Ssu2RuntimeService {
             );
             return batch;
         }
-        // Plan 531: the requester side of the SSU2 relay protocol. A
+        // The requester side of the SSU2 relay protocol. A
         // hole punch travels **out of session**: it is sealed under the
         // receiver's own introduction key and it names neither a session
         // nor a peer hash, so it cannot ride the session-shaped relay
@@ -8493,12 +8493,12 @@ impl Ssu2RuntimeService {
                 return batch;
             }
         }
-        // Controlled peer-test out-of-session ingress (Plan 283): only
+        // Controlled peer-test out-of-session ingress: only
         // when permitted. Parse-only with the local intro key; wrong
         // keys and garbage fall through to the cheap-drop below, and a
         // parsed block is routed without ever emitting a response.
         if self.shared.config.controlled_peer_test || self.shared.config.peer_test {
-            // Plan 550: admission is spent before any parsing, in both
+            // Admission is spent before any parsing, in both
             // postures, so an unauthenticated flood never reaches crypto or a
             // table.
             if !self.shared.peer_relay.check_admission(source.ip(), now_ms) {
@@ -8561,7 +8561,7 @@ impl Ssu2RuntimeService {
                 expected_router_hash: entry.target.expected_router_hash(),
                 clock: ClockSkewPolicy::handshake(),
                 local_mtu: self.shared.local_mtu,
-                // Plan 529: the same observation as the direct dial
+                // The same observation as the direct dial
                 // path, built from the same dial target.
                 remote_address: Ssu2Endpoint::from_socket_addr(entry.target.address()).ok(),
             };
@@ -8677,7 +8677,7 @@ impl Ssu2RuntimeService {
         state.pending_outbound.insert(key, entry);
     }
 
-    /// Plan 535: re-asserts the router's own bound-address fact.
+    /// Re-asserts the router's own bound-address fact.
     ///
     /// The explicit bind is a **standing** fact -- the socket is bound and
     /// stays bound -- but the reachability model holds it as a timed
@@ -8720,14 +8720,14 @@ impl Ssu2RuntimeService {
     /// resends, and token-table expiry. Returns handoff messages for
     /// delivery after the lock releases.
     fn drive_timeouts_locked(&self, state: &mut ServiceState) -> Ssu2InboundBatch {
-        // Plan 535: the standing explicit-bind fact is re-asserted on the
+        // The standing explicit-bind fact is re-asserted on the
         // runtime's existing maintenance pass.
         self.refresh_explicit_bind_locked(state);
-        // Plan 549: the path in use is re-proved on the same pass, so a
+        // The path in use is re-proved on the same pass, so a
         // healthy session keeps its validated-path class instead of decaying
         // to the corroboration floor when the observation TTL lapses.
         self.drive_path_revalidations_locked(state);
-        // Plan 549: whatever moved the state, the transition is reported here
+        // Whatever moved the state, the transition is reported here
         // as well, so a lapse no probe caused is still explained.
         self.log_reachability_transition(state);
         let batch = Ssu2InboundBatch::default();
@@ -9029,7 +9029,7 @@ impl Ssu2RuntimeService {
                 if let Some(at) = record.path.next_deadline_ms() {
                     earliest = earliest.min(at);
                 }
-                // Plan 549: the next re-validation of the path in use is a
+                // The next re-validation of the path in use is a
                 // scheduler deadline like any other. Without it an idle
                 // session would sleep past its own cadence, and the probe
                 // would only ever fire when other traffic happened to wake
@@ -9050,7 +9050,7 @@ impl Ssu2RuntimeService {
                 }
             }
         }
-        // Plan 550: a live peer test is a scheduler deadline like any other.
+        // A live peer test is a scheduler deadline like any other.
         // Without this an idle session would sleep past the test's own expiry,
         // and the entry would only be released when unrelated traffic happened
         // to wake the loop.
@@ -9068,7 +9068,7 @@ impl Ssu2RuntimeService {
 }
 
 /// One authenticated inbound peer-test block the runtime surfaced to its owner
-/// (Plan 550).
+///.
 ///
 /// The runtime authenticates the carrier and applies admission; it never
 /// interprets the peer-test role. The daemon owns the seven-message
@@ -9088,7 +9088,7 @@ pub struct Ssu2InboundPeerTest {
     pub block: PeerTestBlock,
 }
 
-/// How one inbound peer-test block reached the router (Plan 550).
+/// How one inbound peer-test block reached the router.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PeerTestIngressKind {
     /// Carried as a Data block on a live session.
@@ -9102,7 +9102,7 @@ pub enum PeerTestIngressKind {
     OutOfSession,
 }
 
-/// Why one production peer-test operation was refused (Plan 550).
+/// Why one production peer-test operation was refused.
 ///
 /// Count-only vocabulary: it names no peer, no address, no nonce and no key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -9142,7 +9142,7 @@ impl ProductionPeerTestError {
 }
 
 impl Ssu2RuntimeService {
-    /// Starts one production peer-test entry in the caller's role (Plan 550).
+    /// Starts one production peer-test entry in the caller's role.
     ///
     /// The bindings are enforced, not advisory: the role's own hash must be
     /// this router's, and an Alice test may only attest an endpoint this router
@@ -9233,7 +9233,7 @@ impl Ssu2RuntimeService {
 
     /// Verifies the signature a peer carried in a peer-test block.
     ///
-    /// Plan 550: a helper answers a **claim**, so the claim is checked before
+    /// A helper answers a **claim**, so the claim is checked before
     /// the answer is signed. Charlie receives Bob's Msg 2 carrying Alice's
     /// signature and must verify it against Alice's key from a validated
     /// record; a router that signed first and verified never would be
@@ -9499,7 +9499,7 @@ impl Ssu2RuntimeService {
             .unwrap_or(false)
     }
 
-    /// Returns this router's own bound endpoint for a family (Plan 550).
+    /// Returns this router's own bound endpoint for a family.
     ///
     /// The peer test must name the address it is testing, and it has to be able
     /// to do so **before** reachability is proven -- so publication material is
@@ -9944,7 +9944,7 @@ impl Ssu2RuntimeService {
         let mut buffer = vec![0_u8; 2048];
         let local_addr = socket.local_addr().ok();
         loop {
-            // Plan 550: one central poll owns every peer-test deadline.
+            // One central poll owns every peer-test deadline.
             // There is no task and no timer per test; the sweep also releases
             // the local nonces of tests the table has already dropped.
             if self.shared.config.peer_test {
@@ -10112,7 +10112,7 @@ impl Ssu2LinkHandle {
 mod tests {
     use super::*;
 
-    /// Plan 499: the peer-to-link resolution refuses an ambiguous peer
+    /// The peer-to-link resolution refuses an ambiguous peer
     /// rather than guessing which live session to carry a block on.
     ///
     /// The live two-link case cannot be built with the local harness: the
@@ -10142,7 +10142,7 @@ mod tests {
         );
     }
 
-    /// Plan 499: the transport's session errors map onto the runtime's
+    /// The transport's session errors map onto the runtime's
     /// carriage refusals, and anything unexpected fails closed.
     #[test]
     fn relay_session_errors_map_onto_carriage_refusals() {
@@ -10303,7 +10303,7 @@ mod tests {
 
     #[test]
     fn the_keepalive_deadline_is_refused_when_it_cannot_fall_before_the_idle_timeout() {
-        // Plan 522: the keepalive's unanswered deadline is three intervals,
+        // The keepalive's unanswered deadline is three intervals,
         // and it must fall **strictly** before the session's idle timeout.
         // The two would otherwise disagree about when a session dies: the
         // keepalive refreshes the session's send timestamp, and the idle
@@ -10434,7 +10434,7 @@ mod tests {
         ));
     }
 
-    // -- Plan 498 non-blocking relay accessor ---------------------------
+    // -- Non-blocking relay accessor ---------------------------
     //
     // The daemon's live inbound loop pulls the runtime's relay handoff on
     // a bounded tick, because the two handoff receivers live behind one
@@ -10523,7 +10523,7 @@ mod tests {
         assert!(handle.try_next_relay_event().is_none());
     }
 
-    // -- Plan 159 real-UDP path-validation acceptance -------------------
+    // -- Real-UDP path-validation acceptance -------------------
     //
     // Two live services drive authenticated sessions over real
     // loopback datagrams while a raw third socket plays the
@@ -11369,9 +11369,9 @@ mod tests {
             .service
             .note_explicit_bind_for_controlled_qualification()
             .expect("record loopback bind");
-        // The pair yields exactly the corroboration floor: the Plan 159 builder still
+        // The pair yields exactly the corroboration floor: the builder still
         // requires above-floor `Reachable` for a direct address, so loopback-homogeneous
-        // evidence stops here by design (Plan 282 stop condition 5).
+        // evidence stops here by design.
         {
             let state = qualified.service.shared.state.lock().expect("state");
             assert_eq!(
@@ -11697,7 +11697,7 @@ mod tests {
         shutdown_path_fixture(b).await;
         shutdown_path_fixture(c).await;
     }
-    /// Plan 339: the accessor reports the honest baseline for a router that
+    /// The accessor reports the honest baseline for a router that
     /// has bound IPv4 and made no reachability observation at all, and never
     /// leaks the IPv4 family's state onto IPv6.
     #[tokio::test]
@@ -11773,7 +11773,7 @@ mod tests {
         assert!(report.joined() >= 1, "loop task joined");
     }
 
-    /// Plan 339: an unstarted service reports neither family as configured,
+    /// An unstarted service reports neither family as configured,
     /// so a composition that never bound a socket cannot claim a status.
     #[test]
     fn network_condition_on_an_unstarted_service_makes_no_claim() {

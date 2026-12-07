@@ -1,4 +1,4 @@
-//! Plan 176 HTTP/1.1 request-head parser.
+//! HTTP/1.1 request-head parser.
 //!
 //! Reads a complete request-line plus header section from a bounded
 //! byte buffer. Every length, count, and value has a hard ceiling
@@ -11,7 +11,7 @@
 //!   header section;
 //! - rejects NUL and any control bytes in field names/values;
 //! - rejects obs-fold (line continuation with leading whitespace)
-//!   rather than normalize it (Plan 176 §3.1 explicit-reject rule);
+//!   rather than normalize it;
 //! - rejects field names that are empty, contain `:`, or carry
 //!   trailing whitespace;
 //! - rejects duplicate `Host` authorities that disagree;

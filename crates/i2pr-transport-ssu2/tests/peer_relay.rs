@@ -1,7 +1,7 @@
-//! Plan 160 sealed-packet trajectories for PeerTest and relay.
+//! Sealed-packet trajectories for PeerTest and relay.
 //!
 //! Two paired [`Ssu2Session`] endpoints (same Noise-dance helper as
-//! the Plan 159 path suite) exchange byte-identical wire datagrams
+//! the path suite) exchange byte-identical wire datagrams
 //! carrying in-session RelayRequest/RelayResponse/RelayIntro and
 //! PeerTest blocks. The harness feeds the decoded full-block
 //! [`SessionEvent`]s into the runtime-neutral tables
@@ -15,7 +15,7 @@
 //! intro-key AEAD codecs directly (no session), mirroring the runtime's
 //! out-of-session path. Publication and reachability integration close
 //! the loop without sockets; real-UDP NAT-like acceptance lives in
-//! `i2pr-runtime` (Plan 160 §8).
+//! `i2pr-runtime`.
 
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -707,7 +707,7 @@ fn introducer_records_feed_publication_and_expire_cleanly() {
     let validated = table.validated_introducers(NOW_SECS);
     assert_eq!(validated.len(), 1);
     // Publication with validated introducers renders the introducer-only
-    // form (Plan 490): an address that publishes introducers omits
+    // form: an address that publishes introducers omits
     // host/port and carries the family capability the specification
     // demands alongside them. Without opt-in it fails closed.
     let caps = Ssu2Capabilities::empty();
@@ -791,7 +791,7 @@ fn reachability_consumes_typed_outcomes_conservatively() {
     assert_eq!(tracker.state(), ReachabilityState::Reachable);
     // Contradictory mismatch downgrades without last-write-wins flip.
     //
-    // Plan 528: the contradiction floor is separate from the
+    // The contradiction floor is separate from the
     // corroboration floor, so one distinct contradicting class takes the
     // router off `ObservedUnconfirmed`. A bare disagreement is not a
     // firewalled verdict, so the router is `Unreachable` -- it never
@@ -816,7 +816,7 @@ fn reachability_consumes_typed_outcomes_conservatively() {
     assert_eq!(tracker.state(), ReachabilityState::Unreachable);
     // A firewalled verdict signals firewalled, never direct.
     //
-    // Plan 528: the specification's peer-test result table concludes
+    // The specification's peer-test result table concludes
     // FIREWALLED from one peer test, and so does the pinned reference, so
     // the verdict alone is enough; the relay-success indication is a
     // second, independent route to the same state.

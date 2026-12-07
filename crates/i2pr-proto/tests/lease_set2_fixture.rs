@@ -1,4 +1,4 @@
-//! Plan 119 LeaseSet2 fixture coverage.
+//! LeaseSet2 fixture coverage.
 //!
 //! The tests below build an ordinary online-signed published
 //! Standard LeaseSet2 from a deterministic Ed25519/X25519 bundle, encode
@@ -188,7 +188,7 @@ fn database_store_type_3_envelope_short_transport_round_trips() {
 
 #[test]
 fn database_store_type_5_is_a_first_class_encrypted_lease_set2_record() {
-    // Plan 332 supersedes the earlier deferral: type 5 now decodes into the
+    // Supersedes the earlier deferral: type 5 now decodes into the
     // structural `EncryptedLeaseSet2` layer-0 codec instead of an opaque
     // payload. The record is still opaque in the sense that matters — its
     // ciphertext is never interpreted at this layer — but its framing, flag

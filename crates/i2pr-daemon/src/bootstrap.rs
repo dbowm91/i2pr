@@ -1,7 +1,7 @@
-//! Plan 106 daemon bootstrap state machine.
+//! Daemon bootstrap state machine.
 //!
 //! The bootstrap state machine owns the bounded startup/readiness
-//! pipeline for the `i2pr` daemon. It composes the Plan 103/104/105
+//! pipeline for the `i2pr` daemon. It composes the 
 //! surfaces (`RouterInfoStore`, `LocalRouterInfoBuilder`,
 //! `ReseedSignerTrustSet`) without owning a runtime, sockets, or
 //! tunnels. It exposes:
@@ -10,7 +10,7 @@
 //! - a [`BootstrapPolicy`] for cache-sufficient/reseed-required
 //!   thresholds;
 //! - a [`Bootstrap`] owner that runs cache + optional reseed through
-//!   the Plan 104 composition owner and produces a sanitized
+//!   the composition owner and produces a sanitized
 //!   [`BootstrapReport`];
 //! - privacy-safe [`BootstrapSnapshot`] diagnostics for the daemon
 //!   service graph;
@@ -43,7 +43,7 @@ use thiserror::Error;
 use crate::config::{Config, ReseedConfig, ReseedSourceConfig};
 
 /// Maximum byte count for a single reseed bundle acquisition. The
-/// hard ceiling matches the Plan 104 SU3 single-file cap and stops
+/// hard ceiling matches the SU3 single-file cap and stops
 /// runaway allocations regardless of operator configuration.
 pub const MAX_RESEED_BYTES_HARD: usize = 16 * 1024 * 1024;
 const MAX_RESEED_SIGNER_CERTIFICATE_BYTES: usize = 64 * 1024;
@@ -143,7 +143,7 @@ impl BootstrapPolicy {
 
 /// Typed reason a configured reseed anchor failed the trust rules.
 ///
-/// Plan 551: the anchor audit and `build_trust_set` share **one**
+/// The anchor audit and `build_trust_set` share **one**
 /// verification rule, so an anchor the pre-flight refuses can never be
 /// admitted at start-up and vice versa. Each reason is a stable label the
 /// operator can act on; none of them carries a path, a key or a payload.
@@ -201,7 +201,7 @@ pub struct AnchorRefusalCount {
 
 /// Typed refusal of the router's **participation claim**.
 ///
-/// Plan 551: this is a claim gate, not a listener gate. A router whose
+/// This is a claim gate, not a listener gate. A router whose
 /// validated peer set is empty still starts, still binds its configured
 /// loopback listeners, and still answers its operator surfaces; it simply
 /// does not represent itself as a participant of a network it cannot see.
@@ -304,7 +304,7 @@ pub struct BootstrapSnapshot {
     pub last_reseed_summary: Option<ReseedSummary>,
     /// Reseed anchors the operator configured, one per `[[reseed.sources]]`.
     ///
-    /// Plan 551: the audit is per bootstrap run and is reported with the
+    /// The audit is per bootstrap run and is reported with the
     /// snapshot, so an operator sees whether the anchor set is empty, which
     /// anchors verified, and why the rest did not — before and after the
     /// router ever makes a network call.
@@ -323,7 +323,7 @@ pub struct BootstrapSnapshot {
 impl BootstrapSnapshot {
     /// The router's participation posture implied by this snapshot.
     ///
-    /// Plan 551: the posture is **derived**, never stored, so it cannot go
+    /// The posture is **derived**, never stored, so it cannot go
     /// stale against the counts it rests on.
     pub fn participation(&self) -> ParticipationPosture {
         ParticipationPosture::from_snapshot(self)
@@ -443,7 +443,7 @@ impl Bootstrap {
 
     /// Borrows the bounded NetDB mutably.
     ///
-    /// Plan 513: the live NetDB discovery spine's RouterInfo-kind lookup
+    /// The live NetDB discovery spine's RouterInfo-kind lookup
     /// inserts the signed record it resolved into this store, so the peer
     /// the exploration named becomes a peer the router can ask. The caller
     /// holds the bootstrap lock, so the store is never mutated concurrently.
@@ -454,7 +454,7 @@ impl Bootstrap {
     /// Prunes the store with the supplied retention window and returns the
     /// number of records removed.
     ///
-    /// Plan 507: the bootstrap's store is the router's NetDB. It is fed by
+    /// The bootstrap's store is the router's NetDB. It is fed by
     /// every accepted unsolicited `DatabaseStore` and by the reseed
     /// pipeline, and `RouterInfoStore::insert` **refuses** at the quota and
     /// never evicts -- so a NetDB that filled up would refuse every new
@@ -476,7 +476,7 @@ impl Bootstrap {
 
     /// Returns one peer's signing key from its **validated** RouterInfo.
     ///
-    /// Plan 498: the SSU2 introducer (Bob) role owner must never trust a key
+    /// The SSU2 introducer (Bob) role owner must never trust a key
     /// that arrived on the wire. The key comes from a RouterInfo this NetDB
     /// already validated — `RouterInfoStore` admits only
     /// `ValidatedRouterInfo`, and there is no unchecked insert path.
@@ -527,7 +527,7 @@ impl Bootstrap {
 
     /// Returns the floodfill advertisers the NetDB holds.
     ///
-    /// Plan 541: the group provider's bounded snapshot is a **different**
+    /// The group provider's bounded snapshot is a **different**
     /// set -- the first records in router-hash order -- and the router's
     /// floodfill selection needs the **advertisers** themselves. A bound that
     /// is right for one consumer must not silently narrow another's
@@ -544,7 +544,7 @@ impl Bootstrap {
     /// Returns the current snapshot.
     ///
     /// The snapshot is the **result of the last pipeline operation**, not a
-    /// live view: the pipeline run, the reseed ingest and Plan 507's prune
+    /// live view: the pipeline run, the reseed ingest and the prune
     /// refresh it, and nothing else does. A reader that needs the *live*
     /// peer-set fact asks the participation posture below, which reads the
     /// store directly.
@@ -554,7 +554,7 @@ impl Bootstrap {
 
     /// Returns the router's **live** participation posture.
     ///
-    /// Plan 551: discovery and unsolicited DatabaseStore inserts grow the
+    /// Discovery and unsolicited DatabaseStore inserts grow the
     /// validated set after the pipeline has finished, so a posture frozen at
     /// the last refresh would keep a router that has peers from ever
     /// claiming them. This reads the store's own statistics instead: one
@@ -614,7 +614,7 @@ impl Bootstrap {
             };
         }
         self.snapshot.state = final_state;
-        // Plan 551: the anchor audit runs once, after the pipeline, on the
+        // The anchor audit runs once, after the pipeline, on the
         // same configured set the trust rules admit. It makes no network
         // call and writes nothing; it is what makes "no peer set" explainable
         // as "no anchor" rather than as a silent empty NetDB.
@@ -669,7 +669,7 @@ impl Bootstrap {
     }
 
     fn compute_state(&mut self, policy: BootstrapPolicy) -> BootstrapState {
-        // Plan 538: the statistics are computed **once**. The snapshot
+        // The statistics are computed **once**. The snapshot
         // carries the same numbers, so the decision below and the snapshot
         // can never disagree.
         let stats = self.store.stats();
@@ -785,7 +785,7 @@ impl Bootstrap {
 
     /// Refreshes the snapshot from the statistics the caller computed.
     ///
-    /// Plan 538: the caller computes the statistics **once** and passes them
+    /// The caller computes the statistics **once** and passes them
     /// in, so the snapshot's counts and the caller's counts are the same
     /// numbers by construction and no operation computes them twice.
     fn refresh_snapshot(&mut self, stats: RouterInfoStoreStats) {
@@ -813,7 +813,7 @@ impl Bootstrap {
     }
 
     /// Convenience accessor used by integration tests for the number
-    /// of inserted remote RouterInfos that the Plan 104 cache loader
+    /// of inserted remote RouterInfos that the cache loader
     /// counted during the last run.
     pub fn cache_inserted(&self) -> usize {
         self.cache_report
@@ -836,7 +836,7 @@ struct VerifiedAnchor {
 
 /// Verifies one configured anchor certificate against the trust rules.
 ///
-/// Plan 551: this is the **one** rule. `build_trust_set` admits anchors
+/// This is the **one** rule. `build_trust_set` admits anchors
 /// with it at start-up, and `audit_reseed_anchors` reports them with it, so
 /// the pre-flight an operator runs and the admission the router performs
 /// can never disagree. Bounded, symlink-refusing, DER-only and pinned to the
@@ -888,7 +888,7 @@ fn verify_anchor_certificate(source: &ReseedSourceConfig) -> Result<VerifiedAnch
 
 /// Audits the configured reseed anchors without touching the network.
 ///
-/// Plan 551 §6: the operator's counters are *anchors configured*,
+/// The operator's counters are *anchors configured*,
 /// *validated* and *refused by reason*, and they are reported by the
 /// snapshot the router already publishes. The audit makes no network call,
 /// writes nothing, and holds no lock — it is a bounded read of the
@@ -927,10 +927,10 @@ pub fn audit_reseed_anchors(
     (verified, sources.len(), counts)
 }
 
-/// Loads the Plan 104 signer trust set from the configured
+/// Loads the signer trust set from the configured
 /// certificate paths.
 ///
-/// Plan 551: every anchor is admitted through `verify_anchor_certificate`,
+/// Every anchor is admitted through `verify_anchor_certificate`,
 /// the same rule the operator's `reseed-anchors verify` pre-flight reports
 /// with. A refusal keeps its typed reason and is mapped to the historical
 /// `ReseedTrustSet` error so existing callers observe the same contract.
@@ -1082,7 +1082,7 @@ mod tests {
         assert_eq!(bootstrap.snapshot().record_count, 0);
     }
 
-    /// Plan 498: the introducer role owner's resolver answers **only**
+    /// The introducer role owner's resolver answers **only**
     /// from the NetDB's validated store.
     #[test]
     fn a_validated_peer_yields_its_signing_key_and_an_unknown_peer_yields_none() {
@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(snapshot.len(), MAX_GROUP_PROVIDER_ROUTER_INFOS);
     }
 
-    /// Plan 551 §10 negative row: an empty anchor set is a typed refusal
+    /// Negative row: an empty anchor set is a typed refusal
     /// that is counted, and it is **not** a listener gate.
     #[test]
     fn an_empty_anchor_set_refuses_participation_without_failing_start() {
@@ -1262,7 +1262,7 @@ mod tests {
         assert_eq!(posture.validated_peers(), 1);
     }
 
-    /// Plan 551 §7 WP2: one rule. The audit and the trust set must agree on
+    /// One rule. The audit and the trust set must agree on
     /// every anchor, and the audit must name the reason admission refuses.
     #[test]
     fn the_audit_uses_the_same_rule_the_trust_set_uses() {

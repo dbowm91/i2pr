@@ -1,8 +1,8 @@
-//! Plan 168 typed I2CP message/data-plane surface.
+//! Typed I2CP message/data-plane surface.
 //!
 //! The Plan 168 data plane adds typed actions, an outcome vocabulary,
 //! and the bounded runtime-neutral helpers that compose with the
-//! Plan 165/166 connection/session/destination surface:
+//! connection/session/destination surface:
 //!
 //! - [`I2cpMessageOutcome`] — the bounded set of router-side outcomes
 //!   the I2CP server translates into [`MessageStatusCode`] values. The
@@ -175,7 +175,7 @@ impl I2cpMessageOutcome {
     }
 }
 
-/// One typed I2CP action emitted by the Plan 168 data plane. The
+/// One typed I2CP action emitted by the data plane. The
 /// `EnqueueOutboundPayload` and `DeliverInboundPayload` variants
 /// project the application-message direction; the
 /// `ResolveDestinationLookup` variant projects the lookup path.
@@ -368,13 +368,13 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------
-// Plan 168 bounded runtime-neutral helpers.
+// Bounded runtime-neutral helpers.
 //
 // The Plan 168 daemon uses these tables to track per-session status
 // correlations and inbound payload frames without owning a runtime or
 // sockets. The tables are deliberately minimal: the daemon is
 // responsible for draining them onto the wire and for mapping them
-// into the Plan 167 / Plan 166 destination state on cleanup.
+// into the / Plan 166 destination state on cleanup.
 // ---------------------------------------------------------------------
 
 /// One pending status correlation keyed by the router-assigned

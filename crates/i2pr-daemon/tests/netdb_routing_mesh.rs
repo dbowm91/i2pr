@@ -1,4 +1,4 @@
-//! Plan 489 private controlled-mesh lane.
+//! Private controlled-mesh lane.
 //!
 //! The mesh holds six peers:
 //!

@@ -1,6 +1,6 @@
 //! Runtime-neutral tunnel roles for the local data plane.
 //!
-//! Plan 116 §17-§24 own the in-process role composition that drives
+//! §24 own the in-process role composition that drives
 //! a deterministic outbound tunnel chain and a deterministic
 //! outbound-to-inbound exploratory pair. The roles emit semantic
 //! router-delivery actions; a later runtime/composition layer
@@ -482,7 +482,7 @@ impl ParticipantState {
         }
         let (iv, ciphertext) = split_cell(cell);
         let token = DuplicateToken::compute(&iv, &ciphertext);
-        // Plan 130 §9: an exact cell replay is rejected by the live
+        // An exact cell replay is rejected by the live
         // duplicate window instead of being forwarded again.
         if !self.duplicates.observe(token)? {
             return Err(TunnelRoleError::DuplicateCell);
@@ -659,7 +659,7 @@ impl OutboundEndpointRole {
         let _ = previous_peer;
         let (iv, ciphertext) = split_cell(cell);
         let token = DuplicateToken::compute(&iv, &ciphertext);
-        // Plan 130 §9: an exact cell replay is rejected by the live
+        // An exact cell replay is rejected by the live
         // duplicate window instead of being reassembled again.
         if !self.duplicates.observe(token)? {
             return Err(TunnelRoleError::DuplicateCell);
@@ -832,7 +832,7 @@ pub struct InboundGatewayRole {
     expires_at_ms: u64,
     /// Next fragment message id for this role instance.
     ///
-    /// Plan 260 corrective: IBGW fragmentation must not reuse the
+    /// Corrective: IBGW fragmentation must not reuse the
     /// constant `message_id: 1` across ingresses, or concurrent
     /// fragmented ingresses to the same downstream reassembler
     /// can cross-assemble. The counter is per-role state (no
@@ -924,7 +924,7 @@ impl InboundGatewayRole {
         let iv = fresh_iv(rng)?;
         let header = TunnelPayloadHeader {
             delivery: DeliveryInstruction::Local,
-            // Plan 260 corrective: per-role fragment id, not the
+            // Corrective: per-role fragment id, not the
             // historical constant `1`.
             message_id: self.claim_fragment_id(rng),
             expiration_ms: 0,
@@ -975,7 +975,7 @@ impl InboundGatewayRole {
         }
         let header = TunnelPayloadHeader {
             delivery: DeliveryInstruction::Local,
-            // Plan 260 corrective: per-role fragment id, not the
+            // Corrective: per-role fragment id, not the
             // historical constant `1`.
             message_id: self.claim_fragment_id(rng),
             expiration_ms: 0,
@@ -1127,7 +1127,7 @@ impl LocalInboundEndpointRole {
                 delivery.clone(),
             ) {
                 Ok(Some(reassembled)) => {
-                    // Plan 116 F4: the reassembled message must
+                    // The reassembled message must
                     // surface its retained delivery instruction.
                     // The local endpoint accepts only `Local`
                     // delivery; any other retained delivery
@@ -1550,7 +1550,7 @@ mod tests {
 
     #[test]
     fn outbound_to_inbound_tunnel_trajectory_exact_bytes() {
-        // Plan 116 §10 + §11: terminal closure trajectory. The
+        // + §11: terminal closure trajectory. The
         // test executes OBGW -> outbound participant(s) -> OBEP
         // -> TunnelGateway construction -> IBGW -> inbound
         // participant(s) -> local inbound endpoint and asserts
@@ -1714,7 +1714,7 @@ mod tests {
 
     #[test]
     fn outbound_to_inbound_fragmented_trajectory_exact_bytes() {
-        // Plan 116 §10.6: large message that requires multiple
+        // Large message that requires multiple
         // outbound and/or inbound TunnelData cells. The test
         // constructs a body big enough to fragment, runs the full
         // cross-tunnel trajectory through every role, and asserts
@@ -1891,7 +1891,7 @@ mod tests {
 
     #[test]
     fn outbound_to_inbound_fragmented_out_of_order_trajectory_exact_bytes() {
-        // Plan 116 T3: same role-level trajectory as
+        // Same role-level trajectory as
         // `outbound_to_inbound_fragmented_trajectory_exact_bytes`,
         // but the local endpoint receives the inbound TunnelData
         // cells in an order where at least one follow-on arrives
@@ -2109,7 +2109,7 @@ mod tests {
 
     #[test]
     fn plan260_ibgw_role_fragment_ids_distinct_across_ingresses() {
-        // Plan 260 §16.17 (local-role surface): two fragmented
+        // (Local-role surface): two fragmented
         // ingresses on one `InboundGatewayRole` must claim
         // distinct nonzero fragment message ids, so concurrent
         // fragmented ingresses cannot cross-assemble downstream.

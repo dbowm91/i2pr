@@ -161,7 +161,7 @@ fn disposition(field: &str, tunnel_type: &str) -> ProposalTunnelCellDisposition 
         }
         "SigType" => Some("typed Ed25519 Destination identity policy (SigType 7)"),
         "EncType" => Some("typed Standard LeaseSet2 X25519 policy (EncType 4)"),
-        // Plan 334 supersedes the Plan 326 deep prerequisite for the whole
+        // Supersedes the deep prerequisite for the whole
         // Proposal 170 LeaseSet block. Each of the three fields now names a
         // real owner: the control surface resolves and validates the block and
         // the ELS2 record builder produces a real type-5 record. The remaining
@@ -233,7 +233,7 @@ fn disposition(field: &str, tunnel_type: &str) -> ProposalTunnelCellDisposition 
                 }
             };
         }
-        // Plan 380: still fail-closed, and for the same reason — but the refusal is now only
+        // Still fail-closed, and for the same reason — but the refusal is now only
         // half the story. The untyped I2CP blob form remains refused outright; what is added is
         // a closed, namespaced, typed extension object for i2pr's own options. The owner text
         // names both halves so this row cannot be read as "CustomOptions is refused" later.

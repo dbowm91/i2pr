@@ -1,4 +1,4 @@
-//! Plan 292 idle-sweep decision (runtime-neutral, deterministic).
+//! Idle-sweep decision (runtime-neutral, deterministic).
 //!
 //! The manager owns the sweep clock and runtime counters; this module
 //! owns the pure per-tunnel decision so unit tests can pin every edge

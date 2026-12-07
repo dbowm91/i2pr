@@ -1,4 +1,4 @@
-//! Plan 341: the router-bound implementation of
+//! The router-bound implementation of
 //! [`i2pr_service_tunnels::outbound_secret::OutboundSecretStore`].
 //!
 //! The runtime-neutral layer owns the policy and cannot hold an AEAD, so the
@@ -57,7 +57,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 /// rather than a parameter a caller could vary.
 pub const OUTBOUND_SECRET_KEY_INFO: &[u8] = b"i2pr:outproxy:secret-box:v1";
 
-/// Plan 380: HKDF context label for the ELS2 consumer-credential domain.
+/// HKDF context label for the ELS2 consumer-credential domain.
 ///
 /// Distinct from [`OUTBOUND_SECRET_KEY_INFO`] and mandatory to be so. Sharing
 /// one label would mean one key sealing two unrelated secrets, and a stored
@@ -89,7 +89,7 @@ impl OutboundSecretKey {
         Self::for_domain(seed, OUTBOUND_SECRET_KEY_INFO)
     }
 
-    /// Plan 380: derives the key for one named domain.
+    /// Derives the key for one named domain.
     ///
     /// The label is the whole of the separation. Two secrets sealed under one
     /// key would be interchangeable — a stored form lifted from one slot into
@@ -129,7 +129,7 @@ impl Drop for OutboundSecretKey {
 /// The router-bound outbound secret store.
 pub struct RouterBoundOutboundSecrets {
     key: OutboundSecretKey,
-    /// Plan 380: the ELS2 consumer-credential domain's key. Held here rather
+    /// The ELS2 consumer-credential domain's key. Held here rather
     /// than derived on demand so that "derive once from the router identity"
     /// stays literally true for both domains — a second derivation site is a
     /// second place a signing seed could be named.
@@ -145,7 +145,7 @@ impl RouterBoundOutboundSecrets {
         })
     }
 
-    /// Builds the store from a loaded router identity (Plan 342).
+    /// Builds the store from a loaded router identity.
     ///
     /// Takes the bundle rather than a seed so the seed cannot be obtained by
     /// accident from this call site: the only way in is
@@ -183,7 +183,7 @@ impl OutboundSecretStore for RouterBoundOutboundSecrets {
     }
 }
 
-/// Plan 380: the consumer-credential half of the same owner.
+/// The consumer-credential half of the same owner.
 ///
 /// Identical construction to the outproxy half and separated from it in exactly
 /// two places — the HKDF label and the associated-data marker. Every other
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(opened.expose_str().expect("utf8"), "s3cret!");
     }
 
-    /// Plan 342: the bundle-derived store must be the **same** store the
+    /// The bundle-derived store must be the **same** store the
     /// seed-derived one is, or a credential sealed by one path and opened by
     /// the other would fail closed for a reason that looks like tampering.
     ///

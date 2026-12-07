@@ -1,8 +1,8 @@
-//! Plan 380: the ELS2 **consumer** client credential and its sealed stored form.
+//! The ELS2 **consumer** client credential and its sealed stored form.
 //!
 //! # What was missing
 //!
-//! Plan 349 built `EncryptedServiceResolver::begin_authorized` and Plan 351 gave it a
+//! Built `EncryptedServiceResolver::begin_authorized` and Plan 351 gave it a
 //! production caller that only ever takes the **no-credential** branch. The manager holds a
 //! `LookupSecret` — the `b33` lookup secret, a different value — and nothing anywhere held the
 //! per-client PSK or DH key that a `.b33` with `B32_FLAG_REQUIRES_CLIENT_KEY` actually demands.

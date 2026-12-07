@@ -1,4 +1,4 @@
-//! Plan 126 manager-level deterministic trajectory.
+//! Manager-level deterministic trajectory.
 //!
 //! Exercises the corrected ECIES-X25519-AEAD-Ratchet destination
 //! session manager end to end at the manager boundary:

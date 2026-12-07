@@ -1,4 +1,4 @@
-//! Plan 489 §7: the optimized lookup plan.
+//! The optimized lookup plan.
 //!
 //! The optimized lookup draws its candidates from the routing table
 //! instead of from the flat store, and it splits them into two

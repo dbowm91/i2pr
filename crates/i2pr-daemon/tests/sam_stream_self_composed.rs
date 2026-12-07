@@ -1,4 +1,4 @@
-//! Plan 149 §10 — self-composed SAM 3.1 black-box product test.
+//! Self-composed SAM 3.1 black-box product test.
 //!
 //! This is the canonical Milestone 7 self-composition evidence. The
 //! test drives the SAM listener through TCP and SAM protocol commands

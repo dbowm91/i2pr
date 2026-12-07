@@ -1,4 +1,4 @@
-//! Plan 492 offline controls for the transit participation posture.
+//! Offline controls for the transit participation posture.
 //!
 //! These are the *offline* controls: they need no peer, no network, no
 //! public bind, and no external router. They prove the posture's

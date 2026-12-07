@@ -1,4 +1,4 @@
-//! Plan 529's lane -- the router must learn the address at which a peer sees it.
+//! 'S lane -- the router must learn the address at which a peer sees it.
 //!
 //! The SSU2 specification's Address block carries "Alice's address, sent to
 //! Alice by Bob, or Bob's address, sent to Bob by Alice" -- the address at
@@ -299,7 +299,7 @@ async fn wait_for_firewalled(fixture: &Fixture) {
     }
 }
 
-/// Plan 529: the whole point of the plan. A real handshake between two real
+/// The whole point of the plan. A real handshake between two real
 /// routers produces the address observation the router's own reachability
 /// needs -- the corroboration class that had no field producer before.
 ///
@@ -352,7 +352,7 @@ async fn a_handshake_corroborates_the_routers_own_reachability() {
     b.shutdown_scope().await;
 }
 
-/// Plan 529: behind a NAT the peer sees the router at an address the router
+/// Behind a NAT the peer sees the router at an address the router
 /// does not own. That disagreement is the router's own **firewalled
 /// verdict**, exactly as a peer-test's FIREWALLED row is: the router is
 /// behind a NAT, so it is not directly reachable.
@@ -397,7 +397,7 @@ async fn a_disagreement_is_the_routers_own_firewalled_verdict() {
     b.shutdown_scope().await;
 }
 
-/// Plan 529: the corroboration floor is **unchanged**. The observation earns
+/// The corroboration floor is **unchanged**. The observation earns
 /// one class and no more; `Reachable` still needs three distinct supporting
 /// classes, so a router that has learned its own address is corroborated but
 /// not yet confirmed.
@@ -434,7 +434,7 @@ async fn the_corroboration_floor_is_unchanged() {
     b.shutdown_scope().await;
 }
 
-/// Plan 529: the comparison is against the router's **own bound socket**.
+/// The comparison is against the router's **own bound socket**.
 /// A router that has learned its own address corroborates exactly when the
 /// peer saw it where it is actually bound -- never against a configured or
 /// published value.
@@ -463,7 +463,7 @@ async fn the_comparison_is_against_the_routers_own_bound_socket() {
     b.shutdown_scope().await;
 }
 
-/// Plan 529: the transport's reachability **model** is untouched. The
+/// The transport's reachability **model** is untouched. The
 /// handshake produces one observation, and the tracker still refuses to turn
 /// one class into a reachability claim. The plan added no class, no signal
 /// kind and no state.

@@ -30,7 +30,7 @@
 //!
 //! Because every encrypted LeaseSet2 record carries its outer signature under the blinded key,
 //! whose sigtype is always 11, no specification-conformant type-5 record can be verified by
-//! either reference. That is the localized blocker in the Plan 335 closure record.
+//! either reference. That is the localized blocker in the closure record.
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use i2pr_crypto::red25519::{Red25519PublicKey, Red25519Signature, verify_blinded};
@@ -149,7 +149,7 @@ fn a_java_reddsa_signature_is_a_plain_ed25519_signature() {
 
 /// Java's type-11 signature does not verify under the specification's equation, and i2pr rejects it.
 ///
-/// This is the executed form of the Plan 335 blocker. `verify_blinded` is the specification's
+/// This is the executed form of the blocker. `verify_blinded` is the specification's
 /// `I2P_Red25519H(x)` construction; a reference that signs with the bare Zcash transcript cannot
 /// satisfy it, and therefore no specification-conformant type-5 record is verifiable by Java I2P.
 #[test]

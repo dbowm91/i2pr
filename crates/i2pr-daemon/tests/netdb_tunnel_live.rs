@@ -1,4 +1,4 @@
-//! Plan 186 live NetDB-over-tunnels trajectory.
+//! Live NetDB-over-tunnels trajectory.
 //!
 //! Drives the daemon-owned [`NetDbTunnelCoordinator`] end-to-end
 //! through real outbound/inbound TunnelData cells:
@@ -57,7 +57,7 @@ fn floodfill_info(
 ) -> i2pr_proto::RouterInfo {
     let mut options = Mapping::builder();
     options.insert("caps".to_owned(), "f".to_owned()).unwrap();
-    // Plan 491: a publication target must publish a comparable API version
+    // A publication target must publish a comparable API version
     // at or above the DSM minimum-version floor.
     options
         .insert(

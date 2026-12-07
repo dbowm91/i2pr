@@ -1,4 +1,4 @@
-//! Plan 146 SAM 3.1 private-destination reference requalification tests.
+//! SAM 3.1 private-destination reference requalification tests.
 //!
 //! These tests drive the real i2pr SAM listener on an ephemeral loopback
 //! port and exercise bidirectional evidence against a pinned Java I2P
@@ -343,7 +343,7 @@ fn i2p_base64_decode_strict(input: &str, expected_len: usize) -> Vec<u8> {
     bytes
 }
 
-/// Plan 146 §4 / §6 — Reference produces and reports its provenance
+/// / §6 — Reference produces and reports its provenance
 /// before i2pr ever sees it. The pinned revision must match the lock
 /// file, and the helper's reported lengths must match the i2pr compact
 /// form: 455 binary bytes / 608 Base64 chars for PRIV; 391 / 524 for
@@ -371,14 +371,14 @@ fn plan146_reference_helper_self_describes() {
     assert_eq!(record.get("crypto_type").map(String::as_str), Some("4"));
 }
 
-/// Plan 146 §5 / §7 — Evidence direction A: reference generates, i2pr
+/// / §7 — Evidence direction A: reference generates, i2pr
 /// imports. The reference helper produces a Java-I2P-format PRIV whose
 /// lengths must match the i2pr compact form, the i2pr-imported wrapper
 /// must reconstruct an identity whose `DestinationId` exactly matches
 /// the reference's public-destination SHA-256, and the i2pr `PUB`
 /// re-encoded from the imported identity must equal the reference's
 /// public-destination Base64 byte-for-byte. The ephemeral PRIV bytes
-/// are deleted after the import (Plan 146 §9).
+/// are deleted after the import.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan146_reference_generates_i2pr_imports_exact_destination() {
     let (_state, address, scope, parent) = start_listener(sam_config()).await;
@@ -505,7 +505,7 @@ async fn plan146_reference_generates_i2pr_imports_exact_destination() {
         "i2pr DestinationId does not match reference public destination hash"
     );
 
-    // 4. The real-listener external smoke path (Plan 146 §10) also
+    // 4. The real-listener external smoke path also
     // imports the same reference PRIV through `SESSION CREATE` and
     // confirms the SAM listener's session-count baseline returns after
     // the control socket is closed.
@@ -526,7 +526,7 @@ async fn plan146_reference_generates_i2pr_imports_exact_destination() {
     let _ = scope.shutdown().await;
 }
 
-/// Plan 146 §6 / §7 — Evidence direction B: i2pr generates, reference
+/// / §7 — Evidence direction B: i2pr generates, reference
 /// consumes. The i2pr SAM listener is exercised end-to-end (real Tokio
 /// listener over loopback TCP), the produced `PRIV` is fed to the
 /// pinned Java I2P `PrivateKeyFile` parser, and the parsed public
@@ -620,7 +620,7 @@ fn i2pr_priv_len(priv_b64: &str) -> usize {
     i2p_base64_decode_strict(priv_b64, 455).len()
 }
 
-/// Plan 146 §10 — real-listener external smoke. A second independent
+/// Real-listener external smoke. A second independent
 /// SAM client connects to the loopback listener, runs a `SESSION CREATE`
 /// with a reference-generated PRIV, and the resource counts return to
 /// their baseline once the control socket closes.
@@ -677,7 +677,7 @@ async fn plan146_real_listener_smoke_returns_resource_baseline() {
     let _ = scope.shutdown().await;
 }
 
-/// Plan 146 §11 — negative-path coverage that the canonical
+/// Negative-path coverage that the canonical
 /// representation is exactly what the reference accepts. The helper
 /// emits the canonical lengths, the codec rejects non-canonical
 /// truncation, and the reference parser rejects mutated PRIV bytes.

@@ -1,7 +1,7 @@
-//! Plan 547's lane — an SSU2-only router must be able to prove its own
+//! 'S lane — an SSU2-only router must be able to prove its own
 //! reachability, and a re-dated dual-transport record must be installable.
 //!
-//! Plan 546 relaxed the publication policy so that a bound address *may* be
+//! Relaxed the publication policy so that a bound address *may* be
 //! published, and left the corroboration that policy needs with nowhere to
 //! come from: the router's own peer test lived inside the destination-group
 //! product, which is built only when a destination group can exist at all.

@@ -1,4 +1,4 @@
-//! Plan 170 — external-harness I2CP listener example binary.
+//! External-harness I2CP listener example binary.
 //!
 //! This example boots the i2pr I2CP 0.9.67 listener on an ephemeral
 //! loopback port, prints the bound port as a single line of JSON to

@@ -1,6 +1,6 @@
-//! Plan 106 daemon NetDB/bootstrap integration tests.
+//! Daemon NetDB/bootstrap integration tests.
 //!
-//! These tests cover the Plan 106 work packages 10 (integration tests)
+//! These tests cover the work packages 10 (integration tests)
 //! and 11 (Milestone 4A closure state) on the local host. They use
 //! only local fixtures and deterministic time. No root, namespaces,
 //! Java I2P, i2pd, or public I2P connection is required.
@@ -1018,7 +1018,7 @@ fn loaded_cache_state_invalid_carries_error() {
 
 #[cfg(test)]
 mod plan117_phase_e {
-    //! Plan 117 §9 inbound exploratory `TunnelData` dispatch tests.
+    //! Inbound exploratory `TunnelData` dispatch tests.
 
     use i2pr_daemon::inbound_dispatch::{
         InboundDispatchError, InboundDispatchOutcome, dispatch_inbound_tunnel_data,
@@ -1352,7 +1352,7 @@ mod plan117_phase_e {
 
 #[cfg(test)]
 mod plan117_phase_f {
-    //! Plan 117 §10 outbound `DatabaseStore` publication composition.
+    //! Outbound `DatabaseStore` publication composition.
 
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_daemon::outbound_lookup::{
@@ -1518,7 +1518,7 @@ mod plan117_phase_f {
 
 #[cfg(test)]
 mod plan117_phase_g {
-    //! Plan 117 Phase G — mandatory all-i2pr production-seam terminal
+    //! Phase G — mandatory all-i2pr production-seam terminal
     //! trajectory test. Every tunnel and role originates from real
     //! short-build state machines; no placeholder `EstablishedMaterial`
     //! or direct `EstablishedTunnel::new()` is used for creator-side

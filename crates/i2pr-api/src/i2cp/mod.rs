@@ -16,7 +16,7 @@
 //! - the typed action vocabulary the state machine emits ([`actions`]).
 //!
 //! It owns **no** sockets, timers, channels, or task runtimes. The
-//! Plan 167 daemon projects these typed actions into `i2pr-client`
+//! Daemon projects these typed actions into `i2pr-client`
 //! destination runtime operations.
 //!
 //! Normative authority is the official I2CP specification at
@@ -48,7 +48,7 @@
 //!
 //! planned-later
 //!   multi-session subsession semantics (codecs carry SessionId;
-//!     the Plan 165 state machine decides acceptance)
+//!     the state machine decides acceptance)
 //!
 //! explicitly-unsupported
 //!   BlindingInfo (blinded destinations are not in the M9 profile)

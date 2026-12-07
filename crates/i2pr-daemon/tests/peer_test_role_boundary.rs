@@ -1,8 +1,8 @@
-//! Plan 521's structural guard for the router's own peer test.
+//! 'S structural guard for the router's own peer test.
 //!
 //! The ordinary router can run an I2NP peer test against a peer it already
 //! holds a session with, and a **confirmed** exchange records the router's
-//! **own** reachability. Plan 520's published SSU2 address needs three
+//! **own** reachability. the published SSU2 address needs three
 //! distinct corroboration classes, and the third -- a confirmed peer test --
 //! was recorded in production only by the controlled floodfill activation.
 //!
@@ -40,7 +40,7 @@
 //! 12. the publication is **untouched**: the peer test touches no builder and
 //!     no permit.
 //!
-//! **Plan 547 retargeted this guard, and strengthened it.** The peer-test
+//! **Retargeted this guard, and strengthened it.** The peer-test
 //! owner moved out of the destination-group product and beside the SSU2
 //! service, in `crates/i2pr-daemon/src/peer_test_runtime.rs`, because the
 //! product is built only when a destination group can exist at all and a
@@ -74,12 +74,12 @@ use std::path::{Path, PathBuf};
 const OWNER_MODULE: &str = "crates/i2pr-daemon/src/peer_test.rs";
 /// The daemon's live inbound path and its tick.
 const PRODUCT_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
-/// Plan 547: the router's own peer-test owner, beside the SSU2 service.
+/// The router's own peer-test owner, beside the SSU2 service.
 ///
 /// The owner left the destination-group product, so the rules that policed
 /// its production code now police this module.
 const PEER_TEST_RUNTIME_MODULE: &str = "crates/i2pr-daemon/src/peer_test_runtime.rs";
-/// Plan 547: the daemon's composition root, where the owner is built, driven
+/// The daemon's composition root, where the owner is built, driven
 /// and fed the classified inbound outcome.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
 /// The daemon's configuration surface.
@@ -364,7 +364,7 @@ fn owner_item_body(code: &str, signature: &str) -> Option<String> {
 
 /// Extracts the body of the `select!` arm whose head is `head`.
 ///
-/// Plan 547: the peer test is driven from the composition root's existing
+/// The peer test is driven from the composition root's existing
 /// group tick, and the rule that polices it must look at that arm's own
 /// body rather than at the whole file.
 fn select_arm_body(code: &str, head: &str) -> Option<String> {
@@ -423,7 +423,7 @@ fn check_the_probe_is_recorded_before_the_send(owner: &str) -> Option<String> {
 /// The recorder is the only way the daemon can record a confirmed peer
 /// test, and the confirmed-match path is the only place that may call it.
 fn check_the_recorder_has_one_production_call_site(owner: &str, runtime: &str) -> Option<String> {
-    // Plan 547: the recorder's production call site is the seam in the
+    // The recorder's production call site is the seam in the
     // owner's own module, beside the SSU2 service.
     let owner_code = code_view(owner);
     let calls = owner_code.matches("note_confirmed_peer_test(").count();
@@ -464,7 +464,7 @@ fn check_the_recorder_has_one_production_call_site(owner: &str, runtime: &str) -
 /// on. A daemon that named a family would be filing the evidence under a
 /// family the exchange never used.
 fn check_the_daemon_asserts_no_family(owner: &str, runtime: &str) -> Option<String> {
-    // Plan 547: the daemon side of the peer test is the owner's own module.
+    // The daemon side of the peer test is the owner's own module.
     let owner_code = code_view(owner);
     if owner_code.contains("AddressFamily::Ipv4") || owner_code.contains("AddressFamily::Ipv6") {
         return Some("the daemon must not name an address family for the peer test".to_owned());
@@ -488,7 +488,7 @@ fn check_the_daemon_asserts_no_family(owner: &str, runtime: &str) -> Option<Stri
 /// The controlled floodfill path keeps its own mirror, and the production
 /// recorder is a separate method beside it.
 ///
-/// **Plan 527 extended this rule, and did not weaken it.** The router's
+/// **Extended this rule, and did not weaken it.** The router's
 /// reachability now has exactly **one** owner -- the runtime -- so the
 /// controlled mirror files its typed outcome through the runtime's single
 /// typed-outcome recorder instead of constructing the signal itself. The
@@ -545,7 +545,7 @@ fn check_the_controlled_recorder_is_untouched(runtime: &str) -> Option<String> {
 /// The transport's tracker is the single authority. A daemon that wrote a
 /// `ReachabilitySignal` would be computing a reachability state of its own.
 fn check_the_daemon_records_no_reachability_signal(owner: &str, protocol: &str) -> Option<String> {
-    // Plan 547: the daemon side of the peer test is the owner's own module.
+    // The daemon side of the peer test is the owner's own module.
     let owner_code = code_view(owner);
     if owner_code.contains("ReachabilitySignal::") {
         return Some("the daemon must not write a reachability signal of its own".to_owned());
@@ -588,7 +588,7 @@ fn check_the_responder_uses_the_authenticated_delivery(owner: &str) -> Option<St
 /// The live pump decodes the inbound message once and classifies it once;
 /// the peer-test seam reads that same classified outcome.
 fn check_the_inbound_path_decodes_once(composition: &str, owner: &str) -> Option<String> {
-    // Plan 547: the live inbound path is the daemon's composition root, and
+    // The live inbound path is the daemon's composition root, and
     // the peer-test seam is the owner's own module.
     let owner_code = code_view(owner);
     if owner_code.contains("decode_authenticated_router_i2np(") {
@@ -618,7 +618,7 @@ fn check_the_inbound_path_decodes_once(composition: &str, owner: &str) -> Option
 /// The owner holds no task of its own: the product's existing tick drives
 /// it, and the live inbound path feeds it.
 fn check_the_owner_adds_no_infrastructure(composition: &str, owner: &str) -> Option<String> {
-    // Plan 547: the owner lives beside the SSU2 service, and the drive step
+    // The owner lives beside the SSU2 service, and the drive step
     // is the owner's own `drive`.
     let owner_code = code_view(owner);
     for forbidden in ["tokio::spawn", "std::thread", "TcpListener", "sleep("] {
@@ -681,7 +681,7 @@ fn check_the_answered_key_table_is_bounded(owner: &str) -> Option<String> {
 /// The threshold, the classes and the expiry are the transport's, and the
 /// daemon names none of them.
 fn check_the_corroboration_policy_is_untouched(owner: &str, transport: &str) -> Option<String> {
-    // Plan 547: the daemon side of the peer test is the owner's own module.
+    // The daemon side of the peer test is the owner's own module.
     let owner_code = code_view(owner);
     for forbidden in ["MIN_CORROBORATION_FLOOR", "corroboration_class"] {
         if owner_code.contains(forbidden) {
@@ -705,7 +705,7 @@ fn check_the_corroboration_policy_is_untouched(owner: &str, transport: &str) -> 
 /// The peer test touches no builder and no permit: the `caps=f`
 /// advertisement stays permit-gated.
 fn check_the_publication_is_untouched(owner: &str, protocol: &str, netdb: &str) -> Option<String> {
-    // Plan 547: the daemon side of the peer test is the owner's own module,
+    // The daemon side of the peer test is the owner's own module,
     // and the protocol side is the peer-test module itself.
     let owner_code = code_view(owner);
     if owner_code.contains("build_with_ssu2_address(") {
@@ -731,7 +731,7 @@ fn check_the_publication_is_untouched(owner: &str, protocol: &str, netdb: &str) 
 
 /// Rule 13: the owner lives in exactly **one** place.
 ///
-/// Plan 547: the owner left the destination-group product and moved beside
+/// The owner left the destination-group product and moved beside
 /// the SSU2 service, because the product is built only when a destination
 /// group can exist at all and a router that runs only SSU2 therefore had no
 /// owner at all. Two owners would answer the same probe twice and double

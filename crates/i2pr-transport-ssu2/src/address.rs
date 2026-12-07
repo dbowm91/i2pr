@@ -667,7 +667,7 @@ impl Ssu2RouterAddress {
     /// (the i2pd 2.61.0 first-family path). The list is purely
     /// diagnostic and is never branched on by i2pr's session layer
     /// (Plan 197; the i2pr session layer remains classical X25519
-    /// only by the Plan 156/160/161 contract).
+    /// only by the contract).
     pub fn pq_capabilities(&self) -> &PqCapabilities {
         &self.pq_capabilities
     }
@@ -1285,7 +1285,7 @@ fn i2p_base64_digit(byte: u8) -> Option<u8> {
 
 /// Encodes bytes with the I2P base64 alphabet (`A-Za-z0-9-~`, `=` pad).
 ///
-/// Used by the Plan 159 publication snapshot builder to emit canonical
+/// Used by the publication snapshot builder to emit canonical
 /// `s`/`i` option values, and by Plan 523 for the `ihN` introducer hash;
 /// parsing stays strict in [`decode_i2p_base64`].
 pub(crate) fn encode_i2p_base64(bytes: &[u8]) -> String {

@@ -53,7 +53,7 @@ pub fn parse_naming_lookup(
     let name = command
         .value("NAME")
         .ok_or(NamingLookupError::InvalidName)?;
-    // A human-readable name uses the Plan 136 256-byte ceiling, but a
+    // A human-readable name uses the 256-byte ceiling, but a
     // complete SAM public Destination is a larger, bounded Base64 option
     // (currently 524 characters). Keep the larger bound finite before any
     // decode while allowing the required idempotent public-key lookup.

@@ -1,4 +1,4 @@
-//! Plan 508 — the static guard for the transit creator-correlation
+//! The static guard for the transit creator-correlation
 //! retention window.
 //!
 //! The guard asserts the **structural** shape of the retention policy: the
@@ -12,7 +12,7 @@
 //!
 //! The wrapper is the point of the design. The membership test is
 //! clock-aware, so a use site cannot consult a fact without consulting its
-//! expiry, and the test is spelled `contains`, so Plan 492's dispatch-order
+//! expiry, and the test is spelled `contains`, so the dispatch-order
 //! guard -- which anchors on the literal `creator_builds.contains` -- still
 //! names exactly the check it names today, and that guard stays
 //! byte-identical.
@@ -669,7 +669,7 @@ fn rule_the_counts_are_the_observability_seam(tree: &Landed) -> Option<String> {
 /// The membership test consults the fact's expiry, the millisecond test
 /// floors its clock, and the wrapper's `retain_live` compares against the
 /// same boundary. The owner's use sites keep the literal
-/// `creator_builds.contains`, so Plan 492's dispatch-order guard still has
+/// `creator_builds.contains`, so the dispatch-order guard still has
 /// the anchor it has today.
 fn rule_the_wrapper_owns_the_expiry_semantics(tree: &Landed) -> Option<String> {
     if let Some(violation) =
@@ -692,7 +692,7 @@ fn rule_the_wrapper_owns_the_expiry_semantics(tree: &Landed) -> Option<String> {
             return Some(violation);
         }
     }
-    // Plan 492's dispatch-order guard anchors on the literal
+    // 'S dispatch-order guard anchors on the literal
     // `creator_builds.contains` inside `fn dispatch_build_body`. The rule
     // asserts the same anchor, so a change that would break that guard is
     // reported here first.

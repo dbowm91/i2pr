@@ -1,4 +1,4 @@
-//! Plan 545's guard -- the SSU2 pool must not be floodfill-only.
+//! 'S guard -- the SSU2 pool must not be floodfill-only.
 //!
 //! The pool's only candidate source was `select_version_gated_floodfills`, so
 //! it could dial floodfills and nothing else. On a private LAN that population
@@ -50,7 +50,7 @@ const PLAN543_LANE: &str = "crates/i2pr-daemon/tests/participation_release.rs";
 const PLAN543_GUARD: &str = "crates/i2pr-daemon/tests/participation_release_boundary.rs";
 const PLAN544_LANE: &str = "crates/i2pr-daemon/tests/router_info_export.rs";
 const PLAN544_GUARD: &str = "crates/i2pr-daemon/tests/router_info_export_boundary.rs";
-/// Plan 503's guard, whose DSM enforcement rule this plan retargeted.
+/// 'S guard, whose DSM enforcement rule this plan retargeted.
 const PLAN503_GUARD: &str = "crates/i2pr-daemon/tests/version_floor_boundary.rs";
 
 /// The digests the guard pins, filled in by the generator.

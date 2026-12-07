@@ -1,10 +1,10 @@
-//! Plan 490 static boundary guard for the `i2pr-transport-ssu2` crate.
+//! Static boundary guard for the `i2pr-transport-ssu2` crate.
 //!
-//! Plan 490's first invariant is that the transport stays runtime-neutral:
+//! 'S first invariant is that the transport stays runtime-neutral:
 //! it gains no `tokio::*`, no `std::net` socket, no `std::fs`, no
 //! asynchronous function, and no task ownership.
 //!
-//! Plan 490's second, sharper invariant is that the introducer role and
+//! 'S second, sharper invariant is that the introducer role and
 //! the publication builder must not read a clock. Every time input they
 //! use — the relay-tag lifetime, the request deadline, the publication
 //! evidence expiry — is supplied by the caller, so the same inputs always
@@ -270,7 +270,7 @@ const PLAN_490_MODULES: &[&str] = &["relay.rs", "publication.rs"];
 fn the_guard_scans_the_plan_490_modules() {
     // The guard scans the whole `src/` directory, so a new module is
     // covered by construction. This test makes that coverage explicit:
-    // if a Plan 490 module were renamed or dropped, the guard would
+    // if a module were renamed or dropped, the guard would
     // notice instead of silently scanning less.
     let root = crate_source();
     let mut scanned: Vec<String> = fs::read_dir(&root)
@@ -295,7 +295,7 @@ fn the_guard_scans_the_plan_490_modules() {
 
 #[test]
 fn the_guard_reports_a_clock_read() {
-    // The inverted probe for the Plan 490 invariant: a source that
+    // The inverted probe for the invariant: a source that
     // reads a clock must be reported.
     let violating = "fn now() -> std::time::Instant { std::time::Instant::now() }";
     let found = violations(violating);

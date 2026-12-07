@@ -1,6 +1,6 @@
 //! HKDF-SHA256 key derivation helper.
 //!
-//! Plan 108 owns a bounded, allocation-light HKDF-SHA256 helper the
+//! Owns a bounded, allocation-light HKDF-SHA256 helper the
 //! tunnel-build seam and other protocol-neutral primitives can share.
 //! The helper exposes the standard RFC 5869 extract-and-expand
 //! interface; callers supply `salt`, `ikm`, `info`, and an output

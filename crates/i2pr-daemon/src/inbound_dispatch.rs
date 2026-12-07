@@ -1,4 +1,4 @@
-//! Plan 117 §9 inbound exploratory `TunnelData` dispatch.
+//! Inbound exploratory `TunnelData` dispatch.
 //!
 //! The runtime adapter reads one raw `TunnelData` cell off an
 //! authenticated inbound transport link and hands it to

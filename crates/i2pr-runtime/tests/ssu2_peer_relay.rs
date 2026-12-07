@@ -1,4 +1,4 @@
-//! Plan 160 real-UDP NAT-like acceptance suite.
+//! Real-UDP NAT-like acceptance suite.
 //!
 //! Deterministic multi-endpoint topology over real loopback UDP:
 //!
@@ -927,16 +927,16 @@ async fn relay_product_path_over_real_udp_then_normal_handshake() {
     // isolation): unknown-nonce HolePunch for 5001 does not complete 5002.
     let mut hole5002 = hole.clone();
     assert!(parse_hole_punch(&mut hole5002, &alice_intro).is_ok());
-    // Plan 527: relay success is the **requester's** firewalled fact, and
+    // Relay success is the **requester's** firewalled fact, and
     // the **runtime** records it. The peer-relay service no longer keeps a
     // reachability tracker of its own: the tracker it kept held every
     // contradicting signal the router could produce, and the product read
     // a different one, so the router's reachability could never be
     // contradicted. The runtime's recorder and the contradiction it
-    // produces are covered by Plan 527's own lane.
+    // produces are covered by the own lane.
     // The product path transitions into the NORMAL handshake: live
     // Alice and Target services establish over real UDP and exchange
-    // authenticated I2NP (Plan 158 machinery, no relay fake session).
+    // authenticated I2NP.
     let alice_live = make_live_router();
     let target_live = make_live_router();
     let (alice_service, alice_scope, alice_handle, alice_keys) = start_live(alice_live).await;
@@ -1223,7 +1223,7 @@ async fn publication_integration_and_privacy_over_real_udp() {
     // relay success with validated introducers publishes introducer-only
     // material, never a fabricated direct address.
     //
-    // Plan 527: the peer-relay service keeps no reachability tracker, so
+    // The peer-relay service keeps no reachability tracker, so
     // the firewalled fact is the **runtime's** to record. The snapshot
     // below is built from the transport's own request and never consulted
     // a tracker, so nothing is lost here.
@@ -1263,7 +1263,7 @@ async fn publication_integration_and_privacy_over_real_udp() {
         evidence_expires_secs: now + 600,
     })
     .expect("publication");
-    // Plan 490: an address that publishes introducers omits host/port and
+    // An address that publishes introducers omits host/port and
     // takes the specification's introducer-only form. A firewalled peer
     // with a validated introducer never renders a fabricated direct
     // address, and it never drops the introducer it proved either.

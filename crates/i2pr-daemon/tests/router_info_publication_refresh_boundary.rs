@@ -1,6 +1,6 @@
-//! Plan 518's structural guard for the publication's **freshness**.
+//! 'S structural guard for the publication's **freshness**.
 //!
-//! Plan 515 made the router's own RouterInfo publication periodic. Plan 516
+//! Made the router's own RouterInfo publication periodic. Plan 516
 //! made it confirmable. Plan 517 made it retry. All three re-send the **same
 //! bytes** -- and those bytes carry the publication date the router signed
 //! at **startup**, so the record ages out of the network's view: the netdb's

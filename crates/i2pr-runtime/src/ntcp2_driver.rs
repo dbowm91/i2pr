@@ -95,7 +95,7 @@ pub enum HandshakeDriverError {
     PaddingOutOfRange,
     /// The local RouterInfo source exceeded the requested action maximum.
     RouterInfoTooLarge,
-    /// Plan 052 G1: a responder-stage failure labelled by the responder
+    /// A responder-stage failure labelled by the responder
     /// phase that produced the terminal failure. The label is a fixed
     /// redacted identifier; it never contains peer-controlled bytes.
     /// Callers map the label to a bounded `responder_*` reason without
@@ -144,7 +144,7 @@ impl fmt::Display for HandshakeDriverError {
 
 impl std::error::Error for HandshakeDriverError {}
 
-/// Plan 092 metadata-only handshake stage observation marker.
+/// Metadata-only handshake stage observation marker.
 ///
 /// The driver emits observations for every ReadExact / Write /
 /// authenticated transition; the bounded i2pr-ntcp2-handshake-stage-v1
@@ -177,7 +177,7 @@ impl fmt::Debug for HandshakeRun {
     }
 }
 
-/// Plan 092: counter snapshot retained alongside a terminal
+/// Counter snapshot retained alongside a terminal
 /// handshake failure so the runner can correlate the last observed
 /// state with the typed error. The snapshot is also produced for
 /// successful runs; the success path simply carries the same
@@ -213,7 +213,7 @@ impl HandshakeCounterSnapshot {
     }
 }
 
-/// Plan 092: the bounded outcome returned by the observed
+/// The bounded outcome returned by the observed
 /// handshake driver. The struct carries both the typed result and
 /// the accumulated counter snapshot so the runner can preserve the
 /// last authenticated/frame/I2NP correlation state on failure.
@@ -308,7 +308,7 @@ trait HandshakeMachine: Sized {
     fn start(self) -> Result<HandshakeTransition<Self>, HandshakeError>;
     fn transition(self, input: HandshakeInput)
     -> Result<HandshakeTransition<Self>, HandshakeError>;
-    /// Plan 052 G1: returns the redacted stage label for the responder
+    /// Returns the redacted stage label for the responder
     /// role when this state machine is a `ResponderState`. The default
     /// returns `None`; only the responder implementation overrides it.
     fn phase_label(&self) -> Option<&'static str> {
@@ -1180,7 +1180,7 @@ mod tests {
         assert!(responder_result.written_bytes > 0);
     }
 
-    /// Plan 052 G1: when the responder driver encounters a transport
+    /// When the responder driver encounters a transport
     /// failure during the initial SessionRequest read, the returned
     /// `HandshakeDriverError` is wrapped in `ResponderStage` with a
     /// redacted `need_request` phase label.
@@ -1238,7 +1238,7 @@ mod tests {
         }
     }
 
-    /// Plan 052 G1: the initiator path never produces a
+    /// The initiator path never produces a
     /// `ResponderStage` label; its errors pass through unchanged so the
     /// existing initiator classification is preserved.
     #[tokio::test(start_paused = true)]

@@ -1,4 +1,4 @@
-//! Plan 550 (WP4) — the three-party peer test over real loopback UDP.
+//! (WP4) — the three-party peer test over real loopback UDP.
 //!
 //! Three runtime services, three bound sockets, three separate NetDB stores,
 //! and three ThreePartyPeerTest drivers. Every byte of the exchange crosses a

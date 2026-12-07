@@ -1,4 +1,4 @@
-//! Plan 202 — M10 production remote destination/Streaming composition
+//! M10 production remote destination/Streaming composition
 //! positive external driver (Direction A).
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback.
@@ -13,7 +13,7 @@
 //!   `RemoteRouter` for the i2pd-owned reference destination;
 //! - [`ServiceTunnelManager::co_owned_destination_hashes`] reports
 //!   the per-service hashes so the routing decision can distinguish
-//!   the Plan 182 local path from the Plan 202 remote path;
+//!   the local path from the remote path;
 //! - typed counters advance on every positive observation
 //!   (`remote_lookup_succeeded`, `remote_stream_established`,
 //!   `remote_outbound_requests`, `remote_inbound_payloads`).
@@ -462,13 +462,13 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
     );
     let _ = reference_priv;
 
-    // Plan 202 §5: stand up one daemon-owned `ServiceTunnelManager`
+    // Stand up one daemon-owned `ServiceTunnelManager`
     // for the local co-owned server destination. The manager
     // receives the shared router-owned delivery capability through
     // `install_router_delivery`. The test does not exercise the
     // generic-client listener end-to-end (the byte round-trip is
     // proven by the local suites); it does exercise the new
-    // Plan 202 routing-decision / router-delivery seams so the
+    // Routing-decision / router-delivery seams so the
     // static checker can verify the typed capability is wired.
     let directory = tempfile::tempdir().expect("temp dir");
     let target_socket: SocketAddr = "127.0.0.1:9".parse().unwrap();
@@ -512,7 +512,7 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
         })
         .expect("manager builds"),
     );
-    // Plan 202 §10: classify the i2pd-owned reference destination
+    // Classify the i2pd-owned reference destination
     // BEFORE the router backend is installed; the manager must
     // report `RemoteUnresolved` so a future regression that adds
     // a silent local fallback is observable.
@@ -763,7 +763,7 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -861,7 +861,7 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
     );
 
     // Direction A: i2pr StreamingManager -> i2pd STREAM. The full
-    // Streaming byte round-trip is proven by the Plan 193 streaming
+    // Streaming byte round-trip is proven by the streaming
     // tunnel external driver; Plan 202 focuses on the manager-level
     // surface (router_delivery installation + routing decision) so
     // the static checker can verify the typed capability is wired
@@ -1065,7 +1065,7 @@ async fn m10_remote_destination_streaming_composition_through_manager() {
         ),
     );
 
-    // Plan 202 §14: tunnel-loss / lookup-timeout / shutdown paths
+    // Tunnel-loss / lookup-timeout / shutdown paths
     // never spin and the manager-level `uninstall_router_delivery`
     // restores the resolved outcome. Re-classify the reference
     // destination after uninstalling and confirm it falls back to

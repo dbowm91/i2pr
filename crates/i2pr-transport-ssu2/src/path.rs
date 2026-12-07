@@ -1,4 +1,4 @@
-//! Authenticated SSU2 path validation and per-path MTU state (Plan 159).
+//! Authenticated SSU2 path validation and per-path MTU state.
 //!
 //! An authenticated-looking packet arriving from a new endpoint is never
 //! sufficient by itself to migrate a session. This module owns the
@@ -545,7 +545,7 @@ mod tests {
         endpoint.socket_addr()
     }
 
-    // Plan 549: the path in use can prove itself again, and doing so is
+    // The path in use can prove itself again, and doing so is
     // **not** a migration.
 
     #[test]

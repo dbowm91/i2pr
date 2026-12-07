@@ -1,4 +1,4 @@
-//! Plan 106/117 runtime-facing seam for the Plan 105 NetDB lookup and
+//! runtime-facing seam for the NetDB lookup and
 //! publication state machines.
 //!
 //! The seam exposes the typed [`LookupAction`] vocabulary the runtime
@@ -6,9 +6,9 @@
 //! [`i2pr_netdb::ReplyPathProvider`]; when no provider is injected,
 //! the seam continues to report
 //! `ExploratoryPathStatus::BlockedExploratoryTunnelUnavailable`,
-//! preserving the Plan 106 hard-coded default.
+//! preserving the hard-coded default.
 //!
-//! Plan 117 replaces the Plan 107/108 post-path stub with the live
+//! Replaces the post-path stub with the live
 //! advance-loop that drives the lookup state machine immediately
 //! after `accept_reply_path` succeeds. The seam now produces one of:
 //!
@@ -26,7 +26,7 @@
 //! standards-conformant `DatabaseLookup` until the runtime supplies
 //! an exploratory reply path. The seam exposes this contract.
 //!
-//! ## Composition readiness (Plan 117 §10)
+//! ## Composition readiness
 //!
 //! [`NetDbSeam::composition_outcome`] derives its output from the
 //! real [`i2pr_tunnel::DataPlaneRegistry`] state at a caller-supplied
@@ -50,7 +50,7 @@ use i2pr_proto::{DatabaseStoreMessage, I2npBody, I2npMessage};
 use i2pr_tunnel::data_plane_registry::DataPlaneRegistry;
 
 /// Placeholder store used by the LeaseSet2 lookup state machine.
-/// Plan 122 §B routes LeaseSet2 store writes through the dedicated
+/// Routes LeaseSet2 store writes through the dedicated
 /// `LeaseSet2Store`; the state machine still needs a `RouterInfoStore`
 /// reference to satisfy its floodfill selection contract, but it never
 /// touches the placeholder entries.
@@ -58,7 +58,7 @@ fn empty_router_info_store() -> RouterInfoStore {
     RouterInfoStore::with_config(RouterInfoStoreConfig::new(0, 0))
 }
 
-/// Plan 122 §B: outcome of a LeaseSet2 response ingestion into the
+/// Outcome of a LeaseSet2 response ingestion into the
 /// dedicated lookup state machine.
 #[derive(Clone, Debug)]
 pub enum LeaseSet2ResponseOutcome {
@@ -73,16 +73,16 @@ pub enum LeaseSet2ResponseOutcome {
     Ignored,
 }
 
-/// Plan 122 §B: typed seam errors.
+/// Typed seam errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NetDbSeamError {
     /// The caller invoked an ingestion path without an active
     /// LeaseSet2 lookup.
     NoActiveLeaseSet2Lookup,
-    /// Plan 513: the caller invoked an ingestion path without an active
+    /// The caller invoked an ingestion path without an active
     /// exploratory lookup.
     NoActiveExploratoryLookup,
-    /// Plan 513: the caller invoked an ingestion path without an active
+    /// The caller invoked an ingestion path without an active
     /// RouterInfo-kind lookup.
     NoActiveRouterInfoLookup,
     /// The supplied envelope did not carry a `DatabaseStore` body.
@@ -112,7 +112,7 @@ impl From<i2pr_netdb::LookupEngineError> for NetDbSeamError {
 }
 
 /// Composition outcome the daemon exposes for upstream scheduling.
-/// Plan 117 §7.3 introduces these as the typed contract for the
+/// Introduces these as the typed contract for the
 /// runtime scheduler.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CompositionOutcome {
@@ -169,7 +169,7 @@ impl fmt::Display for ExploratoryPathStatus {
     }
 }
 
-/// Plan 106/107/117 runtime-facing seam for the NetDB query state
+/// runtime-facing seam for the NetDB query state
 /// machines.
 pub struct NetDbSeam {
     /// Per-target single-threaded lookup state machine.
@@ -182,31 +182,31 @@ pub struct NetDbSeam {
     /// authority. New callers must consult the
     /// [`DataPlaneRegistry`]-backed [`composition_outcome`].
     outbound_role_available: bool,
-    /// Plan 122 §B: LeaseSet2 lookup state machine. The runtime
+    /// LeaseSet2 lookup state machine. The runtime
     /// drives destination lookups through the same bounded state
     /// machine the router uses for [`LookupKind::LeaseSet2`].
     lease_set2_lookup: RouterInfoLookup,
-    /// Plan 122 §B: LeaseSet2 lookup reply-path provider. The
+    /// LeaseSet2 lookup reply-path provider. The
     /// seam consults this provider only when a LeaseSet2 lookup is
-    /// active so the Plan 117 router scope does not double-fire.
+    /// active so the router scope does not double-fire.
     lease_set2_provider: Option<Box<dyn ReplyPathProvider>>,
-    /// Plan 122 §B: LeaseSet2 lookup context for response ingestion.
+    /// LeaseSet2 lookup context for response ingestion.
     lease_set2_context_seconds: u32,
-    /// Plan 513: the Exploratory-kind lookup state machine. An
+    /// The Exploratory-kind lookup state machine. An
     /// exploratory request is wire lookup type `3`: it asks one named
     /// floodfill for the peers closest to a random search key. The
     /// machine is separate from the RouterInfo-kind machine so a peer
     /// resolution and an exploration never share one state slot.
     exploratory_lookup: RouterInfoLookup,
-    /// Plan 513: the Exploratory-kind lookup's reply-path provider. The
+    /// The Exploratory-kind lookup's reply-path provider. The
     /// seam consults this provider only while an exploratory lookup is
-    /// active, so the Plan 117 router-side provider is not double-fired.
+    /// active, so the router-side provider is not double-fired.
     exploratory_provider: Option<Box<dyn ReplyPathProvider>>,
-    /// Plan 513: the seam's bounded lookup policy. The exploratory
+    /// The seam's bounded lookup policy. The exploratory
     /// ingestion path needs the same suggestion ceilings the lookup state
     /// machines were constructed with.
     policy: LookupPolicy,
-    /// Plan 513: RouterInfo-kind lookup context for response ingestion.
+    /// RouterInfo-kind lookup context for response ingestion.
     /// The caller advances this on every clock tick so the validator's
     /// freshness policy stays correct.
     routerinfo_context_seconds: u32,
@@ -240,25 +240,25 @@ impl NetDbSeam {
     }
 
     /// Clears any injected reply-path provider and reverts the seam
-    /// to the Plan 106 blocked status.
+    /// to the blocked status.
     pub fn clear_reply_path_provider(&mut self) {
         self.provider = None;
     }
 
-    /// Plan 122 §B: attach the LeaseSet2 lookup reply-path
+    /// Attach the LeaseSet2 lookup reply-path
     /// provider. The seam uses this provider for
-    /// [`Self::begin_lease_set2_lookup`]; the Plan 117 router-side
+    /// [`Self::begin_lease_set2_lookup`]; the router-side
     /// provider is not consulted.
     pub fn set_lease_set2_reply_path_provider(&mut self, provider: Box<dyn ReplyPathProvider>) {
         self.lease_set2_provider = Some(provider);
     }
 
-    /// Plan 122 §B: clear the LeaseSet2 reply-path provider.
+    /// Clear the LeaseSet2 reply-path provider.
     pub fn clear_lease_set2_reply_path_provider(&mut self) {
         self.lease_set2_provider = None;
     }
 
-    /// Plan 513: attach the Exploratory-kind lookup's reply-path
+    /// Attach the Exploratory-kind lookup's reply-path
     /// provider.
     ///
     /// The provider supplies the **inbound** exploratory tunnel the
@@ -268,12 +268,12 @@ impl NetDbSeam {
         self.exploratory_provider = Some(provider);
     }
 
-    /// Plan 513: clear the Exploratory-kind lookup's reply-path provider.
+    /// Clear the Exploratory-kind lookup's reply-path provider.
     pub fn clear_exploratory_reply_path_provider(&mut self) {
         self.exploratory_provider = None;
     }
 
-    /// Plan 122 §B: sets the LeaseSet2 lookup response validation
+    /// Sets the LeaseSet2 lookup response validation
     /// timestamp. The caller must advance this on every clock tick
     /// so the validator's freshness policy stays correct.
     pub fn set_lease_set2_now_seconds(&mut self, now_seconds: u32) {
@@ -325,13 +325,13 @@ impl NetDbSeam {
         self.lookup.active_lookup()
     }
 
-    /// Plan 122 §B: returns the active LeaseSet2 lookup identity,
+    /// Returns the active LeaseSet2 lookup identity,
     /// if any.
     pub fn active_lease_set2_lookup(&self) -> Option<LookupId> {
         self.lease_set2_lookup.active_lookup()
     }
 
-    /// Plan 122 §B: cancel any active LeaseSet2 lookup and free
+    /// Cancel any active LeaseSet2 lookup and free
     /// the state machine slot. The router adapter should call this
     /// when a destination shuts down so subsequent client requests
     /// start from a clean state.
@@ -339,7 +339,7 @@ impl NetDbSeam {
         let _ = self.lease_set2_lookup.cancel();
     }
 
-    /// Plan 122 §B: begin a LeaseSet2 lookup for the supplied
+    /// Begin a LeaseSet2 lookup for the supplied
     /// destination. The lookup uses the LeaseSet2 reply-path
     /// provider the seam was injected with.
     pub fn begin_lease_set2_lookup(
@@ -356,7 +356,7 @@ impl NetDbSeam {
         )
     }
 
-    /// Plan 187 §5: begin a LeaseSet2 lookup with floodfill
+    /// Begin a LeaseSet2 lookup with floodfill
     /// candidate selection against the supplied authoritative
     /// store. The daemon-owned destination coordinator passes its
     /// authoritative `RouterInfoStore` here so the live tunnel path
@@ -378,7 +378,7 @@ impl NetDbSeam {
         )
     }
 
-    /// Plan 351: begin a LeaseSet2-kind lookup whose **key is supplied
+    /// Begin a LeaseSet2-kind lookup whose **key is supplied
     /// verbatim**, with floodfill candidate selection against the
     /// authoritative store.
     ///
@@ -433,7 +433,7 @@ impl NetDbSeam {
                     | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
                         LookupFinalState::Success
                     }
-                    // Plan 351: a type-5 reply filed under a blinded storage key
+                    // A type-5 reply filed under a blinded storage key
                     // is a success for the lookup state machine, which knows only
                     // that the key matched. ELS2 policy, unwrapping, and the b33
                     // identity binding belong to the owner that receives the
@@ -456,13 +456,13 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 122 §B: drive the LeaseSet2 lookup to its next action
+    /// Drive the LeaseSet2 lookup to its next action
     /// after a reply path has been accepted.
     pub fn advance_lease_set2_after_path(&mut self, routing_key: &RouterHash) -> LookupAction {
         self.advance_lease_set2_after_path_with_store(&empty_router_info_store(), routing_key)
     }
 
-    /// Plan 187 §5: drive the LeaseSet2 lookup to its next action
+    /// Drive the LeaseSet2 lookup to its next action
     /// after a reply path has been accepted, with floodfill
     /// selection against the supplied authoritative store.
     pub fn advance_lease_set2_after_path_with_store(
@@ -509,7 +509,7 @@ impl NetDbSeam {
                     | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
                         LookupFinalState::Success
                     }
-                    // Plan 351: a type-5 reply filed under a blinded storage key
+                    // A type-5 reply filed under a blinded storage key
                     // is a success for the lookup state machine, which knows only
                     // that the key matched. ELS2 policy, unwrapping, and the b33
                     // identity binding belong to the owner that receives the
@@ -532,7 +532,7 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 122 §B: ingest a LeaseSet2 `DatabaseStore` response
+    /// Ingest a LeaseSet2 `DatabaseStore` response
     /// into the lookup state machine. The helper fails closed on
     /// identity mismatches and routes the validated record into the
     /// supplied [`LeaseSet2Store`].
@@ -565,7 +565,7 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 122 §B: ingest a LeaseSet2 `DatabaseStore` response
+    /// Ingest a LeaseSet2 `DatabaseStore` response
     /// from a decoded [`DatabaseStoreMessage`].
     pub fn ingest_lease_set2_store(
         &mut self,
@@ -592,7 +592,7 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 187 §5: ingest a `DatabaseSearchReply` response into
+    /// Ingest a `DatabaseSearchReply` response into
     /// the active LeaseSet2 lookup. Unknown peers never cause
     /// unbounded work; the supplied policy caps suggestions.
     pub fn ingest_lease_set2_search_reply(
@@ -615,7 +615,7 @@ impl NetDbSeam {
         Ok(outcome)
     }
 
-    /// Plan 122 §B: forward a delivery outcome (success / failure /
+    /// Forward a delivery outcome (success / failure /
     /// timeout) for the active LeaseSet2 lookup.
     pub fn lease_set2_delivery_outcome(
         &mut self,
@@ -635,7 +635,7 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 122 §B: test-only mut accessor for the LeaseSet2 lookup
+    /// Test-only mut accessor for the LeaseSet2 lookup
     /// state machine. Production callers must drive the state
     /// machine through the typed [`Self::begin_lease_set2_lookup`]
     /// and [`Self::ingest_lease_set2_response`] helpers.
@@ -648,7 +648,7 @@ impl NetDbSeam {
     /// injected reply-path provider when one is available. Plan
     /// 117 §7.2 drives the lookup state machine immediately after
     /// `accept_reply_path` succeeds so the seam no longer returns
-    /// the Plan 107/108 placeholder.
+    /// the placeholder.
     pub fn begin_lookup(
         &mut self,
         store: &RouterInfoStore,
@@ -661,7 +661,7 @@ impl NetDbSeam {
 
     /// Begins a new lookup whose preferred peers are tried first.
     ///
-    /// Plan 497. When `preferred` is `Some`, the state machine selects
+    /// When `preferred` is `Some`, the state machine selects
     /// the candidates exactly as it always does — the same flat-store
     /// selection, the same policy, the same exclusions — and then
     /// reorders that selection so the routing table's preferred peers
@@ -682,7 +682,7 @@ impl NetDbSeam {
         self.begin_routerinfo_lookup(store, request_id, target, routing_key, preferred, None)
     }
 
-    /// Plan 513: begin a `LookupKind::RouterInfo` lookup for the named
+    /// Begin a `LookupKind::RouterInfo` lookup for the named
     /// peer.
     ///
     /// This is the **RouterInfo-kind start** of the live discovery spine:
@@ -694,7 +694,7 @@ impl NetDbSeam {
     ///
     /// `reply_path` is the inbound exploratory tunnel's reply path. When it
     /// is `None` the seam consults its injected reply-path provider
-    /// instead, which is what the Plan 117 composition contract expects.
+    /// instead, which is what the composition contract expects.
     ///
     /// The candidate selection is the flat store's own selection, exactly
     /// as [`Self::begin_lookup_with_preferred`] has always done it. When
@@ -747,7 +747,7 @@ impl NetDbSeam {
                     | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
                         LookupFinalState::Success
                     }
-                    // Plan 351: a type-5 reply filed under a blinded storage key
+                    // A type-5 reply filed under a blinded storage key
                     // is a success for the lookup state machine, which knows only
                     // that the key matched. ELS2 policy, unwrapping, and the b33
                     // identity binding belong to the owner that receives the
@@ -772,7 +772,7 @@ impl NetDbSeam {
 
     /// Drive the active lookup to its next action after the reply
     /// path has been accepted. The helper is the Plan 117
-    /// replacement for the Plan 107/108 post-path placeholder. The
+    /// replacement for the post-path placeholder. The
     /// caller may invoke it again when a fresh reply path is
     /// supplied through [`NetDbSeam::set_reply_path_provider`].
     pub fn advance_after_path(
@@ -794,7 +794,7 @@ impl NetDbSeam {
                     | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
                         LookupFinalState::Success
                     }
-                    // Plan 351: a type-5 reply filed under a blinded storage key
+                    // A type-5 reply filed under a blinded storage key
                     // is a success for the lookup state machine, which knows only
                     // that the key matched. ELS2 policy, unwrapping, and the b33
                     // identity binding belong to the owner that receives the
@@ -817,7 +817,7 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 513: begin an `LookupKind::Exploratory` lookup against the
+    /// Begin an `LookupKind::Exploratory` lookup against the
     /// named floodfill.
     ///
     /// This is the **Exploratory-kind start** of the live discovery spine.
@@ -883,18 +883,18 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 513: returns the active exploratory lookup identity, if any.
+    /// Returns the active exploratory lookup identity, if any.
     pub fn active_exploratory_lookup(&self) -> Option<LookupId> {
         self.exploratory_lookup.active_lookup()
     }
 
-    /// Plan 513: cancel the active exploratory lookup and free the state
+    /// Cancel the active exploratory lookup and free the state
     /// machine slot.
     pub fn cancel_exploratory_lookup(&mut self) {
         let _ = self.exploratory_lookup.cancel();
     }
 
-    /// Plan 513: drive the active exploratory lookup to its next action
+    /// Drive the active exploratory lookup to its next action
     /// after a reply path has been accepted.
     fn advance_exploratory_after_path(&mut self) -> LookupAction {
         let outcome = self.exploratory_lookup.handle_pending_after_path(
@@ -932,14 +932,14 @@ impl NetDbSeam {
         }
     }
 
-    /// Plan 513: sets the RouterInfo-kind lookup's response validation
+    /// Sets the RouterInfo-kind lookup's response validation
     /// timestamp. The caller must advance this on every clock tick so the
     /// validator's freshness policy stays correct.
     pub fn set_routerinfo_now_seconds(&mut self, now_seconds: u32) {
         self.routerinfo_context_seconds = now_seconds;
     }
 
-    /// Plan 513: ingest one `DatabaseStore` into the active RouterInfo-kind
+    /// Ingest one `DatabaseStore` into the active RouterInfo-kind
     /// lookup.
     ///
     /// The record is validated by the lookup engine's own rules and
@@ -970,12 +970,12 @@ impl NetDbSeam {
         Ok(outcome)
     }
 
-    /// Plan 513: returns the active RouterInfo-kind lookup identity, if any.
+    /// Returns the active RouterInfo-kind lookup identity, if any.
     pub fn active_routerinfo_lookup(&self) -> Option<LookupId> {
         self.lookup.active_lookup()
     }
 
-    /// Plan 513: ingest one `DatabaseSearchReply` into the active
+    /// Ingest one `DatabaseSearchReply` into the active
     /// exploratory lookup.
     ///
     /// The reply's peers are merged into the lookup's bounded suggestion
@@ -1091,7 +1091,7 @@ impl NetDbSeam {
         &self.lookup
     }
 
-    /// Plan 513: returns the seam's bounded lookup policy.
+    /// Returns the seam's bounded lookup policy.
     ///
     /// The policy carries the ceilings and the deadlines every lookup the
     /// seam runs is bounded by.
@@ -1283,7 +1283,7 @@ mod tests {
         let _ = store;
     }
 
-    // ---- Plan 117 corrective closure Phase C4 readiness regression matrix ----
+    // ---- Corrective closure Phase C4 readiness regression matrix ----
 
     use i2pr_tunnel::data_plane_registry::{DataPlaneCapacity, DataPlaneRegistry};
     use i2pr_tunnel::established::{
@@ -1466,7 +1466,7 @@ mod tests {
         );
     }
 
-    // ---- Plan 122 §B LeaseSet2 lookup seam ----
+    // ---- LeaseSet2 lookup seam ----
 
     use i2pr_netdb::LeaseSet2Store;
     use i2pr_proto::Lease2;

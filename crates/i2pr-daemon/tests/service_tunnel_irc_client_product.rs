@@ -1,8 +1,8 @@
-//! Plan 178 §10 service-tunnel IRC client product black-box tests.
+//! Service-tunnel IRC client product black-box tests.
 //!
 //! Tests exercise the daemon-side IRC client tunnel after listener
 //! startup and drive behavior only through TCP/IRC. The tests
-//! cover the Plan 178 §10 black-box matrix that does not require
+//! cover the §10 black-box matrix that does not require
 //! the full I2P Streaming byte round-trip:
 //!
 //! - listener accepts and closes the loopback IRC connection
@@ -34,7 +34,7 @@
 //! driver to service tunnels. Plan 178 does not silently weaken
 //! that criterion: every behavior testable without the runtime
 //! driver loop is exercised here, while the byte round-trip
-//! remains a Plan 180 deliverable. The runtime-neutral parser
+//! remains a deliverable. The runtime-neutral parser
 //! tests in `i2pr-service-tunnels::irc` cover the line-level
 //! rewrite, CTCP/DCC policy, command allowlist, and per-direction
 //! filtering, which are the parts of the §10 matrix that are

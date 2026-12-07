@@ -1,4 +1,4 @@
-//! Plan 122 §C: lease selection policy for a validated remote
+//! Lease selection policy for a validated remote
 //! LeaseSet2.
 //!
 //! The selector filters out expired and near-expiry leases, requires

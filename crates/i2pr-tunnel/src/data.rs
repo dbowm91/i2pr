@@ -1,6 +1,6 @@
 //! TunnelData decrypted-payload builder/parser.
 //!
-//! Plan 116 §3.2-§3.4 and §12-§13 own the bounded builder/parser
+//! §3.4 and §12-§13 own the bounded builder/parser
 //! for the 1008-byte decrypted payload the AES layer exposes. The
 //! payload layout matches the current official I2P Tunnel Message
 //! Specification exactly:
@@ -72,7 +72,7 @@ pub const MAX_FRAGMENT_COUNT: u8 = 64;
 /// Hard ceiling on the number of cell bytes a single fragment body
 /// may consume after the standard 1-byte control (and optional 4-byte
 /// message id + 2-byte size prefix). One fragment per TunnelData
-/// cell is the Plan 116 minimum; multi-fragment cells are not
+/// cell is the minimum; multi-fragment cells are not
 /// required by the implementation floor.
 pub const MAX_FRAGMENT_BODY_BYTES: usize = MAX_PLAINTEXT_DATA_BYTES - 32;
 
@@ -1384,7 +1384,7 @@ mod tests {
         assert_ne!(a, b);
     }
 
-    // Plan 116 §7 boundary-length tests. The cell-body budget is
+    // Boundary-length tests. The cell-body budget is
     // `MAX_PLAINTEXT_DATA_BYTES - CHECKSUM_LEN - 1 = 1003`. The
     // per-mode overheads are documented in the module doc and
     // exercised by `fragment_complete_message`. The tests below
@@ -1469,7 +1469,7 @@ mod tests {
         }
     }
 
-    /// Plan 116 §7: LOCAL mode round-trip at every required
+    /// LOCAL mode round-trip at every required
     /// boundary length.
     #[test]
     fn boundary_local_round_trips_at_each_boundary() {
@@ -1509,7 +1509,7 @@ mod tests {
         ));
     }
 
-    /// Plan 116 §7: ROUTER mode round-trip at every required
+    /// ROUTER mode round-trip at every required
     /// boundary length.
     #[test]
     fn boundary_router_round_trips_at_each_boundary() {
@@ -1536,7 +1536,7 @@ mod tests {
         }
     }
 
-    /// Plan 116 §7: TUNNEL mode round-trip at every required
+    /// TUNNEL mode round-trip at every required
     /// boundary length.
     #[test]
     fn boundary_tunnel_round_trips_at_each_boundary() {
@@ -1563,7 +1563,7 @@ mod tests {
         }
     }
 
-    /// Plan 116 §7: confirm that the generated fragment sequence
+    /// Confirm that the generated fragment sequence
     /// is accepted by `build_cells()` (the precise claim from the
     /// plan acceptance criteria). The test exercises every
     /// delivery mode at the exact `first_max` boundary where

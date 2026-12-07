@@ -1,4 +1,4 @@
-//! Runtime-neutral repliable-datagram substrate (Plan 291, extended by Plan 368).
+//! Runtime-neutral repliable-datagram substrate.
 //!
 //! Java I2PTunnel Streamr authenticates subscribers with signed
 //! repliable datagrams (Datagram1, I2CP protocol 17) and fans media

@@ -1,4 +1,4 @@
-//! Plan 339 per-family network condition codes.
+//! Per-family network condition codes.
 //!
 //! Proposal 170 declares five canonical RouterInfo selectors that are each
 //! marked **"(adopted from i2pd)"**:

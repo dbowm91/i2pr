@@ -1,4 +1,4 @@
-//! Plan 093 NTCP2 data-phase receive oracle.
+//! NTCP2 data-phase receive oracle.
 //!
 //! The oracle consumes a bounded sequence of authenticated frames
 //! received from the data plane and tolerates valid pre-target
@@ -37,7 +37,7 @@ use i2pr_transport_ntcp2::block::DecodedBlock;
 
 use crate::{AuthenticatedLink, CancellationToken, ReceivedFrameLease};
 
-/// Schema marker for the Plan 093 bounded receive oracle.
+/// Schema marker for the bounded receive oracle.
 pub const ORACLE_SCHEMA: &str = "i2pr-ntcp2-data-oracle-v1";
 
 /// Maximum number of frames the oracle will consume while waiting
@@ -491,7 +491,7 @@ pub async fn bounded_deadline_step(
 /// surface.
 pub fn drop_lease(_lease: ReceivedFrameLease) {}
 
-/// Plan 093 stable schema constants. Tests can refer to these
+/// Stable schema constants. Tests can refer to these
 /// directly without depending on private fields.
 #[allow(dead_code)]
 pub mod schema {

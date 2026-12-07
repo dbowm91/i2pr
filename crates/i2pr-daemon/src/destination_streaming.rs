@@ -1,4 +1,4 @@
-//! Plan 174 shared daemon Streaming runtime.
+//! Shared daemon Streaming runtime.
 //!
 //! The proven SAM-specific socket pump from `sam::raw_stream` is
 //! separated from SAM protocol state here. This module owns the

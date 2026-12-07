@@ -1,4 +1,4 @@
-//! Plan 550 WP5 guard: preserve the three-party peer-test boundaries.
+//! Guard: preserve the three-party peer-test boundaries.
 //!
 //! Each §4 invariant has one named rule and an in-memory mutation that proves
 //! the rule can fail. Source is read from the workspace at test time.

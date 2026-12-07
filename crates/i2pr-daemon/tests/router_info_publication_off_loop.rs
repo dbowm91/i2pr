@@ -1,4 +1,4 @@
-//! Plan 519 — the lane for the publication's **own task**.
+//! The lane for the publication's **own task**.
 //!
 //! The router's own RouterInfo publication used to run inside the SSU2
 //! service's `select!` loop, where its delivery awaited a session
@@ -29,7 +29,7 @@
 //! 12. the ladder's timing is unchanged -- the reference's 1600
 //!     milliseconds, armed from the moment the batch went out;
 //! 13. the correlator's matching is unchanged;
-//! 14. Plan 518's staleness rule is unchanged;
+//! 14. the staleness rule is unchanged;
 //! 15. the publication's period and fan-out are unchanged.
 //!
 //! The lane is local and deterministic:
@@ -125,7 +125,7 @@ fn owner(local_hash: RouterHash) -> RouterInfoPublicationOwner {
 
 #[test]
 fn the_selection_prefers_an_established_session() {
-    // Plan 519: the publication prefers a peer the router is already
+    // The publication prefers a peer the router is already
     // connected to, because that is the peer whose send needs no handshake.
     let (_store, local_hash) = store_with_eligible_floodfills(6);
     let targets = vec![
@@ -232,7 +232,7 @@ fn the_skipped_targets_are_counted_under_their_own_reason() {
 
 #[test]
 fn the_delivery_timeout_is_bounded_and_is_the_references_own() {
-    // Plan 519: the timeout belongs to the publication. The reference
+    // The timeout belongs to the publication. The reference
     // bounds one store attempt at 90 seconds
     // (`FloodfillNetworkDatabaseFacade.java:174`).
     let timeout = PUBLICATION_DELIVERY_TIMEOUT_MS;
@@ -382,7 +382,7 @@ fn a_cancelled_publication_is_counted_under_its_own_reason() {
 
 #[test]
 fn the_ladders_timing_is_unchanged() {
-    // Plan 517's timing, unchanged by Plan 519: the reference's
+    // 'S timing, unchanged by Plan 519: the reference's
     // `ROUTER_INFO_CONFIRMATION_TIMEOUT`, armed from the moment the batch
     // went out.
     let (store, local_hash) = store_with_eligible_floodfills(6);
@@ -449,7 +449,7 @@ fn the_correlators_matching_is_unchanged() {
 
 #[test]
 fn the_staleness_rule_is_unchanged() {
-    // Plan 518's rule, unchanged by Plan 519: a record the network would
+    // 'S rule, unchanged by Plan 519: a record the network would
     // refuse is refused here too.
     let local = bundle(LOCAL_SEED);
     let record = LocalRouterInfoBuilder::new(&local)

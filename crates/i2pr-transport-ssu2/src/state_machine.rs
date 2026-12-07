@@ -1,6 +1,6 @@
 //! Consuming SSU2 v2 initiator/responder establishment state machines.
 //!
-//! The machines own protocol sequencing only. A runtime (Plan 158)
+//! The machines own protocol sequencing only. A runtime
 //! fulfills the returned actions over UDP and supplies results back
 //! through consuming transitions. No action sleeps, opens sockets,
 //! spawns tasks, reads randomness, or consults wall-clock time: all
@@ -222,7 +222,7 @@ pub struct AuthenticatedSsu2Session {
     /// The address at which the **peer** sees **this** router, as the
     /// peer reported it in the handshake.
     ///
-    /// Plan 529: the specification's Address block carries "Alice's
+    /// The specification's Address block carries "Alice's
     /// address, sent to Alice by Bob, or Bob's address, sent to Bob by
     /// Alice". Read from the authenticated handshake payload, it is an
     /// authenticated observation of this router's external address -- the
@@ -285,7 +285,7 @@ impl AuthenticatedSsu2Session {
     }
 
     /// Consumes the session into its directional data-phase keys for
-    /// the Plan 157 session layer. Connection IDs, peer material,
+    /// the session layer. Connection IDs, peer material,
     /// endpoint, and MTU remain available before this call.
     pub fn into_keys(self) -> Ssu2SplitKeys {
         self.keys
@@ -309,7 +309,7 @@ impl AuthenticatedSsu2Session {
     /// Returns the address at which the peer sees this router, when the
     /// peer reported one in the handshake.
     ///
-    /// Plan 529: the value is compared with the router's **own bound
+    /// The value is compared with the router's **own bound
     /// socket** by the runtime, never with a configured value.
     pub const fn observed_address(&self) -> Option<Ssu2Endpoint> {
         self.observed_address
@@ -344,7 +344,7 @@ pub struct InitiatorConfig {
     pub local_mtu: u16,
     /// The address at which this initiator sees the responder.
     ///
-    /// Plan 529: the specification's Address block is symmetric, so the
+    /// The specification's Address block is symmetric, so the
     /// initiator reports its view of the responder in the Session
     /// Request's payload. `None` sends no Address block, and the
     /// observation is then simply absent.
@@ -518,7 +518,7 @@ impl Initiator {
     ) -> Result<Vec<HandshakeAction>, StateMachineError> {
         let mut blocks = Vec::with_capacity(3);
         blocks.push(PayloadBlock::Timestamp(Ts::new(timestamp)));
-        // Plan 529: the specification's Session Request payload carries
+        // The specification's Session Request payload carries
         // the Address block -- "Bob's address, sent to Bob by Alice". The
         // responder compares it with its own bound socket, so it is the
         // same fact in the other direction.
@@ -771,7 +771,7 @@ impl Initiator {
         // so a redial can skip the Retry round trip.
         let peer_new_token = find_establishment_token(&created_payload)
             .map(|(token, expires)| PeerNewToken::new(token, expires));
-        // Plan 529: the Session Created's Address block is the
+        // The Session Created's Address block is the
         // responder's authenticated observation of the address at which
         // it sees this initiator. It was decoded and discarded before
         // this plan, so the initiator could never learn its own external
@@ -818,7 +818,7 @@ impl Initiator {
     /// Handles a retransmit/timeout firing at `now_ms`: resends the
     /// identical last datagram while attempts remain, else terminates.
     /// After establishment this resends SessionConfirmed fragments
-    /// until the runtime reports data-phase activity (Plan 157/158).
+    /// until the runtime reports data-phase activity ().
     pub fn on_timeout(
         mut self,
         now_ms: u64,
@@ -881,7 +881,7 @@ impl Initiator {
 /// Builds the Address block that reports the address at which this
 /// router sees a peer.
 ///
-/// Plan 529: the specification's Address block carries "Alice's address,
+/// The specification's Address block carries "Alice's address,
 /// sent to Alice by Bob" -- the address at which the **recipient** sees
 /// the **sender**. The responder learns that address from the request's
 /// own source, so the block is built from the source and never from a
@@ -945,7 +945,7 @@ pub struct Responder {
     /// The address at which the **initiator** sees this responder, as
     /// the initiator reported it in the Session Request's payload.
     ///
-    /// Plan 529: the specification's Address block is symmetric -- "Bob's
+    /// The specification's Address block is symmetric -- "Bob's
     /// address, sent to Bob by Alice". The observation is carried
     /// across the handshake transitions like the other per-handshake
     /// state, because the Session Request is decrypted in an earlier
@@ -1203,7 +1203,7 @@ impl Responder {
             })?;
         let mut blocks = Vec::with_capacity(3);
         blocks.push(PayloadBlock::Timestamp(Ts::new(params.timestamp)));
-        // Plan 529: the specification's Session Created payload carries
+        // The specification's Session Created payload carries
         // "Alice's address, sent to Alice by Bob" -- the address at which
         // this responder sees the initiator, which is the **source** of
         // the request it answers. The responder's own bound address was
@@ -1246,7 +1246,7 @@ impl Responder {
             self.config.intro_key.as_bytes(),
             &created_key,
         )?;
-        // Plan 529: the Session Request's Address block is the
+        // The Session Request's Address block is the
         // initiator's authenticated observation of the address at which
         // it sees this responder. It is read in the transition that
         // decrypts the request and carried to the transition that
@@ -1554,7 +1554,7 @@ impl Responder {
             // SessionCreated (data-phase announcement only); initiator
             // peers fall back to the tokenless Retry path on redial.
             peer_new_token: None,
-            // Plan 529: the observation the initiator reported in the
+            // The observation the initiator reported in the
             // Session Request, carried across the handshake
             // transitions.
             observed_address: self.observed_address,

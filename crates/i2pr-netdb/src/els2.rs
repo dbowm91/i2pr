@@ -1,4 +1,4 @@
-//! Plan 332: encrypted LeaseSet2 (DatabaseStore type 5) validation, layer
+//! Encrypted LeaseSet2 (DatabaseStore type 5) validation, layer
 //! cryptography, the daily blinding lifecycle, and the bounded record store.
 //!
 //! # What this module owns
@@ -97,7 +97,7 @@ pub const MAX_ELS2_INNER_LEASE_SET_LENGTH: usize = 8 * 1024;
 /// exactly 66 bytes, and it is computed rather than restated so the two bounds
 /// cannot drift apart.
 ///
-/// Plan 332 first recorded this constant with a 130-byte overhead. Building the
+/// First recorded this constant with a 130-byte overhead. Building the
 /// record end to end and measuring the real ciphertext showed 66; the constant
 /// is derived from the framing rather than asserted, so the two can no longer
 /// disagree. A larger-than-needed ceiling would have been a safety-only defect,
@@ -755,7 +755,7 @@ pub fn decrypt_outer_ciphertext(
         }
         other => return Err(Els2Error::UnsupportedInnerStoreType { code: other }),
     };
-    // Plan 381: deployed references do NOT synchronize the inner
+    // Deployed references do NOT synchronize the inner
     // publication timestamp with the outer one — i2pd wraps the
     // already-built inner LeaseSet2 as-is and stamps the outer with
     // `now`, so routine republication lag (minutes, growing while

@@ -1,4 +1,4 @@
-//! Plan 524's structural guard for the router's relay-tag request.
+//! 'S structural guard for the router's relay-tag request.
 //!
 //! A router behind a firewall needs an introducer. The pinned i2pd 2.61.0
 //! asks for a relay tag under exactly one condition
@@ -639,7 +639,7 @@ fn check_the_runtime_records_only_an_asked_peer(runtime: &str) -> Option<String>
 
 /// Rule 14: the daemon's drain **skips** the tag answer.
 ///
-/// The handoff keeps the event — Plan 499's live-mesh evidence reads the
+/// The handoff keeps the event — the live-mesh evidence reads the
 /// minted tag there — but the drain must not hand it to the role owner,
 /// which never served it.
 fn check_the_drain_skips_the_tag_answer(drain: &str) -> Option<String> {

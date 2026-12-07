@@ -1,12 +1,12 @@
-//! Plan 342 — whether a request target must be an I2P name.
+//! Whether a request target must be an I2P name.
 //!
 //! # Why this is a policy value and not a property of the grammar
 //!
-//! Plan 176 (HTTP) and Plan 290 (SOCKS) both made their request-target
+//! (HTTP) and Plan 290 (SOCKS) both made their request-target
 //! grammars `.i2p`-only, and that is right for what those plans were
 //! building. But "is a clearnet name a *syntactically* acceptable
 //! request-target?" turned out to be a **tunnel policy** question, not a
-//! grammar question, and baking it into the grammar made Plan 342's whole
+//! grammar question, and baking it into the grammar made the whole
 //! request-path integration unreachable.
 //!
 //! Concretely, before this module existed:
@@ -39,7 +39,7 @@
 //! therefore unchanged in meaning, and there is no way to reach the relaxed
 //! policy by accident — a caller must name it.
 //!
-//! # This does not weaken Plan 176's or Plan 290's guarantees
+//! # This does not weaken the or the guarantees
 //!
 //! [`TargetPolicy::AllowsClearnet`] still refuses everything the strict
 //! policy refused *except* the suffix requirement:
@@ -69,7 +69,7 @@ pub enum TargetPolicy {
     /// well-formed clearnet name is `NonI2pAuthority` (HTTP) or
     /// `NonI2pTarget` (SOCKS), before any routing decision is made.
     I2pOnly,
-    /// Plan 342: this tunnel carries outproxy requests, so a well-formed
+    /// This tunnel carries outproxy requests, so a well-formed
     /// clearnet name parses and reaches `classify_client_target`, which
     /// decides Direct / ViaOutproxy / Refused.
     ///
@@ -114,7 +114,7 @@ mod tests {
     use crate::socks5::request::RequestParser;
     use crate::socks5::socks4a::{SOCKS4A_VERSION, Socks4aRequestParser};
 
-    /// The row that would have caught Plan 342's unreachable request paths.
+    /// The row that would have caught the unreachable request paths.
     ///
     /// Before this module, every one of these four grammars refused the clearnet
     /// authority, so no request path could ever hand a clearnet host to

@@ -1,8 +1,8 @@
-//! Plan 499 — the bounded drain from the runtime's relay handoff into the
+//! The bounded drain from the runtime's relay handoff into the
 //! SSU2 introducer (Bob) role owner, and the carriage that puts the role
 //! owner's produced block on the wire.
 //!
-//! Plan 490 built the role owner and the runtime's relay handoff, and
+//! Built the role owner and the runtime's relay handoff, and
 //! recorded that the daemon's ordinary inbound pump never drained that
 //! handoff: a Relay Request a peer really sent was decoded, authenticated
 //! and then dropped. Plan 498 added the drain. This module owns both the
@@ -48,7 +48,7 @@ pub const MAX_RELAY_DRAIN_PER_PASS: usize = 16;
 
 /// The source the drain pulls relay events from.
 ///
-/// Plan 498: this is a **pull** seam. It cannot enqueue into the runtime's
+/// This is a **pull** seam. It cannot enqueue into the runtime's
 /// relay channel — that channel's sender is private to the runtime and is
 /// fed only by the authenticated transport path. The seam exists so the
 /// drain's behaviour can be exercised without binding a socket, and it
@@ -62,7 +62,7 @@ pub trait RelayEventSource {
 
 /// The carriage that puts a produced relay block on the wire.
 ///
-/// Plan 499. The role owner produces a block **for a peer**: a Relay Intro
+/// The role owner produces a block **for a peer**: a Relay Intro
 /// for the introduction target, a Relay Response for the requester. The
 /// block itself carries no destination — the session is the destination —
 /// so the carriage is told which peer the block is for.
@@ -128,7 +128,7 @@ impl RelayCarriage for RuntimeRelayCarriage {
 
 /// The source the requester drain pulls from.
 ///
-/// Plan 531. It is a **pull** seam like [`RelayEventSource`]: it cannot
+/// It is a **pull** seam like [`RelayEventSource`]: it cannot
 /// enqueue into the runtime's handoff, and it cannot bypass the
 /// requester owner's verification, because the transport verifies every
 /// event the owner hands to it.
@@ -151,7 +151,7 @@ pub struct RequesterDrainOutcome {
     pub refused: u64,
     /// Exchanges that completed and recorded the relay-firewalled fact.
     pub firewalled: u64,
-    /// Hole punches the owner held until their accept arrived (Plan 533).
+    /// Hole punches the owner held until their accept arrived.
     ///
     /// A held punch is **handled**, not refused: the transport requires
     /// the accept before a hole punch, and the punch travels one hop
@@ -162,7 +162,7 @@ pub struct RequesterDrainOutcome {
 /// Drains the runtime's requester handoff into the requester (Alice) role
 /// owner.
 ///
-/// Plan 531. The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it
+/// The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it
 /// pulls until the source is empty or the bound is reached, whichever
 /// comes first. A refusal is a counted outcome, not an error -- the
 /// drain never fails the caller's loop.
@@ -200,7 +200,7 @@ pub fn drain_requester_events(
                     now_secs,
                     now_ms,
                 );
-                // Plan 533: the accept's correlation is what releases a
+                // The accept's correlation is what releases a
                 // hole punch that arrived before it. The punch is
                 // presented again through the transport's own seam, so
                 // the transport's verification runs on it once more.
@@ -253,7 +253,7 @@ pub fn drain_requester_events(
 
 /// The source the target drain pulls from.
 ///
-/// Plan 532. It is a **pull** seam like [`RequesterEventSource`]: it cannot
+/// It is a **pull** seam like [`RequesterEventSource`]: it cannot
 /// enqueue into the runtime's handoff, and it cannot bypass the target
 /// owner's verification, because the transport verifies every event the
 /// owner hands to it.
@@ -281,7 +281,7 @@ pub struct TargetDrainOutcome {
 /// Drains the runtime's target handoff into the target (Charlie) role
 /// owner.
 ///
-/// Plan 532. The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it pulls
+/// The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it pulls
 /// until the source is empty or the bound is reached, whichever comes
 /// first. A refusal is a counted outcome, not an error -- the drain never
 /// fails the caller's loop.
@@ -347,7 +347,7 @@ pub struct RelayDrainOutcome {
     /// Relay-tag answers the drain pulled and did not hand to the role
     /// owner.
     ///
-    /// Plan 524. A `Tag` is the answer to *this router's own* request for
+    /// A `Tag` is the answer to *this router's own* request for
     /// a relay tag. It is not an inbound request, the role owner never
     /// served it, and counting it as one of the role owner's refusals was
     /// wrong. The runtime records the answer itself; the drain only
@@ -357,12 +357,12 @@ pub struct RelayDrainOutcome {
 
 /// Drains the runtime's relay handoff into the introducer role owner.
 ///
-/// Plan 498. The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it pulls
+/// The pass is bounded by [`MAX_RELAY_DRAIN_PER_PASS`]: it pulls
 /// until the source is empty or the bound is reached, whichever comes first.
 /// A refusal is a counted outcome, not an error — the drain never fails the
 /// caller's loop.
 ///
-/// Plan 499. A block the role owner produces is **carried**: the carriage
+/// A block the role owner produces is **carried**: the carriage
 /// puts it on the session with the peer it is for. A carriage that cannot
 /// be performed is counted by reason, and the drain continues.
 pub fn drain_relay_events(
@@ -379,7 +379,7 @@ pub fn drain_relay_events(
             break;
         };
         outcome.drained = outcome.drained.saturating_add(1);
-        // Plan 524: a relay-tag answer is not an inbound request. The
+        // A relay-tag answer is not an inbound request. The
         // role owner never served it and must not be charged with a
         // refusal it did not make.
         if matches!(event.event, Ssu2RelayEvent::Tag(_)) {

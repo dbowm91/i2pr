@@ -1,4 +1,4 @@
-//! Plan 516's structural guard for the publication's **acknowledgement**.
+//! 'S structural guard for the publication's **acknowledgement**.
 //!
 //! Until this plan the router published its own RouterInfo and learned
 //! only that the **transport accepted the message**. It never learned that

@@ -1,4 +1,4 @@
-//! Plan 368 daemon-side trusted AppManager bridge.
+//! Daemon-side trusted AppManager bridge.
 //!
 //! This module consumes the private manager protocol (`i2pr-app-manager-proto`)
 //! over an **injected** reliable duplex byte stream and projects an
@@ -38,7 +38,7 @@
 //! capped. A slow manager fills a bounded queue and stalls the reader; it can
 //! never cause unbounded buffering.
 
-// Plan 368 closes the router-facing contract and bridge; Plan 369 is the
+// Closes the router-facing contract and bridge; Plan 369 is the
 // production caller that supervises `i2pr-appd` over the concrete inherited
 // transport. Until then the bridge is exercised by its own module and
 // integration tests, exactly as `app_gateway.rs` was between Plans 355 and 368.
@@ -212,7 +212,7 @@ impl AppManagerBridge {
     /// Drives one manager transport, publishing the handshake outcome on
     /// `ready` before any request is served.
     ///
-    /// Plan 369 §B requires that a supervised manager service report readiness
+    /// Requires that a supervised manager service report readiness
     /// **only after** the manager-protocol handshake succeeds: a child process
     /// that has been spawned is not yet a running manager. The bridge is the
     /// only component that sees the handshake, so the owning service learns
@@ -1299,7 +1299,7 @@ where
 }
 #[cfg(test)]
 mod tests {
-    //! Plan 368 WP4 isolation, authority, and lifecycle evidence.
+    //! Isolation, authority, and lifecycle evidence.
     //!
     //! These drive the bridge exactly as a manager would: an injected duplex
     //! byte stream, the frozen handshake, and the directional control codec.

@@ -1,4 +1,4 @@
-//! Plan 179 runtime-neutral IRC server registration interceptor.
+//! Runtime-neutral IRC server registration interceptor.
 //!
 //! ```text
 //! remote I2P IRC client
@@ -49,7 +49,7 @@ pub const IRC_SERVER_MAX_REGISTRATION_LINES_CEILING: usize = 64;
 /// never grows beyond the per-direction line buffer.
 pub const IRC_SERVER_REGISTRATION_BUFFER_DEFAULT: usize = IRC_LINE_BUFFER_MAX_BYTES;
 
-/// Plan 179 typed registration interceptor options.
+/// Typed registration interceptor options.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IrcServerOptions {
     /// Maximum number of pre-registration lines (PASS/CAP/
@@ -251,7 +251,7 @@ pub enum RegistrationOutcome {
     Eof,
 }
 
-/// Plan 179 bounded registration interceptor.
+/// Bounded registration interceptor.
 ///
 /// The interceptor owns:
 /// - the partial-line / multi-read buffer (per-direction ceiling);
@@ -440,7 +440,7 @@ impl IrcServerRegistration {
         line_bytes: &[u8],
     ) -> Result<LineDisposition, RegistrationRejection> {
         // IRCv3 message-tag envelope, if present, is stripped here
-        // using the same grammar as the Plan 178 line parser. The
+        // using the same grammar as the line parser. The
         // tag envelope is preserved verbatim in the rewritten
         // prefix so the local IRC daemon observes the original
         // tagged message when present.
@@ -984,7 +984,7 @@ mod tests {
     #[test]
     fn server_line_handoff() {
         // The SERVER command is explicitly allowed for handoff by
-        // Plan 179 §7. The peer-hostname projection is irrelevant
+        // The peer-hostname projection is irrelevant
         // for server-to-server IRC; we pass the line through.
         let mut interceptor =
             IrcServerRegistration::new(default_options(), default_limits(), peer_hash(0xab));

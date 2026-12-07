@@ -1,4 +1,4 @@
-//! Plan 489 §6: the exploration job.
+//! The exploration job.
 //!
 //! An *exploratory* `DatabaseLookup` asks a peer for the peers closest
 //! to a random search key's position in the day's keyspace. The answer

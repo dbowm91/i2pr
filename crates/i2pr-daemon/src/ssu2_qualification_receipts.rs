@@ -1,7 +1,7 @@
-//! Plan 480 private local qualification readout.
+//! Private local qualification readout.
 //!
 //! Strictly local, permission-gated projection of one SSU2 observer
-//! epoch into the Plan 476 local-observed phase vocabulary. Pure
+//! epoch into the local-observed phase vocabulary. Pure
 //! projection: no sockets, no subprocesses, no files, no clock, no
 //! timers, no task ownership. The export carries phase labels plus
 //! counts only — there is deliberately no field capable of holding a
@@ -11,13 +11,13 @@
 //!
 //! Vocabulary cross-reference:
 //! `tests/integration/ssu2/plan476_executor.py::LOCAL_PHASES`.
-//! Consumer note (Plan 476 continuation): the guarded per-host
+//! Consumer note: the guarded per-host
 //! process/session executor — spawning, per-host collection, receipt
 //! exchange, revocation — is 476-owned. This module is the interface
 //! it drains through (`Ssu2DaemonHandle::qualification_observer`), not
 //! the executor.
 //!
-//! Plan 476 additions (2026-10-24), all of them additive and
+//! Additions (2026-10-24), all of them additive and
 //! fail-closed:
 //!
 //! * `LocalQualificationProfile::PrivateLan` — the private-LAN
@@ -31,7 +31,7 @@
 //!   (we dialled) and `peer_session_initiated` (the peer dialled us)
 //!   are counted separately. The pre-existing `peer_authenticated`
 //!   phase folded both directions together, which made "the peer
-//!   initiated a fresh session to us" (tier T5 of the Plan 495 ladder)
+//!   initiated a fresh session to us" (tier T5 of the ladder)
 //!   unobservable.
 //! * `request_sent` — an accepted UDP write is now a phase instead of
 //!   an uncounted transport internal, because one-way I2NP evidence
@@ -76,7 +76,7 @@ const PHASE_ROUTER_STOPPED: usize = 8;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalQualificationProfile {
     ControlledLoopback,
-    /// Explicit RFC1918 private-LAN qualification scope (Plan 476).
+    /// Explicit RFC1918 private-LAN qualification scope.
     PrivateLan,
 }
 

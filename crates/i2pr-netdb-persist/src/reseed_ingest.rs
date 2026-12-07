@@ -1,4 +1,4 @@
-//! Plan 104 SU3/reseed ingest composition.
+//! SU3/reseed ingest composition.
 //!
 //! The ingest composition accepts verified SU3 bytes (or the verified
 //! archive bytes after SU3 trust verification), runs the
@@ -6,7 +6,7 @@
 //! validated records through the normal [`RouterInfoStore::insert`]
 //! path. The composition never opens sockets, never accepts plain
 //! HTTP bytes, and never marks a record as trusted unless it passes
-//! the Plan 103 validator.
+//! the validator.
 
 use i2pr_netdb::{
     InsertOutcome, ReseedEntryReport, ReseedEntryState, ReseedLimits, ReseedSignerTrustSet,

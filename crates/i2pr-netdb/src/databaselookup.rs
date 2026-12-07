@@ -1,4 +1,4 @@
-//! Plan 105 §6: standards-conformant `DatabaseLookup` construction.
+//! Standards-conformant `DatabaseLookup` construction.
 //!
 //! The lookup state machine asks the builder for a typed
 //! [`DatabaseLookupMessage`] for one query attempt. The on-wire key

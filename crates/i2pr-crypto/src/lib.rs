@@ -345,7 +345,7 @@ impl RouterIdentityBundle {
     }
 
     /// Derives a domain-separated key from the router's persisted signing
-    /// seed, entirely inside a closure (Plan 342).
+    /// seed, entirely inside a closure.
     ///
     /// **Closure-based on purpose, not a getter.** The signing seed is the
     /// root of every router identity credential. A `signing_seed()` accessor
@@ -503,7 +503,7 @@ pub fn verify_router_info(info: &RouterInfo) -> Result<(), CryptoError> {
 
 /// Re-dates and re-signs an encoded RouterInfo with the router's own key.
 ///
-/// Plan 518. The signed region is re-encoded with the fresh publication date
+/// The signed region is re-encoded with the fresh publication date
 /// and signed again, so the record's **content** -- its addresses, its peers
 /// and its options -- is preserved exactly: only the date and the signature
 /// change. The result is decoded and verified before it is returned, so a

@@ -1,4 +1,4 @@
-//! Plan 185 daemon-owned creator-side tunnel liveness scheduler.
+//! Daemon-owned creator-side tunnel liveness scheduler.
 //!
 //! Current I2P tunnel-routing guidance requires creators to test
 //! tunnels because participants may remove tunnels after roughly
@@ -30,7 +30,7 @@
 //!   [`i2pr_tunnel::roles::OutboundGatewayRole`] to emit the
 //!   DeliveryStatus test cell, never a private parallel pipeline.
 //!
-//! Plan 504 additions:
+//! Additions:
 //!
 //! - the probe carries a scheduler-allocated identifier in the
 //!   `DeliveryStatus` body, and the dispatcher carries the
@@ -65,7 +65,7 @@ pub const REPEAT_LIVENESS_INTERVAL_MS: u64 = 60_000;
 /// ceiling stays safely below the canonical two-minute idle
 /// deletion boundary.
 pub const LIVENESS_RESPONSE_TIMEOUT_MS: u64 = 60_000;
-/// Plan 504 — the first identifier the scheduler hands to a probe.
+/// The first identifier the scheduler hands to a probe.
 ///
 /// The identifier is the value the remote echoes in the
 /// `DeliveryStatus` body, so it shares its space with every other
@@ -97,7 +97,7 @@ pub struct LivenessConfig {
 }
 
 impl LivenessConfig {
-    /// Returns the bounded defaults the Plan 185 §7 product
+    /// Returns the bounded defaults the §7 product
     /// ceiling enforces.
     pub const fn plan_185_defaults() -> Self {
         Self {
@@ -202,20 +202,20 @@ pub struct LivenessCounters {
     pub active_pairs: usize,
     /// Pairs that have never produced an authenticated response.
     ///
-    /// Plan 504 invariant 9: such a pair is never torn down, because
+    /// Invariant 9: such a pair is never torn down, because
     /// a missing response is indistinguishable from "this peer does
     /// not answer".
     pub unproven_pairs: usize,
     /// Pairs that reached the failure threshold while still
     /// unproven, so the teardown was withheld.
     ///
-    /// Plan 504: the count is the operator-visible signal that the
+    /// The count is the operator-visible signal that the
     /// liveness probe is not being answered at all.
     pub unproven_failures: u64,
     /// Responses that carried no identifier matching a pending
     /// probe.
     ///
-    /// Plan 504: such a response is not evidence and never refreshes
+    /// Such a response is not evidence and never refreshes
     /// a pair; the count makes the unauthenticated correlation
     /// visible instead of silent.
     pub unauthenticated_responses: u64,
@@ -234,7 +234,7 @@ struct PairState {
     /// Whether the pair has ever produced an *authenticated*
     /// response.
     ///
-    /// Plan 504 invariant 9: only an authenticated response proves
+    /// Invariant 9: only an authenticated response proves
     /// the pair can answer, so only a proven pair may be marked
     /// unhealthy. An unproven pair is never torn down.
     proven: bool,
@@ -264,7 +264,7 @@ struct PendingTest {
     deadline_ms: u64,
     /// Identifier the probe carried in its `DeliveryStatus` body.
     ///
-    /// Plan 504: the remote echoes this value back, so it is the
+    /// The remote echoes this value back, so it is the
     /// only authenticated way to attribute a response to a test.
     probe_message_id: u32,
 }
@@ -324,7 +324,7 @@ impl TunnelLivenessScheduler {
     /// Returns the outbound slots of the pairs the scheduler is
     /// tracking.
     ///
-    /// Plan 504: the pump uses this to unregister the pairs the
+    /// The pump uses this to unregister the pairs the
     /// coordinator no longer installs.
     pub fn tracked_outbound_slots(&self) -> Vec<TunnelSlot> {
         self.pairs.keys().copied().collect()
@@ -396,7 +396,7 @@ impl TunnelLivenessScheduler {
 
     /// Drops one pending test without counting a failure.
     ///
-    /// Plan 504: the pump uses this when the probe could not be
+    /// The pump uses this when the probe could not be
     /// emitted at all — a local composition fault, or a pair that went
     /// away between the scheduler's decision and the emission. The
     /// peer never saw the probe, so the peer is not at fault and the
@@ -438,7 +438,7 @@ impl TunnelLivenessScheduler {
         // threshold; the pump must remove those before the next
         // scheduled test.
         //
-        // Plan 504 invariant 9: only a *proven* pair may be marked
+        // Invariant 9: only a *proven* pair may be marked
         // unhealthy. A pair that has never produced an
         // authenticated response must never be torn down, because a
         // missing response is indistinguishable from "this peer does
@@ -547,7 +547,7 @@ impl TunnelLivenessScheduler {
     /// Records one inbound response whose body names the message it
     /// acknowledges.
     ///
-    /// Plan 504: the acknowledged identifier is the only
+    /// The acknowledged identifier is the only
     /// authenticated way to attribute a response to the probe that
     /// caused it. The function returns the test whose probe carried
     /// that identifier and nothing else.
@@ -575,7 +575,7 @@ impl TunnelLivenessScheduler {
         self.counters.successful_responses = self.counters.successful_responses.saturating_add(1);
         if let Some(state) = self.pairs.get_mut(&test.outbound_slot) {
             state.consecutive_failures = 0;
-            // Plan 504 invariant 9: an authenticated response is the
+            // Invariant 9: an authenticated response is the
             // only proof that the pair answers, so only now may the
             // pair be torn down if it later stops answering.
             state.proven = true;
@@ -588,7 +588,7 @@ impl TunnelLivenessScheduler {
     /// `DeliveryStatus` echo against the pending tests and
     /// refreshes the matching pair's health.
     ///
-    /// Plan 504: this helper is the *fallback* correlation and it is
+    /// This helper is the *fallback* correlation and it is
     /// unauthenticated — it matches any `DeliveryStatus` when exactly
     /// one test is pending, because the outcome could not name the
     /// message it acknowledged. It stays as it is for the lanes that
@@ -677,7 +677,7 @@ impl TunnelLivenessScheduler {
     /// Allocates the identifier the next probe carries in its
     /// `DeliveryStatus` body.
     ///
-    /// Plan 504: the identifier must be nonzero (zero is not a
+    /// The identifier must be nonzero (zero is not a
     /// usable I2NP message id) and must not collide with a probe
     /// that is still pending, otherwise a response could not be
     /// attributed to one specific test. The scan is bounded by the
@@ -753,7 +753,7 @@ pub struct InboundLivenessOutcome {
 /// helper never weakens any decoder; it only correlates inbound
 /// observations with pending tests.
 ///
-/// Plan 504: the correlation is *authenticated*. The inbound
+/// The correlation is *authenticated*. The inbound
 /// `DeliveryStatus` body names the message it acknowledges, and only
 /// a response whose acknowledged identifier matches a pending probe
 /// refreshes a pair. A response carrying no pending identifier is
@@ -777,7 +777,7 @@ pub fn route_inbound_with_liveness(
 /// Routes one inbound authenticated router-I2NP message whose
 /// dispatcher outcome the caller already decoded.
 ///
-/// Plan 504: the live pump decodes the inbound message once and
+/// The live pump decodes the inbound message once and
 /// classifies it once; this variant correlates that *same* outcome
 /// with the liveness scheduler without running a second decoder. It
 /// is the same seam as [`route_inbound_with_liveness`], never a
@@ -886,7 +886,7 @@ mod tests {
                 assert_eq!(outbound_slot, TunnelSlot::from_raw(1));
                 assert_eq!(inbound_slot, TunnelSlot::from_raw(2));
                 assert_eq!(test_id.get(), 1);
-                // Plan 504: the probe identifier lives in the liveness
+                // The probe identifier lives in the liveness
                 // half of the identifier space, so it can never
                 // collide with a NetDB publication reply token.
                 assert_eq!(probe_message_id, LIVENESS_PROBE_MESSAGE_ID_BASE);
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(scheduler.counters().successful_responses, 1);
     }
 
-    /// Plan 504 — an authenticated response is attributed to the
+    /// An authenticated response is attributed to the
     /// probe that carried the acknowledged identifier, and it proves
     /// the pair.
     #[test]
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(scheduler.counters().unproven_pairs, 0);
     }
 
-    /// Plan 504 invariant 9 — a pair that has never produced an
+    /// Invariant 9 — a pair that has never produced an
     /// authenticated response is never torn down, and the withheld
     /// teardown is counted instead.
     #[test]
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(counters.missed_responses >= 1, "the miss is counted");
     }
 
-    /// Plan 504 — once a pair has produced an authenticated response
+    /// Once a pair has produced an authenticated response
     /// it is proven, and only then may two consecutive failures tear
     /// it down.
     #[test]
@@ -1087,7 +1087,7 @@ mod tests {
         panic!("a proven pair with two consecutive failures is marked unhealthy");
     }
 
-    /// Plan 504 — abandoning a probe that was never emitted must not
+    /// Abandoning a probe that was never emitted must not
     /// count against the pair's failure threshold.
     #[test]
     fn abandoned_test_does_not_count_a_failure() {

@@ -1,6 +1,6 @@
 //! Local RouterInfo construction.
 //!
-//! Plan 103 §4 owns the local signed RouterInfo. The builder borrows
+//! Owns the local signed RouterInfo. The builder borrows
 //! the persistent [`RouterIdentityBundle`] long enough to sign the
 //! record; it never clones private key material and never retains the
 //! bundle across calls. The Plan 101 NTCP2 activation guard is
@@ -132,7 +132,7 @@ pub enum LocalRouterInfoError {
     /// address and one live NTCP2 address, both with fixed loopback endpoints.
     #[error("controlled dual-transport floodfill addresses are invalid")]
     InvalidControlledTransportAddresses,
-    /// Plan 558: the publishable dual-transport form requires exactly one
+    /// The publishable dual-transport form requires exactly one
     /// qualified SSU2 address and one structurally qualified NTCP2 address,
     /// and neither address may carry an option the form does not name.
     ///
@@ -145,7 +145,7 @@ pub enum LocalRouterInfoError {
     /// The supplied SSU2 address is not one the netdb's own qualification
     /// rule accepts.
     ///
-    /// Plan 520: the router's own published record may carry one qualified
+    /// The router's own published record may carry one qualified
     /// SSU2 address, and the qualification rule is the netdb's own
     /// `is_qualified_ssu2_address`. An address that rule refuses is never
     /// signed and never installed.
@@ -259,7 +259,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// Builds the local signed RouterInfo carrying **one** qualified SSU2
     /// address.
     ///
-    /// Plan 520: the router publishes its own record to the network, and a
+    /// The router publishes its own record to the network, and a
     /// record that names no endpoint cannot be found. This builder is the
     /// **non-floodfill** way to carry an address: it takes no permit, so the
     /// `f` capability stays unreachable here, and it refuses every capability
@@ -291,7 +291,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// Builds a signed RouterInfo carrying one **introducer-only** SSU2
     /// address.
     ///
-    /// Plan 523. The specification's introducer-only form omits `host` and
+    /// The specification's introducer-only form omits `host` and
     /// `port` and publishes the introducer groups instead, so the direct
     /// builder's rule cannot accept it. This builder's authority is the
     /// netdb's own `is_qualified_ssu2_introducer_address`: an address that
@@ -315,7 +315,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// Builds a signed RouterInfo carrying one **role-bearing** SSU2
     /// address.
     ///
-    /// Plan 526. The specification's Relay capability is advertised with a
+    /// The specification's Relay capability is advertised with a
     /// `"C"` in the `caps` option, and the reference publishes it on the
     /// **published** form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`). The
     /// netdb's **direct** rule demands the capability string be exactly the
@@ -346,7 +346,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// Builds a **publishable** dual-transport RouterInfo carrying one
     /// qualified SSU2 address and one structurally qualified NTCP2 address.
     ///
-    /// Plan 558. This is the fourth builder for a fourth artifact. The three
+    /// This is the fourth builder for a fourth artifact. The three
     /// that exist before it are the professional **local** forms — the
     /// listener-derived record, the private-LAN record and the
     /// controlled-loopback record — and every one of them is contractually
@@ -523,7 +523,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     }
 
     /// Builds a floodfill RouterInfo carrying `caps=fR` for a
-    /// peer-test-confirmed loopback address (Plan 306, ADR 0030).
+    /// peer-test-confirmed loopback address.
     ///
     /// Admission is identical to [`Self::build_floodfill`] plus the
     /// opaque [`LoopbackReachabilityProof`]: caller-supplied options
@@ -730,7 +730,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
 
 /// Whether `address` is an NTCP2 address the **publishable** form may carry.
 ///
-/// Plan 558. This is the sibling of [`is_controlled_loopback_ntcp2_address`]
+/// This is the sibling of [`is_controlled_loopback_ntcp2_address`]
 /// and deliberately not a widening of it: the controlled rule admits two
 /// canonical loopback literals and nothing else, because its record never
 /// travels. This rule admits any host literal, because the record does travel,
@@ -881,7 +881,7 @@ pub struct LocalRouterInfoSummary {
     /// Number of `RouterAddress` entries.
     ///
     /// Zero for the ordinary builder's record under Plan 103; one for the
-    /// Plan 520 addressed builder's record.
+    /// Addressed builder's record.
     pub address_count: usize,
     /// Publication timestamp carried by the local RouterInfo.
     pub published: Date,
@@ -1013,7 +1013,7 @@ mod tests {
     /// controlled publication path must emit `netId` and `router.version`.
     /// The pinned reference marks a record lacking either one unreachable at
     /// parse time (`libi2pd/RouterInfo.cpp:508`), which is the boundary
-    /// Plan 278 stopped at.
+    /// Stopped at.
     #[test]
     fn controlled_router_options_declare_net_id_and_router_version() {
         let options = controlled_router_options().expect("controlled options");
@@ -1142,7 +1142,7 @@ mod tests {
         i2pr_crypto::verify_router_info(local.router_info()).unwrap();
     }
 
-    /// Plan 479 — the dual class-bearing floodfill form appends the
+    /// The dual class-bearing floodfill form appends the
     /// enforced tier beside `f` and refuses a below-floor class with
     /// the same context the single-address capacity path uses.
     #[test]
@@ -1184,7 +1184,7 @@ mod tests {
         );
     }
 
-    /// Plan 479 — the truthful-tier comparator form carries the class
+    /// The truthful-tier comparator form carries the class
     /// letter with no `f`, keeps both loopback addresses, verifies,
     /// and still refuses caller-supplied capability letters.
     #[test]
@@ -1313,7 +1313,7 @@ mod tests {
         RouterAddress::new(10, Date::from_millis(100), "SSU2".into(), address_options).unwrap()
     }
 
-    /// Plan 520: the router's own published record must be able to name the
+    /// The router's own published record must be able to name the
     /// endpoint at which a peer reaches it. The builder that carries the
     /// address is **not** the floodfill builder, so the `f` capability stays
     /// unreachable through it.
@@ -1405,7 +1405,7 @@ mod tests {
         assert!(local.router_info().addresses().is_empty());
     }
 
-    /// Plan 306/ADR 0030: the proof-gated builder emits exactly `fR` —
+    /// /ADR 0030: the proof-gated builder emits exactly `fR` —
     /// the appended `R` is the only widening over the plain path.
     #[test]
     fn reachable_builder_emits_exactly_f_r_with_proof() {
@@ -1465,7 +1465,7 @@ mod tests {
         ));
     }
 
-    /// Plan 306/ADR 0030: the proof does not launder caller bytes. Any
+    /// /ADR 0030: the proof does not launder caller bytes. Any
     /// forbidden letter in the input options — including `R` itself —
     /// is rejected on both floodfill builders before anything is
     /// appended, so tiers and all other letters stay forbidden.
@@ -1506,7 +1506,7 @@ mod tests {
         }
     }
 
-    /// Plan 306/ADR 0030: without proof there is no `R`. The
+    /// /ADR 0030: without proof there is no `R`. The
     /// reachable builder requires the proof argument by type, so this
     /// row pins the plain builder's output at exactly `f`.
     #[test]
@@ -1567,7 +1567,7 @@ mod tests {
             .build_default(Date::from_millis(1))
             .expect("build local");
         // Round-trip through the validator with the router's own hash as
-        // the expected key. This proves the Plan 103 §4.4 contract: there
+        // the expected key. This proves the §4.4 contract: there
         // is no privileged local bypass.
         let info = local.router_info().clone();
         let validated = ValidatedRouterInfo::from_router_info(

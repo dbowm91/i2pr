@@ -1,6 +1,6 @@
-//! Plan 503 — the peer-eligibility decision surface.
+//! The peer-eligibility decision surface.
 //!
-//! Plan 491 attached two duties to the API version this router declares:
+//! Attached two duties to the API version this router declares:
 //! minimum peers a tunnel may be built through, and minimum floodfill peers a
 //! DSM may be sent to. The decision has a receipt shape, and this module owns
 //! that shape together with the live owner that produces it.
@@ -34,7 +34,7 @@ pub const MAX_VERSION_ELIGIBILITY_RECEIPTS: usize = 64;
 
 /// The peer-eligibility gate a version receipt describes.
 ///
-/// Plan 491. The gate names the enforcement point; the floor it applies is
+/// The gate names the enforcement point; the floor it applies is
 /// specification policy, not an operator setting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VersionDecisionKind {
@@ -279,7 +279,7 @@ mod tests {
             .collect::<String>()
     }
 
-    /// The golden digest of the Plan 491 private-mesh tunnel-build decision.
+    /// The golden digest of the private-mesh tunnel-build decision.
     ///
     /// Derived independently from the documented byte layout:
     /// `tunnel-build-peer|5|2|below-floor=1,uncomparable-version=1,unknown-version=1,`

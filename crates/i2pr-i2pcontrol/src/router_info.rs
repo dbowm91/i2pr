@@ -4,7 +4,7 @@
 //! not public wire spellings and are not accepted by the canonical endpoint;
 //! see [`crate::proposal_wire`] for the external base API and Proposal 170
 //! inventories. Unavailable sources fail whole-request rather than fabricate
-//! zero/empty (Plan 288 rule).
+//! zero/empty.
 
 use crate::errors::ContractError;
 
@@ -98,21 +98,21 @@ pub enum RouterInfoSelector {
     SuccessRate,
     /// Bandwidth snapshot.
     Bandwidth,
-    /// Private address-book entries (Plan 294 source).
+    /// Private address-book entries.
     AddressBookPrivate,
-    /// Local address-book entries (Plan 294 source).
+    /// Local address-book entries.
     AddressBookLocal,
-    /// Router address-book entries (Plan 294 source).
+    /// Router address-book entries.
     AddressBookRouter,
-    /// Published address-book entries (Plan 294 source).
+    /// Published address-book entries.
     AddressBookPublished,
-    /// Subscription set (Plan 294 source).
+    /// Subscription set.
     AddressBookSubscriptions,
-    /// Address-book config (Plan 294 source).
+    /// Address-book config.
     AddressBookConfig,
-    /// Bounded recent-log view (Plan 295 source).
+    /// Bounded recent-log view.
     LogsRecent,
-    /// Authenticated router-news view (Plan 295 source).
+    /// Authenticated router-news view.
     NewsFeed,
     /// Clock-skew observation (nullable/neutral where permitted).
     ClockSkew,

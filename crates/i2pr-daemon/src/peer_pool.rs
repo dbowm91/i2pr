@@ -1,4 +1,4 @@
-//! Plan 522 — the bounded outbound peer-session pool.
+//! The bounded outbound peer-session pool.
 //!
 //! ## The gap
 //!
@@ -19,7 +19,7 @@
 //!   selection -- the same `select_version_gated_floodfills` the
 //!   publication uses
 //!   (`crates/i2pr-daemon/src/router_info_publication.rs:544`) -- so the
-//!   pool never names a peer Plan 491's version floor would refuse.
+//!   pool never names a peer the version floor would refuse.
 //! - The population is bounded by [`MAX_POOLED_PEERS`].
 //! - At most [`MAX_DIALS_PER_PERIOD`] dials are planned per period.
 //! - A peer that already holds a session is never dialled again.
@@ -49,7 +49,7 @@ use i2pr_netdb::{LookupPolicy, RouterHash, RouterInfoStore, select_version_gated
 
 /// The pool's ceiling: one publication cycle's worth of peers.
 ///
-/// Plan 522: a publication cycle names fifteen floodfills
+/// A publication cycle names fifteen floodfills
 /// (`PUBLICATION_CYCLE_TARGETS`,
 /// `crates/i2pr-daemon/src/router_info_publication.rs:116`), so a pool of
 /// fifteen serves **every** batch of a cycle from an established session
@@ -77,7 +77,7 @@ pub const MAX_DIALS_PER_PERIOD: usize = 2;
 
 /// The pool's selection policy.
 ///
-/// Plan 522: the pool reads the **default** policy -- the same one the
+/// The pool reads the **default** policy -- the same one the
 /// publication's owner holds
 /// (`crates/i2pr-daemon/src/router_info_publication.rs:694`) -- so the two
 /// selections agree about the candidate ceiling, the version floor and
@@ -255,7 +255,7 @@ impl PeerPoolOwner {
             return Vec::new();
         }
         self.counters.population_reads = self.counters.population_reads.saturating_add(1);
-        // Plan 545: prefer floodfills, then fall back to any version-eligible
+        // Prefer floodfills, then fall back to any version-eligible
         // peer. A floodfill-only population made the pool empty on a private
         // LAN, where no record can advertise `f` because floodfill eligibility
         // requires a publicly routable address -- so the router kept no SSU2

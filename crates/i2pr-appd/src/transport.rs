@@ -1,4 +1,4 @@
-//! Plan 369 §3 — the inherited anonymous manager transport.
+//! The inherited anonymous manager transport.
 //!
 //! The daemon gives `i2pr-appd` exactly one logical duplex byte stream, realized
 //! as **two inherited anonymous pipes** (daemon→manager and manager→daemon).

@@ -1,6 +1,6 @@
-//! Plan 517's structural guard for the publication's **retry**.
+//! 'S structural guard for the publication's **retry**.
 //!
-//! Plan 515 made the router's own RouterInfo publication periodic. Plan 516
+//! Made the router's own RouterInfo publication periodic. Plan 516
 //! made it confirmable. Plan 517 makes an **unconfirmed** publication
 //! **retried**: the reference does not publish once and wait 39 minutes --
 //! it publishes, and while the answer has not arrived it asks the next

@@ -1,4 +1,4 @@
-//! Deterministic NTCP2/SSU2 transport selection and fallback (Plan 159).
+//! Deterministic NTCP2/SSU2 transport selection and fallback.
 //!
 //! This module extends the runtime-neutral manager/policy layer so NTCP2
 //! and SSU2 candidates are selected through one deterministic policy.

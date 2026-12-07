@@ -45,7 +45,7 @@ impl fmt::Display for TransportOutcome {
 
 /// The kind of streaming packet a transport request carries.
 ///
-/// Plan 487 WP2: the kind is **producer-owned**. The runtime attributes
+/// The kind is **producer-owned**. The runtime attributes
 /// an acknowledgement to the egress stage from this field instead of
 /// re-decoding the wire bytes, so no stage count is ever inferred
 /// from another stage's count.
@@ -71,7 +71,7 @@ pub enum OutboundPacketKind {
 /// A request to send one streaming packet through the transport layer.
 ///
 /// The transport implementation consumes this request and routes the
-/// packet through the Plan 122 destination routing pipeline.
+/// packet through the destination routing pipeline.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransportSendRequest {
     /// SHA-256 hash of the remote destination.
@@ -89,7 +89,7 @@ pub struct TransportSendRequest {
     pub send_stream_id: u32,
     /// Receiver's stream ID.
     pub receive_stream_id: u32,
-    /// The kind of packet this request carries (Plan 487 WP2).
+    /// The kind of packet this request carries.
     pub kind: OutboundPacketKind,
 }
 

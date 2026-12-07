@@ -1,4 +1,4 @@
-//! Private, bounded source receipts for the Plan 480 SSU2 qualification seam.
+//! Private, bounded source receipts for the SSU2 qualification seam.
 //!
 //! This observer is an in-process diagnostic only. It owns no socket and has
 //! no serialization implementation; callers must explicitly project receipts

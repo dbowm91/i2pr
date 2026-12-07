@@ -1,4 +1,4 @@
-//! Plan 488 private controlled-mesh lane.
+//! Private controlled-mesh lane.
 //!
 //! The mesh holds three peers:
 //!

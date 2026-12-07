@@ -1,4 +1,4 @@
-//! Plan 549 boundary — the path in use is re-proved, and nothing else moves.
+//! Boundary — the path in use is re-proved, and nothing else moves.
 //!
 //! The plan gives reachability class 2 (`ValidatedPath`) a producer that keeps
 //! firing while a session is **stable**. That is a change to when evidence

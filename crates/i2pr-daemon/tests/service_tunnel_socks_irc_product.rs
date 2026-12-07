@@ -1,4 +1,4 @@
-//! Plan 290 §socksirc black-box product tests.
+//! Black-box product tests.
 //!
 //! The SOCKS IRC profile composes SOCKS negotiation (SOCKS5 or
 //! SOCKS4a) with the IRC client privacy filter: after CONNECT

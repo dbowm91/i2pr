@@ -1,4 +1,4 @@
-//! Plan 120 §12 deterministic local trajectory.
+//! Deterministic local trajectory.
 //!
 //! Drives a real destination through:
 //! 1. construct inbound + outbound `ShortBuildStateMachine`s
@@ -227,7 +227,7 @@ fn plan_120_deterministic_local_trajectory() {
             > 0
     );
 
-    // 4. The finalized record self-validates through the Plan 119 path.
+    // 4. The finalized record self-validates through the path.
     i2pr_netdb::ValidatedLeaseSet2::from_lease_set2(
         record.clone(),
         Some(id.as_netdb_key()),
@@ -252,7 +252,7 @@ fn plan_120_deterministic_local_trajectory() {
         LeaseSetDecision::Retain
     );
 
-    // Plan 487 WP4: the rotation margin is the rotation *deadline*, not a
+    // The rotation margin is the rotation *deadline*, not a
     // second regeneration trigger. With the pool's usable tunnel set
     // unchanged, the record is retained — re-signing the same expiring
     // lease set cannot extend it, and the live qualification measured the

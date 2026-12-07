@@ -1,4 +1,4 @@
-//! Plan 489: optional persistence of the floodfill-indexed routing table.
+//! Optional persistence of the floodfill-indexed routing table.
 //!
 //! The routing table is a *derived* structure: it is rebuilt from the
 //! floodfills the router knows, and it rotates with the UTC day. Its

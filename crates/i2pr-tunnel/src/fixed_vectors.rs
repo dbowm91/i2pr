@@ -1,4 +1,4 @@
-//! Plan 111 frozen independent conformance vectors.
+//! Frozen independent conformance vectors.
 //!
 //! This module owns the fixed cryptographic vectors the Plan 111
 //! conformance suite asserts against. The expected values are

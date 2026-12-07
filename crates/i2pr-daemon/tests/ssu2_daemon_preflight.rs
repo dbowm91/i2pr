@@ -1,4 +1,4 @@
-//! Plan 184 daemon-owned SSU2 preflight.
+//! Daemon-owned SSU2 preflight.
 //!
 //! Local rows prove the normal daemon supervision path activates the
 //! existing SSU2 runtime under the strict loopback/non-advertised
@@ -519,7 +519,7 @@ fn write_file(dir: &Path, name: &str, bytes: &[u8]) {
     std::fs::write(dir.join(name), bytes).unwrap_or_else(|_| panic!("write {name}"));
 }
 
-/// Plan 197 — CI-fast regression proving the daemon-owned
+/// CI-fast regression proving the daemon-owned
 /// `verify_reference_router_info` path surfaces empty `pq`
 /// capabilities for a reference RouterInfo that does not carry a
 /// `pq` option. This is the i2pd 2.61.0 first-family shape; the

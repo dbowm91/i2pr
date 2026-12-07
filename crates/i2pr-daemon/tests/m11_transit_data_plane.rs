@@ -1,4 +1,4 @@
-//! Daemon-level integration test for the Plan 253 live transit owner.
+//! Daemon-level integration test for the live transit owner.
 //!
 //! This test exercises the controlled [`TransitOwner`] boundary
 //! without requiring a real SSU2 listener: it constructs the
@@ -7,7 +7,7 @@
 //! `TunnelData` cells through it, and verifies the typed dispatch
 //! outcome surfaces through the live owner.
 //!
-//! The test replaces the Plan 252 module-local proxy tests that
+//! The test replaces the module-local proxy tests that
 //! called the inner service directly. The whole point of Plan 253
 //! is that production callers must go through the live
 //! composition; this test is the smallest production-shape driver
@@ -85,7 +85,7 @@ fn live_transit_owner_reports_correct_managed_outcome_shape() {
     // whose kind is `ShortTunnelBuild` are managed by the gate.
     // The shape is verified by the static
     // `TransitOwner::is_transit_managed` predicate which the
-    // daemon wires into the Plan 184 classifier.
+    // daemon wires into the classifier.
     let peer_hash = [0xCC; 32];
     let peer = PeerId::from_bytes(peer_hash);
     let short_build = RouterI2npOutcome::TunnelBuildReserved {

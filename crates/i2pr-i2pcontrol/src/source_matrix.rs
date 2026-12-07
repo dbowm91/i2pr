@@ -1,4 +1,4 @@
-//! Plan 288 machine-readable legacy-source matrix: one row per normalized
+//! Machine-readable legacy-source matrix: one row per normalized
 //! RouterInfo selector (30) and ClientServicesInfo service (6). Plan 322's
 //! canonical Proposal additions are inventoried separately by
 //! [`proposal_router_info_source_matrix`].
@@ -11,7 +11,7 @@
 //! distinguishes live sources from publish-gated, permitted-neutral, and
 //! unavailable rows.
 //!
-//! Truthfulness rules (Plan 288 §Source contract):
+//! Truthfulness rules:
 //! - a request selecting an [`SourceAvailability::Unavailable`] row fails
 //!   the whole request explicitly; no partial response is emitted;
 //! - a [`SourceAvailability::PublishedGated`] row fails the whole request
@@ -22,7 +22,7 @@
 //!   may emit a protocol-permitted neutral value without a live source,
 //!   and each one requires an explicit protocol justification. Plan 288
 //!   closes with zero permitted-neutral rows (strictness is the default;
-//!   Plan 295 must justify each neutrality it introduces).
+//!   Must justify each neutrality it introduces).
 //!
 //! Base-compatibility separation (verified read-only against pinned i2pd
 //! `2d57d3f6783efbfebde6c5b03f29e6c231a84d6b`,

@@ -1,11 +1,11 @@
-//! Plan 296: garlic reply-bundling primitive.
+//! Garlic reply-bundling primitive.
 //!
 //! When a destination enables reply bundling, the outbound delivery
 //! path may carry multiple same-remote application payloads as
 //! multiple data cloves in one New Session Reply garlic message
 //! instead of one garlic message per payload. The bundled form
 //! applies to replies only: fresh bound New Sessions keep their
-//! mandatory LeaseSet2 bundle (Plan 127 §2) and Existing Session
+//! mandatory LeaseSet2 bundle and Existing Session
 //! traffic keeps its lean single-clove form. Disabled destinations
 //! keep one payload per garlic message, bit-for-bit.
 //!
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn bundled_reply_encodes_every_data_clove() {
-        // Plan 296: N payloads encode to one DateTime-led sequence
+        // N payloads encode to one DateTime-led sequence
         // carrying N data cloves, decodable by the shared path.
         let cloves = [data_clove(1), data_clove(2), data_clove(3)];
         let bytes = encode_bundled_reply_payload(1_000, &cloves, MAX_BUNDLED_DATA_CLOVES as u8)
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn bundled_reply_round_trips_three_data_cloves() {
-        // Plan 296: Bob seals one New Session Reply carrying three
+        // Bob seals one New Session Reply carrying three
         // application data cloves; Alice opens it and recovers all
         // three through the shared clove sequence path.
         let (mut corners, mut rng) = handshake();
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn dispatcher_routes_every_bundled_data_clove() {
-        // Plan 296: a two-data-clove reply envelope dispatches both
+        // A two-data-clove reply envelope dispatches both
         // payloads into the destination queue in wire order; a
         // five-clove envelope is rejected before any partial queue
         // effect.

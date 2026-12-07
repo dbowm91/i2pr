@@ -1,4 +1,4 @@
-//! Plan 291 Streamr black-box product tests.
+//! Streamr black-box product tests.
 //!
 //! The Streamr subscriber/publisher pair composes the
 //! runtime-neutral repliable-datagram substrate with daemon-owned
@@ -537,7 +537,7 @@ async fn streamr_siblings_are_isolated() {
     );
 }
 
-/// Plan 292: a subscriber with a sink redirect delivers media to
+/// A subscriber with a sink redirect delivers media to
 /// the redirect address; the un-redirected local target stays
 /// silent (the redirect replaces the target, it never duplicates
 /// to both).

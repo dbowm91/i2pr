@@ -1,8 +1,8 @@
-//! Plan 536's guard -- the relay target role must answer a relay
+//! 'S guard -- the relay target role must answer a relay
 //! introduction **without holding the router's NetDB lock**, and its drain
 //! must never be **skipped silently**.
 //!
-//! Plan 532 built the target role: the router that an introducer names
+//! Built the target role: the router that an introducer names
 //! verifies the introduction through the transport's own target state
 //! machine, signs the accept and stages the hole punch. But the composition
 //! root drained that handoff **inside the bootstrap's mutex** -- the router's
@@ -26,7 +26,7 @@
 //! 6. the transport's target table and its refusal order are **untouched**;
 //! 7. **no** configuration key is added, **no** task, timer, listener or
 //!    socket is added, and the drain rides the **existing** tick;
-//! 8. Plan 532's lane and guard stay **byte-identical**, and Plan 532's
+//! 8. the lane and guard stay **byte-identical**, and Plan 532's
 //!    guard still finds the strings it looks for.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory
@@ -49,7 +49,7 @@ const TRANSPORT_RELAY_MODULE: &str = "crates/i2pr-transport-ssu2/src/relay.rs";
 const PREDECESSOR_LANE: &str = "crates/i2pr-daemon/tests/ssu2_relay_target.rs";
 const PREDECESSOR_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_target_boundary.rs";
 
-/// Plan 532's lane, byte for byte.
+/// 'S lane, byte for byte.
 ///
 /// The predecessor's lane is **evidence**: this plan changes the target
 /// role's material **source**, not its semantics, so the predecessor's
@@ -57,7 +57,7 @@ const PREDECESSOR_GUARD: &str = "crates/i2pr-daemon/tests/ssu2_relay_target_boun
 const PREDECESSOR_LANE_SHA256: &str =
     "e5e619b89ed6ddcdc858f66e0b65f5f617e5f5b523176b1ed070c42674efb54e";
 
-/// Plan 532's guard, byte for byte.
+/// 'S guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
     "4823f8f37e3c48111171281cc391962e2901eeeb35d581f8f9a7f34a4f949edc";
 

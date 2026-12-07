@@ -1,6 +1,6 @@
-//! Plan 514 out-of-crate lane for the live exploratory request's **target**.
+//! Out-of-crate lane for the live exploratory request's **target**.
 //!
-//! Plan 513 landed the live NetDB discovery spine, but the request it sent
+//! Landed the live NetDB discovery spine, but the request it sent
 //! was aimed wrongly: the live path picked the **lowest-hash** floodfill
 //! advertiser in the flat store and sent the request to it, so every
 //! exploration asked the **same** peer. The routing table's closest-first
@@ -225,7 +225,7 @@ fn target_for(search_key: &RouterHash) -> RouterHash {
     target_of(&dispatch)
 }
 
-/// Plan 514: the exploratory request's target is the **closest** floodfill.
+/// The exploratory request's target is the **closest** floodfill.
 ///
 /// The lane computes the expected target itself, from the public
 /// `daily_routing_key` and the reference's XOR-distance rule, so this is not
@@ -244,7 +244,7 @@ fn the_exploratory_target_is_the_closest_floodfill() {
     }
 }
 
-/// Plan 514: the target follows the **search key**, not a fixed peer.
+/// The target follows the **search key**, not a fixed peer.
 ///
 /// Two search keys with different closest floodfills produce two different
 /// targets. The old behaviour -- the flat store's iteration order -- named
@@ -268,7 +268,7 @@ fn the_target_follows_the_search_key() {
     );
 }
 
-/// Plan 514: the target is **not** the lowest-hash floodfill.
+/// The target is **not** the lowest-hash floodfill.
 ///
 /// This is the old behaviour, pinned as gone. The flat store is a `BTreeMap`
 /// keyed by the peer's hash, so its first floodfill advertiser is the
@@ -307,7 +307,7 @@ fn the_target_is_not_the_lowest_hash_floodfill() {
     );
 }
 
-/// Plan 514: a floodfill the table does not hold is **never** the target.
+/// A floodfill the table does not hold is **never** the target.
 ///
 /// The ghost is in the flat store only. The table holds no signed evidence
 /// for it, so the table cannot name it -- and the router must not ask it.
@@ -328,7 +328,7 @@ fn a_store_only_floodfill_is_never_the_target() {
     }
 }
 
-/// Plan 514: a table that names **no** floodfill refuses the request.
+/// A table that names **no** floodfill refuses the request.
 ///
 /// The request ends, and the refusal is counted by reason. It is not
 /// silently redirected to a peer the table did not name.
@@ -373,7 +373,7 @@ fn a_table_that_names_no_floodfill_refuses_the_request_and_counts_it() {
     );
 }
 
-/// Plan 514: a **disabled** table refuses the request and counts it.
+/// A **disabled** table refuses the request and counts it.
 ///
 /// A disabled table is the "off" posture. The refusal is counted under its
 /// own reason, so it is never confused with "the table held no candidate".
@@ -419,7 +419,7 @@ fn a_disabled_table_refuses_the_request_and_counts_it() {
     );
 }
 
-/// Plan 514: a refused request is **never** redirected to an arbitrary peer.
+/// A refused request is **never** redirected to an arbitrary peer.
 ///
 /// The store holds a floodfill the table does not. The request ends; it does
 /// not fall back to that peer. This is the difference between *asking the

@@ -1,4 +1,4 @@
-//! Plan 332 evidence for the client half of the encrypted LeaseSet2.
+//! Evidence for the client half of the encrypted LeaseSet2.
 //!
 //! The black-box shape of these rows matters: they drive the public publisher and
 //! resolver only, through the same `DatabaseStoreMessage` the daemon would send

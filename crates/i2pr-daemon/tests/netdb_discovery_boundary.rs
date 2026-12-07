@@ -1,6 +1,6 @@
-//! Plan 513 static boundary guard for the live NetDB discovery spine.
+//! Static boundary guard for the live NetDB discovery spine.
 //!
-//! Plan 513 installs the **live NetDB discovery spine**: the composition
+//! Installs the **live NetDB discovery spine**: the composition
 //! root starts an exploration, the seam starts a RouterInfo-kind lookup and
 //! an Exploratory-kind lookup, the RouterInfo request rides the **outbound**
 //! exploratory tunnel, the reply travels the **inbound** exploratory tunnel,
@@ -12,7 +12,7 @@
 //!
 //! Those invariants are not only behavioural; several of them are
 //! *structural*, and a behavioural test cannot see a structural drift.
-//! Plan 185's lesson was that a module can exist, with every name and every
+//! 'S lesson was that a module can exist, with every name and every
 //! token present, and still be unreachable from production, so a whole-file
 //! token search proves nothing about the *composition*. Every rule below
 //! therefore asserts that a **named function's own body** contains the
@@ -40,10 +40,10 @@
 //! selected in one owner and consumed in another, and the RouterInfo record
 //! is ingested in the seam and reached from the product.
 //!
-//! This guard owns **one** file and nothing else. Plan 497's NetDB
+//! This guard owns **one** file and nothing else. the NetDB
 //! participation-consumer invariants, Plan 504's
-//! `tunnel_liveness_boundary.rs`, Plan 507's `netdb_retention_boundary.rs`,
-//! and Plan 512's `destination_liveness_boundary.rs` are **not** modified by
+//! `tunnel_liveness_boundary.rs`, the `netdb_retention_boundary.rs`,
+//! and the `destination_liveness_boundary.rs` are **not** modified by
 //! this file: the sibling guards keep their own rules, and this guard only
 //! *reads* the production sources they also read.
 
@@ -76,13 +76,13 @@ const SUPPORT_INVENTORY: &str = "specs/support.toml";
 /// The support-inventory surface key for the live RouterInfo lookup.
 const DISCOVERY_SURFACE_KEY: &str = "netdb.live-routerinfo-lookup";
 
-/// Plan 513's own surface. The inventory carries **two** Plan 513
+/// 'S own surface. The inventory carries **two** Plan 513
 /// surfaces: the pre-existing `netdb.live-routerinfo-lookup`, which moves
 /// from `deferred` to `experimental` when the lane has proved it, and the
 /// plan's own `daemon.netdb-discovery-spine`. Both must stay
 /// non-advertised, so the rule reads both.
 const DISCOVERY_SPINE_SURFACE_KEY: &str = "daemon.netdb-discovery-spine";
-/// Plan 514's surface: the exploratory request's target and the operator's
+/// 'S surface: the exploratory request's target and the operator's
 /// switch over it.
 const EXPLORATORY_TARGET_SURFACE_KEY: &str = "daemon.netdb-exploratory-target";
 
@@ -539,7 +539,7 @@ fn check_reply_path_is_the_inbound_exploratory_tunnel(
 /// Rule 5: the RouterInfo request rides the **outbound** exploratory tunnel,
 /// and never falls back to a direct send.
 ///
-/// Plan 102's closed amendment forbids substituting a direct peer link for
+/// 'S closed amendment forbids substituting a direct peer link for
 /// the exploratory-tunnel path, so a direct-send fallback may not appear in
 /// this function at all.
 fn check_routerinfo_request_rides_the_outbound_exploratory_tunnel(source: &str) -> Option<String> {
@@ -630,7 +630,7 @@ fn check_version_gate_is_not_bypassed(source: &str) -> Option<String> {
 
 /// Rule 8: every fallback is counted, by its own reason.
 ///
-/// Plan 497's participation consumer counts every fallback the routing table
+/// 'S participation consumer counts every fallback the routing table
 /// cannot answer — `Disabled`, `NoCandidate`, and `Unavailable` — and the
 /// preference the table hands the lookup must be reached **through** that
 /// counting path (`candidates`), so a fallback is never a silent fallback.

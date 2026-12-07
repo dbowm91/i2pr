@@ -1,4 +1,4 @@
-//! Plan 186 daemon-owned NetDB-over-exploratory-tunnels coordinator.
+//! Daemon-owned NetDB-over-exploratory-tunnels coordinator.
 //!
 //! The coordinator ties the existing NetDB state machines over the
 //! real Plan 185 exploratory tunnel pair:
@@ -23,7 +23,7 @@
 //!
 //! - one bounded authoritative [`RouterInfoStore`] populated only by
 //!   validated signed RouterInfo records; the live lookup path never
-//!   consults the Plan 122 LeaseSet2 placeholder empty store;
+//!   consults the LeaseSet2 placeholder empty store;
 //! - bootstrap traverses the same parser/signature/freshness
 //!   validation used for ordinary records before eligibility;
 //! - floodfill selection reuses the existing
@@ -94,7 +94,7 @@ pub enum NetDbTunnelError {
     NoEligibleCandidates,
     /// The floodfill target is refused by the DSM minimum-version floor.
     ///
-    /// Plan 491. The specification's API-version table attaches "minimum
+    /// The specification's API-version table attaches "minimum
     /// floodfill peers will send DSM to" to the level this router declares.
     /// The reason label names which case occurred: `unknown-version`,
     /// `uncomparable-version`, or `below-floor`.
@@ -264,18 +264,18 @@ pub struct NetDbTunnelCoordinator {
     next_request_id: u64,
     now_ms: u64,
     counters: NetDbTunnelCounters,
-    /// Plan 497: the floodfill-indexed routing table this coordinator asks
+    /// The floodfill-indexed routing table this coordinator asks
     /// for its lookup candidates. `None` — the default — keeps the flat
     /// store as the sole source of candidates.
     routing_table: Option<Arc<crate::netdb_participation::RoutingTableConsumer>>,
 }
 
-/// Plan 513: composes one outbound `DatabaseLookup` dispatch through the
+/// Composes one outbound `DatabaseLookup` dispatch through the
 /// supplied outbound exploratory role and proves the dispatch traversed the
 /// tunnel path.
 ///
 /// This is the coordinator's own outbound composition, factored out of
-/// [`NetDbTunnelCoordinator::compose_lookup_via_tunnel`] so Plan 513's live
+/// [`NetDbTunnelCoordinator::compose_lookup_via_tunnel`] so the live
 /// discovery spine can compose its outbound exploratory dispatch **without**
 /// constructing the coordinator. There is one composition, not two, and no
 /// second delivery path is introduced: the dispatch travels the canonical
@@ -370,7 +370,7 @@ impl NetDbTunnelCoordinator {
 
     /// Attaches the floodfill-indexed routing table.
     ///
-    /// Plan 497. With a table attached, a lookup first asks the table for
+    /// With a table attached, a lookup first asks the table for
     /// its closest-first verified floodfills. A table that cannot answer
     /// falls back to the flat store's selection, and the fallback is
     /// counted by reason — the flat store stays the authority.
@@ -495,7 +495,7 @@ impl NetDbTunnelCoordinator {
     /// store for real candidate selection.
     ///
     /// The caller supplies the real inbound exploratory reply path
-    /// (selected from the Plan 185 registry pair). The seam drives the
+    /// (selected from the registry pair). The seam drives the
     /// existing state machine immediately; the returned action must be
     /// [`LookupAction::SendDatabaselookup`] for a counted row. Terminal
     /// `NoEligibleCandidates` / `PeerExhausted` outcomes terminate
@@ -522,7 +522,7 @@ impl NetDbTunnelCoordinator {
             self.counters.lookups_failed = self.counters.lookups_failed.saturating_add(1);
             return Err(NetDbTunnelError::NoEligibleCandidates);
         }
-        // Plan 497: ask the floodfill-indexed routing table how it would
+        // Ask the floodfill-indexed routing table how it would
         // order these candidates. The table is a cache of derived state
         // and the flat store stays the authority, so the table's answer
         // may only *reorder* the selection above — it can never remove a
@@ -583,7 +583,7 @@ impl NetDbTunnelCoordinator {
     /// success (see [`Self::note_direct_transport_attempt`]).
     ///
     /// The body is the coordinator's own composition, factored into
-    /// [`compose_lookup_via_outbound_tunnel`] so Plan 513's live discovery
+    /// [`compose_lookup_via_outbound_tunnel`] so the live discovery
     /// spine can compose its outbound exploratory dispatch **without**
     /// constructing this coordinator. There is one composition, not two.
     #[allow(clippy::too_many_arguments)]
@@ -816,7 +816,7 @@ impl NetDbTunnelCoordinator {
     /// Returns the eligible DSM publication targets and the counted
     /// API-version refusals.
     ///
-    /// Plan 491. A floodfill whose published API version is unknown,
+    /// A floodfill whose published API version is unknown,
     /// uncomparable, or below the DSM floor is never a publication target,
     /// and each refusal is counted by reason.
     pub fn nearest_eligible_floodfills(&self) -> FloodfillTargetSelection {
@@ -827,7 +827,7 @@ impl NetDbTunnelCoordinator {
     /// peer. The peer must be an eligible floodfill in the
     /// authoritative store.
     ///
-    /// Plan 491: the peer must also satisfy the DSM minimum-version floor.
+    /// The peer must also satisfy the DSM minimum-version floor.
     /// A peer that publishes no comparable API version, or one below the
     /// floor, is refused with
     /// [`NetDbTunnelError::FloodfillRefusedByVersionFloor`]; the DSM is
@@ -1006,7 +1006,7 @@ mod tests {
         assert_eq!(coord.pending_len(), 0);
     }
 
-    /// Plan 491: a floodfill below the DSM minimum-version floor is refused
+    /// A floodfill below the DSM minimum-version floor is refused
     /// with the matching typed reason, and the refusal is counted.
     #[test]
     fn a_floodfill_below_the_dsm_floor_is_refused() {
@@ -1072,7 +1072,7 @@ mod tests {
         assert_eq!(coord.counters().direct_rejections, 1);
     }
 
-    /// Plan 497: the routing table may only **reorder** the flat store's
+    /// The routing table may only **reorder** the flat store's
     /// selection, never narrow it.
     ///
     /// The lane holds two floodfills. The routing table holds one of

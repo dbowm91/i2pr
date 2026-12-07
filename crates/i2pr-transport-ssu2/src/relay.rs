@@ -1,4 +1,4 @@
-//! Bounded runtime-neutral SSU2 relay roles and HolePunch (Plan 160).
+//! Bounded runtime-neutral SSU2 relay roles and HolePunch.
 //!
 //! This module owns the session-level relay state machines for the
 //! three v2 roles — requester (Alice), introducer (Bob), target
@@ -441,7 +441,7 @@ struct RequesterEntry {
 /// Bounded Alice-side relay requester table.
 ///
 /// `Debug` is redacted (counts only): entries carry router hashes,
-/// nonces, tags, and endpoints (Plan 160 §12).
+/// nonces, tags, and endpoints.
 #[derive(Clone, Default)]
 pub struct RelayRequester {
     entries: HashMap<u32, RequesterEntry>,
@@ -702,7 +702,7 @@ pub enum IntroducerResponseOutcome {
 /// off; the daemon owns the opt-in.
 ///
 /// `Debug` is redacted (counts + enablement only): tags bind router
-/// hashes and relay tags (Plan 160 §12).
+/// hashes and relay tags.
 #[derive(Clone, Default)]
 pub struct RelayIntroducer {
     tags: HashMap<u32, TagEntry>,
@@ -1020,7 +1020,7 @@ impl RelayIntroducer {
 /// Bounded Charlie-side target table.
 ///
 /// `Debug` is redacted (counts only): pending intros carry router
-/// hashes, nonces, and tags (Plan 160 §12).
+/// hashes, nonces, and tags.
 #[derive(Clone, Default)]
 pub struct RelayTarget {
     /// Seen (nonce, alice_hash) pairs for replay suppression: a stale
@@ -1538,7 +1538,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Plan 490 — the Bob-side RelayResponse correlation.
+    // The Bob-side RelayResponse correlation.
     // -------------------------------------------------------------------
 
     fn introducer_with_live_request() -> RelayIntroducer {

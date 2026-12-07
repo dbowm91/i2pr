@@ -1,4 +1,4 @@
-//! Plan 166 client-owned destination + LeaseSet2 validation trajectory.
+//! Client-owned destination + LeaseSet2 validation trajectory.
 //!
 //! These unit tests exercise the M9 I2CP client-owned destination path:
 //!
@@ -86,13 +86,13 @@ fn client_owned_runtime_carries_no_signing_secret() {
 
 #[test]
 fn legacy_elgamal_destination_is_accepted_but_cannot_install() {
-    // Plan 170 policy relocation: the Destination encryption-key slot
+    // Policy relocation: the Destination encryption-key slot
     // is an I2P legacy field that every unmodified client (Java I2P
     // 2.13.0, go-i2cp, i2pd) still populates with ElGamal even for
     // X25519 LeaseSet2 sessions. The public wrapper accepts it (with
     // a zeroed static slot, since the legacy 256-byte field carries
     // no X25519 key) so independent-client sessions can register.
-    // Plan 172 §11: for ElGamal-slot destinations the early
+    // For ElGamal-slot destinations the early
     // capability-vs-destination pre-check is skipped (the slot has
     // been unused since 2005); X25519 enforcement lives in
     // `install_external` as the LS2-key-vs-capability match plus
@@ -181,7 +181,7 @@ fn install_with_mismatched_decryption_key_is_rejected_atomically() {
     // Build a destination with a different static key and reuse its
     // X25519 secret for the capability; the install must reject the
     // mismatched public key without mutating any state.
-    // Plan 223: generated Destinations are ElGamal/type-0, so the early
+    // Generated Destinations are ElGamal/type-0, so the early
     // X25519 pre-check is skipped and the mismatch surfaces as the LS2
     // decryption-key match (`DecryptionKeyMismatch`); X25519-slot
     // destinations still surface the pre-check (`KeyMismatch`). Both are

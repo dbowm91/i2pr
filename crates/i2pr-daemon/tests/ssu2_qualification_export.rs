@@ -1,4 +1,4 @@
-//! Plan 476 — the sanitized local receipt export.
+//! The sanitized local receipt export.
 //!
 //! These rows are deliberately **black-box**: they drive the shipped
 //! `i2pr` executable through its CLI exactly as an operator does, then
@@ -44,7 +44,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The canonical local phase vocabulary. Must stay equal to
 /// `i2pr_daemon::ssu2_qualification_receipts::LOCAL_PHASES`; the
-/// Plan 476 binding checker compares the two.
+/// Binding checker compares the two.
 const LOCAL_PHASES: [&str; 9] = [
     "permit_checked",
     "router_started",

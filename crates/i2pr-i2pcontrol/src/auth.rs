@@ -28,7 +28,7 @@ pub const PARAM_API: &str = "API";
 pub const PARAM_PASSWORD: &str = "Password";
 /// Param carrying the opaque token on protected requests.
 pub const PARAM_TOKEN: &str = "Token";
-/// Compatibility header carrying the token when the Plan 286 contract
+/// Compatibility header carrying the token when the contract
 /// records it (mirrored here as vocabulary; daemon enforces agreement).
 pub const TOKEN_HEADER: &str = "X-I2PControl-Token";
 

@@ -1,4 +1,4 @@
-//! Plan 492 private-mesh lane for the transit participation posture.
+//! Private-mesh lane for the transit participation posture.
 //!
 //! The lane is **private mesh**: one peer, this router, and the loopback
 //! delivery seam. There is no public bind, no external router, and no
@@ -237,7 +237,7 @@ fn evidence_path() -> PathBuf {
         .join("result.json")
 }
 
-/// Plan 492: the posture admits the peer's transit work, this router relays
+/// The posture admits the peer's transit work, this router relays
 /// the peer's transit traffic, the relay is visible in a source-originated
 /// receipt, the participation is then revoked, and the stop is observed.
 #[test]
@@ -411,7 +411,7 @@ fn plan492_relay_then_revoke_is_observed_in_the_receipts() {
     );
 }
 
-/// Plan 492: the disabled posture is provably inert on the live path.
+/// The disabled posture is provably inert on the live path.
 #[test]
 fn plan492_the_disabled_posture_refuses_the_peers_transit_work() {
     let mut owner = TransitLiveOwner::new_disabled(

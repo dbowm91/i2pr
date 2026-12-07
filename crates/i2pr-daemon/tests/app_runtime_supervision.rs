@@ -1,4 +1,4 @@
-//! Plan 369 WP2 — daemon↔`i2pr-appd` supervision evidence.
+//! Daemon↔`i2pr-appd` supervision evidence.
 //!
 //! These drive the real composition root and the real supervisor. The manager
 //! child is a generated fixture script standing in for the sibling binary,
@@ -143,7 +143,7 @@ fn the_app_runtime_is_disabled_by_default_and_selects_no_executable() {
 
 #[test]
 fn the_block_rejects_any_manager_executable_key() {
-    // Plan 369 §4 / invariant 9: the manager is a distribution-owned sibling,
+    // / Invariant 9: the manager is a distribution-owned sibling,
     // so a configuration field that selects an executable must be a hard error
     // rather than a silently ignored key.
     let scratch = Scratch::new("forbidden");
@@ -216,7 +216,7 @@ async fn a_manager_that_completes_the_handshake_reaches_ready_and_is_reaped_on_s
         "the supervisor must report a clean shutdown, got {outcome:?}"
     );
     if let Ok(Ok(Ok(report))) = outcome {
-        // Plan 369 §B requires the direct child to be terminated and reaped:
+        // Requires the direct child to be terminated and reaped:
         // nothing may still be owned, and no cleanup invariant may have failed.
         assert_eq!(report.remaining_tasks(), 0, "a task outlived shutdown");
         assert_eq!(
@@ -232,13 +232,13 @@ async fn a_manager_that_completes_the_handshake_reaches_ready_and_is_reaped_on_s
     }
 }
 
-/// Plan 369 §5 / invariant 1: a manager that speaks the wrong magic degrades the
+/// / Invariant 1: a manager that speaks the wrong magic degrades the
 /// app runtime and nothing else.
 ///
 /// This assertion **replaces** the pre-Plan-371 version of this test, which
 /// recorded the opposite behaviour — that a rejected greeting failed *router
 /// startup*. That was the executable record of the supervisor substrate gap
-/// Plan 371 corrected; see
+/// Corrected; see
 /// `plans/closure/runtime-supervision/371-status.md`.
 ///
 /// The properties asserted here are the ones that actually matter, and they are
@@ -343,7 +343,7 @@ async fn a_manager_that_sends_the_wrong_magic_degrades_the_feature_not_the_route
 
 /// A missing sibling manager is refused at composition, not at startup.
 ///
-/// The `app-runtime` service is startup-optional (Plan 371), so an unresolvable
+/// The `app-runtime` service is startup-optional, so an unresolvable
 /// sibling would otherwise degrade silently and the operator would get a usable
 /// router with no indication that the feature they enabled never started. Plan
 /// 369's composition-root preflight keeps that case an actionable configuration

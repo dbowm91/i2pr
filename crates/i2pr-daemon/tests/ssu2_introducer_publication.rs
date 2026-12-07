@@ -1,4 +1,4 @@
-//! Plan 525's lane — the router publishes the introducer set it learned.
+//! 'S lane — the router publishes the introducer set it learned.
 //!
 //! A router behind a firewall cannot be reached directly, so it publishes
 //! an **introducer-only** address: no `host`, no `port`, and the

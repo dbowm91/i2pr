@@ -1,4 +1,4 @@
-//! Plan 369 §B — the daemon's supervised managed-application manager child.
+//! The daemon's supervised managed-application manager child.
 //!
 //! This module is the **only** place the router creates an application-runtime
 //! process. It does four things and refuses to do a fifth:
@@ -8,7 +8,7 @@
 //!    through `PATH`, never through a shell;
 //! 2. creates two anonymous pipes and hands the child the read end of one and
 //!    the write end of the other as its stdin/stdout (§3, §8);
-//! 3. drives the Plan-368 `AppManagerBridge` over those pipes and reports
+//! 3. drives the `AppManagerBridge` over those pipes and reports
 //!    readiness **only after** the manager handshake succeeds;
 //! 4. owns the direct child's whole lifetime: bounded drain of its stderr,
 //!    bounded graceful exit on shutdown, then a forced kill and a reap.
@@ -19,7 +19,7 @@
 //!
 //! # Why the daemon does not depend on `i2pr-appd`
 //!
-//! `i2pr-appd` is a separate trust zone (Plan 369 §6). The dependency runs one
+//! `i2pr-appd` is a separate trust zone. The dependency runs one
 //! way, appd → app protocols. Linking the manager's implementation into the
 //! router binary would put the manager's state machine in the same address
 //! space as the router, which is the opposite of what §6 asks for. The small
@@ -55,7 +55,7 @@ pub(crate) const STATE_ROOT_ENV: &str = "I2PR_APP_STATE_ROOT";
 
 /// Platform suffix applied to the sibling name.
 ///
-/// Plan 369 §4 says "with platform suffix rules applied", so `i2pr.exe` is the
+/// Says "with platform suffix rules applied", so `i2pr.exe` is the
 /// Windows sibling and the bare name elsewhere. A name that would otherwise
 /// need a shell to interpret is not a name we are willing to spawn.
 #[cfg(windows)]
@@ -140,7 +140,7 @@ impl std::error::Error for ManagerLaunchError {}
 ///
 /// `read` is the daemon→manager pipe's **read** end (manager→daemon bytes) and
 /// `write` is the daemon→manager pipe's **write** end. Presenting both in one
-/// object is what lets `tokio::io::split` hand the Plan-368 codec a reader and
+/// object is what lets `tokio::io::split` hand the codec a reader and
 /// a writer over one logical duplex stream.
 pub(crate) struct InheritedTransport {
     read: Receiver,
@@ -186,7 +186,7 @@ impl AsyncWrite for InheritedTransport {
 
 /// Test-only override for the resolved manager executable.
 ///
-/// Plan 369 §4 says the manager is a distribution-owned sibling and that "tests
+/// Says the manager is a distribution-owned sibling and that "tests
 /// may inject a fixture path through test-only composition seams; production
 /// config may not". This is that seam, and it is the *only* way any path other
 /// than the sibling can reach a spawn.
@@ -431,7 +431,7 @@ pub(crate) struct AppRuntimeInputs {
     pub(crate) addressbook: crate::addressbook::SharedAddressBook,
     /// Canonical daemon-owned `<router.data_dir>/managed-apps` root.
     pub(crate) state_root: PathBuf,
-    /// Test-only override for the resolved manager path (Plan 369 §4).
+    /// Test-only override for the resolved manager path.
     ///
     /// Production composition never sets this, so the daemon always resolves
     /// its sibling. It exists because an integration test cannot install a

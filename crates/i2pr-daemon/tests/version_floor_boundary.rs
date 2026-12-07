@@ -1,6 +1,6 @@
-//! Plan 491 static boundary guard for the API-version floors.
+//! Static boundary guard for the API-version floors.
 //!
-//! Plan 491's invariants are not only behavioural; some of them are
+//! 'S invariants are not only behavioural; some of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **The declared version is not edited.** `CONTROLLED_ROUTER_VERSION`
@@ -21,7 +21,7 @@
 //! 5. **The receipts carry counts, not identities.** A receipt that could
 //!    name a peer is not a receipt.
 //!
-//! Plan 503 discharges the finding Plan 491 left open: the second obligation
+//! Discharges the finding Plan 491 left open: the second obligation
 //! — the minimum floodfill version for DSM — was enforced **nowhere in the
 //! two live `DatabaseStore` sends**, which selected floodfills by XOR
 //! distance alone. Plan 503 puts the floor on both live DSM paths and makes
@@ -473,10 +473,10 @@ fn the_tunnel_build_enforcement_point_consults_the_gate() {
     );
 }
 
-/// Plan 491 rule 3, plus Plan 503's rule 8: the gate must live in the shared
+/// Rule 3, plus the rule 8: the gate must live in the shared
 /// selection, and the shared selection must consult the gate.
 ///
-/// Plan 503 refactored `PublicationCoordinator::nearest_eligible_floodfills`
+/// Refactored `PublicationCoordinator::nearest_eligible_floodfills`
 /// onto the shared gated selection, so the gate call no longer sits in
 /// `publication.rs`. The rule is **retargeted, not weakened**: it is now two
 /// halves that pin *where* the enforcement lives — the coordinator must
@@ -502,7 +502,7 @@ fn the_dsm_enforcement_points_consult_the_gate() {
         "the publication target selection must consult the shared gated selection"
     );
     let policy = source_of("crates/i2pr-netdb/src/lookup_policy.rs");
-    // Plan 545 extracted the gate into `gate_candidates` so both selectors --
+    // Extracted the gate into `gate_candidates` so both selectors --
     // the floodfill one and the peer one -- reach **one** implementation and
     // cannot come to disagree about a peer. The rule is **retargeted, not
     // weakened**: it used to pin one link and now pins two, so neither the
@@ -543,7 +543,7 @@ fn no_configuration_key_can_lower_a_floor() {
     );
 }
 
-/// Plan 491 rule 5. Plan 503 moved the receipt type out of
+/// Rule 5. Plan 503 moved the receipt type out of
 /// `netdb_participation` into its own `version_eligibility` module; the rule
 /// and its inverted probe are unchanged.
 #[test]
@@ -556,10 +556,10 @@ fn the_version_receipt_carries_no_peer_identity() {
     );
 }
 
-/// Plan 503 rule 6, first half: the live creator-RouterInfo publication path
+/// Rule 6, first half: the live creator-RouterInfo publication path
 /// must ask the shared gated selection for its DSM targets.
 ///
-/// This is the rule that would have caught Plan 491's gap: before Plan 503
+/// This is the rule that would have caught the gap: before Plan 503
 /// the live publication selected floodfills by XOR distance alone, so a peer
 /// below the DSM floor was still a DSM target.
 #[test]
@@ -576,7 +576,7 @@ fn the_live_creator_router_info_publication_consults_the_gated_selection() {
     );
 }
 
-/// Plan 503 rule 6, second half: the live LeaseSet2 publication path must ask
+/// Rule 6, second half: the live LeaseSet2 publication path must ask
 /// the shared gated selection for its DSM targets.
 #[test]
 fn the_live_service_lease_set_publication_consults_the_gated_selection() {
@@ -592,7 +592,7 @@ fn the_live_service_lease_set_publication_consults_the_gated_selection() {
     );
 }
 
-/// Plan 503 rule 6, third half: neither live publication path may use the
+/// Rule 6, third half: neither live publication path may use the
 /// ungated, distance-only selection.
 ///
 /// The discriminator is the **leading dot**. The gated call site reads
@@ -617,7 +617,7 @@ fn the_live_publication_paths_do_not_use_the_ungated_selection() {
     }
 }
 
-/// Plan 503 rule 7: the live gates record their decisions, so a refusal is
+/// Rule 7: the live gates record their decisions, so a refusal is
 /// observable and never a silent skip.
 ///
 /// The tunnel-build gate constructs its receipt in place, so its own body

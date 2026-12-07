@@ -1,6 +1,6 @@
-//! Plan 503 out-of-crate lane: the live peer-eligibility gate and receipt.
+//! Out-of-crate lane: the live peer-eligibility gate and receipt.
 //!
-//! Plan 491 made the router honour two API-version obligations. The second
+//! Made the router honour two API-version obligations. The second
 //! one — the minimum floodfill version a peer will send DSM to — was
 //! enforced **nowhere in production**: the router's two live `DatabaseStore`
 //! sends selected floodfills by XOR distance alone. Plan 503 puts the floor

@@ -1,11 +1,11 @@
-//! Plan 509 static boundary guard for the lookup-target API-version posture.
+//! Static boundary guard for the lookup-target API-version posture.
 //!
-//! Plan 503 recorded as a Medium finding that *the router still asks a
+//! Recorded as a Medium finding that *the router still asks a
 //! below-floor floodfill for a lookup*, and left it open because extending
 //! the floor to the lookup path would change which floodfills the router can
 //! ask at all — a product decision, and therefore a plan-of-record's work.
 //!
-//! Plan 509 makes that decision: **the lookup target is not version-gated.**
+//! Makes that decision: **the lookup target is not version-gated.**
 //! The decision is worth a guard because it is a *structural* posture, not a
 //! behaviour: a behavioural test cannot see a lookup selection quietly
 //! changing from the nearest-floodfill selection to the version-gated one.
@@ -376,7 +376,7 @@ const GATED_SELECTION_BODIES: &[(&str, &str)] = &[
         "start_with_preferred",
     ),
     ("crates/i2pr-netdb/src/lookup_engine.rs", "advance_active"),
-    // Plan 514: the two live lookup paths Plan 513 added, and the
+    // The two live lookup paths Plan 513 added, and the
     // exploratory request's target selection Plan 514 added. The
     // decision -- the lookup target is **not** version-gated -- was
     // recorded before these paths existed, so it was unenforced on
@@ -681,7 +681,7 @@ fn the_version_decision_rule_fires_when_the_lookup_asks_for_one() {
     assert!(rule_the_lookup_body_takes_no_version_decision(&mutated).is_some());
 }
 
-/// Plan 514's inverted probe: the exploratory request's target selection
+/// 'S inverted probe: the exploratory request's target selection
 /// must be covered by the decision too.
 ///
 /// The probe replaces the routing table's answer with the version-gated
@@ -702,7 +702,7 @@ fn the_ungated_rule_fires_when_the_exploratory_target_is_version_gated() {
     );
 }
 
-/// Plan 514's second inverted probe: the RouterInfo-kind resolution must be
+/// 'S second inverted probe: the RouterInfo-kind resolution must be
 /// covered by the decision too.
 #[test]
 fn the_ungated_rule_fires_when_the_routerinfo_resolution_is_version_gated() {

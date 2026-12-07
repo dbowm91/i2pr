@@ -1,4 +1,4 @@
-//! Plan 288 RouterInfo and ClientServicesInfo inspection plane.
+//! RouterInfo and ClientServicesInfo inspection plane.
 //!
 //! This module adapts the runtime-neutral [`i2pr_i2pcontrol`] contract to
 //! live router state through narrow inspection handles. Control consumers
@@ -42,7 +42,7 @@ use crate::service_tunnels::ServiceTunnelManager;
 use crate::transit_volume::{TransitParticipation, transit_share_ratio};
 use crate::version_eligibility::VersionEligibilityOwner;
 
-/// Plan 504 — the live tunnel-liveness counter cell.
+/// The live tunnel-liveness counter cell.
 ///
 /// The daemon product owns the cell and refreshes it on its product
 /// tick; the composition root publishes the same `Arc` into the
@@ -51,7 +51,7 @@ use crate::version_eligibility::VersionEligibilityOwner;
 /// counts only: they name no peer, no tunnel and no payload.
 pub type LivenessCounterCell = std::sync::Mutex<crate::tunnel_liveness::LivenessCounters>;
 
-/// Plan 505 — the live exploratory-build driver counter cell.
+/// The live exploratory-build driver counter cell.
 ///
 /// The daemon product owns the cell and refreshes it on its product
 /// tick; the composition root publishes the same `Arc` into the
@@ -62,7 +62,7 @@ pub type LivenessCounterCell = std::sync::Mutex<crate::tunnel_liveness::Liveness
 pub type ExploratoryDriverCounterCell =
     std::sync::Mutex<crate::exploratory_driver::ExploratoryDriverCounters>;
 
-/// Plan 506 — the live peer-knowledge reconcile counter cell.
+/// The live peer-knowledge reconcile counter cell.
 ///
 /// The daemon product owns the cell and refreshes it on its product
 /// tick; the composition root publishes the same `Arc` into the
@@ -70,27 +70,27 @@ pub type ExploratoryDriverCounterCell =
 /// peer-knowledge posture without polling the product. The counters are
 /// counts only: they name no peer, no address, no key and no payload.
 pub type PeerReconcileCounterCell = std::sync::Mutex<crate::peer_reconcile::PeerReconcileCounters>;
-/// Plan 521: the live counters of this router's own peer test.
+/// The live counters of this router's own peer test.
 ///
 /// The counters are counts only: they name no peer, address, key or payload.
 pub type PeerTestCounterCell = std::sync::Mutex<crate::peer_test::PeerTestOwnerCounters>;
 
-/// Plan 524: the live counters of this router's relay-tag requests.
+/// The live counters of this router's relay-tag requests.
 ///
 /// The counters are counts only: they name no peer, address, key or tag.
 pub type IntroducerRequestCounterCell =
     std::sync::Mutex<crate::introducer_request::IntroducerRequestCounters>;
 
 /// Live counters of this router's outbound peer-session pool, published
-/// by the composition root (Plan 522). The pool's own task refreshes
+/// by the composition root. The pool's own task refreshes
 /// the cell on its period; the counters are counts only and name no
 /// peer, address or key.
 pub type PeerPoolCounterCell = std::sync::Mutex<crate::peer_pool::PeerPoolCounters>;
-/// Plan 533: the live counters of this router's relay establishments.
+/// The live counters of this router's relay establishments.
 pub type RelayEstablishmentCounterCell =
     std::sync::Mutex<crate::relay_establishment::RelayEstablishmentCounters>;
 
-/// Plan 525: the live counters of this router's own published address.
+/// The live counters of this router's own published address.
 ///
 /// The cell carries counts and stable reason labels only: it names no
 /// peer, no address, no key and no payload.
@@ -272,72 +272,72 @@ pub struct InspectionHandles {
     /// Live service-tunnel manager published by its owner, when present.
     manager_live: Mutex<Option<Arc<ServiceTunnelManager>>>,
     /// Canonical address-book resolver cell published by the subsystem
-    /// owner, when active (Plan 294).
+    /// owner, when active.
     addressbook_live: Mutex<crate::addressbook::SharedAddressBook>,
-    /// Bounded log ring published by the composition root (Plan 295);
+    /// Bounded log ring published by the composition root;
     /// `logs.recent` reads it per request.
     log_live: Mutex<Option<Arc<LogRing>>>,
     /// Rolling control metrics published by the composition root
-    /// (Plan 295); success, bandwidth, and rate rows tick and read it
+    ///; success, bandwidth, and rate rows tick and read it
     /// per request.
     metrics_live: Mutex<Option<Arc<ControlMetrics>>>,
     /// Cloned SSU2 runtime service published by the SSU2 factory when
-    /// the service is registered (Plan 295); session and error rows
+    /// the service is registered; session and error rows
     /// read its cheap snapshot accessors per request.
     ssu2_live: Mutex<Option<Ssu2RuntimeService>>,
     /// Authenticated router NEWS owner, published by the daemon worker.
     news_live: Mutex<Option<Arc<crate::news::NewsManager>>>,
     /// Transit participation posture, published by the composition root
-    /// (Plan 340). The product publishes
+    ///. The product publishes
     /// [`TransitParticipation::Disabled`], which owns no counters and so
     /// cannot report non-zero volume; a controlled lane publishes the
     /// counters its real forward path advances.
     transit_live: Mutex<Option<TransitParticipation>>,
     /// Live peer-eligibility receipt owner, published by the composition
-    /// root (Plan 503). The log holds counts and stable reason labels only.
+    /// root. The log holds counts and stable reason labels only.
     version_live: Mutex<Option<Arc<VersionEligibilityOwner>>>,
     /// Live tunnel-liveness counters, published by the composition root
-    /// (Plan 504). The product refreshes the cell on its tick; the
+    ///. The product refreshes the cell on its tick; the
     /// counters are counts only and name no peer, tunnel or payload.
     liveness_live: Mutex<Option<Arc<LivenessCounterCell>>>,
     /// Live exploratory-build driver counters, published by the
-    /// composition root (Plan 505). The product refreshes the cell on its
+    /// composition root. The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address or key.
     exploratory_driver_live: Mutex<Option<Arc<ExploratoryDriverCounterCell>>>,
     /// Live peer-knowledge reconcile counters, published by the
-    /// composition root (Plan 506). The product refreshes the cell on its
+    /// composition root. The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address or key.
     peer_reconcile_live: Mutex<Option<Arc<PeerReconcileCounterCell>>>,
     /// Live counters of this router's own peer test, published by the
-    /// composition root (Plan 521). The product refreshes the cell on its
+    /// composition root. The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address or key.
     peer_test_live: Mutex<Option<Arc<PeerTestCounterCell>>>,
     /// Live counters of this router's LOCAL transit delivery consumer,
-    /// published by the composition root (Plan 554). A LOCAL action can be
+    /// published by the composition root. A LOCAL action can be
     /// produced by any peer that reaches this router's OBEP, so the
     /// counters — not a per-delivery log line — are the observation seam.
     /// Counts and stable reason labels only: no peer, record or payload.
     transit_local_live: Mutex<Option<Arc<crate::transit_local::LocalConsumerCounters>>>,
     /// Live counters of this router's relay-tag requests, published by the
-    /// composition root (Plan 524). The product refreshes the cell on its
+    /// composition root. The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address, key
     /// or tag.
     introducer_request_live: Mutex<Option<Arc<IntroducerRequestCounterCell>>>,
     /// Live counters of this router's outbound peer-session pool,
-    /// published by the composition root (Plan 522).
+    /// published by the composition root.
     peer_pool_live: Mutex<Option<Arc<PeerPoolCounterCell>>>,
     /// Live counters of this router's own published address, published by
-    /// the composition root (Plan 525). The publication's own task
+    /// the composition root. The publication's own task
     /// refreshes the cell on its cycle; the counters are counts only and
     /// name no peer, address, key or payload.
     self_publication_live: Mutex<Option<Arc<SelfPublicationCounterCell>>>,
-    /// Plan 534: the local observations of the peers this router reached
+    /// The local observations of the peers this router reached
     /// through a relay. The handle is published by the composition root and
     /// the seam exposes the **counts only**: no peer, no address and no key
     /// is readable through it.
     relay_session_peer_live: Mutex<Option<crate::relay_session_peer::RelaySessionPeerHandle>>,
     /// Live counters of this router's relay establishments, published by
-    /// the composition root (Plan 533). The establishment's own task
+    /// the composition root. The establishment's own task
     /// refreshes the cell; the counters are counts only and name no peer,
     /// address, key or token.
     relay_establishment_live: Mutex<Option<Arc<RelayEstablishmentCounterCell>>>,
@@ -507,7 +507,7 @@ impl InspectionHandles {
 
     /// Publishes bounded transport views.
     ///
-    /// Plan 295 serves clock skew as the neutral constant instead, so
+    /// Serves clock skew as the neutral constant instead, so
     /// this call carries no clock observation.
     #[allow(clippy::too_many_arguments)]
     pub fn publish_transport(
@@ -623,7 +623,7 @@ impl InspectionHandles {
     /// Reads the published transit participation posture. A poisoned lock
     /// or an unpublished slot is a gap, never a zero.
     ///
-    /// Plan 502: the reader is public so an out-of-crate evidence lane can
+    /// The reader is public so an out-of-crate evidence lane can
     /// observe the published posture through the same value the
     /// Proposal-170 selectors project. It is read-only: publishing is the
     /// owner's privilege.
@@ -633,7 +633,7 @@ impl InspectionHandles {
 
     /// Publishes the live tunnel-liveness counter cell.
     ///
-    /// Plan 504: the composition root publishes the cell the daemon
+    /// The composition root publishes the cell the daemon
     /// product refreshes on its tick, so the running router's
     /// liveness posture is observable through the inspection seam.
     /// Publishing is the owner's privilege; the cell itself is
@@ -654,14 +654,14 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published tunnel-liveness
     /// counters.
     ///
-    /// Plan 504: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn liveness_counters_snapshot(&self) -> Option<crate::tunnel_liveness::LivenessCounters> {
         let cell = self.liveness_counters()?;
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 505: the composition root publishes the cell the daemon
+    /// The composition root publishes the cell the daemon
     /// product refreshes on its tick, so the running router's
     /// exploratory-build posture is observable through the inspection seam.
     /// Publishing is the owner's privilege; the cell itself is
@@ -685,7 +685,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published exploratory-build
     /// driver counters.
     ///
-    /// Plan 505: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn exploratory_driver_counters_snapshot(
         &self,
@@ -694,7 +694,7 @@ impl InspectionHandles {
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 506: the composition root publishes the cell the daemon
+    /// The composition root publishes the cell the daemon
     /// product refreshes on its tick, so the running router's
     /// peer-knowledge posture is observable through the inspection seam.
     /// Publishing is the owner's privilege; the cell itself is
@@ -718,7 +718,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published peer-knowledge
     /// reconcile counters.
     ///
-    /// Plan 506: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn peer_reconcile_counters_snapshot(
         &self,
@@ -727,7 +727,7 @@ impl InspectionHandles {
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 521: the composition root publishes the cell the daemon product
+    /// The composition root publishes the cell the daemon product
     /// refreshes on its tick, so the running router's own peer-test posture
     /// is observable through the inspection seam.
     ///
@@ -749,7 +749,7 @@ impl InspectionHandles {
             .and_then(|slot| slot.clone())
     }
 
-    /// Plan 554: publishes the LOCAL transit delivery counters.
+    /// Publishes the LOCAL transit delivery counters.
     ///
     /// Publishing is the composition root's privilege; the cell itself is
     /// read-only for a reader. The cell is already atomic, so no lock is
@@ -786,7 +786,7 @@ impl InspectionHandles {
             .map(|counters| counters.snapshot())
     }
 
-    /// Plan 524: publishes the cell the daemon product refreshes on its
+    /// Publishes the cell the daemon product refreshes on its
     /// tick, so the running router's relay-tag request posture is
     /// observable through the inspection seam.
     ///
@@ -811,7 +811,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published relay-tag request
     /// counters.
     ///
-    /// Plan 524: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn introducer_request_counters_snapshot(
         &self,
@@ -822,14 +822,14 @@ impl InspectionHandles {
 
     /// Reads a point-in-time snapshot of the published peer-test counters.
     ///
-    /// Plan 521: an unpublished or poisoned slot is a gap, never a fabricated
+    /// An unpublished or poisoned slot is a gap, never a fabricated
     /// zero.
     pub fn peer_test_counters_snapshot(&self) -> Option<crate::peer_test::PeerTestOwnerCounters> {
         let cell = self.peer_test_counters()?;
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 522: the composition root publishes the cell the pool's own
+    /// The composition root publishes the cell the pool's own
     /// task refreshes on its period, so the running router's pooled
     /// session posture is observable through the inspection seam.
     ///
@@ -841,7 +841,7 @@ impl InspectionHandles {
         }
     }
 
-    /// Plan 525: publishes the cell the publication's own task refreshes
+    /// Publishes the cell the publication's own task refreshes
     /// on its cycle, so the running router's own published-address
     /// posture is observable through the inspection seam.
     ///
@@ -866,7 +866,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published self-publication
     /// counters.
     ///
-    /// Plan 525: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn self_publication_counters_snapshot(
         &self,
@@ -875,7 +875,7 @@ impl InspectionHandles {
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 533: the composition root publishes the cell the
+    /// The composition root publishes the cell the
     /// establishment's own task refreshes, so the running router's relay
     /// establishment posture is observable through the inspection seam.
     ///
@@ -900,7 +900,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published relay-establishment
     /// counters.
     ///
-    /// Plan 533: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn relay_establishment_counters_snapshot(
         &self,
@@ -909,7 +909,7 @@ impl InspectionHandles {
         cell.lock().ok().map(|counters| *counters)
     }
 
-    /// Plan 534: the composition root publishes the local observation
+    /// The composition root publishes the local observation
     /// table, so the running router's relayed-peer posture is observable
     /// through the inspection seam.
     ///
@@ -926,7 +926,7 @@ impl InspectionHandles {
 
     /// Reads a point-in-time snapshot of the local observation counters.
     ///
-    /// Plan 534: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero. The snapshot carries counts only.
     pub fn relay_session_peer_counters_snapshot(
         &self,
@@ -952,7 +952,7 @@ impl InspectionHandles {
     /// Reads a point-in-time snapshot of the published peer-pool
     /// counters.
     ///
-    /// Plan 522: an unpublished or poisoned slot is a gap, never a
+    /// An unpublished or poisoned slot is a gap, never a
     /// fabricated zero.
     pub fn peer_pool_counters_snapshot(&self) -> Option<crate::peer_pool::PeerPoolCounters> {
         let cell = self.peer_pool_counters()?;
@@ -1321,7 +1321,7 @@ pub(crate) fn proposal_addressbook_value(
     Ok(value)
 }
 
-/// Reads the Plan 339 per-family network condition for the five canonical
+/// Reads the per-family network condition for the five canonical
 /// selectors Proposal 170 adopts from i2pd
 /// (`i2p.router.net.status.v6`, `.error`, `.error.v6`, `.testing`,
 /// `.testing.v6`).
@@ -1363,7 +1363,7 @@ pub(crate) fn proposal_network_condition_value(
 }
 
 /// Reads the three transit-volume selectors through the published
-/// participation posture (Plan 340).
+/// participation posture.
 ///
 /// The value is a property of the enforced transit posture, not a
 /// substituted placeholder. The **default** product profile publishes
@@ -1903,7 +1903,7 @@ pub(crate) fn proposal_unavailable_gap(key: &'static str) -> Option<InspectionGa
     })
 }
 
-/// Builds the gap for a Plan 295 owner-backed row whose owner has not
+/// Builds the gap for a owner-backed row whose owner has not
 /// published yet. Composition installs every owner, so production
 /// never takes this path; handles built without composition keep the
 /// fail-closed slot instead of fabricating.

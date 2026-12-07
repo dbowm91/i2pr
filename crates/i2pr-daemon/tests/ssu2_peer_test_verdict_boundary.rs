@@ -1,4 +1,4 @@
-//! Plan 528's guard -- the router's peer-test verdict must not be thrown away.
+//! 'S guard -- the router's peer-test verdict must not be thrown away.
 //!
 //! Before this plan the tree ran a **complete** three-party SSU2 peer test
 //! whose verdict carried exactly what the third party observed, and then

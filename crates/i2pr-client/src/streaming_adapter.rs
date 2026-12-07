@@ -1,4 +1,4 @@
-//! Plan 125 §9 / Plan 129 §1-§3: Streaming-to-destination-routing
+//! / Plan 129 §1-§3: Streaming-to-destination-routing
 //! adapter boundary.
 //!
 //! The adapter is the single runtime-neutral composition surface
@@ -6,7 +6,7 @@
 //! pipeline. It owns no sockets, DNS, Tokio tasks, or router
 //! transport.
 //!
-//! Outbound (Plan 129 §2):
+//! Outbound:
 //!
 //! ```text
 //! TransportSendRequest (the gzip-encoded complete Streaming packet)
@@ -16,10 +16,10 @@
 //!        OutboundRequest::new inside the routing composer)
 //!        -> ECIES Garlic envelope (bound NS / NSR / ES)
 //!           -> standard-encoded I2NP `Garlic` carrier
-//!              -> outbound tunnel data plane (Plan 116 OBEP)
+//!              -> outbound tunnel data plane
 //! ```
 //!
-//! Inbound (Plan 129 §3):
+//! Inbound:
 //!
 //! ```text
 //! recovered inner I2NP message bytes (from DestinationDispatcher)
@@ -130,7 +130,7 @@ impl From<TunnelRoleError> for StreamingAdapterError {
     }
 }
 
-/// Outcome of the inbound protocol-6 dispatch (Plan 129 §3).
+/// Outcome of the inbound protocol-6 dispatch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InboundStreamingOutcome {
     /// A protocol-6 client payload was decoded and its Streaming
@@ -154,7 +154,7 @@ pub enum InboundStreamingOutcome {
     /// The client payload carried a repliable (17) or raw (18)
     /// datagram. The decoded datagram bytes ride along so the
     /// owning destination's [`crate::datagram::DatagramManager`]
-    /// can authenticate and queue them (Plan 291); Streaming never
+    /// can authenticate and queue them; Streaming never
     /// sees them.
     DatagramReceived {
         /// Observed I2P protocol number (17 or 18).
@@ -225,7 +225,7 @@ impl StreamingDestinationAdapter {
         }
         let remote_hash =
             DestinationHash::from_hash(i2pr_proto::Hash::from_bytes(request.destination_hash));
-        // Plan 192: the streaming manager already produced an
+        // The streaming manager already produced an
         // I2P-style gzip-wrapped client payload (with the negotiated
         // local/remote Streaming ports and the protocol byte embedded
         // in the gzip `MTIME` / `XFL` / `OS` fields). i2pd's
@@ -246,7 +246,7 @@ impl StreamingDestinationAdapter {
             streaming_envelope.source_port,
             streaming_envelope.destination_port,
             &streaming_envelope.payload,
-            // Plan 213 corrective: the request's inner-envelope
+            // Corrective: the request's inner-envelope
             // expiration is a wall-clock Date the reference checks.
             // `now_ms` is the caller-domain clock (monotonic on the
             // service path) and must never feed the wire Date;
@@ -271,14 +271,14 @@ impl StreamingDestinationAdapter {
         Ok(plan)
     }
 
-    /// Inbound inverse (Plan 129 §3 / Plan 130 §8): decodes the
+    /// Inbound inverse: decodes the
     /// recovered inner I2NP message, requires an `I2npBody::Data`
     /// body, decodes the canonical gzip client payload, requires
     /// protocol 6 for the Streaming path, and passes the decoded
     /// Streaming packet bytes **together with the wire I2P ports** to
     /// the owning local destination's [`StreamingManager`].
     ///
-    /// Plan 130 §8 E1: there is no caller-supplied listener port. The
+    /// There is no caller-supplied listener port. The
     /// wire `destination_port` is authoritative — it selects the
     /// target listener through the reference matching rules and fixes
     /// the established port tuple — so a runtime caller can name the
@@ -291,7 +291,7 @@ impl StreamingDestinationAdapter {
         from_destination_hash: &[u8; 32],
         now_ms: u64,
     ) -> Result<InboundStreamingOutcome, StreamingAdapterError> {
-        // Plan 192: the inner I2NP message is the i2pd-compatible
+        // The inner I2NP message is the i2pd-compatible
         // 9-byte short-transport form, and the `Data` body carries
         // the i2pd-compatible I2CP-style Data wire shape (length +
         // reserved + ports + padding + protocol + gzip-no-compressed
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn adapter_ceiling_is_the_client_payload_limit_not_the_streaming_mtu() {
-        // Plan 129 §2: the source floor equals MAX_CLIENT_PAYLOAD_BYTES
+        // The source floor equals MAX_CLIENT_PAYLOAD_BYTES
         // because application_payload is the gzip-encoded complete
         // Streaming packet, not the in-packet application payload.
         const {

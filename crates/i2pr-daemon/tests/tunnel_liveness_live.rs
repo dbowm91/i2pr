@@ -1,4 +1,4 @@
-//! Plan 504 out-of-crate lane for the live tunnel-liveness composition.
+//! Out-of-crate lane for the live tunnel-liveness composition.
 //!
 //! The static guard in `crates/i2pr-daemon/tests/tunnel_liveness_boundary.rs`
 //! proves that the *wiring* is present: the composition constructs the
@@ -320,7 +320,7 @@ fn inbound_material() -> i2pr_tunnel::established::EstablishedMaterial {
     tunnel.into_extracted()
 }
 
-/// Plan 504 requirement 1: the scheduler emits a `DeliveryStatus` test after
+/// Requirement 1: the scheduler emits a `DeliveryStatus` test after
 /// the first-test delay, and the probe carries the test-derived
 /// acknowledged-message id.
 ///
@@ -367,7 +367,7 @@ fn the_scheduler_emits_a_delivery_status_test_after_the_first_test_delay() {
     assert_eq!(scheduler.next_pending_test_id(), Some(test_id));
 }
 
-/// Plan 504 requirement 4: a *matching* authenticated response refreshes the
+/// Requirement 4: a *matching* authenticated response refreshes the
 /// pair and advances the successful-response counter.
 ///
 /// The response travels the real inbound seam — the bytes are a canonical
@@ -405,7 +405,7 @@ fn a_matching_authenticated_response_refreshes_the_pair_and_advances_the_success
     assert_eq!(scheduler.pending_tests(), 0);
 }
 
-/// Plan 504 requirement 5: a response whose id matches no pending test is
+/// Requirement 5: a response whose id matches no pending test is
 /// **not** credited.
 ///
 /// The correlation is authenticated, not "any `DeliveryStatus`": a response
@@ -440,7 +440,7 @@ fn a_response_carrying_an_unmatched_id_is_not_credited() {
     );
 }
 
-/// Plan 504 invariant 9 — the safety property.
+/// Invariant 9 — the safety property.
 ///
 /// A pair that has **never** answered is not torn down when its response
 /// times out. A missing response is indistinguishable from "this peer does
@@ -481,7 +481,7 @@ fn an_unproven_pair_is_not_torn_down_when_its_probe_response_times_out() {
     );
 }
 
-/// Plan 504 requirement 7: a **proven** pair that misses two consecutive
+/// Requirement 7: a **proven** pair that misses two consecutive
 /// responses reaches the threshold, is removed, and the coordinator is asked
 /// to rebuild it.
 ///
@@ -572,7 +572,7 @@ fn a_proven_pair_that_misses_two_consecutive_responses_is_removed_and_the_coordi
     );
 }
 
-/// Plan 504 requirement 8: the pair table and the pending table stay within
+/// Requirement 8: the pair table and the pending table stay within
 /// their ceilings.
 #[test]
 fn the_pair_table_and_the_pending_table_stay_within_their_ceilings() {
@@ -620,7 +620,7 @@ fn the_pair_table_and_the_pending_table_stay_within_their_ceilings() {
     }
 }
 
-/// Plan 504 requirement 9: the liveness counters are reachable through the
+/// Requirement 9: the liveness counters are reachable through the
 /// daemon's public inspection seam.
 #[test]
 fn the_liveness_counters_are_reachable_through_the_public_inspection_seam() {
@@ -661,7 +661,7 @@ fn the_liveness_counters_are_reachable_through_the_public_inspection_seam() {
     assert_eq!(snapshot.active_pairs, 1);
 }
 
-/// Plan 504 requirement 2: a **destination** tunnel is not registered.
+/// Requirement 2: a **destination** tunnel is not registered.
 ///
 /// The exploratory/destination distinction is structural, not a slot-number
 /// test: a destination role lives in the shared data-plane registry, while
@@ -726,7 +726,7 @@ fn a_destination_tunnel_never_appears_in_the_tracked_exploratory_pairs() {
     );
 }
 
-/// Plan 504 requirement 1: an installed exploratory pair is registered with
+/// Requirement 1: an installed exploratory pair is registered with
 /// the scheduler and the scheduler's active-pair count reflects it.
 ///
 /// The pair is installed with the **public** `i2pr_tunnel::pool::ExploratoryPool`

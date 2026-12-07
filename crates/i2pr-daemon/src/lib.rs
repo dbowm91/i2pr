@@ -129,7 +129,7 @@ use crate::transit_owner::TransitLiveOwner;
 /// The supervisor treats a startup or readiness timeout as fatal for the
 /// whole graph, so every service this composition root registers must
 /// report readiness inside this deadline. The value is reported verbatim in
-/// the startup diagnostic (Plan 360 scope item 2).
+/// the startup diagnostic.
 const SERVICE_STARTUP_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Bounded deadline for the initial readiness signal of one service attempt.
@@ -627,7 +627,7 @@ pub enum CommandOutcome {
     },
     /// The configured reseed anchors were audited offline.
     ///
-    /// Plan 551: this is the operator's pre-flight. It reports the counts
+    /// This is the operator's pre-flight. It reports the counts
     /// and one stable reason per refusal and makes no network call. A
     /// refusal is reported, not swallowed: the command fails with
     /// `ExitCode::ConfigSemantic` so a script cannot mistake an unusable
@@ -640,7 +640,7 @@ pub enum CommandOutcome {
         /// Refusals, one per stable reason, sorted by label.
         refusals: Vec<bootstrap::AnchorRefusalCount>,
     },
-    /// Plan 560: the advertisement evidence record was verified offline.
+    /// The advertisement evidence record was verified offline.
     ///
     /// The counts are what the same read of the same record produced, and the
     /// tier is the rung the record satisfied. This outcome exists only when
@@ -653,7 +653,7 @@ pub enum CommandOutcome {
         /// The rung the record satisfied.
         tier: advertisement::AdvertisementTier,
     },
-    /// Plan 555: the offline health report.
+    /// The offline health report.
     ///
     /// Carries counts and stable labels only. An empty peer set is *data*,
     /// not an error: the operator asked what the router knows, and "nothing
@@ -717,7 +717,7 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
         Command::ReseedAnchors {
             command: ReseedAnchorsCommand::Verify(ReseedAnchorsVerifyArgs { config }),
         } => {
-            // Plan 551: the audit runs on the **normalized** config, so it
+            // The audit runs on the **normalized** config, so it
             // sees exactly the source set start-up will see, and it applies
             // the same verification rule `build_trust_set` applies.
             let config = Config::load(&config)?;
@@ -739,7 +739,7 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
         Command::Advertisement {
             command: AdvertisementCommand::Verify(AdvertisementVerifyArgs { config }),
         } => {
-            // Plan 560: the pre-flight runs the **same** rule, over the **same**
+            // The pre-flight runs the **same** rule, over the **same**
             // record path, that the daemon's capability seam runs. Nothing is
             // bound, dialed, spawned or written; the record is one bounded
             // read. A refusal is an error here because a script must not be
@@ -768,7 +768,7 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
             }
         }
         Command::Health(HealthArgs { config }) => {
-            // Plan 555: offline by construction. The report is built from the
+            // Offline by construction. The report is built from the
             // configuration and the data directory; nothing is bound, dialed
             // or written, and no lock is held across an await because there
             // is no await.
@@ -843,7 +843,7 @@ fn build_daemon_graph_inner(
             "enabled service tunnels require service_tunnels.enabled = true".to_owned(),
         ));
     }
-    // Plan 496: Plan 101's blanket "controlled-loopback only" refusal at the
+    // The blanket "controlled-loopback only" refusal at the
     // composition root is replaced by the same profile-aware gate the NTCP2
     // service uses, so there is one authority for the decision. Every
     // configuration the old guard rejected is still rejected, and the
@@ -896,7 +896,7 @@ fn build_daemon_graph_inner(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // Plan 360 readiness contract: this service owns no
+                    // Readiness contract: this service owns no
                     // listener and no work item — it is the cancellation-
                     // scoped anchor that keeps the supervisor's lifetime
                     // tied to the daemon. It is up the instant it is
@@ -933,7 +933,7 @@ fn build_daemon_graph_inner(
                     // cancellation-aware wait that ties the supervisor
                     // lifetime to the lifecycle signal.
                     //
-                    // Plan 360: readiness deliberately does **not** wait
+                    // Readiness deliberately does **not** wait
                     // on that pipeline, on NetDB population, or on a
                     // reseed source. Those have already run (or failed
                     // non-fatally) before the supervisor is constructed,
@@ -951,7 +951,7 @@ fn build_daemon_graph_inner(
             DaemonError::RuntimeSupervisorFailed(format!("failed to register service: {e}"))
         })?;
 
-    // Plan 294: activate the canonical address-book subsystem before
+    // Activate the canonical address-book subsystem before
     // any service factory runs so every consumer installs the same
     // shared resolver cell. Disabled (default) activation never
     // touches the filesystem and publishes nothing; consumers keep
@@ -961,20 +961,20 @@ fn build_daemon_graph_inner(
     ));
     inspection.publish_addressbook(addressbook.shared());
 
-    // Plan 295: install the control-plane source owners and attest the
+    // Install the control-plane source owners and attest the
     // static rows. Live rows (log ring, metrics, SSU2) are read per
     // request; rows with no owner in this graph attest empty at
     // composition (the owners were consulted: none exist in the
     // default graph), never fabricated.
     inspection.publish_log_ring(crate::control_sources::LogRing::global());
     inspection.publish_metrics(Arc::new(crate::control_sources::ControlMetrics::new()));
-    // Plan 340: the product's transit participation posture. The
+    // The product's transit participation posture. The
     // composition root publishes the `Disabled` posture, which owns **no
     // counters**, so the zeros the three transit selectors report are a
     // property of the enforced posture rather than a substituted
     // measurement.
     //
-    // Plan 502: the posture is no longer the end of the story. The
+    // The posture is no longer the end of the story. The
     // default profile still constructs **no** transit data-plane owner and
     // still relays nothing; but the SSU2 service now installs the owner
     // when the operator opted in, and republishes the posture as `Enabled`
@@ -1009,7 +1009,7 @@ fn build_daemon_graph_inner(
     // separate Tunnel Build Message queue is authoritatively empty.
     inspection.publish_tbm_queue(0);
 
-    // Plan 337: build the ONE service-tunnel manager here and inject the
+    // Build the ONE service-tunnel manager here and inject the
     // same `Arc` into both owners — the I2PControl control state and the
     // destination-group product. Plan 289 required "one existing M10
     // `ServiceTunnelManager`"; until now each owner built a private one,
@@ -1061,13 +1061,13 @@ fn build_daemon_graph_inner(
         register_news_refresh_service(&mut builder, config, inspection)?;
     }
 
-    // Plan 497: the daemon owns the NetDB participation state. The shared
-    // routing-table consumer is built here so that Plan 433's composition
+    // The daemon owns the NetDB participation state. The shared
+    // routing-table consumer is built here so that the composition
     // of the NetDB tunnel-building coordinator takes this exact `Arc`
     // through `NetDbTunnelCoordinator::with_routing_table`.
     //
     // That coordinator is **not** created in this phase, and must not be:
-    // Plan 433 owns the composition of the NetDB / destination-tunnel
+    // Owns the composition of the NetDB / destination-tunnel
     // coordinator into the service graph and is registered blocked on an
     // external acquisition contract. Composing it here would take a scope
     // this plan does not own.
@@ -1138,11 +1138,11 @@ fn build_daemon_graph_inner(
             ntcp2_ingress.delivery.clone(),
             local_router_info_tx,
             local_router_info_rx,
-            // Plan 505: the peer-profile handle the exploratory build
+            // The peer-profile handle the exploratory build
             // driver selects its peers through and records its
             // observations into.
             participation.profiles.clone(),
-            // Plan 513: the live NetDB discovery spine. The group's
+            // The live NetDB discovery spine. The group's
             // product tick delivers the request the NetDB participation
             // owner composes, and the two owners share one routing
             // table.
@@ -1155,7 +1155,7 @@ fn build_daemon_graph_inner(
         .map_err(|e| DaemonError::RuntimeSupervisorFailed(format!("invalid service graph: {e}")))
 }
 
-/// Registers the supervised managed-application manager child (Plan 369).
+/// Registers the supervised managed-application manager child.
 ///
 /// The service is `Restartable`, not `Essential`: invariant 1 requires the
 /// router to stay fully usable when the app runtime is disabled, absent, or
@@ -1166,7 +1166,7 @@ fn build_daemon_graph_inner(
 /// into an availability dependency.
 ///
 /// It is additionally registered with [`i2pr_core::StartupRequirement::Optional`]
-/// (Plan 371), which is a different guarantee from the restart policy. The
+///, which is a different guarantee from the restart policy. The
 /// restart policy covers *repeated failure*; the startup requirement covers a
 /// manager that never becomes usable at all — a handshake that never completes
 /// before the readiness deadline, for instance. Without it, such a manager
@@ -1195,7 +1195,7 @@ fn register_app_runtime_service(
     };
     // Preflight the manager before registering the service.
     //
-    // The service is startup-optional (Plan 371), so an unresolvable sibling
+    // The service is startup-optional, so an unresolvable sibling
     // would no longer abort the router — it would degrade silently. That is the
     // right behaviour for a manager that is *present but broken*, and the wrong
     // one for a feature the operator explicitly enabled without installing its
@@ -1302,7 +1302,7 @@ fn register_sam_service(
                     if sam_product_mode == crate::config::SamProductMode::RouterNetwork
                         && let Some(manager) = shared_service_manager
                     {
-                        // Plan 486: the SAM side owns the manager edge
+                        // The SAM side owns the manager edge
                         // (`attach_router_network_manager`); the
                         // manager side owns the waiter-query edge so
                         // the router-inbound dispatch seam can route
@@ -1313,7 +1313,7 @@ fn register_sam_service(
                     // Publish the live owner for the Plan 288
                     // inspection plane (read-only snapshot access).
                     inspection.publish_sam(Arc::clone(&state));
-                    // Install the Plan 294 canonical resolver cell (a
+                    // Install the canonical resolver cell (a
                     // no-op empty cell unless the subsystem is active).
                     state.set_addressbook_handle(addressbook.shared());
                     let token = cancellation.clone();
@@ -1394,7 +1394,7 @@ fn register_console_service(
                 // fails the service promptly. The serving phase then runs
                 // until cancellation: wrapping the listener lifetime in a
                 // timeout would abort a healthy console after one second.
-                // Plan 360: readiness is signalled after the bind succeeds
+                // Readiness is signalled after the bind succeeds
                 // and before serving, so a ready console provably owns a
                 // bound loopback socket.
                 let token = cancellation.clone();
@@ -1505,7 +1505,7 @@ fn register_i2cp_service(
     Ok(())
 }
 
-/// Builds the one shared service-tunnel manager (Plan 337), or `None`
+/// Builds the one shared service-tunnel manager, or `None`
 /// when this configuration can never own a service runtime.
 ///
 /// Both owners receive the same instance: the I2PControl control state
@@ -1513,7 +1513,7 @@ fn register_i2cp_service(
 /// every service runtime, and a control-created server is delivered and
 /// published through the same path as a startup-configured one.
 ///
-/// Plan 297: the explicit TLS identity/trust policy is installed here,
+/// The explicit TLS identity/trust policy is installed here,
 /// before any service prepares, so `use_ssl` tunnels dial under it from
 /// their first connection. While each owner built a private manager only
 /// the control-owned one ever saw the policy, so startup-owned `use_ssl`
@@ -1560,7 +1560,7 @@ pub fn build_shared_service_manager(
     Ok(Some(Arc::new(manager)))
 }
 
-/// Builds the one outbound-credential owner for this router (Plan 342).
+/// Builds the one outbound-credential owner for this router.
 ///
 /// Derived **once**, here, and shared as the same `Arc` by the control plane
 /// (which seals a credential into a generation file) and every tunnel runtime
@@ -1579,7 +1579,7 @@ pub fn build_shared_service_manager(
 /// credential field is refused at create/edit time — before any listener or
 /// destination is allocated — rather than accepted and silently unusable.
 ///
-/// Plan 380 widens the return type to `RouterSecretOwner`, the supertrait that
+/// Widens the return type to `RouterSecretOwner`, the supertrait that
 /// adds the ELS2 consumer-credential domain. One derivation, one `Arc`, two
 /// sealed domains: the composition root still derives the owner exactly once,
 /// and a caller that only needs the outproxy half keeps an ordinary
@@ -1599,7 +1599,7 @@ pub fn build_outbound_secret_store(
 
 /// Whether the shared network product owner must come up for this configuration.
 ///
-/// Plan 337: the destination-group product owns the one shared
+/// The destination-group product owns the one shared
 /// `ServiceTunnelManager`, so it must exist whenever a service tunnel can
 /// be created — including through the I2PControl control plane, which is
 /// how an operator adds the *first* service tunnel to a router that has
@@ -1631,11 +1631,11 @@ const NTCP2_SERVICE_NAME: &str = "ntcp2-router";
 // service reports readiness or hands the owner to a product consumer.
 const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
 
-/// Supervisor service name for the loopback router console (Plan 356).
+/// Supervisor service name for the loopback router console.
 const CONSOLE_SERVICE_NAME: &str = "router-console";
 
 /// Supervisor service name for the managed-application manager child
-/// (Plan 369). This service owns no listener: its "running" state is a live
+///. This service owns no listener: its "running" state is a live
 /// `i2pr-appd` process that has completed the manager-protocol handshake over
 /// the inherited anonymous transport.
 const APP_RUNTIME_SERVICE_NAME: &str = "app-runtime";
@@ -1662,7 +1662,7 @@ const I2CP_SERVICE_NAME: &str = "i2cp-bridge";
 const I2PCONTROL_SERVICE_NAME: &str = "i2pcontrol";
 const ADDRESSBOOK_REFRESH_SERVICE_NAME: &str = "addressbook-refresh";
 const SIGNED_NEWS_REFRESH_SERVICE_NAME: &str = "signed-news-refresh";
-/// Plan 497: the supervised owner of the daemon's NetDB participation
+/// The supervised owner of the daemon's NetDB participation
 /// state.
 const NETDB_PARTICIPATION_SERVICE_NAME: &str = "netdb-participation";
 
@@ -1681,12 +1681,12 @@ fn register_i2pcontrol_service(
 ) -> Result<(), DaemonError> {
     let i2pcontrol_config = config.i2pcontrol.clone();
     let address = i2pcontrol_config.bind_socket();
-    // Plan 289/337: the control state is built here over the **one**
+    // : the control state is built here over the **one**
     // shared manager the product layer also owns, with the store beneath
     // the router data dir. Construction touches only the filesystem;
     // definitions load and reconcile at service startup. A construction
     // failure fails the service fail-closed without touching the network.
-    // Plan 342: one derived owner, handed to the control plane. The same
+    // One derived owner, handed to the control plane. The same
     // `Arc` reaches the per-tunnel runtimes through `control.outbound_secrets()`.
     let outbound_secrets = build_outbound_secret_store(config);
     let control =
@@ -1733,7 +1733,7 @@ fn register_i2pcontrol_service(
                 };
                 state.set_control_manager(Arc::clone(&control));
                 state.set_addressbook_manager(Arc::clone(&addressbook));
-                // Plan 289 control startup runs before the listener binds so
+                // Control startup runs before the listener binds so
                 // restored tunnels are serving when the control plane
                 // answers. Per-definition failures isolate; they never fail
                 // the service. (This is the same phase
@@ -1745,7 +1745,7 @@ fn register_i2pcontrol_service(
                     tracing::warn!(tunnel = %name, reason = %reason, "control tunnel failed at startup");
                 }
                 control.spawn_idle_sweeper(&children, &cancellation);
-                // Plan 360: readiness after a successful bind, so a ready
+                // Readiness after a successful bind, so a ready
                 // I2PControl service provably owns a bound loopback socket.
                 let token = cancellation.clone();
                 let binder = Arc::clone(&state);
@@ -1773,7 +1773,7 @@ fn register_i2pcontrol_service(
             })
         },
     );
-    // Plan 337: the graph's default order is lexical, which starts
+    // The graph's default order is lexical, which starts
     // `i2pcontrol` before `ssu2`. The control state reconciles onto the
     // shared manager, so it must run after the product has prepared that
     // manager and installed the executable router delivery backend.
@@ -1787,7 +1787,7 @@ fn register_i2pcontrol_service(
     })?;
     Ok(())
 }
-/// Registers the Plan 321 subscription-refresh worker. The manager owns
+/// Registers the subscription-refresh worker. The manager owns
 /// queue state and the narrow fetch capability; the daemon service owns
 /// cadence and cancellation. Dropping an in-flight fetch cancels its
 /// socket operation and releases the queue's active slot.
@@ -1808,7 +1808,7 @@ fn register_addressbook_refresh_service(
                 let readiness = ctx.readiness();
                 Box::pin(async move {
                     if !manager.is_active() {
-                        // Plan 360: an inactive subsystem is a real,
+                        // An inactive subsystem is a real,
                         // named reason this worker cannot run. Failing
                         // loudly beats a service that quietly reports
                         // ready while owning no cadence.
@@ -1823,7 +1823,7 @@ fn register_addressbook_refresh_service(
                             ),
                         );
                     }
-                    // Plan 360: readiness means the cadence loop is running.
+                    // Readiness means the cadence loop is running.
                     // It deliberately does not wait for a subscription fetch,
                     // which is remote, bounded, and failure-tolerant.
                     if let Err(failure) =
@@ -1897,7 +1897,7 @@ fn register_news_refresh_service(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // Plan 360: readiness means the refresh cadence loop is
+                    // Readiness means the refresh cadence loop is
                     // running. It deliberately does not wait for the first
                     // remote fetch, whose outcome is non-fatal by design.
                     if let Err(failure) =
@@ -1926,17 +1926,17 @@ fn register_news_refresh_service(
     Ok(())
 }
 /// The directory, under the router data directory, that holds the persisted
-/// peer-profile projection (Plan 497).
+/// peer-profile projection.
 const PROFILE_PROJECTION_DIRECTORY: &str = "peer-profiles";
 
-/// The prefix of one persisted peer-profile projection file (Plan 497).
+/// The prefix of one persisted peer-profile projection file.
 const PROFILE_PROJECTION_FILE_PREFIX: &str = "profile-projection-";
 
-/// The suffix of one persisted peer-profile projection file (Plan 497).
+/// The suffix of one persisted peer-profile projection file.
 const PROFILE_PROJECTION_FILE_SUFFIX: &str = ".txt";
 
 /// The maximum number of directory entries the startup projection scan
-/// examines (Plan 497).
+/// examines.
 ///
 /// The scan is bounded so a hostile or accidental directory cannot turn the
 /// router's startup into an unbounded walk.
@@ -1965,7 +1965,7 @@ fn local_router_hash(bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>) -> Ro
 
 /// The daemon's NetDB participation state.
 ///
-/// Plan 497. The daemon owns one peer-profile store and one floodfill-indexed
+/// The daemon owns one peer-profile store and one floodfill-indexed
 /// routing table:
 ///
 /// * the **participation owner** drives the profile maintenance cadence and
@@ -1974,7 +1974,7 @@ fn local_router_hash(bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>) -> Ro
 ///   stays the **authority**: a table that cannot answer a key falls back
 ///   to today's selection, and every fallback is counted by reason.
 ///
-/// Plan 433 owns the composition of the NetDB tunnel-building coordinator
+/// Owns the composition of the NetDB tunnel-building coordinator
 /// into the daemon's service graph, and that coordinator is **not** created
 /// here: Plan 433 is registered blocked on an external acquisition
 /// contract. The shared consumer is built here so that Plan 433's
@@ -1986,11 +1986,11 @@ struct NetDbParticipation {
     profiles: crate::netdb_participation::PeerParticipationHandle,
     /// The shared routing-table consumer the lookup path consults.
     routing_table: Arc<crate::netdb_participation::RoutingTableConsumer>,
-    /// Plan 513: the live NetDB discovery spine. The owner starts an
+    /// The live NetDB discovery spine. The owner starts an
     /// exploration on its existing cadence and hands the composed request
     /// to the transport owner.
     discovery: Arc<crate::netdb_participation::NetDbDiscoverySpine>,
-    /// Plan 514: whether the router runs exploratory lookups.
+    /// Whether the router runs exploratory lookups.
     ///
     /// This is `netdb.exploration_enabled`, and it was **never read**:
     /// the key was parsed, defaulted and cross-validated, and the
@@ -2002,7 +2002,7 @@ struct NetDbParticipation {
     restored_projections: AtomicU32,
     /// The number of projections the startup load refused to apply.
     discarded_projections: AtomicU32,
-    /// Plan 542: the NetDB's retention counters. The retention step is the
+    /// The NetDB's retention counters. The retention step is the
     /// **only** writer, so a count can never be attributed to a step that
     /// did not run.
     retention: Arc<crate::netdb_participation::NetDbRetentionCounters>,
@@ -2059,7 +2059,7 @@ impl NetDbParticipation {
             driver,
             config.netdb.routing_table_enabled,
         ));
-        // Plan 513: the discovery spine shares the **one** routing table with
+        // The discovery spine shares the **one** routing table with
         // the participation owner, so the table's preference and the
         // exploration's suggestions are the same state.
         let discovery = Arc::new(crate::netdb_participation::NetDbDiscoverySpine::new(
@@ -2080,7 +2080,7 @@ impl NetDbParticipation {
         }
     }
 
-    /// Plan 542 — starts the NetDB's retention cadence.
+    /// Starts the NetDB's retention cadence.
     ///
     /// The step runs under the service's child scope, so the task has an
     /// owner and a cancellation path, and it rides the **participation**
@@ -2139,21 +2139,21 @@ impl NetDbParticipation {
         period: Duration,
     ) {
         let now_ms = wall_clock_ms();
-        // Plan 488 F4: apply the persisted projection when it is present and
+        // Apply the persisted projection when it is present and
         // current; discard it otherwise.
         self.load_projection(projection_directory, now_ms);
         // Advance the driver's clock first, so every peer the table holds
         // is indexed with today's date and the daily rotation can happen.
         self.routing_table.advance_time(now_ms);
         // Populate the routing table from the daemon's own NetDB.
-        // Plan 539: the source releases the router's NetDB lock before the
+        // The source releases the router's NetDB lock before the
         // population's read returns, so the indexing holds no NetDB lock.
         let population = crate::netdb_participation::ValidatedStorePopulationSource::new(
             bootstrap,
             &self.population_refusals,
         );
         self.populate_routing_table(&population, &[]);
-        // Plan 505: feed the peer-profile store from the daemon's own
+        // Feed the peer-profile store from the daemon's own
         // NetDB, so the exploratory build driver's selection has the
         // router's real peer population to draw from.
         self.learn_bootstrap_peers(bootstrap, now_ms);
@@ -2199,7 +2199,7 @@ impl NetDbParticipation {
                         // holds are indexed with today's date.
                         participation.routing_table.advance_time(now_ms);
                         participation.discovery.advance_time(now_ms);
-                        // Plan 513: the owner advances the discovery spine
+                        // The owner advances the discovery spine
                         // on its existing cadence. The composed request
                         // waits in a bounded slot for the transport owner.
                         participation.drive_discovery(bootstrap.as_ref(), now_ms);
@@ -2218,7 +2218,7 @@ impl NetDbParticipation {
         }
     }
 
-    /// Plan 513: advances the live NetDB discovery spine.
+    /// Advances the live NetDB discovery spine.
     ///
     /// The spine's cycle is bounded and one step at a time:
     ///
@@ -2266,7 +2266,7 @@ impl NetDbParticipation {
             self.discovery.set_dispatch(dispatch);
             return;
         }
-        // Plan 514: the exploratory request is the operator's to switch.
+        // The exploratory request is the operator's to switch.
         // `netdb.exploration_enabled` says whether the router runs
         // exploratory lookups; until this plan the key was read by
         // nothing and the exploration ran whenever the routing table was
@@ -2297,7 +2297,7 @@ impl NetDbParticipation {
         self.discovery.set_dispatch(dispatch);
     }
 
-    /// Plan 513: returns the live NetDB discovery spine.
+    /// Returns the live NetDB discovery spine.
     ///
     /// The composition root hands this exact spine to the product, so the
     /// product's tick delivers the request the owner composes and the two
@@ -2313,7 +2313,7 @@ impl NetDbParticipation {
     /// refused: the table never accepts one peer's advertisement of another
     /// as evidence for it.
     ///
-    /// Plan 539: the population is read through a **source**, and the read is
+    /// The population is read through a **source**, and the read is
     /// one self-contained read whose guard is released before it returns. The
     /// indexing therefore happens with **no** NetDB lock held, so the router's
     /// NetDB lock never wraps the routing table's own mutex.
@@ -2321,7 +2321,7 @@ impl NetDbParticipation {
     /// A peer a verified floodfill *suggested* is indexed as a suggestion,
     /// never as signed evidence: the suggesting peer must itself be indexed
     /// with signed evidence, or the table refuses the suggestion. The daemon
-    /// has no suggestion source yet — Plan 489's exploration is not
+    /// has no suggestion source yet — the exploration is not
     /// composed into the service graph — so the list is empty. The rule is
     /// enforced here so that a suggestion is never mistaken for evidence
     /// when that source arrives.
@@ -2330,7 +2330,7 @@ impl NetDbParticipation {
         source: &dyn crate::netdb_participation::RoutingTablePopulationSource,
         suggestions: &[(RouterHash, RouterHash)],
     ) {
-        // Plan 539: the read is taken through the source, and the source
+        // The read is taken through the source, and the source
         // releases the router's NetDB lock **before the read returns**. The
         // indexing below therefore runs with **no** NetDB lock held, and the
         // router's NetDB lock never wraps the routing table's own mutex.
@@ -2348,7 +2348,7 @@ impl NetDbParticipation {
         }
     }
 
-    /// Plan 505 — feeds the peer-profile store from the daemon's own NetDB.
+    /// Feeds the peer-profile store from the daemon's own NetDB.
     ///
     /// The exploratory build driver selects its peers through this store, so
     /// the store must hold the router's **real** peer population. The
@@ -2383,7 +2383,7 @@ impl NetDbParticipation {
 
     /// Loads the persisted peer-profile projection at startup.
     ///
-    /// Plan 488 F4. A projection is applied only when it is **present** and
+    /// A projection is applied only when it is **present** and
     /// **current**: it must name the current UTC day and it must decode. A
     /// corrupt projection, an oversized projection, or one built for a
     /// different UTC day is **discarded and counted**; it is never applied,
@@ -2491,7 +2491,7 @@ impl NetDbParticipation {
     /// Reports the participation counters when the owner stops.
     fn report(&self) {
         let counters = self.routing_table.counters();
-        // Plan 542: the retention counts are the owner's, so they are
+        // The retention counts are the owner's, so they are
         // reported with the owner's other counts. A pass that could not run
         // is a count, never a silent skip.
         let retention = self.retention_snapshot();
@@ -2512,7 +2512,7 @@ impl NetDbParticipation {
 
 /// Exports the router's own signed RouterInfo for an out-of-band peer handoff.
 ///
-/// Plan 544. A two-host private-LAN qualification run has no floodfill to
+/// A two-host private-LAN qualification run has no floodfill to
 /// publish the router's record to, and the SSU2 publication path is
 /// loopback-clamped by design, so the record reaches the peer the way a lab
 /// handoff always does: the operator copies a file.
@@ -2532,7 +2532,7 @@ impl NetDbParticipation {
 /// Returns `None` when the record carries no derivable hash, which is a
 /// local, counted condition rather than a failure of the export.
 ///
-/// Public because Plan 544's lane (`tests/router_info_export.rs`) is an
+/// Public because the lane (`tests/router_info_export.rs`) is an
 /// integration test: it must exercise the **same** helper production calls,
 /// not a re-implementation of the naming rule. The helper opens no socket,
 /// reads no configuration and touches nothing outside `data_dir`.
@@ -2601,7 +2601,7 @@ fn read_bounded(path: &Path, maximum: usize) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Registers the supervised NetDB participation owner (Plan 497).
+/// Registers the supervised NetDB participation owner.
 ///
 /// The service is `Optional` and carries
 /// [`i2pr_core::StartupRequirement::Optional`]: a participation owner that
@@ -2620,7 +2620,7 @@ fn register_netdb_participation_service(
     participation: Arc<NetDbParticipation>,
 ) -> Result<(), DaemonError> {
     let enabled = config.netdb.routing_table_enabled;
-    // Plan 542: retention is a property of holding a NetDB, so its switch is
+    // Retention is a property of holding a NetDB, so its switch is
     // the NetDB's own and **not** the routing table's.
     let netdb_retention_enabled = config.netdb.enabled;
     let period = Duration::from_millis(config.netdb.participation_maintenance_period_ms);
@@ -2638,7 +2638,7 @@ fn register_netdb_participation_service(
                     let readiness = ctx.readiness();
                     let children = ctx.children();
                     Box::pin(async move {
-                        // Plan 360 readiness contract: readiness means the
+                        // Readiness contract: readiness means the
                         // participation owner is running. It deliberately
                         // does not wait for the first maintenance pass, the
                         // first table population, or the projection load:
@@ -2656,7 +2656,7 @@ fn register_netdb_participation_service(
                                 period,
                             );
                         }
-                        // Plan 542 — the router's retention policy is a
+                        // The router's retention policy is a
                         // property of holding a NetDB, not of the routing
                         // table. The step runs whenever the NetDB does, so a
                         // router that runs no service-tunnel group still
@@ -2739,7 +2739,7 @@ struct Ntcp2IngressOwner {
     delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
 }
 
-/// Plan 502: installs the router's own coordinator facts into the transit
+/// Installs the router's own coordinator facts into the transit
 /// owner.
 ///
 /// The owner records creator-owned build replies and creator/service-owned
@@ -2764,7 +2764,7 @@ fn install_transit_creator_correlation(
         transit.install_creator_data(tunnel_id, now_ms);
         transit.install_creator_gateway(tunnel_id, now_ms);
     }
-    // Plan 508: the sweep rides this tick, so the owner gains no second
+    // The sweep rides this tick, so the owner gains no second
     // timer and the facts stay bounded over the router's lifetime.
     transit.expire_creator_correlation(now_ms);
 }
@@ -2784,7 +2784,7 @@ impl NormalSsu2Owner {
         }
     }
 
-    /// Plan 502: the router's own coordinator facts the transit owner
+    /// The router's own coordinator facts the transit owner
     /// must bypass.
     ///
     /// The documented order is creator/service first, transit second,
@@ -2815,7 +2815,7 @@ impl NormalSsu2Owner {
         }
     }
 
-    /// Plan 498: pulls the next authenticated inbound relay block without
+    /// Pulls the next authenticated inbound relay block without
     /// waiting.
     ///
     /// The runtime's relay handoff is a second bounded channel beside the
@@ -2829,7 +2829,7 @@ impl NormalSsu2Owner {
         }
     }
 
-    /// Plan 531: pulls the next inbound requester event without waiting.
+    /// Pulls the next inbound requester event without waiting.
     ///
     /// The requester's events have their own bounded handoff beside the
     /// relay handoff, and the daemon's live inbound loop drains it into
@@ -2901,17 +2901,17 @@ struct FloodfillEvaluationContext<'a> {
     data_dir: &'a std::path::Path,
     config_path: Option<&'a std::path::Path>,
     controlled_profile: bool,
-    /// Plan 546: may the router publish its own bound SSU2 address?
+    /// May the router publish its own bound SSU2 address?
     bound_address_publishable: bool,
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
     local_router_info: &'a tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     inspection: &'a Arc<InspectionHandles>,
-    /// Plan 551: the router's participation posture, computed once from the
+    /// The router's participation posture, computed once from the
     /// settled bootstrap snapshot. `netdb_ready` is derived from it, so the
     /// floodfill role cannot be claimed while the validated peer set is
     /// empty.
     participation: bootstrap::ParticipationPosture,
-    /// Plan 479: shared shaper for the controlled capacity gate.
+    /// Shared shaper for the controlled capacity gate.
     /// `None` preserves the legacy classless controlled form.
     bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     /// Configured shared-capacity fraction feeding class derivation.
@@ -2974,13 +2974,13 @@ async fn run_floodfill_evaluation(
     );
     let readiness = crate::floodfill::NormalReadiness {
         material: material.as_ref(),
-        // Plan 546: the operator's own statement that this host is directly
+        // The operator's own statement that this host is directly
         // reachable at its bind. The runtime is the authority on whether the
         // address may be published; this only says whether the floodfill role
         // may accept the runtime's answer.
         bound_address_publishable,
         wall_now_ms: now_ms,
-        // Plan 551: the serving NetDB passed persistence revalidation in the
+        // The serving NetDB passed persistence revalidation in the
         // bootstrap pipeline **and** holds at least one validated peer. The
         // second half is the participation precondition: a router with an
         // empty NetDB cannot serve a floodfill request for anyone, so it may
@@ -3002,7 +3002,7 @@ async fn run_floodfill_evaluation(
     match step {
         crate::floodfill::FloodfillServiceStep::Idle => {}
         crate::floodfill::FloodfillServiceStep::Activate => {
-            // Plan 479: the capacity gate is issued fresh per tick so a
+            // The capacity gate is issued fresh per tick so a
             // replaced or degraded shaper cannot lend a stale class.
             let capacity_eligibility = bandwidth.as_ref().and_then(|governor| {
                 crate::bandwidth_eligibility::CapacityEligibility::issue(
@@ -3163,13 +3163,13 @@ async fn run_floodfill_evaluation(
                         }
                         let _ = local_router_info.send(Some(Arc::new(withdrawn)));
                     }
-                    // Plan 549: the withdrawal used to report the role and
+                    // The withdrawal used to report the role and
                     // nothing else, so a role that flapped every 30 s could be
                     // read as a reachability lapse when the real cause was any
                     // of the other readiness inputs. The categorical reasons
                     // were already computed and stored; they are named here.
                     let status = state.status();
-                    // Plan 552: the categorical reasons say *which* gate
+                    // The categorical reasons say *which* gate
                     // refused; they cannot say *which corroboration class*
                     // lapsed, and the two candidate causes -- a peer test
                     // that stopped arriving versus a validated path that
@@ -3358,7 +3358,7 @@ fn register_ntcp2_service(
             let readiness = ctx.readiness();
             let outbound_dial_rx = Arc::clone(&outbound_dial_rx);
             Box::pin(async move {
-                // Plan 496: Plan 101's blanket "controlled-loopback only"
+                // The blanket "controlled-loopback only"
                 // refusal is replaced by a profile-aware gate. Every
                 // combination outside the two explicitly authorized profiles
                 // is still refused, and each refusal now names its own
@@ -3434,7 +3434,7 @@ fn register_ntcp2_service(
                         );
                     }
                 };
-                // Plan 496: the guarded operator profile composes one
+                // The guarded operator profile composes one
                 // dual-transport record whose two endpoints are the
                 // operator's RFC1918 IPv4 private LAN. The record is held
                 // locally and is never published to the NetDB; the
@@ -3898,7 +3898,7 @@ fn register_ntcp2_service(
 
 /// The router's own RouterInfo publication, on its **own task**.
 ///
-/// Plan 519: the publication used to run inside the SSU2 service's
+/// The publication used to run inside the SSU2 service's
 /// `select!` loop, where its delivery awaited a session establishment and
 /// stalled the loop's relay drain and its inbound acknowledgement owner.
 /// The publication now has its **own** task, with its own ownership, its
@@ -3935,7 +3935,7 @@ async fn run_router_info_publication_task(
         ntcp2_endpoint,
         ntcp2_scope,
     } = task;
-    // Plan 519: the publication's ticks are **its own**. The transport's
+    // The publication's ticks are **its own**. The transport's
     // service loop gains no timer: it carries none of the publication's
     // ticks, and the publication's ticks carry none of the transport's
     // work.
@@ -3948,14 +3948,14 @@ async fn run_router_info_publication_task(
     ));
     publication_ladder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        // Plan 519: the acknowledgements the bounded handoff could not take
+        // The acknowledgements the bounded handoff could not take
         // are folded in under the **unmatched** reason, so none of them is
         // dropped silently. The fold is a read-and-clear, so it is safe to
         // run it on every wake of the task.
         inbox.fold_overflow(&mut publication_owner);
         tokio::select! {
             _ = cancellation.cancelled() => {
-                // Plan 519: a cancelled publication stops at its next
+                // A cancelled publication stops at its next
                 // await, the cycle is halted, and the cancellation is
                 // counted under its own reason.
                 publication_owner.halt_cycle();
@@ -3963,12 +3963,12 @@ async fn run_router_info_publication_task(
                 break;
             }
             Some(message_id) = inbox.recv() => {
-                // Plan 516: the correlator matches the inbound
+                // The correlator matches the inbound
                 // `DeliveryStatus` to the attempt it names, and an
                 // acknowledgement that names no live attempt is refused
                 // and counted under its own reason.
                 //
-                // Plan 519: the correlation happens on the publication's
+                // The correlation happens on the publication's
                 // **own** task, so the transport's service loop never
                 // waits for it.
                 match publication_owner.confirm(message_id) {
@@ -3988,22 +3988,22 @@ async fn run_router_info_publication_task(
                 }
             }
             _ = publication_tick.tick() => {
-                // Plan 515: one republication, when the schedule says it
+                // One republication, when the schedule says it
                 // is due. Every outcome is counted by reason, and a
                 // refusal never stops the router.
                 //
-                // Plan 517: the publication is a **cycle**, and a cycle
+                // The publication is a **cycle**, and a cycle
                 // that is already running is left alone -- the periodic
                 // tick must not start a second one over the first.
                 let now_ms = wall_clock_ms();
                 if publication_owner.is_due(now_ms) && publication_owner.begin_cycle() {
-                    // Plan 518: the cycle's record is re-dated and
+                    // The cycle's record is re-dated and
                     // re-signed **once**, here, so every rung of the cycle
                     // publishes the same bytes. The reference dates the
                     // record before each publish cycle
                     // (`libi2pd/RouterContext.cpp:1474`) and its resend
                     // rungs publish that same record.
-                    // Plan 520: the router's own published address is
+                    // The router's own published address is
                     // decided **before** the cycle re-dates the record, so
                     // the cycle publishes the addressed record and every
                     // rung of the cycle publishes the same bytes. The
@@ -4011,7 +4011,7 @@ async fn run_router_info_publication_task(
                     // installs and counts.
                     let self_publication_outcome =
                         self_publication.refresh(&bundle, handle.service(), now_ms);
-                    // Plan 525: publish the owner's counter snapshot so
+                    // Publish the owner's counter snapshot so
                     // the running router's own published-address posture
                     // is observable through the inspection plane. The
                     // counters carry counts and stable reason labels
@@ -4035,7 +4035,7 @@ async fn run_router_info_publication_task(
                         ntcp2_endpoint,
                         ntcp2_scope,
                     );
-                    // Plan 518: the cycle's record is decided **once**,
+                    // The cycle's record is decided **once**,
                     // here, and every rung of the cycle publishes it. A
                     // rung never reads a copy back out of the runtime, so
                     // the record cannot change under the cycle.
@@ -4059,7 +4059,7 @@ async fn run_router_info_publication_task(
                 }
             }
             _ = publication_ladder_tick.tick() => {
-                // Plan 517: the publication's confirmation deadline rides
+                // The publication's confirmation deadline rides
                 // **this** tick -- the publication's own ladder tick -- so
                 // no new timer is introduced in the transport's service
                 // loop. A batch the network did not acknowledge within
@@ -4117,11 +4117,11 @@ fn register_ssu2_service(
     ntcp2_delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     local_router_info_rx: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
-    // Plan 505: the daemon's peer-profile handle. The exploratory build
+    // The daemon's peer-profile handle. The exploratory build
     // driver selects its peers through it and records its observations back
     // into it, so the store is no longer empty in a live router.
     peer_profiles: crate::netdb_participation::PeerParticipationHandle,
-    // Plan 513: the live NetDB discovery spine. The group's product tick
+    // The live NetDB discovery spine. The group's product tick
     // delivers the request the NetDB participation owner composes.
     discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
 ) -> Result<(), DaemonError> {
@@ -4135,7 +4135,7 @@ fn register_ssu2_service(
     let router_info_store_config =
         RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes);
     let service_tunnels = config.service_tunnels.clone();
-    // Plan 337: resolved once at composition, since the gate depends only
+    // Resolved once at composition, since the gate depends only
     // on validated configuration and not on runtime state.
     let service_runtime_active = service_tunnels_active(config);
     let addressbook = Arc::clone(addressbook);
@@ -4145,14 +4145,14 @@ fn register_ssu2_service(
     let reply_token_probe_enabled = config.floodfill.send_reply_token_probe;
     let request_driven_lookup_probe_enabled = config.floodfill.send_initiator_lookup_probe;
     let bandwidth_share_percent = config.bandwidth.share_percent;
-    // Plan 502: the transit composition derives its inputs from the
+    // The transit composition derives its inputs from the
     // normalized `[transit]` and `[bandwidth]` sections. They are copied
     // here because the service closure is `'static` and the configuration
     // reference does not outlive this call.
     let transit_config = config.transit;
     let transit_bandwidth_config = config.bandwidth;
     let ntcp2_max_active_links = config.transport.ntcp2.max_active_links;
-    // Plan 558: the operator's **publication** authority for the bound NTCP2
+    // The operator's **publication** authority for the bound NTCP2
     // address. It is the fourth authority and the only one that would put an
     // NTCP2 address where another router can read it. Copied out here because
     // the service closure below is `'static`.
@@ -4166,7 +4166,7 @@ fn register_ssu2_service(
     // place in peers' NetDBs. The seam for a composition that does bind one
     // is `SelfPublicationOwner::refresh_ntcp2`.
     let ntcp2_publish_bound_address = config.transport.ntcp2.publish_bound_address;
-    // Plan 496: the NTCP2 endpoint the local RouterInfo's NTCP2 address
+    // The NTCP2 endpoint the local RouterInfo's NTCP2 address
     // must match before the SSU2 owner will install it, and the address
     // scope that endpoint is allowed to live in. The controlled floodfill
     // profile keeps the loopback scope; the guarded operator profile
@@ -4189,20 +4189,20 @@ fn register_ssu2_service(
             )
         });
     let floodfill_config_path = config.source_path.clone();
-    // Plan 505: the exploratory build posture is copied out of the
+    // The exploratory build posture is copied out of the
     // configuration here, like every other configuration value the
     // `'static` service closure below reads.
     let exploratory_builds = config.exploratory.builds;
-    // Plan 506: the peer-knowledge reconcile reuses the **existing** NetDB
+    // The peer-knowledge reconcile reuses the **existing** NetDB
     // participation maintenance period, so there is one source of truth for
     // the router's peer cadence and no second configuration knob. The value
     // is copied out of the configuration here, like every other
     // configuration value the `'static` service closure below reads.
     let reconcile_period_ms = config.netdb.participation_maintenance_period_ms;
-    // Plan 546: copied out like every other configuration value the `'static`
+    // Copied out like every other configuration value the `'static`
     // service closure below reads.
     let publish_bound_address = config.ssu2.publish_bound_address;
-    // Plan 561: copied out like every other configuration value the `'static`
+    // Copied out like every other configuration value the `'static`
     // service closure below reads. One list, two uses -- the publication's
     // target fallback and the store service's admission set.
     let lab_peers = config.floodfill.lab_peers.clone();
@@ -4231,7 +4231,7 @@ fn register_ssu2_service(
                 let ntcp2_endpoint_scope = ntcp2_endpoint_scope;
                 let bandwidth = bandwidth.clone();
                 let bandwidth_share_percent = bandwidth_share_percent;
-                // Plan 479: reserved for the per-tick controlled
+                // Reserved for the per-tick controlled
                 // capacity gate; the SSU2 owner below moves the
                 // enforcement handle into its construction.
                 let capacity_bandwidth = bandwidth.clone();
@@ -4241,16 +4241,16 @@ fn register_ssu2_service(
                 let addressbook = Arc::clone(&addressbook);
                 let group_lifecycle = group_lifecycle.clone();
                 let shared_service_manager = shared_service_manager.clone();
-                // Plan 505: the closure is `Fn`, so the peer-profile handle
+                // The closure is `Fn`, so the peer-profile handle
                 // is cloned into the async block rather than consumed.
                 let peer_profiles = peer_profiles.clone();
-                // Plan 513: the closure is `Fn`, so the discovery spine is
+                // The closure is `Fn`, so the discovery spine is
                 // cloned into the async block rather than consumed.
                 let discovery = discovery.clone();
                 let cancellation = ctx.cancellation().clone();
                 let children = ctx.children();
                 let readiness = ctx.readiness();
-                // Plan 561: cloned into the async block, like the rest of the
+                // Cloned into the async block, like the rest of the
                 // configuration the block consumes.
                 let lab_peers = lab_peers.clone();
                 Box::pin(async move {
@@ -4350,13 +4350,13 @@ fn register_ssu2_service(
                     // is parsed and refused for the same reasons before the
                     // service is ever registered.
                     //
-                    // Plan 526: the introducer (Bob) role is **no longer
+                    // The introducer (Bob) role is **no longer
                     // refused here**. The blanket refusal that Plan 520
                     // kept made the role owner this composition constructs
                     // unreachable in **every** configuration -- with the
                     // opt-in on, the service failed before the
                     // construction was reached -- so the role could never
-                    // run, and Plan 499's claim that the daemon's live loop
+                    // run, and the claim that the daemon's live loop
                     // constructs the role owner and the carriage was false
                     // of the tree. The role's own explicit, default-off
                     // `ssu2.introducer_service` opt-in is now the only
@@ -4463,12 +4463,12 @@ fn register_ssu2_service(
                             );
                         }
                     };
-                    // Plan 498: the introducer (Bob) role owner needs this
+                    // The introducer (Bob) role owner needs this
                     // router's own hash to bind the relay blocks it admits.
                     // The identity is moved into the runtime service below,
                     // so the hash is taken first.
                     let local_router_hash = *identity.router_hash.as_bytes();
-                    // Plan 502: the transit composition needs the same
+                    // The transit composition needs the same
                     // bandwidth governor the SSU2 owner enforces against.
                     // The governor is moved into the SSU2 service below, so
                     // the composition keeps its own handle.
@@ -4597,17 +4597,17 @@ fn register_ssu2_service(
                             ),
                         );
                     }
-                    // Plan 295: publish the cloned runtime service so
+                    // Publish the cloned runtime service so
                     // the inspection plane reads session/error
                     // snapshots and primes the metrics windows without
                     // touching the pump path.
                     inspection.publish_ssu2(handle.service().clone());
                     // Central dispatcher pump: no task per message, no
                     // unbounded retention. Outcomes are classified and
-                    // dropped; Plan 185/186 own the live tunnel/NetDB
+                    // dropped; own the live tunnel/NetDB
                     // hooks. Cancellation drains orderly.
                     //
-                    // Plan 279: when the operator opts into normal
+                    // When the operator opts into normal
                     // floodfill, the router service additionally owns a
                     // FloodfillServiceState next to the socket. The
                     // role starts Disabled with an empty serving NetDB
@@ -4640,7 +4640,7 @@ fn register_ssu2_service(
                             controlled_floodfill,
                         ) {
                             Ok(mut state) => {
-                                // Plan 561: the lab exchange is two-sided, so
+                                // The lab exchange is two-sided, so
                                 // the service that answers a listed peer's
                                 // store is given the same set the publication
                                 // uses as its target fallback.
@@ -4680,14 +4680,14 @@ fn register_ssu2_service(
                         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     let mut group_tick = tokio::time::interval(Duration::from_millis(250));
                     group_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    // Plan 498: the relay handoff drain tick. The runtime's
+                    // The relay handoff drain tick. The runtime's
                     // relay channel is bounded at
                     // `max_inbound_relay_queue` (default 16); the tick
                     // bounds how long a relay block waits for the
                     // introducer (Bob) role owner.
                     let mut relay_tick = tokio::time::interval(Duration::from_millis(100));
                     relay_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    // Plan 519: the publication has its **own task**, and
+                    // The publication has its **own task**, and
                     // this loop holds **none** of the publication's state.
                     // The only thing that crosses the boundary is the
                     // inbound acknowledgement, and it crosses it over a
@@ -4700,12 +4700,12 @@ fn register_ssu2_service(
                     let mut reply_token_probe_sent = HashSet::new();
                     let mut pending_reply_token_probes = HashMap::new();
                     let token = cancellation.clone();
-                    // Plan 337: the destination-group product must come
+                    // The destination-group product must come
                     // up whenever a service tunnel can exist at all,
                     // including when the only way to create one is
                     // I2PControl. See `service_tunnels_active`.
                     let has_enabled_groups = service_runtime_active;
-                    // Plan 547: the router's own peer test is owned beside
+                    // The router's own peer test is owned beside
                     // the SSU2 service, **not** inside the destination-group
                     // product. The product exists only when a destination
                     // group can exist at all, so a router that runs only
@@ -4716,24 +4716,24 @@ fn register_ssu2_service(
                     // answered exactly once.
                     let mut peer_test =
                         crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);
-                    // Plan 550: the SSU2 in-band three-party peer test. It is
+                    // The SSU2 in-band three-party peer test. It is
                     // the steady-state producer of corroboration class 1, and
                     // it is gated by the **same** operator opt-in: no second
                     // key exists, because a second key would let an operator
                     // enable half a protocol.
                     let mut three_party =
                         crate::peer_test_three_party::ThreePartyPeerTest::new(ssu2_config.peer_test);
-                    // Plan 521: publish the live peer-test counters so the
+                    // Publish the live peer-test counters so the
                     // running router's own peer-test posture is observable
                     // through the inspection plane. The counters carry
                     // counts only.
                     inspection.publish_peer_test_counters(peer_test.counters_cell());
-                    // Plan 506: the product needs the **live** bootstrap
+                    // The product needs the **live** bootstrap
                     // handle so its reconcile can snapshot the router's
                     // real peer population. The handle is cloned before
                     // the borrow below so the product owns it.
                     let live_bootstrap = bootstrap.clone();
-                    // Plan 534: the local observation table.
+                    // The local observation table.
                     //
                     // The establishment's task records into it — the router
                     // reached a peer through a relay — and the exploratory
@@ -4762,7 +4762,7 @@ fn register_ssu2_service(
                                 ),
                             );
                         };
-                        // Plan 541: the destination coordinator's store is
+                        // The destination coordinator's store is
                         // the **authority** the router's floodfill selection
                         // reads, so it is seeded with the router's floodfill
                         // advertisers and not with the group provider's
@@ -4796,7 +4796,7 @@ fn register_ssu2_service(
                                 ),
                             );
                         };
-                        // Plan 505: build the exploratory build driver when
+                        // Build the exploratory build driver when
                         // the operator has enabled the `[exploratory]`
                         // posture. The driver's peer selection and its
                         // peer-material resolver both read the daemon's own
@@ -4837,31 +4837,31 @@ fn register_ssu2_service(
                             options: crate::service_product::ServiceProductOptions {
                                 ssu2_qualification_profile: ssu2_config.qualification_profile,
                                 ssu2_public_dial: ssu2_config.public_dial,
-                                // Plan 524: the router's relay-tag request
+                                // The router's relay-tag request
                                 // is an explicit opt-in and it is off by
                                 // default.
                                 introducer_request: ssu2_config.introducer_request,
                                 ..Default::default()
                             },
                             addressbook: addressbook.shared(),
-                            // Plan 337: the one shared manager, also held
+                            // The one shared manager, also held
                             // by the I2PControl control state.
                             shared_manager: shared_service_manager.clone(),
-                            // Plan 505: the exploratory build driver, when
+                            // The exploratory build driver, when
                             // the operator has enabled the `[exploratory]`
                             // posture. The driver selects its peers through
                             // the daemon's own peer-profile store and
                             // records its observations back into it, so the
                             // store is no longer empty in a live router and
-                            // the Plan 504 liveness scheduler finally has
+                            // the liveness scheduler finally has
                             // a population to watch.
                             exploratory_driver,
-                            // Plan 506: the live bootstrap handle and the
+                            // The live bootstrap handle and the
                             // live peer-profile handle the reconcile needs.
                             // The bootstrap handle lets the reconcile
                             // snapshot the router's real peer population;
                             // the profile handle lets it learn that
-                            // population into the store Plan 505's driver
+                            // population into the store the driver
                             // selects from. The cadence is the **existing**
                             // NetDB participation maintenance period, so
                             // there is one source of truth and no second
@@ -4869,7 +4869,7 @@ fn register_ssu2_service(
                             bootstrap: live_bootstrap.clone(),
                             peer_profiles: Some(peer_profiles.clone()),
                             reconcile_period_ms,
-                            // Plan 513: the live NetDB discovery spine. The
+                            // The live NetDB discovery spine. The
                             // product's tick delivers the request the NetDB
                             // participation owner composes, and the two
                             // owners share one routing table.
@@ -4887,7 +4887,7 @@ fn register_ssu2_service(
                         .await
                         {
                             Ok(product) => {
-                                // Plan 503: publish the live peer-eligibility
+                                // Publish the live peer-eligibility
                                 // receipt owner so the running router's
                                 // peer-eligibility decisions are observable
                                 // through the inspection plane. The owner
@@ -4896,12 +4896,12 @@ fn register_ssu2_service(
                                 inspection.publish_version_eligibility(
                                     product.version_eligibility(),
                                 );
-                                // Plan 504: publish the live tunnel-liveness
+                                // Publish the live tunnel-liveness
                                 // counter cell so the running router's
                                 // liveness posture is observable through the
                                 // inspection plane. The cell carries counts
                                 // only: no peer, tunnel or payload.
-                                // Plan 505: publish the live
+                                // Publish the live
                                 // exploratory-build driver counters so the
                                 // running router's exploratory posture is
                                 // observable through the inspection plane.
@@ -4913,7 +4913,7 @@ fn register_ssu2_service(
                                 inspection.publish_liveness_counters(
                                     product.liveness_counters_cell(),
                                 );
-                                // Plan 506: publish the live peer-knowledge
+                                // Publish the live peer-knowledge
                                 // reconcile counters so the running router's
                                 // peer-knowledge posture is observable through
                                 // the inspection plane. The counters carry
@@ -4921,7 +4921,7 @@ fn register_ssu2_service(
                                 inspection.publish_peer_reconcile_counters(
                                     product.peer_reconcile_counters_cell(),
                                 );
-                                // Plan 524: publish the live relay-tag
+                                // Publish the live relay-tag
                                 // request counters so the running router's
                                 // introducer-acquisition posture is
                                 // observable through the inspection plane.
@@ -4947,7 +4947,7 @@ fn register_ssu2_service(
                     } else {
                         NormalSsu2Owner::Router(handle)
                     };
-                    // Plan 519: the publication runs on its **own task**.
+                    // The publication runs on its **own task**.
                     //
                     // The task is spawned under the service's own child
                     // scope, so it is owned, cancelled and joined with the
@@ -4956,7 +4956,7 @@ fn register_ssu2_service(
                     // The router's own identity hash is already validated
                     // by the composition root, so the publication's owner
                     // is always built and the task is always spawned.
-                    // Plan 525: the self-publication counters become
+                    // The self-publication counters become
                     // observable on a running router. The cell carries
                     // counts and stable reason labels only.
                     let self_publication_counters: Arc<
@@ -4974,7 +4974,7 @@ fn register_ssu2_service(
                                     i2pr_netdb::RouterHash::from_hash(router_hash),
                                     crate::router_info_publication::PUBLICATION_INTERVAL_MS,
                                 )
-                                // Plan 561: the operator's lab peers are a
+                                // The operator's lab peers are a
                                 // target fallback, consulted only when the
                                 // network supplied no floodfill at all.
                                 .with_lab_targets(
@@ -4999,9 +4999,9 @@ fn register_ssu2_service(
                             dial_timeout:
                                 crate::service_product::ServiceProductOptions::default().dial_timeout,
                             qualification_profile: ssu2_config.qualification_profile,
-                            // Plan 520: the router's own published address
+                            // The router's own published address
                             // is behind the operator's explicit opt-in.
-                            // Plan 558: the NTCP2 publication authority is a
+                            // The NTCP2 publication authority is a
                             // **second**, separate opt-in, and it is not
                             // sufficient on its own -- see the note on
                             // `ntcp2_publish_bound_address` above.
@@ -5011,7 +5011,7 @@ fn register_ssu2_service(
                                     ntcp2_publish_bound_address,
                                 ),
                             self_publication_counters,
-                            // Plan 547: the re-dated record's NTCP2 address
+                            // The re-dated record's NTCP2 address
                             // must name the router's separately bound
                             // listener before the SSU2 owner will install
                             // it, and the endpoint must fall inside the
@@ -5037,7 +5037,7 @@ fn register_ssu2_service(
                             ),
                         );
                     }
-                    // Plan 522: the outbound peer-session pool runs on
+                    // The outbound peer-session pool runs on
                     // its **own task**, for the same reason the
                     // publication does: a session establishment is an
                     // await, and the daemon's `select!` loop must never
@@ -5095,12 +5095,12 @@ fn register_ssu2_service(
                             );
                         }
                     }
-                    // Plan 502: the router hashes the transit owner holds an
+                    // The router hashes the transit owner holds an
                     // index entry for. The set is bounded by the live
                     // session set and by the transit peer index's own
                     // capacity.
                     let mut transit_peers: BTreeSet<i2pr_proto::Hash> = BTreeSet::new();
-                    // Plan 502: the transit data-plane owner.
+                    // The transit data-plane owner.
                     //
                     // Every input is derived by the composition from the
                     // normalized configuration, the router identity bundle,
@@ -5120,7 +5120,7 @@ fn register_ssu2_service(
                             cancellation: Some(cancellation.clone()),
                             identity: Some(bundle.as_ref()),
                         };
-                    // Plan 551: transit participation is a **claim** about
+                    // Transit participation is a **claim** about
                     // this router's place in the network, so it is admitted
                     // only when the validated peer set is non-empty. The
                     // refusal is typed, counted in the log, and not fatal:
@@ -5165,7 +5165,7 @@ fn register_ssu2_service(
                             }
                         }
                     };
-                    // Plan 554: the LOCAL consumer for an OBEP delivery
+                    // The LOCAL consumer for an OBEP delivery
                     // action.
                     //
                     // A LOCAL action is produced by any peer that reaches
@@ -5197,7 +5197,7 @@ fn register_ssu2_service(
                         owner.install_local_sink(move |action| consumer.deliver(action));
                         inspection.publish_transit_local_counters(Arc::clone(&counters));
                     }
-                    // Plan 502: the participation posture is published only
+                    // The participation posture is published only
                     // when the owner exists, and it carries the **service's
                     // own** volume handle. A router that installed no owner
                     // keeps the `Disabled` posture the composition root
@@ -5212,7 +5212,7 @@ fn register_ssu2_service(
                             crate::transit_volume::TransitParticipation::Enabled(counters),
                         );
                     }
-                    // Plan 498: the SSU2 introducer (Bob) role owner.
+                    // The SSU2 introducer (Bob) role owner.
                     //
                     // The role is constructed only when the operator opted
                     // in with `ssu2.introducer_service`; the key is default
@@ -5247,7 +5247,7 @@ fn register_ssu2_service(
                             owner.handle().service().clone(),
                             local_router_hash,
                         );
-                        // Plan 499: the carriage puts the role owner's
+                        // The carriage puts the role owner's
                         // produced block on the session with the peer it is
                         // for. It holds the same runtime — the one that owns
                         // the live sessions — so the block reaches the wire
@@ -5259,7 +5259,7 @@ fn register_ssu2_service(
                     } else {
                         None
                     };
-                    // Plan 531: the SSU2 requester (Alice) role owner.
+                    // The SSU2 requester (Alice) role owner.
                     //
                     // The role is constructed only when the operator opted
                     // in with `ssu2.relay_requester`; the key is default
@@ -5299,7 +5299,7 @@ fn register_ssu2_service(
                         }
                         _ => None,
                     };
-                    // Plan 532: the SSU2 target (Charlie) role owner.
+                    // The SSU2 target (Charlie) role owner.
                     //
                     // The role is constructed only when the operator opted
                     // in with `ssu2.relay_target`; the key is default
@@ -5307,7 +5307,7 @@ fn register_ssu2_service(
                     // owner, answers no introduction and stages no hole
                     // punch.
                     //
-                    // Plan 533: the role needs no randomness of its own.
+                    // The role needs no randomness of its own.
                     // The accept's establishment token is issued by the
                     // runtime's responder table, and the runtime owns both
                     // the table and the entropy.
@@ -5329,7 +5329,7 @@ fn register_ssu2_service(
                     } else {
                         None
                     };
-                    // Plan 533: the relay establishment's handoff.
+                    // The relay establishment's handoff.
                     //
                     // The requester owner publishes one establishment per
                     // completed exchange and the establishment's task takes
@@ -5352,7 +5352,7 @@ fn register_ssu2_service(
                         inspection.publish_relay_establishment_counters(Arc::clone(
                             &establishment_counters,
                         ));
-                        // Plan 534: the local observation table is published
+                        // The local observation table is published
                         // so the running router's relayed-peer posture is
                         // observable. The seam reads the counts only.
                         if let Some(handle) = relay_sessions.as_ref() {
@@ -5440,7 +5440,7 @@ fn register_ssu2_service(
                             ),
                         );
                     }
-                    // Plan 476: the sanitized local receipt export is
+                    // The sanitized local receipt export is
                     // opt-in through an operator-designated destination
                     // under an explicit qualification profile. It is a
                     // private local readout for the guarded per-host
@@ -5499,7 +5499,7 @@ fn register_ssu2_service(
                         tokio::select! {
                             biased;
                             _ = token.cancelled() => {
-                                // Plan 502: the transit owner is cancelled and
+                                // The transit owner is cancelled and
                                 // drained deterministically on shutdown, using
                                 // the same outer cancellation token the
                                 // service owns.
@@ -5556,7 +5556,7 @@ fn register_ssu2_service(
                                 }
                                 match i2pr_netdb::encode_router_info(info.as_ref()) {
                                     Ok(encoded) => {
-                                        // Plan 544: a two-host private-LAN run needs the
+                                        // A two-host private-LAN run needs the
                                         // router's **own** signed record handed to the peer
                                         // out of band, because an isolated network has no
                                         // floodfill to publish it to and the SSU2
@@ -5722,7 +5722,7 @@ fn register_ssu2_service(
                                         "controlled NTCP2 RouterInfo DeliveryStatus correlation completed"
                                     );
                                 }
-                                // Plan 516: the publication's acknowledgement.
+                                // The publication's acknowledgement.
                                 // The store the publication put on the wire
                                 // carries the correlator's minted reply
                                 // token, so the floodfill answers with a
@@ -5745,7 +5745,7 @@ fn register_ssu2_service(
                                     && let Some(i2pr_proto::I2npBody::DeliveryStatus(status)) =
                                         message.map(i2pr_proto::I2npMessage::body)
                                 {
-                                    // Plan 516: the store the publication
+                                    // The store the publication
                                     // put on the wire carries the
                                     // correlator's minted reply token, so
                                     // the floodfill answers with a
@@ -5755,7 +5755,7 @@ fn register_ssu2_service(
                                     // a different fact from the transport
                                     // having accepted the store.
                                     //
-                                    // Plan 519: the acknowledgement crosses
+                                    // The acknowledgement crosses
                                     // a **bounded** channel to the
                                     // publication's task, which owns the
                                     // correlator. This loop never awaits
@@ -5903,7 +5903,7 @@ fn register_ssu2_service(
                                     }
                                 }
                                 product_effect |= served;
-                                // Plan 506: the unsolicited store is ingested
+                                // The unsolicited store is ingested
                                 // **once** per message. The ingest above
                                 // already applied it, and its condition --
                                 // a `DatabaseStore` body with a bootstrap
@@ -5914,7 +5914,7 @@ fn register_ssu2_service(
                                 // re-validated the record and re-applied it
                                 // to the store, yielding
                                 // `InsertOutcome::Idempotent`.
-                                // Plan 502: refresh the transit owner's
+                                // Refresh the transit owner's
                                 // creator correlation **before** the router's
                                 // own coordinator consumes the message. The
                                 // coordinator removes a pending attempt when
@@ -5928,7 +5928,7 @@ fn register_ssu2_service(
                                 if let Some(transit) = transit_owner.as_mut() {
                                     install_transit_creator_correlation(transit, &owner, now_ms);
                                 }
-                                // Plan 547: the router's own peer test is
+                                // The router's own peer test is
                                 // handled here, on the daemon's own inbound
                                 // path, in **every** posture.
                                 //
@@ -5980,7 +5980,7 @@ fn register_ssu2_service(
                                     );
                                 }
                                 if !served {
-                                    // Plan 502: the production inbound path
+                                    // The production inbound path
                                     // dispatches through the transit
                                     // composition. The installed owner is
                                     // consulted first; the controlled
@@ -5997,7 +5997,7 @@ fn register_ssu2_service(
                                 }
                             }
                             _ = evaluation.tick() => {
-                                // Plan 502: reconcile the transit owner's peer
+                                // Reconcile the transit owner's peer
                                 // index against the live authenticated session
                                 // set and sweep expired registrations. The
                                 // pass is bounded, and it runs on this existing
@@ -6019,7 +6019,7 @@ fn register_ssu2_service(
                                     );
                                 }
                                 if let Some(state) = floodfill.as_mut() {
-                                    // Plan 551: the participation posture is
+                                    // The participation posture is
                                     // sampled from the **live** bootstrap
                                     // snapshot, not frozen at start-up, because
                                     // discovery and unsolicited DatabaseStore
@@ -6075,7 +6075,7 @@ fn register_ssu2_service(
                                 }
                             }
                             _ = group_tick.tick() => {
-                                // Plan 547: the router's own peer test
+                                // The router's own peer test
                                 // rides this tick, in **every** posture.
                                 //
                                 // The owner holds no task, no timer and no
@@ -6093,7 +6093,7 @@ fn register_ssu2_service(
                                                 as u64
                                         })
                                         .unwrap_or(0);
-                                    // Plan 550: drain the authenticated peer-test
+                                    // Drain the authenticated peer-test
                                     // blocks the runtime surfaced, then drive at most
                                     // one attempt on the same bounded cadence. The
                                     // driver holds no task and no timer of its own;
@@ -6159,13 +6159,13 @@ fn register_ssu2_service(
                             }
 
                             _ = relay_tick.tick() => {
-                                // Plan 498: drain the runtime's bounded
+                                // Drain the runtime's bounded
                                 // relay handoff into the introducer (Bob)
                                 // role owner. A refusal is a counted
                                 // outcome, never an error: the drain never
                                 // fails the loop.
                                 //
-                                // Plan 499: a block the role owner produced
+                                // A block the role owner produced
                                 // is carried onto the session with the peer
                                 // it is for, so the introduction completes
                                 // on the wire instead of stopping at the
@@ -6202,7 +6202,7 @@ fn register_ssu2_service(
                                         );
                                     }
                                 }
-                                // Plan 531: the requester (Alice) role.
+                                // The requester (Alice) role.
                                 //
                                 // The requester's inbound events have their
                                 // own bounded handoff and its outbound
@@ -6236,7 +6236,7 @@ fn register_ssu2_service(
                                     let local_endpoint =
                                         owner.handle().service().local_bound_endpoint();
                                     if let Some(rng) = requester_rng.as_mut() {
-                                        // Plan 537: the material is read
+                                        // The material is read
                                         // under the router's NetDB lock and
                                         // the lock is **released before**
                                         // each read returns, so the
@@ -6292,7 +6292,7 @@ fn register_ssu2_service(
                                             "SSU2 requester relay handoff drained"
                                         );
                                     }
-                                    // Plan 533: the completed exchange's
+                                    // The completed exchange's
                                     // establishment is handed to the task
                                     // that performs it. The handoff is
                                     // bounded, and a full handoff returns
@@ -6315,7 +6315,7 @@ fn register_ssu2_service(
                                         requester.return_establishment(nonce, returned, now_ms);
                                     }
                                 }
-                                // Plan 532: the target (Charlie) role.
+                                // The target (Charlie) role.
                                 //
                                 // The target's inbound introductions have
                                 // their own bounded handoff and its answer
@@ -6332,7 +6332,7 @@ fn register_ssu2_service(
                                         })
                                         .unwrap_or(0);
                                     let now_secs = now_ms / 1_000;
-                                    // Plan 536: the drain is never skipped.
+                                    // The drain is never skipped.
                                     //
                                     // The material is read under the
                                     // router's NetDB lock and the lock is
@@ -6379,7 +6379,7 @@ fn register_ssu2_service(
     Ok(())
 }
 
-/// Runs the Plan 106 bounded bootstrap pipeline synchronously and
+/// Runs the bounded bootstrap pipeline synchronously and
 /// returns the sanitized report.
 ///
 /// The pipeline:
@@ -6508,7 +6508,7 @@ async fn fetch_online_reseed(
 
 /// Executes the live daemon run with Tokio runtime and supervisor.
 ///
-/// The function runs the Plan 106 bounded bootstrap pipeline
+/// The function runs the bounded bootstrap pipeline
 /// synchronously before starting the supervisor, then drives the
 /// supervisor loop until shutdown or failure.
 pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
@@ -6533,7 +6533,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         (report, bootstrap_handle) =
             bootstrap_daemon_inner(&config, now_seconds, None, Some(bundle))?;
     }
-    // Plan 551: the anchor audit and the participation posture are reported
+    // The anchor audit and the participation posture are reported
     // together, because either alone is unactionable. An empty peer set with
     // an empty anchor set is "you configured nothing"; an empty peer set with
     // a verified anchor set is "the anchor answered nothing usable".
@@ -6557,7 +6557,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
     );
     let participation = report.snapshot.participation();
     match participation.refusal() {
-        // Plan 551: a claim gate, not a listener gate. The router still
+        // A claim gate, not a listener gate. The router still
         // starts and still binds its configured loopback listeners; it does
         // not claim to be a participant of a network it has no peer in, and
         // every participation claim below reads this one posture.
@@ -6603,7 +6603,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
             Err(error) => tracing::warn!(error = %error, "local RouterInfo encoding failed"),
         }
     }
-    // Publish the local router hash for the Plan 288 inspection plane.
+    // Publish the local router hash for the inspection plane.
     // The hash is public RouterInfo material; no secret crosses into the
     // control plane. When bootstrap built no local RouterInfo the row
     // stays publish-gated and `router.hash` fails explicitly.
@@ -6677,7 +6677,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
 /// Initializes the future daemon logging subscriber using validated settings.
 ///
 /// The subscriber layers the normal formatted stdout path (gated by
-/// the configured `EnvFilter`) with the Plan 295 [`control_sources`]
+/// the configured `EnvFilter`) with the [`control_sources`]
 /// log-ring feed (INFO and above, secret-marker redaction). Repeated
 /// initialization is intentionally harmless for embedding tests: the
 /// first installed subscriber wins and the global ring keeps feeding
@@ -6701,7 +6701,7 @@ mod tests {
 
     use clap::Parser;
 
-    /// Plan 551: the anchor audit's test reads the same SU3 fixture the
+    /// The anchor audit's test reads the same SU3 fixture the
     /// reseed lanes use, so the certificate the audit parses and the
     /// certificate those lanes trust are produced by one helper.
     #[path = "support/reseed_fixture.rs"]
@@ -6973,7 +6973,7 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(report.snapshot.record_count, 1);
-        // Plan 551: the lane's claim is that a documented procedure reaches a
+        // The lane's claim is that a documented procedure reaches a
         // non-zero validated set **without** a hand-copied record. The anchor
         // audit says why: both configured anchors verified, one bundle was
         // acquired from them, and no anchor was refused.
@@ -6999,7 +6999,7 @@ mod tests {
 
     #[test]
     fn reseed_anchors_verify_reports_counts_and_refuses_without_failing_differently() {
-        // Plan 551: the operator's pre-flight applies the same rule start-up
+        // The operator's pre-flight applies the same rule start-up
         // applies. A usable anchor set verifies; an unusable one is a
         // semantic configuration defect with its own stable exit code.
         let directory = tempfile::tempdir().expect("temp directory");
@@ -7266,7 +7266,7 @@ mod tests {
         );
     }
 
-    /// Plan 360 scope item 2: a startup failure must name the service, the
+    /// Scope item 2: a startup failure must name the service, the
     /// deadline, and what the service was awaiting — for every completion
     /// variant, including the readiness timeout that produced the original
     /// defect.
@@ -7360,7 +7360,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Plan 497: the daemon's NetDB participation owner.
+    // The daemon's NetDB participation owner.
     // -----------------------------------------------------------------------
 
     /// A minimal configuration with the routing table off, which is the
@@ -7402,7 +7402,7 @@ mod tests {
         (config, participation)
     }
 
-    /// Plan 514: the operator's switch is real.
+    /// The operator's switch is real.
     ///
     /// `netdb.exploration_enabled` says whether the router runs exploratory
     /// lookups. Until this plan the key was read by **nothing** — it was
@@ -7481,7 +7481,7 @@ mod tests {
         );
     }
 
-    /// Plan 497: with the routing table off — the shipped default — the
+    /// With the routing table off — the shipped default — the
     /// shared consumer answers every request with `Disabled` and nothing
     /// else happens: no table population, no maintenance tick, and no
     /// counter other than the disabled fallback moves.
@@ -7533,7 +7533,7 @@ mod tests {
         assert_eq!(counters.fell_back(), 1);
     }
 
-    /// Plan 497: with the routing table on, the consumer indexes a
+    /// With the routing table on, the consumer indexes a
     /// validated floodfill with its own signed evidence and then answers
     /// with the closest-first table, falling back with a counted reason for
     /// a key it cannot serve.
@@ -7583,7 +7583,7 @@ mod tests {
         assert_eq!(counters.fell_back(), 1);
     }
 
-    /// Plan 497: a peer whose own record does not advertise `f` never
+    /// A peer whose own record does not advertise `f` never
     /// enters the table on its own evidence.
     #[test]
     fn the_netdb_participation_owner_refuses_a_peer_that_is_not_a_floodfill() {
@@ -7615,7 +7615,7 @@ mod tests {
         assert!(consumer.is_empty());
     }
 
-    /// Plan 488 F4: a corrupt projection and a projection built for another
+    /// A corrupt projection and a projection built for another
     /// UTC day are discarded and counted, and neither is ever applied.
     #[test]
     fn the_netdb_participation_owner_discards_a_corrupt_projection() {
@@ -7647,7 +7647,7 @@ mod tests {
         );
     }
 
-    /// Plan 488 F4: a projection built for another UTC day is stale. It is
+    /// A projection built for another UTC day is stale. It is
     /// discarded and counted, and it is never applied.
     #[test]
     fn the_netdb_participation_owner_discards_a_projection_from_another_day() {
@@ -7673,7 +7673,7 @@ mod tests {
         assert!(!path.exists(), "a stale projection must not be left behind");
     }
 
-    /// Plan 488 F4: a projection of the current UTC day is applied, and the
+    /// A projection of the current UTC day is applied, and the
     /// round trip survives a restart.
     #[test]
     fn the_netdb_participation_owner_applies_a_current_projection() {

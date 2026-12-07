@@ -1,6 +1,6 @@
-//! Plan 181 §5 service-tunnel independent-application-client wire surface.
+//! Service-tunnel independent-application-client wire surface.
 //!
-//! Companion to `service_tunnels_local_roundtrip.rs` (Plan 182):
+//! Companion to `service_tunnels_local_roundtrip.rs`:
 //! where the round-trip suite proves successful end-to-end byte
 //! movement, these tests pin the application-facing wire surface
 //! with ordinary unmodified TCP clients and verify:
@@ -175,7 +175,7 @@ async fn m10_application_external_http_proxy_emits_bounded_response() {
     // Drives the HTTP proxy with an ordinary HTTP/1.1 absolute-form
     // GET against a `.i2p` host. The application-facing wire surface
     // must respond within the bounded deadline; the byte round-trip
-    // through local Streaming is the Plan 181 §6.3-classified M6
+    // through local Streaming is the §6.3-classified M6
     // mixed-router Streaming blocker (see plan/status), so the
     // expected observable is a typed 5xx, not a 200.
     let directory = temp_data_dir("m10-http-external");
@@ -335,7 +335,7 @@ async fn m10_application_external_irc_client_accepts_registration() {
         snapshot.active_client_connections, 0,
         "active connections must return to baseline after EOF"
     );
-    // Plan 182: the placeholder `aaa…b32.i2p` destination resolves
+    // The placeholder `aaa…b32.i2p` destination resolves
     // nowhere, so the executor fail-closes with exactly one counted
     // BadGateway. The success path (resolvable destination) lives
     // in the round-trip suite.

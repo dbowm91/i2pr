@@ -1,4 +1,4 @@
-//! Plan 454's private gate from enforced shared limits to a RouterInfo tier.
+//! 'S private gate from enforced shared limits to a RouterInfo tier.
 //!
 //! The runtime permit is bound to one healthy governor. This daemon-owned
 //! wrapper derives the tier from the permit's configured bottleneck and

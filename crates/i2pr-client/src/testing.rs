@@ -1,10 +1,10 @@
 //! Deterministic destination fixtures.
 //!
-//! Plan 120 §6/§12 forbids production placeholder established tunnels. The
+//! /§12 forbids production placeholder established tunnels. The
 //! helpers below therefore drive the real `i2pr-tunnel` short tunnel-build
 //! state machine to `Established` with a deterministic responder and hand back
 //! the genuine one-shot [`EstablishedMaterial`]. They exist so unit tests and
-//! the Plan 120 integration trajectory exercise the same production seams; they
+//! the integration trajectory exercise the same production seams; they
 //! are never used by the destination runtime itself.
 
 use i2pr_proto::{Date, Hash};
@@ -73,7 +73,7 @@ pub fn fixture_path(seed: u64, direction: TunnelDirection) -> ShortBuildPath {
             receive,
         ));
     }
-    // Plan 114 §4.4: every intermediate hop forwards into the following hop's
+    // Every intermediate hop forwards into the following hop's
     // receive tunnel.
     for index in 0..hops.len().saturating_sub(1) {
         hops[index].next_tunnel = hops[index + 1].receive_tunnel;

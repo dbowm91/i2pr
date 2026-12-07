@@ -1,7 +1,7 @@
-//! Plan 510 static boundary guard for the managed-tunnel reason
+//! Static boundary guard for the managed-tunnel reason
 //! classification.
 //!
-//! Plan 491 recorded F4: an intermittent `i2pcontrol_tunnels`
+//! Recorded F4: an intermittent `i2pcontrol_tunnels`
 //! managed-tunnel staging failure — *"runtime transition failed:
 //! manager configuration rejected"* — that never reproduced again. Two
 //! things made it undiagnosable, and this guard pins both.

@@ -1,7 +1,7 @@
-//! Plan 510: the load-sensitive black-box lane for the managed-tunnel
+//! The load-sensitive black-box lane for the managed-tunnel
 //! staging path.
 //!
-//! Plan 491's F4 recorded an intermittent `i2pcontrol_tunnels`
+//! 'S F4 recorded an intermittent `i2pcontrol_tunnels`
 //! managed-tunnel staging failure — *"runtime transition failed:
 //! manager configuration rejected"* — that never reproduced again, in
 //! three isolated runs, in the `--no-fail-fast` workspace sweep, or in
@@ -26,7 +26,7 @@
 //!   attributable rather than a collision.
 //!
 //! The setup machinery is copied from `tests/i2pcontrol_tunnels.rs`
-//! (Plan 289's black-box lane) so that lane stays byte-identical: this
+//! so that lane stays byte-identical: this
 //! file **adds** a lane, it does not change one.
 //!
 //! The test TLS client uses a test-only accept-any verifier (`NoVerify`)
@@ -46,7 +46,7 @@ use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Plan 342: the fail-closed outbound-credential owner for a row that does not
+/// The fail-closed outbound-credential owner for a row that does not
 /// exercise a credential. No identity is loaded, so no store exists, and every
 /// credential field is refused rather than silently accepted.
 fn plan342_test_outbound_secrets()
@@ -119,7 +119,7 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
 
 /// Distinct loopback ports process-wide (parallel tests never share).
 ///
-/// The base band is deliberately different from Plan 289's lane
+/// The base band is deliberately different from the lane
 /// (`33_000 + pid % 5_000`): the two lanes run as separate test binaries
 /// and may run concurrently, and a shared band would let one lane's
 /// listener steal the other's port.
@@ -190,7 +190,7 @@ async fn start_service(
     ChildScope,
     CancellationToken,
 ) {
-    // Plan 337: production construction builds the one shared manager
+    // Production construction builds the one shared manager
     // and injects it into the control state.
     let manager = i2pr_daemon::build_shared_service_manager(config)
         .expect("shared manager builds")
@@ -364,10 +364,10 @@ fn status_of(response: &serde_json::Value) -> String {
         .to_owned()
 }
 
-/// Plan 510: the managed-tunnel staging path survives **concurrent**
+/// The managed-tunnel staging path survives **concurrent**
 /// creates against one real daemon.
 ///
-/// This is the lane Plan 491's F4 needed and did not have. Every create
+/// This is the lane the F4 needed and did not have. Every create
 /// is a real staging transaction — a destination identity is generated, a
 /// lease set is built and validated, and a loopback listener is bound —
 /// and all N of them are in flight at once against one shared manager.
@@ -464,7 +464,7 @@ async fn concurrent_managed_tunnel_creates_all_succeed_under_load() {
     }
 }
 
-/// Plan 510: a contradictory managed-tunnel configuration is rejected,
+/// A contradictory managed-tunnel configuration is rejected,
 /// and the reason the daemon returns names a **class** and carries no
 /// value.
 ///
@@ -472,7 +472,7 @@ async fn concurrent_managed_tunnel_creates_all_succeed_under_load() {
 /// `UseSSL` on a server kind with no daemon TLS policy is admitted by
 /// the request envelope and by the control spec build, and is refused
 /// later, while the shared manager stages the runtime. That is the
-/// exact path Plan 491's F4 failed on, so the lane exercises it rather
+/// exact path the F4 failed on, so the lane exercises it rather
 /// than assuming it.
 #[tokio::test]
 async fn a_contradictory_configuration_is_rejected_with_a_value_free_reason() {
@@ -529,7 +529,7 @@ async fn a_contradictory_configuration_is_rejected_with_a_value_free_reason() {
     );
 }
 
-/// Plan 510: a rejected staging transaction leaves the shared manager
+/// A rejected staging transaction leaves the shared manager
 /// usable.
 ///
 /// The load lane's contribution is a path that carries concurrent

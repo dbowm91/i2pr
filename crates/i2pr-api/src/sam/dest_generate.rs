@@ -1,6 +1,6 @@
 //! SAM `DEST GENERATE` runtime-neutral core operation.
 //!
-//! Plan 136 implements the typed request/response model. The
+//! Implements the typed request/response model. The
 //! operation takes a CSPRNG, generates one Ed25519+X25519 destination
 //! identity, and returns the SAM-compatible public/private
 //! representations. No generated key is inserted into the router
@@ -19,7 +19,7 @@ pub const DEST_GENERATE_SIGNATURE_TYPE_ED25519: u16 = 7;
 
 /// A typed `SIGNATURE_TYPE` value accepted by `DEST GENERATE`.
 ///
-/// Plan 136 implements the Ed25519 profile only. Any other value is
+/// Implements the Ed25519 profile only. Any other value is
 /// returned as `UnsupportedSignatureType`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestGenerateSignatureType {

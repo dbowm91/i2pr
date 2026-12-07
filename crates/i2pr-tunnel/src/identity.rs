@@ -1,6 +1,6 @@
 //! Tunnel identity types.
 //!
-//! Plan 107 §3.1 owns the bounded typed values that identify a tunnel
+//! Owns the bounded typed values that identify a tunnel
 //! slot, declare its direction, its participant role, and its
 //! remaining lifetime. These types deliberately carry no networking,
 //! runtime, or filesystem state — they are pure values that the
@@ -97,7 +97,7 @@ impl fmt::Display for TunnelDirection {
 
 /// Role the local router plays in this tunnel.
 ///
-/// Plan 107 recognises only the four roles the I2P tunnel
+/// Recognises only the four roles the I2P tunnel
 /// specification defines for explorer/participant endpoints:
 /// inbound gateway, participant, outbound endpoint, and the
 /// local-side inbound endpoint / outbound gateway. A creator

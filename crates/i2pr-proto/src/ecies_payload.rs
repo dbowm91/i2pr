@@ -1,6 +1,6 @@
 //! ECIES-X25519-AEAD-Ratchet Garlic payload block codec.
 //!
-//! Plan 121 §4 owns the bounded structural codec for the ECIES
+//! Owns the bounded structural codec for the ECIES
 //! payload block sequence the new-session and existing-session
 //! Garlic messages carry. The module is strictly structural: it
 //! does no cryptography, owns no session state, and does not
@@ -31,7 +31,7 @@
 //!   unless the caller explicitly accepts it; Plan 121 §4 forbids
 //!   silently defaulting unsupported options.
 //!
-//! Plan 193 note: the original Plan 121 codec used block type `1`
+//! Note: the original Plan 121 codec used block type `1`
 //! for `Garlic Clove` (and `2` for `Options`), which matched an
 //! early implementation draft but does not match the published I2P
 //! ECIES specification. exact-pinned i2pd 2.61.0 rejects block type
@@ -79,7 +79,7 @@ pub const BLOCK_TYPE_TERMINATION: u8 = 4;
 /// `ECIESX25519AEADRatchetSession::CreatePayload`: `[9][len=1
 /// u16][flags u8]`). i2pd attaches it to Garlic messages carrying
 /// payload when it wants ECIES-level delivery confirmation. The
-/// codec parses and skips the block (Plan 213 corrective): the
+/// codec parses and skips the block: the
 /// Streaming protocol above carries its own ACKs, so dropping the
 /// ECIES-level request is safe for short transfers; emitting
 /// reciprocal `Ack` blocks is deferred.
@@ -113,7 +113,7 @@ pub enum EciesPayloadBlock {
 /// A typed Garlic Clove block: 1-byte delivery-flag, 1-byte
 /// delivery type, and the short-form I2NP body.
 ///
-/// Plan 121 §5 constrains the supported delivery variants to
+/// Constrains the supported delivery variants to
 /// `Local` and `Destination`. Tunnel / Router delivery is
 /// deliberately deferred until a real destination tunnel pool
 /// integration lands.
@@ -448,7 +448,7 @@ impl EciesPayloadSequence {
                     }
                     EciesPayloadBlock::AckRequest => {
                         // No body on emit; the parsed flags byte is
-                        // intentionally not retained (Plan 213).
+                        // intentionally not retained.
                     }
                 }
             }
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn ack_request_block_is_skipped_and_clove_survives() {
-        // Plan 213 corrective: exact-pinned i2pd 2.61.0 attaches
+        // Corrective: exact-pinned i2pd 2.61.0 attaches
         // `[9][len=1][flags]` Ack Request blocks to Garlic messages
         // carrying payload. The codec must skip the block and still
         // surface the Garlic Clove (previously the whole payload was

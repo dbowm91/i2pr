@@ -1,4 +1,4 @@
-//! Plan 297 `use_ssl` product tests.
+//! `Use_ssl` product tests.
 //!
 //! Black-box over loopback TCP only: a generic server with
 //! `use_ssl` negotiates TLS to its loopback target under the

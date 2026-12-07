@@ -224,7 +224,7 @@ impl RouterInfo {
 
     /// Returns the signed region re-encoded with a fresh publication date.
     ///
-    /// Plan 518: only the publication date changes. The addresses, the peers
+    /// Only the publication date changes. The addresses, the peers
     /// and the options are re-encoded from **this record's own** decoded
     /// parts, so nothing else can drift: the result is the same content
     /// under a new date, and the caller re-signs it.

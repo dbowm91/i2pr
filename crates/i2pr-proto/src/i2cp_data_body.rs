@@ -1,4 +1,4 @@
-//! Plan 192 — i2pd-compatible I2CP-style Data body codec.
+//! I2pd-compatible I2CP-style Data body codec.
 //!
 //! The codec emits and parses the wire layout that
 //! `i2pd::client::ClientDestination::HandleDataMessage`
@@ -816,7 +816,7 @@ mod tests {
 
     #[test]
     fn short_transport_data_body_has_no_u32_prefix() {
-        // Plan 193: inside ECIES cloves i2pd parses the 9-byte
+        // Inside ECIES cloves i2pd parses the 9-byte
         // short-transport header and then the I2CP body directly.
         // An extra `u32` shifts the body by four bytes so i2pd reads
         // the source-port low byte as the protocol (`Unexpected
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn real_deflate_member_decodes() {
-        // Plan 193: i2pd's `StreamingDestination::CreateDataMessage`
+        // I2pd's `StreamingDestination::CreateDataMessage`
         // compresses with real deflate when its gzip flag is set, so
         // the member is a fixed/dynamic Huffman stream rather than
         // the stored no-compression block this codec's encoder

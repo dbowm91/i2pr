@@ -1,4 +1,4 @@
-//! The daemon-owned SSU2 introducer (Bob) role (Plan 490).
+//! The daemon-owned SSU2 introducer (Bob) role.
 //!
 //! The router can act as an *introducer*: a peer behind a firewall
 //! asks this router for a relay tag, publishes it, and a requester that
@@ -235,7 +235,7 @@ pub trait IntroducerSignerResolver {
 
 /// The daemon's production [`IntroducerSignerResolver`].
 ///
-/// Plan 498: the resolver answers **only** from the NetDB's validated
+/// The resolver answers **only** from the NetDB's validated
 /// store. A peer this NetDB does not hold yields `None`, and the role
 /// owner then refuses the relay block with
 /// [`Ssu2IntroducerRefusal::UnknownRequester`] rather than guessing.
@@ -343,7 +343,7 @@ impl Ssu2IntroducerService {
             // The Relay Intro is the target side's message. This router
             // is the introducer, so it is not our role.
             Ssu2RelayEvent::Intro(_) => self.refuse(Ssu2IntroducerRefusal::NotOurRole),
-            // Plan 499: a relay tag is the *target* side's message — the
+            // A relay tag is the *target* side's message — the
             // peer that asked this router for a tag is told which tag it
             // got. This router is the introducer, so it is not our role.
             Ssu2RelayEvent::Tag(_) => self.refuse(Ssu2IntroducerRefusal::NotOurRole),

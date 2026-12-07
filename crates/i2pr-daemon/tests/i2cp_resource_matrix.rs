@@ -1,4 +1,4 @@
-//! Plan 169 §6 concurrency and resource matrix.
+//! Concurrency and resource matrix.
 //!
 //! Every test exercises one resource ceiling with capacity/max+1
 //! evidence: the test confirms the bounded value is reachable,
@@ -9,15 +9,15 @@
 //!
 //! Resource ceilings covered:
 //!
-//! - TCP connections (Plan 167 max_clients semaphore);
+//! - TCP connections;
 //! - sessions/destinations (Plan 165 session registry, Plan 166
 //!   destination registry);
 //! - pending I2CP outbound frames/bytes (Plan 168 per-session
 //!   outbound slot);
 //! - pending application messages/bytes (i2pr-client destination
 //!   payload queue);
-//! - pending status correlations (Plan 168 per-session table);
-//! - pending lookups (Plan 168 per-connection lookup ceiling);
+//! - pending status correlations;
+//! - pending lookups;
 //! - slow connection isolation: a sibling connection at its
 //!   ceiling cannot block a third connection from making progress.
 
@@ -371,7 +371,7 @@ async fn slow_connection_at_ceiling_does_not_block_sibling() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn repeated_lifecycle_soak_no_retained_resources() {
-    // Plan 169 §7: eight cycles of two-client create/destroy;
+    // Eight cycles of two-client create/destroy;
     // resource baselines return to zero after every cycle.
     let (state, address, scope, parent) = start_listener(i2cp_config(8, 16)).await;
     for cycle in 0..8u8 {

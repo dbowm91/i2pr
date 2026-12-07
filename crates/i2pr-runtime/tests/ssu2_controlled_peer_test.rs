@@ -1,4 +1,4 @@
-//! Plan 283 controlled peer-test evidence acceptance.
+//! Controlled peer-test evidence acceptance.
 //!
 //! A full three-party peer-test exchange over real loopback UDP
 //! promotes Alice from the loopback-homogeneous `CandidateReachable`
@@ -218,7 +218,7 @@ async fn controlled_exchange_promotes_loopback_to_reachable_with_direct_material
 
     // Floor: no material.
     //
-    // Plan 530: an opted-in service records the router's **own** bound socket
+    // An opted-in service records the router's **own** bound socket
     // as the explicit-bind corroboration class at bind time, so it holds
     // **one** class from the start instead of none. One class is far below
     // the floor -- the corroboration floor stays at two and `Reachable`
@@ -258,7 +258,7 @@ async fn controlled_exchange_promotes_loopback_to_reachable_with_direct_material
             assert_eq!(observed, fixture.addr);
             assert_eq!(evidence_peers, 2);
         }
-        // Plan 528: the verdict enum grew the verdicts the tree used to
+        // The verdict enum grew the verdicts the tree used to
         // throw away. The controlled exchange still confirms here, so
         // any other variant is a failure of this fixture -- and it is
         // reported without printing an address.

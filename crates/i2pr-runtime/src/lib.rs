@@ -122,7 +122,7 @@ pub use ssu2_runtime::{
     Ssu2SocketConfig, Ssu2TagRequestError, Ssu2TestFaults, explicit_bind_refresh_due,
     may_publish_bound_address,
 };
-// Plan 490 daemon-owned SSU2 relay re-exports: the daemon owns the
+// Daemon-owned SSU2 relay re-exports: the daemon owns the
 // introducer (Bob) role and must reach the relay blocks without a
 // direct `i2pr-transport-ssu2` dependency. The transport stays the
 // codec owner; the runtime re-exports the bounded vocabulary the
@@ -133,7 +133,7 @@ pub use i2pr_transport_ssu2::{
     RelayResponseCode, Ssu2Endpoint, build_hole_punch, hole_punch_conn_ids, peer_test_result,
     relay_request_preimage, relay_response_preimage,
 };
-// Plan 184 daemon-owned SSU2 re-exports: the daemon composes the
+// Daemon-owned SSU2 re-exports: the daemon composes the
 // controlled SSU2 identity/address surface through the runtime so it
 // never depends on `i2pr-transport-ssu2` directly. Plan 197 extends
 // the surface with the typed `pq` KEM-scheme metadata so the daemon

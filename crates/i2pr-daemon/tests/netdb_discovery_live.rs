@@ -1,12 +1,12 @@
-//! Plan 513 out-of-crate lane for the live NetDB discovery spine.
+//! Out-of-crate lane for the live NetDB discovery spine.
 //!
-//! Plan 497 recorded that the shared routing table had **no production
+//! Recorded that the shared routing table had **no production
 //! reader**: the daemon populated and persisted the table, and the
 //! coordinator asked it, but the coordinator was never in the daemon's
 //! service graph. Plan 513 gives the table a live reader and makes the
 //! router's DHT discovery a real, driven cycle.
 //!
-//! This lane proves the **behaviour** the Plan 513 mechanism is supposed to
+//! This lane proves the **behaviour** the mechanism is supposed to
 //! produce, through the **public** daemon API only — no private internals, no
 //! `pub(crate)` reach-ins.
 //!
@@ -218,7 +218,7 @@ fn sent(dispatch: &DiscoveryDispatch) -> (RouterHash, i2pr_proto::DatabaseLookup
     }
 }
 
-/// Plan 513 requirement 1: the exploratory lookup's dispatch names a peer and
+/// Requirement 1: the exploratory lookup's dispatch names a peer and
 /// the transport seam.
 ///
 /// The request is an exploratory `DatabaseLookup` — wire lookup type `3` —
@@ -264,10 +264,10 @@ fn the_exploration_names_the_peer_and_the_transport_seam() {
     );
 }
 
-/// Plan 513 requirement 2: the RouterInfo-kind dispatch rides the **outbound**
+/// Requirement 2: the RouterInfo-kind dispatch rides the **outbound**
 /// exploratory tunnel, never a direct peer link.
 ///
-/// Plan 102's closed authority amendment forbids substituting a direct
+/// 'S closed authority amendment forbids substituting a direct
 /// `DatabaseLookup` over NTCP2 for the standard exploratory-tunnel path.
 #[test]
 fn the_routerinfo_request_rides_the_outbound_exploratory_tunnel() {
@@ -300,7 +300,7 @@ fn the_routerinfo_request_rides_the_outbound_exploratory_tunnel() {
     );
 }
 
-/// Plan 513 requirement 3: the RouterInfo-kind request carries the **inbound**
+/// Requirement 3: the RouterInfo-kind request carries the **inbound**
 /// exploratory tunnel's reply path.
 ///
 /// The reply travels the inbound tunnel, so the request must name that
@@ -331,7 +331,7 @@ fn the_routerinfo_request_carries_the_inbound_exploratory_tunnels_reply_path() {
     );
 }
 
-/// Plan 513 requirement 4: the routing table's preference **reorders** the
+/// Requirement 4: the routing table's preference **reorders** the
 /// flat store's selection and never **narrows** it.
 ///
 /// - With a preference the table holds, the preferred peer is asked first.
@@ -404,7 +404,7 @@ fn the_table_preference_reorders_and_never_narrows_the_selection() {
     );
 }
 
-/// Plan 513 requirement 5: every fallback is counted by reason.
+/// Requirement 5: every fallback is counted by reason.
 ///
 /// A table that is switched off is a **counted** fallback, not a silent one.
 #[test]
@@ -452,7 +452,7 @@ fn every_fallback_is_counted_by_reason() {
     );
 }
 
-/// Plan 513 requirement 6: an exploration with no reply path is refused, and
+/// Requirement 6: an exploration with no reply path is refused, and
 /// the refusal is counted.
 ///
 /// Without an inbound exploratory tunnel there is nowhere for the answer to
@@ -484,7 +484,7 @@ fn an_exploration_without_a_reply_path_is_refused_and_counted() {
     );
 }
 
-/// Plan 513 requirement 7: the exploration's answer queues the named peer for
+/// Requirement 7: the exploration's answer queues the named peer for
 /// resolution.
 ///
 /// A named peer is a **name**, not a peer: the router cannot ask it until a
@@ -528,7 +528,7 @@ fn the_explorations_answer_queues_the_named_peer_for_resolution() {
     );
 }
 
-/// Plan 513 requirement 8: a named peer enters the routing table as a
+/// Requirement 8: a named peer enters the routing table as a
 /// **suggestion**, never as signed evidence.
 ///
 /// A suggestion is never evidence: the suggesting peer must itself be
@@ -575,7 +575,7 @@ fn a_named_peer_is_offered_to_the_table_as_a_suggestion_not_as_evidence() {
     );
 }
 
-/// Plan 513 requirement 9: a reply from a peer the exploration never asked
+/// Requirement 9: a reply from a peer the exploration never asked
 /// introduces nothing.
 ///
 /// The reply's sender is **unauthenticated**, so a reply from an unknown peer
@@ -614,7 +614,7 @@ fn a_reply_from_a_peer_the_exploration_never_asked_introduces_nothing() {
     );
 }
 
-/// Plan 513 requirement 10: the resolved record is ingested into the router's
+/// Requirement 10: the resolved record is ingested into the router's
 /// NetDB.
 ///
 /// The record is validated by the lookup engine's own rules, and only the
@@ -668,7 +668,7 @@ fn the_resolved_record_is_ingested_into_the_netdb() {
     );
 }
 
-/// Plan 513 requirement 11: the spine's unresolved-peer queue is bounded.
+/// Requirement 11: the spine's unresolved-peer queue is bounded.
 #[test]
 fn the_spine_is_bounded() {
     let mesh = mesh();
@@ -701,7 +701,7 @@ fn the_spine_is_bounded() {
     );
 }
 
-/// Plan 513 requirement 12: a delivery is counted as delivered or failed —
+/// Requirement 12: a delivery is counted as delivered or failed —
 /// never silently.
 #[test]
 fn a_delivery_is_counted_as_delivered_or_failed() {
@@ -721,7 +721,7 @@ fn a_delivery_is_counted_as_delivered_or_failed() {
     );
 }
 
-/// Plan 513 requirement 13: an exploration is finished once its reply
+/// Requirement 13: an exploration is finished once its reply
 /// arrives.
 ///
 /// One exploration at a time means the next round may only start once the
@@ -759,7 +759,7 @@ fn an_exploration_is_finished_once_its_reply_arrives() {
     );
 }
 
-/// Plan 513 requirement 14: a request the wire never answered is abandoned
+/// Requirement 14: a request the wire never answered is abandoned
 /// when its deadline passes, and counted.
 ///
 /// A request that is never retried in a loop is what keeps the discovery
@@ -816,21 +816,21 @@ fn a_request_the_wire_never_answered_is_abandoned_when_its_deadline_passes() {
     );
 }
 
-/// Plan 513 requirement 15: a suggestion from a peer the table does not
+/// Requirement 15: a suggestion from a peer the table does not
 /// hold with signed evidence is refused.
 ///
 /// A suggestion is never evidence. The table accepts a suggestion only from
 /// a peer it already holds with **signed** evidence, so a peer that is
 /// merely in the flat store cannot introduce new peers.
 ///
-/// Plan 514 re-scoped this test. The exploratory request's target now comes
+/// Re-scoped this test. The exploratory request's target now comes
 /// from the routing table, so the peer the exploration asks is a peer the
 /// table holds — and the scenario this test used to drive, an exploration
 /// that asks a peer the table cannot vouch for, is no longer reachable
 /// through the public path. The rule is therefore asserted **where it
 /// lives**, on the table's own public entry point, and the new structural
 /// property is asserted beside it. The rule is also pinned by the table's
-/// own unit test and by Plan 513's structural guard.
+/// own unit test and by the structural guard.
 #[test]
 fn a_suggestion_from_a_peer_the_table_does_not_hold_is_refused() {
     let mesh = mesh();

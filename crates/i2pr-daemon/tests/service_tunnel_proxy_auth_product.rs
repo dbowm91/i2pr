@@ -1,4 +1,4 @@
-//! Plan 292 proxy-authentication product tests.
+//! Proxy-authentication product tests.
 //!
 //! Black-box over loopback TCP only: SOCKS5 RFC 1929 (`05 02` +
 //! subnegotiation), HTTP/CONNECT Basic (`407` challenge), and the
@@ -7,7 +7,7 @@
 //! differentiation proves the request stage is reached: SOCKS answers
 //! `04`, HTTP answers non-407); no I2P round-trip is required.
 //!
-//! Pre-292 open-listener behavior stays covered by the Plan 177/176
+//! Pre-292 open-listener behavior stays covered by the 
 //! suites; these tests pin the guarded behavior and its exact
 //! negative matrix.
 

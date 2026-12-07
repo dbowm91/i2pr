@@ -1,4 +1,4 @@
-//! Plan 488 tiered peer profile store.
+//! Tiered peer profile store.
 //!
 //! The Plan 103 [`RouterInfoStore`] keeps a flat map of validated
 //! RouterInfos: every retained peer is equal, nothing tracks whether a peer
@@ -1063,7 +1063,7 @@ impl ProfileStore {
 }
 
 fn classify(profile: &mut Profile, record: &ValidatedRouterInfo) {
-    // Plan 491: the published API version is evidence, refreshed from the
+    // The published API version is evidence, refreshed from the
     // peer's signed RouterInfo on every insert and adoption. A peer whose
     // stored RouterInfo is gone keeps no version and is therefore refused.
     profile.set_published_version(crate::version::published_version_of(record));
@@ -1462,7 +1462,7 @@ mod tests {
         );
     }
 
-    // --- Plan 488 invariant probes -------------------------------------------------
+    // --- Invariant probes -------------------------------------------------
     //
     // Each of the seven Plan 488 invariants needs an executable probe that
     // fails when the invariant is broken. The probes below cover the three
@@ -1484,7 +1484,7 @@ mod tests {
         assert_eq!(store.peers().len(), 0);
     }
 
-    /// Invariant 4: the Plan 103 ceilings keep their current defaults and
+    /// Invariant 4: the ceilings keep their current defaults and
     /// their current semantics; the tiering is layered on top.
     #[test]
     fn invariant_the_existing_store_ceilings_still_hold() {
@@ -1621,7 +1621,7 @@ mod tests {
         assert_ne!(other.encode_projection().expect("encode"), first);
     }
 
-    /// Plan 491: the profile carries the peer's published API version, and
+    /// The profile carries the peer's published API version, and
     /// the evidence is refreshed when the peer's record is replaced.
     #[test]
     fn the_profile_carries_the_published_api_version() {
@@ -1655,7 +1655,7 @@ mod tests {
         );
     }
 
-    /// Plan 491: the version evidence follows the peer's *latest* record.
+    /// The version evidence follows the peer's *latest* record.
     #[test]
     fn the_version_evidence_is_refreshed_when_the_record_is_replaced() {
         let signer = bundle(0xC03);

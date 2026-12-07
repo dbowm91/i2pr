@@ -1,6 +1,6 @@
 //! SAM session identifier and per-session resource limits view.
 //!
-//! Plan 137 §7 requires an explicit global SAM session registry
+//! Requires an explicit global SAM session registry
 //! separate from `DestinationRegistry`. This module owns the
 //! runtime-neutral session identifier, the per-session resource
 //! counters, and the typed lookup surface that downstream plans

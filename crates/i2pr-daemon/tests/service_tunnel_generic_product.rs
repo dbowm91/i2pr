@@ -1,4 +1,4 @@
-//! Plan 175 §9/§10 service-tunnel manager black-box tests.
+//! /§10 service-tunnel manager black-box tests.
 //!
 //! The tests exercise the daemon service-tunnel manager directly and
 //! cover:
@@ -13,7 +13,7 @@
 //!   [`ClientTarget`] without external LeaseSet lookup.
 //!
 //! The full client/server byte round-trip requires the same
-//! Plan 149 cross-tunnel local-delivery path SAM uses; that integration
+//! Cross-tunnel local-delivery path SAM uses; that integration
 //! is part of Plan 180 reconcile work, which observes the
 //! `m10_generic_tunnels` product layer through this same manager.
 

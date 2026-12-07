@@ -1,4 +1,4 @@
-//! Plan 161 independent IPv4 interop driver (i2pr side).
+//! Independent IPv4 interop driver (i2pr side).
 //!
 //! A single ordered test drives the full Plan 161 matrix against one
 //! ephemeral exact-pinned i2pd 2.61.0 process over real loopback UDP:
@@ -20,7 +20,7 @@
 //!   state.
 //!
 //! Expired/invalid-token and spoofed-source rows remain local evidence
-//! (Plan 156/158/159 suites); the external lane exercises only states
+//! (suites); the external lane exercises only states
 //! the unmodified peer reaches naturally.
 //!
 //! Echo-loss tolerance: the peer's DeliveryStatus echo is fire-and-forget,
@@ -915,7 +915,7 @@ async fn ssu2_independent_ipv4_interop() {
     // so our initiations never race the peer's spontaneous redials.
     // This is the externally exercisable half of the Plan 161
     // token/Retry matrix (expired/invalid/source rows stay
-    // local-evidence-only in the Plan 156/158 suites).
+    // local-evidence-only in the suites).
     wait_for_cached_token(&service).await;
     evidence.record("token-cached", service.snapshot().cached_tokens);
     let cached_target = Ssu2DialTarget::new(
