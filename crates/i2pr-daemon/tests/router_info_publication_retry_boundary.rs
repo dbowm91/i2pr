@@ -1,7 +1,7 @@
-//! 'S structural guard for the publication's **retry**.
+//! Structural guard for the publication's **retry**.
 //!
-//! Made the router's own RouterInfo publication periodic. Plan 516
-//! made it confirmable. Plan 517 makes an **unconfirmed** publication
+//! The router's own RouterInfo publication is periodic and confirmable.
+//! An **unconfirmed** publication is
 //! **retried**: the reference does not publish once and wait 39 minutes --
 //! it publishes, and while the answer has not arrived it asks the next
 //! closest floodfill (`libi2pd/RouterContext.cpp:1560`).

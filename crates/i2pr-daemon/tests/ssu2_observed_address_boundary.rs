@@ -1,4 +1,4 @@
-//! 'S guard -- the router must learn the address at which a peer sees it.
+//! The guard -- the router must learn the address at which a peer sees it.
 //!
 //! The SSU2 specification's Address block carries "Alice's address, sent to
 //! Alice by Bob, or Bob's address, sent to Bob by Alice" -- the address at
@@ -467,7 +467,7 @@ fn check_no_new_key_and_no_new_infrastructure(
     }
     // The plan's own new code must add no task, no timer and no listener.
     // The runtime crate as a whole legitimately owns all three, so the
-    // check is scoped to the code this plan added.
+    // check is scoped to the code this guard covers.
     for (code, needle) in [
         (runtime, "fn construct_session("),
         (runtime, "fn responder_config("),

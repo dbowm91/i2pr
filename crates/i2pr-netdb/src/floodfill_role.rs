@@ -264,7 +264,7 @@ pub fn is_qualified_ssu2_address(address: &RouterAddress) -> bool {
 ///
 /// The specification's Relay capability is advertised with a
 /// `"C"` in the address's `caps` option, and the reference publishes it on
-/// the **published** form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`),
+/// the **published** form only (`libi2pd/RouterInfo.cpp:1350`-`1373`),
 /// because its peer-side check demands an endpoint for an introducer
 /// (`libi2pd/RouterInfo.cpp:1059`).
 ///

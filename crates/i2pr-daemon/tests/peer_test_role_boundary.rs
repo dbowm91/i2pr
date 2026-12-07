@@ -1,4 +1,4 @@
-//! 'S structural guard for the router's own peer test.
+//! Structural guard for the router's own peer test.
 //!
 //! The ordinary router can run an I2NP peer test against a peer it already
 //! holds a session with, and a **confirmed** exchange records the router's
@@ -19,7 +19,7 @@
 //! 5. the controlled recorder is **untouched**: the controlled floodfill
 //!    path keeps its own mirror;
 //!
-//!    (Plan 527 extended rule 5. The controlled mirror may now file its
+//!    (Rule 5 was extended for the controlled mirror. It may now file its
 //!    typed outcome through the runtime's single typed-outcome recorder
 //!    instead of constructing the signal itself, so the rule accepts that
 //!    delegation **only** when the recorder it delegates to is present and
@@ -53,7 +53,7 @@
 //! `Option`, which returns "no problem found" when the named definition is
 //! **absent**. The header's claim that "a function that is **absent** fails
 //! closed" was therefore false, and a rule could be satisfied by deleting
-//! the code it policed. Every rule this plan touched now reports an absent
+//! the code it policed. Every rule this guard touched now reports an absent
 //! definition instead of passing it.
 //!
 //! The rules are **structural**: they assert that a *named function's own

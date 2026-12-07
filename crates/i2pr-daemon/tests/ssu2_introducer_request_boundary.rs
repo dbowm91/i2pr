@@ -1,4 +1,4 @@
-//! 'S structural guard for the router's relay-tag request.
+//! Structural guard for the router's relay-tag request.
 //!
 //! A router behind a firewall needs an introducer. The pinned i2pd 2.61.0
 //! asks for a relay tag under exactly one condition

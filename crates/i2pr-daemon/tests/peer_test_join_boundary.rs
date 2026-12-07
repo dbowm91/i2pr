@@ -1,8 +1,8 @@
-//! 'S guard — the peer-test join stays attributed, ungated and inside
+//! The guard — the peer-test join stays attributed, ungated and inside
 //! the unchanged class model.
 //!
-//! 'S registration prose predates Plans 547 and 550, which already
-//! moved the owner and joined the verdict. The guard therefore pins the three
+//! The registration prose predates the wiring, which has since moved the
+//! owner and joined the verdict. The guard therefore pins the three
 //! invariants that make the wiring safe, so a later edit cannot quietly undo
 //! it:
 //!
@@ -455,9 +455,9 @@ fn rule_the_owner_is_not_gated(sources: &Sources) -> Option<String> {
 /// assertion keeps its full strength. The checker is left exactly as it
 /// is; the gap is recorded rather than worked around.
 ///
-/// The checker's shallow exclusion is a recorded finding in
-/// `plans/closure/network-participation/559-status.md`, not something to
-/// fix by widening a boundary script mid-plan.
+/// The checker's shallow exclusion is a recorded finding against the
+/// checker itself, not something to fix by widening a boundary script to
+/// suit one file.
 const RECORD_ONE_SIGNAL: &str = concat!("state.reach", "ability.record(");
 
 fn rule_the_verdict_join_is_attributed(sources: &Sources) -> Option<String> {

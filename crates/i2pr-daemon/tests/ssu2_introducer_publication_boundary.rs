@@ -1,4 +1,4 @@
-//! 'S structural guard for the router's own published address.
+//! Structural guard for the router's own published address.
 //!
 //! A router behind a firewall publishes an **introducer-only** address: no
 //! `host`, no `port`, and the introducers that will vouch for it. The pinned
@@ -10,8 +10,8 @@
 //! 1. the publication switch stays **off** by default, and it is refused
 //!    without the SSU2 service;
 //! 2. the introducer-only snapshot's **evidence expiry** comes from the
-//!    introducer set's own expiry, never from the build time — the value
-//!    this plan fixed;
+//!    introducer set's own expiry, never from the build time — the mistake
+//!    that made every snapshot unusable;
 //! 3. the family capability is **derived** from the router's bound socket,
 //!    never hardcoded;
 //! 4. the composition tries the **direct** form first;
@@ -44,7 +44,7 @@
 //! written.
 //!
 //! **Re-derivation (2026-12-06).** Two rules were written against an
-//! owner whose halves had one form each, and Plan 558 gave each half an
+//! owner whose halves had one form each; each half has since gained an
 //! NTCP2-carrying form the plain entry points now **forward** to. Rule 6
 //! therefore follows the owner's own forwarding instead of assuming the ask
 //! sits in the entry point, and rule 13 names socket **types** rather than
@@ -359,7 +359,7 @@ fn live_path(code: &str, root: &str, links: &[(&str, &str)]) -> Option<String> {
 /// Rule 1: the publication switch stays off by default, and it is refused
 /// without the SSU2 service.
 ///
-/// The switch is the **existing** one: this plan adds **no** new key, so
+/// The switch is the **existing** one: no new key is added, so
 /// the advertisement posture is unchanged.
 fn check_the_switch_stays_off_by_default(config: &str) -> Option<String> {
     let code = code_view(config);
@@ -389,7 +389,7 @@ fn check_the_switch_stays_off_by_default(config: &str) -> Option<String> {
 /// Rule 2: the introducer-only snapshot's evidence expiry comes from the
 /// introducer set's own expiry.
 ///
-/// The value this plan fixed: passing the build time as the evidence expiry
+/// The value that matters: passing the build time as the evidence expiry
 /// made the transport's own gate withdraw **every** snapshot, so the
 /// builder could never succeed.
 fn check_the_evidence_expiry_comes_from_the_introducer_set(runtime: &str) -> Option<String> {
@@ -659,7 +659,7 @@ fn check_the_counters_distinguish_the_forms(owner: &str) -> Option<String> {
 
 /// Rule 11: the empty-introducer reason is counted under its own reason.
 ///
-/// The counter named this reason before this plan and it could never move,
+/// The counter named this reason already and it could never move,
 /// because nothing ever produced the refusal.
 fn check_the_empty_introducer_reason_is_counted(owner: &str) -> Option<String> {
     let code = code_view(owner);
@@ -706,8 +706,8 @@ fn check_the_counters_reach_the_inspection_seam(
 /// The owner is a boolean and a fixed set of counters. It runs on the
 /// publication's own task and adds no infrastructure of its own.
 ///
-/// Re-derivation. The ban was spelled `std::net`, and Plan 558 gave
-/// the owner a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
+/// Re-derivation. The ban was spelled `std::net`, and the owner then
+/// gained a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
 /// which the runtime's scoped install form checks the signed record against.
 /// An address **value** is not a socket, so the ban names the constructs that
 /// open, own or reach one. That is narrower in spelling and **stronger** in
@@ -715,8 +715,8 @@ fn check_the_counters_reach_the_inspection_seam(
 /// any other `std::net` path -- a resolver trait, an address family, a
 /// shutdown mode -- is still refused.
 ///
-/// The configuration half is restated rather than relaxed: Plan 557 added two
-/// named, typed bindings to `[transport.ssu2]`, so the invariant was never
+/// The configuration half is restated rather than relaxed: two named, typed
+/// bindings were added to `[transport.ssu2]`, so the invariant was never
 /// "no key arrives". It is that no binding is **free-form** (no map, no
 /// `flatten`) and the publication switch stays one.
 fn check_the_owner_adds_no_infrastructure(owner: &str, config: &str) -> Option<String> {

@@ -136,7 +136,6 @@ const SAM_IO_TIMEOUT: Duration = Duration::from_secs(15);
 /// constant so counted evidence, the runner, and the static
 /// checker match one canonical tail; a SAM read timeout always
 /// fails the attempt (never retried in-process).
-/// Work package A.3 (SAM discipline).
 const SAM_READ_TIMEOUT_MSG: &str = "SAM read timeout";
 
 /// Maximum typed observations retained for one qualification run.
@@ -248,8 +247,8 @@ fn i2p_b64_encode(bytes: &[u8]) -> String {
 /// i2p base64 decode with the exact pinned substitution table
 /// (`T64` in `libi2pd/Base.cpp`: `A-Za-z0-9-~`, `=` padding).
 /// Test-only mirror of [`i2p_b64_encode`]; fails closed on any
-/// non-alphabet byte or malformed padding. Used by the Plan 260
-/// receipt epoch to hash SAM destination identities without a
+/// non-alphabet byte or malformed padding. Used by the receipt
+/// epoch to hash SAM destination identities without a
 /// new dependency.
 fn i2p_b64_decode(text: &str) -> Result<Vec<u8>, String> {
     const T64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
@@ -591,10 +590,10 @@ fn encode_standard_stbm(payload: &[u8], message_id: u32, expiration_ms: u64) -> 
     .expect("encode")
 }
 
-/// Local Plan 255 regression rows that exercise the live owner path
-/// without depending on the external i2pd environment. They are the
-/// same rows the runner labels "local Plan 254 / Plan 255 rows
-/// (foundation)" and they prove the gates the external lane relies on.
+/// Local regression rows that exercise the live owner path without
+/// depending on the external i2pd environment. They are the same rows
+/// the runner labels the local foundation rows, and they prove the
+/// gates the external lane relies on.
 #[test]
 fn plan255_local_live_owner_dispatches_obep_through_handle_inbound() {
     let responder_priv = [0xA3; 32];
@@ -643,7 +642,7 @@ fn plan255_local_live_owner_dispatches_obep_through_handle_inbound() {
     }
 }
 
-/// Local Plan 256 regression row for the reference `IBGW is
+/// Local regression row for the reference `IBGW is
 /// local` reply branch (`libi2pd/TransitTunnel.cpp`
 /// `HandleShortTransitTunnelBuildMsg`): an endpoint build whose
 /// reply router is the local hop identity must not attempt a
@@ -850,8 +849,8 @@ fn plan255_local_disabled_probe_preserves_reserved_outcome() {
 
 #[test]
 fn plan255_local_canonical_decode_yields_exact_body() {
-    // The Plan 254 single-decode handoff is the foundation of every
-    // external row. Prove that `dispatch_router_i2np_with_transit_bodies`
+    // The single-decode handoff is the foundation of every external
+    // row. Prove that `dispatch_router_i2np_with_transit_bodies`
     // returns the exact STBM body bytes; the live owner must consume
     // this body verbatim, never a fabricated one.
     let responder_priv = [0xA3; 32];
@@ -916,7 +915,7 @@ fn plan255_local_expiry_drops_live_data() {
     ));
 
     // Cancel the live owner (the fail-safe drain path) and verify the
-    // active count is zero. This is the deterministic Plan 255 §F
+    // active count is zero. This is the deterministic
     // "cancellation drains" assertion; the live owner uses the
     // outer-token drain as its expiry equivalent.
     let cancel_token = owner.cancellation().clone();
@@ -973,7 +972,7 @@ fn plan255_local_session_close_reconciles_peer() {
 fn plan255_local_workspace_static_checker_rules_are_present() {
     // Local row: the boundary checker rules are wired in
     // routine CI; the test reads the checker script and asserts the
-    // presence of every mandatory Plan 255 row label plus the
+    // presence of every mandatory row label plus the
     // structural failsafe markers.
     let src = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1080,8 +1079,7 @@ struct Observation {
     logical_ms: u64,
     digest: Option<String>,
     aux_count: usize,
-    /// Pending admission reservations observed after the event
-    ///.
+    /// Pending admission reservations observed after the event.
     pending_after: u16,
     /// Peer-index entries observed after the event.
     peer_index_after: usize,
@@ -1101,8 +1099,8 @@ struct Observation {
     /// `None` here is structurally incomplete.
     gateway_failures: Option<usize>,
     /// Encoded nested standard I2NP message length the gateway
-    /// ingress carried (Plan 258 work package A nested size
-    /// telemetry). `Some` on gateway-delivery observations, `None`
+    /// ingress carried (nested-size telemetry). `Some` on
+    /// gateway-delivery observations, `None`
     /// elsewhere; the single-cell versus multi-cell-capable class
     /// derives from the shared production threshold.
     nested_len: Option<usize>,
@@ -1427,7 +1425,7 @@ impl TypedLedger {
     /// `peer_hash` = removed peer, `next_router` = retained peer,
     /// and `aux_count` = retained peer-index size (must be >= 1).
     ///
-    /// The Plan 256 `active_after == 0` conjunct is dropped.
+    /// The `active_after == 0` conjunct is dropped.
     /// It is unsatisfiable in this lane: the controlled owner keeps
     /// serving the reference's live traffic, so unrelated
     /// registrations are still installed when A's session closes
@@ -1454,7 +1452,7 @@ impl TypedLedger {
 }
 
 // ---------------------------------------------------------------------------
-// Work package A — gateway failure/nested-size telemetry.
+// Gateway failure/nested-size telemetry.
 // ---------------------------------------------------------------------------
 
 /// Diagnostic distribution over one epoch's accepted
@@ -1482,8 +1480,8 @@ fn gateway_ingress_accepted(obs: &Observation, accepted_gateways: &[u32]) -> boo
 }
 
 /// Multicell pass predicate: at least one accepted gateway
-/// observation emitted 2+ cells. Semantics identical to the Plan 257
-/// inline gate; extracted so unit rows prove the single-cell-only
+/// observation emitted 2+ cells. Semantics identical to the inline
+/// gate; extracted so unit rows prove the single-cell-only
 /// rejection without the external lane.
 fn gateway_multicell_satisfied(gatewayed: &[&Observation]) -> bool {
     gatewayed.iter().any(|obs| obs.aux_count >= 2)
@@ -1524,24 +1522,24 @@ struct ReceiptTuple {
 
 /// Receipt-tuple rejection taxonomy. Every rejection
 /// names the exact unbound field; a tuple with no rejection is
-/// the complete six-field binding §16.13 requires.
+/// the complete six-field binding requires.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReceiptTupleError {
     /// A next-router hash with no bound creator-local tunnel id
-    /// (the historical Plan 259 A-ending shape: `next_tunnel`
-    /// never tied to an `InboundTunnel`). §16.10.
+    /// (the historical A-ending shape: `next_tunnel`
+    /// never tied to an `InboundTunnel`).
     MissingCreatorLocalTunnel,
     /// A local-tunnel binding whose tunnel pool owner is not the
-    /// receiver destination. §16.11.
+    /// receiver destination.
     PoolOwnerMismatch,
     /// A pool binding whose LeaseSet does not advertise this
-    /// i2pr gateway receive tuple. §16.12.
+    /// i2pr gateway receive tuple.
     LeaseSetMismatch,
     /// Malformed tuple field (empty hash, zero id).
     MalformedField,
 }
 
-/// Validates the complete Plan 260 §7 receipt tuple against the
+/// Validates the complete six-field receipt tuple against the
 /// i2pr router hash that accepted the counted IBGW build.
 ///
 /// The checks run in endpoint-class order: an A-ending router
@@ -1563,20 +1561,20 @@ fn validate_receipt_tuple(
     {
         return Err(ReceiptTupleError::MalformedField);
     }
-    // §16.10: reject an A-ending router hash without a bound
+    // Reject an A-ending router hash without a bound
     // creator-local tunnel id. (Checked after the malformed
     // gate so the dedicated endpoint-class error fires for the
-    // historical Plan 259 shape rather than a generic
+    // historical A-ending shape rather than a generic
     // malformed-field error.)
     if tuple.creator_local_tunnel_id == 0 {
         return Err(ReceiptTupleError::MissingCreatorLocalTunnel);
     }
-    // §16.11: reject a local-tunnel binding whose pool does not
+    // Reject a local-tunnel binding whose pool does not
     // own the receiver destination.
     if tuple.pool_owner_destination_hash != tuple.receiver_destination_hash {
         return Err(ReceiptTupleError::PoolOwnerMismatch);
     }
-    // §16.12: reject a pool binding whose LeaseSet does not
+    // Reject a pool binding whose LeaseSet does not
     // advertise this exact i2pr gateway tuple.
     if tuple.leaseset_gateway_hash != i2pr_router_hash_hex
         || tuple.leaseset_tunnel_id != tuple.ibgw_receive_id
@@ -1796,7 +1794,7 @@ fn plan256_routeridentity_build_key_coherent() {
     );
 }
 
-// (WP-A): the same RouterIdentity hash appears in the
+// The same RouterIdentity hash appears in the
 // signed RouterInfo supplied to i2pd.
 #[test]
 fn plan256_routerinfo_hash_coherent() {
@@ -1815,7 +1813,7 @@ fn plan256_routerinfo_hash_coherent() {
     assert_eq!(info_hash, expected);
 }
 
-// (WP-A): the SSU2 static transport key remains
+// The SSU2 static transport key remains
 // distinct and is not used for tunnel-build ECIES.
 #[test]
 fn plan256_ssu2_key_not_build_key() {
@@ -1857,7 +1855,7 @@ fn plan256_no_independent_transit_responder_key() {
     );
 }
 
-// /§14.5: the reference-known-RI row fails when the RI
+// The reference-known-RI row fails when the RI
 // is written outside the active reference NetDB or after startup
 // without a proven reload.
 #[test]
@@ -1871,7 +1869,7 @@ fn plan256_netdb_path_is_exact_hashed_owner() {
             "/tmp/i2pr-plan256-a/netDb/rA/routerInfo-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr==.dat"
         )
     );
-    // The Plan 255 flat fallback path must never be produced.
+    // The flat fallback path must never be produced.
     let legacy = datadir
         .join("netDb")
         .join(format!("router-info-{ident_b64}"));
@@ -2205,7 +2203,7 @@ fn plan261_b_sam_port_missing_fails_before_network_startup() {
     assert_eq!(check_b_sam_port(Some("44984".to_string())), Ok(44_984));
 }
 
-// Work package A.3: the SAM read-timeout tail is one
+// The SAM read-timeout tail is one
 // canonical constant and always fails the attempt. The
 // interleave read (`try_read_line`) returns `Ok(None)` so the
 // setup drain can interleave owner pumps, but the session
@@ -2219,7 +2217,7 @@ fn plan263_sam_read_timeout_tail_is_canonical_and_fatal() {
     assert!(!SAM_READ_TIMEOUT_MSG.is_empty());
 }
 
-// Work package A.1: the mesh-liveness error names the
+// The mesh-liveness error names the
 // exact missing links and never invites a blind retry.
 #[test]
 fn plan263_mesh_liveness_error_names_missing_links() {
@@ -2231,7 +2229,7 @@ fn plan263_mesh_liveness_error_names_missing_links() {
     assert!(!a_only.contains("missing SSU2 delivery: B"));
 }
 
-// Work package A.2: relay NetDB prerequisites fail
+// Relay NetDB prerequisites fail
 // closed on any missing placement with the exact topology
 // signature; all-present passes.
 #[test]
@@ -2252,7 +2250,7 @@ fn plan263_relay_netdb_prerequisites_require_all_placements() {
     let _ = std::fs::remove_file(&present);
 }
 
-// Work package A.2: B's floodfill role is proven from
+// B's floodfill role is proven from
 // the lane-written conf; a non-floodfill B fails the relay
 // closed before any payload send.
 #[test]
@@ -2266,7 +2264,7 @@ fn plan263_b_floodfill_conf_requires_floodfill_role() {
     let _ = std::fs::remove_file(dir.join("i2pd.conf"));
 }
 
-// Work package A: per-epoch fresh-mesh composition gate.
+// Per-epoch fresh-mesh composition gate.
 // Each counted epoch qualifies on its own fresh mesh (fresh
 // datadirs/ports/evidence per epoch run); two same-SHA passes
 // per epoch close the row. No cross-epoch or cross-pass merge.
@@ -2288,13 +2286,13 @@ const PLAN264_MANDATORY_EPOCHS: &[&str] = &[
     "restart",
 ];
 
-/// Work package A: the closure gate requires exactly two
+/// The closure gate requires exactly two
 /// independent same-SHA passes per epoch.
 fn plan264_required_passes_per_epoch() -> usize {
     2
 }
 
-/// Work package A: an epoch name is mandatory (counted)
+/// An epoch name is mandatory (counted)
 /// when it appears in the frozen mandatory list. `ibgw-receipt`
 /// is the canonical alias for `receipt`; `data` is the legacy
 /// full-data diagnostic selector, never a counted epoch.
@@ -2307,7 +2305,7 @@ fn plan264_epoch_is_mandatory(name: &str) -> bool {
     PLAN264_MANDATORY_EPOCHS.contains(&canonical)
 }
 
-/// Work package A: one epoch pass carries its epoch id,
+/// One epoch pass carries its epoch id,
 /// pass id, and implementation SHA. Two passes close the epoch
 /// only when both name the same epoch and the same SHA with
 /// distinct pass ids (no cross-epoch or cross-pass merge, no
@@ -2334,14 +2332,14 @@ fn plan264_epoch_passes_satisfy(first: (&str, &str, &str), second: (&str, &str, 
         && !pass_b.is_empty()
 }
 
-/// Work package A: the composition covers closure only
+/// The composition covers closure only
 /// when every mandatory epoch is present in `covered` on its own
 /// (no borrowing across epochs).
 fn plan264_composition_covers_all_epochs(covered: &[String], mandatory: &[String]) -> bool {
     mandatory.iter().all(|row| covered.contains(row))
 }
 
-/// Work package A: a single-mesh full-matrix run is
+/// A single-mesh full-matrix run is
 /// diagnostic-only. This marker is always true; its presence in
 /// the driver binds the checker invariant that no full-matrix
 /// manifest can satisfy the per-epoch composition gate.
@@ -2434,7 +2432,7 @@ fn plan264_single_mesh_run_is_diagnostic_only() {
 // Separated *deterministic* epochs (which close on any fresh
 // mesh) from *reference-emission* epochs (which close only when the
 // unmanaged i2pd peer happens to emit the specific live input inside a
-// narrow window). Plan 265 keeps the separation honest: every dispatched
+// narrow window). The separation stays honest: every dispatched
 // attempt is retained, the input-side **opportunity** predicate is
 // decided before any emitted cell is inspected, and any i2pr semantic
 // contradiction on an opportunity-present input is a hard failure that
@@ -2454,13 +2452,13 @@ fn plan264_single_mesh_run_is_diagnostic_only() {
 /// chain.
 const PLAN265_SCENARIO_FAMILIES: &[&str] = &["ibgw-data", "receipt", "participant-lifecycle"];
 
-/// /§4: every family executes exactly this many fresh-mesh
-/// attempts on one qualification SHA. There is no early stop on
+/// Every family executes exactly this many fresh-mesh attempts on
+/// one qualification SHA. There is no early stop on
 /// success and there is no attempt nine.
 const PLAN265_ATTEMPT_BUDGET: usize = 8;
 
-/// /§8: the production source tree this
-/// qualification is bound to. Plan 265 adds zero `crates/*/src` diff.
+/// The production source tree this qualification is bound to. The
+/// lane adds zero `crates/*/src` diff.
 const PLAN265_PRODUCTION_BASELINE: &str = "514bf1237e86fde21e17fc98c743eb52852edd99";
 
 /// The only declared opportunity-absent terminal for
@@ -2480,20 +2478,20 @@ const PLAN266_RECEIPT_CREATOR_LOST_ID: &str = "receipt-creator-leaseset-lost-ibg
 /// scenario family C.
 const PLAN265_PARTICIPANT_NO_OPPORTUNITY: &str = "participant-input-not-observed";
 
-/// /§6.3/§7.3: the success terminals (opportunity present,
+/// The success terminals (opportunity present,
 /// i2pr semantics verified, external completion satisfied).
 const PLAN265_IBGW_SUCCESS: &str = "ibgw-large-input-multicell-verified";
 const PLAN265_RECEIPT_SUCCESS: &str = "receipt-tuple-bound-socket-verified";
 const PLAN265_PARTICIPANT_SUCCESS: &str = "participant-forward-far-side-chain-verified";
 
-/// /§7.2: i2pr semantics held but the unmanaged reference
+/// i2pr semantics held but the unmanaged reference
 /// never completed its own side of the leg. Never a semantic failure,
 /// never a family success.
 const PLAN265_RECEIPT_COMPLETION_MISS: &str = "receipt-reference-completion-miss";
 const PLAN265_PARTICIPANT_COMPLETION_MISS: &str = "participant-reference-completion-miss";
 
-/// /§6.2/§7.2: an opportunity-present input contradicted
-/// i2pr semantics. Always a hard failure; always retains the plan.
+/// An opportunity-present input contradicted
+/// i2pr semantics. Always a hard failure; always retains the attempt.
 const PLAN265_IBGW_SEMANTIC_FAILURE: &str = "ibgw-large-input-emission-semantic-failure";
 const PLAN265_RECEIPT_SEMANTIC_FAILURE: &str = "receipt-self-action-semantic-failure";
 const PLAN265_PARTICIPANT_SEMANTIC_FAILURE: &str = "participant-forward-semantic-failure";
@@ -2510,8 +2508,7 @@ const PLAN265_SETUP_STOPS: &[&str] = &[
     "participant-setup-stop",
 ];
 
-/// As extended by Plan 266 §4: the complete closed
-/// terminal vocabulary. Plan 266 adds exactly one declared
+/// The complete closed terminal vocabulary. It declares exactly one
 /// no-opportunity terminal (rung 5) and removes none. The
 /// composition gate rejects any terminal outside this set.
 const PLAN265_TERMINAL_VOCABULARY: &[&str] = &[
@@ -2563,7 +2560,7 @@ struct Plan265Verdict {
 
 impl Plan265Verdict {
     /// Validates a (opportunity, semantic, external, terminal) tuple
-    /// against the frozen Plan 265 §3.3/§4 rules:
+    /// against the frozen classification rules:
     ///
     /// * `opportunity: absent` requires `semantic: not-applicable`,
     ///   `external: not-applicable` and one of the four declared
@@ -2737,7 +2734,7 @@ fn plan265_is_setup_stop_terminal(terminal: &str) -> bool {
     plan265_is_declared(PLAN265_SETUP_STOPS, terminal)
 }
 
-/// /§6.3/§7.2: the terminals that count toward a family's
+/// The terminals that count toward a family's
 /// success requirement.
 fn plan265_is_family_success_terminal(terminal: &str) -> bool {
     plan265_is_declared(
@@ -2754,7 +2751,7 @@ fn plan265_is_family_success_terminal(terminal: &str) -> bool {
 // Scenario family A (IBGW large input / multicell).
 // ---------------------------------------------------------------------------
 
-/// /§5.2: the facts one gateway ingress carries.
+/// The facts one gateway ingress carries.
 ///
 /// `reached_gateway_seam`, `receive_tunnel` and `nested_len` are
 /// **input-side**: they describe the TunnelGateway entry that arrived
@@ -2825,7 +2822,7 @@ impl IbgwInputFacts {
     /// Opportunity is PRESENT only when the
     /// TunnelGateway addressed a live accepted IBGW receive id and
     /// carried a nested standard I2NP message larger than the
-    /// canonical one-cell payload capacity of the existing Plan 258
+    /// canonical one-cell payload capacity of the existing
     /// fragmentation path. `reached_gateway_seam` is the
     /// pre-semantic "the input arrived at the live processor" fact.
     ///
@@ -2955,7 +2952,7 @@ fn plan265_classify_ibgw(
 // Scenario family B (B-sender creator-owned receipt).
 // ---------------------------------------------------------------------------
 
-/// /§6.2/§6.3: the facts one receipt attempt carries.
+/// The facts one receipt attempt carries.
 ///
 /// `b_self_targeted`, `reached_local_ibgw_seam` and `receive_tunnel`
 /// are input-side: they describe the typed OBEP stage that produced
@@ -3052,7 +3049,7 @@ impl ReceiptInputFacts {
     /// rotated its advertisement afterwards, because the local seam
     /// can still evaluate it. When the advertisement is not
     /// observable the rung is skipped and rung 6 decides exactly as
-    /// Did.
+    /// before.
     ///
     /// This function must never read the output side; the static
     /// checker rejects a body that mentions `emitted_cells`,
@@ -3092,7 +3089,7 @@ impl ReceiptInputFacts {
                 return 5;
             }
         }
-        // Rung 6: the rung-6 conjunction from Plan 265 §6.1.
+        // Rung 6: the receipt-opportunity predicate is not satisfied.
         if !self.plan265_receipt_opportunity(counted_ibgw) {
             return 6;
         }
@@ -3128,8 +3125,7 @@ fn plan265_receipt_absent_terminal(facts: &ReceiptInputFacts) -> &'static str {
     }
 }
 
-/// As extended by Plan 266 §4: classifies one family-B
-/// attempt through the opportunity ladder. Rungs 1..=3 are setup
+/// Classifies one family-B attempt through the opportunity ladder. Rungs 1..=3 are setup
 /// stops, rungs 4..=6 are typed no-opportunity terminals, and rung 7
 /// runs the unchanged opportunity-present semantic half. The extra
 /// slices are the creator-advertised receive id set and the addressed
@@ -3240,7 +3236,7 @@ struct ParticipantInputFacts {
     previous_peer_is_creator_a: bool,
     /// The cell addressed the live accepted Participant receive id.
     addressed_participant_receive: bool,
-    /// Condition 2, mirroring §5.1: the addressed
+    /// Condition 2: the addressed
     /// registration was provably still live at the input's logical
     /// time. A forward on the same receive id is by construction past
     /// the registration's expiry check; a drop qualifies only when a
@@ -3339,7 +3335,7 @@ fn plan265_lifecycle_chain_complete(rows: &[&str]) -> bool {
     PLAN265_LIFECYCLE_ROWS.iter().all(|row| rows.contains(row))
 }
 
-/// /§7.3: records the family-C semantic-failure verdict
+/// Records the family-C semantic-failure verdict
 /// and returns the fail-closed detail. Every lifecycle-row
 /// contradiction lands here so the retained attempt is classified
 /// before the driver aborts, instead of vanishing into a bare error.
@@ -3394,7 +3390,7 @@ fn plan265_receipt_failure(
     format!("Plan 265 family B: {detail}")
 }
 
-/// /§7.3: classifies one family-C attempt.
+/// Classifies one family-C attempt.
 fn plan265_classify_participant(
     facts: &ParticipantInputFacts,
     committed_next_router: [u8; 32],
@@ -3456,7 +3452,7 @@ fn plan265_classify_participant(
 }
 
 // ---------------------------------------------------------------------------
-// /§9 — manifest ordinal coverage and the composition gate.
+// Manifest ordinal coverage and the composition gate.
 // ---------------------------------------------------------------------------
 
 /// Exactly eight attempts per family, ordinals 1..8, one
@@ -3492,23 +3488,23 @@ fn plan265_single_qualification_sha(shas: &[&str]) -> bool {
     !shas.is_empty() && !shas[0].is_empty() && shas.iter().all(|sha| *sha == shas[0])
 }
 
-/// /§9.9: a family composes only when no attempt carries
-/// a semantic failure and every opportunity-absent attempt uses a
-/// declared input-side no-opportunity terminal.
+/// A family composes only when no attempt carries a semantic
+/// failure and every opportunity-absent attempt uses a declared
+/// input-side no-opportunity terminal.
 fn plan265_family_has_no_semantic_failure(verdicts: &[Plan265Verdict]) -> bool {
     !verdicts.iter().any(|verdict| verdict.semantic == "fail")
 }
 
-/// The retained Plan 264 deterministic epochs. Plan 265
-/// re-proves them mechanically through the production-diff guard
-/// instead of spending another external budget on them.
+/// The retained deterministic epochs. They are re-proved
+/// mechanically through the production-diff guard instead of
+/// spending another external budget on them.
 const PLAN265_RETAINED_PLAN264_EPOCHS: &[&str] =
     &["obep", "ibgw", "participant", "reject", "obep-data"];
 
 /// The production-diff guard. `git diff --name-only
 /// <baseline>..HEAD -- 'crates/*/src'` must be empty at the
-/// qualification SHA, so the five retained Plan 264 epochs remain
-/// valid evidence without re-execution.
+/// qualification SHA, so the five retained deterministic epochs
+/// remain valid evidence without re-execution.
 fn plan265_production_diff_is_empty(changed_paths: &[String]) -> bool {
     !changed_paths
         .iter()
@@ -4758,8 +4754,8 @@ fn plan256_checker_rejects_fanout_and_requires_typed_roles() {
 }
 
 // ---------------------------------------------------------------------------
-// Work package A — negative evidence regressions (§18 rows 14-16,
-// 21, 23-25). Each test proves a false-positive shape fails
+// Negative evidence regressions (acceptance rows 14-16, 21,
+// 23-25). Each test proves a false-positive shape fails
 // under the predicates before any driver change.
 // ---------------------------------------------------------------------------
 
@@ -4813,7 +4809,7 @@ fn b_endpoint_observation(next_tunnel: u32) -> Observation {
     }
 }
 
-// Row 14 (WP A.1): a local-only Participant forward
+// Row 14: a local-only Participant forward
 // cannot satisfy far-side receipt.
 #[test]
 fn plan257_local_only_forward_cannot_satisfy_farside() {
@@ -4822,7 +4818,7 @@ fn plan257_local_only_forward_cannot_satisfy_farside() {
     assert!(!ledger.far_side_satisfied(Epoch::ParticipantData, 0x9602));
 }
 
-// Row 15 (WP A.2): the B-side observation binds to
+// Row 15: the B-side observation binds to
 // the exact next tunnel id from the counted forward.
 #[test]
 fn plan257_farside_binds_b_observation_to_exact_next_tunnel() {
@@ -4838,7 +4834,7 @@ fn plan257_farside_binds_b_observation_to_exact_next_tunnel() {
     assert!(!ledger.far_side_satisfied(Epoch::ParticipantData, 0x9604));
 }
 
-// Row 16 (WP A.3): creator-accepted alone cannot
+// Row 16: creator-accepted alone cannot
 // satisfy far-side proof (it is secondary evidence only).
 #[test]
 fn plan257_creator_accepted_alone_cannot_satisfy_farside() {
@@ -4984,7 +4980,7 @@ fn plan257_remove_a_without_b_retained_cannot_satisfy_session_close() {
     assert!(ledger.session_close_a_removed_b_retained(Epoch::SessionClose, removed, retained));
 }
 
-// Row 21 (WP A.6): constructor-only restart evidence
+// Row 21: constructor-only restart evidence
 // is rejected — a zero snapshot alone does not prove a runtime
 // restart re-established sessions and accepted a fresh build.
 #[test]
@@ -5025,7 +5021,7 @@ fn plan257_constructor_only_restart_evidence_is_rejected() {
     assert!(!ledger.far_side_satisfied(Epoch::Restart, 0x9602));
 }
 
-// Rows 23-25 (WP A.7): one complete external attempt,
+// Rows 23-25: one complete external attempt,
 // cross-SHA attempts, and cross-attempt merges are rejected by the
 // manifest gate.
 #[test]
@@ -5056,26 +5052,26 @@ fn plan257_cross_attempt_row_merging_is_rejected() {
     ));
 }
 
-/// Work package J: the closure gate requires exactly two
+/// The closure gate requires exactly two
 /// independent complete attempts.
 fn plan257_required_complete_attempts() -> usize {
     2
 }
 
-/// Work package J: both complete attempts must name the
+/// Both complete attempts must name the
 /// same exact i2pr SHA.
 fn plan257_attempt_shas_match(first: &str, second: &str) -> bool {
     first == second
 }
 
-/// Work package J: each attempt independently covers its
+/// Each attempt independently covers its
 /// mandatory rows; `covered` must contain every row in
 /// `mandatory` on its own (no borrowing from another attempt).
 fn plan257_attempt_covers_mandatory_rows(covered: &[String], mandatory: &[String]) -> bool {
     mandatory.iter().all(|row| covered.contains(row))
 }
 
-// Row 12 (WP E): a hard-coded bandwidth string cannot
+// Row 12: a hard-coded bandwidth string cannot
 // satisfy the typed bandwidth disposition predicate.
 #[test]
 fn plan257_hardcoded_bandwidth_string_cannot_satisfy_disposition() {
@@ -5092,7 +5088,7 @@ fn plan257_hardcoded_bandwidth_string_cannot_satisfy_disposition() {
     assert!(!typed.evidence_label().contains(legacy));
 }
 
-// Row 10-11 (WP D): a receive-id-only row cannot
+// Rows 10-11: a receive-id-only row cannot
 // satisfy exact registration cardinality.
 #[test]
 fn plan257_receive_id_only_row_cannot_satisfy_cardinality() {
@@ -5108,7 +5104,7 @@ fn plan257_receive_id_only_row_cannot_satisfy_cardinality() {
     assert_eq!(after, before + 1);
 }
 
-// Row 1-2 (WP §4): the runner must source-lock both
+// Rows 1-2: the runner must source-lock both
 // i2pd reply branches (remote garlic/TunnelGateway vs local IBGW
 // injection) against exact-pinned TransitTunnel.cpp.
 #[test]
@@ -5132,11 +5128,11 @@ fn plan257_runner_source_locks_both_reply_branches() {
 }
 
 // ---------------------------------------------------------------------------
-// Work package A — gateway failure/nested-size telemetry
-// regressions (§5 rows 1, 2, 6, 7). Each test proves the typed
-// ledger carries the failure dimension and the nested size fact,
-// and that the extracted pass predicates keep their Plan 257
-// semantics without the external lane.
+// Gateway failure/nested-size telemetry regressions (acceptance
+// rows 1, 2, 6, 7). Each test proves the typed ledger carries the
+// failure dimension and the nested size fact, and that the
+// extracted pass predicates keep their semantics without the
+// external lane.
 // ---------------------------------------------------------------------------
 
 fn gateway_observation(
@@ -5379,9 +5375,9 @@ fn plan258_drop_label_separates_scope_and_class() {
 }
 
 // ---------------------------------------------------------------------------
-// 16.13: receipt-tuple predicate unit rows.
+// Receipt-tuple predicate unit rows.
 // The six-field tuple validator rejects every partial binding
-// the historical Plan 259 evidence could supply and accepts
+// the historical evidence could supply and accepts
 // only the complete creator-owned conjunction — all without the
 // external lane.
 // ---------------------------------------------------------------------------
@@ -5476,7 +5472,7 @@ fn plan260_i2p_b64_decode_round_trips_encode() {
     assert!(i2p_b64_decode("A").is_err());
 }
 
-// 16.18 (delivery-surface companion): the
+// Delivery-surface companion: the
 // gateway-delivery observation carries the committed next
 // router/tunnel tuple so the receipt epoch can bind the
 // creator-local tunnel id from typed evidence.
@@ -5815,12 +5811,12 @@ async fn ensure_sessions_with_timeout(
     tokio::join!(dial_a, dial_b);
 }
 
-// Work package A — lane-harness sustainability proofs.
+// Lane-harness sustainability proofs.
 //
 // These helpers bound the counted send phases without touching
 // production routing code and without tuning any timeout, quota,
 // ceiling, retry budget, or message size (all constants above are
-// unchanged from Plan 262):
+// unchanged):
 //
 // - session freshness: `verify_mesh_live_for_send` proves both
 //   SSU2 links still hold delivery capability after the
@@ -6091,7 +6087,7 @@ impl SamClient {
     }
 }
 
-/// External Plan 256 row: the fail-closed single-owner interop driver.
+/// External row: the fail-closed single-owner interop driver.
 /// The runner provisions the exact i2pd binary pin, fresh reference
 /// datadirs, and loopback ports through the environment, then runs
 /// this test via `--ignored --exact`. Missing environment variables,
@@ -6119,7 +6115,7 @@ async fn run_qualification() -> Result<(), String> {
     let a_sam_port: u16 = env_value("I2PD_A_SAM_PORT")
         .parse()
         .map_err(|_| "I2PD_A_SAM_PORT must be a loopback port".to_string())?;
-    // Work package A: the B-side sender needs B's stock SAM
+    // The B-side sender needs B's stock SAM
     // bridge. The port is a required lane input like the A SAM port:
     // a missing/invalid value fails before any socket, process, or
     // file mutation (same fail-closed position as the pin gate).
@@ -6209,7 +6205,7 @@ async fn run_qualification() -> Result<(), String> {
     // from the evidence directory.
     // Each owner write is recorded with its literal epoch key so the
     // static checker can bind the row to its epoch (no loop variable).
-    // Work package A.2: the paths are retained so the
+    // The paths are retained so the
     // relay prerequisites can be re-proven before each counted
     // send (mesh churn must not silently remove them).
     let i2pr_ri_in_a_netdb = i2pd_netdb_file_path(&a_datadir, &i2pr_b64);
@@ -6267,7 +6263,7 @@ async fn run_qualification() -> Result<(), String> {
     std::fs::create_dir_all(&a_home).map_err(|e| format!("a home: {e}"))?;
     std::fs::create_dir_all(&b_home).map_err(|e| format!("b home: {e}"))?;
     let a_conf = write_i2pd_conf(&a_home, a_port, Some(a_sam_port), true, false, &loglevel)?;
-    // Work package A: B enables its stock SAM bridge via the
+    // B enables its stock SAM bridge via the
     // same conf mechanism as A (loopback port from the lane env). B
     // stays floodfill (last arg true) so publishes and lookups keep
     // completing genuinely through stock reference behavior.
@@ -6293,7 +6289,7 @@ async fn run_qualification() -> Result<(), String> {
     }
     std::fs::write(&b_netdb_target, &b_ri_bytes)
         .map_err(|e| format!("install B RI into A NetDB: {e}"))?;
-    // Work package A.2: retain B's RI path in A's NetDB
+    // Retain B's RI path in A's NetDB
     // so the relay prerequisite (explicit-peer B selection) can
     // be re-proven before each counted send.
     let b_ri_in_a_netdb = b_netdb_target.clone();
@@ -6405,8 +6401,8 @@ async fn run_qualification() -> Result<(), String> {
         &handle.snapshot().sessions_established.to_string(),
     );
 
-    // Controlled live owners, one per epoch group (Plan 256 section 7:
-    // separate fresh topology epochs). Each role owner starts with
+    // Controlled live owners, one per epoch group (separate fresh
+    // topology epochs). Each role owner starts with
     // zero registrations so its first accept proves exactly one live
     // registration; data epochs reuse their role owner so traffic
     // resolves the same registrations. Every service carries the
@@ -6441,7 +6437,7 @@ async fn run_qualification() -> Result<(), String> {
     append_evidence(&evidence_dir, "bootstrap/live-owner-enabled", "true");
 
     let mut ledger = TypedLedger::default();
-    // Work package A: per-epoch fresh-mesh counted
+    // Per-epoch fresh-mesh counted
     // mechanism. When `I2PR_M11_ONLY_EPOCH` names one mandatory
     // epoch, the lane runs bootstrap plus that epoch (with its
     // prerequisite setup, if any) on this fresh mesh, then writes
@@ -6542,7 +6538,7 @@ async fn run_qualification() -> Result<(), String> {
     let sam_addr: SocketAddr = format!("127.0.0.1:{a_sam_port}")
         .parse()
         .map_err(|e| format!("SAM addr: {e}"))?;
-    // Work package A: the B-side sender speaks to B's own
+    // The B-side sender speaks to B's own
     // stock SAM bridge (separate session, separate socket).
     let b_sam_addr: SocketAddr = format!("127.0.0.1:{b_sam_port}")
         .parse()
@@ -6630,7 +6626,7 @@ async fn run_qualification() -> Result<(), String> {
                 &format!("{ibgw_receive:#x}"),
                 &mut rows,
             );
-            // Work package D/E: exact cardinality + typed
+            // Exact cardinality + typed
             // bandwidth derived from the counted observation.
             let counted_ibgw = record_cardinality_rows(
                 &evidence_dir,
@@ -6727,7 +6723,7 @@ async fn run_qualification() -> Result<(), String> {
                 "true",
                 &mut rows,
             );
-            // Work package E: typed bandwidth disposition
+            // Typed bandwidth disposition
             // derived from the decoded rejection transaction (never
             // a hard-coded string). Stock i2pd emits no m/r/l, so
             // the counted rows prove typed absence.
@@ -6812,7 +6808,7 @@ async fn run_qualification() -> Result<(), String> {
                 &format!("{obep_receive:#x}"),
                 &mut rows,
             );
-            // Work package D/E: exact cardinality + typed
+            // Exact cardinality + typed
             // bandwidth derived from the counted observation.
             let counted_obep = record_cardinality_rows(
                 &evidence_dir,
@@ -6933,7 +6929,7 @@ async fn run_qualification() -> Result<(), String> {
                 &format!("{participant_receive:#x}"),
                 &mut rows,
             );
-            // Work package D/E: exact cardinality + typed
+            // Exact cardinality + typed
             // bandwidth derived from the counted A-strict
             // observation itself (peer A, next B), so an
             // unrelated background accept can never satisfy the
@@ -6996,7 +6992,7 @@ async fn run_qualification() -> Result<(), String> {
     ) || scenario.as_deref() == Some("receipt");
     let ibgw_data_only =
         only_epoch.as_deref() == Some("ibgw-data") || scenario.as_deref() == Some("ibgw-data");
-    // Work package A: fine-grained per-epoch gates for
+    // Fine-grained per-epoch gates for
     // the legacy data section. Each counted epoch runs on its own
     // fresh mesh; the legacy `data` selector runs the whole
     // section as diagnostic-only.
@@ -7542,7 +7538,7 @@ async fn run_qualification() -> Result<(), String> {
         // Per-epoch IBGW-data block: self-contained relay
         // proof with its own builds inline on this fresh mesh
         // (mesh-liveness + relay-NetDB + B-floodfill prerequisites
-        // gate the counted sends, unchanged from Plan 263).
+        // gate the counted sends, unchanged).
         if run_ibgw_data_epoch {
             {
                 // IBGW ingress: the reference creator opens a fresh
@@ -7679,8 +7675,8 @@ async fn run_qualification() -> Result<(), String> {
                         // direct sender pool would endpoint-deliver at
                         // i2pr, and i2pr's OBEP-tunnel forward can only
                         // emit outward: genuine TunnelGateway ingress
-                        // at our accepted gateway id (the plan's
-                        // multi-cell case) arrives only when B relays
+                        // at our accepted gateway id (the multi-cell
+                        // case) arrives only when B relays
                         // a fragmented message down to us. B-side
                         // admission is unmanaged, so this setup waits
                         // on plain SessionReady (a one-hop endpoint
@@ -7718,7 +7714,7 @@ async fn run_qualification() -> Result<(), String> {
                 // accepted gateway id, so background cannot satisfy
                 // it and a missing ingress honestly means this send
                 // rotted.
-                // Work package A: sustain the mesh before
+                // Sustain the mesh before
                 // burning send rounds. The best-effort redial above
                 // heals silently dead links; the proofs below fail
                 // closed with the exact topology signature when the
@@ -7872,7 +7868,7 @@ async fn run_qualification() -> Result<(), String> {
                     &gatewayed.len().to_string(),
                     &mut rows,
                 );
-                // Work package A diagnostic rows: sanitized
+                // Diagnostic rows: sanitized
                 // counts only (ingress, nested size distribution,
                 // emitted-cell distribution, failure distribution).
                 // Recorded before the gates so a failing lane still
@@ -8037,8 +8033,8 @@ async fn run_qualification() -> Result<(), String> {
                 );
                 if ibgw_verdict.semantic != "not-applicable" {
                     // The per-input semantic predicate
-                    // is the authority for this family. The Plan 258
-                    // family-level multicell row is recorded as
+                    // is the authority for this family. The family-level
+                    // multicell row is recorded as
                     // diagnostic history, but a contradiction is
                     // decided per opportunity-present input and is a
                     // hard failure (never relabeled as flakiness).
@@ -8067,16 +8063,16 @@ async fn run_qualification() -> Result<(), String> {
                     // The opportunity was absent. This
                     // is a retained, fully classified attempt — not a
                     // lane failure and not a silent success. Family A
-                    // declares no external-completion gate (Plan 265
-                    // §5: the old B-ending receiver socket is not a
-                    // closing predicate here).
+                    // declares no external-completion gate (the old
+                    // B-ending receiver socket is not a closing
+                    // predicate here).
                 }
                 // Authority repair: the 2-hop B-ending receipt
-                // premise this gate once enforced is superseded. Plan
-                // 259 proved no lane-buildable transit terminus (A or
-                // B) can close receipt through `TransitTunnelEndpoint`
-                // — and Plan 260 restores the receipt requirement on
-                // the distinct creator-owned inbound path instead
+                // premise this gate once enforced is superseded. No
+                // lane-buildable transit terminus (A or B) can close
+                // receipt through `TransitTunnelEndpoint`, so the
+                // receipt requirement is restored on the distinct
+                // creator-owned inbound path instead
                 // (Epoch::IbgwReceipt below, with its own gate). The
                 // 2-hop observation stays recorded as diagnostic
                 // history (emission proof + receipt count, normally
@@ -8104,15 +8100,14 @@ async fn run_qualification() -> Result<(), String> {
             ledger.write_evidence(&evidence_dir);
             return Ok(());
         }
-        // Work packages C/D/E/G: creator-owned inbound
-        // receipt epoch. The dedicated receiver destination owns a
+        // Creator-owned inbound receipt epoch. The dedicated receiver destination owns a
         // source-supported one-hop inbound tunnel through i2pr
         // only (`inbound.length = 1`, zero variance, explicit peer
         // i2pr); the sibling sender addresses that receiver
         // destination, so genuine TunnelGateway ingress at the
         // accepted IBGW id must emit toward the creator router A
         // and resolve A's creator-local inbound tunnel into the
-        // receiver pool. The six-field tuple (§7) binds
+        // receiver pool. The six-field tuple binds
         // receive id + creator router + creator-local tunnel +
         // pool owner + LeaseSet gateway/tunnel from typed
         // build/data evidence; the receiver SAM socket proves
@@ -8169,7 +8164,7 @@ async fn run_qualification() -> Result<(), String> {
                 &receiver_hash_hex,
                 &mut rows,
             );
-            // Work package B: the counted send leg is the
+            // The counted send leg is the
             // B-side sender (the A-side sender leg is deleted from
             // the counted matrix; its B-endpoint death stays
             // retained as the boundary, not retried).
@@ -8178,7 +8173,7 @@ async fn run_qualification() -> Result<(), String> {
             // i2pr), so B's outbound `[i2pr]` puts i2pr — not B —
             // at the outbound endpoint and no destination garlic
             // transits B's endpoint. The receiver construction
-            // above is unchanged (proven by Plan 260).
+            // above is unchanged on the real daemon seam.
             let mut tx_b = SamClient::connect(b_sam_addr).await?;
             tx_b.hello().await?;
             run_sam_epoch(
@@ -8229,7 +8224,7 @@ async fn run_qualification() -> Result<(), String> {
             // must split into at least two TunnelData cells; the
             // 0xA5 pattern distinguishes this epoch from the
             // legacy 1500 x 0x7E stimulus on its own sockets.
-            // Work package A: prove the B-sender mesh is
+            // Prove the B-sender mesh is
             // live before burning send rounds (same fail-closed
             // liveness + B-side prerequisites as the IBGW relay;
             // the A-side explicit-peer file is not required here
@@ -8334,7 +8329,7 @@ async fn run_qualification() -> Result<(), String> {
                 &rx_receipt_count.to_string(),
                 &mut rows,
             );
-            // Work package A.3 + B: B-side LeaseSet
+            // B-side LeaseSet
             // resolution proof and the B-sender terminal outcome.
             // Resolution is proven behaviorally, never inferred: B
             // resolving A's receiver LeaseSet is the only way
@@ -8393,9 +8388,9 @@ async fn run_qualification() -> Result<(), String> {
                 &b_self_targeted.len().to_string(),
                 &mut rows,
             );
-            // Work package C: the send-leg wall window is
+            // The send-leg wall window is
             // counted evidence for the mesh-sustainability budget
-            // (the matrix must fit the healthy window, §7).
+            // (the matrix must fit the healthy window).
             record_row(
                 &evidence_dir,
                 Epoch::IbgwReceipt,
@@ -8486,7 +8481,7 @@ async fn run_qualification() -> Result<(), String> {
                 // Rung 5: the creator-advertised receive
                 // id set is not harness-observable, so the rung is
                 // recorded unobservable and rung 6 decides exactly as
-                // Did. Verified empirically on a diagnostic
+                // before. Verified empirically on a diagnostic
                 // probe: A's reference log carries only A's local
                 // inbound ids ("Inbound tunnel <id> has been
                 // created"), never the gateway-side lease ids it
@@ -8524,7 +8519,7 @@ async fn run_qualification() -> Result<(), String> {
                 .collect();
             let creator_advertised_receipt: Vec<u32> = Vec::new();
             // The opportunity classification is decided
-            // before the pre-existing Plan 260 gates, so the family
+            // before the pre-existing gates, so the family
             // either passes, fails semantically, or records a typed
             // no-opportunity / completion-miss terminal. Only the
             // opportunity value is meaningful at this point; the
@@ -8754,7 +8749,7 @@ async fn run_qualification() -> Result<(), String> {
                 &mut rows,
             );
             // The counted next hop must be the creator router A
-            // (§7.3): any other next router is not the
+            // Any other next router is not the
             // receiver-owned inbound path and fails before
             // receipt is counted.
             let observed_next = counted.next_router.ok_or_else(|| {
@@ -8924,7 +8919,7 @@ async fn run_qualification() -> Result<(), String> {
         // (via needs_forward_setup) for their genuine cell.
         // Whether this attempt reached the
         // input-side Participant opportunity boundary. The full-matrix
-        // diagnostic run keeps the pre-Plan-265 fail-closed behavior
+        // diagnostic run keeps the earlier fail-closed behavior
         // (it starts out true and is only cleared by an explicit
         // opportunity classification).
         let mut participant_cell_observed = true;
@@ -9075,7 +9070,7 @@ async fn run_qualification() -> Result<(), String> {
                     &digest,
                     &mut rows,
                 );
-                // Work package F: independent i2pd-B far-side
+                // Independent i2pd-B far-side
                 // proof. The counted forward's exact next tunnel id
                 // binds the local forward to the B-side endpoint
                 // observation (`TransitTunnel: handle msg for endpoint
@@ -9374,7 +9369,7 @@ async fn run_qualification() -> Result<(), String> {
                 "true",
                 &mut rows,
             );
-            // Work package G.2: session close proves A
+            // Session close proves A
             // removed while unrelated B remains. Runs before
             // cancellation because cancel drains the peer index as
             // well. Identity-specific membership is checked (never
@@ -9521,7 +9516,7 @@ async fn run_qualification() -> Result<(), String> {
                     .to_string(),
                 &mut rows,
             );
-            // Work package G.1: cancellation proves every
+            // Cancellation proves every
             // bounded dimension drains synchronously from nonzero
             // live state, and new ingress is refused afterwards.
             let cancel_before = part_owner.live_state_snapshot();
@@ -9673,7 +9668,7 @@ async fn run_qualification() -> Result<(), String> {
             lifecycle_rows_passed.push("expiry");
         }
 
-        // Work package H: real i2pr runtime restart.
+        // Real i2pr runtime restart.
         // The old (cancelled) owner is drained and dropped, a new
         // owner is constructed from zero state, authenticated
         // sessions are re-established, peer mappings are installed
@@ -10139,7 +10134,7 @@ async fn run_sam_epoch(
                     i2pr_daemon::transit_owner::LiveBuildOutcome::Dispatched(evidence),
                 ) = outcome
                 {
-                    // Work package C/D: attach the
+                    // Attach the
                     // post-event snapshot dimensions so exact
                     // registration cardinality and pending-baseline
                     // rows derive from typed state, not wording.
@@ -10511,8 +10506,8 @@ async fn poll_rx_sized(
 /// the TCP socket alone would silence our SSU2 side for the
 /// whole window and let either stack reap the quiet session.
 ///
-/// Work package I bundles the two payload-verified
-/// receipt counters into [`RxDatagramCounts`] so the helper stays
+/// The two payload-verified receipt counters bundled into
+/// [`RxDatagramCounts`] so the helper stays
 /// within the workspace `too_many_arguments` ceiling without a
 /// lint suppression.
 struct RxDatagramCounts {
@@ -10681,7 +10676,7 @@ fn record_data_outcome(
                 role: None,
                 receive_tunnel: forward.receive_tunnel,
                 next_router: Some(*forward.next_router.as_bytes()),
-                // Work package F: carry the exact next
+                // Carry the exact next
                 // tunnel id in `next_message_id` (data forwards
                 // carry no message id) so the far-side predicate
                 // can bind the B-side endpoint observation to the
@@ -10792,7 +10787,7 @@ fn record_data_outcome(
                 delivery: label,
                 aux_count: *message_len,
                 // Bind each OBEP delivery to the next router/tunnel
-                // the delivered action addressed (Plan 256 section 8
+                // the delivered action addressed (the delivered-tuple
                 // fields): the lane can then separate B-bound genuine
                 // traffic from misaddressed or reflected completions.
                 next_router: target_router.map(|hash| *hash.as_bytes()),
@@ -10817,11 +10812,11 @@ fn record_data_outcome(
                 // Bind the delivery to the addressed gateway
                 // tunnel so the lane predicate can require the
                 // accepted registration (background ingress to
-                // other ids never counts). Plan 258 work package
-                // A: carry the failure dimension (explicit even
+                // other ids never counts). Carry the failure
+                // dimension (explicit even
                 // when zero) plus the nested size fact so one
                 // diagnostic execution can classify the missing
-                // multicell emission (H1/H2/H3). Plan 260: carry
+                // multicell emission (H1/H2/H3). Carry
                 // the committed next router/tunnel tuple (the
                 // data-forward convention of recording the next
                 // tunnel in `next_message_id`) so the
@@ -10937,8 +10932,8 @@ fn record_data_outcome(
 /// owner with an explicit logical clock. The bytes and the peer are
 /// exactly what the authenticated SSU2 session delivered; only the
 /// caller-supplied clock advances (replay uses wall time, expiry
-/// uses creation + 601 s). This is the section 11
-/// replay/expiry experiment, not a hand-built injection: the
+/// uses creation + 601 s). This is the replay/expiry
+/// experiment, not a hand-built injection: the
 /// payload is never synthesized.
 async fn feed_retained_cell<R>(
     owner: &mut TransitLiveOwner<R>,
@@ -10993,7 +10988,7 @@ fn receive_of(ledger: &TypedLedger, epoch: Epoch, role: TransitHopRoleKind) -> O
 /// exists to qualify. Observed on one attempt: nine accepts, of which
 /// four committed next router B. Binding the family to the first
 /// accept therefore pointed the forward requirement at an A-bound
-/// registration and could never observe the B-bound forward the plan
+/// registration and could never observe the B-bound forward this family
 /// requires.
 fn receive_of_committed_next(
     ledger: &TypedLedger,
@@ -11030,8 +11025,8 @@ fn plan265_restart_carries_no_old_state(
         && snapshot.transit_owned_queued_work == 0
 }
 
-/// Records Plan 257 work package D exact registration-cardinality
-/// rows for one counted role accept.
+/// Records the exact registration-cardinality rows for one counted
+/// role accept.
 ///
 /// Derives before/after/delta/pending from the counted
 /// observation itself (the observation carries the per-event
@@ -11113,8 +11108,8 @@ fn record_cardinality_rows(
     record_cardinality_for_obs(evidence_dir, epoch, &obs, rows)
 }
 
-/// Records Plan 257 work package E typed bandwidth rows from the
-/// counted observation's summary (never a hard-coded string).
+/// Records the typed bandwidth rows from the counted observation's
+/// summary (never a hard-coded string).
 fn record_bandwidth_rows(
     evidence_dir: &Path,
     ledger: &TypedLedger,
@@ -11219,7 +11214,7 @@ impl TypedLedger {
     }
 
     /// Remembers one gateway-ingress drop disposition at push time
-    ///. Fail-closed on the same ceiling as
+    /// Fail-closed on the same ceiling as
     /// observations: dispositions never outnumber observations, so
     /// this assert fires only after the observation ceiling
     /// already did.
@@ -11239,7 +11234,7 @@ impl TypedLedger {
     }
 
     /// Remembers one build acceptance install path at push time
-    ///. Fail-closed on the same ceiling as
+    /// Fail-closed on the same ceiling as
     /// observations.
     fn remember_acceptance_path(&mut self, path: AcceptancePath) {
         assert!(

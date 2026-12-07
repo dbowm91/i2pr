@@ -137,7 +137,7 @@ impl core::fmt::Display for SendError {
 
 impl std::error::Error for SendError {}
 
-/// Outcome of a successful Plan 122 send composition.
+/// Outcome of a successful send composition.
 ///
 /// The plan carries three distinct byte sources so tests and
 /// diagnostic surfaces can verify the production contract:
@@ -174,7 +174,7 @@ pub struct OutboundDeliveryPlan {
     pub cells: Vec<OBGWRouterDelivery>,
 }
 
-/// One encrypted outbound payload. Plan 122 exposes the raw
+/// One encrypted outbound payload. The routing layer exposes the raw
 /// cryptographic envelope so the local receiver can drive the
 /// matching decryption path against its own EciesSessionManager.
 /// Extends the surface with the New Session Reply form so
@@ -190,7 +190,7 @@ pub enum EncryptedOutbound {
         /// Encoded bound New Session message bytes.
         message: Vec<u8>,
     },
-    /// A New Session Reply sealed from the retained Plan 126
+    /// A New Session Reply sealed from the retained
     /// responder context; the paired session is promoted on both
     /// sides when the peer accepts it.
     NewSessionReply {
@@ -278,7 +278,7 @@ impl DestinationOutboundRole {
     }
 
     /// Wraps an already-constructed outbound gateway role by move
-    /// (Plan 187 §6: the daemon-owned build coordinator owns the
+    /// (the daemon-owned build coordinator owns the
     /// installed role; moving it here preserves the exclusive
     /// secret-material ownership invariant — the role is never
     /// cloned).
@@ -742,8 +742,7 @@ pub enum LookupIngestError {
     WrongResult(Box<i2pr_netdb::LookupResult>),
     /// The LeaseSet2 carried no usable X25519 key.
     NoStaticPublicKey,
-    /// The active-remote validated-LeaseSet2 cache is full (Plan
-    /// 127 §10).
+    /// The active-remote validated-LeaseSet2 cache is full.
     ActiveRemoteCapacity {
         /// Configured maximum.
         maximum: u16,
@@ -873,7 +872,7 @@ impl OutboundRequest {
 ///
 /// The composer produces the canonical I2P destination-routing
 /// sequence without skipping the Garlic carrier or short-circuiting
-/// the tunnel id. Plan 124 owns this contract:
+/// the tunnel id. The composer's contract:
 ///
 /// 1. Selects a lease through the routing state machine.
 /// 2. Standard-encodes the inner I2NP `Data` envelope the local
@@ -883,7 +882,7 @@ impl OutboundRequest {
 ///    - a fresh bound New Session carries the DateTime block, the
 ///      application Data clove, **and** a DatabaseStore clove with
 ///      the local destination's current signed Standard LeaseSet2
-///      (Plan 127 §2: the receiver binds the sender only after
+///      (the receiver binds the sender only after
 ///      validating that bundled record against its own contained
 ///      Destination hash and the authenticated static key);
 ///    - a New Session Reply or Existing Session carries the
@@ -1056,8 +1055,8 @@ fn data_clove_for(
 /// Seals one composed garlic payload through the session manager and
 /// wraps the encrypted envelope in the canonical Garlic carrier the
 /// outbound tunnel data plane forwards. Shared by the single and
-/// bundled reply composers so the carrier contract (Plans 124, 193,
-/// 213) holds identically for both.
+/// bundled reply composers so the carrier contract holds identically
+/// for both.
 #[allow(clippy::too_many_arguments)]
 fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
     session: &mut EciesSessionManager,
@@ -1161,8 +1160,8 @@ fn build_garlic_envelope(
 }
 
 /// Derives a deterministic Garlic message id for a single send
-/// composition. Plan 124 owns the trace-friendly id so the OBEP and
-/// the local endpoint can correlate the recovered message. Tests
+/// composition. The id is trace-friendly so the OBEP and the local
+/// endpoint can correlate the recovered message. Tests
 /// observe the value; production callers pass a CSPRNG-backed id by
 /// extending this helper before publication.
 fn outbound_message_message_id<R: CryptoRng + RngCore>(now_seconds: u32, rng: &mut R) -> u32 {

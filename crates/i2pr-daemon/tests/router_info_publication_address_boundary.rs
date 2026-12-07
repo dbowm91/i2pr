@@ -1,6 +1,6 @@
-//! 'S structural guard for the router's own published address.
+//! Structural guard for the router's own published address.
 //!
-//! The router publishes its own RouterInfo to the network. Plan 520 gives
+//! The router publishes its own RouterInfo to the network. The published
 //! that record an address a peer can **qualify**: the direct SSU2 form,
 //! carrying the family capability and the transport's MTU, published only
 //! while the router's own reachability evidence admits it, and withdrawn
@@ -38,9 +38,9 @@
 //! rule with no probe is a rule nobody has shown to fire.
 //!
 //! **Re-derivation (2026-12-06).** Four of the rules below were
-//! written against an owner that had exactly one half per question. Plan 558
-//! added an NTCP2-carrying form to each half, and the owner's plain entry
-//! points now **forward** to those forms, so the calls the rules name moved
+//! written against an owner that had exactly one half per question. The
+//! owner has since gained an NTCP2-carrying form on each half, and its plain
+//! entry points now **forward** to those forms, so the calls the rules name moved
 //! one link further in. The four rules now follow the owner's own
 //! forwarding instead of assuming the call sits in the entry point, and the
 //! rule that banned `std::net` names socket **types** rather than address
@@ -705,8 +705,8 @@ fn check_the_daemon_records_no_reachability_signal(
 /// The owner is a boolean and a fixed set of counters. It runs on the
 /// publication's own task and adds no infrastructure of its own.
 ///
-/// Re-derivation. The ban was spelled `std::net`, and Plan 558 gave
-/// the owner a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
+/// Re-derivation. The ban was spelled `std::net`, and the owner then gained
+/// a `std::net::SocketAddr`: the endpoint the NTCP2 socket bound,
 /// which the runtime's scoped install form checks the signed record against.
 /// An address **value** is not a socket, and `AGENTS.md`'s exact-`Host` rule
 /// already requires the same distinction elsewhere, so the ban names the
@@ -715,8 +715,8 @@ fn check_the_daemon_records_no_reachability_signal(
 /// asserted rather than assumed, so any other `std::net` path -- a resolver
 /// trait, an address family, a shutdown mode -- is still refused.
 ///
-/// The configuration half is restated rather than relaxed: Plan 557 added two
-/// named, typed bindings to `[transport.ssu2]`, so the invariant was never
+/// The configuration half is restated rather than relaxed: two named, typed
+/// bindings were added to `[transport.ssu2]`, so the invariant was never
 /// "no key arrives". It is that no binding is **free-form** (no map, no
 /// `flatten`) and the publication switch stays one.
 fn check_the_owner_adds_no_infrastructure(owner: &str, config: &str) -> Option<String> {

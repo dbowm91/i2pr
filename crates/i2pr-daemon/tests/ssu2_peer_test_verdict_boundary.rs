@@ -1,6 +1,6 @@
-//! 'S guard -- the router's peer-test verdict must not be thrown away.
+//! The guard -- the router's peer-test verdict must not be thrown away.
 //!
-//! Before this plan the tree ran a **complete** three-party SSU2 peer test
+//! The tree ran a **complete** three-party SSU2 peer test
 //! whose verdict carried exactly what the third party observed, and then
 //! threw every verdict away except "the observation matched the router's own
 //! bound address and two peers corroborated". A **disagreement** became an
@@ -589,9 +589,9 @@ fn check_no_new_key_and_no_infrastructure(
             ));
         }
     }
-    // The plan's own new code must add no task, no timer and no listener.
+    // The lane's own new code must add no task, no timer and no listener.
     // The runtime crate as a whole legitimately owns both, so the check is
-    // scoped to the code this plan added.
+    // scoped to the code this lane added.
     for (code, needle) in [
         (runtime, "pub fn note_peer_test_verdict("),
         (runtime, "pub fn note_peer_test_outcome("),

@@ -35,7 +35,7 @@ pub enum UnsolicitedStoreError {
     /// The contained RouterInfo did not match its declared key.
     #[error("router info key mismatch")]
     KeyMismatch,
-    /// The `RouterInfo` failed Plan 103 validation.
+    /// The `RouterInfo` failed validation.
     #[error("router info validation failed: {0}")]
     Validation(#[from] crate::router_info::RouterInfoValidationError),
 }
@@ -61,7 +61,7 @@ pub enum UnsolicitedStorePolicy {
     /// The runtime owner refuses unsolicited stores in this role.
     Reject,
     /// The runtime owner accepts unsolicited stores that pass the
-    /// normal Plan 103 validation pipeline.
+    /// normal validation pipeline.
     Accept,
 }
 

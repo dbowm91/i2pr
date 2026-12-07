@@ -1,6 +1,6 @@
 //! Static boundary guard for the transit participation posture.
 //!
-//! 'S invariants are not only behavioural; some of them are
+//! The invariants are not only behavioural; some of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **Opt-in only, and default off.** The posture's switch is one boolean

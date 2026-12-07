@@ -1,6 +1,6 @@
 //! Supervised I2CP v0.9.67 service with loopback and private stream origins.
 //!
-//! The Plan 167 daemon composes the runtime-neutral
+//! The daemon composes the runtime-neutral
 //! [`i2pr_api::i2cp`] protocol/session/connection surface into a real
 //! Tokio-owned TCP server. The service is the single composition root
 //! for the I2CP wire in `i2pr`:
@@ -9,7 +9,7 @@
 //! - one [`SessionRegistry`] for I2CP session IDs and their destination
 //!   hashes;
 //! - one router-local [`DestinationRegistry`] for the underlying
-//!   [`DestinationRuntime`] instances (Plan 120 + Plan 166 client
+//!   [`DestinationRuntime`] instances (per-client ownership,
 //!   ownership);
 //! - the supervised child scope that owns per-connection tasks;
 //! - the shutdown deadline.
@@ -169,10 +169,10 @@ pub struct I2cpServiceSnapshot {
     pub connection_count: usize,
 }
 
-/// Per-session Plan 172 lifecycle phase.
+/// Per-session lifecycle phase.
 ///
 /// The daemon no longer equates CreateSession success with a usable
-/// client destination. Remote profiles preserve the pre-172
+/// client destination. Remote profiles preserve the earlier
 /// best-effort behavior (Usable immediately); the counted
 /// local-zero-hop profile moves CreatedAwaitingTunnels ->
 /// AwaitingLeaseSet2 -> Usable only after the atomic
@@ -191,7 +191,7 @@ pub enum I2cpSessionPhase {
     Stopping,
 }
 
-/// Per-session Plan 168 data-plane bookkeeping.
+/// Per-session data-plane bookkeeping.
 ///
 /// One `I2cpSessionState` exists for every committed I2CP session.
 /// The struct is held inside the shared `I2cpServiceState` so both
@@ -283,7 +283,7 @@ impl I2cpSessionState {
     }
 
     /// Whether the session may send/receive application traffic.
-    /// Remote profiles preserve pre-172 best-effort behavior;
+    /// Remote profiles preserve the earlier best-effort behavior;
     /// zero-hop sessions require Usable + installed LS2.
     pub fn is_usable_for_data(&self) -> bool {
         if !self.is_zero_hop {
@@ -296,7 +296,7 @@ impl I2cpSessionState {
     }
 
     /// Returns a clone of the current reconfigure baseline mapping.
-    /// Used by Plan 169 reconfigure and reconfigure-diff tests.
+    /// Used by the reconfigure and reconfigure-diff tests.
     pub fn current_options(&self) -> Mapping {
         self.last_options
             .lock()
@@ -629,7 +629,7 @@ impl I2cpServiceState {
     }
 
     /// Returns the live outbound payload byte aggregate across every
-    /// session on the supplied connection. Used by the Plan 168
+    /// session on the supplied connection. Used by the
     /// aggregate-budget assertions.
     pub fn connection_outbound_depth(&self, connection: u32) -> (u32, usize) {
         let Ok(sessions) = self.sessions.lock() else {
@@ -866,7 +866,7 @@ impl I2cpServiceState {
         // Seed the reconfigure baseline with the
         // verified SessionConfig mapping so the next Reconfigure
         // diff has a typed starting point.
-        // Remote sessions stay Usable (pre-172
+        // Remote sessions stay Usable (the earlier
         // best-effort); zero-hop sessions start AwaitingLeaseSet2 and
         // become Usable only after the atomic install commits.
         let initial_phase = if is_zero_hop {
@@ -1358,7 +1358,7 @@ enum I2cpConnectionError {
     Timeout,
     #[error("i2cp connection io error: {0}")]
     Io(#[from] io::Error),
-    /// A bounded Plan 168 data-plane ceiling was exceeded.
+    /// A bounded data-plane ceiling was exceeded.
     #[error("i2cp data plane boundedness exceeded")]
     Overflow,
     /// Payload validation failed for a non-malformed
@@ -1384,8 +1384,8 @@ async fn dispatch_frame(
     // ReconfigureSession also needs the raw body because the
     // structural codec parses the inner SessionConfig with the
     // bounded structural decoder; routing through dispatch_message
-    // would silently lose body-level errors. Plan 169 §2 owns the
-    // handler.
+    // would silently lose body-level errors. The reconfigure
+    // handler owns this case.
     if frame.message_type == i2pr_api::i2cp::MessageType::ReconfigureSession as u8 {
         return handle_reconfigure_session(
             state,
@@ -1610,10 +1610,10 @@ async fn handle_create_session(
                     Box::new(Message::RequestVariableLeaseSet(followup)),
                 ));
             }
-            // Remote/best-effort path (pre-172): emit the empty
-            // follow-up so existing local suites and the retained Plan
-            // 170 diagnostic driver do not block. This path is never
-            // counted as Plan 172 lifecycle success.
+            // Remote/best-effort path: emit the empty
+            // follow-up so existing local suites and the retained
+            // diagnostic driver do not block. This path is never
+            // counted as a lifecycle success.
             let followup = i2pr_api::i2cp::RequestVariableLeaseSet {
                 session,
                 leases: Vec::new(),
@@ -1712,7 +1712,7 @@ async fn handle_reconfigure_session(
     Ok(FrameOutcome::Reply(Box::new(Message::SessionStatus(reply))))
 }
 
-/// Outcome of one Plan 169 §2 reconfigure transaction.
+/// Outcome of one reconfigure transaction.
 ///
 /// Every variant carries enough context for tests to assert the
 /// classification; the daemon maps it onto a [`SessionStatusCode`]
@@ -1759,7 +1759,7 @@ pub enum ReconfigurationOutcome {
     Refused(String),
 }
 
-/// Applies one Plan 169 §2 reconfigure transaction against the
+/// Applies one reconfigure transaction against the
 /// supplied session state. The full new SessionConfig is verified
 /// before any state mutates, and the diff against the previous
 /// baseline is classified using the reconfigure table.
@@ -1899,7 +1899,7 @@ async fn handle_destroy_session(
             let _ = registry.destroy(destroy.session);
         }
     }
-    // Drain the per-session Plan 168 data-plane state
+    // Drain the per-session data-plane state
     // synchronously so repeated DestroySession/CreateSession cycles
     // do not retain inbound queue, status correlation, or outbound
     // counters. The mutex is the only source of truth for the
@@ -2121,8 +2121,8 @@ async fn enqueue_outbound_payload(
             nonce,
         ));
     }
-    // /§13: counted zero-hop sessions may send only after
-    // the LS2 install commits. Remote profiles preserve pre-172
+    // Counted zero-hop sessions may send only after
+    // the LS2 install commits. Remote profiles preserve the earlier
     // best-effort behavior so existing suites stay green.
     if !session_state.is_usable_for_data() {
         return Ok(status_message(
@@ -2234,7 +2234,7 @@ async fn enqueue_outbound_payload(
     };
     // Hand the payload to the destination runtime. The runtime owns
     // its bounded outbound queue and reports whether it accepted
-    // the payload; we map the typed result into the Plan 168
+    // the payload; we map the typed result into the
     // outcome vocabulary. The payload bytes are *not* logged.
     let outcome = invoke_destination_outbound(state, &session_state, protocol, &payload).await;
     match outcome {
@@ -2364,7 +2364,7 @@ fn status_message(
 fn handle_dest_lookup(state: &I2cpServiceState, lookup: DestLookup) -> FrameOutcome {
     // DestLookup in the M9 profile resolves through the local
     // destination registry first; remote lookup through NetDB
-    // belongs to Plan 169. The plan 168 data plane never invents
+    // belongs to a later phase. The data plane never invents
     // network lookups or system DNS.
     let hash = lookup.hash;
     if let Ok(destinations) = state.destinations.lock()
@@ -2393,7 +2393,7 @@ fn handle_dest_lookup(state: &I2cpServiceState, lookup: DestLookup) -> FrameOutc
 /// configured `max_buffered_bytes_per_connection` ceiling so a client
 /// can read a useful ceiling without crossing into router policy.
 fn derive_bandwidth_reply(config: &I2cpConfig) -> BandwidthLimits {
-    // Documented in Plan 168 §8: client-side ceilings are derived
+    // Client-side ceilings are derived
     // from the router configuration snapshot; router-side limits stay
     // at the spec-defined neutral zero value. We expose the client
     // limits in KB/s rounded down so the I2CP wire never reports

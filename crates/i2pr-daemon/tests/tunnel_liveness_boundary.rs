@@ -1,11 +1,11 @@
 //! Static boundary guard for the live tunnel-liveness composition.
 //!
-//! Delivered a tunnel-liveness scheduler
-//! (`crates/i2pr-daemon/src/tunnel_liveness.rs`) that the production daemon
-//! **never constructed**. It was the only public module in the daemon crate
-//! with zero production users, so every behavioural test of the scheduler
-//! passed against a scheduler no router could ever own. Plan 504 installs it;
-//! this guard is the control that keeps it installed.
+//! A tunnel-liveness scheduler
+//! (`crates/i2pr-daemon/src/tunnel_liveness.rs`) existed, and the production
+//! daemon **never constructed** it. It was the only public module in the
+//! daemon crate with zero production users, so every behavioural test of the
+//! scheduler passed against a scheduler no router could ever own. It is
+//! installed now, and this guard is the control that keeps it installed.
 //!
 //! The guard is deliberately **structural**. A whole-file token search would
 //! not have caught the gap — the module existed, the names existed,
@@ -21,14 +21,14 @@
 //!    `ServiceProduct::start` and `ServiceProduct::start_over_existing_daemon`
 //!    must contain `TunnelLivenessScheduler::new(`. Without it, the daemon
 //!    ships a scheduler module with zero production owners again — exactly
-//!    'S gap, reintroduced.
+//!    The gap, reintroduced.
 //! 2. **The live inbound path routes through the liveness seam.** Each live
 //!    inbound-routing function must contain a liveness-seam call. Without it,
 //!    an inbound `DeliveryStatus` never reaches the scheduler, so the
 //!    correlation is dead code and every pair stays unproven forever.
 //! 3. **The live inbound path does not bypass the liveness seam.** The
 //!    production code view of `service_product.rs` must not contain the bare
-//!    `.route_inbound_i2np(` call — the call Plan 504 replaced. Its
+//!    `.route_inbound_i2np(` call — the call the seam replaced. Its
 //!    reappearance means the seam was bypassed again.
 //! 4. **The live tick drives the scheduler.** The tick must call
 //!    `drive_tunnel_liveness(`, and the driver must call the scheduler's
@@ -48,7 +48,7 @@
 //!    `fn drive` — the function that decides to emit `MarkUnhealthy` — must
 //!    contain the gate. Without it, a pair that has **never** answered is torn
 //!    down on the strength of a signal the router cannot distinguish from its
-//!    own negation: Plan 504 invariant 9, the safety property.
+//!    own negation: the safety property.
 //! 9. **The `DeliveryStatus` classification carries the acknowledged id.**
 //!    Without it, the dispatcher discards the only authenticated link
 //!    between a probe and the answer it caused.
@@ -777,7 +777,7 @@ fn drive(&mut self) -> LivenessAction {
 /// The inverted probe for rule 8: a weakened gate inside `fn drive` must be
 /// reported.
 ///
-/// This is the probe that matters for Plan 504 invariant 9: it is a *real*
+/// This is the probe that matters for the safety property: it is a *real*
 /// negative, because the weakened gate is exactly the change that would tear
 /// down a pair that has never answered.
 #[test]

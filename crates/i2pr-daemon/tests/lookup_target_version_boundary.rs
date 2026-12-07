@@ -3,9 +3,9 @@
 //! Recorded as a Medium finding that *the router still asks a
 //! below-floor floodfill for a lookup*, and left it open because extending
 //! the floor to the lookup path would change which floodfills the router can
-//! ask at all — a product decision, and therefore a plan-of-record's work.
+//! ask at all — a product decision, and therefore not this guard's to make.
 //!
-//! Makes that decision: **the lookup target is not version-gated.**
+//! This guard makes that decision: **the lookup target is not version-gated.**
 //! The decision is worth a guard because it is a *structural* posture, not a
 //! behaviour: a behavioural test cannot see a lookup selection quietly
 //! changing from the nearest-floodfill selection to the version-gated one.
@@ -21,7 +21,7 @@
 //!    lookup duty, the derived floors carry no lookup floor, and the gate
 //!    vocabulary has exactly two variants. A lookup gate cannot be expressed
 //!    without a third specification duty, so a change here is a change to the
-//!    decision and needs a plan-of-record.
+//!    decision and needs its own authority.
 //! 3. **The answer is validated.** The lookup's answer path must go through
 //!    the lease-set2 validation, so the responder's version is not what the
 //!    router trusts.
@@ -376,13 +376,12 @@ const GATED_SELECTION_BODIES: &[(&str, &str)] = &[
         "start_with_preferred",
     ),
     ("crates/i2pr-netdb/src/lookup_engine.rs", "advance_active"),
-    // The two live lookup paths Plan 513 added, and the
-    // exploratory request's target selection Plan 514 added. The
-    // decision -- the lookup target is **not** version-gated -- was
-    // recorded before these paths existed, so it was unenforced on
-    // exactly the paths added since. A gated selection in any of them
-    // would change which floodfills the router can ask, silently, with
-    // every guard green.
+    // The two live lookup paths, and the exploratory request's target
+    // selection. The decision -- the lookup target is **not**
+    // version-gated -- was recorded before these paths existed, so it was
+    // unenforced on exactly the paths added since. A gated selection in any
+    // of them would change which floodfills the router can ask, silently,
+    // with every guard green.
     (
         "crates/i2pr-daemon/src/netdb_seam.rs",
         "begin_routerinfo_lookup",
@@ -681,12 +680,12 @@ fn the_version_decision_rule_fires_when_the_lookup_asks_for_one() {
     assert!(rule_the_lookup_body_takes_no_version_decision(&mutated).is_some());
 }
 
-/// 'S inverted probe: the exploratory request's target selection
+/// The inverted probe: the exploratory request's target selection
 /// must be covered by the decision too.
 ///
 /// The probe replaces the routing table's answer with the version-gated
-/// selection inside the accessor Plan 514 added. The rule must report it,
-/// or the decision is unenforced on the path Plan 514 built.
+/// selection inside the exploratory accessor. The rule must report it,
+/// or the decision is unenforced on that path.
 #[test]
 fn the_ungated_rule_fires_when_the_exploratory_target_is_version_gated() {
     let tree = landed();
@@ -702,7 +701,7 @@ fn the_ungated_rule_fires_when_the_exploratory_target_is_version_gated() {
     );
 }
 
-/// 'S second inverted probe: the RouterInfo-kind resolution must be
+/// The second inverted probe: the RouterInfo-kind resolution must be
 /// covered by the decision too.
 #[test]
 fn the_ungated_rule_fires_when_the_routerinfo_resolution_is_version_gated() {

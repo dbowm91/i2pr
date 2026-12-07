@@ -1,4 +1,4 @@
-//! 'S guard: the transports' address scope is an operator
+//! The guard: the transports' address scope is an operator
 //! precondition, and the four permissions stay four.
 //!
 //! The lane proves the **behaviour**. This guard proves the **shape**, which

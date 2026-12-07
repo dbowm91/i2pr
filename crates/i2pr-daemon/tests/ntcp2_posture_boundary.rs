@@ -1,4 +1,4 @@
-//! 'S guard: the tree's recorded NTCP2 posture is **SSU2-only in
+//! The guard: the tree's recorded NTCP2 posture is **SSU2-only in
 //! production**.
 //!
 //! The decision this guard protects is written in specs/CONFORMANCE.md
@@ -7,9 +7,9 @@
 //! noise_authenticated, the one reverse attempt closed an
 //! attributed responder read with no shared helper token, the
 //! normal-i2pd control never isolated its fixture, the
-//! stock-to-i2pr direction never had a stock-owned send at all (Plans 455 and
-//! 460), and the only passes outside a lab are the controlled-loopback ones
-//! (Plans 456 and 459). No stock interoperability at a stated scope exists,
+//! stock-to-i2pr direction never had a stock-owned send at all, and the only
+//! passes outside a lab are the controlled-loopback ones. No stock
+//! interoperability at a stated scope exists,
 //! so nothing may be claimed and nothing may be published.
 //!
 //! Four rules, each with its own inverted probe:
@@ -22,7 +22,7 @@
 //!    listener's own endpoint, or from an endpoint the dial scope admits --
 //!    and no scope admits a publicly routable literal.
 //! 3. **an NTCP2 address reaches a peer only through the operator's
-//!    publication authority.** Plan 558 replaced this rule. It used to say the
+//!    publication authority.** This rule replaced an earlier one. It used to say the
 //!    router's own publication owner names no NTCP2 address at all, which was
 //!    true when no route existed by which one could be claimed and was
 //!    therefore self-fulfilling. The replacement is stronger in both
@@ -64,10 +64,10 @@ const NTCP2_RUNTIME: &str = "crates/i2pr-runtime/src/ntcp2_runtime.rs";
 const CONFORMANCE: &str = "specs/CONFORMANCE.md";
 const SUPPORT_TOML: &str = "specs/support.toml";
 
-/// The decision heading Plan 553 writes into the conformance document.
+/// The decision heading the conformance document carries.
 const DECISION_HEADING: &str = "## NTCP2 is SSU2-only in production (Plan 553";
 
-/// The number of NTCP2 surfaces the inventory carried at Plan 553.
+/// The number of NTCP2 surfaces the inventory carries.
 const NTCP2_SURFACE_COUNT: usize = 7;
 
 fn workspace_root() -> PathBuf {
@@ -552,7 +552,7 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
     if code_view(&sources.router_publication).contains("NTCP2") {
         return Some("the router publication owner must name no NTCP2 address".to_owned());
     }
-    // 'S replacement, direction one: the owner **has** an NTCP2 path,
+    // The replacement, direction one: the owner **has** an NTCP2 path,
     // and it is gated. Without the gate the owner would attach an address it
     // was merely handed, which is a publication nobody authorised.
     let owner = code_view(&sources.self_publication);

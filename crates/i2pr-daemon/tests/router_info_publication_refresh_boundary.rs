@@ -1,7 +1,7 @@
-//! 'S structural guard for the publication's **freshness**.
+//! Structural guard for the publication's **freshness**.
 //!
-//! Made the router's own RouterInfo publication periodic. Plan 516
-//! made it confirmable. Plan 517 made it retry. All three re-send the **same
+//! The router's own RouterInfo publication is periodic, confirmable and
+//! retried. All three paths re-send the **same
 //! bytes** -- and those bytes carry the publication date the router signed
 //! at **startup**, so the record ages out of the network's view: the netdb's
 //! acceptance window is 24 hours

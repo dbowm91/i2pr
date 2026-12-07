@@ -1,4 +1,4 @@
-//! 'S guard -- the router must record its own bound address.
+//! The guard -- the router must record its own bound address.
 //!
 //! The transport's reachability model says `Reachable` needs **three distinct
 //! supporting classes**. Two had ordinary producers: the handshake

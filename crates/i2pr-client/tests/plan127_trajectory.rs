@@ -12,7 +12,7 @@
 //!  -> B inbound destination tunnel -> B destination owner
 //!  -> B ECIES open -> validate/bind A LeaseSet2
 //!  -> exact A application payload
-//! B NSR (retained Plan 126 reply context)
+//! B NSR (retained reply context)
 //!  -> B outbound tunnel -> seam -> A inbound tunnel
 //!  -> A pending NSR context -> exact B application payload
 //! A/B Existing Session traffic in both directions
@@ -183,7 +183,7 @@ impl InboundChain {
     }
 }
 
-/// One local destination side owning every Plan 127 surface:
+/// One local destination side owning every routing surface:
 /// identity, current signed Standard LeaseSet2, tunnel pools with one
 /// real established tunnel per direction, routing, ECIES session
 /// manager, dispatcher, and the real tunnel roles.
@@ -549,9 +549,9 @@ fn encoded_wire(outbound: &EciesOutboundMessage) -> Vec<u8> {
     }
 }
 
-// ---- §7 Plan 127 master trajectory ----
+// ---- master trajectory ----
 
-/// The authoritative Plan 127 closure trajectory: bound NS (bundled
+/// The authoritative closure trajectory: bound NS (bundled
 /// LS2) A->B through real tunnels and the seam, LS2 binding at B,
 /// production reverse routing, retained-context NSR B->A, then two
 /// Existing Session messages per direction with exact-once delivery

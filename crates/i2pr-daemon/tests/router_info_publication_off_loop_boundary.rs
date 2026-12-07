@@ -1,4 +1,4 @@
-//! 'S structural guard for the publication's **own task**.
+//! Structural guard for the publication's **own task**.
 //!
 //! The router's own RouterInfo publication used to run inside the SSU2
 //! service's `select!` loop. Its delivery awaited a session establishment

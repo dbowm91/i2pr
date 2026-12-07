@@ -1,6 +1,6 @@
 //! Static boundary guard for the API-version floors.
 //!
-//! 'S invariants are not only behavioural; some of them are
+//! The invariants are not only behavioural; some of them are
 //! *structural*, and a behavioural test cannot see a structural drift:
 //!
 //! 1. **The declared version is not edited.** `CONTROLLED_ROUTER_VERSION`
@@ -21,10 +21,10 @@
 //! 5. **The receipts carry counts, not identities.** A receipt that could
 //!    name a peer is not a receipt.
 //!
-//! Discharges the finding Plan 491 left open: the second obligation
+//! Closes a standing finding: the second obligation
 //! — the minimum floodfill version for DSM — was enforced **nowhere in the
 //! two live `DatabaseStore` sends**, which selected floodfills by XOR
-//! distance alone. Plan 503 puts the floor on both live DSM paths and makes
+//! distance alone. The floor now sits on both live DSM paths and makes
 //! the peer-eligibility receipt a live product, and the guard gains the
 //! structural rules that would have caught that gap:
 //!
@@ -424,7 +424,7 @@ fn check_no_config_knob(source: &str) -> Option<String> {
 
 /// Rule 5: a receipt may not carry a peer identity.
 ///
-/// The receipt type moved to `version_eligibility` in Plan 503; the rule's
+/// The receipt type lives in `version_eligibility`; the rule's
 /// substance is unchanged — only the module that owns the type moved.
 fn check_receipt_has_no_identity(source: &str) -> Option<String> {
     let code = code_view(source);
@@ -543,8 +543,8 @@ fn no_configuration_key_can_lower_a_floor() {
     );
 }
 
-/// Rule 5. Plan 503 moved the receipt type out of
-/// `netdb_participation` into its own `version_eligibility` module; the rule
+/// Rule 5. The receipt type lives in its own `version_eligibility` module,
+/// not in `netdb_participation`; the rule
 /// and its inverted probe are unchanged.
 #[test]
 fn the_version_receipt_carries_no_peer_identity() {
@@ -559,7 +559,7 @@ fn the_version_receipt_carries_no_peer_identity() {
 /// Rule 6, first half: the live creator-RouterInfo publication path
 /// must ask the shared gated selection for its DSM targets.
 ///
-/// This is the rule that would have caught the gap: before Plan 503
+/// This is the rule that would have caught the gap: before the floor,
 /// the live publication selected floodfills by XOR distance alone, so a peer
 /// below the DSM floor was still a DSM target.
 #[test]

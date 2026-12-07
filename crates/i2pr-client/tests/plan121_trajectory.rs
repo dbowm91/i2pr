@@ -1,5 +1,5 @@
 //! Deterministic two-destination integration
-//! trajectory, corrected by Plan 126 to the normative I2P
+//! trajectory, following the normative I2P
 //! ECIES-X25519-AEAD-Ratchet contract.
 //!
 //! Drives two real destination identities through the corrected

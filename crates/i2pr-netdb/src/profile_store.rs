@@ -1,6 +1,6 @@
 //! Tiered peer profile store.
 //!
-//! The Plan 103 [`RouterInfoStore`] keeps a flat map of validated
+//! The validated-RouterInfo [`RouterInfoStore`] keeps a flat map of
 //! RouterInfos: every retained peer is equal, nothing tracks whether a peer
 //! answers, and nothing records which peers are worth building through.
 //! This module layers a **profile** over that map and owns everything the
@@ -10,7 +10,7 @@
 //!   option (self-asserted data, treated as a hint and never as trust);
 //! - a **failure model** that distinguishes a peer that was never tried from
 //!   a peer that was tried and did not answer, with bounded counters;
-//! - a **bounded, explainable score** whose ordering rule is a Plan 488
+//! - a **bounded, explainable score** whose ordering rule is a hard
 //!   requirement: a peer that answered without holding the record ranks
 //!   above a peer that did not answer at all;
 //! - a **maintenance pass** that demotes an aged failure and then drops it,
@@ -69,7 +69,7 @@ pub const PROFILE_PROJECTION_MAGIC: &str = "i2pr-peer-profile";
 pub struct ProfileStoreConfig {
     /// The configuration of the underlying validated-RouterInfo store.
     ///
-    /// The Plan 103 ceilings keep their current defaults and semantics; the
+    /// The underlying store's ceilings keep their current defaults and semantics; the
     /// tiering is layered on top of them, never instead of them.
     pub router_info: RouterInfoStoreConfig,
     /// Maximum number of retained profiles.
@@ -605,6 +605,7 @@ fn tier_label(tier: ProfileTier) -> &'static str {
 fn state_label(state: ProfileState) -> &'static str {
     match state {
         ProfileState::NeverTried => STATE_LABELS[0],
+/// The wire form is '0' or '1', so the standard bool traits do not apply.
         ProfileState::Answered => STATE_LABELS[1],
         ProfileState::AnsweredEmpty => STATE_LABELS[2],
         ProfileState::Refused => STATE_LABELS[3],
@@ -685,7 +686,7 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// A bounded, tiered store of peer profiles layered over the Plan 103
+/// A bounded, tiered store of peer profiles layered over the
 /// validated-RouterInfo store.
 #[derive(Debug)]
 pub struct ProfileStore {
@@ -767,8 +768,8 @@ impl ProfileStore {
     /// Inserts a validated peer and classifies it.
     ///
     /// The only insertion path consumes a [`ValidatedRouterInfo`]; an
-    /// unvalidated record can never reach the profile store, and the Plan
-    /// 103 `insert_unchecked` prohibition is preserved because the profile
+    /// unvalidated record can never reach the profile store, and the
+    /// `insert_unchecked` prohibition is preserved because the profile
     /// store exposes no such path.
     pub fn insert(&mut self, validated: ValidatedRouterInfo, now_ms: u64) -> ProfileInsertOutcome {
         let key = validated.key();
@@ -1464,7 +1465,7 @@ mod tests {
 
     // --- Invariant probes -------------------------------------------------
     //
-    // Each of the seven Plan 488 invariants needs an executable probe that
+    // Each of the seven profile invariants needs an executable probe that
     // fails when the invariant is broken. The probes below cover the three
     // that are not already covered by a dedicated test.
 

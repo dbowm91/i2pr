@@ -1,11 +1,11 @@
 //! Peer profile vocabulary: capacity tier, reachability state, and
 //! the bounded, explainable score.
 //!
-//! The Plan 103 store keeps a *flat* map of validated RouterInfos: every
+//! The validated-RouterInfo store keeps a *flat* map: every
 //! retained peer is equal, a peer that never answers is indistinguishable
 //! from one that was never tried, and nothing records which peers are worth
-//! building a tunnel through. Plan 488 layers a **profile** over that map so
-//! the later participation phases (489–494) have honest selection inputs.
+//! building a tunnel through. This module layers a **profile** over that map so
+//! later participation phases have honest selection inputs.
 //!
 //! Three properties matter here:
 //!
@@ -44,7 +44,7 @@ pub const SCORE_CREDIT_ANSWERED: u16 = 400;
 /// not hold the requested record.
 ///
 /// This credit is deliberately larger than any penalty a single failed
-/// request can apply, because Plan 488 requires that *a peer that answered
+/// request can apply, because the ranking contract requires that *a peer that answered
 /// without having the data ranks above a peer that did not answer at all*.
 pub const SCORE_CREDIT_ANSWERED_EMPTY: u16 = 150;
 
@@ -287,7 +287,7 @@ impl ProfileState {
     /// Whether the state records that the peer did answer the router.
     ///
     /// A peer that answered — even with a negative reply — is demonstrably
-    /// alive, which is exactly the distinction Plan 488 requires between
+    /// alive, which is exactly the distinction the ranking contract draws between
     /// "tried and did not answer" and "tried and refused".
     pub const fn is_responsive(self) -> bool {
         matches!(self, Self::Answered | Self::AnsweredEmpty | Self::Refused)

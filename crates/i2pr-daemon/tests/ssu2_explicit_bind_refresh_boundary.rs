@@ -1,4 +1,4 @@
-//! 'S guard -- the router must keep its own bound address counted as
+//! The guard -- the router must keep its own bound address counted as
 //! reachability evidence.
 //!
 //! Made the router record its **own** bound sockets as the
@@ -49,7 +49,7 @@ const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const PREDECESSOR_GUARD: &str =
     "crates/i2pr-daemon/tests/ssu2_explicit_bind_corroboration_boundary.rs";
 
-/// The transport's tracker's public surface, exactly as Plan 530 left it.
+/// The transport's tracker's public surface, exactly as it stands.
 ///
 /// Adds **no** method to the tracker: the re-assertion *records* into
 /// the tracker through the method the transport already offers.
@@ -689,7 +689,7 @@ fn check_the_transports_model_is_untouched(reachability: &str) -> Option<String>
     }
 
     // The tracker gains **no** method: its public surface is exactly the
-    // eight Plan 530 left.
+    // eight methods it has.
     let Some(methods) = impl_public_methods(&code, "impl ReachabilityTracker") else {
         return Some("the transport's reachability tracker is absent".to_owned());
     };
@@ -846,7 +846,7 @@ fn every_re_assertion_is_counted() {
     assert_eq!(reason, None, "{reason:?}");
 }
 
-/// 'S guard stays in force.
+/// The guard stays in force.
 ///
 /// This plan changes the runtime's recorder's **neighbour**, not the
 /// recorder, so the predecessor's guard must still be present and must still

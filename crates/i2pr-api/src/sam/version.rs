@@ -1,6 +1,6 @@
 //! SAM v3 version negotiation.
 //!
-//! Advertises the qualified SAM V3 range **3.1–3.3**. The
+//! The server advertises the qualified SAM V3 range **3.1–3.3**. The
 //! parser rejects malformed, signed, overflowing, extra-component,
 //! empty, or whitespace-contaminated version strings. Negotiation
 //! returns the highest mutually supported version from the explicit
@@ -13,7 +13,7 @@ const SUPPORTED_MAJOR: u16 = 3;
 
 /// The minimum version the server advertises for the Milestone 7 baseline.
 pub const MIN_SUPPORTED_VERSION: SamVersion = SamVersion::const_new(3, 1);
-/// The maximum version the server advertises after Plan 368 qualification.
+/// The maximum version the server advertises.
 pub const MAX_SUPPORTED_VERSION: SamVersion = SamVersion::const_new(3, 3);
 
 /// A typed SAM protocol version.
@@ -202,7 +202,7 @@ pub fn negotiate_with_server_range(
 }
 
 /// Whether the supplied version is within the server's advertised
-/// range after the complete Plan 368 SAM 3.3 acceptance matrix passes.
+/// range.
 pub fn is_advertised(version: SamVersion) -> bool {
     version.major() == SUPPORTED_MAJOR
         && version >= MIN_SUPPORTED_VERSION

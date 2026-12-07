@@ -1,4 +1,4 @@
-//! 'S guard -- the router must build a tunnel toward the peer it
+//! The guard -- the router must build a tunnel toward the peer it
 //! reached through the relay.
 //!
 //! Gave the requester an authenticated session with the peer it

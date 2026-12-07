@@ -1,6 +1,6 @@
-//! 'S guard -- the router's reachability has one owner and one reader.
+//! The guard -- the router's reachability has one owner and one reader.
 //!
-//! Before this plan the router's reachability had **two** trackers: the
+//! The router's reachability used to have **two** trackers: the
 //! runtime owned one and the product read it, and the peer-relay service
 //! owned another that **nothing** read. Every contradicting signal was
 //! written into the second one, so the tracker the product read could only
@@ -533,9 +533,9 @@ fn check_no_new_key_and_no_infrastructure(runtime: &str, config: &str) -> Option
             ));
         }
     }
-    // The plan's own new runtime code must add no task, no timer and no
+    // The lane's own new runtime code must add no task, no timer and no
     // listener. The runtime crate as a whole legitimately owns both, so
-    // the check is scoped to the code this plan added.
+    // the check is scoped to the code this lane added.
     for needle in [
         "pub fn note_observed_external_address(&self",
         "fn note_observed_external_address_locked(",

@@ -1,8 +1,8 @@
 //! Milestone 6 final evidence and transactional closure:
 //! layer-isolated replay trajectories and transactional send evidence.
 //!
-//! Each trajectory below targets one Plan 132 acceptance criterion. The
-//! historical Plan 131 trajectory file remains in the repository for
+//! Each trajectory below targets one acceptance criterion. The
+//! historical earlier trajectory file remains in the repository for
 //! audit; the present file replaces its three replay-layer legs with
 //! artifact-preserving tests that drive the *exact* retained bytes
 //! into the *intended* rejection boundary:
@@ -373,8 +373,8 @@ fn obep_actions(sender: &Side, plan: &OutboundDeliveryPlan) -> Vec<RouterDeliver
 }
 
 /// Generates the inbound tunnel cells for one router delivery using a
-/// caller-supplied deterministic RNG seed. Plan 132 §5 B0 exposes
-/// this seam so tests can capture the *exact* inbound cell bytes once
+/// caller-supplied deterministic RNG seed. The seam exists so tests
+/// can capture the *exact* inbound cell bytes once
 /// and replay them deterministically — no resealing, no regen.
 fn make_inbound_cells<R: CryptoRng + RngCore>(
     ibgw: &InboundGatewayRole,

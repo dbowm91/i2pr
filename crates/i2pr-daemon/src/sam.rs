@@ -9,7 +9,7 @@
 //! - one router-local [`DestinationRegistry`] for the underlying
 //!   `DestinationRuntime` instances;
 //! - the per-destination [`i2pr_client::streaming::StreamingManager`]
-//!   pool used by the stream path and Plan 139 forward bridge;
+//!   pool used by the stream path and forward bridge;
 //! - the supervised child scope that owns per-connection tasks;
 //! - the shutdown deadline.
 //!
@@ -526,7 +526,7 @@ impl SamServiceState {
 
     /// Returns (or lazily creates) the outbound-signal
     /// [`tokio::sync::Notify`] associated with the supplied
-    /// destination. The Plan 147 per-destination driver task
+    /// destination. The per-destination driver task
     /// `await`s on this handle; `send_data_segment` and
     /// `deliver_outbound` call [`Self::notify_outbound_signal`].
     pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
@@ -647,7 +647,7 @@ impl SamServiceState {
         }
     }
 
-    /// Installs the §8 deterministic delivery fault profile.
+    /// Installs the deterministic delivery fault profile.
     /// Test-only: call before the listener starts serving. After
     /// startup, behavior-driving interactions must remain SAM TCP
     /// only; tests read back [`Self::fault_counters`] to prove each
@@ -1197,8 +1197,8 @@ impl SamServiceState {
         }
     }
 
-    /// Whether the session still owns a live SAM control socket
-    ///. Fail-closed `false` on lock failure. Read by the
+    /// Whether the session still owns a live SAM control socket.
+    /// Fail-closed `false` on lock failure. Read by the
     /// standalone last-stream cleanup so sessions with an open
     /// control socket survive zero-attachment gaps.
     pub(crate) fn control_socket_live(&self, session_id: &SamSessionId) -> bool {
@@ -2554,8 +2554,8 @@ async fn handle_connection(
 }
 
 /// Applies one `ConnectionDisposition` produced by
-/// `dispatch_command` to the per-connection loop state. Plan 485
-/// also tracks live SAM control sockets per session here: entering
+/// `dispatch_command` to the per-connection loop state. This state
+/// also tracks live SAM control sockets per session: entering
 /// `SessionControl` registers the socket, leaving it releases the
 /// registration, so a closed control socket never pins its session.
 fn apply_disposition(
@@ -2917,7 +2917,7 @@ async fn dispatch_command(
     }
 }
 
-/// Step 1 / Plan 149 §9: convert the STREAM CONNECT/ACCEPT
+/// Converts the STREAM CONNECT/ACCEPT
 /// `DispatchOutcome` into a `ConnectionDisposition`. On `StreamRawMode`
 /// the dispatcher writes the SAM `STREAM STATUS RESULT=OK` reply (and
 /// the authenticated peer Destination line for non-silent ACCEPT),
@@ -3141,7 +3141,7 @@ fn execute_naming_lookup(
         // Ordinary `.i2p` names consult the canonical address
         // book when the subsystem is active; session-registry and Base32
         // paths above always precede it. Inactive or absent stays
-        // KeyNotFound, exactly as before Plan 294. One trailing dot is
+        // KeyNotFound. One trailing dot is
         // the canonical DNS root marker and strips before the suffix
         // check (the owner canonicalizes identically).
         let bare = name.strip_suffix('.').unwrap_or(&name);
@@ -3265,7 +3265,7 @@ async fn execute_stream_connect(
     // Decode the supplied Destination for both legacy shapes.
     // ElGamal/type-0 Destinations carry filler, not the X25519 static key;
     // the active key is resolved via the local LS2 directory below.
-    // X25519/type-4 Destinations (pre-223) still carry the static directly
+    // X25519/type-4 Destinations still carry the static directly
     // for backwards compatibility with non-local remotes.
     let (target_destination_id, signing_public_key) =
         match streams::decode_destination_id_and_signing(&destination) {
@@ -3320,7 +3320,7 @@ async fn execute_stream_connect(
     // We never call the private `install_remote_lease_set2` from a test
     // here; the SAM service owns the local directory and only hands out
     // records it has validated itself. Unknown remote destinations skip
-    // this path entirely. Plan 223: the LS2 X25519 key is also the
+    // this path entirely. The LS2 X25519 key is also the
     // ECIES static for ElGamal Destinations.
     let local_resolution: Option<i2pr_netdb::ValidatedLeaseSet2> = match state
         .sam_destinations()
@@ -3421,7 +3421,7 @@ async fn execute_stream_connect(
         }
     };
 
-    // Drive StreamingManager::connect via the full Plan 129
+    // Drive StreamingManager::connect via the full
     // local delivery pump. The connect call returns a SYN; the
     // per-destination driver task drains the outbound queue into
     // the peer's bridge through `bridge_to_peer` once the SYN
@@ -3706,9 +3706,9 @@ fn syn_response_ingress_totals(
 /// feeds) inbound-SYN ingress counters separately, each as
 /// `(observed, accepted, rejected, rejected_decode,
 /// rejected_validation, rejected_signature, rejected_no_listener,
-/// rejected_backlog_full)` counts. The Plan 478 summed shape
-/// concealed a total instance miss for a full turn, so the summed
-/// shape is gone: the expiry receipt carries both instances and
+/// rejected_backlog_full)` counts. A summed shape
+/// concealed a total instance miss for a full turn, so it is gone:
+/// the expiry receipt carries both instances and
 /// the lane parser requires both. No stream ids, ports, hashes, or
 /// payload material cross this boundary.
 fn syn_ingress_per_instance(
@@ -4172,8 +4172,8 @@ pub(crate) struct AcceptDataPhaseCloseReceipt {
     /// but never became a packet.
     pub ack_transmitted: u64,
     /// Stage 2 negative control: acknowledgements the manager
-    /// *suppressed* by emitting `FLAG_NO_ACK`. Plan 487 WP1 removed
-    /// the suppression, so this must be zero; a non-zero value means
+    /// *suppressed* by emitting `FLAG_NO_ACK`. The suppression is gone,
+    /// so this must be zero; a non-zero value means
     /// the receiver-ACK contract regressed.
     pub ack_no_ack_emitted: u64,
     /// Stage 3 — **ACK egress sent**: acknowledgements that reached

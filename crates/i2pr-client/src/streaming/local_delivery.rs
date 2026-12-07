@@ -10,9 +10,9 @@
 //! ```text
 //! TransportSendRequest
 //!  -> StreamingDestinationAdapter::send
-//!       -> canonical ECIES Garlic envelope ()
+//!       -> canonical ECIES Garlic envelope
 //!  -> sender outbound tunnel data plane
-//!  -> Plan 129 authenticated-router-link-bypassed-local-seam
+//!  -> authenticated-router-link-bypassed-local-seam
 //!  -> receiver inbound chain (IBGW -> participant -> endpoint)
 //!  -> DestinationDispatcher
 //!  -> StreamingDestinationAdapter::receive
@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The pump is **not** a substitute for the production router
-//! delivery layer. It exists so Plan 143 and the SAM STREAM
+//! delivery layer. It exists so the SAM STREAM
 //! production path can exercise the same destination/garlic/
 //! LS2/Streaming stack the broader router uses, without needing
 //! live NTCP2/SSU2 transport. Independent-router interoperability
@@ -75,12 +75,12 @@ const IBGW_CELL_RNG_SEED: u64 = 0x05EA_11B5;
 /// Typed errors surfaced by the local delivery pump.
 #[derive(Debug)]
 pub enum LocalDeliveryError {
-    /// The Plan 122 outbound composer rejected the request.
+    /// The outbound composer rejected the request.
     Send(SendError),
     /// The sender-side outbound tunnel data plane reported a
     /// typed failure.
     Tunnel(TunnelRoleError),
-    /// The Plan 129 OBEP path produced no post-OBEP action
+    /// The OBEP path produced no post-OBEP action
     /// (typically because every outbound cell was a duplicate).
     NoObepAction,
     /// The receiver-side dispatcher has no queued application
@@ -180,9 +180,9 @@ impl std::fmt::Display for ReconstructError {
 
 impl std::error::Error for ReconstructError {}
 
-/// Outcome of one [`deliver`] call. Plan 143 threads the
-/// per-stream driver through this surface so every application
-/// byte crosses the same Plan 129 destination stack in both
+/// Outcome of one [`deliver`] call. The per-stream driver is threaded
+/// through this surface so every application
+/// byte crosses the same destination stack in both
 /// directions.
 #[derive(Debug)]
 pub enum LocalDeliveryOutcome {
@@ -233,7 +233,7 @@ pub struct LocalDeliveryReceiver<'a> {
     /// The receiver's routing pipeline (mutable so install of
     /// the validated remote LeaseSet2 is recorded).
     pub routing: &'a mut DestinationRouting,
-    /// The receiver's StreamingManager. The Plan 129 mirror
+    /// The receiver's StreamingManager. The mirror
     /// manager that handles inbound SYN observations and data
     /// traffic for established receiver-side streams.
     pub streaming: &'a mut StreamingManager,
@@ -243,8 +243,8 @@ pub struct LocalDeliveryReceiver<'a> {
     /// carry no connection state.
     pub datagrams: &'a mut crate::datagram::DatagramManager,
     /// Optional receiver-side canonical outbound StreamingManager
-    /// that owns the outbound SYN trackers (Plan 129 §3, Plan 144
-    /// §3: the SYN response must reach the *same* StreamingManager
+    /// that owns the outbound SYN trackers (the SYN response must
+    /// reach the *same* StreamingManager
     /// that issued the SYN, since the outbound connection state
     /// — including `outbound_by_stream` — lives there). When `Some`
     /// the delivery path peeks the streaming packet header; a SYN
@@ -399,7 +399,7 @@ fn drive_to_dispatch<R: CryptoRng + RngCore>(
     )?;
 
     // 4. Dispatch the Garlic envelope through the receiver's
-    //    authenticated dispatcher. The Plan 127 binding order is
+    //    authenticated dispatcher. The New Session binding order is
     //    the single integration point — no plaintext Streaming
     //    bytes cross any seam.
     let outcome = receiver.dispatcher.dispatch_garlic_envelope(
@@ -470,7 +470,7 @@ fn drain_single_to_streaming(
     let local_destination_hash_bytes: [u8; 32] = *receiver.identity.id().as_hash().as_bytes();
     // A single-composed delivery routes at most one payload: pop
     // exactly once so any foreign multi-data message's extra cloves
-    // linger for subsequent drains, exactly as before Plan 296.
+    // linger for subsequent drains, unchanged.
     let payload = receiver
         .dispatcher
         .pop_payload(receiver.identity.id())
@@ -537,7 +537,7 @@ fn feed_one_payload(
     local_destination_hash_bytes: [u8; 32],
 ) -> Result<FedPayload, LocalDeliveryError> {
     // Peek the streaming packet header to route the packet to the
-    // correct StreamingManager. Plan 144 §3: the streaming manager
+    // correct StreamingManager. The streaming manager
     // that issued the outbound SYN owns the outbound connection
     // state (including `outbound_by_stream`). A SYN response must
     // therefore land on the *canonical* outbound manager, not on

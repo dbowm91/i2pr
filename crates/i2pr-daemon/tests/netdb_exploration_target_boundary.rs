@@ -1,10 +1,10 @@
-//! 'S structural guard for the live exploratory request's target.
+//! Structural guard for the live exploratory request's target.
 //!
 //! Landed the live NetDB discovery spine, but the request it sent
-//! was aimed wrongly: the live path picked the **lowest-hash** floodfill
+//! The live NetDB discovery spine landed, but the request it sent
 //! advertiser in the flat store and sent the request to it, so every
 //! exploration asked the **same** peer. The routing table's closest-first
-//! selection -- the mechanism Plan 489 built and Plan 513 gave a reader --
+//! selection -- the mechanism the routing table already had, now given a live reader --
 //! was not consulted on that path at all. And `netdb.exploration_enabled`
 //! was read by **nothing**, so the exploration ran whenever the routing
 //! table was on.
@@ -480,7 +480,7 @@ fn check_the_switch_gates_the_exploration_only(source: &str) -> Option<String> {
 ///
 /// The key must be read out of the configuration and carried into the
 /// participation owner. A key that is parsed and never read is the defect
-/// this plan fixes.
+/// this rule fixes.
 fn check_the_configuration_key_is_consumed(source: &str) -> Option<String> {
     let Some(body) = item_body(
         source,

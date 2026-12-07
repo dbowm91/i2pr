@@ -324,8 +324,8 @@ impl EciesSessionManager {
     /// Owns the unambiguous precedence:
     ///
     /// 1. a retained New Session Reply context (the first reply to
-    ///    an accepted inbound bound New Session must ride the Plan
-    ///    126 reply window, never an unrelated fresh handshake),
+    ///    an accepted inbound bound New Session must ride the retained
+    ///    reply window, never an unrelated fresh handshake),
     /// 2. a live paired Existing Session outbound tag set,
     /// 3. otherwise a fresh bound New Session handshake.
     pub fn planned_outbound_form(
@@ -391,7 +391,7 @@ impl EciesSessionManager {
         let _ = local_id;
         let _ = remote_hash;
         // Precedence 1: the first reply to a bound New Session uses
-        // the retained Plan 126 reply context, never a fresh New
+        // the retained reply context, never a fresh New
         // Session merely because no Established Session slot exists.
         if self
             .provisional_responders

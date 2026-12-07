@@ -1,6 +1,6 @@
 //! ECIES-X25519-AEAD-Ratchet Garlic payload block codec.
 //!
-//! Owns the bounded structural codec for the ECIES
+//! This module owns the bounded structural codec for the ECIES
 //! payload block sequence the new-session and existing-session
 //! Garlic messages carry. The module is strictly structural: it
 //! does no cryptography, owns no session state, and does not
@@ -28,10 +28,10 @@
 //! - `Padding` (block type `254`): bounded opaque padding that must
 //!   be last when present.
 //! - `Options` (block type `5`) is parsed but its body is rejected
-//!   unless the caller explicitly accepts it; Plan 121 §4 forbids
+//!   unless the caller explicitly accepts it; the codec forbids
 //!   silently defaulting unsupported options.
 //!
-//! Note: the original Plan 121 codec used block type `1`
+//! Note: the original codec used block type `1`
 //! for `Garlic Clove` (and `2` for `Options`), which matched an
 //! early implementation draft but does not match the published I2P
 //! ECIES specification. exact-pinned i2pd 2.61.0 rejects block type
@@ -51,8 +51,8 @@ use crate::codec::{CodecError, DecodeCursor, decode_exact, encode_to_vec};
 /// the sealed new-session payload fits inside one I2NP message.
 pub const MAX_ECIES_PAYLOAD_BYTES: usize = 65_507;
 
-/// Maximum number of blocks in a single ECIES payload. Plan 121 §4
-/// requires an explicit block-count ceiling; this cap is more than
+/// Maximum number of blocks in a single ECIES payload. An explicit
+/// block-count ceiling is required; this cap is more than
 /// enough for the ordinary destination traffic path.
 pub const MAX_ECIES_PAYLOAD_BLOCKS: usize = 64;
 
@@ -71,7 +71,7 @@ pub const BLOCK_TYPE_GARLIC_CLOVE: u8 = 11;
 /// `geti2p.net/spec/ecies#blocks` and exact-pinned i2pd 2.61.0).
 pub const BLOCK_TYPE_OPTIONS: u8 = 5;
 /// The `Termination` block type reserved by the I2P ECIES
-/// specification. Plan 121 does not implement it; the codec rejects
+/// specification. The codec does not implement it; it rejects
 /// any received block.
 pub const BLOCK_TYPE_TERMINATION: u8 = 4;
 /// The `Ack Request` ECIES payload block type (`9`, per
@@ -87,7 +87,7 @@ pub const BLOCK_TYPE_ACK_REQUEST: u8 = 9;
 /// The `Padding` ECIES payload block type.
 pub const BLOCK_TYPE_PADDING: u8 = 254;
 /// The `MessageNumbers` block type optionally required by the I2P
-/// ECIES specification. Plan 121 §1 defers it; the codec rejects
+/// ECIES specification. The codec defers it and rejects
 /// any received block.
 pub const BLOCK_TYPE_MESSAGE_NUMBERS: u8 = 224;
 
@@ -101,12 +101,12 @@ pub enum EciesPayloadBlock {
     /// Bounded opaque padding; must be the last block when present.
     Padding(Vec<u8>),
     /// Reserved I2P ECIES Options block; the codec rejects every
-    /// body until Plan 121 §4 explicitly opts in to a specific
+    /// body until the API explicitly opts in to a specific
     /// options subset.
     Options,
-    /// I2P ECIES Ack Request block; parsed and skipped (Plan 213
-    /// corrective). The body is intentionally not retained: delivery
-    /// confirmation stays the Streaming layer's job.
+    /// I2P ECIES Ack Request block; parsed and skipped. The body is
+    /// intentionally not retained: delivery confirmation stays the
+    /// Streaming layer's job.
     AckRequest,
 }
 
@@ -127,7 +127,7 @@ pub struct GarlicCloveBlock {
     pub message: Vec<u8>,
 }
 
-/// The typed Garlic delivery-instruction variants Plan 121
+/// The typed Garlic delivery-instruction variants the codec
 /// supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GarlicDelivery {
@@ -699,8 +699,8 @@ mod tests {
     }
 
     // The following negative tests exercise the public ECIES
-    // payload block parser against the adversarial cases Plan 121
-    // §14 enumerates.
+    // payload block parser against the adversarial cases the I2P ECIES
+    // specification enumerates.
 
     #[test]
     fn oversized_payload_is_rejected() {

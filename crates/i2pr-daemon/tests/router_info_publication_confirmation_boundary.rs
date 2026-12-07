@@ -1,6 +1,6 @@
-//! 'S structural guard for the publication's **acknowledgement**.
+//! Structural guard for the publication's **acknowledgement**.
 //!
-//! Until this plan the router published its own RouterInfo and learned
+//! The router used to publish its own RouterInfo and learned
 //! only that the **transport accepted the message**. It never learned that
 //! the **network holds** the record. The correlator minted a reply token,
 //! recorded it, documented that the peer would correlate the

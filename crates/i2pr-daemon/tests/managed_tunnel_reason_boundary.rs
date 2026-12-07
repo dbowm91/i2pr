@@ -8,7 +8,7 @@
 //!
 //! 1. **The class was lost.** Every `ServiceTunnelError::InvalidConfig`
 //!    detail collapsed into one static label, so a rejection could not
-//!    be attributed. Plan 510 classifies the detail into a **value-free
+//!    be attributed. The classifier keys the detail into a **value-free
 //!    class** by a pinned marker list.
 //! 2. **The path was untested under load.** The staging path had no
 //!    load-sensitive lane at all, so a load-sensitive race had nothing

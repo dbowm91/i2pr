@@ -692,7 +692,7 @@ fn rule_the_wrapper_owns_the_expiry_semantics(tree: &Landed) -> Option<String> {
             return Some(violation);
         }
     }
-    // 'S dispatch-order guard anchors on the literal
+    // The dispatch-order guard anchors on the literal
     // `creator_builds.contains` inside `fn dispatch_build_body`. The rule
     // asserts the same anchor, so a change that would break that guard is
     // reported here first.
@@ -1093,7 +1093,7 @@ fn the_wrapper_rule_fires_when_the_membership_test_ignores_the_expiry() {
     );
 }
 
-/// Rule 11's second inverted probe: dropping the literal that Plan 492's
+/// Rule 11's second inverted probe: dropping the literal that the
 /// dispatch-order guard anchors on must fire the rule.
 #[test]
 fn the_wrapper_rule_fires_when_the_plan_492_anchor_is_dropped() {

@@ -7,8 +7,7 @@
 //! `start_paused = true` and `Duration::MAX` timeouts so the paused
 //! harness cannot race a finite deadline.
 //!
-//! Covers the full message/data-plane trajectory described in
-//! `plans/implementation/i2cp/168-m9-i2cp-message-data-plane.md`:
+//! Covers the full message/data-plane trajectory:
 //!
 //! - SendMessage / SendMessageExpires validation, expiration horizons,
 //!   flag semantics, per-session outbound slot accounting;
@@ -825,7 +824,7 @@ async fn unknown_destination_does_not_deliver_inbound() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn gzip_constants_remain_stable() {
-    // The Plan 168 §3 payload format is pinned: the 10-byte gzip
+    // The payload format is pinned: the 10-byte gzip
     // header is fixed, the magic bytes are exact, and the deflate
     // method constant must match the Java reference. Verify them
     // here so future changes cannot accidentally break the header.
@@ -844,7 +843,7 @@ async fn gzip_constants_remain_stable() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn message_outcome_acceptance_is_honest() {
-    // The Plan 168 §4 status mapping must never overclaim end-to-end
+    // The status mapping must never overclaim end-to-end
     // delivery: the only success-class outcome in the bounded
     // vocabulary is `Accepted`, which corresponds to local queue
     // acceptance. This test exercises every non-`Accepted` outcome

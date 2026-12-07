@@ -1,6 +1,6 @@
 //! Static boundary guard for the destination-role tunnel liveness.
 //!
-//! 'S F3 recorded that the destination inbound pool has no
+//! Finding F3 recorded that the destination inbound pool has no
 //! transit-hop failure detection: a dead transit hop is invisible to the
 //! router until the tunnel expires, so a destination whose tunnels die with a
 //! hop is not replenished until the lease expires.
@@ -55,7 +55,7 @@
 //! 9. **The exploratory composition keeps its same-peer precondition.** The
 //!    body of `compose_liveness_probe` must still contain
 //!    `gateway != outbound_first_hop`. Without it, the exploratory
-//!    contract changes under this plan.
+//!    contract changes.
 //! 10. **The exploratory population is unchanged.** The body of
 //!     `exploratory_liveness_pairs` must not mention a destination role.
 //!     Without it, the exploratory population and the destination population
@@ -78,8 +78,8 @@
 //!     reaction, and a local condition could be written into a peer.
 //! 14. **the guard and lane are byte-identical.** Their SHA-256
 //!     digests are pinned. Without it, a successor could quietly rewrite the
-//!     predecessor's guard and this plan's "the exploratory role is
-//!     unchanged" claim would be unverifiable.
+//!     predecessor's guard and the "the exploratory role is unchanged"
+//!     claim would be unverifiable.
 //! 15. **The lane is present, bounded and sleep-free.** The lane file must
 //!     exist and must not sleep.
 //!
@@ -122,7 +122,7 @@ use sha2::{Digest, Sha256};
 /// pins that the exploratory one still does.
 const SAME_PEER_PRECONDITION: &str = "gateway != outbound_first_hop";
 
-/// The proven-pair gate, exactly as Plan 504 spells it.
+/// The proven-pair gate, exactly as the transport states it.
 ///
 /// The gate is `pair.proven && pair.consecutive_failures >= threshold`. Weakening
 /// it to `pair.consecutive_failures >= threshold` — tearing down a pair that
@@ -131,8 +131,8 @@ const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 
 /// The pinned SHA-256 digests of the guard and lane.
 ///
-/// 'S rule was that the exploratory role's behaviour is unchanged by
-/// this plan. The digests make that claim checkable rather than asserted.
+/// The rule is that the exploratory role's behaviour must not change. The
+/// digests make that claim checkable rather than asserted.
 const PLAN_504_GUARD_SHA256: &str =
     "b06df9204c51b93707d7f7fc449a409d46d35bbf75eae715372fe34ccf6406f0";
 const PLAN_504_LANE_SHA256: &str =

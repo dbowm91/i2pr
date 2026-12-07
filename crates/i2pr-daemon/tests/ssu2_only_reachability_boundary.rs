@@ -1,4 +1,4 @@
-//! 'S guard — an SSU2-only router can prove its own reachability,
+//! The guard — an SSU2-only router can prove its own reachability,
 //! and a re-dated dual-transport record is installable.
 //!
 //! The lane proves the **behaviour**. This guard proves the **shape**, and
@@ -77,7 +77,7 @@ const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6
 /// The workspace lock, byte for byte.
 const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
 
-/// The inventory surface this plan owns.
+/// The inventory surface this lane owns.
 const PLAN547_SURFACE: &str = "ssu2.ssu2-only-reachability";
 
 fn workspace_root() -> PathBuf {
