@@ -1,0 +1,144 @@
+# 567 — Daemon decomposition
+
+Status: registered
+
+## Objective
+
+Make the largest daemon modules reviewable by extracting ownership-seamed submodules and
+replacing repetitive option parsing with a descriptor table, with no behaviour change.
+
+## Why ready
+
+Function boundaries and repetition counts are measured; the daemon's test suites already pin
+the observable behaviour (wire replies, error strings, config defaults); no interface dependency.
+
+## Current implementation evidence
+
+| Site | Size | Defect |
+| --- | --- | --- |
+| `lib.rs:4106` `register_ssu2_service` | 2,288 lines | god function spanning bind, handshake, timers, supervision |
+| `i2pcontrol_tunnels.rs:1231` `build_control_spec_with_filter_root` | 1,657 lines | per-option match/parse/map-err repeated ~25 times |
+| `service_product.rs:8297` `provision_all_service_router_material` | 1,021 lines | provisioning phases interleaved |
+| `service_product.rs:4650,6481,5866,9871` | 596/488/423/387 | further unreviewable units |
+| `sam.rs:3214` `execute_stream_connect` | 467 lines | resolve/dial/handshake phases in one body |
+
+- `service_product.rs:552` re-implements `i2pr_proto::base32_encode` (defined at
+  `crates/i2pr-proto/src/common/base32.rs:190`) and uses it at `:3189`; the proto helper is used
+  elsewhere in the daemon.
+- `sam.rs:532,544,561,593` are two near-identical get-or-create `Notify` lookup pairs, fanned
+  out at `:3476,4542,4798,4952,5169`.
+- `config.rs:2954,3655,3964` repeat the default-fill/bound-check shape.
+- String-typed identifiers validated late: `service_tunnels.rs:163,373`,
+  `i2pcontrol_tunnels.rs:3323`, `service_product.rs:542`, `config.rs:1826,2073`.
+- Errors stringified at construction (`Provisioning(error.to_string())` and siblings) so callers
+  cannot match the source; only substring tests exist.
+
+## Invariants that must not regress
+
+- No wire reply, method name, stage label, failure class, counter name, config default, or error
+  `Display` string that an evidence lane pins may change.
+- No listener binding, loopback default, or authorization decision moves.
+- No new dependency and no Tokio use outside the existing owner boundaries.
+- Splitting a function must not change task ownership, cancellation, or readiness signalling.
+
+## Scope
+
+In: `crates/i2pr-daemon/src/{lib,i2pcontrol_tunnels,service_product,service_tunnels,sam,config}.rs`
+and new submodules under those paths.
+
+Out: `i2pr-runtime`, transports, library crates (568), and any protocol semantics.
+
+## Required production changes
+
+Module extraction and type changes only; observable behaviour identical.
+
+## Work packages
+
+0. **Behaviour census.** Record the public signatures, error `Display` strings, and normalized
+   config outputs for the touched modules from the existing tests. This snapshot is the
+   equivalence oracle for every later package.
+1. **Split `register_ssu2_service`.** Extract `ssu2_bind`, `ssu2_handshake`,
+   `ssu2_timers`, and `ssu2_supervision` builders behind narrow structs; `register_ssu2_service`
+   becomes wiring only. Target ≤300 lines for the entry point and ≤800 per new module.
+2. **Table-drive the I2PControl option parser.** One descriptor per option (name, type, setter,
+   bounds), one parse/validate loop. Keep every error string byte-identical; add a table test
+   that every option name round-trips.
+3. **Split provisioning.** Separate resolve, provision, publish, and replenish phases with
+   explicit input/output structs; move the base32 call to `i2pr_proto::base32_encode` and delete
+   the local encoder plus its characterization tests (or keep one round-trip test against the
+   proto helper).
+4. **Type the identifiers.** Introduce `SpecId` and `B32Label` newtypes validated at parse with
+   `AsRef<str>` for output; convert `destination_b32`, `filter`, and `theme` where the boundary
+   allows.
+5. **Structure the errors.** Add `#[from]`/typed variants for the stringified sources while
+   preserving `Display`; migrate call sites; keep the substring tests passing and add one
+   `matches!` test per new variant.
+6. **Collapse the SAM signal pairs.** One `signal_for(kind, id)` + `notify(kind, id)` keyed by a
+   small enum; update the five fan-out sites.
+7. **Apply 562's comment policy** to every file this plan touches.
+
+## Failure, cancellation, restart, contention
+
+Each package is independently compilable and revertible. Do not combine a split with a behaviour
+change: if a split exposes a defect, record it and fix it in its own commit.
+
+## Compatibility and migration
+
+No public API, config key, or wire change. Error `Display` text is compatibility surface because
+evidence scripts grep it; a changed string is a regression.
+
+## Required tests
+
+- `cargo test --locked -p i2pr-daemon --test sam_stream_self_composed -- --test-threads=1`
+- `cargo test --locked -p i2pr-daemon --test i2cp_message_data_plane -- --test-threads=1`
+- `cargo test --locked -p i2pr-daemon --test service_tunnels_local_roundtrip -- --test-threads=1`
+- `cargo test --locked -p i2pr-daemon --test destination_tunnel_unit -- --test-threads=1`
+- `cargo test --locked -p i2pr-daemon --test console_loopback -- --test-threads=1`
+- `cargo test --locked -p i2pr-daemon --test floodfill_controlled_lifecycle -- --test-threads=1`
+- The config tests and the I2PControl option table test added in WP2.
+
+## Exact verification commands
+
+```text
+cargo test --locked -p i2pr-daemon --test sam_stream_self_composed -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test i2cp_message_data_plane -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test service_tunnels_local_roundtrip -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test destination_tunnel_unit -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test console_loopback -- --test-threads=1
+cargo test --locked -p i2pr-daemon --test floodfill_controlled_lifecycle -- --test-threads=1
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+```
+
+Plus the routine floor.
+
+## Documentation updates
+
+`docs/architecture/i2pr-daemon.md`: module map updated for the new submodules and the single
+base32 path. No behaviour claims change.
+
+## Acceptance criteria
+
+1. `register_ssu2_service` ≤300 lines; every function touched by this plan ≤400 lines or carries
+   a recorded reason.
+2. Exactly one base32 encoder is reachable from the daemon.
+3. The I2PControl option table covers every accepted option, and every rejected option keeps its
+   exact error string.
+4. The behaviour census from WP0 is unchanged.
+5. All daemon suites and the routine floor pass.
+
+## Stop conditions
+
+Stop a split if the behaviour census changes and the difference cannot be explained without a
+protocol decision. A god function that resists extraction is a finding to record, not a reason
+to keep it.
+
+## Closure evidence required
+
+The WP0 census; per-package diffstat and test runs; the option table coverage; a before/after
+function-size table; the error-string comparison; the commit range.
+
+## Handoff notes
+
+Extract along existing ownership seams, not line counts. If two concerns share a cancellation
+scope, keep them in one module and split elsewhere; ownership is the constraint, size is the
+symptom.

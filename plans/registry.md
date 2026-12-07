@@ -304,6 +304,8 @@ The order is **substrate-first**, and it is not a preference. I2P's Kademlia key
 
 ## Active subsystem roadmaps
 
+- **Code quality (parallel)**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); seven registered plans (562–568) covering source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, and library idiom/panic hygiene. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.
+
 | Subsystem | Status | Roadmap | Current milestone | Dependencies or blockers |
 |---|---|---|---|---|
 | Core-router operational recovery | **474 blocked before owner gate; 476 blocked on executor and host pair; 473 exact-head CI passed / merge approval pending; 471 postbuild owner discrepancy remains; NTCP2 459/461/467–469 controlled passed** | `plans/subsystems/core-router-recovery-roadmap.md` | Plans 472 offline verifier and 473 PR review/integration gate; separate Plan 444 Java selection/store controls | No public capability/support claim or historical status rewrite; Plan 450 is Gate A only, Plan 453 is local SSU2 owner infrastructure, Plan 454 is enforcement/permit infrastructure only, and Plan 449 preflight does not satisfy Plan 431's two-host gate. |
@@ -570,6 +572,21 @@ instead.
 - **Plan 201 / Plan 247 Java full-router lane** — `retained-deferred-nonblocking-java-router-compatibility-debt-via-plan248`; latest diagnostic boundary Plan 247. Resume only by explicit plan.
 - **Plan 204 convergence record** — `retained-convergence-record-superseded-by-plan248-policy-reconciliation`; M10 authority remains Plan 215.
 - **Plan 205 SAM/helper pivot** — `retained-deferred-conditional-after-plan218-direct-i2cp-requalification`. Plan 229 remains on the direct stock-Java exploratory/client tunnel build path below SAM, so no SAM pivot is authorized.
+
+## Code quality program — registered 2026-12-07
+
+Audit: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md).
+Roadmap: [code-quality-roadmap](subsystems/code-quality-roadmap.md).
+
+| Plan | State | Implementation handoff | Dependency / observable outcome |
+| --- | --- | --- | --- |
+| 562 | **registered** | [source comment hygiene](implementation/code-quality/562-source-comment-hygiene.md) | Migrate the six comment-coupled guards first; zero non-allowlisted plan artifacts in source comments; new `check-comment-hygiene.py` |
+| 563 | **registered** | [guards fail closed](implementation/code-quality/563-guard-script-fail-closed-and-consolidation.md) | After 562; Tokio manifest rule live, `tools/` scanned, bash 4 declared in eight scripts, empty globs refused |
+| 564 | **registered** | [agent docs accuracy](implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | After 563; all published counts derived by `check-tooling-inventory.py`; `AGENTS.md` ≤330 lines |
+| 565 | **registered** | [skill accuracy](implementation/code-quality/565-skill-accuracy-and-leanness.md) | After 564; ≤1,200 skill lines, no plan-state mirrors, every cited path exists |
+| 566 | **registered** | [test harness](implementation/code-quality/566-test-harness-consolidation.md) | After 563; pin census before extraction; ≥5,000 test lines removed with coverage mapped |
+| 567 | **registered** | [daemon decomposition](implementation/code-quality/567-daemon-decomposition.md) | Applies 562's comment policy; `register_ssu2_service` ≤300 lines; one base32 encoder |
+| 568 | **registered** | [library idiom](implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | Independent; category-B panics zero in the scoped crates; typed error payloads |
 
 ## Recently closed work
 
