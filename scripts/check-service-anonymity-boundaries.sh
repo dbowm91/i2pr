@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 307 service-boundary matrix and leak regression checker.
+# Service-boundary matrix and leak regression checker.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

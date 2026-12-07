@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Router-console browser-security guard (Plan 357).
+# Router-console browser-security guard.
 #
 # This script enforces the invariants that keep the browser boundary
 # honest. It is a *strengthening* guard: fix the code, never weaken this

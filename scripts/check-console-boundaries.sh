@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Router-console boundary guard (Plan 356).
+# Router-console boundary guard.
 #
 # This script enforces the ownership rule that keeps the console substrate
 # decision checkable: the console crate owns the browser application and

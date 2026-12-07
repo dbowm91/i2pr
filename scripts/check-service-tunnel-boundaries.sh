@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Plan 180 §15 static service-tunnel boundary checker.
+# Static service-tunnel boundary checker.
 #
 # Reject the same M10 invariants `check-runtime-boundaries.sh` enforces
-# plus the Plan 180-specific additions: service-specific Garlic/I2NP
+# plus the service-tunnel-specific additions: service-specific Garlic/I2NP
 # construction, non-loopback targets in production config paths,
 # duplicate SAM-style raw byte pump reintroduction, and unbounded
 # Tokio channel/semaphore usage by omission.

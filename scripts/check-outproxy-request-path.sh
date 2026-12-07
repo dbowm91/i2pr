@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Plan 342 static guard: the I2P-routed outproxy request-path boundary.
+# Static guard: the I2P-routed outproxy request-path boundary.
 #
 # ## What this asserts, and why a static guard at all
 #
-# Plan 342 invariant 1 is "no path may contain a direct-clearnet capability,
-# **including failure paths**". The runtime proof for that is Plan 342's
+# Invariant 1 is "no path may contain a direct-clearnet capability,
+# **including failure paths**". The runtime proof for that is the
 # self-composed loopback lane, which is not in the tree yet. Until it is, this
 # guard pins the part that *is* structural rather than behavioural:
 #
@@ -23,7 +23,7 @@
 #      echoed, and is opened in exactly one place;
 #   6. a clearnet authority can reach the classifier at all: every
 #      request-target grammar parses under the tunnel's `TargetPolicy`, every
-#      pre-Plan-342 entry point is still a strict `.i2p`-only wrapper, and the
+#      pre-existing entry point is still a strict `.i2p`-only wrapper, and the
 #      policy comes from the provider registry rather than the options value;
 #   7. the forward path forwards the *clearnet* authority in `Host:` rather
 #      than the tunnel's own b32 destination, because after the handshake the

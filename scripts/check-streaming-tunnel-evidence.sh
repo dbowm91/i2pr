@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 193 — M6 i2pd mixed-router Streaming qualification
+# M6 i2pd mixed-router Streaming qualification
 # Streaming-tunnel evidence integrity checker.
 #
 # Verifies the streaming lane's fail-closed invariant:

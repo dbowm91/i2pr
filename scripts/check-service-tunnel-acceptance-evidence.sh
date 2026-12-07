@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Plan 199 / Plan 181 / Plan 211 — static evidence-integrity check
-# for the M10 service-tunnel external lane.
+# Static evidence-integrity check for the M10 service-tunnel external lane.
 #
 # Rejects known dangerous bookkeeping in
 # tests/integration/service-tunnels/run-independent.sh: required
@@ -9,7 +8,7 @@
 # clients, missing pin verification, or a remote-interop claim
 # without the qualification attempt. The sanctioned paths are:
 #   `record_guarded "<label>" "<detail>" "<rc>"` — records passed
-#   only for rc 0 (every §5 local row plus the shared rows);
+#   only for rc 0 (every local row plus the shared rows);
 #   `suite_row "<label>" "<test>" "<detail>"` — records passed only
 #   for suite rc 0 plus the row's own captured `test <name> ... ok`
 #   line (reconcile/resource rows);
@@ -20,7 +19,7 @@
 # literals are fail-closed and permitted only outside required
 # rows (required failures must flow through record_guarded).
 #
-# Guarded labels (Plan 181 §8 minus the two remote rows):
+# Guarded labels (the local set minus the two remote rows):
 #   m10-prerequisite-plans, m10-tool-pin-verification,
 #   m10-foundation-boundary-checks, m10-fixture-startup,
 #   m10-local-final-product, reconcile-rollback-local,
@@ -36,18 +35,18 @@
 #   irc-user-hostname-authenticated-destination, irc-ctcp-policy-local,
 #   external-clean-resource-baseline, unsupported-profile-ledger.
 #
-# Blocked labels (Plan 211 execution stop condition):
+# Blocked labels (execution stop condition):
 #   remote-independent-http-eepsite, remote-independent-irc-service.
 #
-# Plan 211 invariant: the positive M10 remote HTTP + IRC application
-# interop driver must exist, must fail closed when the exact-pinned
-# i2pd environment is absent, must never log peer key material,
-# must not auto-pass via a literal record call site, and must
-# build real enabled HttpClient + IrcClient specs (not an empty
+# Remote-interop invariant: the positive M10 remote HTTP + IRC
+# application interop driver must exist, must fail closed when the
+# exact-pinned i2pd environment is absent, must never log peer key
+# material, must not auto-pass via a literal record call site, and
+# must build real enabled HttpClient + IrcClient specs (not an empty
 # ServiceTunnelSet). The aggregate pass row must derive from the
-# documented Plan 211 §10 subfact rows the driver writes to its
-# evidence file (real system curl + real exact-pinned jaraco/irc
-# public API invocations); synthetic label injection through
+# documented subfact rows the driver writes to its evidence file
+# (real system curl + real exact-pinned jaraco/irc public API
+# invocations); synthetic label injection through
 # `record_remote_application_observation` or literal aggregate-row
 # pass assignments are insufficient and fail the check.
 #

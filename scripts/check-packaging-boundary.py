@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Plan 555: the packaging boundary.
+# The packaging boundary.
 #
 # Guards the three properties the packaged artifacts must keep:
 #

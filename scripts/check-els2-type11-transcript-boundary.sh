@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Plan 346 static guard: the ELS2 type-11 signature-profile boundary.
+# Static guard: the ELS2 type-11 signature-profile boundary.
 #
-# The correction in Plan 346 is only safe while the deployed Java/i2pd transcript stays
+# The type-11 correction is only safe while the deployed Java/i2pd transcript stays
 # confined to the encrypted-LeaseSet2 type-5 owner. Three things would silently undo it, and
 # none of them would fail a test on their own:
 #

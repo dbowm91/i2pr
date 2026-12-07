@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 077 static boundary check.
+# Static boundary check for the constrained-host execution lane.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
