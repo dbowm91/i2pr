@@ -224,7 +224,7 @@ mod tests {
         let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
         let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
         let now_seconds = 1_000_000u32;
-        let first_payload = crate::session::encode_new_session_payload(now_seconds, &data_clove(9))
+        let first_payload = crate::session::encode_new_session_payload(now_seconds, data_clove(9))
             .expect("first payload");
         let outbound = alice_session
             .encrypt_to_remote(

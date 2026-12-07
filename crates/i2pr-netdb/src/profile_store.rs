@@ -357,9 +357,9 @@ impl ProfileProjection {
         for record in &self.records {
             body.push_str(&encode_hex(record.key.as_bytes()));
             body.push(' ');
-            body.push_str(tier_label(record.tier));
+            body.push_str(record.tier.label());
             body.push(' ');
-            body.push_str(state_label(record.state));
+            body.push_str(record.state.label());
             body.push(' ');
             body.push_str(&record.score.to_string());
             body.push(' ');
@@ -583,7 +583,6 @@ fn parse_record(line: &str) -> Result<ProfileProjectionRecord, ProfileProjection
     })
 }
 
-const TIER_LABELS: [&str; 3] = ["high-capacity", "standard", "untracked"];
 const STATE_LABELS: [&str; 7] = [
     "never-tried",
     "answered",
@@ -594,49 +593,19 @@ const STATE_LABELS: [&str; 7] = [
     "unreachable",
 ];
 
-fn tier_label(tier: ProfileTier) -> &'static str {
-    match tier {
-        ProfileTier::HighCapacity => TIER_LABELS[0],
-        ProfileTier::Standard => TIER_LABELS[1],
-        ProfileTier::Untracked => TIER_LABELS[2],
-    }
-}
-
-fn state_label(state: ProfileState) -> &'static str {
-    match state {
-        ProfileState::NeverTried => STATE_LABELS[0],
-/// The wire form is '0' or '1', so the standard bool traits do not apply.
-        ProfileState::Answered => STATE_LABELS[1],
-        ProfileState::AnsweredEmpty => STATE_LABELS[2],
-        ProfileState::Refused => STATE_LABELS[3],
-        ProfileState::Misbehaving => STATE_LABELS[4],
-        ProfileState::Unanswered => STATE_LABELS[5],
-        ProfileState::Unreachable => STATE_LABELS[6],
-    }
-}
-
 fn parse_tier(label: &str) -> Result<ProfileTier, ProfileProjectionError> {
-    match label {
-        "high-capacity" => Ok(ProfileTier::HighCapacity),
-        "standard" => Ok(ProfileTier::Standard),
-        "untracked" => Ok(ProfileTier::Untracked),
-        _ => Err(ProfileProjectionError::UnknownLabel { label: "tier" }),
-    }
+    label
+        .parse()
+        .map_err(|_| ProfileProjectionError::UnknownLabel { label: "tier" })
 }
 
 fn parse_state(label: &str) -> Result<ProfileState, ProfileProjectionError> {
-    match label {
-        "never-tried" => Ok(ProfileState::NeverTried),
-        "answered" => Ok(ProfileState::Answered),
-        "answered-empty" => Ok(ProfileState::AnsweredEmpty),
-        "refused" => Ok(ProfileState::Refused),
-        "misbehaving" => Ok(ProfileState::Misbehaving),
-        "unanswered" => Ok(ProfileState::Unanswered),
-        "unreachable" => Ok(ProfileState::Unreachable),
-        _ => Err(ProfileProjectionError::UnknownLabel { label: "state" }),
-    }
+    label
+        .parse()
+        .map_err(|_| ProfileProjectionError::UnknownLabel { label: "state" })
 }
 
+/// The wire form is '0' or '1', so the standard bool traits do not apply.
 fn bool_label(value: bool) -> &'static str {
     if value { "1" } else { "0" }
 }

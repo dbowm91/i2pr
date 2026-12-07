@@ -38,16 +38,19 @@ impl SamVersion {
     pub const fn minor(self) -> u16 {
         self.minor
     }
-
-    /// Renders the version as `MAJOR.MINOR`.
-    pub fn render(self) -> alloc::string::String {
-        alloc::format!("{}.{}", self.major, self.minor)
-    }
 }
 
 impl fmt::Display for SamVersion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl core::str::FromStr for SamVersion {
+    type Err = SamVersionParseError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        parse_version(input)
     }
 }
 
@@ -214,6 +217,13 @@ extern crate alloc;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_str_matches_display() {
+        let version = SamVersion::const_new(3, 2);
+        assert_eq!(version.to_string(), "3.2");
+        assert_eq!("3.2".parse::<SamVersion>().expect("parse"), version);
+    }
 
     #[test]
     fn parse_canonical_3_1() {

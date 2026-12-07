@@ -1072,7 +1072,7 @@ mod tests {
     fn handshake_ns_for_sender(sender: &mut Fixture, receiver: &mut Fixture, rng: &mut ChaCha8Rng) {
         let first = crate::session::encode_new_session_payload(
             NOW_SECONDS,
-            &crate::session::local_clove(NOW_SECONDS, 1, vec![0xCC; 8]),
+            crate::session::local_clove(NOW_SECONDS, 1, vec![0xCC; 8]),
         )
         .expect("first payload");
         let outbound = receiver

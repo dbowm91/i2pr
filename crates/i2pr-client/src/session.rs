@@ -872,16 +872,18 @@ pub enum EciesSessionError {
 pub fn decode_decrypted_payload(plaintext: &[u8]) -> Result<GarlicCloveBlock, EciesPayloadError> {
     let sequence = EciesPayloadSequence::decode(plaintext, plaintext.len(), false)
         .map_err(EciesPayloadError::Codec)?;
-    for block in sequence.blocks() {
-        if let EciesPayloadBlock::GarlicClove(clove) = block {
-            return Ok(clove.clone());
-        }
-    }
-    Err(EciesPayloadError::NoClove)
+    sequence
+        .into_blocks()
+        .into_iter()
+        .find_map(|block| match block {
+            EciesPayloadBlock::GarlicClove(clove) => Some(clove),
+            _ => None,
+        })
+        .ok_or(EciesPayloadError::NoClove)
 }
 
 /// Encode a Garlic Clove into the I2P ECIES payload block sequence.
-pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, EciesPayloadError> {
+pub fn encode_garlic_clove_payload(clove: GarlicCloveBlock) -> Result<Vec<u8>, EciesPayloadError> {
     let mut sequence = EciesPayloadSequence::empty();
     // Mandates a DateTime first block in a New
     // Session payload. Existing Session messages may omit the
@@ -889,7 +891,7 @@ pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, 
     // caller decides which case applies; the ECIES layer
     // itself does not insert a DateTime here.
     sequence
-        .push(EciesPayloadBlock::GarlicClove(clove.clone()))
+        .push(EciesPayloadBlock::GarlicClove(clove))
         .map_err(EciesPayloadError::Codec)?;
     sequence
         .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, false)
@@ -900,14 +902,14 @@ pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, 
 /// block followed by the supplied Garlic Clove.
 pub fn encode_new_session_payload(
     now_seconds: u32,
-    clove: &GarlicCloveBlock,
+    clove: GarlicCloveBlock,
 ) -> Result<Vec<u8>, EciesPayloadError> {
     let mut sequence = EciesPayloadSequence::empty();
     sequence
         .push(EciesPayloadBlock::DateTime(now_seconds))
         .map_err(EciesPayloadError::Codec)?;
     sequence
-        .push(EciesPayloadBlock::GarlicClove(clove.clone()))
+        .push(EciesPayloadBlock::GarlicClove(clove))
         .map_err(EciesPayloadError::Codec)?;
     sequence
         .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, true)

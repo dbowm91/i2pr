@@ -1522,7 +1522,7 @@ fn payload_marker(marker: u8) -> Vec<u8> {
         delivery: GarlicDelivery::Local,
         message: vec![marker; 12],
     };
-    encode_garlic_clove_payload(&clove).expect("encode clove")
+    encode_garlic_clove_payload(clove).expect("encode clove")
 }
 
 #[test]

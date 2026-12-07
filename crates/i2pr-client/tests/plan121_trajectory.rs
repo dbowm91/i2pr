@@ -70,7 +70,7 @@ fn i2np_body(seed: u8) -> Vec<u8> {
 
 fn local_payload(seed: u8) -> Vec<u8> {
     let clove = local_clove(NOW_SECONDS, 0x0001_0001, i2np_body(seed));
-    encode_new_session_payload(NOW_SECONDS, &clove).expect("payload")
+    encode_new_session_payload(NOW_SECONDS, clove).expect("payload")
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn plan_126_corrected_deterministic_local_trajectory() {
         delivery: GarlicDelivery::Local,
         message: i2np_body(0x99),
     };
-    let bob_payload = encode_garlic_clove_payload(&bob_clove).expect("bob payload");
+    let bob_payload = encode_garlic_clove_payload(bob_clove).expect("bob payload");
     let sealed_reply = seal_new_session_reply(
         &opened.responder,
         &bob_static_secret,

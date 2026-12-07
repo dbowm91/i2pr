@@ -933,7 +933,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
                 .map_err(SendError::Payload)?
         }
         PlannedOutboundForm::NewSessionReply | PlannedOutboundForm::ExistingSession => {
-            encode_new_session_payload(now_seconds, &data_clove).map_err(SendError::Payload)?
+            encode_new_session_payload(now_seconds, data_clove).map_err(SendError::Payload)?
         }
     };
     seal_wrap_and_forward(

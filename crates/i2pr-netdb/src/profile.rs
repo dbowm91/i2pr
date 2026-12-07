@@ -243,6 +243,29 @@ impl PartialOrd for ProfileTier {
     }
 }
 
+impl core::fmt::Display for ProfileTier {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl core::str::FromStr for ProfileTier {
+    type Err = UnknownProfileLabel;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "high-capacity" => Ok(Self::HighCapacity),
+            "standard" => Ok(Self::Standard),
+            "untracked" => Ok(Self::Untracked),
+            _ => Err(UnknownProfileLabel),
+        }
+    }
+}
+
+/// A label that does not name a known profile tier or state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnknownProfileLabel;
+
 /// The reachability state of a known peer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProfileState {
@@ -299,6 +322,29 @@ impl ProfileState {
             self,
             Self::Misbehaving | Self::Unanswered | Self::Unreachable
         )
+    }
+}
+
+impl core::fmt::Display for ProfileState {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl core::str::FromStr for ProfileState {
+    type Err = UnknownProfileLabel;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "never-tried" => Ok(Self::NeverTried),
+            "answered" => Ok(Self::Answered),
+            "answered-empty" => Ok(Self::AnsweredEmpty),
+            "refused" => Ok(Self::Refused),
+            "misbehaving" => Ok(Self::Misbehaving),
+            "unanswered" => Ok(Self::Unanswered),
+            "unreachable" => Ok(Self::Unreachable),
+            _ => Err(UnknownProfileLabel),
+        }
     }
 }
 

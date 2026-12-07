@@ -932,7 +932,7 @@ fn plan_127_ns_without_bundled_ls2_rejected() {
         delivery: GarlicDelivery::Local,
         message: b"no-ls2".to_vec(),
     };
-    let payload = encode_new_session_payload(NOW_SECONDS, &clove).expect("payload");
+    let payload = encode_new_session_payload(NOW_SECONDS, clove).expect("payload");
     let mut manager = EciesSessionManager::new(EciesSessionConfig::balanced());
     let mut rng = ChaCha8Rng::seed_from_u64(0x1270_0103);
     let outbound = manager

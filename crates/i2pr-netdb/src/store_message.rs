@@ -24,10 +24,18 @@ pub enum UnsolicitedStoreError {
     /// The `DatabaseStore` body carried a non-RouterInfo payload.
     #[error("unsolicited database store carried an unsupported payload type")]
     UnsupportedPayload,
-    /// The compressed RouterInfo payload exceeded the per-record
-    /// ceiling or was malformed.
-    #[error("router info decompression failed: {0}")]
-    Decompression(String),
+    /// The compressed RouterInfo payload was malformed or exceeded the
+    /// per-record ceiling. The source stays typed so a caller can match it.
+    #[error("router info decompression failed: {0:?}")]
+    Decompression(#[from] crate::lookup_action::DecompressionError),
+    /// The decompressed payload exceeded the post-decompression ceiling.
+    #[error("router info decompression failed: decompressed size {size} exceeds ceiling {ceiling}")]
+    DecompressedTooLarge {
+        /// Actual decompressed length.
+        size: usize,
+        /// Maximum decompressed length accepted.
+        ceiling: usize,
+    },
     /// The decompressed payload could not be parsed as a
     /// `RouterInfo`.
     #[error("router info decode failed: {0}")]
@@ -86,13 +94,12 @@ pub fn handle_unsolicited_databasestore(
             return Err(UnsolicitedStoreError::UnsupportedPayload);
         }
     };
-    let decompressed = decompress_router_info(&compressed)
-        .map_err(|error| UnsolicitedStoreError::Decompression(format!("{error:?}")))?;
+    let decompressed = decompress_router_info(&compressed)?;
     if decompressed.len() > MAX_DECOMPRESSED_ROUTER_INFO_BYTES {
-        return Err(UnsolicitedStoreError::Decompression(format!(
-            "decompressed size {} exceeds ceiling",
-            decompressed.len()
-        )));
+        return Err(UnsolicitedStoreError::DecompressedTooLarge {
+            size: decompressed.len(),
+            ceiling: MAX_DECOMPRESSED_ROUTER_INFO_BYTES,
+        });
     }
     let router_info = RouterInfo::decode(&decompressed, decompressed.len())?;
     let expected = RouterHash::from_hash(message.key);
@@ -264,6 +271,34 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, UnsolicitedStoreError::Decompression(_)));
+    }
+
+    #[test]
+    fn rejects_empty_compressed_payload_with_typed_source() {
+        let signer = bundle(0x831);
+        let validated = validate(&signer);
+        let mut store = RouterInfoStore::default();
+        let context = ValidationContext::new(Date::from_millis(1));
+        let message = DatabaseStoreMessage {
+            key: i2pr_proto::Hash::from_bytes(*validated.key().as_bytes()),
+            reply_token: 0,
+            reply_tunnel_id: None,
+            reply_gateway: None,
+            data: DatabaseStoreData::RouterInfoCompressed(
+                i2pr_proto::DeferredPayload::new(Vec::new(), 0).expect("payload"),
+            ),
+        };
+        let error = handle_unsolicited_databasestore(
+            &mut store,
+            &message,
+            UnsolicitedStorePolicy::Accept,
+            context,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            UnsolicitedStoreError::Decompression(crate::lookup_action::DecompressionError::Empty)
+        ));
     }
 
     #[test]

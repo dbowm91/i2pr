@@ -81,7 +81,7 @@ fn payload_for(marker: u8) -> Vec<u8> {
         delivery: GarlicDelivery::Local,
         message: vec![marker; 12],
     };
-    encode_garlic_clove_payload(&clove).expect("payload")
+    encode_garlic_clove_payload(clove).expect("payload")
 }
 
 fn encoded_new_session(outbound: &i2pr_client::EciesOutboundMessage) -> Vec<u8> {

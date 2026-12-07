@@ -327,6 +327,11 @@ impl EciesPayloadSequence {
         &self.blocks
     }
 
+    /// Consumes the sequence and returns its blocks.
+    pub fn into_blocks(self) -> Vec<EciesPayloadBlock> {
+        self.blocks
+    }
+
     /// Decodes one complete ECIES payload block sequence under the
     /// supplied hard ceiling. The decoder enforces:
     ///
