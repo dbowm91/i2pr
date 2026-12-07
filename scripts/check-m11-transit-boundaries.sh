@@ -337,7 +337,7 @@ def check_no_drift(script_path):
     for _, pattern, _ in PRODUCTION_RULES:
         if pattern not in shell:
             fail(f"pre-existing production scan was removed: {pattern!r}")
-    for anchor in ("// Plan 253 removes", "^[[:space:]]*//"):
+    for anchor in ("^[[:space:]]*//",):
         if anchor not in shell:
             fail(f"pre-existing production scan was removed: {anchor!r}")
 
@@ -1104,7 +1104,7 @@ fi
 # 1. The Plan 252 placeholder `forward_participant_layer` is
 #    removed; production daemon code must never introduce a
 #    no-op TunnelData transform helper.
-if rg -n -v '// Plan 253 removes' "$production_src" | rg -n 'forward_participant_layer\b'; then
+if rg -n -v '^[[:space:]]*//' "$production_src" | rg -n 'forward_participant_layer\b'; then
     fail "production daemon code must not call forward_participant_layer; compose via TransitHopRegistration::process_tunnel_data"
 fi
 # 2. Production daemon code must use the runtime-neutral
