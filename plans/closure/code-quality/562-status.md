@@ -35,7 +35,11 @@ the allowlist, and the allowlist is **empty**. The checker is registered in
   `Plan NNN's` possessives and `the Plan NNN X` shapes are rewritten into the
   constraint they stood for; the mechanical pass ran twice, the second time after
   the tokenizer's line-drift defect was fixed.
-- **The comment-coupled guard (WP1).** `check-m6-mixed-router-acceptance-evidence.sh`
+- **The comment-coupled guards (WP1).** The plan said six; the tree had **two**, and both were found by running the source-grep guards rather than by reading them.
+
+  **`check-m11-transit-boundaries.sh`** forbids `forward_participant_layer` in production daemon code and excluded exactly one comment by its plan provenance (`// Plan 253 removes`). The sweep rewrote that comment, the exclusion stopped matching, and the guard fired on the comment that *documents* the removal. The rule now excludes comment lines, because it is about calls: a comment can neither satisfy nor violate it. The guard keeps its nine controls, including the positive control that a code occurrence fires, and its mirror control that the shell rule and the Python mirror agree.
+
+  **The m6 guard** below. `check-m6-mixed-router-acceptance-evidence.sh`
   extracted four section ranges with an `awk` pattern that matched the plan
   provenance *inside* the delimiter comment. The sweep removed those delimiters
   and all four ranges came back empty — four violations, a real fail-closed
@@ -90,6 +94,26 @@ the allowlist, and the allowlist is **empty**. The checker is registered in
 | 4 | Pinned bytes identical | 38 pinned paths verified against their pinned digests; `Cargo.toml`, `Cargo.lock` and `specs/support.toml` unchanged |
 | 5 | Durable citations survive | `ADR`, `Proposal`, `RFC` and `specs/` are allowlisted and still present |
 | 6 | No invariant dropped | every rewrite keeps the constraint; the only deleted lines were pure provenance with no constraint |
+
+## Guard sweep — every source-grep guard, run
+
+The plan expected six comment-coupled guards. Reading them was not enough: they
+were found by running every source-grep guard in the floor and seeing which ones
+failed.
+
+| Guard | Result |
+| --- | --- |
+| `check-m6-mixed-router-acceptance-evidence.sh` | **failed**, 4 violations — fixed |
+| `check-m11-transit-boundaries.sh` | **failed**, 1 violation — fixed |
+| `check-m11-transit-qualification-evidence.sh`, `check-m11-per-epoch-composition.sh` | passed |
+| `check-service-anonymity-boundaries.sh`, `check-outproxy-request-path.sh` | passed |
+| `check-encrypted-service-consumer-caller.sh`, `check-config-secret-hygiene.sh` | passed |
+| `check-floodfill-type5-serve.sh`, `check-exploratory-tunnel-evidence.sh` | passed |
+| `check-netdb-tunnel-evidence.sh`, `check-destination-tunnel-evidence.sh` | passed |
+| `check-streaming-tunnel-evidence.sh`, `check-els2-type11-transcript-boundary.sh` | passed |
+| `check-els2-live-lane-evidence.sh`, `check-constrained-host-lane-boundary.sh` | passed |
+| `check-fixture-manifest.sh`, `check-ntcp2-vectors.sh`, `check-ssu2-vectors.sh`, `check-i2cp-vectors.sh` | passed |
+| `check-ntcp2-interoperability.sh` | passed |
 
 ## Focused verification
 
