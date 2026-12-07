@@ -195,9 +195,11 @@ checkers, and doc/spec cross-references, so they are never renumbered. Guard
 with `python3 scripts/check-global-plan-number-uniqueness.py` (run it with
 `python3`; `bash` garbles it and exits 2).
 
-**Known gap (2026-10-05): ADR numbers have no uniqueness checker**, and
-`docs/adr/` currently holds two `0030-*` records, both `Accepted`, which makes
-ADR 0029's "partially superseded by ADR 0030" ambiguous. Cite ADR 0030 by full
+**ADR numbers are uniqueness-checked.**
+`python3 scripts/check-adr-number-uniqueness.py` fails closed on a duplicate,
+and `tests/planning/test_adr_number_uniqueness.py` holds the fixtures. The
+tolerated duplicates (`0030`, `0032`, `0033`) are an explicit, ledger-linked
+set in `plans/global-number-collision-ledger.md`; cite a colliding ADR by full
 filename. Renumbering an accepted ADR needs a plan-of-record and must not
 rewrite predecessor text.
 
