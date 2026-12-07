@@ -75,8 +75,8 @@ policy to the files it splits.
 | --- | --- | --- | --- | --- |
 | 562 | closed | Source comments carry constraints, not plan history; a checker prevents re-accumulation | [562](../implementation/code-quality/562-source-comment-hygiene.md) | [562-status.md](../closure/code-quality/562-status.md) |
 | 563 | closed | Guard scripts fail closed: Tokio rule live, `tools/` scanned, bash 4 declared, empty globs refused | [563](../implementation/code-quality/563-guard-script-fail-closed-and-consolidation.md) | [563-status.md](../closure/code-quality/563-status.md) |
-| 564 | registered | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | — |
-| 565 | registered | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | — |
+| 564 | closed | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | [564-status.md](../closure/code-quality/564-status.md) |
+| 565 | closed | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | [565-status.md](../closure/code-quality/565-status.md) |
 | 566 | registered | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | — |
 | 567 | registered | Daemon god-functions split along ownership seams; duplicate encoder and option parser removed | [567](../implementation/code-quality/567-daemon-decomposition.md) | — |
 | 568 | registered | Sampled library idiom defects fixed; production panic surface classified and reduced | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | — |
