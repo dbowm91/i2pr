@@ -18,6 +18,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,20 +37,6 @@ use i2pr_service_tunnels::{
 use tokio::net::UdpSocket;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 /// Distinct loopback ports process-wide (parallel tests never share).
 fn free_port() -> u16 {

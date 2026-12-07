@@ -19,6 +19,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -46,20 +51,6 @@ fn deterministic_destination(seed: u64) -> DestinationIdentity {
 fn ephemeral_destination() -> DestinationIdentity {
     let mut rng = OsRng;
     DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
 }
 
 fn build_manager(

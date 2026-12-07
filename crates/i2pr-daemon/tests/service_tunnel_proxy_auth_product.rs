@@ -13,6 +13,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,13 +37,6 @@ use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerCon
 const USERNAME: &str = "operator";
 const PASSWORD: &str = "s3cret!";
 const WRONG_PASSWORD: &str = "wrong!";
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 fn build_manager(data_dir: &Path, spec: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let manager_config = ServiceTunnelManagerConfig {

@@ -149,6 +149,11 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::too_many_lines)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -388,13 +393,6 @@ async fn read_head_bounded(stream: &mut TcpStream) -> Option<Vec<u8>> {
 // ---------------------------------------------------------------------------
 // Service tunnel composition
 // ---------------------------------------------------------------------------
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 /// A server tunnel whose Streaming destination delivers to `target`.
 fn server_spec(id: &str, target: SocketAddr) -> ServiceTunnelSpec {
