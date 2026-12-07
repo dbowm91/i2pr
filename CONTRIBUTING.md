@@ -47,6 +47,32 @@ Use `--test-threads=1` locally for `i2pr-daemon`/`i2pr-runtime` suites (loopback
 suites flake under parallel Cargo). The full routine floor, including evidence
 checkers, lives in `AGENTS.md`.
 
+## Comments
+
+A comment states the constraint the code must satisfy and the authority that
+establishes it. Durable authorities are an ADR (`ADR 0032`), a specification
+(`specs/CONFORMANCE.md`), a numbered proposal (`Proposal 170`), an RFC, or a
+named guard test. History belongs in `plans/closure/`, not in the source: a
+reader of the code needs the rule, not the sequence of changes that produced it.
+
+`scripts/check-comment-hygiene.py` refuses, in a Rust comment or a `check-*`
+script header:
+
+- a plan number (`Plan 538`, `plan 12`);
+- a work-package id (`WP3`);
+- a `plans/closure/`, `plans/implementation/` or `plans/subsystems/` path;
+- a plan section mark (a `§` on a line that also names a plan).
+
+The rule is about provenance, not about references: `ADR NNNN`, `Proposal N`,
+`RFC N` and `specs/` paths stay. A comment that carries an invariant with no
+other record keeps the invariant and loses only the plan number; it is never
+deleted to satisfy the checker.
+
+Byte-pinned files are exempt: the guard tests that a sibling guard hashes whole,
+and `specs/support.toml`. Editing a comment in one of those changes its digest
+and fails the guard that pins it, so pinned bytes outrank this policy. The
+exemption list is explicit in the checker, so widening it is a visible diff.
+
 ## Testing conventions
 
 Runtime supervision tests belong in `i2pr-runtime` and must use

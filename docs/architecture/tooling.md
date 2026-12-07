@@ -21,10 +21,10 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 72 | 67 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 73 | 68 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 70 | 67 top level + 3 under `scripts/interop/` |
-| Checker invocations in `ci.yml` | 45 | 43 distinct `check-*` + 2 `python3` test discoveries |
+| `check-*` on disk (all classes) | 71 | 68 top level + 3 under `scripts/interop/` |
+| Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
@@ -41,7 +41,7 @@ from this document's roster.
 
 ## `scripts/` — guardrail shells
 
-67 `check-*` files exist on disk in `scripts/` (70 counting `scripts/interop/`),
+68 `check-*` files exist on disk in `scripts/` (71 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -53,6 +53,7 @@ counting method both numbers come from.
 
 | Script | What it catches | Floor | CI |
 | --- | --- | --- | --- |
+| `scripts/check-comment-hygiene.py` | Fails closed on planning provenance in source comments: a plan number, a work-package id, a `plans/` tree path, or a plan section mark, in a Rust comment or a `check-*` script header. `ADR NNNN`, `Proposal N`, `RFC N` and `specs/` citations stay allowed. Byte-pinned guard files are exempt by path, listed explicitly in the checker so widening the exemption is a visible diff. `--self-test` proves the accept, reject, string-literal, allowlist and pinned-file arms. | yes | yes |
 | `scripts/check-current-pin-ntcp2-runner.py` | Fail-closed source guard for the network-ID-2 loopback profile, pristine current-pin library build, post-baseline stage allowlist, and sanitized helper evidence. `--self-test` mutation-checks profile, network-ID, observer, baseline, and identity-hash rules. | no | no |
 | `scripts/check-dependency-direction.sh` | Crate-layer DAG violations, including the runtime-neutral SU3 verifier layer and its NetDB consumer. Uses `cargo metadata` piped to a Python 3 JSON reader with an explicit allowlist map. | yes | yes |
 | `scripts/check-managed-app-gateway-boundary.py` | Plan 355 static guard for trusted-only authorization, exact private SAM/I2CP seam use, canonical SAM address-book injection, disabled listener fallback, and daemon-only app-proto ownership. | yes | yes |
@@ -302,10 +303,10 @@ registry-drift guard, to the floor and to `ci.yml`):
 
 | Figure | Method A | Method B |
 | --- | ---: | ---: |
-| Floor steps invoking a checker | 59 | 54 rows marked `Floor: yes` |
-| Total routine-floor steps | 71 | — |
-| Checkers executed by `ci.yml` | 43 | 46 rows marked `CI: yes` |
-| `check-*` files on disk | 67 (70 with `scripts/interop/`) | 70 checker rows |
+| Floor steps invoking a checker | 60 | 55 rows marked `Floor: yes` |
+| Total routine-floor steps | 72 | — |
+| Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
+| `check-*` files on disk | 68 (71 with `scripts/interop/`) | 71 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.
