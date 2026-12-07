@@ -16,9 +16,12 @@
 # This checker is the static half of those three claims. The behavioural half lives in
 # `crates/i2pr-crypto/tests/red25519_deployed_els2_profile.rs` and
 # `crates/i2pr-netdb/tests/els2_type11_profile.rs`.
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD_NAME="check-els2-type11-transcript-boundary"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-els2-type11-transcript-boundary: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 crypto="$root/crates/i2pr-crypto/src"
 netdb="$root/crates/i2pr-netdb/src"
 proto="$root/crates/i2pr-proto/src/common/els2.rs"

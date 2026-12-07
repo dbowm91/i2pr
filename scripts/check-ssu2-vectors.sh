@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# This script uses associative arrays, which bash 4 added. Declaring the requirement
+# here makes an older shell exit 2 with this message instead of a parse error
+# hundreds of lines further down.
+if (( BASH_VERSINFO[0] < 4 )); then
+  printf '%s: requires bash 4 or newer for associative arrays; running %s\n' \
+    "$(basename "${BASH_SOURCE[0]}")" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&2
+  exit 2
+fi
+
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 corpus="$root/tests/fixtures/ssu2"
 manifest="$corpus/manifest.tsv"

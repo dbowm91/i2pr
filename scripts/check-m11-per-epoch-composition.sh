@@ -42,6 +42,15 @@
 
 set -euo pipefail
 
+# This script uses `mapfile`, which bash 4 added. Declaring the requirement
+# here makes an older shell exit 2 with this message instead of a parse error
+# hundreds of lines further down.
+if (( BASH_VERSINFO[0] < 4 )); then
+  printf '%s: requires bash 4 or newer for `mapfile`; running %s\n' \
+    "$(basename "${BASH_SOURCE[0]}")" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&2
+  exit 2
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DRIVER="${REPO_ROOT}/crates/i2pr-daemon/tests/m11_transit_i2pd_external.rs"
 HARNESS="${REPO_ROOT}/tests/integration/m11-transit/run-i2pd.sh"

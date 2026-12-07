@@ -18,6 +18,11 @@
 # pattern applied to the historical fixture would let a real regression pass.
 set -euo pipefail
 
+# With nullglob an unmatched glob expands to no words, so a file list that
+# selects nothing is empty and can be asserted, instead of reaching grep as a
+# literal path that never existed.
+shopt -s nullglob
+
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 historical_rev="fa0824970b67b5ee90d5907765c408ccd0a19941"
@@ -66,8 +71,17 @@ run_fixture() {
   # A path dependency, a private source path, or a direct reference to a
   # forbidden router crate would defeat the whole point: the fixture would be
   # testing the workspace through a side door rather than the published package.
+  #
+  # The test-source list is asserted non-empty first: with no test file the
+  # scan above would judge only the manifest, and a grep failure on a path that
+  # never existed would read as "clean".
+  local test_sources=("$root/$dir/tests"/*.rs)
+  if [ "${#test_sources[@]}" -eq 0 ]; then
+    echo "$dir has no test sources; the reference scan would pass vacuously" >&2
+    exit 1
+  fi
   if grep -En 'i2pr-(daemon|runtime|testkit)|crates/i2pr-service-tunnels/src|path[[:space:]]*=' \
-    "$manifest" "$root/$dir/tests"/*.rs >/dev/null; then
+    "$manifest" "${test_sources[@]}" >/dev/null; then
     echo "$dir references a private source path or forbidden router crate" >&2
     exit 1
   fi

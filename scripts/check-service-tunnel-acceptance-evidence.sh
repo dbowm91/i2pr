@@ -54,6 +54,15 @@
 
 set -euo pipefail
 
+# This script uses a heredoc inside a command substitution, which bash 4 added. Declaring the requirement
+# here makes an older shell exit 2 with this message instead of a parse error
+# hundreds of lines further down.
+if (( BASH_VERSINFO[0] < 4 )); then
+  printf '%s: requires bash 4 or newer for a heredoc inside a command substitution; running %s\n' \
+    "$(basename "${BASH_SOURCE[0]}")" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&2
+  exit 2
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HARNESS="${REPO_ROOT}/tests/integration/service-tunnels/run-independent.sh"
 FETCH="${REPO_ROOT}/scripts/interop/fetch-service-tunnel-clients.sh"
@@ -1679,7 +1688,12 @@ fi
 # the public Destination boundary and never emits private
 # suffix bytes (Plan 214 §12).
 SYNTH_DAT="$(mktemp -t plan214-parse-boundary.XXXXXX)"
-SYNTH_OUT="$(REPO_ROOT="${REPO_ROOT}" python3 - "${SYNTH_DAT}" <<'PY' 2>/dev/null || true
+# No `2>/dev/null || true`: a self-test that discards its own exit status
+# cannot tell a leaking helper from an unimportable one, and every failure
+# would be reported as the same generic message. The status and the output are
+# captured separately so each arm can name what actually happened.
+SYNTH_RC=0
+SYNTH_OUT="$(REPO_ROOT="${REPO_ROOT}" python3 - "${SYNTH_DAT}" 2>&1 <<'PY'
 import base64 as stdlib_b64
 import hashlib
 import importlib.util
@@ -1719,11 +1733,65 @@ assert info["dest_hash"] == hashlib.sha256(pub).hexdigest()
 assert info["pub_len"] == pub_len
 print("boundary-ok")
 PY
-)"
-if [[ "${SYNTH_OUT}" != "boundary-ok" ]]; then
-  echo "evidence check failed: parse helper leaks past the public Destination boundary (Plan 214 §12)" >&2
+)" || SYNTH_RC=$?
+if [[ "${SYNTH_RC}" -ne 0 ]]; then
+  echo "evidence check failed: parse helper self-test could not run: ${SYNTH_OUT}" >&2
+  failures=$((failures + 1))
+elif [[ "${SYNTH_OUT}" != "boundary-ok" ]]; then
+  echo "evidence check failed: parse helper leaks past the public Destination boundary (Plan 214 §12): ${SYNTH_OUT}" >&2
   failures=$((failures + 1))
 fi
+
+# Reject arm: one probe, run twice. It must ACCEPT the real helper and REJECT
+# one that returns the whole buffer. Only the pair proves the measurement
+# discriminates; an accept arm alone cannot tell a stopped-at-the-boundary
+# helper from a probe that never looked.
+SYNTH_PROBE="$(mktemp -t plan214-boundary-probe.XXXXXX.py)"
+cat > "${SYNTH_PROBE}" <<'PY'
+import base64
+import importlib.util
+import os
+import sys
+
+helper = os.path.join(
+    os.environ["REPO_ROOT"],
+    "tests/integration/service-tunnels/clients/parse_i2pd_destination.py",
+)
+spec = importlib.util.spec_from_file_location("leak_probe", helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+info = module.parse(sys.argv[1])
+decoded = base64.b64decode(info["dest_b64"].replace("-", "+").replace("~", "/"))
+with open(sys.argv[1], "rb") as handle:
+    written = len(handle.read())
+assert len(decoded) == written - 64, (len(decoded), written - 64)
+PY
+SYNTH_LEAK_DIR="$(mktemp -d -t plan214-leaky-helper.XXXXXX)"
+mkdir -p "${SYNTH_LEAK_DIR}/tests/integration/service-tunnels/clients"
+cat > "${SYNTH_LEAK_DIR}/tests/integration/service-tunnels/clients/parse_i2pd_destination.py" <<'PY'
+import base64
+import hashlib
+
+
+def parse(path):
+    with open(path, "rb") as handle:
+        data = handle.read()
+    return {
+        "dest_b64": base64.b64encode(data).decode(),
+        "dest_hash": hashlib.sha256(data).hexdigest(),
+        "pub_len": len(data),
+    }
+PY
+SYNTH_OK_RC=0
+REPO_ROOT="${REPO_ROOT}" python3 "${SYNTH_PROBE}" "${SYNTH_DAT}" >/dev/null 2>&1 || SYNTH_OK_RC=$?
+SYNTH_LEAK_RC=0
+REPO_ROOT="${SYNTH_LEAK_DIR}" python3 "${SYNTH_PROBE}" "${SYNTH_DAT}" >/dev/null 2>&1 || SYNTH_LEAK_RC=$?
+if [[ "${SYNTH_OK_RC}" -ne 0 || "${SYNTH_LEAK_RC}" -eq 0 ]]; then
+  echo "evidence check failed: the parse-boundary probe does not discriminate (honest rc=${SYNTH_OK_RC}, leaky rc=${SYNTH_LEAK_RC})" >&2
+  failures=$((failures + 1))
+fi
+rm -f "${SYNTH_PROBE}"
+rm -rf "${SYNTH_LEAK_DIR}"
 rm -f "${SYNTH_DAT}"
 
 # 29. Plan 215 — hosted Plan 214 tunnel-config generation corrective.

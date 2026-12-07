@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD_NAME="check-m11-transit-boundaries"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-m11-transit-boundaries: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 source_file="$root/crates/i2pr-tunnel/src/transit.rs"
 daemon_transit="$root/crates/i2pr-daemon/src/transit_compose.rs"
 daemon_transit_owner="$root/crates/i2pr-daemon/src/transit_owner.rs"

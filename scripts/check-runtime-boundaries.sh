@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
-set -euo pipefail
+GUARD_NAME="check-runtime-boundaries"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-runtime-boundaries: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+guard_mode=""
+case "${1:-}" in
+  "") ;;
+  --self-test) guard_mode="self-test" ;;
+  *)
+    echo "check-runtime-boundaries: unknown argument: ${1}" >&2
+    exit 2
+    ;;
+esac
 
 if grep -REn "unbounded_channel|unbounded::<|UnboundedSender|UnboundedReceiver" \
   "$root/crates/i2pr-runtime/src" "$root/crates/i2pr-testkit/src" >/dev/null; then
@@ -26,11 +39,14 @@ if grep -REn 'JoinHandle' "$root/crates/i2pr-runtime" "$root/crates/i2pr-testkit
   exit 1
 fi
 
-for manifest in "$root"/crates/*/Cargo.toml; do
-  crate=$(basename "$(dirname "$manifest")")
-  if [[ "$crate" != i2pr-runtime && "$crate" != i2pr-testkit ]] \
-    && grep -En '^(tokio|tokio-util)[[:space:]]*=' "$manifest" >/dev/null; then
-    echo "Tokio dependencies are confined to approved runtime/testkit manifests" >&2
+# Both globs must match. An unmatched glob expands to its own literal path,
+# so the -f test turns an empty scan into a failure instead of a pass.
+# The Tokio rule itself is judged in the Python pass below, which enumerates
+# members from `cargo metadata`: that covers `tools/` and a renamed crate,
+# neither of which a `crates/*` glob can see.
+for manifest in "$root"/crates/*/Cargo.toml "$root"/tools/*/Cargo.toml; do
+  if [[ ! -f "$manifest" ]]; then
+    echo "workspace manifest glob matched nothing: $manifest" >&2
     exit 1
   fi
 done
@@ -176,13 +192,16 @@ fi
 # is relaxed, narrowed, or exempted, and the pre-existing raw scans above are
 # left byte-for-byte untouched -- the normalised scan runs *in addition*, so
 # nothing the raw scan used to catch can be lost.
-python3 - "$root" "${BASH_SOURCE[0]}" <<'PY'
+python3 - "$root" "${BASH_SOURCE[0]}" "$guard_mode" <<'PY'
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 root = Path(sys.argv[1])
 script_path = Path(sys.argv[2])
+mode = sys.argv[3] if len(sys.argv) > 3 else ""
 
 # --- brace normalisation ----------------------------------------------------
 #
@@ -756,6 +775,206 @@ for broken in ("use std::{fs, net\n", "use std::{fs, net}};\n", 'let s = "unterm
         continue
     raise SystemExit(f"boundary checker failed to fail closed on: {broken!r}")
 
+# --- workspace manifest rules ----------------------------------------------
+#
+# Both rules below read `cargo metadata --no-deps`, never a `crates/*` glob.
+# The metadata enumerates every member -- `tools/i2pr-interop` included -- and it
+# reports a dependency under its real package name plus any `rename`, so
+# `tokio-app = { workspace = true }` cannot hide a Tokio edge behind an alias.
+# Enumeration is also why a renamed crate cannot evade either rule.
+
+BACKEND_CRATE = re.compile(
+    r"^(?:tokio(?:-[A-Za-z0-9-]+)?|rustix|libloading|nix|windows(?:-[A-Za-z0-9-]+)?|objc)$"
+)
+
+# The Tokio dependency table. Each entry is a manifest that may declare a
+# Tokio crate, with the reason it may own a runtime. The set is compared for
+# EQUALITY: a new holder fails as an unlisted dependency, and an entry that no
+# longer holds one fails as stale, so the table cannot drift away from the
+# tree in either direction. It is deliberately explicit rather than derived,
+# because the decision it records is a trust-zone decision.
+TOKIO_HOLDERS = {
+    "i2pr-runtime": "the router's sole production runtime: tasks, timers, sockets, cancellation",
+    "i2pr-testkit": "deterministic fixture runtime for local test doubles",
+    "i2pr-daemon": "the composition root that owns the router's listeners and their tasks",
+    "i2pr-appd": "supervised manager process; its runtime belongs to its own process trust zone",
+    "i2pr-apphost": "the only component that execs an application; it owns that process's runtime",
+    "i2pr-app-fixture": "evidence tooling driving the real process path; never shipped",
+    "i2pr-app-sdk": "optional caller-owned `tokio-adapter` feature; the SDK owns no runtime",
+    "i2pr-interop": "non-production test launcher under `tools/`",
+}
+
+DEPENDENCY_TABLE = re.compile(
+    r"^(?:[^\[\]]*\.)?(?:(?:dev|build)-)?dependencies$"
+)
+
+
+def declares_tokio_in_toml(text):
+    """True when a dependency table names a Tokio crate, in any spelling.
+
+    Section-scoped, because a `tokio-adapter` *feature* or a comment naming
+    `tokio = ...` is not a dependency. The spellings covered are
+    `tokio.workspace = true`, `tokio = "1"`, `tokio = { ... }`, the `tokio-*`
+    family, and an alias whose inline table names the package it renames.
+    """
+    section = ""
+    for line in text.splitlines():
+        header = re.match(r"^\[([^\[\]]+)\]\s*$", line)
+        if header:
+            section = header.group(1)
+            continue
+        if not DEPENDENCY_TABLE.match(section):
+            continue
+        key = re.match(r"^[ \t]*([A-Za-z0-9_-]+)[ \t]*(?:\.|=)", line)
+        if key and (key.group(1) == "tokio" or key.group(1).startswith("tokio-")):
+            return True
+        if re.search(r'package[ \t]*=[ \t]*"tokio(?:-[A-Za-z0-9-]+)?"', line):
+            return True
+    return False
+
+
+def workspace_packages():
+    """Every workspace member, from `cargo metadata`.
+
+    Fails closed: a workspace this guard cannot enumerate is not a workspace
+    with no Tokio dependency.
+    """
+    try:
+        completed = subprocess.run(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"cannot enumerate the workspace manifests: {error}")
+    return json.loads(completed.stdout)["packages"]
+
+
+def is_tokio_crate(name):
+    return name == "tokio" or name.startswith("tokio-")
+
+
+def tokio_holders(packages, read_manifest):
+    """Packages declaring a Tokio dependency, with the signal that saw it.
+
+    The two signals are unioned on purpose: the lexical pass proves the dotted
+    `tokio.workspace = true` spelling is detected, and the metadata pass is
+    authoritative for an alias such as `tokio-app`, which carries no Tokio
+    substring in the member manifest that cargo could resolve on its own.
+    """
+    holders = {}
+    for package in packages:
+        dependencies = package.get("dependencies", [])
+        if any(is_tokio_crate(dependency["name"]) for dependency in dependencies):
+            holders[package["name"]] = "metadata dependency"
+            continue
+        text = read_manifest(package["manifest_path"])
+        if text is not None and declares_tokio_in_toml(text):
+            holders[package["name"]] = "manifest declaration"
+    return holders
+
+
+def tokio_violations(holders, table):
+    """Unlisted holders and stale entries, as messages. Empty means clean."""
+    problems = []
+    unlisted = sorted(set(holders) - set(table))
+    if unlisted:
+        problems.append(
+            "Tokio dependency declared outside the approved manifest table: "
+            + ", ".join(f"{name} ({holders[name]})" for name in unlisted)
+        )
+    stale = sorted(set(table) - set(holders))
+    if stale:
+        problems.append(
+            "stale Tokio allowlist entry; remove it in the same change: "
+            + ", ".join(stale)
+        )
+    return problems
+
+
+def tokio_self_test():
+    """Executed controls for the manifest rule, in both directions.
+
+    Each arm feeds synthetic packages and manifest text through the same two
+    functions the real scan uses, so a control cannot pass by exercising a
+    re-implementation of the rule it is supposed to prove.
+    """
+
+    def package(name, dependencies=()):
+        return {
+            "name": name,
+            "manifest_path": f"fixture://{name}/Cargo.toml",
+            "dependencies": [
+                {"name": dependency, "rename": None, "optional": False}
+                for dependency in dependencies
+            ],
+        }
+
+    def reader(texts):
+        return lambda manifest: texts.get(manifest)
+
+    def expect(label, packages, texts, must_fail):
+        problems = tokio_violations(tokio_holders(packages, reader(texts)), TOKIO_HOLDERS)
+        if must_fail and not problems:
+            raise SystemExit(f"Tokio rule self-test missed: {label}")
+        if not must_fail and problems:
+            raise SystemExit(f"Tokio rule self-test over-reached: {label} ({problems[0]})")
+
+    probe = "fixture://i2pr-probe/Cargo.toml"
+    expect(
+        "dotted declaration in an unlisted crate",
+        [package("i2pr-probe")],
+        {probe: "[dependencies]\ntokio.workspace = true\n"},
+        True,
+    )
+    expect(
+        "plain declaration in an unlisted crate",
+        [package("i2pr-probe")],
+        {probe: '[dependencies]\ntokio = "1"\n'},
+        True,
+    )
+    expect(
+        "inline-table declaration in an unlisted crate",
+        [package("i2pr-probe")],
+        {probe: "[dependencies]\ntokio = { workspace = true }\n"},
+        True,
+    )
+    expect(
+        "dev-dependency in an unlisted crate",
+        [package("i2pr-probe")],
+        {probe: "[dev-dependencies]\ntokio.workspace = true\n"},
+        True,
+    )
+    expect(
+        "aliased dependency resolved from metadata",
+        [package("i2pr-probe", ["tokio"])],
+        {},
+        True,
+    )
+    expect(
+        "feature named after the adapter is not a dependency",
+        [package(name, ["tokio"]) for name in TOKIO_HOLDERS] + [package("i2pr-probe")],
+        {probe: '[features]\ntokio-adapter = ["dep:tokio-app"]\n'},
+        False,
+    )
+    expect(
+        "comment naming the dependency is not a dependency",
+        [package(name, ["tokio"]) for name in TOKIO_HOLDERS] + [package("i2pr-probe")],
+        {probe: '# tokio.workspace = true is not used here\n[dependencies]\nserde = "1"\n'},
+        False,
+    )
+    approved = [package(name, ["tokio"]) for name in TOKIO_HOLDERS]
+    expect("the approved table itself", approved, {}, False)
+    expect(
+        "an approved entry that no longer holds a dependency",
+        [package(name, ["tokio"]) for name in list(TOKIO_HOLDERS)[1:]],
+        {},
+        True,
+    )
+
+
 # --- scans ------------------------------------------------------------------
 
 def violations(text):
@@ -794,17 +1013,52 @@ if missing_contract:
 if re.search(r"pub enum AppService\s*\{[^}]*BrokeredTcp", contract_text, re.S):
     raise SystemExit("i2pr-app-proto must not expose brokered_tcp as an openable service")
 
+# Both rules are read from the workspace enumeration, never from a path
+# prefix: a member that moves, or a dependency spelled through an alias, stays
+# visible here.
+packages = workspace_packages()
+relative_manifests = set()
+for package in packages:
+    manifest = Path(package["manifest_path"]).resolve()
+    if not manifest.is_file():
+        raise SystemExit(f"workspace manifest disappeared: {manifest}")
+    try:
+        relative_manifests.add(manifest.relative_to(root.resolve()).as_posix())
+    except ValueError:
+        # A member declared outside the repository root is still scanned; it
+        # simply has no repo-relative path to assert about.
+        continue
+if "tools/i2pr-interop/Cargo.toml" not in relative_manifests:
+    raise SystemExit(
+        "the workspace enumeration omits tools/i2pr-interop; the tools/ "
+        "manifest rule would be vacuous"
+    )
+
+holders = tokio_holders(
+    packages,
+    lambda manifest: Path(manifest).read_text(encoding="utf-8"),
+)
+tokio_problems = tokio_violations(holders, TOKIO_HOLDERS)
+if tokio_problems:
+    raise SystemExit("Tokio manifest rule: " + "; ".join(tokio_problems))
+if mode == "self-test":
+    tokio_self_test()
+
 for contract_label in ("i2pr-app-proto", "i2pr-app-manager-proto"):
-    manifest_text = (
-        root / f"crates/{contract_label}/Cargo.toml"
-    ).read_text(encoding="utf-8")
-    if re.search(
-        r"^(tokio|tokio-util|rustix|libloading|nix|windows|objc)\s*=",
-        manifest_text,
-        re.M,
-    ):
+    package = next((p for p in packages if p["name"] == contract_label), None)
+    if package is None:
         raise SystemExit(
-            f"{contract_label} must not depend on runtime/OS backend crates"
+            f"{contract_label} is absent from the workspace enumeration"
+        )
+    forbidden = sorted(
+        dependency["name"]
+        for dependency in package.get("dependencies", [])
+        if BACKEND_CRATE.match(dependency["name"])
+    )
+    if forbidden:
+        raise SystemExit(
+            f"{contract_label} must not depend on runtime/OS backend crates: "
+            + ", ".join(forbidden)
         )
 
 # Plan 368: the manager contract must stay a two-crate contract and must not name
@@ -905,24 +1159,56 @@ def shell_only(text):
 
 
 shell = shell_only(script_text)
-for anchor in (
-    "unbounded_channel|unbounded::<|UnboundedSender|UnboundedReceiver",
-    "std::thread::sleep|thread::sleep|std::mem::forget|mem::forget",
-    "tokio::spawn\\(",
-    "JoinHandle",
-    "^(tokio|tokio-util)[[:space:]]*=",
+
+# Each rule anchor is EXECUTED against a construct it must reject. A literal
+# that survives in the file but no longer matches anything would otherwise
+# satisfy a presence check forever -- which is exactly how a rule dies. A
+# failure message has no pattern to exercise, so it is checked as the emitted
+# text it is.
+SHELL_RULE_ANCHORS = (
+    (
+        "unbounded_channel|unbounded::<|UnboundedSender|UnboundedReceiver",
+        "fn f() { let _ = unbounded_channel::<u8>(); }\n",
+    ),
+    (
+        "std::thread::sleep|thread::sleep|std::mem::forget|mem::forget",
+        "fn f() { std::thread::sleep(limit); }\n",
+    ),
+    ("tokio::spawn\\(", "fn f() { let owner = tokio::spawn(task()); }\n"),
+    ("JoinHandle", "fn f() -> JoinHandle<()> { todo!() }\n"),
+)
+SHELL_MESSAGE_ANCHORS = (
     "production crate depends on i2pr-testkit",
     "raw JoinHandle ownership requires a reviewed owner-specific implementation",
-    # Plan 497 (WP5): the `i2pr-netdb` section and its raw scans.
     "i2pr-netdb must remain runtime-neutral",
     "i2pr-netdb must not own sockets",
     "i2pr-netdb must not touch the filesystem",
     "i2pr-netdb must not own channels or tasks",
     "i2pr-netdb must not depend on Tokio",
     "i2pr-netdb must not depend on persistence",
-):
+)
+for pattern, fixture in SHELL_RULE_ANCHORS:
+    if pattern not in shell:
+        raise SystemExit(f"pre-existing raw boundary scan was removed: {pattern!r}")
+    if not re.search(pattern, fixture):
+        raise SystemExit(
+            "raw boundary scan no longer matches a forbidden construct: "
+            f"{pattern!r}"
+        )
+for anchor in SHELL_MESSAGE_ANCHORS:
     if anchor not in shell:
         raise SystemExit(f"pre-existing raw boundary scan was removed: {anchor!r}")
+
+# The Tokio rule replaced a dead glob loop, so its allowlist is asserted
+# structurally rather than by a text anchor: the table must still name every
+# manifest the old two-value allowlist covered, plus the `tools/` member that
+# the old glob could not see. The equality check above supplies the rest.
+for _required_holder in ("i2pr-runtime", "i2pr-testkit", "i2pr-interop"):
+    if _required_holder not in TOKIO_HOLDERS:
+        raise SystemExit(
+            "the Tokio manifest table dropped a previously approved manifest: "
+            + _required_holder
+        )
 
 # Plan 501: the transport section replaced a raw grep, so the raw-scan COUNT
 # alone can no longer prove the rule is still there. These anchors are checked
@@ -947,8 +1233,17 @@ print(
     "i2pr-netdb runtime-neutrality: ok "
     f"({len(netdb_patterns)} rules, per-rule positive controls passed)\n"
     "transport runtime-neutrality: ok "
-    f"({len(transport_patterns)} rules, per-rule positive controls passed)"
+    f"({len(transport_patterns)} rules, per-rule positive controls passed)\n"
+    "Tokio manifest rule: ok "
+    f"({len(holders)} approved holders, table matches the tree)"
 )
+if mode == "self-test":
+    print(
+        "runtime-boundary guard self-test: ok "
+        f"({len(SHELL_RULE_ANCHORS)} rule anchors executed, "
+        f"{len(SHELL_MESSAGE_ANCHORS)} message anchors present, "
+        f"{len(TOKIO_HOLDERS)} Tokio holders exercised)"
+    )
 PY
 
 # std::net::IpAddr/SocketAddr values are allowed as validated data, but

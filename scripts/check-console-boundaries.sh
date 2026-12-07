@@ -22,9 +22,12 @@
 #   bash scripts/check-console-boundaries.sh --self-test  # probes only
 #   bash scripts/check-console-boundaries.sh --trace      # full + per-file trace
 
-set -euo pipefail
-
-cd "$(dirname "$0")/.."
+GUARD_NAME="check-console-boundaries"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-console-boundaries: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+cd "$GUARD_ROOT"
 
 case "${1:-}" in
     "") console_mode="scan" ;;
@@ -49,6 +52,23 @@ failures=0
 fail() {
     printf 'check-console-boundaries: FAIL: %s\n' "$1" >&2
     failures=$((failures + 1))
+}
+
+# An unmatched glob expands to no words instead of to its own literal path, so
+# a scan that selects nothing is visible as an empty list rather than as a
+# grep error that reads like "no match".
+shopt -s nullglob
+
+# A rule fed an empty file list reports success for the wrong reason. Every
+# site that consumes a glob asserts the list is non-empty first.
+require_files() {
+    local label="$1"
+    shift
+    if [ "$#" -eq 0 ]; then
+        fail "${label}: no file matched, so the rule would pass vacuously"
+        return 1
+    fi
+    return 0
 }
 
 # grep -rl over a path list, tolerating a path with no files.
@@ -797,10 +817,13 @@ else
 fi
 
 # No crate may bypass the substrate with a direct `axum::serve`.
-bypass_hits=$(files_containing '^[[:space:]]*.*[^a-zA-Z_.]axum::serve\(' \
-    crates/*/src/*.rs crates/*/src/**/*.rs tools/*/src/*.rs 2>/dev/null || true)
-if [ -n "${bypass_hits}" ]; then
-    fail "axum::serve is forbidden; EggServe owns the HTTP runtime: ${bypass_hits}"
+bypass_files=(crates/*/src/*.rs crates/*/src/**/*.rs tools/*/src/*.rs)
+if require_files "axum::serve bypass scan" "${bypass_files[@]}"; then
+    bypass_hits=$(files_containing '^[[:space:]]*.*[^a-zA-Z_.]axum::serve\(' \
+        "${bypass_files[@]}")
+    if [ -n "${bypass_hits}" ]; then
+        fail "axum::serve is forbidden; EggServe owns the HTTP runtime: ${bypass_hits}"
+    fi
 fi
 
 # --- rule 4: no shared external asset tree --------------------------------
@@ -817,7 +840,12 @@ fi
 
 # --- rule 5: compiled assets are self-contained ---------------------------
 
-if [ -d "${CONSOLE_CRATE}/assets" ]; then
+# An asset tree with no files satisfies every asset rule by saying nothing,
+# so the count is asserted before the rules run.
+asset_count=$(find "${CONSOLE_CRATE}/assets" -type f 2>/dev/null | wc -l)
+if [ ! -d "${CONSOLE_CRATE}/assets" ] || [ "${asset_count}" -eq 0 ]; then
+    fail "console asset directory is missing or empty; the asset rules would pass vacuously"
+else
     # XML namespace URIs are identifiers, not fetches: an inline SVG must
     # declare `xmlns="http://www.w3.org/2000/svg"`. Everything else that
     # names an http(s) origin is a remote reference.
@@ -839,13 +867,16 @@ fi
 
 # --- rule 6: exactly one HTTP server substrate ----------------------------
 
-for rival in actix-web warp rocket poem tide salvo hyper hyper-util; do
-    rival_hits=$(files_containing "^[[:space:]]*${rival}[[:space:]]*(=|\\.)" \
-        crates/*/Cargo.toml tools/*/Cargo.toml 2>/dev/null || true)
-    if [ -n "${rival_hits}" ]; then
-        fail "a second HTTP substrate is forbidden; found ${rival} in ${rival_hits}"
-    fi
-done
+manifest_files=(crates/*/Cargo.toml tools/*/Cargo.toml)
+if require_files "second-HTTP-substrate scan" "${manifest_files[@]}"; then
+    for rival in actix-web warp rocket poem tide salvo hyper hyper-util; do
+        rival_hits=$(files_containing "^[[:space:]]*${rival}[[:space:]]*(=|\\.)" \
+            "${manifest_files[@]}")
+        if [ -n "${rival_hits}" ]; then
+            fail "a second HTTP substrate is forbidden; found ${rival} in ${rival_hits}"
+        fi
+    done
+fi
 
 # --- rule 6b: Plan 358 local-principal ownership ---------------------------
 

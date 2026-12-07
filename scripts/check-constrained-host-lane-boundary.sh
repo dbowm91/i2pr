@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Static boundary check for the constrained-host execution lane.
-set -euo pipefail
-
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+GUARD_NAME="check-constrained-host-lane-boundary"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-constrained-host-lane-boundary: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 fail() { echo "Plan 077 constrained-host lane boundary violation: $1" >&2; exit 1; }
 
 probe="$root/scripts/interop/probe-constrained-host-lanes.sh"

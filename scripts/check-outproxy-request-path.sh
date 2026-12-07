@@ -44,7 +44,10 @@
 # detected. Re-run
 # `python3 scripts/check-outproxy-request-path.py --mutation-table` to
 # reproduce that.
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD_NAME="check-outproxy-request-path"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-outproxy-request-path: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 exec python3 "$root/scripts/check-outproxy-request-path.py" "$@"

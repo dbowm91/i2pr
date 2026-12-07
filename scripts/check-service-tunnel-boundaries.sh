@@ -9,9 +9,12 @@
 #
 # Run from the repository root. Exits 0 on success, non-zero on
 # any violation.
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD_NAME="check-service-tunnel-boundaries"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-service-tunnel-boundaries: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 
 # 1. i2pr-service-tunnels stays runtime-neutral: no Tokio, sockets,
 #    listeners, tasks, or timers. (Plan 174 §3; mirrored from
