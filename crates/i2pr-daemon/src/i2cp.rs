@@ -101,7 +101,7 @@ pub enum I2cpServiceError {
 }
 
 /// Admission failure for the narrow private I2CP connection seam.
-#[allow(dead_code)] // Consumed by the registered Plan 355 gateway.
+#[allow(dead_code)] // Consumed by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum I2cpPrivateConnectionError {
     /// The configured per-service concurrent connection ceiling is full.
@@ -752,7 +752,7 @@ impl I2cpServiceState {
     /// Drives one private I2CP connection without binding a listener or
     /// connecting a host socket. It shares listener admission and protocol
     /// execution semantics and returns before consuming bytes if at capacity.
-    #[allow(dead_code)] // The registered Plan 355 gateway is the production caller.
+    #[allow(dead_code)] // The registered gateway is the production caller.
     pub(crate) async fn drive_private_connection(
         self: Arc<Self>,
         stream: I2cpIoStream,

@@ -1919,7 +1919,7 @@ impl SamServiceState {
     /// Drives one private SAM connection without binding or connecting a
     /// host socket. The caller owns task supervision; admission uses the
     /// same bounded connection ceiling as the loopback listener.
-    #[allow(dead_code)] // The registered Plan 355 gateway is the production caller.
+    #[allow(dead_code)] // The registered gateway is the production caller.
     pub(crate) async fn drive_private_connection(
         self: Arc<Self>,
         stream: SamIoStream,
@@ -2071,14 +2071,14 @@ async fn write_managed_datagram_reply(stream: &mut SamIoStream, payload: &[u8]) 
 }
 
 /// Admission failure for the narrow private SAM connection seam.
-#[allow(dead_code)] // Consumed by the registered Plan 355 gateway.
+#[allow(dead_code)] // Consumed by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PrivateConnectionAdmissionError {
     /// The configured per-service concurrent connection ceiling is full.
     AtCapacity,
 }
 
-#[allow(dead_code)] // ManagedAppPrivate is activated by the registered Plan 355 gateway.
+#[allow(dead_code)] // ManagedAppPrivate is activated by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SamConnectionOrigin {
     Loopback { peer_ip: IpAddr },
