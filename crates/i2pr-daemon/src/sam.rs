@@ -282,6 +282,14 @@ impl Default for StreamingPools {
     }
 }
 
+/// Per-destination SAM driver wake channel: outbound queue drain vs
+/// connection-established waiters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SamDestinationSignalKind {
+    Outbound,
+    Established,
+}
+
 /// The complete state the SAM service exposes to the daemon supervisor.
 #[derive(Debug)]
 pub struct SamServiceState {
@@ -524,31 +532,54 @@ impl SamServiceState {
         Arc::clone(&self.stream_registry)
     }
 
+    /// Returns (or lazily creates) the per-destination
+    /// [`tokio::sync::Notify`] for `kind`.
+    pub(crate) fn signal_for(
+        &self,
+        kind: SamDestinationSignalKind,
+        destination_id: DestinationId,
+    ) -> Arc<tokio::sync::Notify> {
+        let map = match kind {
+            SamDestinationSignalKind::Outbound => &self.outbound_notify,
+            SamDestinationSignalKind::Established => &self.established_notify,
+        };
+        let poisoned = match kind {
+            SamDestinationSignalKind::Outbound => "outbound notify map poisoned",
+            SamDestinationSignalKind::Established => "established notify map poisoned",
+        };
+        let mut map = map.lock().expect(poisoned);
+        map.entry(destination_id)
+            .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
+            .clone()
+    }
+
+    /// Wakes any `await`er on the supplied destination's signal for
+    /// `kind`. Idempotent; outbound also fans out to the router-network
+    /// product manager when installed.
+    pub(crate) fn notify(&self, kind: SamDestinationSignalKind, destination_id: DestinationId) {
+        let notify = self.signal_for(kind, destination_id);
+        notify.notify_one();
+        if kind == SamDestinationSignalKind::Outbound
+            && let Ok(manager) = self.router_network_manager.lock()
+            && let Some(manager) = manager.as_ref()
+        {
+            manager.notify_outbound_signal(destination_id);
+        }
+    }
+
     /// Returns (or lazily creates) the outbound-signal
     /// [`tokio::sync::Notify`] associated with the supplied
     /// destination. The per-destination driver task
     /// `await`s on this handle; `send_data_segment` and
     /// `deliver_outbound` call [`Self::notify_outbound_signal`].
     pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
-        let mut map = self
-            .outbound_notify
-            .lock()
-            .expect("outbound notify map poisoned");
-        map.entry(destination_id)
-            .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
-            .clone()
+        self.signal_for(SamDestinationSignalKind::Outbound, destination_id)
     }
 
     /// Wakes any `await`er on the supplied destination's outbound
     /// signal. Idempotent; safe to call when no driver is registered.
     pub fn notify_outbound_signal(&self, destination_id: DestinationId) {
-        let notify = self.outbound_signal(destination_id);
-        notify.notify_one();
-        if let Ok(manager) = self.router_network_manager.lock()
-            && let Some(manager) = manager.as_ref()
-        {
-            manager.notify_outbound_signal(destination_id);
-        }
+        self.notify(SamDestinationSignalKind::Outbound, destination_id);
     }
 
     /// Returns (or lazily creates) the established-signal
@@ -556,16 +587,9 @@ impl SamServiceState {
     /// destination. `execute_stream_connect` and
     /// `execute_stream_accept` `await` on this handle while polling
     /// for `ConnectionState::Established`; the per-destination driver
-    /// task calls [`Self::notify_established_signal`] after observing
-    /// the transition.
+    /// task notifies after observing the transition.
     pub fn established_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
-        let mut map = self
-            .established_notify
-            .lock()
-            .expect("established notify map poisoned");
-        map.entry(destination_id)
-            .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
-            .clone()
+        self.signal_for(SamDestinationSignalKind::Established, destination_id)
     }
 
     /// Looks up a locally-owned peer destination by hash and returns
@@ -591,8 +615,7 @@ impl SamServiceState {
     /// Wakes any `await`er on the supplied destination's established
     /// signal. Idempotent.
     pub fn notify_established_signal(&self, destination_id: DestinationId) {
-        let notify = self.established_signal(destination_id);
-        notify.notify_one();
+        self.notify(SamDestinationSignalKind::Established, destination_id);
     }
 
     /// Removes the per-destination outbound / established signal
@@ -3473,7 +3496,7 @@ async fn execute_stream_connect(
     // the newly queued SYN immediately instead of waiting for the
     // driver ticker. The driver will notify the established signal
     // once the SYN response arrives back on the same manager.
-    state.notify_outbound_signal(destination_id);
+    state.notify(SamDestinationSignalKind::Outbound, destination_id);
     let stream_id = connection_id.raw();
 
     // STREAM CONNECT must observe the real
@@ -3491,7 +3514,8 @@ async fn execute_stream_connect(
     // that are still building; the lane driver timeout stays far
     // above this.
     let deadline = Duration::from_secs(60);
-    let established_notify = state.established_signal(destination_id);
+    let established_notify =
+        state.signal_for(SamDestinationSignalKind::Established, destination_id);
     let synack_before = syn_response_ingress_totals(&state, destination_id);
     let garlic_before = bridge_garlic_totals(&state, destination_id);
     let arrival_before = product_inbound_arrival_totals(&state);
@@ -4539,8 +4563,9 @@ async fn execute_stream_accept(
     // OK. Park here on the destination's established-signal until the
     // receiver mirror reaches Established or the deadline expires.
     let deadline = Duration::from_secs(20);
-    let established_notify = state.established_signal(destination_id);
-    state.notify_outbound_signal(destination_id);
+    let established_notify =
+        state.signal_for(SamDestinationSignalKind::Established, destination_id);
+    state.notify(SamDestinationSignalKind::Outbound, destination_id);
     // ACCEPT-side SYN attribution: baseline the
     // acceptor ingress counters and the listener backlog so an
     // expiry can split "no SYN ever arrived" (all zero) from
@@ -4795,7 +4820,7 @@ async fn wait_for_accept_established(
                 // routes the just-queued SYN response back to the
                 // peer through the local seam. Without this, the
                 // ticker is only a fallback wake source.
-                state.notify_outbound_signal(destination_id);
+                state.notify(SamDestinationSignalKind::Outbound, destination_id);
                 Some((cid, peer, peer_destination_b64))
             })
         };
@@ -4949,7 +4974,7 @@ async fn wait_for_forward_established(
                     .as_ref()
                     .and_then(encode_destination_public);
                 accepted = Some((connection_id, peer.clone(), peer_destination_b64.clone()));
-                state.notify_outbound_signal(destination_id);
+                state.notify(SamDestinationSignalKind::Outbound, destination_id);
                 Some((connection_id, peer, peer_destination_b64))
             })
         };
@@ -5166,8 +5191,9 @@ async fn run_destination_driver(
     task_cancellation: CancellationToken,
 ) {
     debug!(destination = ?destination_id, "destination driver starting");
-    let outbound_notify = state.outbound_signal(destination_id);
-    let established_notify = state.established_signal(destination_id);
+    let outbound_notify = state.signal_for(SamDestinationSignalKind::Outbound, destination_id);
+    let established_notify =
+        state.signal_for(SamDestinationSignalKind::Established, destination_id);
     // Initial wake so the driver immediately drains anything that
     // was queued before the task was spawned.
     outbound_notify.notify_one();

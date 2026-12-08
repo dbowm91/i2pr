@@ -63,7 +63,9 @@ use i2pr_netdb::{
     DestinationHash, LeaseSet2ValidationContext, LookupPolicy, RouterHash, RouterInfoStoreConfig,
     ValidatedLeaseSet2, ValidatedRouterInfo,
 };
-use i2pr_proto::{Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE};
+use i2pr_proto::{
+    base32_encode, Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE,
+};
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope, Ssu2InboundI2np};
 use i2pr_service_tunnels::{ServiceTunnelSet, StaticAliasTable};
 use i2pr_transport::Deadline;
@@ -540,30 +542,6 @@ pub struct ServiceDestinationPublicInfo {
     pub destination_b64: String,
 }
 
-/// Bounded RFC 4648 base32 encoder (lowercase, no
-/// padding) for exactly 32 bytes. 256 bits encode as 51 full
-/// 5-bit groups plus one final group holding the remaining bit,
-/// yielding the canonical 52-character I2P base32 label. No
-/// allocation beyond the returned label; no external crate.
-fn plan213_base32_encode_32(bytes: &[u8; 32]) -> String {
-    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let mut out = String::with_capacity(52);
-    let mut accumulator: u32 = 0;
-    let mut bits: u8 = 0;
-    for byte in bytes.iter() {
-        accumulator = (accumulator << 8) | u32::from(*byte);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            out.push(ALPHABET[((accumulator >> bits) & 31) as usize] as char);
-        }
-    }
-    if bits > 0 {
-        out.push(ALPHABET[((accumulator << (5 - bits)) & 31) as usize] as char);
-    }
-    out
-}
-
 #[cfg(test)]
 mod plan213_public_info_tests {
     //! Focused unit rows for the public
@@ -571,28 +549,12 @@ mod plan213_public_info_tests {
     //! CI): the base32 label encoding is canonical, and the
     //! hash/b32/base64 triple stays mutually consistent.
 
-    use super::plan213_base32_encode_32;
-
-    #[test]
-    fn plan213_base32_zero_hash_is_canonical() {
-        assert_eq!(plan213_base32_encode_32(&[0_u8; 32]), "a".repeat(52));
-    }
-
-    #[test]
-    fn plan213_base32_ones_hash_is_canonical() {
-        // 256 bits = 51 full 5-bit groups of ones plus one final
-        // group holding the single remaining one bit padded with
-        // four zero bits (10000b = index 16 = 'q').
-        assert_eq!(
-            plan213_base32_encode_32(&[0xFF_u8; 32]),
-            format!("{}q", "7".repeat(51))
-        );
-    }
+    use i2pr_proto::base32_encode;
 
     #[test]
     fn plan213_base32_label_round_trips_through_config_parser() {
         let hash = *i2pr_crypto::sha256(b"plan213-public-info-vector").as_bytes();
-        let label = plan213_base32_encode_32(&hash);
+        let label = base32_encode(&hash);
         assert_eq!(label.len(), 52);
         assert!(
             label
@@ -3182,7 +3144,7 @@ impl ServiceProduct {
         let destination_b64 = self.manager.service_destination_b64(spec_id)?;
         let public_bytes = i2pr_api::sam::base64::decode(&destination_b64, 4096).ok()?;
         let destination_hash = *i2pr_crypto::sha256(&public_bytes).as_bytes();
-        let destination_b32 = format!("{}.b32.i2p", plan213_base32_encode_32(&destination_hash));
+        let destination_b32 = format!("{}.b32.i2p", base32_encode(&destination_hash));
         Some(ServiceDestinationPublicInfo {
             destination_hash,
             destination_b32,
