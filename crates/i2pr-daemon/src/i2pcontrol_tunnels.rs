@@ -1211,6 +1211,127 @@ fn parse_shaping_quantity(option: &str, value: &str) -> Result<u8, ControlError>
     Ok(quantity)
 }
 
+/// Parses a Proposal standby quantity.
+fn parse_shaping_backup(option: &str, value: &str) -> Result<u8, ControlError> {
+    let backup = value
+        .parse::<u8>()
+        .map_err(|_| ControlError::InvalidOption {
+            option: option.to_owned(),
+            reason: "tunnel backup quantity must be an integer within 0..=3",
+        })?;
+    if backup > MAX_TUNNEL_BACKUP_QUANTITY {
+        return Err(ControlError::InvalidOption {
+            option: option.to_owned(),
+            reason: "tunnel backup quantity must be within 0..=3",
+        });
+    }
+    Ok(backup)
+}
+
+/// Parses a per-build length variance.
+fn parse_shaping_variance(option: &str, value: &str) -> Result<i8, ControlError> {
+    let variance = value
+        .parse::<i8>()
+        .map_err(|_| ControlError::InvalidOption {
+            option: option.to_owned(),
+            reason: "tunnel variance must be an integer within -2..=+2",
+        })?;
+    if !(-MAX_TUNNEL_LENGTH_VARIANCE..=MAX_TUNNEL_LENGTH_VARIANCE).contains(&variance) {
+        return Err(ControlError::InvalidOption {
+            option: option.to_owned(),
+            reason: "tunnel variance must be within -2..=+2",
+        });
+    }
+    Ok(variance)
+}
+
+/// Pool-shaping inputs collected before the spec is built.
+///
+/// Symmetric keys are defaults. The per-direction keys override them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct PoolShapingInputs {
+    symmetric_length: Option<u8>,
+    symmetric_quantity: Option<u8>,
+    inbound_length: Option<u8>,
+    outbound_length: Option<u8>,
+    inbound_quantity: Option<u8>,
+    outbound_quantity: Option<u8>,
+    backup_quantity: Option<u8>,
+    length_variance: Option<i8>,
+}
+
+/// One pool-shaping option and the field it writes.
+#[derive(Clone, Copy)]
+enum PoolShapingField {
+    SymmetricLength,
+    InboundLength,
+    OutboundLength,
+    SymmetricQuantity,
+    InboundQuantity,
+    OutboundQuantity,
+    BackupQuantity,
+    LengthVariance,
+}
+
+/// The pool-shaping subset of the control option vocabulary.
+///
+/// Length is 1..=3 and quantity is 1..=6. Length 0 is rejected because
+/// service destinations run in Remote tunnel mode. Standby quantity is
+/// 0..=3 and length variance is -2..=+2.
+const POOL_SHAPING_KEYS: &[(&str, PoolShapingField)] = &[
+    ("tunnel_length", PoolShapingField::SymmetricLength),
+    ("inbound_length", PoolShapingField::InboundLength),
+    ("outbound_length", PoolShapingField::OutboundLength),
+    ("tunnel_quantity", PoolShapingField::SymmetricQuantity),
+    ("inbound_quantity", PoolShapingField::InboundQuantity),
+    ("outbound_quantity", PoolShapingField::OutboundQuantity),
+    ("tunnel_backup_quantity", PoolShapingField::BackupQuantity),
+    ("tunnel_variance", PoolShapingField::LengthVariance),
+];
+
+/// Applies one pool-shaping option.
+///
+/// Returns `Ok(false)` when `key` is not a pool-shaping key, so the caller
+/// can keep parsing the rest of the vocabulary. A shaping key that fails
+/// validation returns the same [`ControlError::InvalidOption`] the inline
+/// arms returned.
+fn apply_pool_shaping_option(
+    key: &str,
+    value: &str,
+    inputs: &mut PoolShapingInputs,
+) -> Result<bool, ControlError> {
+    let Some((_, field)) = POOL_SHAPING_KEYS.iter().find(|(name, _)| *name == key) else {
+        return Ok(false);
+    };
+    match field {
+        PoolShapingField::SymmetricLength => {
+            inputs.symmetric_length = Some(parse_shaping_length(key, value)?);
+        }
+        PoolShapingField::InboundLength => {
+            inputs.inbound_length = Some(parse_shaping_length(key, value)?);
+        }
+        PoolShapingField::OutboundLength => {
+            inputs.outbound_length = Some(parse_shaping_length(key, value)?);
+        }
+        PoolShapingField::SymmetricQuantity => {
+            inputs.symmetric_quantity = Some(parse_shaping_quantity(key, value)?);
+        }
+        PoolShapingField::InboundQuantity => {
+            inputs.inbound_quantity = Some(parse_shaping_quantity(key, value)?);
+        }
+        PoolShapingField::OutboundQuantity => {
+            inputs.outbound_quantity = Some(parse_shaping_quantity(key, value)?);
+        }
+        PoolShapingField::BackupQuantity => {
+            inputs.backup_quantity = Some(parse_shaping_backup(key, value)?);
+        }
+        PoolShapingField::LengthVariance => {
+            inputs.length_variance = Some(parse_shaping_variance(key, value)?);
+        }
+    }
+    Ok(true)
+}
+
 /// Builds a validated [`ServiceTunnelSpec`] from a control definition.
 ///
 /// Only options with a real owner are accepted (the base Option slice,
@@ -1242,18 +1363,11 @@ pub fn build_control_spec_with_filter_root(
     let mut listen_port: u16 = 0;
     let mut max_connections = DEFAULT_CONTROL_MAX_CONNECTIONS;
     // Shaping inputs (symmetric defaults plus per-direction
-    // overrides; ranges enforced per key at parse time).
-    let mut symmetric_length: Option<u8> = None;
-    let mut symmetric_quantity: Option<u8> = None;
-    let mut inbound_length: Option<u8> = None;
-    let mut outbound_length: Option<u8> = None;
-    let mut inbound_quantity: Option<u8> = None;
-    let mut outbound_quantity: Option<u8> = None;
-    // Standby/variance inputs (ranges enforced per key at
-    // parse time; the per-direction pool-maximum sum check runs at
-    // spec validation through `TunnelShaping::try_new`).
-    let mut backup_quantity: Option<u8> = None;
-    let mut length_variance: Option<i8> = None;
+    // overrides; ranges enforced per key at parse time). Standby
+    // quantity and length variance use the same table. The
+    // per-direction pool-maximum sum check runs at spec validation
+    // through `TunnelShaping::try_new`.
+    let mut pool_shaping = PoolShapingInputs::default();
     // Profile selection (OR-combined effective bit).
     let mut profile_interactive = false;
     // Idle inputs (pairing enforced at build time).
@@ -1322,6 +1436,9 @@ pub fn build_control_spec_with_filter_root(
     let mut max_subscribers: Option<usize> = None;
     let mut payload_limit_bytes: Option<usize> = None;
     for (key, value) in &definition.options {
+        if apply_pool_shaping_option(key, value, &mut pool_shaping)? {
+            continue;
+        }
         match key.as_str() {
             "sig_type" => {
                 if !matches!(value.as_str(), "7" | "EDDSA_SHA512_ED25519") {
@@ -1724,61 +1841,6 @@ pub fn build_control_spec_with_filter_root(
                     "total_in_per_day" => connection_rates.total_per_day = rate,
                     _ => unreachable!(),
                 }
-            }
-            // Pool shaping. `tunnel_length` and
-            // `tunnel_quantity` are symmetric defaults; the
-            // per-direction keys override. Proposal bounds bind
-            // (length 1..=3, quantity 1..=6); length 0 is rejected
-            // because service destinations run in Remote tunnel mode.
-            "tunnel_length" => {
-                symmetric_length = Some(parse_shaping_length(key, value)?);
-            }
-            "inbound_length" => {
-                inbound_length = Some(parse_shaping_length(key, value)?);
-            }
-            "outbound_length" => {
-                outbound_length = Some(parse_shaping_length(key, value)?);
-            }
-            "tunnel_quantity" => {
-                symmetric_quantity = Some(parse_shaping_quantity(key, value)?);
-            }
-            "inbound_quantity" => {
-                inbound_quantity = Some(parse_shaping_quantity(key, value)?);
-            }
-            "outbound_quantity" => {
-                outbound_quantity = Some(parse_shaping_quantity(key, value)?);
-            }
-            // Standby quantity (Proposal bound 0..=3) and
-            // per-build length variance (Proposal bound -2..=+2).
-            "tunnel_backup_quantity" => {
-                let backup = value
-                    .parse::<u8>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "tunnel backup quantity must be an integer within 0..=3",
-                    })?;
-                if backup > MAX_TUNNEL_BACKUP_QUANTITY {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "tunnel backup quantity must be within 0..=3",
-                    });
-                }
-                backup_quantity = Some(backup);
-            }
-            "tunnel_variance" => {
-                let variance = value
-                    .parse::<i8>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "tunnel variance must be an integer within -2..=+2",
-                    })?;
-                if !(-MAX_TUNNEL_LENGTH_VARIANCE..=MAX_TUNNEL_LENGTH_VARIANCE).contains(&variance) {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "tunnel variance must be within -2..=+2",
-                    });
-                }
-                length_variance = Some(variance);
             }
             // Streaming profile. Only "interactive" is
             // special (PR6 reference: it constrains the streaming
@@ -2499,8 +2561,12 @@ pub fn build_control_spec_with_filter_root(
     // not silently drop a requested value. Per-key ranges were
     // enforced at parse time, so the literal below is in-bounds
     // (re-checked by the final spec validation).
-    let inbound_length = inbound_length.or(symmetric_length);
-    let outbound_length = outbound_length.or(symmetric_length);
+    let inbound_length = pool_shaping
+        .inbound_length
+        .or(pool_shaping.symmetric_length);
+    let outbound_length = pool_shaping
+        .outbound_length
+        .or(pool_shaping.symmetric_length);
     if let (Some(inbound), Some(outbound)) = (inbound_length, outbound_length)
         && inbound != outbound
     {
@@ -2510,11 +2576,17 @@ pub fn build_control_spec_with_filter_root(
         });
     }
     let shaping = TunnelShaping {
-        inbound_quantity: inbound_quantity.or(symmetric_quantity).unwrap_or(2),
-        outbound_quantity: outbound_quantity.or(symmetric_quantity).unwrap_or(2),
+        inbound_quantity: pool_shaping
+            .inbound_quantity
+            .or(pool_shaping.symmetric_quantity)
+            .unwrap_or(2),
+        outbound_quantity: pool_shaping
+            .outbound_quantity
+            .or(pool_shaping.symmetric_quantity)
+            .unwrap_or(2),
         length_hops: inbound_length.or(outbound_length).unwrap_or(2),
-        backup_quantity: backup_quantity.unwrap_or(0),
-        length_variance: length_variance.unwrap_or(0),
+        backup_quantity: pool_shaping.backup_quantity.unwrap_or(0),
+        length_variance: pool_shaping.length_variance.unwrap_or(0),
     };
     // Each direction's quantity plus backup must fit the
     // pool directional maximum (checked again by spec validation;
@@ -5331,6 +5403,129 @@ fn static_control_reason(error: &ControlError) -> &'static str {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn pool_shaping_keys_round_trip() {
+        // (key, valid text, stored value, non-integer, parse reason,
+        // out of range, range reason)
+        let cases = [
+            (
+                "tunnel_length",
+                "2",
+                2,
+                "x",
+                "tunnel length must be an integer within 1..=3",
+                "0",
+                "tunnel length must be within 1..=3 (zero-hop is not permitted for service destinations)",
+            ),
+            (
+                "inbound_length",
+                "1",
+                1,
+                "x",
+                "tunnel length must be an integer within 1..=3",
+                "4",
+                "tunnel length must be within 1..=3 (zero-hop is not permitted for service destinations)",
+            ),
+            (
+                "outbound_length",
+                "3",
+                3,
+                "x",
+                "tunnel length must be an integer within 1..=3",
+                "9",
+                "tunnel length must be within 1..=3 (zero-hop is not permitted for service destinations)",
+            ),
+            (
+                "tunnel_quantity",
+                "2",
+                2,
+                "x",
+                "tunnel quantity must be an integer within 1..=6",
+                "0",
+                "tunnel quantity must be within 1..=6",
+            ),
+            (
+                "inbound_quantity",
+                "1",
+                1,
+                "x",
+                "tunnel quantity must be an integer within 1..=6",
+                "7",
+                "tunnel quantity must be within 1..=6",
+            ),
+            (
+                "outbound_quantity",
+                "6",
+                6,
+                "x",
+                "tunnel quantity must be an integer within 1..=6",
+                "8",
+                "tunnel quantity must be within 1..=6",
+            ),
+            (
+                "tunnel_backup_quantity",
+                "2",
+                2,
+                "x",
+                "tunnel backup quantity must be an integer within 0..=3",
+                "4",
+                "tunnel backup quantity must be within 0..=3",
+            ),
+            (
+                "tunnel_variance",
+                "-1",
+                -1,
+                "x",
+                "tunnel variance must be an integer within -2..=+2",
+                "3",
+                "tunnel variance must be within -2..=+2",
+            ),
+        ];
+        assert_eq!(cases.len(), POOL_SHAPING_KEYS.len());
+        for (index, (key, valid, stored, bad, parse_reason, wide, range_reason)) in
+            cases.iter().enumerate()
+        {
+            assert_eq!(POOL_SHAPING_KEYS[index].0, *key);
+            let mut inputs = PoolShapingInputs::default();
+            assert!(!apply_pool_shaping_option("not_a_shaping_key", valid, &mut inputs).unwrap());
+            assert_eq!(inputs, PoolShapingInputs::default());
+            assert!(apply_pool_shaping_option(key, valid, &mut inputs).unwrap());
+            assert_eq!(stored_shaping(&inputs, key), Some(*stored));
+            let parsed = apply_pool_shaping_option(key, bad, &mut PoolShapingInputs::default())
+                .expect_err("a non-integer shaping value is invalid");
+            assert_eq!(
+                parsed,
+                ControlError::InvalidOption {
+                    option: (*key).to_owned(),
+                    reason: parse_reason,
+                }
+            );
+            let ranged = apply_pool_shaping_option(key, wide, &mut PoolShapingInputs::default())
+                .expect_err("an out-of-range shaping value is invalid");
+            assert_eq!(
+                ranged,
+                ControlError::InvalidOption {
+                    option: (*key).to_owned(),
+                    reason: range_reason,
+                }
+            );
+        }
+    }
+
+    fn stored_shaping(inputs: &PoolShapingInputs, key: &str) -> Option<i16> {
+        match key {
+            "tunnel_length" => inputs.symmetric_length.map(i16::from),
+            "inbound_length" => inputs.inbound_length.map(i16::from),
+            "outbound_length" => inputs.outbound_length.map(i16::from),
+            "tunnel_quantity" => inputs.symmetric_quantity.map(i16::from),
+            "inbound_quantity" => inputs.inbound_quantity.map(i16::from),
+            "outbound_quantity" => inputs.outbound_quantity.map(i16::from),
+            "tunnel_backup_quantity" => inputs.backup_quantity.map(i16::from),
+            "tunnel_variance" => inputs.length_variance.map(i16::from),
+            _ => None,
+        }
+    }
 
     fn test_manager(data_dir: &Path) -> Arc<ServiceTunnelManager> {
         test_manager_with(data_dir, ServiceTunnelSet::new())
