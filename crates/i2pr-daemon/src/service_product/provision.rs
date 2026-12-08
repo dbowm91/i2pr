@@ -38,8 +38,8 @@ use crate::service_tunnels::RemoteTargetProjection;
 use crate::tunnel_liveness::TunnelLivenessScheduler;
 
 use super::{
-    Plan212TunnelIdAllocator, ServiceProductError, ServiceProductOptions, SpecId,
-    await_destination_build_install, destination_build_dial_authority,
+    Plan212TunnelIdAllocator, ProvisioningFailure, ServiceProductError, ServiceProductOptions,
+    SpecId, await_destination_build_install, destination_build_dial_authority,
     ensure_selected_peer_session, fresh_message_id, provision_encrypted_service_target,
     publish_service_ls2_for_service, queue_startup_inbound, record_hop_selection,
     register_destination_material, reselect_inbound_with_session_terminal,
@@ -49,7 +49,9 @@ use super::{
 
 fn parsed_spec_id(runtime_spec_id: &str) -> Result<SpecId, ServiceProductError> {
     SpecId::parse(runtime_spec_id).map_err(|_| {
-        ServiceProductError::Provisioning(format!("{runtime_spec_id}: invalid spec id"))
+        ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+            "{runtime_spec_id}: invalid spec id"
+        )))
     })
 }
 
@@ -236,15 +238,19 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 )
             })
             .ok_or_else(|| {
-                ServiceProductError::Provisioning(format!("{spec_id}: group runtime missing"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "{spec_id}: group runtime missing"
+                )))
             })?;
         if inbound_target > 0
             && outbound_target == 0
             && self.coordinator.usable_outbound_role_slots().is_empty()
         {
-            return Err(ServiceProductError::Provisioning(format!(
-                "{spec_id}: inbound construction requires an established outbound route"
-            )));
+            return Err(ServiceProductError::Provisioning(
+                ProvisioningFailure::from(format!(
+                    "{spec_id}: inbound construction requires an established outbound route"
+                )),
+            ));
         }
         let bootstrap_slot = self
             .coordinator
@@ -302,15 +308,19 @@ impl<'a> ServiceRouterProvisioning<'a> {
         // present in the registry (bounded retry).
         for id in &ids {
             if *id == 0 {
-                return Err(ServiceProductError::Provisioning(format!(
-                    "{spec_id}: allocator emitted zero tunnel id"
-                )));
+                return Err(ServiceProductError::Provisioning(
+                    ProvisioningFailure::from(format!(
+                        "{spec_id}: allocator emitted zero tunnel id"
+                    )),
+                ));
             }
         }
         let inbound_bridge = ShortBuildI2npBridge::new();
         let outbound_bridge = ShortBuildI2npBridge::new();
         let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-            ServiceProductError::Provisioning("operating-system randomness unavailable".to_owned())
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
+                "operating-system randomness unavailable".to_owned(),
+            ))
         })?;
         let delivery = self.ssu2_handle.delivery().clone();
         // Keep both terminal reply IDs distinct from currently pending
@@ -358,9 +368,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 active_outbound_first_hop,
             )
             .ok_or_else(|| {
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "outbound Destination build has no authorized first hop".to_owned(),
-                )
+                ))
             })?;
             ensure_selected_peer_session(
                 self.destination_tunnels,
@@ -374,10 +384,14 @@ impl<'a> ServiceRouterProvisioning<'a> {
             .await?;
         }
         let outbound_creator = TunnelId::new(ob_creator).map_err(|_| {
-            ServiceProductError::Provisioning(format!("{spec_id}: bad outbound creator id"))
+            ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                "{spec_id}: bad outbound creator id"
+            )))
         })?;
         let inbound_creator = TunnelId::new(ib_creator).map_err(|_| {
-            ServiceProductError::Provisioning(format!("{spec_id}: bad inbound creator id"))
+            ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                "{spec_id}: bad inbound creator id"
+            )))
         })?;
         let outbound_reply_peer = outbound_peers
             .as_ref()
@@ -442,9 +456,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
             let (binding, bootstrap_attempt_id) = loop {
                 attempts = attempts.saturating_add(1);
                 let mut bootstrap_rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-                    ServiceProductError::Provisioning(
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(
                         "operating-system randomness unavailable".to_owned(),
-                    )
+                    ))
                 })?;
                 let attempt_id = match self
                     .coordinator
@@ -458,7 +472,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         },
                         &mut bootstrap_rng,
                     )
-                    .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?
+                    .map_err(|error| ServiceProductError::Provisioning(error.into()))?
                 {
                     SubmitResult::Submitted { attempt_id, .. } => attempt_id,
                     SubmitResult::Rejected { .. } => {
@@ -524,9 +538,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
                             spec_id.as_ref(),
                         )?;
                         let retry_creator = TunnelId::new(retry_ids[0]).map_err(|_| {
-                            ServiceProductError::Provisioning(format!(
+                            ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
                                 "{spec_id}: bad retry outbound creator id"
-                            ))
+                            )))
                         })?;
                         let authority = destination_build_dial_authority(
                             BuildDirection::Outbound,
@@ -534,10 +548,10 @@ impl<'a> ServiceRouterProvisioning<'a> {
                             None,
                         )
                         .ok_or_else(|| {
-                            ServiceProductError::Provisioning(
+                            ServiceProductError::Provisioning(ProvisioningFailure::from(
                                 "retry outbound Destination build has no authorized first hop"
                                     .to_owned(),
-                            )
+                            ))
                         })?;
                         ensure_selected_peer_session(
                             self.destination_tunnels,
@@ -550,9 +564,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         )
                         .await?;
                         let mut retry_rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-                            ServiceProductError::Provisioning(
+                            ServiceProductError::Provisioning(ProvisioningFailure::from(
                                 "operating-system randomness unavailable".to_owned(),
-                            )
+                            ))
                         })?;
                         let retry_reply_id =
                             fresh_message_id(&mut retry_rng, &excluded_message_ids)?;
@@ -645,9 +659,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 self.allocated_startup_tunnel_ids
                     .extend(retry_ids.iter().copied());
                 inbound_creator = TunnelId::new(retry_ids[0]).map_err(|_| {
-                    ServiceProductError::Provisioning(format!(
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
                         "{spec_id}: bad retry inbound creator id"
-                    ))
+                    )))
                 })?;
                 inbound_receive_layout = [retry_ids[1], retry_ids[2], retry_ids[3]];
                 inbound_next_layout = [retry_ids[2], retry_ids[3], retry_ids[4]];
@@ -704,32 +718,32 @@ impl<'a> ServiceRouterProvisioning<'a> {
             });
             let inbound_attempt_id = if let Some(inbound) = inbound {
                 let outbound_slot = bootstrap_outbound_role_slot.ok_or_else(|| {
-                    ServiceProductError::Provisioning(
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(
                         "inbound Destination build has no usable outbound tunnel route".to_owned(),
-                    )
+                    ))
                 })?;
                 let outbound_first_hop = self
                     .coordinator
                     .registry_outbound_first_hop(outbound_slot)
                     .map(|(router_hash, _)| router_hash)
                     .ok_or_else(|| {
-                        ServiceProductError::Provisioning(
+                        ServiceProductError::Provisioning(ProvisioningFailure::from(
                             "inbound Destination route has no first hop".to_owned(),
-                        )
+                        ))
                     })?;
                 let authority = destination_build_dial_authority(
                     BuildDirection::Inbound,
                     inbound_gateway_hash.ok_or_else(|| {
-                        ServiceProductError::Provisioning(
+                        ServiceProductError::Provisioning(ProvisioningFailure::from(
                             "inbound Destination build has no selected gateway".to_owned(),
-                        )
+                        ))
                     })?,
                     Some(outbound_first_hop),
                 )
                 .ok_or_else(|| {
-                    ServiceProductError::Provisioning(
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(
                         "inbound Destination build has no authorized outbound first hop".to_owned(),
-                    )
+                    ))
                 })?;
                 ensure_selected_peer_session(
                     self.destination_tunnels,
@@ -755,7 +769,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         outbound_slot,
                         &mut rng,
                     )
-                    .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+                    .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
                 match submission {
                     SubmitResult::Submitted { attempt_id, .. } => {
                         last_inbound_attempt = Some(attempt_id);
@@ -843,13 +857,18 @@ impl<'a> ServiceRouterProvisioning<'a> {
                     {
                         if destination_id != runtime.destination_id {
                             return Err(ServiceProductError::Provisioning(
-                                "established Destination material named a different group"
-                                    .to_owned(),
+                                ProvisioningFailure::from(
+                                    "established Destination material named a different group"
+                                        .to_owned(),
+                                ),
                             ));
                         }
                         if direction != BuildDirection::Inbound {
                             return Err(ServiceProductError::Provisioning(
-                                "inbound startup received a non-inbound build result".to_owned(),
+                                ProvisioningFailure::from(
+                                    "inbound startup received a non-inbound build result"
+                                        .to_owned(),
+                                ),
                             ));
                         }
                         let binding = register_destination_material(
@@ -931,9 +950,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
         // than relying on the allocator's current position layout.
         if need_inbound {
             let local_receive = local_receive_tunnel.ok_or_else(|| {
-                ServiceProductError::Provisioning(format!(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
                     "{spec_id}: activated inbound tunnel has no local receive id"
-                ))
+                )))
             })?;
             let route = self
                 .coordinator
@@ -941,9 +960,11 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 .inbound_gateway_route(local_receive)
                 .ok_or(ServiceProductError::InboundBuildMissing)?;
             if Some(route.gateway_router) != inbound_gateway_hash {
-                return Err(ServiceProductError::Provisioning(format!(
-                    "{spec_id}: installed inbound route differs from selected group path"
-                )));
+                return Err(ServiceProductError::Provisioning(
+                    ProvisioningFailure::from(format!(
+                        "{spec_id}: installed inbound route differs from selected group path"
+                    )),
+                ));
             }
             inbound_receive_ids.push(local_receive.get());
         }
@@ -965,12 +986,16 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 )
             })
             .ok_or_else(|| {
-                ServiceProductError::Provisioning(format!("{spec_id}: group runtime missing"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "{spec_id}: group runtime missing"
+                )))
             })?;
         if lease_sources.len() < usize::from(minimum_inbound) {
-            return Err(ServiceProductError::Provisioning(format!(
-                "{spec_id}: group pool is below its usable inbound minimum"
-            )));
+            return Err(ServiceProductError::Provisioning(
+                ProvisioningFailure::from(format!(
+                    "{spec_id}: group pool is below its usable inbound minimum"
+                )),
+            ));
         }
         Ok((lease_sources, now_secs))
     }
@@ -989,14 +1014,16 @@ impl<'a> ServiceRouterProvisioning<'a> {
             && !crate::service_lifecycle::wait_for_outbound_pool_start(self.cancellation).await
         {
             return Err(ServiceProductError::Provisioning(
-                "startup cancelled before outbound pool start".to_owned(),
+                ProvisioningFailure::from(
+                    "startup cancelled before outbound pool start".to_owned(),
+                ),
             ));
         }
         for (outbound, bridge, outer_message_id, outbound_reply_peer) in pending_outbound {
             let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "operating-system randomness unavailable".to_owned(),
-                )
+                ))
             })?;
             let bridge_header = BridgeHeader::ShortTransport {
                 message_id: outer_message_id,
@@ -1020,7 +1047,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                     &mut rng,
                 )
             }
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
             let outbound_attempt_id = match submission {
                 SubmitResult::Submitted { attempt_id, .. } => attempt_id,
                 SubmitResult::Rejected { .. } => {
@@ -1100,7 +1127,10 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         || direction != BuildDirection::Outbound
                     {
                         return Err(ServiceProductError::Provisioning(
-                            "outbound-first startup received a mismatched build result".to_owned(),
+                            ProvisioningFailure::from(
+                                "outbound-first startup received a mismatched build result"
+                                    .to_owned(),
+                            ),
                         ));
                     }
                     binding = Some(register_destination_material(
@@ -1125,7 +1155,9 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 .registry_mut()
                 .remove_outbound(binding.role_slot)
                 .ok_or_else(|| {
-                    ServiceProductError::Provisioning(format!("{spec_id}: outbound role missing"))
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                        "{spec_id}: outbound role missing"
+                    )))
                 })?;
             outbound_roles.push((
                 binding.pool_slot,
@@ -1166,17 +1198,21 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 (bridge.identity(), bridge.identity_id())
             })
             .ok_or_else(|| {
-                ServiceProductError::Provisioning(format!("{spec_id}: bridge missing"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "{spec_id}: bridge missing"
+                )))
             })?;
         let published_secs = u32::try_from(now_secs).unwrap_or(u32::MAX);
         let lease_set2 = build_signed_lease_set2(&service_identity, &lease_sources, published_secs)
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
         let validated = i2pr_netdb::ValidatedLeaseSet2::from_lease_set2(
             lease_set2.clone(),
             Some(service_identity.id().as_netdb_key()),
             i2pr_netdb::LeaseSet2ValidationContext::new(published_secs),
         )
-        .map_err(|error| ServiceProductError::Provisioning(format!("{error:?}")))?;
+        .map_err(|error| {
+            ServiceProductError::Provisioning(ProvisioningFailure::LeaseSetValidation(error))
+        })?;
         let outbound_expires_at_ms = outbound_roles
             .iter()
             .map(|(_, role)| role.expires_at_ms())
@@ -1201,7 +1237,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 &inbound_receive_ids,
                 now_ms,
             )
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
         // The bridge material and each live receive owner are now one
         // manager-visible generation. Destination-hash ownership is
         // registered below before the provisioning callback returns.
@@ -1218,7 +1254,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
         self.manager
             .register_inbound_destination_owner(destination_hash_bytes, Arc::clone(runtime))
             .await
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
         Ok(())
     }
 
@@ -1259,7 +1295,10 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 )
                 .await
                 .map_err(|error| {
-                    ServiceProductError::Provisioning(format!("{spec_id} publication: {error:?}"))
+                    ServiceProductError::Provisioning(ProvisioningFailure::ServicePublication {
+                        spec_id: spec_id.to_string(),
+                        detail: format!("{error:?}"),
+                    })
                 })?;
                 continue;
             }

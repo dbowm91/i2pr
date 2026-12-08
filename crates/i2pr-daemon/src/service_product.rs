@@ -133,7 +133,7 @@ fn fresh_message_id<R: RngCore>(rng: &mut R, excluded: &[u32]) -> Result<u32, Se
         }
     }
     Err(ServiceProductError::Provisioning(
-        "bounded message-id allocation exhausted".to_owned(),
+        ProvisioningFailure::from("bounded message-id allocation exhausted".to_owned()),
     ))
 }
 
@@ -216,7 +216,9 @@ impl Plan212TunnelIdAllocator {
     /// a constant; deterministic starts stay test-only.
     pub(crate) fn os_seeded() -> Result<Self, ServiceProductError> {
         let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-            ServiceProductError::Provisioning("operating-system randomness unavailable".to_owned())
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
+                "operating-system randomness unavailable".to_owned(),
+            ))
         })?;
         Ok(Self::new(rng.next_u32()))
     }
@@ -254,7 +256,9 @@ impl Plan212TunnelIdAllocator {
             }
             let Some(id) = allocated else {
                 return Err(ServiceProductError::Provisioning(
-                    "bounded tunnel-id collision search exhausted".to_owned(),
+                    ProvisioningFailure::from(
+                        "bounded tunnel-id collision search exhausted".to_owned(),
+                    ),
                 ));
             };
             reserved.push(id);
@@ -876,6 +880,58 @@ mod normal_daemon_owner_tests {
     }
 }
 
+/// Typed source of a service-router provisioning failure.
+///
+/// Display text is the detail previously stored as a string, so
+/// publication and SAM stage classification keep matching the same
+/// sentences.
+#[derive(Debug, Error)]
+pub enum ProvisioningFailure {
+    /// Coordinator submission, lifetime, or activation refused the request.
+    #[error("{0}")]
+    Coordinator(#[from] crate::exploratory_build::BuildCoordinatorError),
+    /// Local LeaseSet2 construction refused the leases.
+    #[error("{0}")]
+    LeaseSet(#[from] i2pr_client::LeaseSetError),
+    /// Service-tunnel install, owner registration, or pool refresh refused
+    /// the material.
+    #[error("{0}")]
+    ServiceTunnel(#[from] crate::service_tunnels::ServiceTunnelError),
+    /// Peer-reconcile construction refused the cadence.
+    #[error("{0}")]
+    PeerReconcile(#[from] crate::peer_reconcile::PeerReconcileError),
+    /// LeaseSet2 validation failed. The text is the debug form the
+    /// publication path already classified.
+    #[error("{0:?}")]
+    LeaseSetValidation(i2pr_netdb::LeaseSet2ValidationError),
+    /// Remote lookup could not allocate a resolution.
+    #[error("lookup resolution: {0:?}")]
+    LookupResolution(crate::service_delivery::RemoteDeliveryError),
+    /// SAM destination LeaseSet publication failed.
+    #[error("SAM destination LS2 publication failed: {detail}")]
+    SamDestinationLeaseSet {
+        /// Debug text of the publication error.
+        detail: String,
+    },
+    /// Server LeaseSet publication failed for one spec.
+    #[error("{spec_id} publication: {detail}")]
+    ServicePublication {
+        /// Spec whose publication failed.
+        spec_id: String,
+        /// Debug text of the publication error.
+        detail: String,
+    },
+    /// A provisioning sentence that remains a stable string.
+    #[error("{0}")]
+    Detail(String),
+}
+
+impl From<String> for ProvisioningFailure {
+    fn from(detail: String) -> Self {
+        Self::Detail(detail)
+    }
+}
+
 /// Typed failure for the production composition helper.
 #[derive(Debug, Error)]
 pub enum ServiceProductError {
@@ -950,7 +1006,7 @@ pub enum ServiceProductError {
     /// outbound/inbound build, LS2 derivation, install, owner
     /// registration, target lookup, or server publication).
     #[error("service router provisioning failed: {0}")]
-    Provisioning(String),
+    Provisioning(ProvisioningFailure),
     /// The validated NetDB could not supply one complete qualified path.
     #[error("Destination peer selection failed: {0}")]
     DestinationSelection(#[from] crate::destination_peers::DestinationSelectionError),
@@ -1002,7 +1058,9 @@ fn router_network_sam_failure_stage(
             RouterNetworkSamProvisioningFailure::TransportBind
         }
         ServiceProductError::Provisioning(detail)
-            if detail.starts_with("SAM destination LS2 publication failed:") =>
+            if detail
+                .to_string()
+                .starts_with("SAM destination LS2 publication failed:") =>
         {
             RouterNetworkSamProvisioningFailure::LeaseSetPublication
         }
@@ -1016,7 +1074,7 @@ fn router_network_sam_failure_stage(
 
 #[cfg(test)]
 mod router_network_sam_failure_stage_tests {
-    use super::{ServiceProductError, router_network_sam_failure_stage};
+    use super::{ProvisioningFailure, ServiceProductError, router_network_sam_failure_stage};
     use crate::service_tunnels::RouterNetworkSamProvisioningFailure as Failure;
 
     #[test]
@@ -1067,15 +1125,141 @@ mod router_network_sam_failure_stage_tests {
         );
         assert_eq!(
             router_network_sam_failure_stage(&ServiceProductError::Provisioning(
-                "SAM destination LS2 publication failed: destination-secret".to_owned()
+                ProvisioningFailure::from(
+                    "SAM destination LS2 publication failed: destination-secret".to_owned()
+                )
             )),
             Failure::LeaseSetPublication
         );
         assert_eq!(
             router_network_sam_failure_stage(&ServiceProductError::Provisioning(
-                "private destination and internal detail".to_owned()
+                ProvisioningFailure::from("private destination and internal detail".to_owned())
             )),
             Failure::DestinationProvisioning
+        );
+    }
+}
+
+#[cfg(test)]
+mod provisioning_failure_tests {
+    use super::{
+        LeasePublicationFailureStage, ProvisioningFailure, ServiceProductError,
+        classify_publication_failure, router_network_sam_failure_stage,
+    };
+    use crate::exploratory_build::BuildCoordinatorError;
+    use crate::peer_reconcile::PeerReconcileError;
+    use crate::service_delivery::RemoteDeliveryError;
+    use crate::service_tunnels::{RouterNetworkSamProvisioningFailure, ServiceTunnelError};
+    use i2pr_netdb::LeaseSet2ValidationError;
+
+    #[test]
+    fn typed_provisioning_sources_match_and_keep_their_display() {
+        let coordinator = ProvisioningFailure::from(BuildCoordinatorError::Coordinator("closed"));
+        assert!(matches!(&coordinator, ProvisioningFailure::Coordinator(_)));
+        assert!(
+            ServiceProductError::Provisioning(coordinator)
+                .to_string()
+                .contains("service router provisioning failed: short-build coordinator rejected the request: closed")
+        );
+
+        let tunnel =
+            ProvisioningFailure::from(ServiceTunnelError::InvalidConfig("refused".to_owned()));
+        assert!(matches!(tunnel, ProvisioningFailure::ServiceTunnel(_)));
+        assert!(
+            ServiceProductError::Provisioning(tunnel)
+                .to_string()
+                .contains("invalid service tunnel configuration: refused")
+        );
+
+        let reconcile =
+            ProvisioningFailure::from(PeerReconcileError::InvalidPeriod { period_ms: 0 });
+        assert!(matches!(reconcile, ProvisioningFailure::PeerReconcile(_)));
+        assert!(
+            ServiceProductError::Provisioning(reconcile)
+                .to_string()
+                .contains("outside the accepted bound")
+        );
+
+        let validation =
+            ProvisioningFailure::LeaseSetValidation(LeaseSet2ValidationError::InvalidSignature);
+        assert!(matches!(
+            &validation,
+            ProvisioningFailure::LeaseSetValidation(_)
+        ));
+        let validation_text = ServiceProductError::Provisioning(validation).to_string();
+        assert!(validation_text.contains("service router provisioning failed: "));
+        assert!(validation_text.contains("InvalidSignature"));
+
+        let lookup = ProvisioningFailure::LookupResolution(RemoteDeliveryError::NotInstalled);
+        assert!(matches!(&lookup, ProvisioningFailure::LookupResolution(_)));
+        let lookup_text = ServiceProductError::Provisioning(lookup).to_string();
+        assert!(lookup_text.contains("lookup resolution: "));
+        assert!(lookup_text.contains("NotInstalled"));
+
+        let sam = ProvisioningFailure::SamDestinationLeaseSet {
+            detail: "destination-secret".to_owned(),
+        };
+        assert!(matches!(
+            &sam,
+            ProvisioningFailure::SamDestinationLeaseSet { detail } if detail == "destination-secret"
+        ));
+        assert!(
+            ServiceProductError::Provisioning(sam)
+                .to_string()
+                .contains("SAM destination LS2 publication failed: destination-secret")
+        );
+        assert_eq!(
+            router_network_sam_failure_stage(&ServiceProductError::Provisioning(
+                ProvisioningFailure::SamDestinationLeaseSet {
+                    detail: "destination-secret".to_owned(),
+                }
+            )),
+            RouterNetworkSamProvisioningFailure::LeaseSetPublication
+        );
+
+        let publication = ProvisioningFailure::ServicePublication {
+            spec_id: "alpha-server".to_owned(),
+            detail: "begin rejected".to_owned(),
+        };
+        assert!(matches!(
+            &publication,
+            ProvisioningFailure::ServicePublication { spec_id, .. } if spec_id == "alpha-server"
+        ));
+        assert!(
+            ServiceProductError::Provisioning(publication)
+                .to_string()
+                .contains("alpha-server publication: begin rejected")
+        );
+
+        let detail =
+            ProvisioningFailure::Detail("operating-system randomness unavailable".to_owned());
+        assert!(matches!(&detail, ProvisioningFailure::Detail(_)));
+        assert!(
+            ServiceProductError::Provisioning(detail)
+                .to_string()
+                .contains(
+                    "service router provisioning failed: operating-system randomness unavailable"
+                )
+        );
+
+        let missing = ServiceProductError::Provisioning(ProvisioningFailure::Detail(
+            "router-backed LS2 missing for publication".to_owned(),
+        ));
+        assert!(matches!(
+            &missing,
+            ServiceProductError::Provisioning(ProvisioningFailure::Detail(text)) if text.contains("LS2 missing")
+        ));
+        assert_eq!(
+            classify_publication_failure(&missing),
+            LeasePublicationFailureStage::MissingLeaseSet
+        );
+
+        let lease = ProvisioningFailure::from(i2pr_client::LeaseSetError::NoUsableInboundTunnels);
+        assert!(matches!(lease, ProvisioningFailure::LeaseSet(_)));
+        assert!(
+            ServiceProductError::Provisioning(lease)
+                .to_string()
+                .contains("destination has no usable inbound tunnels")
         );
     }
 }
@@ -1184,7 +1368,7 @@ fn build_peer_reconcile(
         spec.peer_profiles.clone(),
         spec.reconcile_period_ms,
     )
-    .map_err(|error| ServiceProductError::Provisioning(error.to_string()))
+    .map_err(|error| ServiceProductError::Provisioning(error.into()))
 }
 
 /// Inner composition state the helper owns but the driver never sees.
@@ -1309,11 +1493,15 @@ fn queue_startup_inbound(
     let next_bytes = queued_bytes
         .checked_add(inbound.bytes.len())
         .ok_or_else(|| {
-            ServiceProductError::Provisioning("startup inbound byte count overflow".to_owned())
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
+                "startup inbound byte count overflow".to_owned(),
+            ))
         })?;
     if queue.len() >= MAX_STARTUP_REPLAY_MESSAGES || next_bytes > MAX_STARTUP_REPLAY_BYTES {
         return Err(ServiceProductError::Provisioning(
-            "startup inbound replay bound exceeded while preserving router dispatch".to_owned(),
+            ProvisioningFailure::from(
+                "startup inbound replay bound exceeded while preserving router dispatch".to_owned(),
+            ),
         ));
     }
     *queued_bytes = next_bytes;
@@ -1339,9 +1527,9 @@ where
     F: std::future::Future<Output = Option<Ssu2InboundI2np>>,
 {
     tokio::select! {
-        _ = cancellation.cancelled() => Err(ServiceProductError::Provisioning(
+        _ = cancellation.cancelled() => Err(ServiceProductError::Provisioning(ProvisioningFailure::from(
             "Destination-group provisioning cancelled".to_owned(),
-        )),
+        ))),
         result = tokio::time::timeout(poll_interval, next_inbound) => {
             Ok(result.unwrap_or_default())
         }
@@ -1998,9 +2186,10 @@ fn classify_publication_failure(error: &ServiceProductError) -> LeasePublication
     {
         return LeasePublicationFailureStage::MissingLeaseSet;
     }
-    let ServiceProductError::Provisioning(detail) = error else {
+    let ServiceProductError::Provisioning(failure) = error else {
         return LeasePublicationFailureStage::Other;
     };
+    let detail = failure.to_string();
     if detail.contains("LS2 missing") {
         LeasePublicationFailureStage::MissingLeaseSet
     } else if detail.contains("type-5 record construction")
@@ -2478,7 +2667,7 @@ impl ServiceProduct {
             ExploratoryBuildCoordinator::try_new_with_service_destination_capacity(
                 ExploratoryPoolConfig::balanced(),
             )
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
         coordinator.advance_time(wall_ms());
         // The live owner of the creator-side tunnel-liveness
         // scheduler. The same bounded defaults are used, so the
@@ -2807,14 +2996,17 @@ impl ServiceProduct {
             ssu2_handle.shutdown();
             let _ = tokio::time::timeout(Duration::from_secs(10), scope.shutdown()).await;
             return Err(ServiceProductError::Provisioning(
-                "validated bootstrap snapshot could not seed the bounded group store".to_owned(),
+                ProvisioningFailure::from(
+                    "validated bootstrap snapshot could not seed the bounded group store"
+                        .to_owned(),
+                ),
             ));
         }
         let mut coordinator =
             ExploratoryBuildCoordinator::try_new_with_service_destination_capacity(
                 ExploratoryPoolConfig::balanced(),
             )
-            .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+            .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
         coordinator.advance_time(wall_ms());
         // The live owner of the creator-side tunnel-liveness
         // scheduler. The same bounded defaults are used, so the
@@ -3458,11 +3650,15 @@ impl ServiceProduct {
                 .deferred_activation_failures
                 .get(&destination_id)
                 .map_or(Ok(()), |failure| {
-                    Err(ServiceProductError::Provisioning(failure.clone()))
+                    Err(ServiceProductError::Provisioning(
+                        ProvisioningFailure::from(failure.clone()),
+                    ))
                 });
         }
         if let Some(failure) = self.inner.deferred_activation_failures.get(&destination_id) {
-            return Err(ServiceProductError::Provisioning(failure.clone()));
+            return Err(ServiceProductError::Provisioning(
+                ProvisioningFailure::from(failure.clone()),
+            ));
         }
         let runtime = self
             .inner
@@ -3470,15 +3666,15 @@ impl ServiceProduct {
             .get(&destination_id)
             .cloned()
             .ok_or_else(|| {
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "deferred destination runtime is unavailable".to_owned(),
-                )
+                ))
             })?;
         let peer = RouterBootstrapMaterial {
             local_hash: self.inner.local_router_hash.ok_or_else(|| {
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "deferred destination requires a router-backed product".to_owned(),
-                )
+                ))
             })?,
         };
         let result = provision_all_service_router_material(
@@ -3539,9 +3735,11 @@ impl ServiceProduct {
                             publication_failure_stage,
                             "SAM destination LS2 publication failed"
                         );
-                        ServiceProductError::Provisioning(format!(
-                            "SAM destination LS2 publication failed: {error:?}"
-                        ))
+                        ServiceProductError::Provisioning(
+                            ProvisioningFailure::SamDestinationLeaseSet {
+                                detail: format!("{error:?}"),
+                            },
+                        )
                     })?;
                     self.manager.spawn_destination_driver(
                         destination_id,
@@ -3551,7 +3749,9 @@ impl ServiceProduct {
                     let driver_live = self.manager.destination_driver_live(destination_id);
                     if !driver_live {
                         return Err(ServiceProductError::Provisioning(
-                            "SAM destination delivery driver did not start".to_owned(),
+                            ProvisioningFailure::from(
+                                "SAM destination delivery driver did not start".to_owned(),
+                            ),
                         ));
                     }
                     self.inner.server_destination_ids.push(destination_id);
@@ -4740,8 +4940,8 @@ impl ServiceProduct {
                         self.manager
                             .install_service_router_material(destination_id, staged, now_ms)
                             .map_err(|error| {
-                                ServiceProductError::Provisioning(format!(
-                                    "post-start Destination staging failed: {error}"
+                                ServiceProductError::Provisioning(ProvisioningFailure::from(
+                                    format!("post-start Destination staging failed: {error}"),
                                 ))
                             })?;
                     }
@@ -5011,9 +5211,9 @@ impl ServiceProduct {
                     )
                 })
                 .ok_or_else(|| {
-                    ServiceProductError::Provisioning(
+                    ServiceProductError::Provisioning(ProvisioningFailure::from(
                         "group bridge missing during refresh".to_owned(),
-                    )
+                    ))
                 })?;
             let current_lease_set = if sources.len() >= usize::from(minimum) {
                 current_lease_set
@@ -5039,9 +5239,9 @@ impl ServiceProduct {
                 .map(|lease_set| {
                     let destination_hash =
                         lease_set.header().destination().hash().map_err(|_| {
-                            ServiceProductError::Provisioning(
+                            ServiceProductError::Provisioning(ProvisioningFailure::from(
                                 "refreshed LeaseSet destination hash failed".to_owned(),
-                            )
+                            ))
                         })?;
                     let validated = i2pr_netdb::ValidatedLeaseSet2::from_lease_set2(
                         lease_set.clone(),
@@ -5050,7 +5250,11 @@ impl ServiceProduct {
                             u32::try_from(now_seconds).unwrap_or(u32::MAX),
                         ),
                     )
-                    .map_err(|error| ServiceProductError::Provisioning(format!("{error:?}")))?;
+                    .map_err(|error| {
+                        ServiceProductError::Provisioning(ProvisioningFailure::LeaseSetValidation(
+                            error,
+                        ))
+                    })?;
                     Ok::<_, ServiceProductError>((lease_set, validated))
                 })
                 .transpose()?;
@@ -5068,7 +5272,7 @@ impl ServiceProduct {
                     inbound_expires_at_ms,
                     now_ms,
                 )
-                .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?;
+                .map_err(|error| ServiceProductError::Provisioning(error.into()))?;
             self.replenish_group_destination(destination_id, now_seconds)
                 .await?;
         }
@@ -5135,9 +5339,9 @@ impl ServiceProduct {
                         ServicePublicationError::Begin { rejection, pending } => {
                             self.inner.publication_coordinator_pending = pending;
                             (
-                                ServiceProductError::Provisioning(
+                                ServiceProductError::Provisioning(ProvisioningFailure::from(
                                     "publication begin failed".to_owned(),
-                                ),
+                                )),
                                 Some(rejection),
                             )
                         }
@@ -5152,9 +5356,8 @@ impl ServiceProduct {
                         } => {
                             self.inner.publication_coordinator_pending = pending;
                             let error = product.unwrap_or_else(|| {
-                                ServiceProductError::Provisioning(format!(
-                                    "publication failed at {}",
-                                    class.label()
+                                ServiceProductError::Provisioning(ProvisioningFailure::from(
+                                    format!("publication failed at {}", class.label()),
                                 ))
                             });
                             (error, None)
@@ -5301,7 +5504,9 @@ impl ServiceProduct {
                 )
             })
             .ok_or_else(|| {
-                ServiceProductError::Provisioning("group runtime missing for replenish".to_owned())
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
+                    "group runtime missing for replenish".to_owned(),
+                ))
             })?;
         if paused {
             return Ok(());
@@ -6410,7 +6615,7 @@ async fn resolve_remote_destination_for_service(
                 .begin_resolution(target_bytes, now_ms, deadline_ms)
                 .await
                 .map_err(|error| {
-                    ServiceProductError::Provisioning(format!("lookup resolution: {error:?}"))
+                    ServiceProductError::Provisioning(ProvisioningFailure::LookupResolution(error))
                 })?,
         ),
         None => None,
@@ -6475,7 +6680,9 @@ async fn resolve_remote_destination_for_service_inner(
             transition = "peer_lease_no_receive_ids",
             "peer lease fetch has no sender receive ids",
         );
-        ServiceProductError::Provisioning("service has no inbound receive ids".to_owned())
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
+            "service has no inbound receive ids".to_owned(),
+        ))
     })?;
     // Prefer a receive id with a live registry gateway route.
     // The bridge projection and the coordinator registry can name
@@ -6524,7 +6731,9 @@ async fn resolve_remote_destination_for_service_inner(
             transition = "peer_lease_no_registry_route",
             "peer lease fetch has no registry-routed receive id",
         );
-        ServiceProductError::Provisioning("service has no registry-routed receive id".to_owned())
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
+            "service has no registry-routed receive id".to_owned(),
+        ))
     })?;
     let (lookup_id, mut action) = {
         let mut coord_guard = destination_tunnels.lock().await;
@@ -6823,45 +7032,47 @@ async fn resolve_remote_destination_for_service_inner(
             gateway_hex.push_str(&format!("{byte:02x}"));
         }
         let encoded_reply_tunnel = reply_path.tunnel_id();
-        return Err(ServiceProductError::Provisioning(format!(
-            "lease lookup unresolved target={target_hex} attempts={} decoded={} decode_rejected={} signature_rejected={} key_match={} key_mismatch={} mismatched={} malformed={} started={} succeeded={} pump_inbound={} pump_decode={} pump_tunneldata={} pump_dispatch={} pump_envelope={} pump_ingested={} pump_continued={} direct_garlic={} direct_store={} direct_searchreply={} direct_deliverystatus={} direct_other={} direct_types=[{}] reply_tunnel={} encoded_gateway={} encoded_reply_tunnel={} registry_receive_count={} registry_receive_ids=[{}]",
-            attempts,
-            counters.ls2_records_decoded,
-            counters.ls2_records_decode_rejected,
-            counters.ls2_records_signature_rejected,
-            counters.lookup_key_matches,
-            counters.lookup_key_mismatches,
-            counters.mismatched_rejected,
-            counters.malformed_rejected,
-            counters.lookups_started,
-            counters.lookups_succeeded,
-            inbound_seen,
-            decode_ok,
-            tunnel_data,
-            dispatch_ok,
-            envelope_ok,
-            ingest_completed,
-            ingest_continued,
-            direct_garlic,
-            direct_store,
-            direct_search_reply,
-            direct_delivery_status,
-            direct_other,
-            direct_types
-                .iter()
-                .map(|(number, count)| format!("{number}:{count}"))
-                .collect::<Vec<_>>()
-                .join(","),
-            local_receive_for_lookup,
-            gateway_hex,
-            encoded_reply_tunnel,
-            registry_ids.len(),
-            registry_ids
-                .iter()
-                .map(u32::to_string)
-                .collect::<Vec<_>>()
-                .join(","),
-        )));
+        return Err(ServiceProductError::Provisioning(
+            ProvisioningFailure::from(format!(
+                "lease lookup unresolved target={target_hex} attempts={} decoded={} decode_rejected={} signature_rejected={} key_match={} key_mismatch={} mismatched={} malformed={} started={} succeeded={} pump_inbound={} pump_decode={} pump_tunneldata={} pump_dispatch={} pump_envelope={} pump_ingested={} pump_continued={} direct_garlic={} direct_store={} direct_searchreply={} direct_deliverystatus={} direct_other={} direct_types=[{}] reply_tunnel={} encoded_gateway={} encoded_reply_tunnel={} registry_receive_count={} registry_receive_ids=[{}]",
+                attempts,
+                counters.ls2_records_decoded,
+                counters.ls2_records_decode_rejected,
+                counters.ls2_records_signature_rejected,
+                counters.lookup_key_matches,
+                counters.lookup_key_mismatches,
+                counters.mismatched_rejected,
+                counters.malformed_rejected,
+                counters.lookups_started,
+                counters.lookups_succeeded,
+                inbound_seen,
+                decode_ok,
+                tunnel_data,
+                dispatch_ok,
+                envelope_ok,
+                ingest_completed,
+                ingest_continued,
+                direct_garlic,
+                direct_store,
+                direct_search_reply,
+                direct_delivery_status,
+                direct_other,
+                direct_types
+                    .iter()
+                    .map(|(number, count)| format!("{number}:{count}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                local_receive_for_lookup,
+                gateway_hex,
+                encoded_reply_tunnel,
+                registry_ids.len(),
+                registry_ids
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )),
+        ));
     }
     // Require the validated cached LS2 for exactly the target hash
     // and install it into that service's router-backed routing.
@@ -6889,8 +7100,12 @@ async fn resolve_remote_destination_for_service_inner(
         .with_destination_bridge(service_destination, |bridge| {
             bridge.install_remote_lease_set2_into_router_state(validated, now_ms)
         })
-        .ok_or_else(|| ServiceProductError::Provisioning("service destination missing".to_owned()))?
-        .map_err(ServiceProductError::Provisioning)?;
+        .ok_or_else(|| {
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
+                "service destination missing".to_owned(),
+            ))
+        })?
+        .map_err(|error| ServiceProductError::Provisioning(ProvisioningFailure::from(error)))?;
     let _ = now_secs;
     Ok(())
 }
@@ -6980,9 +7195,9 @@ fn register_destination_material_classified(
         .take_destination_material(attempt_id)
         .ok_or_else(|| {
             (
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "completed Destination build has no established material".to_owned(),
-                ),
+                )),
                 DestinationRegistrationFailureStage::MissingMaterial,
             )
         })?;
@@ -7019,13 +7234,18 @@ fn register_destination_material_classified(
         })
         .ok_or_else(|| {
             (
-                ServiceProductError::Provisioning(
+                ServiceProductError::Provisioning(ProvisioningFailure::from(
                     "established Destination material has no group runtime".to_owned(),
-                ),
+                )),
                 DestinationRegistrationFailureStage::RuntimeMissing,
             )
         })?
-        .map_err(|(detail, stage)| (ServiceProductError::Provisioning(detail), stage))?;
+        .map_err(|(detail, stage)| {
+            (
+                ServiceProductError::Provisioning(ProvisioningFailure::from(detail)),
+                stage,
+            )
+        })?;
     if let Err(error) = coordinator.set_lifetime_seconds(
         expires_at_ms
             .saturating_div(1000)
@@ -7035,7 +7255,7 @@ fn register_destination_material_classified(
         let _ = manager
             .with_destination_runtime(destination_id, |runtime| runtime.remove_tunnel(pool_slot));
         return Err((
-            ServiceProductError::Provisioning(error.to_string()),
+            ServiceProductError::Provisioning(error.into()),
             DestinationRegistrationFailureStage::CoordinatorLifetime,
         ));
     }
@@ -7050,7 +7270,7 @@ fn register_destination_material_classified(
                 runtime.remove_tunnel(pool_slot)
             });
             return Err((
-                ServiceProductError::Provisioning(error.to_string()),
+                ServiceProductError::Provisioning(error.into()),
                 DestinationRegistrationFailureStage::CoordinatorRoleActivation,
             ));
         }
@@ -7089,17 +7309,17 @@ async fn submit_destination_replacement(
         .into_iter()
         .next()
         .ok_or_else(|| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "Destination replacement has no usable outbound tunnel route".to_owned(),
-            )
+            ))
         })?;
     let outbound_first_hop = coordinator
         .registry_outbound_first_hop(outbound_slot)
         .map(|(router_hash, _)| router_hash)
         .ok_or_else(|| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "Destination replacement outbound route has no first hop".to_owned(),
-            )
+            ))
         })?;
     let dial_authority = destination_build_dial_authority(
         direction,
@@ -7107,9 +7327,9 @@ async fn submit_destination_replacement(
         Some(outbound_first_hop),
     )
     .ok_or_else(|| {
-        ServiceProductError::Provisioning(
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
             "Destination build has no authorized outbound first-hop route".to_owned(),
-        )
+        ))
     })?;
     ensure_selected_peer_session(
         destination_tunnels,
@@ -7122,14 +7342,16 @@ async fn submit_destination_replacement(
     )
     .await?;
     let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-        ServiceProductError::Provisioning("operating-system randomness unavailable".to_owned())
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
+            "operating-system randomness unavailable".to_owned(),
+        ))
     })?;
     let reserved_tunnel_ids = coordinator.reserved_tunnel_ids();
     let ids = allocator.allocate_set(10, &reserved_tunnel_ids)?;
     if ids.contains(&0) {
-        return Err(ServiceProductError::Provisioning(format!(
-            "{spec_id}: allocator emitted zero tunnel id"
-        )));
+        return Err(ServiceProductError::Provisioning(
+            ProvisioningFailure::from(format!("{spec_id}: allocator emitted zero tunnel id")),
+        ));
     }
     let mut excluded_message_ids = coordinator.reserved_message_ids();
     let message_id = fresh_message_id(&mut rng, &excluded_message_ids)?;
@@ -7166,7 +7388,9 @@ async fn submit_destination_replacement(
         };
     let peers = selected_peer_material(selected, roles, receives, nexts, spec_id)?;
     let creator_tunnel_id = TunnelId::new(creator).map_err(|_| {
-        ServiceProductError::Provisioning(format!("{spec_id}: invalid creator tunnel id"))
+        ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+            "{spec_id}: invalid creator tunnel id"
+        )))
     })?;
     let request = DestinationBuildRequest {
         destination_id,
@@ -7191,12 +7415,12 @@ async fn submit_destination_replacement(
             outbound_slot,
             &mut rng,
         )
-        .map_err(|error| ServiceProductError::Provisioning(error.to_string()))?
+        .map_err(|error| ServiceProductError::Provisioning(error.into()))?
     {
         crate::exploratory_build::SubmitResult::Submitted { .. } => Ok(()),
         crate::exploratory_build::SubmitResult::Rejected { .. } => {
             Err(ServiceProductError::Provisioning(
-                "Destination replacement delivery rejected".to_owned(),
+                ProvisioningFailure::from("Destination replacement delivery rejected".to_owned()),
             ))
         }
     }
@@ -7583,9 +7807,9 @@ async fn ensure_selected_peer_session(
             .cloned()
     }
     .ok_or_else(|| {
-        ServiceProductError::Provisioning(
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
             "selected first hop is absent from the validated RouterInfo store".to_owned(),
-        )
+        ))
     })?;
     // The dial seam is reached through the narrow publication
     // capability, so the router's own publication and the service product
@@ -7648,13 +7872,15 @@ pub(crate) async fn ensure_peer_session_for_record(
             Some((endpoint, parsed.static_public_key(), intro))
         })
         .ok_or_else(|| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "selected first hop has no dialable validated SSU2 address".to_owned(),
-            )
+            ))
         })?;
     let static_key =
         i2pr_runtime::Ssu2PublicKey::new(*target_material.1.as_bytes()).map_err(|_| {
-            ServiceProductError::Provisioning("selected first-hop static key is invalid".to_owned())
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
+                "selected first-hop static key is invalid".to_owned(),
+            ))
         })?;
     let intro_key = i2pr_runtime::IntroKey::new(*target_material.2.as_bytes());
     let address = std::net::SocketAddr::new(target_material.0.ip(), target_material.0.port());
@@ -7702,7 +7928,9 @@ where
 {
     if target.expected_router_hash() != authority.router_hash {
         return Err(ServiceProductError::Provisioning(
-            "authorized Destination dial target does not match its route".to_owned(),
+            ProvisioningFailure::from(
+                "authorized Destination dial target does not match its route".to_owned(),
+            ),
         ));
     }
     tracing::debug!(
@@ -7712,9 +7940,9 @@ where
     dial(authority, target, timeout, cancellation.clone())
         .await
         .map_err(|_| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "selected first-hop SSU2 session could not be established".to_owned(),
-            )
+            ))
         })
 }
 
@@ -7726,9 +7954,11 @@ fn selected_peer_material(
     spec_id: &str,
 ) -> Result<Vec<PeerBuildMaterial>, ServiceProductError> {
     if candidates.len() != 3 {
-        return Err(ServiceProductError::Provisioning(format!(
-            "{spec_id}: qualified selector returned a non-three-hop path"
-        )));
+        return Err(ServiceProductError::Provisioning(
+            ProvisioningFailure::from(format!(
+                "{spec_id}: qualified selector returned a non-three-hop path"
+            )),
+        ));
     }
     candidates
         .into_iter()
@@ -7737,10 +7967,14 @@ fn selected_peer_material(
         .zip(nexts)
         .map(|(((candidate, role), receive), next)| {
             let receive_tunnel = TunnelId::new(receive).map_err(|_| {
-                ServiceProductError::Provisioning(format!("{spec_id}: invalid receive id"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "{spec_id}: invalid receive id"
+                )))
             })?;
             let next_tunnel = TunnelId::new(next).map_err(|_| {
-                ServiceProductError::Provisioning(format!("{spec_id}: invalid next id"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "{spec_id}: invalid next id"
+                )))
             })?;
             Ok(PeerBuildMaterial {
                 router_hash: candidate.router_hash(),
@@ -7897,9 +8131,9 @@ fn reselect_inbound_with_session_predicate(
     let mut selections = 1u8;
     for _ in 0..8 {
         let terminal = selected.last().ok_or_else(|| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "qualified selector returned an empty inbound path".to_owned(),
-            )
+            ))
         })?;
         if has_session(terminal.router_hash()) {
             return Ok(TerminalReselection {
@@ -7944,7 +8178,10 @@ fn should_retry_bootstrap_build(
 
 #[cfg(test)]
 mod bootstrap_retry_tests {
-    use super::{BuildEmissionDisposition, ServiceProductError, should_retry_bootstrap_build};
+    use super::{
+        BuildEmissionDisposition, ProvisioningFailure, ServiceProductError,
+        should_retry_bootstrap_build,
+    };
     use i2pr_core::CancellationReason;
     use i2pr_runtime::CancellationToken;
 
@@ -7991,9 +8228,9 @@ mod bootstrap_retry_tests {
             ServiceProductError::OutboundBuildInvalidReply,
             ServiceProductError::OutboundBuildDeliveryRejected,
             ServiceProductError::InboundBuildMissing,
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "Destination-group provisioning cancelled".to_owned(),
-            ),
+            )),
         ] {
             assert!(
                 !should_retry_bootstrap_build(&error, emitted, &live),
@@ -8747,10 +8984,11 @@ fn service_publication_store(
     reply_token: u32,
     reply_route: Option<(u32, i2pr_proto::Hash)>,
 ) -> Result<i2pr_proto::DatabaseStoreMessage, ServiceProductError> {
-    let destination_hash =
-        lease_set2.header().destination().hash().map_err(|_| {
-            ServiceProductError::Provisioning("LS2 destination hash failed".to_owned())
-        })?;
+    let destination_hash = lease_set2.header().destination().hash().map_err(|_| {
+        ServiceProductError::Provisioning(ProvisioningFailure::from(
+            "LS2 destination hash failed".to_owned(),
+        ))
+    })?;
     let (reply_tunnel_id, reply_gateway) = match reply_route {
         Some((tunnel_id, gateway)) => (Some(tunnel_id), Some(gateway)),
         None => (None, None),
@@ -8773,7 +9011,9 @@ fn service_publication_store(
     let (_key, mut message) = material
         .build_database_store(&lease_set2, now_seconds_u32, expires_seconds, &mut rng)
         .map_err(|error| {
-            ServiceProductError::Provisioning(format!("type-5 record construction failed: {error}"))
+            ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                "type-5 record construction failed: {error}"
+            )))
         })?;
     // The encrypted record carries the same reply route: the token and
     // the inbound tunnel are properties of the publication, not of the
@@ -8811,7 +9051,7 @@ async fn direct_ls2_store_to_floodfill(
     )
     .map_err(|_| {
         ServicePublicationError::from(ServiceProductError::Provisioning(
-            "publication store envelope".to_owned(),
+            ProvisioningFailure::from("publication store envelope".to_owned()),
         ))
     })?;
     let wire_len = wire.len();
@@ -8826,9 +9066,9 @@ async fn direct_ls2_store_to_floodfill(
     )
     .await
     .map_err(|error| {
-        ServicePublicationError::from(ServiceProductError::Provisioning(format!(
-            "publication session unavailable: {error}"
-        )))
+        ServicePublicationError::from(ServiceProductError::Provisioning(
+            ProvisioningFailure::from(format!("publication session unavailable: {error}")),
+        ))
     })?;
     let request = crate::router_i2np::RouterDeliveryRequest::new(
         i2pr_transport::PeerId::from_hash(floodfill_hash),
@@ -8837,7 +9077,7 @@ async fn direct_ls2_store_to_floodfill(
     )
     .map_err(|_| {
         ServicePublicationError::from(ServiceProductError::Provisioning(
-            "publication delivery".to_owned(),
+            ProvisioningFailure::from("publication delivery".to_owned()),
         ))
     })?;
     let outcome = ssu2_handle.delivery().deliver(request, cancellation);
@@ -8846,9 +9086,10 @@ async fn direct_ls2_store_to_floodfill(
             delivery_outcome = ?outcome,
             "LS2 direct publication delivery rejected"
         );
-        return Err(
-            ServiceProductError::Provisioning("publication transport rejected".to_owned()).into(),
-        );
+        return Err(ServiceProductError::Provisioning(ProvisioningFailure::from(
+            "publication transport rejected".to_owned(),
+        ))
+        .into());
     }
     tracing::info!(
         publication_wire_len = wire_len,
@@ -8970,9 +9211,9 @@ async fn publish_service_ls2_for_service(
                     .cancel_ls2_publication(request_id);
                 return Err(ServicePublicationError::Stage {
                     class: PublicationFailureClass::Compose,
-                    product: Some(ServiceProductError::Provisioning(format!(
-                        "publication not admitted: {error}"
-                    ))),
+                    product: Some(ServiceProductError::Provisioning(
+                        ProvisioningFailure::from(format!("publication not admitted: {error}")),
+                    )),
                     pending,
                 });
             }
@@ -8987,13 +9228,15 @@ async fn publish_service_ls2_for_service(
         // status goes. A record with no usable lease has no inbound
         // tunnel to answer on, so it is published without a token.
         let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-            ServiceProductError::Provisioning(
+            ServiceProductError::Provisioning(ProvisioningFailure::from(
                 "operating-system randomness unavailable for publication".to_owned(),
-            )
+            ))
         })?;
         let reply_token = if reply_route.is_some() {
             fresh_message_id(&mut rng, &[]).map_err(|error| {
-                ServiceProductError::Provisioning(format!("publication message id: {error}"))
+                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
+                    "publication message id: {error}"
+                )))
             })?
         } else {
             0
@@ -9007,7 +9250,7 @@ async fn publish_service_ls2_for_service(
             return Err(ServicePublicationError::Stage {
                 class: PublicationFailureClass::Compose,
                 product: Some(ServiceProductError::Provisioning(
-                    "publication reply token is not usable".to_owned(),
+                    ProvisioningFailure::from("publication reply token is not usable".to_owned()),
                 )),
                 pending,
             });
@@ -9180,9 +9423,9 @@ async fn publish_service_ls2_for_service(
         }
     }
     if direct_result.is_ok() && stores_accepted == 0 {
-        direct_result = Err(ServiceProductError::Provisioning(
+        direct_result = Err(ServiceProductError::Provisioning(ProvisioningFailure::from(
             "publication transport rejected".to_owned(),
-        )
+        ))
         .into());
     }
     tracing::info!(
@@ -9208,7 +9451,7 @@ async fn publish_service_ls2_for_service(
         let product = match error {
             ServicePublicationError::Product(inner) => Some(inner),
             _ => Some(ServiceProductError::Provisioning(
-                "publication delivery failed".to_owned(),
+                ProvisioningFailure::from("publication delivery failed".to_owned()),
             )),
         };
         return Err(ServicePublicationError::Stage {
