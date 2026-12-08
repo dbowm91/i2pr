@@ -14,7 +14,7 @@ use i2pr_proto::Hash;
 use i2pr_tunnel::pool::ActivationError;
 use i2pr_tunnel::{
     BoundedTunnelPool, EstablishedMaterial, EstablishedTunnel, LocalZeroHopInbound,
-    LocalZeroHopOutbound, PoolFullError, RegisterError, RegistrationError, RegisterOutcome,
+    LocalZeroHopOutbound, PoolFullError, RegisterError, RegisterOutcome, RegistrationError,
     TunnelDirection, TunnelId, TunnelSlot, TunnelState, ZeroHopError,
 };
 

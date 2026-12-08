@@ -112,8 +112,18 @@ plan's status.
 - **WP4 is partial.** The advertisement-default probes now require the literal `\n    false\n`
   body instead of any `false` substring (nine boundary guards).
 - **WP5 is complete.** `CONTRIBUTING.md` documents the `tests/support/` split.
-- **Remaining:** full WP3 twin map where literals are truly 1:1; finish WP4 on the relay and
-  publication-bound helpers; closure with diffstat and the twin table.
+- **WP4 (relay/publication).** Relay requester/target defaults use `squeeze(...) == "false"`;
+  publication-bound helper uses `trim() == "false"` (`089f5e3d`).
+- **WP3 twin map (partial).**
+
+| Deleted / deferred | Surviving guard | Identical assertion |
+| --- | --- | --- |
+| `ssu2_reachability_contradiction_boundary`: gate positive + inverted + missing-item arm | `ssu2_peer_test_verdict_boundary` | `check_the_gate_stays_fail_closed` (`if !firewalled`, `requests_refused_not_firewalled`) |
+| `exploratory_driver_boundary`: scanner self-test | `version_floor_boundary` | `the_function_body_extractor_handles_nested_blocks_strings_and_a_trailing_item` |
+
+Owner-infrastructure checks that share helper text but pin different `OWNER_MODULE` sources were **not** deduplicated.
+
+- **Remaining:** closure with full diffstat and test counts.
 
 ## Failure, cancellation, restart, contention
 

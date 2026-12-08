@@ -1468,17 +1468,15 @@ fn process_obep_records(
 ) -> Result<Option<RouterDeliveryAction>, TransitDataFatalError> {
     reassembler.set_now(now_ms);
     let mut completed: Option<RouterDeliveryAction> = None;
-    let mut last_action: Option<RouterDeliveryAction> = None;
     for record in records {
         let message_id = record.fragment.message_id().unwrap_or(0);
-        match record.fragment.clone() {
+        match record.fragment {
             TunnelFragment::Unfragmented { body } => {
                 let delivery = record
                     .delivery
                     .clone()
                     .ok_or(TransitDataFatalError::UnspecifiedDeliveryInstruction { message_id })?;
-                let action = build_router_delivery_action(&delivery, body.clone(), message_id, 0);
-                last_action = Some(action.clone());
+                let action = build_router_delivery_action(&delivery, body, message_id, 0);
                 completed = Some(action);
             }
             TunnelFragment::First {
@@ -1497,15 +1495,14 @@ fn process_obep_records(
                     key,
                     TunnelFragment::First {
                         message_id: fmid,
-                        body: body.clone(),
+                        body,
                     },
                     Some(delivery.clone()),
                 )?;
                 if let Some(event) = outcome {
-                    let delivery_instruction = event.delivery.clone().unwrap_or(delivery);
+                    let delivery_instruction = event.delivery.unwrap_or(delivery);
                     let action =
                         build_router_delivery_action(&delivery_instruction, event.message, fmid, 0);
-                    last_action = Some(action.clone());
                     completed = Some(action);
                 }
             }
@@ -1525,23 +1522,21 @@ fn process_obep_records(
                         message_id: fmid,
                         sequence,
                         is_last,
-                        body: body.clone(),
+                        body,
                     },
-                    record.delivery.clone(),
+                    record.delivery,
                 )?;
                 if let Some(event) = outcome {
-                    let delivery_instruction = event.delivery.clone().ok_or(
+                    let delivery_instruction = event.delivery.ok_or(
                         TransitDataFatalError::UnspecifiedDeliveryInstruction { message_id: fmid },
                     )?;
                     let action =
                         build_router_delivery_action(&delivery_instruction, event.message, fmid, 0);
-                    last_action = Some(action.clone());
                     completed = Some(action);
                 }
             }
         }
     }
-    let _ = last_action;
     Ok(completed)
 }
 

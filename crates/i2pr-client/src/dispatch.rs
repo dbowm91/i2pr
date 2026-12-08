@@ -438,9 +438,11 @@ impl DestinationDispatcher {
             }));
         }
         if self.destinations.contains_key(&destination) {
-            return Err(InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
-                format!("destination {destination:?} already registered"),
-            )));
+            return Err(InboundDispatchError::Codec(
+                InboundDispatchCodecFailure::Detail(format!(
+                    "destination {destination:?} already registered"
+                )),
+            ));
         }
         self.destinations
             .insert(destination, InboundDestinationState::new(destination));
@@ -583,11 +585,9 @@ impl DestinationDispatcher {
                                 actual,
                                 minimum,
                             }) => InboundDispatchError::EnvelopeTooShort { actual, minimum },
-                            _ => InboundDispatchError::Codec(
-                                InboundDispatchCodecFailure::Detail(
-                                    "unclassified garlic envelope rejected".to_owned(),
-                                ),
-                            ),
+                            _ => InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
+                                "unclassified garlic envelope rejected".to_owned(),
+                            )),
                         });
                     }
                 };

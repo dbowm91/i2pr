@@ -99,8 +99,15 @@ section does not move the plan's status.
 - **WP5 is partial.** `floodfill_role.rs` has `parse_ssu2_fields`,
   `has_ssu2_option_vocabulary` and `parse_ssu2_introducer_fields`; the validators call them
   instead of repeating the prologue.
-- **Remaining:** WP1 (the panic census), the rest of WP2 and WP3, the `bool`/enum work in
-  WP4, WP7 (category-B conversion) and WP8 (the deny lint).
+- **WP3 progress.** `process_obep_records` drops the dead `last_action` accumulator and moves
+  fragments/deliveries by value where the reassembler allows.
+- **WP2 progress.** Additional typed errors in `i2pr-tunnel` (`TransitDataFatalError`),
+  `i2pr-proto` (deflate I/O), and `i2pr-client` (pool register / inbound dispatch codec)
+  (`8efc10c4`).
+- **WP1 note.** A raw `rg` count over `crates/{netdb,client,tunnel,api,proto}/src` still mixes
+  production and test modules; category A/B/C classification remains open work.
+- **Remaining:** WP1 (classified panic census), remaining WP2 sweep, `PlaintextKind`/SOCKS4a in
+  WP4, WP7 (category-B conversion) and WP8 (deny lint).
 
 ## Failure, cancellation, restart, contention
 

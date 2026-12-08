@@ -66,8 +66,8 @@ pub use datagram::{
 };
 pub use dispatch::{
     DestinationDispatcher, InboundDispatchCodecFailure, InboundDispatchError,
-    InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS,
-    MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION, MAX_INBOUND_PENDING_MESSAGES,
+    InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS, MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION,
+    MAX_INBOUND_PENDING_MESSAGES,
 };
 pub use encrypted_leaseset::{
     EncryptedLeaseSet2Publisher, EncryptedLeaseSet2Resolver, EncryptedLeaseSetError,
@@ -96,8 +96,7 @@ pub use message::{
 };
 pub use pool::{
     BuildFailureDisposition, DestinationPoolError, DestinationPoolRegisterError,
-    DestinationTunnelPool, InboundLeaseSource,
-    outcome_slot,
+    DestinationTunnelPool, InboundLeaseSource, outcome_slot,
 };
 pub use registry::{
     DestinationCommand, DestinationEvent, DestinationHandle, DestinationProgress,

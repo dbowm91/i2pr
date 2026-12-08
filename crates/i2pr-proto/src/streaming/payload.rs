@@ -598,8 +598,7 @@ mod tests {
         let error = decode_client_payload(&encoded, encoded.len()).unwrap_err();
         assert!(matches!(
             error,
-            ClientPayloadDecodeError::InvalidIsize { .. }
-                | ClientPayloadDecodeError::DeflateIo(_)
+            ClientPayloadDecodeError::InvalidIsize { .. } | ClientPayloadDecodeError::DeflateIo(_)
         ));
     }
 

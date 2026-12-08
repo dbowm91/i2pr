@@ -63,9 +63,7 @@ use i2pr_netdb::{
     DestinationHash, LeaseSet2ValidationContext, LookupPolicy, RouterHash, RouterInfoStoreConfig,
     ValidatedLeaseSet2, ValidatedRouterInfo,
 };
-use i2pr_proto::{
-    base32_encode, Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE,
-};
+use i2pr_proto::{Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE, base32_encode};
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope, Ssu2InboundI2np};
 use i2pr_service_tunnels::{ServiceTunnelSet, StaticAliasTable};
 use i2pr_transport::Deadline;
