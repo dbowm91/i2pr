@@ -1,6 +1,6 @@
 # 566 — Test harness consolidation
 
-Status: registered
+Status: closed
 
 ## Objective
 

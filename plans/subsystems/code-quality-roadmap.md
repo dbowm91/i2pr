@@ -39,9 +39,9 @@ claim moves, no test is deleted without a 1:1 coverage mapping.
 
 ## 4. Current state
 
-Eight plans are registered: 562–565 and 569 are closed, 566 and 568 carry partial work, and
-567 is not started. Measurements and per-area evidence are in
-the audit named above. `plans/registry.md` carries the live state.
+Eight plans are registered: 562–566 and 569 are closed; 567 and 568 remain open with
+partial progress. Measurements and per-area evidence are in the audit named above.
+`plans/registry.md` carries the live state.
 
 ## 5. Target architecture
 
@@ -78,7 +78,7 @@ policy to the files it splits.
 | 563 | closed | Guard scripts fail closed: Tokio rule live, `tools/` scanned, bash 4 declared, empty globs refused; the vector-checker merge is deferred with its reason | [563](../implementation/code-quality/563-guard-script-fail-closed-and-consolidation.md) | [563-status.md](../closure/code-quality/563-status.md) |
 | 564 | closed | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | [564-status.md](../closure/code-quality/564-status.md) |
 | 565 | closed | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | [565-status.md](../closure/code-quality/565-status.md) |
-| 566 | registered (WP0–WP2, WP1 fixtures, WP5 landed; WP3–WP4 partial) | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | — |
+| 566 | closed | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | [566-status.md](../closure/code-quality/566-status.md) |
 | 567 | registered (partial: base32, SAM signals, ssu2_supervision, stream_connect) | Daemon god-functions split along ownership seams; duplicate encoder and option parser removed | [567](../implementation/code-quality/567-daemon-decomposition.md) | — |
 | 568 | registered (partial) | Sampled library idiom defects fixed; production panic surface classified and reduced | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | — |
 | 569 | closed | Post-audit corrections: fail-closed enumeration, roadmap state, outproxy claims, partial-work records | [569](../implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) | [569-status.md](../closure/code-quality/569-status.md) |
@@ -122,4 +122,4 @@ with no plan-state mirrors; `check-tooling-inventory.py` and the routine floor g
 
 ## 12. Milestone status summary
 
-Registered 8; active 0; closed 5 (562–565, 569); open 3 (566 partial — closure remain; 567 partial — SSU2 bind/handshake split and I2PControl table remain; 568 partial — panic census and category-B conversion remain).
+Registered 8; active 0; closed 6 (562–566, 569); open 2 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain; 568 partial — census landed and Category B = 0, closure remain).
