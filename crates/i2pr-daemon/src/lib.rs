@@ -77,6 +77,7 @@ pub mod service_tunnels_socks5;
 pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
+mod ssu2_bind;
 pub mod ssu2_introducer;
 pub mod ssu2_qualification_export;
 pub mod ssu2_qualification_receipts;
@@ -1628,7 +1629,6 @@ const NTCP2_SERVICE_NAME: &str = "ntcp2-router";
 // A signed placeholder is required by the runtime constructor before the
 // socket exists. It is overwritten from the OS-reported endpoint before the
 // service reports readiness or hands the owner to a product consumer.
-const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
 
 /// Supervisor service name for the loopback router console.
 const CONSOLE_SERVICE_NAME: &str = "router-console";
@@ -3980,10 +3980,7 @@ fn register_ssu2_service(
     // delivers the request the NetDB participation owner composes.
     discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
 ) -> Result<(), DaemonError> {
-    use crate::router_i2np::{
-        Ssu2DaemonService, decode_authenticated_router_i2np, floodfill_body_from_message,
-        generate_controlled_identity_with_keys, generate_private_lan_identity_with_keys,
-    };
+    use crate::router_i2np::{decode_authenticated_router_i2np, floodfill_body_from_message};
     use crate::transit_owner::TransitLiveOwner;
     let ssu2_config = config.ssu2.clone();
     let data_dir = config.router.data_dir.clone();
@@ -4198,265 +4195,28 @@ fn register_ssu2_service(
                         }
                     }
                     // The SSU2 service's **profile** is enforced at the
-                    // socket boundary, which owns the socket: it refuses an
-                    // SSU2 service that is not enabled, and it refuses an
-                    // advertisement outside the controlled loopback
-                    // profile (`ssu2_socket_config_from`). The configuration
-                    // is parsed and refused for the same reasons before the
-                    // service is ever registered.
-                    //
-                    // The introducer (Bob) role is **no longer
-                    // refused here**. The blanket refusal that was
-                    // kept made the role owner this composition constructs
-                    // unreachable in **every** configuration -- with the
-                    // opt-in on, the service failed before the
-                    // construction was reached -- so the role could never
-                    // run, and the claim that the daemon's live loop
-                    // constructs the role owner and the carriage was false
-                    // of the tree. The role's own explicit, default-off
-                    // `ssu2.introducer_service` opt-in is now the only
-                    // gate, and the role owner refuses every event with
-                    // `Disabled` while it is off.
-                    let store = IdentityStore::in_data_dir(&data_dir);
-                    let bundle = match store.load() {
-                        Ok(bundle) => bundle,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 router identity unavailable: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let bundle = Arc::new(bundle);
-                    let router_hash = match bundle.identity().hash() {
-                        Ok(hash) => hash,
-                        Err(_) => {
-                            let detail = i2pr_core::HealthDetail::new(
-                                "SSU2 router identity hash unavailable",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let transport_store = Ssu2TransportIdentityStore::in_data_dir(&data_dir);
-                    let transport_identity = match transport_store
-                        .load_or_generate(*router_hash.as_bytes(), &mut i2pr_crypto::OsRng)
-                    {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 transport identity unavailable: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    // Seed the runtime with a valid local identity, then replace
-                    // its RouterInfo from the OS-reported socket endpoint before
-                    // readiness or any owned product receives the handle.
-                    let bind_ip = ssu2_config.bind_ipv4.or(ssu2_config.bind_ipv6);
-                    let Some(bind_ip) = bind_ip else {
-                        let detail =
-                            i2pr_core::HealthDetail::new("SSU2 service has no loopback bind").ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    };
-                    let initial_host = bind_ip.to_string();
-                    let initial_port = if ssu2_config.port == 0 {
-                        SSU2_PREBIND_ROUTER_INFO_PORT
-                    } else {
-                        ssu2_config.port
-                    };
-                    let identity = match if ssu2_config.qualification_profile
-                        == crate::config::Ssu2QualificationProfile::PrivateLan
-                    {
-                        generate_private_lan_identity_with_keys(
-                            &bundle,
-                            &initial_host,
-                            initial_port,
-                            &transport_identity,
-                        )
-                    } else {
-                        generate_controlled_identity_with_keys(
-                            &bundle,
-                            &initial_host,
-                            initial_port,
-                            &transport_identity,
-                        )
-                    } {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 identity failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    // The introducer (Bob) role owner needs this
-                    // router's own hash to bind the relay blocks it admits.
-                    // The identity is moved into the runtime service below,
-                    // so the hash is taken first.
-                    let local_router_hash = *identity.router_hash.as_bytes();
-                    // The transit composition needs the same
-                    // bandwidth governor the SSU2 owner enforces against.
-                    // The governor is moved into the SSU2 service below, so
-                    // the composition keeps its own handle.
-                    let transit_bandwidth = bandwidth.clone();
-                    let daemon_service = match Ssu2DaemonService::new_with_bandwidth(
-                        &ssu2_config,
-                        identity,
+                    // socket boundary; see `ssu2_bind` for identity load,
+                    // socket start, and bound RouterInfo install.
+                    let crate::ssu2_bind::Ssu2BindOutcome {
+                        handle,
+                        bundle,
+                        router_hash,
+                        local_router_hash,
+                        base_router_info,
+                        transit_bandwidth,
+                    } = match crate::ssu2_bind::bind_ssu2_service(crate::ssu2_bind::Ssu2BindInputs {
+                        ssu2_config: ssu2_config.clone(),
+                        data_dir: data_dir.clone(),
+                        controlled_floodfill,
                         bandwidth,
-                    ) {
-                        Ok(service) => service,
-                        Err(error) => {
-                            tracing::warn!(reason = %error, "SSU2 service construction failed");
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 service failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let handle = match daemon_service.start(&children, &ssu2_config).await {
-                        Ok(handle) => handle,
-                        Err(error) => {
-                            tracing::warn!(reason = %error, "SSU2 service startup failed");
-                            let detail =
-                                i2pr_core::HealthDetail::new(format!("SSU2 bind failed: {error}"))
-                                    .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::Internal,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let bound = handle.local_v4().or_else(|| handle.local_v6());
-                    let Some(bound) = bound else {
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 runtime reported no bound endpoint",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    };
-                    if controlled_floodfill
-                        && ssu2_config
-                            .bind_ipv4
-                            .or(ssu2_config.bind_ipv6)
-                            .is_none_or(|ip| {
-                                std::net::SocketAddr::new(ip, ssu2_config.port) != bound
-                            })
+                        children: &children,
+                        inspection: &inspection,
+                    })
+                    .await
                     {
-                        tracing::warn!("controlled dual-transport SSU2 endpoint did not match the live bind");
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "controlled dual-transport SSU2 bound endpoint differs from configuration",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    let signed = match if ssu2_config.qualification_profile
-                        == crate::config::Ssu2QualificationProfile::PrivateLan
-                    {
-                        generate_private_lan_identity_with_keys(
-                            &bundle,
-                            &bound.ip().to_string(),
-                            bound.port(),
-                            &transport_identity,
-                        )
-                    } else {
-                        generate_controlled_identity_with_keys(
-                            &bundle,
-                            &bound.ip().to_string(),
-                            bound.port(),
-                            &transport_identity,
-                        )
-                    } {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 bound RouterInfo failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
+                        Ok(outcome) => outcome,
+                        Err(result) => return result,
                     };
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-                        .unwrap_or(0);
-                    let base_router_info = signed.router_info.clone();
-                    if handle
-                        .service()
-                        .install_local_router_info(signed.router_info, now_ms)
-                        .is_err()
-                    {
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 bound RouterInfo did not match the live socket and keys",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    // Publish the cloned runtime service so
-                    // the inspection plane reads session/error
-                    // snapshots and primes the metrics windows without
-                    // touching the pump path.
-                    inspection.publish_ssu2(handle.service().clone());
                     // Central dispatcher pump: no task per message, no
                     // unbounded retention. Outcomes are classified and
                     // dropped; own the live tunnel/NetDB
