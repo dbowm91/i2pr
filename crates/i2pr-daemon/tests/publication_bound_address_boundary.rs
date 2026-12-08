@@ -422,7 +422,7 @@ fn rule_the_default_is_off(sources: &Sources) -> Option<String> {
     ) else {
         return Some("the daemon default helper is absent".to_owned());
     };
-    if !helper.contains("false") {
+    if helper.trim() != "false" {
         return Some("the daemon default must be false".to_owned());
     }
     if !config.contains("publish_bound_address: raw.publish_bound_address,") {

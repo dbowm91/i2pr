@@ -546,7 +546,7 @@ fn rule_the_opt_in_defaults_off_and_needs_the_service(sources: &Sources) -> Opti
     let Some(default) = item_body(&code, "const fn default_ssu2_relay_target() -> bool") else {
         return Some("the target's default is absent".to_owned());
     };
-    if !squeeze(&default).contains("false") {
+    if squeeze(&default) != "false" {
         return Some("the target must be off by default".to_owned());
     }
     if !code.contains("\"ssu2.relay_target\"") {
