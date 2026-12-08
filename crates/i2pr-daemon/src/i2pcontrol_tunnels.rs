@@ -70,18 +70,17 @@ use crate::encrypted_target_credential::{
 use i2pr_i2pcontrol::proposal_leaseset_mode::{LeaseSetClientAuthScheme, LeaseSetSecurityPlan};
 use i2pr_i2pcontrol::tunnel::validate_tunnel_name;
 use i2pr_i2pcontrol::tunnel_matrix::{CellDisposition, disposition_for};
-use i2pr_i2pcontrol::{MAX_OPTION_VALUE_LEN, TunnelAction, TunnelManagerRequest, TunnelType};
+use i2pr_i2pcontrol::{TunnelAction, TunnelManagerRequest, TunnelType};
 use i2pr_service_tunnels::outbound_secret::{
     NoOutboundSecrets, OutboundSecret, RouterSecretOwner, validate_els2_credential_form,
 };
 use i2pr_service_tunnels::{
     DEFAULT_IDLE_TIMEOUT_MS, DestinationGroupId, DestinationPolicy, DestinationRef,
-    IdleSweepAction, LocalListenerSpec, MAX_EFFECTIVE_DIRECTION_TUNNELS, MAX_IDLE_TIMEOUT_MS,
-    MAX_SERVICE_TUNNELS, MAX_TUNNEL_BACKUP_QUANTITY, MAX_TUNNEL_LENGTH_HOPS,
-    MAX_TUNNEL_LENGTH_VARIANCE, MAX_TUNNEL_QUANTITY, MIN_IDLE_TIMEOUT_MS, PROXY_AUTH_REALM_CONNECT,
-    PROXY_AUTH_REALM_HTTP, PROXY_AUTH_REALM_SOCKS, PROXY_VERIFIER_MARKER, ProxyCredentials,
-    ServerAccessPolicy, ServerTarget, ServiceTunnelId, ServiceTunnelKind, ServiceTunnelSet,
-    ServiceTunnelSpec, TunnelShaping,
+    IdleSweepAction, LocalListenerSpec, MAX_EFFECTIVE_DIRECTION_TUNNELS, MAX_SERVICE_TUNNELS,
+    MAX_TUNNEL_BACKUP_QUANTITY, MAX_TUNNEL_LENGTH_HOPS, MAX_TUNNEL_LENGTH_VARIANCE,
+    MAX_TUNNEL_QUANTITY, PROXY_AUTH_REALM_CONNECT, PROXY_AUTH_REALM_HTTP, PROXY_AUTH_REALM_SOCKS,
+    PROXY_VERIFIER_MARKER, ProxyCredentials, ServerAccessPolicy, ServerTarget, ServiceTunnelId,
+    ServiceTunnelKind, ServiceTunnelSet, ServiceTunnelSpec, TunnelShaping,
 };
 
 use crate::service_tunnels::ServiceTunnelManager;
@@ -138,8 +137,8 @@ pub const SUPPORTED_291_OPTIONS: [&str; 7] = [
 /// Option keys: shaping, lifecycle, proxy authentication,
 /// access policy, presentation policy, and the Streamr sink redirect.
 /// Membership admits a key to definitions; each key additionally
-/// needs a `build_control_spec` owner arm (the `other` arm still
-/// rejects ownerless keys before any allocation).
+/// needs a descriptor row (an unlisted key is still rejected before
+/// any allocation).
 pub const SUPPORTED_292_OPTIONS: [&str; 21] = [
     "tunnel_length",
     "tunnel_quantity",
@@ -166,9 +165,8 @@ pub const SUPPORTED_292_OPTIONS: [&str; 21] = [
 /// Residual option keys with real owners: pool
 /// backup/variance shaping, server multihoming target selection,
 /// and garlic reply bundling. Membership admits a key to
-/// definitions; each key additionally needs a `build_control_spec`
-/// owner arm (the `other` arm still rejects ownerless keys before
-/// any allocation).
+/// definitions; each key additionally needs a descriptor row (an
+/// unlisted key is still rejected before any allocation).
 pub const SUPPORTED_296_OPTIONS: [&str; 4] = [
     "tunnel_backup_quantity",
     "tunnel_variance",
@@ -177,9 +175,8 @@ pub const SUPPORTED_296_OPTIONS: [&str; 4] = [
 ];
 /// Option key with a real owner: server `use_ssl` rides
 /// the daemon's explicit TLS identity/trust policy. Membership
-/// admits the key to definitions; the `build_control_spec` owner
-/// arm below consumes it (the `other` arm still rejects ownerless
-/// keys before any allocation).
+/// admits the key to definitions; a descriptor row consumes it (an
+/// unlisted key is still rejected before any allocation).
 pub const SUPPORTED_297_OPTIONS: [&str; 1] = ["use_ssl"];
 /// TunnelManager metadata and runtime options with typed owners.
 pub const SUPPORTED_323_OPTIONS: [&str; 33] = [
@@ -1332,6 +1329,9 @@ fn apply_pool_shaping_option(
     Ok(true)
 }
 
+#[path = "i2pcontrol_tunnel_options.rs"]
+mod control_spec_options;
+
 /// Builds a validated [`ServiceTunnelSpec`] from a control definition.
 ///
 /// Only options with a real owner are accepted (the base Option slice,
@@ -1356,1156 +1356,161 @@ pub fn build_control_spec_with_filter_root(
     let kind = map_tunnel_type(definition.tunnel_type)?;
     let id = ServiceTunnelId::parse(&definition.name)
         .map_err(|_| ControlError::InvalidRequest("stored name fails service id validation"))?;
-    let mut destination: Option<DestinationRef> = None;
-    let mut target_host: Option<std::net::IpAddr> = None;
-    let mut target_port: Option<u16> = None;
-    let mut listen_host: Option<std::net::IpAddr> = None;
-    let mut listen_port: u16 = 0;
-    let mut max_connections = DEFAULT_CONTROL_MAX_CONNECTIONS;
-    // Shaping inputs (symmetric defaults plus per-direction
-    // overrides; ranges enforced per key at parse time). Standby
-    // quantity and length variance use the same table. The
-    // per-direction pool-maximum sum check runs at spec validation
-    // through `TunnelShaping::try_new`.
-    let mut pool_shaping = PoolShapingInputs::default();
-    // Profile selection (OR-combined effective bit).
-    let mut profile_interactive = false;
-    // Idle inputs (pairing enforced at build time).
-    let mut idle_timeout_ms: Option<u64> = None;
-    let mut idle_close = false;
-    let mut idle_new_dest = false;
-    let mut rotate_destination_on_idle = false;
-    let mut idle_reduce = false;
-    let mut idle_close_timeout_ms: Option<u64> = None;
-    let mut idle_reduce_timeout_ms: Option<u64> = None;
-    let mut idle_reduce_count: Option<u8> = None;
-    // Proxy authentication inputs (both halves required;
-    // plaintext is scrubbed to the marked verifier in normalize).
-    let mut proxy_username: Option<String> = None;
-    let mut proxy_password: Option<String> = None;
-    let mut proxy_auth_declared: Option<bool> = None;
-    // Proposal `Shared` places client tunnels in one explicit
-    // control-owned Destination group. The shared group is an
-    // intentional linkability domain, matching I2PTunnel's
-    // sharedClient setting.
-    let mut shared_client = false;
-    let mut persistent_client_key = false;
-    let mut persistent_client_key_declared: Option<bool> = None;
-    let mut priv_key_file: Option<i2pr_service_tunnels::ServiceKeyReference> = None;
-    let mut proposal_new_dest: Option<u8> = None;
-    let mut connect_delay = false;
-    let mut delay_open = false;
-    let mut sig_type_selected = false;
-    let mut enc_type_selected = false;
-    let mut allow_user_agent: Option<bool> = None;
-    let mut allow_referer: Option<bool> = None;
-    let mut allow_accept: Option<bool> = None;
-    let mut allow_internal_ssl: Option<bool> = None;
-    // Access inputs (raw values per source key so failures
-    // name the offending key, never the value).
-    let mut access_allow_sources: Vec<(String, String)> = Vec::new();
-    let mut access_deny_sources: Vec<(String, String)> = Vec::new();
-    let mut proposal_access_list: Option<String> = None;
-    let mut proposal_access_option: Option<String> = None;
-    let mut filter_file_path: Option<String> = None;
-    let mut connection_rates = i2pr_service_tunnels::ServerConnectionRateLimits::default();
-    // Server dial/presentation inputs (kind-gated at
-    // parse; defaults preserve the historical behavior).
-    let mut unique_local_address = false;
-    // Delivery inputs: multihoming is kind-gated at parse
-    // like the other server dial options; reply bundling applies to
-    // every kind through the destination delivery path. Defaults preserve the historical behavior.
-    let mut multihoming = false;
-    let mut reply_bundling = false;
-    // Server TLS input (kind-gated at parse like the other
-    // server dial options; the default preserves plaintext).
-    let mut use_ssl = false;
-    let mut http_policy = i2pr_service_tunnels::HttpServerPolicy::default();
-    // Streamr inputs (validated per kind below; ranges
-    // enforced by `StreamrOptions::validate` through the final
-    // spec validation).
-    let mut local_udp_host: Option<std::net::IpAddr> = None;
-    let mut local_udp_port: Option<u16> = None;
-    // Subscriber media-sink redirect (streamr-client
-    // only): the host media is sent to; the port comes from
-    // local_udp_port, exactly as the matrix owner states.
-    let mut remote_udp_host: Option<std::net::IpAddr> = None;
-    let mut target_i2p_port: u16 = 0;
-    let mut subscribe_interval_ms: Option<u64> = None;
-    let mut subscription_expiry_ms: Option<u64> = None;
-    let mut max_subscribers: Option<usize> = None;
-    let mut payload_limit_bytes: Option<usize> = None;
-    for (key, value) in &definition.options {
-        if apply_pool_shaping_option(key, value, &mut pool_shaping)? {
-            continue;
-        }
-        match key.as_str() {
-            "sig_type" => {
-                if !matches!(value.as_str(), "7" | "EDDSA_SHA512_ED25519") {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "SigType supports only EdDSA_SHA512_ED25519 (type 7)",
-                    });
-                }
-                sig_type_selected = true;
-            }
-            "enc_type" => {
-                if value != "4" {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "EncType supports only LeaseSet2 X25519 (type 4)",
-                    });
-                }
-                enc_type_selected = true;
-            }
-            "shared" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericClient
-                        | ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::IrcClient
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "Shared applies to client tunnels with a local Destination",
-                    });
-                }
-                shared_client = parse_bool_option(key, value)?;
-            }
-            "persistent_client_key" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericClient
-                        | ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::IrcClient
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                        | ServiceTunnelKind::StreamrClient
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "PersistentClientKey applies to client tunnels only",
-                    });
-                }
-                let enabled = parse_bool_option(key, value)?;
-                persistent_client_key = enabled;
-                persistent_client_key_declared = Some(enabled);
-            }
-            "priv_key_file" => {
-                priv_key_file = Some(
-                    i2pr_service_tunnels::ServiceKeyReference::parse(value).map_err(|_| {
-                        ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "PrivKeyFile must be a logical lowercase key reference, not a path",
-                        }
-                    })?,
-                );
-            }
-            "new_dest" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericClient
-                        | ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::IrcClient
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                        | ServiceTunnelKind::StreamrClient
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "NewDest applies to client tunnels only",
-                    });
-                }
-                let mode = value
-                    .parse::<u8>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "NewDest must be 0, 1, or 2",
-                    })?;
-                if mode > 2 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "NewDest must be 0, 1, or 2",
-                    });
-                }
-                proposal_new_dest = Some(mode);
-            }
-            "connect_delay" => {
-                if kind != ServiceTunnelKind::GenericClient {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "ConnectDelay applies to generic client tunnels only",
-                    });
-                }
-                connect_delay = parse_bool_option(key, value)?;
-            }
-            "delay_open" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericClient
-                        | ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::IrcClient
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "DelayOpen applies to client tunnels only",
-                    });
-                }
-                delay_open = parse_bool_option(key, value)?;
-            }
-            "description" => {
-                // Description is control-plane metadata: its authoritative
-                // owner is the durable definition and canonical TunnelManager
-                // Get projection, not the M10 traffic specification.
-                if value.len() > MAX_OPTION_VALUE_LEN {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "description exceeds the Proposal string ceiling",
-                    });
-                }
-            }
-            "allow_user_agent" | "allow_referer" | "allow_accept" | "allow_internal_ssl" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpClient | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "HTTP request filters apply to HTTP client families only",
-                    });
-                }
-                let enabled = value
-                    .parse::<bool>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "HTTP filter must be a boolean",
-                    })?;
-                match key.as_str() {
-                    "allow_user_agent" => allow_user_agent = Some(enabled),
-                    "allow_referer" => allow_referer = Some(enabled),
-                    "allow_accept" => allow_accept = Some(enabled),
-                    "allow_internal_ssl" => allow_internal_ssl = Some(enabled),
-                    _ => unreachable!(),
-                }
-            }
-            "block_user_agents" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "BlockUserAgents applies to HTTP server kinds only",
-                    });
-                }
-                http_policy.block_user_agents = parse_bool_option(key, value)?;
-            }
-            "block_access_in_proxies" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "BlockAccessInProxies applies to HTTP server kinds only",
-                    });
-                }
-                http_policy.block_access_in_proxies = parse_bool_option(key, value)?;
-            }
-            "user_agents" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "UserAgents applies to HTTP server kinds only",
-                    });
-                }
-                let rules: Vec<String> = value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|rule| !rule.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                if !i2pr_service_tunnels::http::valid_user_agent_rules(&rules) {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "UserAgents exceeds the bounded substring rule format",
-                    });
-                }
-                http_policy.user_agents = rules;
-            }
-            "post_limit" | "post_limit_time" | "per_client_period" | "total_period"
-            | "total_ban_time" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "POST limits apply to HTTP server tunnels only",
-                    });
-                }
-                let value = parse_rate_option(key, value)?;
-                match key.as_str() {
-                    "post_limit" => http_policy.post_limits.window_seconds = value,
-                    "post_limit_time" => http_policy.post_limits.client_ban_seconds = value,
-                    "per_client_period" => http_policy.post_limits.client_max = value,
-                    "total_period" => http_policy.post_limits.total_max = value,
-                    "total_ban_time" => http_policy.post_limits.total_ban_seconds = value,
-                    _ => unreachable!(),
-                }
-            }
-            "target_destination" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericClient
-                        | ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::IrcClient
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                        | ServiceTunnelKind::StreamrClient
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "target_destination applies to client kinds only",
-                    });
-                }
-                destination = Some(DestinationRef::parse(value).map_err(|_| {
-                    ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "destination reference malformed",
-                    }
-                })?);
-            }
-            "target_host" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "target_host applies to server kinds only",
-                    });
-                }
-                if value.starts_with("unix:") {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "unix targets are not yet supported",
-                    });
-                }
-                let address: std::net::IpAddr =
-                    value.parse().map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "target_host must be an IP literal",
-                    })?;
-                if !address.is_loopback() {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "target_host must be loopback",
-                    });
-                }
-                target_host = Some(address);
-            }
-            "target_port" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "target_port applies to server kinds only",
-                    });
-                }
-                target_port =
-                    Some(
-                        value
-                            .parse::<u16>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "target_port must be 0..=65535",
-                            })?,
-                    );
-            }
-            "listen_host" => {
-                if matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::StreamrClient
-                        | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "listen_host applies to client kinds only",
-                    });
-                }
-                let address: std::net::IpAddr =
-                    value.parse().map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "listen_host must be an IP literal",
-                    })?;
-                if !address.is_loopback() {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "listen_host must be loopback",
-                    });
-                }
-                listen_host = Some(address);
-            }
-            "listen_port" => {
-                if matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::StreamrClient
-                        | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "listen_port applies to client kinds only",
-                    });
-                }
-                listen_port = value
-                    .parse::<u16>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "listen_port must be 0..=65535",
-                    })?;
-            }
-            "start_on_load" => {
-                // Validated here so malformed values fail before any
-                // side effect; the coordinator owns the persisted
-                // intent on the definition, not the spec.
-                let _ = parse_bool_option(key, value)?;
-            }
-            "max_streams" => {
-                max_connections =
-                    value
-                        .parse::<usize>()
-                        .map_err(|_| ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "max_streams must be a positive integer",
-                        })?;
-                if max_connections == 0 || max_connections > 128 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "max_streams must be within 1..=128",
-                    });
-                }
-            }
-            "client_per_minute"
-            | "client_per_hour"
-            | "client_per_day"
-            | "total_in_per_minute"
-            | "total_in_per_hour"
-            | "total_in_per_day" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "connection-rate controls require a server or Streamr publisher",
-                    });
-                }
-                let rate = parse_rate_option(key, value)?;
-                match key.as_str() {
-                    "client_per_minute" => connection_rates.client_per_minute = rate,
-                    "client_per_hour" => connection_rates.client_per_hour = rate,
-                    "client_per_day" => connection_rates.client_per_day = rate,
-                    "total_in_per_minute" => connection_rates.total_per_minute = rate,
-                    "total_in_per_hour" => connection_rates.total_per_hour = rate,
-                    "total_in_per_day" => connection_rates.total_per_day = rate,
-                    _ => unreachable!(),
-                }
-            }
-            // Streaming profile. Only "interactive" is
-            // special (PR6 reference: it constrains the streaming
-            // window); any other value must be the explicit "bulk"
-            // default. The boolean is OR-combined: either knob
-            // selects the interactive windows.
-            "profile" => {
-                if matches!(
-                    kind,
-                    ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "profile applies to streaming kinds only",
-                    });
-                }
-                match value.as_str() {
-                    "interactive" => profile_interactive = true,
-                    "bulk" => {}
-                    _ => {
-                        return Err(ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "profile must be \"bulk\" or \"interactive\"",
-                        });
-                    }
-                }
-            }
-            "interactive" => {
-                if matches!(
-                    kind,
-                    ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "interactive applies to streaming kinds only",
-                    });
-                }
-                if parse_bool_option(key, value)? {
-                    profile_interactive = true;
-                }
-            }
-            // Idle policy. The deadline is milliseconds;
-            // flags without a deadline take the documented default
-            // at build time, while a deadline without flags is
-            // rejected by spec validation (inert configuration).
-            "idle_timeout" => {
-                let timeout = value
-                    .parse::<u64>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "idle_timeout must be an integer in milliseconds",
-                    })?;
-                if !(MIN_IDLE_TIMEOUT_MS..=MAX_IDLE_TIMEOUT_MS).contains(&timeout) {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "idle_timeout must be within 1000..=86400000 milliseconds",
-                    });
-                }
-                idle_timeout_ms = Some(timeout);
-            }
-            "close_on_idle" => {
-                if parse_bool_option(key, value)? {
-                    idle_close = true;
-                }
-            }
-            "new_dest_on_idle" => {
-                if parse_bool_option(key, value)? {
-                    idle_new_dest = true;
-                }
-            }
-            "reduce_on_idle" => {
-                if parse_bool_option(key, value)? {
-                    idle_reduce = true;
-                }
-            }
-            "close_time" => {
-                let minutes = value
-                    .parse::<u64>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "CloseTime must be an integer number of minutes",
-                    })?;
-                let timeout =
-                    minutes
-                        .checked_mul(60_000)
-                        .ok_or_else(|| ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "CloseTime exceeds the bounded idle deadline",
-                        })?;
-                if minutes > 9_999 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "CloseTime must be within 0..=9999 minutes",
-                    });
-                }
-                idle_close_timeout_ms = Some(timeout);
-            }
-            "reduce_time" => {
-                let minutes = value
-                    .parse::<u64>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "ReduceTime must be an integer number of minutes",
-                    })?;
-                let timeout =
-                    minutes
-                        .checked_mul(60_000)
-                        .ok_or_else(|| ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "ReduceTime exceeds the bounded idle deadline",
-                        })?;
-                if minutes > 9_999 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "ReduceTime must be within 0..=9999 minutes",
-                    });
-                }
-                idle_reduce_timeout_ms = Some(timeout);
-            }
-            "reduce_count" => {
-                let count = value
-                    .parse::<u8>()
-                    .map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "ReduceCount must be within 0..=9",
-                    })?;
-                if count > 9 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "ReduceCount must be within 0..=9",
-                    });
-                }
-                idle_reduce_count = Some(count);
-            }
-            // Listener proxy authentication (proxy client
-            // kinds only; both halves required together, PR6 rule).
-            "proxy_username" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "proxy_username applies to proxy client kinds only",
-                    });
-                }
-                proxy_username = Some(value.clone());
-            }
-            "proxy_password" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "proxy_password applies to proxy client kinds only",
-                    });
-                }
-                proxy_password = Some(value.clone());
-            }
-            "proxy_auth" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpClient
-                        | ServiceTunnelKind::Socks5Client
-                        | ServiceTunnelKind::ConnectClient
-                        | ServiceTunnelKind::SocksIrc
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "proxy_auth applies to proxy client kinds only",
-                    });
-                }
-                proxy_auth_declared = Some(parse_bool_option(key, value)?);
-            }
-            "access_option" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "AccessOption applies to server tunnels only",
-                    });
-                }
-                if value != "allow" && value != "deny" {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "AccessOption must be allow or deny",
-                    });
-                }
-                proposal_access_option = Some(value.clone());
-            }
-            "filter_file_path" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "FilterFilePath applies to server tunnels only",
-                    });
-                }
-                if value.is_empty() || value.len() > 128 {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "FilterFilePath must be a bounded relative path",
-                    });
-                }
-                filter_file_path = Some(value.clone());
-            }
-            // Inbound peer policy (server kinds only;
-            // access_list unions white_list, black_list denies).
-            "access_list" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "access lists apply to server kinds only",
-                    });
-                }
-                proposal_access_list = Some(value.clone());
-            }
-            "white_list" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "access lists apply to server kinds only",
-                    });
-                }
-                access_allow_sources.push((key.clone(), value.clone()));
-            }
-            "black_list" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "access lists apply to server kinds only",
-                    });
-                }
-                access_deny_sources.push((key.clone(), value.clone()));
-            }
-            // Streamr UDP endpoints and cadence policy.
-            // The loopback shape is enforced here; numeric ranges
-            // are enforced by `StreamrOptions::validate` through
-            // the final spec validation.
-            "local_udp_host" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "local_udp_host applies to Streamr kinds only",
-                    });
-                }
-                let address: std::net::IpAddr =
-                    value.parse().map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "local_udp_host must be an IP literal",
-                    })?;
-                if !address.is_loopback() {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "local_udp_host must be loopback",
-                    });
-                }
-                local_udp_host = Some(address);
-            }
-            "local_udp_port" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "local_udp_port applies to Streamr kinds only",
-                    });
-                }
-                local_udp_port =
-                    Some(
-                        value
-                            .parse::<u16>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "local_udp_port must be 0..=65535",
-                            })?,
-                    );
-            }
-            "remote_udp_host" => {
-                if !matches!(kind, ServiceTunnelKind::StreamrClient) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "remote_udp_host applies to streamr-client only",
-                    });
-                }
-                let address: std::net::IpAddr =
-                    value.parse().map_err(|_| ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "remote_udp_host must be an IP literal",
-                    })?;
-                if !address.is_loopback() {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "remote_udp_host must be loopback",
-                    });
-                }
-                remote_udp_host = Some(address);
-            }
-            "target_i2p_port" => {
-                if !matches!(kind, ServiceTunnelKind::StreamrClient) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "target_i2p_port applies to streamr-client only",
-                    });
-                }
-                target_i2p_port =
-                    value
-                        .parse::<u16>()
-                        .map_err(|_| ControlError::InvalidOption {
-                            option: key.clone(),
-                            reason: "target_i2p_port must be 0..=65535",
-                        })?;
-            }
-            "streamr_subscribe_interval" => {
-                if !matches!(kind, ServiceTunnelKind::StreamrClient) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "streamr_subscribe_interval applies to streamr-client only",
-                    });
-                }
-                subscribe_interval_ms =
-                    Some(
-                        value
-                            .parse::<u64>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "streamr_subscribe_interval must be an integer",
-                            })?,
-                    );
-            }
-            "streamr_expiry" => {
-                if !matches!(kind, ServiceTunnelKind::StreamrServer) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "streamr_expiry applies to streamr-server only",
-                    });
-                }
-                subscription_expiry_ms =
-                    Some(
-                        value
-                            .parse::<u64>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "streamr_expiry must be an integer",
-                            })?,
-                    );
-            }
-            "streamr_max_subscribers" => {
-                if !matches!(kind, ServiceTunnelKind::StreamrServer) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "streamr_max_subscribers applies to streamr-server only",
-                    });
-                }
-                max_subscribers =
-                    Some(
-                        value
-                            .parse::<usize>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "streamr_max_subscribers must be an integer",
-                            })?,
-                    );
-            }
-            "streamr_payload_limit" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "streamr_payload_limit applies to Streamr kinds only",
-                    });
-                }
-                payload_limit_bytes =
-                    Some(
-                        value
-                            .parse::<usize>()
-                            .map_err(|_| ControlError::InvalidOption {
-                                option: key.clone(),
-                                reason: "streamr_payload_limit must be an integer",
-                            })?,
-                    );
-            }
-            "unique_local_address" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "unique_local_address applies to server kinds only",
-                    });
-                }
-                unique_local_address = parse_bool_option("unique_local_address", value)?;
-            }
-            // Multihoming consumes the server dial target
-            // list (server kinds only); reply bundling applies to
-            // every kind through the destination delivery path.
-            "multihoming" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "multihoming applies to server kinds only",
-                    });
-                }
-                multihoming = parse_bool_option("multihoming", value)?;
-            }
-            "reply_bundling" => {
-                reply_bundling = parse_bool_option("reply_bundling", value)?;
-            }
-            // Server TLS to the loopback target (server
-            // kinds only; the daemon TLS policy owns identity and
-            // trust, so Unix targets cannot apply here — the
-            // control surface only builds loopback-TCP targets).
-            "use_ssl" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "use_ssl applies to server kinds only",
-                    });
-                }
-                use_ssl = parse_bool_option("use_ssl", value)?;
-            }
-            "address_helper" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "address_helper applies to HTTP server kinds only",
-                    });
-                }
-                http_policy.address_helper = parse_bool_option("address_helper", value)?;
-            }
-            "jump_list" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "jump_list applies to HTTP server kinds only",
-                    });
-                }
-                http_policy.jump_list = parse_bool_option("jump_list", value)?;
-            }
-            "spoofed_host" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "spoofed_host applies to HTTP server kinds only",
-                    });
-                }
-                if !i2pr_service_tunnels::http::valid_spoofed_host(value) {
-                    return Err(ControlError::InvalidOption {
-                        option: key.clone(),
-                        reason: "must be a bounded ASCII DNS hostname",
-                    });
-                }
-                http_policy.spoofed_host = Some(value.clone());
-            }
-            "block_referers" => {
-                if !matches!(
-                    kind,
-                    ServiceTunnelKind::HttpServer | ServiceTunnelKind::HttpBidirServer
-                ) {
-                    return Err(ControlError::ContradictoryOptions {
-                        name: definition.name.clone(),
-                        reason: "block_referers applies to HTTP server kinds only",
-                    });
-                }
-                http_policy.block_referers = parse_bool_option(key, value)?;
-            }
-            // The three LeaseSet security options are consumed by
-            // the ELS2 publication path, not by the traffic specification, so
-            // the M10 spec has nothing to project from them. The block's
-            // cross-field rule is enforced once, as a whole, in
-            // `normalize_definition` after this mask check; re-deriving it
-            // here per key would reject a valid combination one key at a time.
-            //
-            // The mask check below is what scopes the rule to kinds that
-            // publish a LeaseSet at all, so it must run first: "this kind has
-            // no LeaseSet" is a more fundamental objection than "this mode
-            // does not use this secret".
-            "encrypt_lease_set" | "leaseset_password" | "leaseset_client_auth" => {
-                let publisher_kind = matches!(
-                    kind,
-                    ServiceTunnelKind::GenericServer
-                        | ServiceTunnelKind::IrcServer
-                        | ServiceTunnelKind::HttpServer
-                        | ServiceTunnelKind::HttpBidirServer
-                        | ServiceTunnelKind::StreamrServer
-                );
-                // Gate 2: a client may also need the lookup secret,
-                // but as a *consumer* rather than a publisher — it is what
-                // derives the blinded storage key it must look up. That is the
-                // same secret and the same option name, so this is symmetric
-                // with the server rule above rather than a new option.
-                //
-                // The other two keys stay refused on clients: `encrypt_lease_set`
-                // describes what to publish and `leaseset_client_auth` describes
-                // which per-client credentials *this* service will accept. Both
-                // are publisher-side, and consumer credentials (PSK/DH) are
-                // deferred entirely, so allowing them here would accept a
-                // configuration whose effect is a silent no-op.
-                //
-                // The pairing rule — this key requires an encrypted target and a
-                // delay-open client — needs `destination`, which is parsed later
-                // in this loop (`target_destination` sorts after
-                // `leaseset_password`). It is enforced after the loop, alongside
-                // the `timeouts.delay_open` assignment, so the error names the
-                // real rule instead of the mask.
-                let consumer_kind = key == "leaseset_password"
-                    && matches!(
-                        kind,
-                        ServiceTunnelKind::GenericClient
-                            | ServiceTunnelKind::HttpClient
-                            | ServiceTunnelKind::Socks5Client
-                            | ServiceTunnelKind::IrcClient
-                            | ServiceTunnelKind::ConnectClient
-                            | ServiceTunnelKind::SocksIrc
-                    );
-                if !publisher_kind && !consumer_kind {
-                    return Err(ControlError::UnsupportedOption(key.clone()));
-                }
-            }
-            // The seven outproxy fields are consumed as a whole,
-            // not one key at a time. They carry no per-key `match` arm on
-            // purpose: a key that parsed on its own is exactly the inert
-            // acceptance the whole-block rule forbids, so the block is
-            // resolved once after the loop and any stray key that reached
-            // here has already been refused by `parse_outproxy_block`.
-            //
-            // Falling through rather than binding a variable is deliberate:
-            // these arms bind nothing, so the block parser below re-reads the
-            // values from `definition.options` in one place.
-            key if SUPPORTED_342_OPTIONS.contains(&key) => {}
-            // The consumer client credential is consumed whole, by
-            // the sync pass and then by the resolve path, and the M10 traffic
-            // spec has nothing to project from it. Like the outproxy block it
-            // binds no variable here; its cross-field rule is enforced once,
-            // after this loop, because `target_destination` sorts after it.
-            key if SUPPORTED_380_OPTIONS.contains(&key) => {}
-            other => {
-                // Secret-classified keys are rejected here even though
-                // they never reach storage: belt and suspenders against
-                // secret persistence. Blocked and corrective-pending
-                // keys name their owning plan.
-                return Err(ControlError::UnsupportedOption(rejected_option_reason(
-                    definition.tunnel_type,
-                    other,
-                )));
-            }
-        }
+    let mut inputs = control_spec_options::parse_control_options(definition, kind)?;
+    let rotate_destination_on_idle = apply_identity_rules(&mut inputs, &definition.name)?;
+    fold_access_sources(&mut inputs, &definition.name, filter_root)?;
+    reject_paired_options(&inputs, &definition.name)?;
+    let shaping = resolve_pool_shaping(&inputs.pool_shaping, &definition.name)?;
+    let idle = resolve_idle_policy(&inputs, rotate_destination_on_idle);
+    let proxy_auth = resolve_proxy_auth(kind, &mut inputs, &definition.name)?;
+    let access = build_access_policy(&inputs)?;
+    // Multihoming needs two configured targets, but the
+    // control surface carries a singular target (no multi-target
+    // wire key exists and none may be added here). The key parses
+    // through its descriptor row and kind gate above; the
+    // two-target minimum rejects it here with a named reason while
+    // the dial-selection owner serves multi-target specs built
+    // through other surfaces.
+    if inputs.multihoming {
+        return Err(ControlError::ContradictoryOptions {
+            name: definition.name.clone(),
+            reason: "multihoming requires at least two configured targets",
+        });
     }
-    if let Some(mode) = proposal_new_dest {
+    let target = server_target(kind, inputs.target_host, inputs.target_port)?;
+    let listener = client_listener(kind, inputs.listen_host, inputs.listen_port)?;
+    require_client_destination(kind, listener.is_some(), inputs.destination.is_some())?;
+    // The route policy rides on the spec so the runtime request
+    // paths can reach the provider. Re-derived from `definition.options`
+    // rather than carried from normalize, which is why the same parse is
+    // safe to run twice: on the second pass `outproxy_password` holds the
+    // sealed stored form, and the parser reads only its presence.
+    //
+    // The parsed credential is dropped immediately. The policy is all a
+    // spec needs, and a `ServiceTunnelSpec` is `Debug` and `Clone`.
+    let outproxy = crate::outproxy_options::parse_outproxy_block(
+        &definition.name,
+        definition.tunnel_type.name(),
+        &definition.options,
+    )?
+    .map(|block| block.config);
+    let family = assemble_family_options(kind, &inputs, proxy_auth, &outproxy)?;
+    let timeouts = service_timeouts(inputs.connect_delay, inputs.delay_open);
+    reject_encrypted_consumer(definition, kind, inputs.destination.as_ref())?;
+    let policy = destination_policy(&mut inputs)?;
+    let spec = ServiceTunnelSpec {
+        id,
+        kind,
+        enabled: false,
+        listener,
+        target,
+        targets: Vec::new(),
+        destination: inputs.destination,
+        policy,
+        inbound_port: None,
+        max_connections: inputs.max_connections,
+        max_buffered_bytes_per_direction: 65_536,
+        timeouts,
+        shaping,
+        streaming_interactive: inputs.profile_interactive,
+        idle,
+        access,
+        unique_local_address: inputs.unique_local_address,
+        multihoming: inputs.multihoming,
+        reply_bundling: inputs.reply_bundling,
+        use_ssl: inputs.use_ssl,
+        http_policy: inputs.http_policy,
+        http_options: family.http_options,
+        socks5_options: family.socks5_options,
+        irc_options: family.irc_options,
+        connect_options: family.connect_options,
+        streamr_options: family.streamr_options,
+    };
+    spec.validate()
+        .map_err(|error| ControlError::InvalidRequest(static_spec_reason(error)))?;
+    Ok(spec)
+}
+
+fn apply_identity_rules(
+    inputs: &mut control_spec_options::ControlSpecInputs,
+    name: &str,
+) -> Result<bool, ControlError> {
+    let mut rotate_destination_on_idle = false;
+    if let Some(mode) = inputs.proposal_new_dest {
         let persistent_from_mode = mode == 2;
-        if persistent_client_key_declared.is_some_and(|declared| declared != persistent_from_mode) {
+        if inputs
+            .persistent_client_key_declared
+            .is_some_and(|declared| declared != persistent_from_mode)
+        {
             return Err(ControlError::ContradictoryOptions {
-                name: definition.name.clone(),
+                name: name.to_owned(),
                 reason: "NewDest and PersistentClientKey request conflicting identity policies",
             });
         }
-        if mode == 1 && shared_client {
+        if mode == 1 && inputs.shared_client {
             return Err(ControlError::ContradictoryOptions {
-                name: definition.name.clone(),
+                name: name.to_owned(),
                 reason: "NewDest=1 cannot rotate a shared Destination group independently",
             });
         }
         if mode == 1 {
-            if !idle_close {
+            if !inputs.idle_close {
                 return Err(ControlError::ContradictoryOptions {
-                    name: definition.name.clone(),
+                    name: name.to_owned(),
                     reason: "NewDest=1 requires Close:true to resume with a fresh Destination",
                 });
             }
             rotate_destination_on_idle = true;
         }
-        persistent_client_key = persistent_from_mode;
+        inputs.persistent_client_key = persistent_from_mode;
     }
-    if priv_key_file.is_some() {
-        if shared_client {
+    if inputs.priv_key_file.is_some() {
+        if inputs.shared_client {
             return Err(ControlError::ContradictoryOptions {
-                name: definition.name.clone(),
+                name: name.to_owned(),
                 reason: "PrivKeyFile selects a per-service key reference and cannot combine with Shared",
             });
         }
-        if persistent_client_key_declared == Some(false)
-            || proposal_new_dest.is_some_and(|mode| mode != 2)
+        if inputs.persistent_client_key_declared == Some(false)
+            || inputs.proposal_new_dest.is_some_and(|mode| mode != 2)
         {
             return Err(ControlError::ContradictoryOptions {
-                name: definition.name.clone(),
+                name: name.to_owned(),
                 reason: "PrivKeyFile requires persistent identity semantics (PersistentClientKey:true or NewDest:2)",
             });
         }
     }
-    if let Some(mode) = proposal_access_option.as_deref() {
-        if let Some(value) = proposal_access_list {
+    Ok(rotate_destination_on_idle)
+}
+
+fn fold_access_sources(
+    inputs: &mut control_spec_options::ControlSpecInputs,
+    name: &str,
+    filter_root: Option<&Path>,
+) -> Result<(), ControlError> {
+    if let Some(mode) = inputs.proposal_access_option.as_deref() {
+        if let Some(value) = inputs.proposal_access_list.take() {
             if mode == "allow" {
-                access_allow_sources.push(("access_list".to_owned(), value));
+                inputs
+                    .access_allow_sources
+                    .push(("access_list".to_owned(), value));
             } else {
-                access_deny_sources.push(("access_list".to_owned(), value));
+                inputs
+                    .access_deny_sources
+                    .push(("access_list".to_owned(), value));
             }
-        } else if filter_file_path.is_none() {
+        } else if inputs.filter_file_path.is_none() {
             return Err(ControlError::ContradictoryOptions {
-                name: definition.name.clone(),
+                name: name.to_owned(),
                 reason: "AccessOption requires AccessList",
             });
         }
-    } else if let Some(value) = proposal_access_list {
-        access_allow_sources.push(("access_list".to_owned(), value));
+    } else if let Some(value) = inputs.proposal_access_list.take() {
+        inputs
+            .access_allow_sources
+            .push(("access_list".to_owned(), value));
     }
-    if let Some(path) = filter_file_path.as_deref() {
+    if let Some(path) = inputs.filter_file_path.as_deref() {
         let root = filter_root.ok_or(ControlError::InvalidOption {
             option: "filter_file_path".to_owned(),
             reason: "FilterFilePath requires the owned control filter directory",
@@ -2529,38 +1534,49 @@ pub fn build_control_spec_with_filter_root(
             });
         }
         let source = ("filter_file_path".to_owned(), entries);
-        if proposal_access_option.as_deref() == Some("deny") {
-            access_deny_sources.push(source);
+        if inputs.proposal_access_option.as_deref() == Some("deny") {
+            inputs.access_deny_sources.push(source);
         } else {
-            access_allow_sources.push(source);
+            inputs.access_allow_sources.push(source);
         }
     }
-    if idle_close_timeout_ms.is_some() && !idle_close {
+    Ok(())
+}
+
+fn reject_paired_options(
+    inputs: &control_spec_options::ControlSpecInputs,
+    name: &str,
+) -> Result<(), ControlError> {
+    if inputs.idle_close_timeout_ms.is_some() && !inputs.idle_close {
         return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
+            name: name.to_owned(),
             reason: "CloseTime requires Close:true",
         });
     }
-    if http_policy.block_user_agents && http_policy.user_agents.is_empty() {
+    if inputs.http_policy.block_user_agents && inputs.http_policy.user_agents.is_empty() {
         return Err(ControlError::InvalidOption {
             option: "block_user_agents".to_owned(),
             reason: "BlockUserAgents requires at least one UserAgents rule",
         });
     }
-    if (idle_reduce_timeout_ms.is_some() || idle_reduce_count.is_some()) && !idle_reduce {
+    if (inputs.idle_reduce_timeout_ms.is_some() || inputs.idle_reduce_count.is_some())
+        && !inputs.idle_reduce
+    {
         return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
+            name: name.to_owned(),
             reason: "ReduceTime and ReduceCount require Reduce:true",
         });
     }
-    // Per-kind required-field completion with real defaults.
-    // Server targets require both halves explicitly: no silent default
-    // for where tunneled traffic exits.
-    // Resolve shaping. Per-direction lengths must agree:
-    // the pool uses a single hop length and the control plane must
-    // not silently drop a requested value. Per-key ranges were
-    // enforced at parse time, so the literal below is in-bounds
-    // (re-checked by the final spec validation).
+    Ok(())
+}
+
+/// Resolves shaping. Per-direction lengths must agree: the pool uses a
+/// single hop length and the control plane must not silently drop a
+/// requested value. Per-key ranges were enforced at parse time.
+fn resolve_pool_shaping(
+    pool_shaping: &PoolShapingInputs,
+    name: &str,
+) -> Result<TunnelShaping, ControlError> {
     let inbound_length = pool_shaping
         .inbound_length
         .or(pool_shaping.symmetric_length);
@@ -2571,7 +1587,7 @@ pub fn build_control_spec_with_filter_root(
         && inbound != outbound
     {
         return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
+            name: name.to_owned(),
             reason: "inbound_length and outbound_length differ; the pool uses a single hop length",
         });
     }
@@ -2601,47 +1617,67 @@ pub fn build_control_spec_with_filter_root(
             > MAX_EFFECTIVE_DIRECTION_TUNNELS
     {
         return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
+            name: name.to_owned(),
             reason: "quantity plus tunnel_backup_quantity exceeds the pool directional maximum of 8",
         });
     }
-    // Resolve the idle policy. Flags without a deadline
-    // take the documented default; a deadline without flags flows
-    // to spec validation, which rejects it as inert with the
-    // service id. Ranges were enforced per key at parse time.
+    Ok(shaping)
+}
+
+/// Resolves the idle policy. Flags without a deadline take the documented
+/// default; a deadline without flags flows to spec validation, which rejects
+/// it as inert. Ranges were enforced per key at parse time.
+fn resolve_idle_policy(
+    inputs: &control_spec_options::ControlSpecInputs,
+    rotate_destination_on_idle: bool,
+) -> i2pr_service_tunnels::IdlePolicy {
     let has_proposal_idle_time =
-        idle_close_timeout_ms.is_some() || idle_reduce_timeout_ms.is_some();
+        inputs.idle_close_timeout_ms.is_some() || inputs.idle_reduce_timeout_ms.is_some();
     let idle_timeout_ms = match (
-        idle_timeout_ms,
-        idle_close || idle_new_dest || idle_reduce,
+        inputs.idle_timeout_ms,
+        inputs.idle_close || inputs.idle_new_dest || inputs.idle_reduce,
         has_proposal_idle_time,
     ) {
         (None, true, false) => Some(DEFAULT_IDLE_TIMEOUT_MS),
         (timeout, _, _) => timeout,
     };
-    let idle = i2pr_service_tunnels::IdlePolicy {
+    i2pr_service_tunnels::IdlePolicy {
         timeout_ms: idle_timeout_ms,
-        close_on_idle: idle_close,
-        new_dest_on_idle: idle_new_dest,
+        close_on_idle: inputs.idle_close,
+        new_dest_on_idle: inputs.idle_new_dest,
         rotate_destination_on_idle,
-        reduce_on_idle: idle_reduce,
-        close_timeout_ms: idle_close_timeout_ms,
-        reduce_timeout_ms: idle_reduce_timeout_ms,
-        reduce_count: idle_reduce_count,
-    };
-    // Resolve proxy credentials and the access policy.
-    // Failures name the offending key, never the value.
-    if let Some(enabled) = proxy_auth_declared
-        && enabled != (proxy_username.is_some() && proxy_password.is_some())
+        reduce_on_idle: inputs.idle_reduce,
+        close_timeout_ms: inputs.idle_close_timeout_ms,
+        reduce_timeout_ms: inputs.idle_reduce_timeout_ms,
+        reduce_count: inputs.idle_reduce_count,
+    }
+}
+
+fn resolve_proxy_auth(
+    kind: ServiceTunnelKind,
+    inputs: &mut control_spec_options::ControlSpecInputs,
+    name: &str,
+) -> Result<Option<ProxyCredentials>, ControlError> {
+    if let Some(enabled) = inputs.proxy_auth_declared
+        && enabled != (inputs.proxy_username.is_some() && inputs.proxy_password.is_some())
     {
         return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
+            name: name.to_owned(),
             reason: "ProxyAuth must match the complete ProxyUsername/ProxyPassword pair",
         });
     }
-    let proxy_auth = proxy_credentials_for(kind, proxy_username, proxy_password)?;
+    proxy_credentials_for(
+        kind,
+        inputs.proxy_username.take(),
+        inputs.proxy_password.take(),
+    )
+}
+
+fn build_access_policy(
+    inputs: &control_spec_options::ControlSpecInputs,
+) -> Result<ServerAccessPolicy, ControlError> {
     let mut allow = Vec::new();
-    for (key, value) in &access_allow_sources {
+    for (key, value) in &inputs.access_allow_sources {
         let parsed = ServerAccessPolicy::parse(&[value.as_str()], &[]).map_err(|_| {
             ControlError::InvalidOption {
                 option: key.clone(),
@@ -2651,7 +1687,7 @@ pub fn build_control_spec_with_filter_root(
         allow.extend(parsed.allow);
     }
     let mut deny = Vec::new();
-    for (key, value) in &access_deny_sources {
+    for (key, value) in &inputs.access_deny_sources {
         let parsed = ServerAccessPolicy::parse(&[], &[value.as_str()]).map_err(|_| {
             ControlError::InvalidOption {
                 option: key.clone(),
@@ -2660,30 +1696,26 @@ pub fn build_control_spec_with_filter_root(
         })?;
         deny.extend(parsed.deny);
     }
-    let access = ServerAccessPolicy {
+    Ok(ServerAccessPolicy {
         allow,
         deny,
-        connection_rates: connection_rates
-            .validate()
-            .map_err(|_| ControlError::InvalidOption {
+        connection_rates: inputs.connection_rates.validate().map_err(|_| {
+            ControlError::InvalidOption {
                 option: "ClientPerMinute".to_owned(),
                 reason: "server connection rate is outside the bounded range",
-            })?,
-    };
-    // Multihoming needs two configured targets, but the
-    // control surface carries a singular target (no multi-target
-    // wire key exists and none may be added here). The key parses
-    // through its real owner arm and kind gate above; the
-    // two-target minimum rejects it here with a named reason while
-    // the dial-selection owner serves multi-target specs built
-    // through other surfaces.
-    if multihoming {
-        return Err(ControlError::ContradictoryOptions {
-            name: definition.name.clone(),
-            reason: "multihoming requires at least two configured targets",
-        });
-    }
-    let target = match kind {
+            }
+        })?,
+    })
+}
+
+/// Server targets require both halves explicitly: no silent default for
+/// where tunneled traffic exits.
+fn server_target(
+    kind: ServiceTunnelKind,
+    target_host: Option<std::net::IpAddr>,
+    target_port: Option<u16>,
+) -> Result<Option<ServerTarget>, ControlError> {
+    Ok(match kind {
         ServiceTunnelKind::GenericServer
         | ServiceTunnelKind::IrcServer
         | ServiceTunnelKind::HttpServer
@@ -2697,9 +1729,23 @@ pub fn build_control_spec_with_filter_root(
                 ));
             }
         }),
-        _ => None,
-    };
-    let listener = match kind {
+        ServiceTunnelKind::GenericClient
+        | ServiceTunnelKind::HttpClient
+        | ServiceTunnelKind::Socks5Client
+        | ServiceTunnelKind::IrcClient
+        | ServiceTunnelKind::ConnectClient
+        | ServiceTunnelKind::SocksIrc
+        | ServiceTunnelKind::StreamrClient
+        | ServiceTunnelKind::StreamrServer => None,
+    })
+}
+
+fn client_listener(
+    kind: ServiceTunnelKind,
+    listen_host: Option<std::net::IpAddr>,
+    listen_port: u16,
+) -> Result<Option<LocalListenerSpec>, ControlError> {
+    Ok(match kind {
         ServiceTunnelKind::GenericClient
         | ServiceTunnelKind::HttpClient
         | ServiceTunnelKind::Socks5Client
@@ -2721,8 +1767,15 @@ pub fn build_control_spec_with_filter_root(
         | ServiceTunnelKind::HttpServer
         | ServiceTunnelKind::StreamrClient
         | ServiceTunnelKind::StreamrServer => None,
-    };
-    if listener.is_some() && destination.is_none() {
+    })
+}
+
+fn require_client_destination(
+    kind: ServiceTunnelKind,
+    has_listener: bool,
+    has_destination: bool,
+) -> Result<(), ControlError> {
+    if has_listener && !has_destination {
         // The bidirectional profile is the exception: its client
         // half resolves per-request destinations like http-client
         // and only the server half publishes, so no remote
@@ -2733,21 +1786,23 @@ pub fn build_control_spec_with_filter_root(
             ));
         }
     }
-    // The route policy rides on the spec so the runtime request
-    // paths can reach the provider. Re-derived from `definition.options`
-    // rather than carried from normalize, which is why the same parse is
-    // safe to run twice: on the second pass `outproxy_password` holds the
-    // sealed stored form, and the parser reads only its presence.
-    //
-    // The parsed credential is dropped immediately. The policy is all a
-    // spec needs, and a `ServiceTunnelSpec` is `Debug` and `Clone`.
-    let outproxy = crate::outproxy_options::parse_outproxy_block(
-        &definition.name,
-        definition.tunnel_type.name(),
-        &definition.options,
-    )?
-    .map(|block| block.config);
+    Ok(())
+}
 
+struct ControlFamilyOptions {
+    http_options: Option<i2pr_service_tunnels::HttpClientOptions>,
+    socks5_options: Option<i2pr_service_tunnels::Socks5ClientOptions>,
+    irc_options: Option<i2pr_service_tunnels::IrcClientOptions>,
+    connect_options: Option<i2pr_service_tunnels::ConnectClientOptions>,
+    streamr_options: Option<i2pr_service_tunnels::StreamrOptions>,
+}
+
+fn assemble_family_options(
+    kind: ServiceTunnelKind,
+    inputs: &control_spec_options::ControlSpecInputs,
+    proxy_auth: Option<ProxyCredentials>,
+    outproxy: &Option<i2pr_service_tunnels::OutproxyConfig>,
+) -> Result<ControlFamilyOptions, ControlError> {
     let (http_options, socks5_options, irc_options, connect_options, streamr_options) = match kind {
         ServiceTunnelKind::HttpClient => {
             let mut options = i2pr_service_tunnels::HttpClientOptions::defaults();
@@ -2755,10 +1810,10 @@ pub fn build_control_spec_with_filter_root(
             options.outproxy = outproxy.clone();
             apply_proposal_http_filters(
                 &mut options,
-                allow_user_agent,
-                allow_referer,
-                allow_accept,
-                allow_internal_ssl,
+                inputs.allow_user_agent,
+                inputs.allow_referer,
+                inputs.allow_accept,
+                inputs.allow_internal_ssl,
             );
             (Some(options), None, None, None, None)
         }
@@ -2766,10 +1821,10 @@ pub fn build_control_spec_with_filter_root(
             let mut options = i2pr_service_tunnels::HttpClientOptions::defaults();
             apply_proposal_http_filters(
                 &mut options,
-                allow_user_agent,
-                allow_referer,
-                allow_accept,
-                allow_internal_ssl,
+                inputs.allow_user_agent,
+                inputs.allow_referer,
+                inputs.allow_accept,
+                inputs.allow_internal_ssl,
             );
             (Some(options), None, None, None, None)
         }
@@ -2804,12 +1859,11 @@ pub fn build_control_spec_with_filter_root(
             options.outproxy = outproxy.clone();
             (None, None, None, Some(options), None)
         }
-        // Streamr endpoints are explicit (no silent
-        // default for where media enters or exits); cadence
-        // policy defaults to the freeze and honors supplied
-        // overrides through spec validation.
+        // Streamr endpoints are explicit (no silent default for where
+        // media enters or exits); cadence policy defaults to the freeze
+        // and honors supplied overrides through spec validation.
         ServiceTunnelKind::StreamrClient | ServiceTunnelKind::StreamrServer => {
-            let local_udp = match (local_udp_host, local_udp_port) {
+            let local_udp = match (inputs.local_udp_host, inputs.local_udp_port) {
                 (Some(host), Some(port)) => Some(std::net::SocketAddr::new(host, port)),
                 _ => {
                     return Err(ControlError::InvalidRequest(
@@ -2819,36 +1873,63 @@ pub fn build_control_spec_with_filter_root(
             };
             let options = i2pr_service_tunnels::StreamrOptions {
                 local_udp,
-                // The redirect host pairs with the
-                // local media port; the loopback shape was
-                // enforced at parse time and re-checked by
-                // spec validation.
-                remote_sink: match (kind, remote_udp_host, local_udp_port) {
+                // The redirect host pairs with the local media port; the
+                // loopback shape was enforced at parse time and re-checked
+                // by spec validation.
+                remote_sink: match (kind, inputs.remote_udp_host, inputs.local_udp_port) {
                     (ServiceTunnelKind::StreamrClient, Some(host), Some(port)) => {
                         Some(std::net::SocketAddr::new(host, port))
                     }
                     _ => None,
                 },
-                target_i2p_port,
-                subscribe_interval_ms: subscribe_interval_ms
+                target_i2p_port: inputs.target_i2p_port,
+                subscribe_interval_ms: inputs
+                    .subscribe_interval_ms
                     .unwrap_or(i2pr_service_tunnels::DEFAULT_SUBSCRIBE_INTERVAL_MS),
-                subscription_expiry_ms: subscription_expiry_ms
+                subscription_expiry_ms: inputs
+                    .subscription_expiry_ms
                     .unwrap_or(i2pr_service_tunnels::DEFAULT_SUBSCRIPTION_EXPIRY_MS),
-                max_subscribers: max_subscribers
+                max_subscribers: inputs
+                    .max_subscribers
                     .unwrap_or(i2pr_service_tunnels::DEFAULT_MAX_SUBSCRIBERS),
-                payload_limit_bytes: payload_limit_bytes
+                payload_limit_bytes: inputs
+                    .payload_limit_bytes
                     .unwrap_or(i2pr_service_tunnels::DEFAULT_PAYLOAD_LIMIT_BYTES),
             };
             (None, None, None, None, Some(options))
         }
-        _ => (None, None, None, None, None),
+        ServiceTunnelKind::GenericClient
+        | ServiceTunnelKind::GenericServer
+        | ServiceTunnelKind::IrcServer
+        | ServiceTunnelKind::HttpServer => (None, None, None, None, None),
     };
+    Ok(ControlFamilyOptions {
+        http_options,
+        socks5_options,
+        irc_options,
+        connect_options,
+        streamr_options,
+    })
+}
+
+fn service_timeouts(
+    connect_delay: bool,
+    delay_open: bool,
+) -> i2pr_service_tunnels::ServiceTimeouts {
     let mut timeouts = i2pr_service_tunnels::ServiceTimeouts::defaults();
     if connect_delay {
         timeouts.streaming_connect_delay_ms =
             Some(i2pr_service_tunnels::DEFAULT_STREAMING_CONNECT_DELAY_MS);
     }
     timeouts.delay_open = delay_open;
+    timeouts
+}
+
+fn reject_encrypted_consumer(
+    definition: &ControlDefinition,
+    kind: ServiceTunnelKind,
+    destination: Option<&DestinationRef>,
+) -> Result<(), ControlError> {
     // Gate 2 — the consumer-side counterpart of the mask rule that
     // let `leaseset_password` through for a client kind. Both cross-field
     // conditions are checked here rather than inside the option loop because
@@ -2877,8 +1958,8 @@ pub fn build_control_spec_with_filter_root(
             reason: "leaseset_password on a client tunnel requires target_destination to be an encrypted-service address (.b33.i2p)",
         });
     }
-    // The consumer credential's own pairing rule, and a *stricter*
-    // one than the lookup secret's above.
+    // The consumer credential's own pairing rule, and a stricter one than
+    // the lookup secret's above.
     //
     // A `leaseset_password` with an ordinary target is refused too, but the
     // objection there is that the secret is useless. A
@@ -2902,10 +1983,16 @@ pub fn build_control_spec_with_filter_root(
             reason: "leaseset_client_credential requires target_destination to be an encrypted-service address (.b33.i2p)",
         });
     }
-    let mut destination_policy = if let Some(key_reference) = priv_key_file {
+    Ok(())
+}
+
+fn destination_policy(
+    inputs: &mut control_spec_options::ControlSpecInputs,
+) -> Result<DestinationPolicy, ControlError> {
+    let mut destination_policy = if let Some(key_reference) = inputs.priv_key_file.take() {
         DestinationPolicy::KeyReference(key_reference)
     } else {
-        match (shared_client, persistent_client_key) {
+        match (inputs.shared_client, inputs.persistent_client_key) {
             (true, true) => DestinationPolicy::PersistentSharedClientGroup(
                 DestinationGroupId::parse("i2pcontrol-shared-client")
                     .map_err(|_| ControlError::InvalidRequest("shared group id is invalid"))?,
@@ -2918,41 +2005,11 @@ pub fn build_control_spec_with_filter_root(
             (false, false) => DestinationPolicy::Dedicated,
         }
     };
-    if sig_type_selected || enc_type_selected {
+    if inputs.sig_type_selected || inputs.enc_type_selected {
         destination_policy = destination_policy
             .with_crypto(i2pr_service_tunnels::DestinationCryptoPolicy::default());
     }
-    let spec = ServiceTunnelSpec {
-        id,
-        kind,
-        enabled: false,
-        listener,
-        target,
-        targets: Vec::new(),
-        destination,
-        policy: destination_policy,
-        inbound_port: None,
-        max_connections,
-        max_buffered_bytes_per_direction: 65_536,
-        timeouts,
-        shaping,
-        streaming_interactive: profile_interactive,
-        idle,
-        access,
-        unique_local_address,
-        multihoming,
-        reply_bundling,
-        use_ssl,
-        http_policy,
-        http_options,
-        socks5_options,
-        irc_options,
-        connect_options,
-        streamr_options,
-    };
-    spec.validate()
-        .map_err(|error| ControlError::InvalidRequest(static_spec_reason(error)))?;
-    Ok(spec)
+    Ok(destination_policy)
 }
 
 /// Converts a spec validation failure into a static reason (never
