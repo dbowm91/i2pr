@@ -54,7 +54,8 @@ const TRANSIT_OWNER_MODULE: &str = "crates/i2pr-daemon/src/transit_owner.rs";
 const EXPLORATORY_BUILD_MODULE: &str = "crates/i2pr-daemon/src/exploratory_build.rs";
 
 /// The composition root that installs the facts on the pump tick.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/ssu2_supervision.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 
 /// The configuration parser, which must gain no retention key.
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
@@ -298,7 +299,11 @@ fn landed() -> Landed {
     Landed {
         owner: source_of(TRANSIT_OWNER_MODULE),
         build: source_of(EXPLORATORY_BUILD_MODULE),
-        composition: source_of(COMPOSITION_MODULE),
+        composition: format!(
+            "{}\n{}",
+            source_of(COMPOSITION_MODULE),
+            source_of(PUMP_MODULE),
+        ),
         config: source_of(CONFIG_MODULE),
     }
 }

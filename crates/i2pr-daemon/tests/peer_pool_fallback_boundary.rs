@@ -69,7 +69,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN506_GUARD,
-        "eb74ef189cee2ca2c4e73cb2c8a73c061e52a886531f9914fd003d351d4ac4d8",
+        "f0aee0824af1b3def6a41bc3ddc07dab55d9073fd3895d40d1fdef6ae22ba6e7",
     ),
     (
         PLAN507_LANE,
@@ -85,7 +85,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN538_GUARD,
-        "ebdfb8ba8d943d418b919211932e3ada734d5da223a20f46369bd3ce142f8673",
+        "1cdd98770de64c05e4aa7a5682d855c7ea0403da02cb6dfdf39fda42f3265de6",
     ),
     (
         PLAN539_LANE,
@@ -93,7 +93,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN539_GUARD,
-        "9be10f879ee467f1dd45e917cefde5a79861f2ddbdcecb729465d7cd07b72e49",
+        "c9137da8392f4b420d205be65207b573974241fe772eb22e296ea5277e4925d3",
     ),
     (
         PLAN540_LANE,
@@ -101,7 +101,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN540_GUARD,
-        "6ce11dac02f688a43017346d15e5a6b56844de609399219659bb755c1707a6ee",
+        "8f24cea1a4469da32b7184f8144321df69ec4913372cd062aa068a532d47922e",
     ),
     (
         PLAN541_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "fa5fb8471172d7d56d09c3ffbcbd311d9eed88e89f46be56580130de4379951f",
+        "ddceb6ab6a4a6d01aba777ae9b3c7398dbb41e631809342f5972567e5aa6460d",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "20c61d65e48160fd4a9c3195f5f86e4b2b1abaa637abb4e6897526c47c7a40db",
+        "3bfe45702b6d70d2a0bf68ab7b6dfe90db1090bf6a9e9773b4c978a25f68160b",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "65d78a53d075917399da0aeaa315b11a76a952ea5e3e413cee19f5ccf6b0dd82",
+        "57f32b53a528807edb50a4b4868c3b828ffcd701e4a2c7d6ef9fd55b9253aef0",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "7f12f24f19c54cdd961de55a76665f4a0c5c20c7cf9cddd6d9484b9c554be2ea",
+        "bf2b2a5761d161e1e4edaa0ae0bce3d0eafc1a25c072e6719e51a8c492337a2e",
     ),
     (
         PLAN503_GUARD,

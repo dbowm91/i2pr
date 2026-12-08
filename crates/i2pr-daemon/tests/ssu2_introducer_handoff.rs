@@ -519,10 +519,15 @@ fn the_drain_counts_a_carriage_refusal_by_reason() {
 /// proved by the rows above.
 #[test]
 fn the_daemon_live_loop_drains_the_relay_handoff() {
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
-    )
-    .expect("read the daemon composition root");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let source = ["ssu2_supervision.rs", "ssu2_relay_roles.rs", "ssu2_pump.rs"]
+        .into_iter()
+        .map(|name| {
+            std::fs::read_to_string(root.join(name))
+                .unwrap_or_else(|error| panic!("read {name}: {error}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
 
     assert!(
         source.contains("impl crate::ssu2_relay_drain::RelayEventSource for NormalSsu2Owner"),

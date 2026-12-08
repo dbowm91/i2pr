@@ -87,6 +87,7 @@ const PEER_TEST_RUNTIME_MODULE: &str = "crates/i2pr-daemon/src/peer_test_runtime
 /// The daemon's composition root, where the owner is built, driven
 /// and fed the classified inbound outcome.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 /// The daemon's configuration surface.
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
 /// The runtime's own session state and its recorder.
@@ -656,7 +657,11 @@ fn the_responder_uses_the_authenticated_delivery() {
 
 #[test]
 fn the_inbound_path_decodes_once() {
-    let composition = source_of(COMPOSITION_MODULE);
+    let composition = format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(PUMP_MODULE)
+    );
     let owner = source_of(PEER_TEST_RUNTIME_MODULE);
     assert_eq!(
         check_the_inbound_path_decodes_once(&composition, &owner),
@@ -666,7 +671,11 @@ fn the_inbound_path_decodes_once() {
 
 #[test]
 fn the_owner_adds_no_infrastructure() {
-    let composition = source_of(COMPOSITION_MODULE);
+    let composition = format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(PUMP_MODULE)
+    );
     let owner = source_of(PEER_TEST_RUNTIME_MODULE);
     assert_eq!(
         check_the_owner_adds_no_infrastructure(&composition, &owner),

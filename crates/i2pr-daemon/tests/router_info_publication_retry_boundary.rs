@@ -41,8 +41,9 @@ use std::path::{Path, PathBuf};
 
 /// The publication module: the schedule, the plan and the shared delivery.
 const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
-/// The composition root: the router's own refresh tick.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// The publication task and the SSU2 pump share the retry's ticks.
+const TASK_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 
 /// The repository root.
 fn workspace_root() -> PathBuf {
@@ -329,7 +330,11 @@ fn the_cycle_cannot_get_stuck() {
 
 #[test]
 fn the_retry_rides_the_existing_tick() {
-    let reason = check_the_retry_rides_the_existing_tick(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_retry_rides_the_existing_tick(&format!(
+        "{}\n{}",
+        source_of(TASK_MODULE),
+        source_of(PUMP_MODULE)
+    ));
     assert!(
         reason.is_none(),
         "the retry must ride the loop's existing tick: {reason:?}"

@@ -18,6 +18,7 @@ const RUNTIME: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
 const RELAY: &str = "crates/i2pr-runtime/src/ssu2_peer_relay.rs";
 const DRIVER: &str = "crates/i2pr-daemon/src/peer_test_three_party.rs";
 const DAEMON_LIB: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const REACHABILITY: &str = "crates/i2pr-transport/src/reachability.rs";
 const SUPPORT: &str = "specs/support.toml";
@@ -609,7 +610,12 @@ fn rule_r09_no_new_infrastructure(sources: &Sources) -> Option<String> {
             );
         }
     }
-    if count(&sources.daemon_lib, "three_party.drive(") != 1 {
+    let daemon_loop = format!(
+        "{}\n{}",
+        sources.daemon_lib,
+        code_view(&source_of(PUMP_MODULE))
+    );
+    if count(&daemon_loop, "three_party.drive(") != 1 {
         return violation(
             "R09",
             "the existing daemon loop must call three_party.drive exactly once",

@@ -53,6 +53,7 @@ use std::path::{Path, PathBuf};
 
 /// The composition root: the SSU2 service's loop hands the publication task off.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 /// The publication module: the schedule, the cycle, the selection and the
 /// delivery.
 const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
@@ -76,6 +77,14 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Reads one source file from the real tree.
+fn composition_with_pump() -> String {
+    format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(PUMP_MODULE)
+    )
+}
+
 fn source_of(relative: &str) -> String {
     let path = workspace_root().join(relative);
     fs::read_to_string(&path).unwrap_or_else(|error| {
@@ -434,7 +443,7 @@ fn check_the_loop_carries_no_publication_timer(
 
 #[test]
 fn the_loop_never_awaits_the_publication() {
-    let reason = check_the_loop_never_awaits_the_publication(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_loop_never_awaits_the_publication(&composition_with_pump());
     assert!(
         reason.is_none(),
         "the transport's loop must never await the publication: {reason:?}"
@@ -443,8 +452,7 @@ fn the_loop_never_awaits_the_publication() {
 
 #[test]
 fn the_publications_state_is_not_owned_by_the_loop() {
-    let reason =
-        check_the_publications_state_is_not_owned_by_the_loop(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_publications_state_is_not_owned_by_the_loop(&composition_with_pump());
     assert!(
         reason.is_none(),
         "the publication's state must not be owned by the loop: {reason:?}"
@@ -454,7 +462,7 @@ fn the_publications_state_is_not_owned_by_the_loop() {
 #[test]
 fn the_task_is_spawned_with_ownership_and_cancellation() {
     let reason = check_the_task_is_spawned_with_ownership_and_cancellation(
-        &source_of(COMPOSITION_MODULE),
+        &composition_with_pump(),
         &source_of(TASK_MODULE),
     );
     assert!(
@@ -493,7 +501,7 @@ fn the_delivery_timeout_is_bounded_and_owned() {
 #[test]
 fn the_loop_carries_no_publication_timer() {
     let reason = check_the_loop_carries_no_publication_timer(
-        &source_of(COMPOSITION_MODULE),
+        &composition_with_pump(),
         &source_of(TASK_MODULE),
     );
     assert!(

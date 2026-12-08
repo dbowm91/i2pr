@@ -40,6 +40,7 @@ const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const DAEMON_ROUTER_I2NP: &str = "crates/i2pr-daemon/src/router_i2np.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
 const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const DAEMON_DRAIN: &str = "crates/i2pr-daemon/src/ssu2_relay_drain.rs";
 
 use std::fs;
@@ -57,13 +58,14 @@ fn source_of(relative: &str) -> String {
     })
 }
 
-/// The service loop stays in the composition root. Role construction lives
-/// in the relay-roles module, and the wiring rules read both.
+/// Role construction lives in the relay-roles module. The service loop
+/// lives in the central pump. The wiring rules read all three.
 fn composition_with_relay_roles() -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         source_of(DAEMON_COMPOSITION),
-        source_of(RELAY_ROLES_MODULE)
+        source_of(RELAY_ROLES_MODULE),
+        source_of(PUMP_MODULE)
     )
 }
 

@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 const DAEMON_REQUESTER_MODULE: &str = "crates/i2pr-daemon/src/relay_requester.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
 const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const RUNTIME_MODULE: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
 const PEER_RELAY_MODULE: &str = "crates/i2pr-runtime/src/ssu2_peer_relay.rs";
@@ -71,7 +72,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 531's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "886394987ed989e65e5cc61633cd351716812b9fbd3c1e98ec10347d759530b3";
+    "6c933766f5e0cd070fdc2edc6a3df8183b952ed42b3c4ba31634a46ff7302b74";
 
 /// Plan 536's lane, byte for byte.
 ///
@@ -82,7 +83,7 @@ const PLAN536_LANE_SHA256: &str =
 
 /// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
-    "ac2e41f45b80137eee23a6613a595974b4172f699fed28f7247dc9a15e8029d5";
+    "d2cff392873c568f332f3a1a8a053578b0e430e807ae7ae11ce47533d2942f35";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -419,9 +420,10 @@ impl Sources {
         Self {
             daemon_requester: source_of(DAEMON_REQUESTER_MODULE),
             daemon_composition: format!(
-                "{}\n{}",
+                "{}\n{}\n{}",
                 source_of(DAEMON_COMPOSITION),
                 source_of(RELAY_ROLES_MODULE),
+                source_of(PUMP_MODULE),
             ),
             daemon_config: source_of(DAEMON_CONFIG),
             runtime: source_of(RUNTIME_MODULE),
@@ -1045,8 +1047,8 @@ fn the_predecessors_evidence_is_untouched() {
 fn the_guard_reports_an_outbound_step_gated_on_the_bootstrap() {
     let mut sources = Sources::from_tree();
     sources.daemon_composition = sources.daemon_composition.replace(
-        "                                    if let Some(rng) = requester_rng.as_mut() {",
-        "                                    if let Some(bootstrap) = bootstrap.as_ref()\n                                        && let Ok(guard) = bootstrap.lock()\n                                        && let Some(rng) = requester_rng.as_mut()\n                                    {",
+        "                    if let Some(rng) = requester_rng.as_mut() {",
+        "                    if let Some(bootstrap) = bootstrap.as_ref()\n                        && let Ok(guard) = bootstrap.lock()\n                        && let Some(rng) = requester_rng.as_mut()\n                    {",
     );
     let reason = rule_the_outbound_step_is_not_gated_on_the_bootstrap(&sources);
     assert!(
@@ -1059,8 +1061,8 @@ fn the_guard_reports_an_outbound_step_gated_on_the_bootstrap() {
 fn the_guard_reports_an_outbound_step_that_holds_the_netdb_lock() {
     let mut sources = Sources::from_tree();
     sources.daemon_composition = sources.daemon_composition.replace(
-        "                                        let decision = crate::relay_requester::drive_relay_request(",
-        "                                        let _held = bootstrap.as_ref().and_then(|bootstrap| bootstrap.lock().ok());\n                                        let decision = crate::relay_requester::drive_relay_request(",
+        "                        let decision = crate::relay_requester::drive_relay_request(",
+        "                        let _held = bootstrap.as_ref().and_then(|bootstrap| bootstrap.lock().ok());\n                        let decision = crate::relay_requester::drive_relay_request(",
     );
     let reason = rule_the_outbound_step_is_not_gated_on_the_bootstrap(&sources);
     assert!(

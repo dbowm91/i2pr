@@ -313,7 +313,7 @@ fn rule_the_owner_is_not_gated(sources: &Sources) -> Option<String> {
     if sources.daemon_lib.matches("PeerTestRuntime::new(").count() != 1 {
         return Some("the daemon must construct the peer-test owner exactly once".to_owned());
     }
-    let Some(marker) = body.find("let mut peer_test =") else {
+    let Some(marker) = body.find("let peer_test =") else {
         return Some("the daemon no longer constructs the peer-test owner".to_owned());
     };
     let Some(semicolon) = body[marker..].find(';') else {
@@ -548,8 +548,8 @@ fn the_probe_fires_when_the_owner_reads_the_service_gate() {
 fn the_probe_fires_when_the_owner_moves_inside_the_gate() {
     let mut sources = Sources::from_tree();
     sources.daemon_lib = sources.daemon_lib.replace(
-        "let mut peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);",
-        "if has_enabled_groups {\n                        let mut peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);\n                    }",
+        "let peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);",
+        "if has_enabled_groups {\n                        let peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);\n                    }",
     );
     assert!(rule_the_owner_is_not_gated(&sources).is_some());
 }

@@ -37,8 +37,8 @@ use std::path::{Path, PathBuf};
 
 /// The publication module: the schedule, the plan and the shared delivery.
 const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
-/// The composition root: the router's own refresh tick.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// The publication task owns the router's refresh tick.
+const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
 /// The service product: the one-shot publication.
 const SERVICE_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 /// The destination coordinator: the publication's selection.

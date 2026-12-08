@@ -43,6 +43,7 @@ use std::path::{Path, PathBuf};
 const DAEMON_TARGET_MODULE: &str = "crates/i2pr-daemon/src/relay_target.rs";
 const DAEMON_DRAIN: &str = "crates/i2pr-daemon/src/ssu2_relay_drain.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const RUNTIME_MODULE: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
 const TRANSPORT_RELAY_MODULE: &str = "crates/i2pr-transport-ssu2/src/relay.rs";
@@ -59,7 +60,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 532's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "d64bba8113f73281b00d9d2eed5374a9a62895d1d370d48b0f49113160b15684";
+    "e973246308c356db0799b3ad7c330a0729a1f6437003bb1889249c0fd57b2f37";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -394,7 +395,11 @@ impl Sources {
         Self {
             daemon_target: source_of(DAEMON_TARGET_MODULE),
             daemon_drain: source_of(DAEMON_DRAIN),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(PUMP_MODULE),
+            ),
             daemon_config: source_of(DAEMON_CONFIG),
             runtime: source_of(RUNTIME_MODULE),
             transport_relay: source_of(TRANSPORT_RELAY_MODULE),

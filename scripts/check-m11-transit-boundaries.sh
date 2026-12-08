@@ -521,18 +521,34 @@ def rule_lib_references_owner_module(ctx):
     return []
 
 
+def supervision_sources(ctx):
+    """lib.rs plus the central pump when the select loop has moved."""
+    sources = [ctx.lib]
+    pump = getattr(ctx, "pump", None)
+    if pump is not None:
+        sources.append(pump)
+    return sources
+
+
 def rule_lib_dispatches_through_composition(ctx):
-    if not call(DISPATCH).search(ctx.lib.code):
-        return [
-            "production lib.rs must dispatch the inbound path through "
-            "transit_composition::dispatch_transit_inbound; without that call "
-            "there is no proof the production inbound path reaches an owner"
-        ]
-    return []
+    if call(DISPATCH).search(ctx.lib.code):
+        return []
+    pump = getattr(ctx, "pump", None)
+    if (
+        pump is not None
+        and call(DISPATCH).search(pump.code)
+        and call("run_ssu2_central_pump").search(ctx.lib.code)
+    ):
+        return []
+    return [
+        "production lib.rs must dispatch the inbound path through "
+        "transit_composition::dispatch_transit_inbound; without that call "
+        "there is no proof the production inbound path reaches an owner"
+    ]
 
 
 def rule_lib_has_no_direct_probe(ctx):
-    if word(PROBE).search(ctx.lib.code):
+    if any(word(PROBE).search(source.code) for source in supervision_sources(ctx)):
         return [
             "production lib.rs must not call controlled_transit_disabled_probe "
             "directly; the no-owner fallback belongs to "
@@ -543,7 +559,7 @@ def rule_lib_has_no_direct_probe(ctx):
 
 
 def rule_lib_has_no_direct_owner_dispatch(ctx):
-    if word(LIVE_INBOUND).search(ctx.lib.code):
+    if any(word(LIVE_INBOUND).search(source.code) for source in supervision_sources(ctx)):
         return [
             "production lib.rs must not call TransitLiveOwner::handle_inbound "
             "directly; the owner is reached only through "
@@ -613,15 +629,16 @@ RULES = [
 
 
 class Context:
-    def __init__(self, lib, comp, setup=None):
+    def __init__(self, lib, comp, setup=None, pump=None):
         self.lib = lib
         self.comp = comp
         self.setup = setup
+        self.pump = pump
 
 
-def evaluate(lib, comp, setup=None):
+def evaluate(lib, comp, setup=None, pump=None):
     """Every violation of the rule set, as (rule id, message) pairs."""
-    context = Context(lib, comp, setup)
+    context = Context(lib, comp, setup, pump)
     hits = []
     for rule_id, rule in RULES:
         for message in rule(context):
@@ -970,7 +987,9 @@ def check_production_tree(lib_path, comp_path):
     comp = Source(comp_path, read(comp_path))
     setup_path = os.path.join(os.path.dirname(lib_path), "ssu2_transit_setup.rs")
     setup = Source(setup_path, read(setup_path)) if os.path.isfile(setup_path) else None
-    for rule_id, message in evaluate(lib, comp, setup):
+    pump_path = os.path.join(os.path.dirname(lib_path), "ssu2_pump.rs")
+    pump = Source(pump_path, read(pump_path)) if os.path.isfile(pump_path) else None
+    for rule_id, message in evaluate(lib, comp, setup, pump):
         fail(f"rule 10 [{rule_id}]: {message}")
 
 
@@ -1634,7 +1653,8 @@ fi
 #
 #   * the production `lib.rs` must dispatch the inbound path through
 #     `transit_composition::dispatch_transit_inbound`, which makes the
-#     whole owner/no-owner choice internally;
+#     whole owner/no-owner choice internally. The call may live in
+#     `ssu2_pump.rs` when `lib.rs` reaches it through `run_ssu2_central_pump`;
 #   * the production `lib.rs` must NOT reach
 #     `controlled_transit_disabled_probe` directly, and must NOT call
 #     `TransitLiveOwner::handle_inbound` directly. The owner is reached

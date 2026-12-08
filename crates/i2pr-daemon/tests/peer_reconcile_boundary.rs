@@ -52,6 +52,7 @@ const PRODUCT_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 /// The composition root.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
 const OWNER_SETUP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_owner_setup.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 
 /// The inspection seam.
 const INSPECTION_MODULE: &str = "crates/i2pr-daemon/src/i2pcontrol_inspection.rs";
@@ -595,27 +596,34 @@ fn check_lock_isolation(source: &str, function: &str, forbidden: &[&str]) -> Opt
 /// branch**.
 ///
 /// The two surviving ingest sites sit in mutually exclusive branches — the
-/// `!ssu2_config.enabled` branch and the SSU2-enabled path — so exactly one
-/// of them can run for any message. The rule asserts one ingest in the
-/// branch and one ingest outside it, and no more.
+/// `!ssu2_config.enabled` branch in `register_ssu2_service` and the
+/// enabled-path pump — so exactly one of them can run for any message.
+/// The rule asserts one ingest in the disabled branch and one in
+/// `run_ssu2_central_pump`, and no more.
 fn check_ingest_once_per_branch(source: &str) -> Option<String> {
     let code = code_view(source);
-    let Some(body) = function_body(&code, "register_ssu2_service") else {
+    let Some(register) = function_body(&code, "register_ssu2_service") else {
         return Some("`fn register_ssu2_service` must exist in the production surface".to_owned());
     };
-    let total = occurrences(body, INGEST_CALL);
+    // The pump's first brace is the input destructure, so the enabled-path
+    // count is the ingest calls from the function through the rest of the
+    // concatenated surface. The pump module is appended last.
+    let Some(pump_at) = code.find("fn run_ssu2_central_pump") else {
+        return Some("`fn run_ssu2_central_pump` must exist in the production surface".to_owned());
+    };
     let Some(branch) = block_after(&code, "if !ssu2_config.enabled") else {
         return Some(
             "the `if !ssu2_config.enabled` branch must exist in the production surface".to_owned(),
         );
     };
-    let inside = occurrences(branch, INGEST_CALL);
-    let outside = total - inside;
-    if total == 2 && inside == 1 && outside == 1 {
+    let disabled = occurrences(branch, INGEST_CALL);
+    let register_total = occurrences(register, INGEST_CALL);
+    let enabled = occurrences(&code[pump_at..], INGEST_CALL);
+    if disabled == 1 && register_total == 1 && enabled == 1 {
         None
     } else {
         Some(format!(
-            "the unsolicited store must be ingested once per branch, found {total} in total ({inside} inside the `!ssu2_config.enabled` branch, {outside} outside)"
+            "the unsolicited store must be ingested once per branch, found {register_total} in `register_ssu2_service` ({disabled} inside the `!ssu2_config.enabled` branch) and {enabled} in `run_ssu2_central_pump`"
         ))
     }
 }
@@ -870,9 +878,10 @@ struct Landed {
 
 fn composition_source() -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         source_of(COMPOSITION_MODULE),
         source_of(OWNER_SETUP_MODULE),
+        source_of(PUMP_MODULE),
     )
 }
 
@@ -1411,7 +1420,7 @@ fn the_unsolicited_store_must_be_ingested_once() {
     let landed = landed();
     // Re-introduce the duplicate ingest: the same message is written twice
     // in one loop iteration.
-    let anchor = "                                product_effect |= served;\n";
+    let anchor = "                product_effect |= served;\n";
     let duplicate = "                                product_effect |= served;\n                                if !served\n                                    && let Some(i2pr_proto::I2npBody::DatabaseStore(store)) =\n                                        message.map(i2pr_proto::I2npMessage::body)\n                                    && let Some(bootstrap) = bootstrap.as_ref()\n                                {\n                                    match bootstrap.lock() {\n                                        Ok(mut bootstrap) => match bootstrap\n                                            .ingest_authenticated_router_store(store, now_ms)\n                                        {\n                                            Ok(_) => {}\n                                            Err(_) => {}\n                                        },\n                                        Err(_) => {}\n                                    }\n                                }\n";
     let mutated = replace_occurrence(&landed.composition, anchor, duplicate, 0);
     assert_ne!(

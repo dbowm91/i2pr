@@ -49,6 +49,7 @@ const NETDB_STORE: &str = "crates/i2pr-netdb/src/store.rs";
 const NETDB_LOCAL: &str = "crates/i2pr-netdb/src/local.rs";
 const DAEMON_BOOTSTRAP: &str = "crates/i2pr-daemon/src/bootstrap.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const DAEMON_REQUESTER: &str = "crates/i2pr-daemon/src/relay_requester.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const SUPPORT_TOML: &str = "specs/support.toml";
@@ -66,7 +67,7 @@ const PLAN536_LANE_SHA256: &str =
 
 /// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
-    "ac2e41f45b80137eee23a6613a595974b4172f699fed28f7247dc9a15e8029d5";
+    "d2cff392873c568f332f3a1a8a053578b0e430e807ae7ae11ce47533d2942f35";
 
 /// Plan 537's lane, byte for byte.
 const PLAN537_LANE_SHA256: &str =
@@ -74,7 +75,7 @@ const PLAN537_LANE_SHA256: &str =
 
 /// Plan 537's guard, byte for byte.
 const PLAN537_GUARD_SHA256: &str =
-    "b003a04ee3763f879e41d1edb660d5ecb66911ef3a36b9afd96067ab0dd71ac5";
+    "d9e66b1e90eb4066acb4388c84d1333ad1fc595dd3816ce705cb4757a5e18629";
 
 /// The workspace manifest, byte for byte.
 ///
@@ -419,7 +420,11 @@ impl Sources {
             netdb_store: source_of(NETDB_STORE),
             netdb_local: source_of(NETDB_LOCAL),
             daemon_bootstrap: source_of(DAEMON_BOOTSTRAP),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(PUMP_MODULE),
+            ),
             daemon_requester: source_of(DAEMON_REQUESTER),
             daemon_config: source_of(DAEMON_CONFIG),
             support_toml: source_of(SUPPORT_TOML),

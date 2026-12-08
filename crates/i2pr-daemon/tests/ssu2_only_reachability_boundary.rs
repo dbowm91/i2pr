@@ -40,6 +40,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const OWNER: &str = "crates/i2pr-daemon/src/peer_test_runtime.rs";
 const PRODUCT: &str = "crates/i2pr-daemon/src/service_product.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
@@ -62,19 +63,19 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "7f12f24f19c54cdd961de55a76665f4a0c5c20c7cf9cddd6d9484b9c554be2ea";
+    "bf2b2a5761d161e1e4edaa0ae0bce3d0eafc1a25c072e6719e51a8c492337a2e";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "7529d59ed42359fcc4be443def5d610b8508984710fce385f27488c529fcced0";
+    "5473b382f03fa9bc0dc7c2024a5a37230cfd2c0bd8757b69f6410e38631679ea";
 /// PLAN546_LANE, byte for byte.
 const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "e474003d6133cc50b15f1f1626cbad3f8b4d96f21164a6986dc000a811455032";
+    "1c204f641b7f752e172d4a1ab86410d6de0a4ebbe85f4a6afd437c892d4867cb";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
@@ -215,7 +216,7 @@ struct Sources {
 impl Sources {
     fn from_tree() -> Sources {
         Sources {
-            composition: source_of(COMPOSITION),
+            composition: format!("{}\n{}", source_of(COMPOSITION), source_of(PUMP_MODULE)),
             owner: source_of(OWNER),
             product: source_of(PRODUCT),
             daemon_config: source_of(DAEMON_CONFIG),

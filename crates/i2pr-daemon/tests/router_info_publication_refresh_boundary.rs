@@ -46,8 +46,9 @@ use boundary_scan::{brace_balanced_block, strip_comments};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The composition root: the router's publication tick and relay tick.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// The publication task owns the refresh tick. The pump owns the relay tick.
+const TASK_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
+const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 /// The publication module: the schedule, the cycle and the staleness rule.
 const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
 /// The daemon's identity module: the re-dating helper.
@@ -365,7 +366,11 @@ fn check_the_module_stays_runtime_neutral(publication: &str) -> Option<String> {
 
 #[test]
 fn the_re_dating_happens_once_per_cycle() {
-    let reason = check_the_re_dating_happens_once_per_cycle(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_re_dating_happens_once_per_cycle(&format!(
+        "{}\n{}",
+        source_of(TASK_MODULE),
+        source_of(PUMP_MODULE)
+    ));
     assert!(
         reason.is_none(),
         "the re-dating must happen once per cycle: {reason:?}"
@@ -374,7 +379,11 @@ fn the_re_dating_happens_once_per_cycle() {
 
 #[test]
 fn the_publication_uses_the_re_dated_record() {
-    let reason = check_the_publication_uses_the_re_dated_record(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_publication_uses_the_re_dated_record(&format!(
+        "{}\n{}",
+        source_of(TASK_MODULE),
+        source_of(PUMP_MODULE)
+    ));
     assert!(
         reason.is_none(),
         "the publication must publish the re-dated record: {reason:?}"
@@ -437,7 +446,11 @@ fn the_module_stays_runtime_neutral() {
 
 #[test]
 fn the_rungs_publish_the_cycle_record() {
-    let reason = check_the_rungs_publish_the_cycle_record(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_rungs_publish_the_cycle_record(&format!(
+        "{}\n{}",
+        source_of(TASK_MODULE),
+        source_of(PUMP_MODULE)
+    ));
     assert!(
         reason.is_none(),
         "the rungs must publish the cycle's record: {reason:?}"
