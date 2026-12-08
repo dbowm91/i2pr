@@ -89,8 +89,9 @@ pub use peer_test::{
     verify_peer_test_signature,
 };
 pub use publication::{
-    PublicationError, PublicationOutcome, PublicationPolicy, PublicationRequest,
-    Ssu2PublicationSnapshot, WithholdReason, build_publication_snapshot, parse_snapshot,
+    ORDINARY_DIRECT_MTU, PublicationError, PublicationOutcome, PublicationPolicy,
+    PublicationRequest, Ssu2PublicationSnapshot, WithholdReason, build_publication_snapshot,
+    observed_direct_option_entries, parse_snapshot,
 };
 pub use relay::{
     HolePunchMessage, IntroducerResponseOutcome, MAX_HOLE_PUNCH_PAYLOAD_BYTES,

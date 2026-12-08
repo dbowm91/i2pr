@@ -26,7 +26,7 @@
 //!    skipped silently;
 //! 9. the pool **establishes a real session** to a peer it knows, over a
 //!    real SSU2 handshake between two daemon-owned services on loopback;
-//! 10. a peer with no dialable address is refused under its own reason;
+//! 10. a peer with no dialable address is a counted SSU2 skip and is never dialled;
 //! 11. a router with the opt-in off establishes **no** session;
 //! 12. the keepalive's interval reaches the runtime **only** when the pool
 //!     is on;
@@ -184,7 +184,9 @@ fn sign_router_info(
         Mapping::from_entries(vec![
             ("host".to_string(), "127.0.0.1".to_string()),
             ("port".to_string(), port.to_string()),
+            ("mtu".to_string(), "1280".to_string()),
             ("v".to_string(), "2".to_string()),
+            ("caps".to_string(), "4".to_string()),
             (
                 "s".to_string(),
                 i2p_b64_encode(peer.static_public.as_bytes()),
@@ -332,6 +334,7 @@ impl PoolHarness {
             qualification_profile: profile,
             public_dial: false,
             counters_cell: Arc::clone(&cell),
+            admit_new_sessions: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         let token = CancellationToken::new();
         let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
@@ -738,8 +741,8 @@ async fn the_pool_counts_a_peer_with_no_dialable_address() {
     let peer_a = make_identity(SEED_BASE + 13);
     let a = Fixture::start(&config, &peer_a).await;
 
-    // The peer is an eligible floodfill, but it publishes **no** address, so
-    // the transport's own scope refuses the target.
+    // The peer is an eligible floodfill, but it publishes **no** address.
+    // Admission counts that as a skipped SSU2 target and never starts a dial.
     let record = validated_record(
         &peer_b,
         b.bound().port(),
@@ -757,16 +760,17 @@ async fn the_pool_counts_a_peer_with_no_dialable_address() {
 
     let counters = harness
         .wait_for(
-            |counters| counters.dials_failed + counters.dials_refused >= 1,
-            "the pool refused the unaddressed peer",
+            |counters| counters.skipped_no_ssu2 >= 1,
+            "the pool skipped the unaddressed peer",
         )
         .await;
-    assert_eq!(counters.dials_started, 1);
+    assert_eq!(counters.dials_started, 0);
     assert_eq!(counters.dials_established, 0);
-    assert_eq!(
-        counters.dials_failed + counters.dials_refused,
-        1,
-        "the refusal is counted under its own reason"
+    assert_eq!(counters.dials_failed, 0);
+    assert_eq!(counters.dials_refused, 0);
+    assert!(
+        counters.counts_by_reason().contains_key("skipped-no-ssu2"),
+        "the skip is counted under its own reason"
     );
     assert_eq!(a.handle.snapshot().active_sessions, 0);
 

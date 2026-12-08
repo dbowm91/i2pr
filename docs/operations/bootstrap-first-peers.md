@@ -4,11 +4,13 @@ This procedure gets a **fresh data directory** to a non-zero validated peer
 set without copying any `RouterInfo` into `netdb/routers/` by hand, and it
 tells you how to read the router's own answer when it cannot.
 
-It does not flip any default. `[reseed] enabled` is `false` unless you set it
-(`crates/i2pr-daemon/src/config.rs:1195`) and `reseed.sources` is empty unless
-you add it, so a router that has not read this page makes no reseed network
-call at all. Whether that default should change is Plan 556's decision, not
-this procedure's.
+It does not flip any compiled default. `[reseed] enabled` is `false` unless a
+configuration sets it (`crates/i2pr-daemon/src/config.rs`) and `reseed.sources`
+is empty unless that configuration names sources, so `i2pr run` without this
+configuration makes no reseed network call. The operator's public trial on
+this workstation is a separate file,
+[`public-trial/i2pr.toml`](public-trial/i2pr.toml): reseed, SSU2, and NetDB
+are enabled there, floodfill stays off, and the compiled defaults stay off.
 
 ## 0. Two gates, not one
 
@@ -58,11 +60,12 @@ Be precise about what the daemon can reach today:
 - **Online reseed** is the reachable operator path. The daemon fetches
   `…/i2pseeds.su3?netid=2` over HTTPS from each configured source, in order,
   under a **60-second total** and **20-second per-source** budget
-  (`crates/i2pr-daemon/src/lib.rs`, `fetch_online_reseed`). It only runs when
-  the pipeline's final state is `Empty` or `ReseedRequired`, it requires at
-  least `netdb.min_router_infos − record_count` newly accepted records from
-  one bundle, and it verifies that bundle through the same trust set before
-  ingesting it.
+  (`crates/i2pr-daemon/src/lib.rs`, `fetch_online_reseed`). It runs when the
+  validated store is sparse. Every bundle whose signature verifies and which
+  yields at least one RouterInfo is kept and ingested. The fetch stops once
+  the stored records reach `netdb.min_router_infos`, and a pass that ends
+  short of that minimum still keeps what it verified. Each kept bundle is
+  verified again through the same trust set before it is written.
 - **Online reseed therefore requires at least two distinct HTTPS
   authorities.** A configuration with one authority and one `url` is refused
   at parse time: `online reseed requires at least two independent HTTPS
@@ -138,3 +141,14 @@ halves.
   floodfill role still needs `Reachable` reachability with three corroboration
   classes inside the observation TTL (Plan 552 names the lapsed class when it
   is withdrawn).
+
+## 9. Publishing on a public dial
+
+On a path where `ssu2.public_dial` is set, a handshake address that is
+globally routable while the socket is bound to an address that is not is an
+external candidate. It is not a firewalled verdict. A disagreement between
+two addresses in the same scope still is. `ssu2.peer_test` confirms that
+candidate before the router installs it as a direct SSU2 host. Until the
+installed record has such a host, the publisher waits 10 seconds and does
+not walk the fifteen-floodfill cycle. Floodfill stays off: the trial config
+does not set `[floodfill] enabled`, `publish_bound_address`, or `advertise`.

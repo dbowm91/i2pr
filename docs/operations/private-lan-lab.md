@@ -34,8 +34,14 @@ password. Do not write any credential into the repository.
    `pgrep -a i2pr` and `ss -lunp | grep 19100`.
 3. **Stop routers by exact PID** (`SIGINT`/`SIGTERM` to the PID, then confirm the
    listener is closed). Never `pkill -f`, never `killall`.
-4. **RFC1918 only.** No reseed, no public peer, no public NetDB. The lab has no route
-   to the internet and must not acquire one.
+4. **Nodes A and C stay RFC1918-only.** No reseed, no public peer, and no public
+   NetDB on `192.168.182.20` or `192.168.182.8`. Do not give either SBC a route
+   to the internet. Node B (`192.168.182.143`, this workstation) already has a
+   default route via `192.168.182.1`. On 2026-12-08 the operator authorized that
+   existing egress for one public trial, configured in
+   [`public-trial/README.md`](public-trial/README.md). The trial binds UDP
+   `17654` on node B, dials public floodfills, and does not advertise `caps=f`.
+   It does not extend to A or C.
 5. **Nothing identity-bearing reaches the repository.** No keys, no seeds, no raw
    RouterInfos, no peer logs. Counts and transition names only - the same rule as
    every other lane (`AGENTS.md`, *Raw reference logs are never evidence*).

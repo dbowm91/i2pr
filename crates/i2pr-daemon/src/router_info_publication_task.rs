@@ -20,7 +20,7 @@
 //! acknowledgement that names no live attempt. Nothing is ever dropped
 //! silently, and the loop is never blocked.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::router_info_publication::RouterInfoPublicationOwner;
@@ -148,6 +148,16 @@ pub struct RouterInfoPublicationTask {
     pub dial_timeout: std::time::Duration,
     /// The SSU2 qualification profile the dial is built under.
     pub qualification_profile: crate::config::Ssu2QualificationProfile,
+    /// The operator's `ssu2.public_dial` grant.
+    ///
+    /// The publication uses this grant when a target has no session yet.
+    /// It does not force the grant off.
+    pub public_dial: bool,
+    /// The operator's `ssu2.publish_bound_address` grant.
+    ///
+    /// A loopback or private host is a publishable direct address only
+    /// when this is set. A globally routable host does not need it.
+    pub publish_bound_address: bool,
     /// The owner of the router's own published address.
     ///
     /// The owner is constructed once, from the operator's opt-in, and it
@@ -172,6 +182,9 @@ pub struct RouterInfoPublicationTask {
     /// `None` means the router has no NTCP2 listener, and a record that
     /// names an NTCP2 address is then refused exactly as before.
     pub ntcp2_endpoint: Option<std::net::SocketAddr>,
+    /// Cleared when the router is shutting down. A cleared flag skips a new
+    /// publication dial so the sessions already open can close.
+    pub admit_new_sessions: Arc<AtomicBool>,
     /// The scope the NTCP2 endpoint is allowed to live in.
     ///
     /// The scope is supplied by the composition root and is never widened
@@ -215,13 +228,16 @@ pub(crate) async fn run_router_info_publication_task(
         mut inbox,
         dial_timeout,
         qualification_profile,
+        public_dial,
+        publish_bound_address,
         self_publication,
         self_publication_counters,
         ntcp2_endpoint,
         ntcp2_scope,
+        admit_new_sessions,
     } = task;
     let mut publication_tick = tokio::time::interval(std::time::Duration::from_millis(
-        crate::router_info_publication::PUBLICATION_INTERVAL_MS,
+        crate::router_info_publication::PUBLICATION_INITIAL_INTERVAL_MS,
     ));
     publication_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut publication_ladder_tick =
@@ -253,8 +269,14 @@ pub(crate) async fn run_router_info_publication_task(
                 }
             }
             _ = publication_tick.tick() => {
+                if !admit_new_sessions.load(Ordering::Acquire) {
+                    tracing::info!(
+                        "router RouterInfo publication is not opening sessions during graceful shutdown"
+                    );
+                    continue;
+                }
                 let now_ms = wall_clock_ms();
-                if publication_owner.is_due(now_ms) && publication_owner.begin_cycle() {
+                if publication_owner.is_due(now_ms) {
                     let self_publication_outcome =
                         self_publication.refresh(&bundle, handle.service(), now_ms);
                     if let Ok(mut cell) = self_publication_counters.lock() {
@@ -276,23 +298,39 @@ pub(crate) async fn run_router_info_publication_task(
                         ntcp2_endpoint,
                         ntcp2_scope,
                     );
-                    publication_owner.set_cycle_record(local_record);
-                    let outcome = crate::router_info_publication::refresh_router_info(
-                        &mut publication_owner,
-                        &handle,
-                        bootstrap.as_ref(),
-                        dial_timeout,
-                        qualification_profile,
-                        &mut rng,
-                        &cancellation,
-                        &wall_clock_ms,
-                    )
-                    .await;
-                    tracing::info!(
-                        transition = "router_info_publication",
-                        outcome = ?outcome,
-                        "router RouterInfo publication",
-                    );
+                    let publishable = local_record.as_deref().is_some_and(|encoded| {
+                        crate::router_info_publication::record_has_publishable_direct_address(
+                            encoded,
+                            publish_bound_address,
+                        )
+                    });
+                    if !publishable {
+                        publication_owner
+                            .schedule_mut()
+                            .note_awaiting_direct_address(now_ms);
+                        tracing::info!(
+                            "router RouterInfo publication is waiting for a direct SSU2 address"
+                        );
+                    } else if publication_owner.begin_cycle() {
+                        publication_owner.set_cycle_record(local_record);
+                        let outcome = crate::router_info_publication::refresh_router_info(
+                            &mut publication_owner,
+                            &handle,
+                            bootstrap.as_ref(),
+                            dial_timeout,
+                            qualification_profile,
+                            public_dial,
+                            &mut rng,
+                            &cancellation,
+                            &wall_clock_ms,
+                        )
+                        .await;
+                        tracing::info!(
+                            transition = "router_info_publication",
+                            outcome = ?outcome,
+                            "router RouterInfo publication",
+                        );
+                    }
                 }
             }
             _ = publication_ladder_tick.tick() => {
@@ -305,6 +343,7 @@ pub(crate) async fn run_router_info_publication_task(
                             bootstrap.as_ref(),
                             dial_timeout,
                             qualification_profile,
+                            public_dial,
                             &mut rng,
                             &cancellation,
                             &wall_clock_ms,

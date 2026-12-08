@@ -691,6 +691,9 @@ struct RawSsu2Config {
     /// The operator's public-dial authority. Off by default.
     #[serde(default = "default_ssu2_public_dial")]
     public_dial: bool,
+    /// Optional globally routable IPv4 peers see on a non-routable bind.
+    #[serde(default)]
+    external_ipv4: Option<String>,
     /// Optional destination for the sanitized local receipt
     /// export. Absent by default: no export, no file, no observer
     /// readout. Honoured only under an explicit qualification profile.
@@ -736,6 +739,7 @@ impl Default for RawSsu2Config {
             qualification_profile: default_ssu2_qualification_profile(),
             public_bind: default_ssu2_public_bind(),
             public_dial: default_ssu2_public_dial(),
+            external_ipv4: None,
             qualification_receipt_path: None,
             max_pending_handshakes: default_ssu2_max_pending_handshakes(),
             max_active_sessions: default_ssu2_max_active_sessions(),
@@ -2264,6 +2268,9 @@ pub struct Ssu2Config {
     /// One of four separate authorities. It admits no bind, publishes
     /// nothing and advertises nothing.
     pub public_dial: bool,
+    /// Operator-declared external IPv4 for SessionConfirmed on a
+    /// non-routable bind. Absent by default.
+    pub external_ipv4: Option<std::net::Ipv4Addr>,
     /// Optional destination for the sanitized local receipt
     /// export. `None` means no export at all.
     pub qualification_receipt_path: Option<PathBuf>,
@@ -3822,6 +3829,49 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             reason: "must be 0 for an ephemeral port or at least 1024",
         });
     }
+    let external_ipv4 = match raw.external_ipv4.as_deref() {
+        None => None,
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => {
+            let address: std::net::IpAddr = value.parse().map_err(|_| ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "must be an IPv4 literal",
+            })?;
+            let std::net::IpAddr::V4(ipv4) = address else {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.external_ipv4",
+                    reason: "must be an IPv4 literal",
+                });
+            };
+            if !i2pr_runtime::is_globally_routable_unicast(address) {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.external_ipv4",
+                    reason: "must be a globally routable unicast IPv4 address",
+                });
+            }
+            Some(ipv4)
+        }
+    };
+    if external_ipv4.is_some() {
+        if raw.publish_bound_address {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set together with publish_bound_address; those keys name different addresses on a NAT host",
+            });
+        }
+        if private_lan {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set under the private_lan_qualification profile",
+            });
+        }
+        if bind_ipv4.is_some_and(|bind| i2pr_runtime::is_globally_routable_unicast(bind)) {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set when the SSU2 bind is already a globally routable address",
+            });
+        }
+    }
     validate_limit(
         "ssu2.max_pending_handshakes",
         raw.max_pending_handshakes as u64,
@@ -3919,6 +3969,7 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
         publish_bound_address: raw.publish_bound_address,
         public_bind: raw.public_bind,
         public_dial: raw.public_dial,
+        external_ipv4,
         peer_pool: raw.peer_pool,
         introducer_request: raw.introducer_request,
         introducer_service: raw.introducer_service,
@@ -7089,6 +7140,39 @@ data_dir = "./state"
     fn unknown_ssu2_fields_are_rejected() {
         let text = format!("{}\n[ssu2]\nunknown = true\n", MINIMAL);
         assert!(matches!(Config::parse(&text), Err(ConfigError::Parse(_))));
+    }
+
+    #[test]
+    fn ssu2_external_ipv4_refusals_and_acceptance() {
+        let base = format!(
+            "{}\n[ssu2]\nenabled = true\nbind_ipv4 = \"192.168.182.143\"\nport = 17654\npublic_bind = true\n",
+            MINIMAL
+        );
+        for bad in [
+            "external_ipv4 = \"192.168.182.143\"",
+            "external_ipv4 = \"127.0.0.1\"",
+            "external_ipv4 = \"0.0.0.0\"",
+            "external_ipv4 = \"203.0.113.1\"",
+        ] {
+            let text = format!("{base}{bad}\n");
+            assert!(
+                Config::parse(&text).is_err(),
+                "must refuse external_ipv4 in {bad}"
+            );
+        }
+        let publish = format!("{base}external_ipv4 = \"8.8.8.8\"\npublish_bound_address = true\n");
+        assert!(Config::parse(&publish).is_err());
+        let private_lan = format!(
+            "{}\n[ssu2]\nenabled = true\nqualification_profile = \"private_lan_qualification\"\nbind_ipv4 = \"192.168.10.25\"\nbind_ipv6 = \"\"\nport = 44123\nexternal_ipv4 = \"8.8.8.8\"\n",
+            MINIMAL
+        );
+        assert!(Config::parse(&private_lan).is_err());
+        let ok = format!("{base}external_ipv4 = \"8.8.8.8\"\n");
+        let config = Config::parse(&ok).expect("valid external");
+        assert_eq!(
+            config.ssu2.external_ipv4,
+            Some(std::net::Ipv4Addr::new(8, 8, 8, 8))
+        );
     }
 
     // --- Local receipt export ---

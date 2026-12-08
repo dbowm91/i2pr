@@ -25,6 +25,7 @@
 //! before any dial. The dial is awaited with **no** lock held, so a slow
 //! handshake can never hold the router's NetDB.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -55,6 +56,9 @@ pub struct PeerPoolTask {
     /// The live counter cell the composition publishes into the
     /// inspection plane.
     pub counters_cell: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell>,
+    /// Cleared when the router is shutting down. A cleared flag skips new
+    /// dials so the sessions already open can close.
+    pub admit_new_sessions: Arc<AtomicBool>,
 }
 
 /// Publishes the owner's counters into the shared cell.
@@ -86,6 +90,7 @@ pub async fn run_peer_pool_task(
         qualification_profile,
         public_dial,
         counters_cell,
+        admit_new_sessions,
     } = task;
     let mut tick = tokio::time::interval(Duration::from_millis(crate::peer_pool::POOL_PERIOD_MS));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -93,6 +98,12 @@ pub async fn run_peer_pool_task(
         tokio::select! {
             _ = cancellation.cancelled() => break,
             _ = tick.tick() => {
+                if !admit_new_sessions.load(Ordering::Acquire) {
+                    tracing::info!(
+                        "ssu2 peer pool is not opening sessions during graceful shutdown"
+                    );
+                    continue;
+                }
                 let Some(bootstrap) = bootstrap.as_ref() else {
                     break;
                 };
@@ -115,6 +126,7 @@ pub async fn run_peer_pool_task(
                         planned = planned.len(),
                         examined = owner.counters().candidates_examined,
                         refused = owner.counters().candidates_refused,
+                        skipped_no_ssu2 = owner.counters().skipped_no_ssu2,
                         population_reads = owner.counters().population_reads,
                         dials_started = owner.counters().dials_started,
                         "ssu2 peer pool tick"
@@ -150,7 +162,20 @@ pub async fn run_peer_pool_task(
                     )
                     .await
                     {
-                        Ok(()) => PeerPoolDialOutcome::Established,
+                        Ok(()) => {
+                            // The session is up. Hand one RouterInfo lookup
+                            // to it on the first success when public dial
+                            // is authorized, before this arm returns.
+                            if public_dial {
+                                crate::router_i2np::hand_participant_lookup(
+                                    handle.service(),
+                                    bootstrap,
+                                    local_hash,
+                                    peer,
+                                );
+                            }
+                            PeerPoolDialOutcome::Established
+                        }
                         Err(error) => {
                             if cancellation.is_cancelled() {
                                 PeerPoolDialOutcome::Cancelled
@@ -192,6 +217,7 @@ pub(crate) fn spawn_ssu2_peer_pool(
     live_bootstrap: Option<Arc<StdMutex<crate::bootstrap::Bootstrap>>>,
     router_hash: i2pr_proto::Hash,
     children: &i2pr_runtime::ChildScope,
+    admit_new_sessions: Arc<AtomicBool>,
 ) -> Result<(), i2pr_runtime::ServiceResult> {
     if ssu2_config.peer_pool {
         let peer_pool_counters: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell> = Arc::new(
@@ -207,6 +233,7 @@ pub(crate) fn spawn_ssu2_peer_pool(
             qualification_profile: ssu2_config.qualification_profile,
             public_dial: ssu2_config.public_dial,
             counters_cell: peer_pool_counters,
+            admit_new_sessions,
         };
         if children
             .spawn(move |cancellation| async move {

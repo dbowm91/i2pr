@@ -82,7 +82,7 @@ pub use ntcp2_runtime::{
     Ntcp2Deadline, Ntcp2DeadlineError, Ntcp2DialScope, Ntcp2Event, Ntcp2EventKind,
     Ntcp2ResponderIdentity, Ntcp2RuntimeConfig, Ntcp2RuntimeConfigError, Ntcp2RuntimeDeadlines,
     Ntcp2RuntimeLimits, Ntcp2RuntimeService, ReplayCache, ReplayCacheDecision, ReplayCacheSnapshot,
-    RuntimeLimitKind, WriteOutcome, read_exact, write_all_exact,
+    RuntimeLimitKind, WriteOutcome, is_globally_routable_unicast, read_exact, write_all_exact,
 };
 pub use observability::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_RESOURCES, RouterLifecycle, RuntimeSnapshot,

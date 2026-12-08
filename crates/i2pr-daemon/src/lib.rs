@@ -77,6 +77,7 @@ pub mod service_tunnels_socks5;
 pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
+mod ssu2_admission;
 mod ssu2_bind;
 mod ssu2_enabled_setup;
 pub mod ssu2_introducer;
@@ -4026,7 +4027,7 @@ fn bootstrap_daemon_inner(
     config: &Config,
     now_seconds: u64,
     offline_reseed_path: Option<std::path::PathBuf>,
-    online_reseed_bundle: Option<Vec<u8>>,
+    online_reseed_bundles: Option<Vec<Vec<u8>>>,
 ) -> Result<(bootstrap::BootstrapReport, Arc<Mutex<bootstrap::Bootstrap>>), DaemonError> {
     let store = IdentityStore::in_data_dir(&config.router.data_dir);
     let bundle = store.load().map_err(|e| {
@@ -4039,8 +4040,8 @@ fn bootstrap_daemon_inner(
     if let Some(path) = offline_reseed_path {
         bootstrap = bootstrap.with_offline_reseed_path(path);
     }
-    if let Some(bundle) = online_reseed_bundle {
-        bootstrap = bootstrap.with_online_reseed_bundle(bundle);
+    if let Some(bundles) = online_reseed_bundles {
+        bootstrap = bootstrap.with_online_reseed_bundles(bundles);
     }
     let policy = bootstrap::BootstrapPolicy::from_config(config);
     let report = bootstrap
@@ -4054,7 +4055,7 @@ async fn fetch_online_reseed(
     config: &Config,
     now_seconds: u64,
     minimum_new_records: usize,
-) -> Option<Vec<u8>> {
+) -> Vec<Vec<u8>> {
     if !config.reseed.enabled
         || !config
             .reseed
@@ -4062,13 +4063,13 @@ async fn fetch_online_reseed(
             .iter()
             .any(|source| source.url.is_some())
     {
-        return None;
+        return Vec::new();
     }
     let trust = match bootstrap::build_trust_set(&config.reseed.sources) {
         Ok(trust) => trust,
         Err(_) => {
             tracing::warn!("online reseed trust store is unavailable");
-            return None;
+            return Vec::new();
         }
     };
     let limits = ReseedIngestLimits {
@@ -4078,6 +4079,17 @@ async fn fetch_online_reseed(
             .min(bootstrap::MAX_RESEED_BYTES_HARD),
         ..ReseedIngestLimits::default()
     };
+    let mut probe = RouterInfoStore::with_config(RouterInfoStoreConfig::new(
+        config.netdb.max_records,
+        config.netdb.max_encoded_bytes,
+    ));
+    let ingestor = ReseedIngestor::with_limits(&trust, limits);
+    let validation_time = now_seconds.saturating_mul(1000);
+    let context = ValidationContext::new(Date::from_millis(validation_time));
+    // One verified record is enough to keep a source. The configured minimum
+    // decides when to stop asking further sources, and a shortfall is still kept.
+    let target = minimum_new_records.max(1);
+    let mut kept = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     for source in &config.reseed.sources {
         let Some(url) = source.url.as_deref() else {
@@ -4094,8 +4106,12 @@ async fn fetch_online_reseed(
             remaining.min(Duration::from_secs(20)),
         )
         .await;
-        let Ok(response) = response else {
-            continue;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::info!(reason = reseed_fetch_reason(error), "reseed source refused");
+                continue;
+            }
         };
         let framing = i2pr_su3::parse(
             &response.body,
@@ -4106,27 +4122,93 @@ async fn fetch_online_reseed(
             },
         );
         if !matches!(framing, Ok(ref header) if header.signer_id == source.signer_id) {
+            tracing::info!(reason = "signer-mismatch", "reseed source refused");
             continue;
         }
-        let mut probe = RouterInfoStore::with_config(RouterInfoStoreConfig::new(
-            config.netdb.max_records,
-            config.netdb.max_encoded_bytes,
-        ));
-        let ingestor = ReseedIngestor::with_limits(&trust, limits);
-        let validation_time = now_seconds.saturating_mul(1000);
-        if let Ok(report) = ingestor.ingest_su3_into(
-            &response.body,
-            now_seconds,
-            ValidationContext::new(Date::from_millis(validation_time)),
-            &mut probe,
-            None,
-        ) && report.verifier.accepted.len() >= minimum_new_records
-        {
-            return Some(response.body);
+        match ingestor.ingest_su3_into(&response.body, now_seconds, context, &mut probe, None) {
+            Ok(report) => {
+                let accepted = report.verifier.accepted.len();
+                kept.push(response.body);
+                let stored = probe.stats().record_count;
+                tracing::info!(accepted, stored, "reseed source accepted");
+                if stored >= target {
+                    return kept;
+                }
+            }
+            Err(error) => {
+                tracing::info!(
+                    reason = reseed_ingest_reason(&error),
+                    "reseed source refused"
+                );
+            }
         }
     }
-    tracing::warn!("all configured HTTPS reseed sources failed bounded verification");
-    None
+    if kept.is_empty() {
+        tracing::warn!("all configured HTTPS reseed sources failed bounded verification");
+    } else if probe.stats().record_count < minimum_new_records {
+        tracing::warn!(
+            accepted = probe.stats().record_count,
+            required = minimum_new_records,
+            "reseed kept a partial peer set"
+        );
+    }
+    kept
+}
+
+fn reseed_ingest_reason(
+    error: &i2pr_netdb_persist::reseed_ingest::ReseedIngestError,
+) -> &'static str {
+    use i2pr_netdb_persist::reseed_ingest::ReseedIngestError;
+    match error {
+        ReseedIngestError::UnknownSigner => "untrusted-signer",
+        ReseedIngestError::CertificateExpired => "certificate-expired",
+        ReseedIngestError::EmptyResult => "empty-result",
+        ReseedIngestError::Verification(text) if text.contains("signature verification failed") => {
+            "signature-invalid"
+        }
+        ReseedIngestError::Verification(_) => "verification-failed",
+    }
+}
+
+fn reseed_fetch_reason(error: crate::addressbook_fetch::FetchError) -> &'static str {
+    use crate::addressbook_fetch::FetchError;
+    match error {
+        FetchError::InvalidRequest => "invalid-request",
+        FetchError::Unavailable => "unavailable",
+        FetchError::ResponseOverBound => "response-over-bound",
+        FetchError::InvalidResponse => "invalid-response",
+        FetchError::Redirect => "redirect",
+        FetchError::Timeout => "timeout",
+    }
+}
+
+/// Waits for Ctrl-C, and on Unix also for SIGTERM. Either is one shutdown request.
+async fn operator_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => {
+                        let _ = result;
+                    }
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "SIGTERM handler unavailable; Ctrl-C remains the shutdown signal"
+                );
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// Executes the live daemon run with Tokio runtime and supervisor.
@@ -4140,21 +4222,38 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     let (mut report, mut bootstrap_handle) = bootstrap_daemon(&config, now_seconds, None)?;
-    if matches!(
-        report.final_state,
-        bootstrap::BootstrapState::Empty | bootstrap::BootstrapState::ReseedRequired
-    ) && let Some(bundle) = fetch_online_reseed(
-        &config,
-        now_seconds,
-        config
-            .netdb
-            .min_router_infos
-            .saturating_sub(report.snapshot.record_count),
-    )
-    .await
-    {
-        (report, bootstrap_handle) =
-            bootstrap_daemon_inner(&config, now_seconds, None, Some(bundle))?;
+    // One fetch, and only when the store is sparse. A disabled reseed never
+    // reaches `fetch_online_reseed`. A store at or above both NetDB thresholds
+    // does not either. Sparse routers and sparse floodfills are counted
+    // separately; both may be true for the same single fetch.
+    let sparsity = bootstrap::reseed_sparsity(
+        config.reseed.enabled,
+        report.snapshot.record_count,
+        report.snapshot.floodfill_advertisers,
+        config.netdb.min_router_infos,
+        config.netdb.min_floodfill_advertisers,
+    );
+    let sparsity_counters = bootstrap::ReseedSparsityCounters::default().record(sparsity);
+    tracing::info!(
+        reseed_skipped_sufficient = sparsity_counters.reseed_skipped_sufficient,
+        reseed_attempted_sparse_routers = sparsity_counters.reseed_attempted_sparse_routers,
+        reseed_attempted_sparse_floodfills = sparsity_counters.reseed_attempted_sparse_floodfills,
+        "reseed sparsity decision"
+    );
+    if sparsity.fetches() {
+        let bundles = fetch_online_reseed(
+            &config,
+            now_seconds,
+            config
+                .netdb
+                .min_router_infos
+                .saturating_sub(report.snapshot.record_count),
+        )
+        .await;
+        if !bundles.is_empty() {
+            (report, bootstrap_handle) =
+                bootstrap_daemon_inner(&config, now_seconds, None, Some(bundles))?;
+        }
     }
     // The anchor audit and the participation posture are reported
     // together, because either alone is unactionable. An empty peer set with
@@ -4262,29 +4361,59 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                     DaemonError::RuntimeSupervisorFailed(describe_supervisor_error(&e))
                 })?;
             }
-            signal = tokio::signal::ctrl_c() => {
-                if signal.is_ok()
-                    && service_lifecycle.status()
-                        == crate::service_lifecycle::LifecycleStatus::Active
-                {
-                    service_lifecycle.request_graceful();
+            _ = operator_shutdown_signal() => {
+                service_lifecycle.request_graceful();
+                let started = tokio::time::Instant::now();
+                tracing::info!(
+                    allowance_secs = crate::service_lifecycle::SERVICE_RETIREMENT_TARGET.as_secs(),
+                    transport_sessions = service_lifecycle.transport_sessions(),
+                    "graceful shutdown: existing connections may close for up to 10 minutes; a second signal stops now"
+                );
+                let mut pace = tokio::time::interval(Duration::from_secs(1));
+                pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut confirmed_empty = false;
+                loop {
                     tokio::select! {
                         result = &mut supervisor_run => {
                             break 'running result.map_err(|e| {
                                 DaemonError::RuntimeSupervisorFailed(describe_supervisor_error(&e))
                             })?;
                         }
-                        _ = tokio::signal::ctrl_c() => {
+                        _ = operator_shutdown_signal() => {
                             service_lifecycle.request_hard();
+                            tracing::info!("hard shutdown requested");
                             handle.shutdown(i2pr_runtime::ShutdownReason::Signal);
+                            break;
                         }
-                        _ = service_lifecycle.wait_for_terminal_status() => {
-                            handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
+                        _ = pace.tick() => {
+                            let elapsed = started.elapsed();
+                            let sessions = service_lifecycle.transport_sessions();
+                            if sessions == 0 && !confirmed_empty && elapsed < Duration::from_secs(1)
+                            {
+                                confirmed_empty = true;
+                                continue;
+                            }
+                            if crate::service_lifecycle::graceful_shutdown_complete(
+                                service_lifecycle.status(),
+                                sessions,
+                                elapsed,
+                            ) {
+                                if sessions == 0 {
+                                    tracing::info!(
+                                        "graceful shutdown: no transport sessions remain"
+                                    );
+                                } else {
+                                    tracing::info!(
+                                        transport_sessions = sessions,
+                                        elapsed_secs = elapsed.as_secs(),
+                                        "graceful shutdown allowance elapsed"
+                                    );
+                                }
+                                handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
+                                break;
+                            }
                         }
                     }
-                } else {
-                    service_lifecycle.request_hard();
-                    handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
                 }
             }
         }
@@ -4499,7 +4628,7 @@ mod tests {
         assert!(
             fetch_online_reseed(&config, 1_800_000_000, 1)
                 .await
-                .is_none()
+                .is_empty()
         );
     }
 
@@ -4584,10 +4713,12 @@ mod tests {
             second_signer_path.to_string_lossy(),
         );
         let config = Config::parse(&config_text).expect("authorized two-source config");
-        let fetched = fetch_online_reseed(&config, now_seconds, 1)
-            .await
-            .expect("valid signed bundle fetched over trusted HTTPS");
-        assert_eq!(fetched, signed_bundle);
+        let fetched = fetch_online_reseed(&config, now_seconds, 50).await;
+        assert_eq!(
+            fetched,
+            vec![signed_bundle.clone()],
+            "a verified bundle shorter than the minimum is kept"
+        );
 
         let (report, bootstrap) = bootstrap_daemon_inner(&config, now_seconds, None, Some(fetched))
             .expect("cold-start bootstrap from online bundle");

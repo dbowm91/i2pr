@@ -1,0 +1,111 @@
+# Public-trial configuration for this workstation.
+# Run from any directory. Do not start it until UDP 17654 is open.
+# Compiled defaults stay off. This file is the enablement.
+
+schema_version = 1
+
+[router]
+data_dir = "/home/sugarwookie/.local/share/i2pr-public-trial"
+
+[netdb]
+enabled = true
+
+[floodfill]
+enabled = false
+
+[ssu2]
+enabled = true
+qualification_profile = "controlled_loopback"
+bind_ipv4 = "192.168.182.143"
+port = 17654
+public_bind = true
+public_dial = true
+external_ipv4 = "96.236.59.180"
+publish_bound_address = false
+advertise = false
+peer_pool = true
+peer_test = true
+
+[reseed]
+enabled = true
+max_sources = 16
+
+[[reseed.sources]]
+url = "https://reseed.tidepeers.org/i2pseeds.su3?netid=2"
+signer_id = "operator@tidepeers.org"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/operator_at_tidepeers.org.der"
+
+[[reseed.sources]]
+url = "https://reseed2.i2pgit.org/i2pseeds.su3?netid=2"
+signer_id = "idk@stormycloud.org"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/idk_at_stormycloud.org.der"
+
+[[reseed.sources]]
+url = "https://reseed.kiota.ch/i2pseeds.su3?netid=2"
+signer_id = "damian.buho@proton.me"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/damian.buho_at_proton.me.der"
+
+[[reseed.sources]]
+url = "https://waw01.i2p-reseed.hosted-by.skhron.eu/i2pseeds.su3?netid=2"
+signer_id = "freedompeer@skhron.eu"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/freedompeer_at_skhron.eu.der"
+
+[[reseed.sources]]
+url = "https://i2p.ntp.poweredbyberlin.de/i2pseeds.su3?netid=2"
+signer_id = "reseedserver@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/reseedserver_at_mail.i2p.der"
+
+[[reseed.sources]]
+url = "https://spiral.likogan.dev/i2pseeds.su3?netid=2"
+signer_id = "admin@likogan.dev"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/admin_at_likogan.dev.der"
+
+[[reseed.sources]]
+url = "https://reseed.sahil.world/i2pseeds.su3?netid=2"
+signer_id = "sahil@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/sahil_at_mail.i2p.der"
+
+[[reseed.sources]]
+url = "https://i2p.diyarciftci.xyz/i2pseeds.su3?netid=2"
+signer_id = "diyarciftci@protonmail.com"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/diyarciftci_at_protonmail.com.der"
+
+[[reseed.sources]]
+url = "https://reseed.stormycloud.org/i2pseeds.su3?netid=2"
+signer_id = "admin@stormycloud.org"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/admin_at_stormycloud.org.der"
+
+[[reseed.sources]]
+url = "https://reseed-pl.i2pd.xyz/i2pseeds.su3?netid=2"
+signer_id = "r4sas-reseed@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/r4sas-reseed_at_mail.i2p.der"
+
+[[reseed.sources]]
+url = "https://www2.mk16.de/i2pseeds.su3?netid=2"
+signer_id = "i2p-reseed@mk16.de"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/i2p-reseed_at_mk16.de.der"
+
+[[reseed.sources]]
+url = "https://reseed2.i2p.net/i2pseeds.su3?netid=2"
+signer_id = "echelon3@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/echelon3_at_mail.i2p.der"
+
+[[reseed.sources]]
+url = "https://reseed.diva.exchange/i2pseeds.su3?netid=2"
+signer_id = "reseed@diva.exchange"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/reseed_at_diva.exchange.der"
+
+[[reseed.sources]]
+url = "https://i2p.novg.net/i2pseeds.su3?netid=2"
+signer_id = "igor@novg.net"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/igor_at_novg.net.der"
+
+[[reseed.sources]]
+url = "https://i2pseed.creativecowpat.net:8443/i2pseeds.su3?netid=2"
+signer_id = "creativecowpat@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/creativecowpat_at_mail.i2p.der"
+
+[[reseed.sources]]
+url = "https://reseed.onion.im/i2pseeds.su3?netid=2"
+signer_id = "lazygravy@mail.i2p"
+certificate_path = "/home/sugarwookie/projects/i2pr/docs/operations/public-trial/anchors/lazygravy_at_mail.i2p.der"

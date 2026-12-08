@@ -556,6 +556,8 @@ pub struct Ssu2RouterAddress {
     expiration: Date,
     transport_style: Ssu2TransportStyle,
     endpoint: Option<Ssu2Endpoint>,
+    /// Port on an unpublished direct address (no `host` option).
+    unpublished_port: Option<u16>,
     static_public_key: StaticPublicKey,
     intro_key: Option<IntroKey>,
     mtu: Option<u16>,
@@ -634,7 +636,9 @@ impl Ssu2RouterAddress {
 
     /// Returns the validated UDP port, if present.
     pub fn port(&self) -> Option<u16> {
-        self.endpoint.map(Ssu2Endpoint::port)
+        self.endpoint
+            .map(Ssu2Endpoint::port)
+            .or(self.unpublished_port)
     }
 
     /// Returns the IPv4/IPv6 classification, if an endpoint is present.
@@ -743,19 +747,20 @@ impl Ssu2RouterAddress {
             });
         }
 
-        let endpoint = match (options.host, options.port) {
-            (None, None) => None,
-            (Some(_), None) | (None, Some(_)) => {
+        let (endpoint, unpublished_port) = match (options.host, options.port) {
+            (None, None) => (None, None),
+            (Some(_), None) => {
                 return Err(Ssu2AddressError::ConflictingOptions {
                     first: HOST_OPTION,
                     second: PORT_OPTION,
                 });
             }
-            (Some(host), Some(port)) => Some(parse_endpoint(host, port)?),
+            (None, Some(port)) => (None, Some(parse_port(port)?)),
+            (Some(host), Some(port)) => (Some(parse_endpoint(host, port)?), None),
         };
 
         let introducers = parse_introducers(&options.introducer_fields)?;
-        if endpoint.is_some() && !introducers.is_empty() {
+        if (endpoint.is_some() || unpublished_port.is_some()) && !introducers.is_empty() {
             // The specification forbids publishing a host or a port in an
             // address that publishes introducers. The two forms are
             // exclusive, so the combination is refused rather than
@@ -763,20 +768,30 @@ impl Ssu2RouterAddress {
             return Err(Ssu2AddressError::HostPortWithIntroducers);
         }
 
-        let intro_key = match (endpoint, introducers.is_empty(), options.intro_key) {
-            (None, true, None) => None,
-            (None, true, Some(_)) => {
+        let intro_key = match (
+            endpoint,
+            unpublished_port,
+            introducers.is_empty(),
+            options.intro_key,
+        ) {
+            (None, None, true, None) => None,
+            (None, None, true, Some(_)) => {
                 return Err(Ssu2AddressError::ConflictingOptions {
                     first: INTRO_KEY_OPTION,
                     second: HOST_OPTION,
                 });
             }
-            (_, _, None) => {
+            (None, Some(_), true, None) => {
                 return Err(Ssu2AddressError::MissingOption {
                     option: INTRO_KEY_OPTION,
                 });
             }
-            (_, _, Some(value)) => Some(decode_intro_key(value)?),
+            (_, _, false, None) | (Some(_), _, _, None) => {
+                return Err(Ssu2AddressError::MissingOption {
+                    option: INTRO_KEY_OPTION,
+                });
+            }
+            (_, _, _, Some(value)) => Some(decode_intro_key(value)?),
         };
 
         let mtu = options.mtu.map(parse_mtu).transpose()?;
@@ -795,6 +810,7 @@ impl Ssu2RouterAddress {
             expiration,
             transport_style,
             endpoint,
+            unpublished_port,
             static_public_key,
             intro_key,
             mtu,
@@ -1527,6 +1543,23 @@ mod tests {
                 "option {option:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_unpublished_address_with_port_intro_and_ipv4_caps() {
+        let entries = vec![
+            (STATIC_KEY_OPTION, encode_i2p_base64(&TEST_STATIC_KEY)),
+            (INTRO_KEY_OPTION, encode_i2p_base64(&TEST_INTRO_KEY)),
+            (PORT_OPTION, "17654".to_owned()),
+            (VERSION_OPTION, "2".to_owned()),
+            (CAPS_OPTION, "4".to_owned()),
+        ];
+        let parsed = parse(&entries).expect("unpublished address with port");
+        assert_eq!(parsed.address_class(), Ssu2AddressClass::UnpublishedStatic);
+        assert_eq!(parsed.port(), Some(17_654));
+        assert!(parsed.host().is_none());
+        assert!(parsed.intro_key().is_some());
+        assert!(parsed.capabilities().supports_ipv4());
     }
 
     #[test]

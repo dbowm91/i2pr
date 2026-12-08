@@ -67,6 +67,10 @@ pub(crate) struct LoopbackProxyFetcher {
     pub(crate) port: u16,
 }
 
+/// The agent reseed servers admit. i2pd 2.61.0 sends this same value;
+/// other agents are refused with HTTP 403.
+const RESEED_HTTP_USER_AGENT: &str = "Wget/1.11.4";
+
 /// Explicitly configured direct HTTPS fetcher for signed reseed bundles.
 /// It has no ambient proxy, redirect, credential, or compression behavior.
 pub(crate) async fn fetch_reseed_https(
@@ -111,7 +115,13 @@ pub(crate) async fn fetch_reseed_https(
         .with_no_client_auth();
     let server_name = rustls_pki_types::ServerName::try_from(parsed.server_name.clone())
         .map_err(|_| FetchError::InvalidRequest)?;
-    let request = build_request(parsed.authority, &parsed.target, None, false)?;
+    let request = build_request(
+        parsed.authority,
+        &parsed.target,
+        None,
+        false,
+        Some(RESEED_HTTP_USER_AGENT),
+    )?;
     tokio::time::timeout(timeout, async move {
         let address = (parsed.server_name.as_str(), parsed.port);
         let stream = TcpStream::connect(address)
@@ -248,14 +258,14 @@ async fn fetch_subscription_bounded(
                 .map_err(|_| FetchError::Unavailable)?;
             exchange(
                 stream,
-                build_request(parsed.authority, &parsed.target, previous, false)?,
+                build_request(parsed.authority, &parsed.target, previous, false, None)?,
                 max_body_bytes,
             )
             .await
         } else {
             exchange(
                 stream,
-                build_request(parsed.authority, &parsed.target, previous, true)?,
+                build_request(parsed.authority, &parsed.target, previous, true, None)?,
                 max_body_bytes,
             )
             .await
@@ -380,6 +390,7 @@ fn build_request(
     target: &str,
     previous: Option<&SubscriptionSource>,
     absolute_uri: bool,
+    user_agent: Option<&str>,
 ) -> Result<Vec<u8>, FetchError> {
     let request_target = if absolute_uri {
         format!("http://{authority}{target}")
@@ -404,6 +415,18 @@ fn build_request(
             request.push_str("\r\n");
         }
     }
+    if let Some(agent) = user_agent {
+        if agent.is_empty()
+            || agent
+                .bytes()
+                .any(|byte| byte == b'\r' || byte == b'\n' || byte == b' ')
+        {
+            return Err(FetchError::InvalidRequest);
+        }
+        request.push_str("User-Agent: ");
+        request.push_str(agent);
+        request.push_str("\r\n");
+    }
     request.push_str("\r\n");
     Ok(request.into_bytes())
 }
@@ -420,10 +443,10 @@ where
         .write_all(&request)
         .await
         .map_err(|_| FetchError::Unavailable)?;
-    stream
-        .shutdown()
-        .await
-        .map_err(|_| FetchError::Unavailable)?;
+    // Flush the request and leave the write side open. A TLS close_notify
+    // here is read by reseed servers as the end of the connection, and they
+    // abort the SU3 response before the body arrives.
+    stream.flush().await.map_err(|_| FetchError::Unavailable)?;
     let mut bytes = Vec::with_capacity(8192);
     stream
         .take(
@@ -654,6 +677,12 @@ mod tests {
                 assert!(request.len() < 4096, "bounded test request");
             }
             assert!(request.starts_with(b"GET /i2pseeds.su3?netid=2 HTTP/1.1\r\n"));
+            assert!(
+                request
+                    .windows(b"User-Agent: Wget/1.11.4\r\n".len())
+                    .any(|window| window == b"User-Agent: Wget/1.11.4\r\n"),
+                "reseed requests must carry the agent reseed servers admit"
+            );
             stream.write_all(response).await.expect("write response");
             stream.shutdown().await.expect("close test response");
         });

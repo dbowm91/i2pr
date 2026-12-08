@@ -127,6 +127,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             relay_target: false,
             public_bind: false,
             public_dial: false,
+            external_ipv4: None,
             qualification_profile:
                 i2pr_daemon::config::Ssu2QualificationProfile::ControlledLoopback,
             qualification_receipt_path: None,

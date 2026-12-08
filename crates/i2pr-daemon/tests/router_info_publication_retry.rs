@@ -32,7 +32,7 @@ use i2pr_netdb::{
     RouterHash, RouterInfoStore, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext,
     router_hash,
 };
-use i2pr_proto::{Date, Mapping};
+use i2pr_proto::{Date, Mapping, RouterAddress};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -53,6 +53,32 @@ fn bundle(seed: u64) -> RouterIdentityBundle {
     RouterIdentityBundle::generate(&mut rng).expect("deterministic test identity")
 }
 
+fn qualified_loopback_ssu2() -> RouterAddress {
+    let options = Mapping::from_entries(vec![
+        ("host".to_owned(), "127.0.0.1".to_owned()),
+        ("port".to_owned(), "1701".to_owned()),
+        ("mtu".to_owned(), "1280".to_owned()),
+        ("v".to_owned(), "2".to_owned()),
+        ("caps".to_owned(), "4".to_owned()),
+        (
+            "s".to_owned(),
+            i2pr_netdb::encode(&[0x51; 32]).expect("static key"),
+        ),
+        (
+            "i".to_owned(),
+            i2pr_netdb::encode(&[0x52; 32]).expect("intro key"),
+        ),
+    ])
+    .expect("address options");
+    RouterAddress::new(
+        10,
+        Date::from_millis(9_999_999_999_999),
+        "SSU2".to_owned(),
+        options,
+    )
+    .expect("address")
+}
+
 /// A validated RouterInfo signed by `signer`, advertising the floodfill
 /// capability and an eligible version.
 fn validated(signer: &RouterIdentityBundle) -> ValidatedRouterInfo {
@@ -63,7 +89,12 @@ fn validated(signer: &RouterIdentityBundle) -> ValidatedRouterInfo {
         .unwrap();
     let published = Date::from_millis(T0);
     let info = signer
-        .sign_router_info(published, Vec::new(), Vec::new(), options.build().unwrap())
+        .sign_router_info(
+            published,
+            vec![qualified_loopback_ssu2()],
+            Vec::new(),
+            options.build().unwrap(),
+        )
         .expect("sign");
     ValidatedRouterInfo::from_router_info(info, None, ValidationContext::new(published))
         .expect("validate")

@@ -28,6 +28,14 @@ Related ADRs:
 
 - `docs/adr/0041-network-participation-phasing-and-role-gating.md` — the
   sequencing and role-gating policy this roadmap implements.
+- `docs/adr/0046-joining-is-participation-not-addressability.md` — joining
+  is a live session that carries participant I2NP. ADR 0043 R1's correlated
+  lookup and R2's `DeliveryStatus` stay reach-tier measurements and are not
+  the join.
+- `docs/adr/0047-public-session-address.md` — on a public bind that is not
+  globally routable, SessionConfirmed names the operator's external IPv4 or
+  i2pd's unpublished address. It does not name the LAN bind. A peer-reported
+  address stays a candidate under ADR 0045.
 - `docs/adr/0028-emissary-implementation-neutrality.md` — Emissary source is
   excluded from reuse on this branch and is a post-freeze behavioral oracle
   only.
@@ -366,6 +374,26 @@ under `ntcp2-transport` for the same reason. The rule in this roadmap's preamble
 dependencies" — remains true and is **narrowed, not overturned**. None of the three plans flips
 a default or advertises anything; ADR 0043 D5 makes advertisement a permit that refuses.
 
+**Public join (2026-12-08).** Joining is Plan 574 under ADR 0046: while the process is up, a netdb of public routers, an SSU2 session to one of them, and ordinary participant I2NP on that session. A missing confirmed address, a missing store of this router's own record, a missing correlated self-lookup, a missing `DeliveryStatus`, a missing peer-test verdict, and an empty session table after graceful shutdown are not blockers. The sequence sits beside Plans 493 and 494 and does not replace them:
+
+```text
+432 + 551 + 557 → 570 (passed: reseeded floodfills are dial candidates; no socket)
+                      → 571 (blocked: ADR 0043 R1 measurement, session-not-measured;
+                             not the join, and not a blocker of 574)
+549 + 571       → 572 (blocked: R2-public, delivery-status-not-measured;
+                             addressability, not the join; does not block 574)
+570 + 550       → 573 (passed: direct-host publication waits for a peer-test
+                             confirmation; ADR 0045; that wait does not gate
+                             sessions or other I2NP)
+570 + 573       → 574 (registered: demonstrate the join; ADR 0046)
+573             → 575 (passed: SessionConfirmed names the public address
+                             or no host; ADR 0047)
+575             → 576 (passed: a public peer answered the lookup)
+```
+
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, or 576. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Neither 575 nor 576 unblocks 493 or 494. ADR 0042 D1 has no plan.
+
+
 ## 7. Milestones
 
 One row per plan. `i2pr token` is the authoritative classification (newest
@@ -437,6 +465,14 @@ Filenames keep global i2pr numbers.
 | 559 | closed | `passed-non-loopback-reachability-corroboration` | `plans/implementation/network-participation/559-a-non-loopback-bind-must-corroborate-reachability.md` | `plans/closure/network-participation/559-status.md`: the production wiring was already delivered by Plans 547 and 550, so this plan's delta is the join lane (`reachability_peer_test_join`, 8 tests) and the guard (`peer_test_join_boundary`, 3 rules + 11 inverted probes). WP8 is **measured** on the three-node lab (23 three-party starts, 22 `direct_reachability_confirmed`, reachability reaching `Reachable` on an RFC1918 bind, Plan 550's 2026-12-02 window) and **no D3 tier is reached**, because R2-LAN needs a peer `DeliveryStatus` and a private LAN has no floodfill target. An earlier revision of this row recorded WP8 blocked on a two-host authorization; that was an unverified environment claim and is corrected here |
 | 561 | closed | `passed-lab-scoped-store-exchange-r2-lan-measured-on-two-of-three-nodes` | `plans/implementation/floodfill/561-a-lab-scoped-store-exchange-must-be-explicit-and-both-sided.md` | `plans/closure/floodfill/561-status.md`: `[floodfill] lab_peers` (ADR 0044) is a closed, operator-named four-peer set, refused outside `private_lan_qualification` and refused unless `floodfill.enabled`; the **same** list is a publication-target fallback (only when the version-gated selection is empty, and every candidate still gated) and a store admission for a listed `DirectPeer`'s `RouterInfo` store while the role is `Disabled`. Lane `lab_store_exchange` (13 tests) and guard `lab_store_exchange_boundary` (7 rules, one inverted probe each) pass; **WP7 is measured**: B and C published records naming their own RFC1918 addresses and collected three peer `DeliveryStatus` acknowledgements, which is ADR 0043 R2-LAN reached on the lab; A and C each admitted a listed peer's store while `Disabled`. A's own acknowledgement was lost at the transport after a restart (finding F2) and the publication tick can skip a period (F1). Nothing advertised; `is_publicly_routable_host` untouched |
 | 560 | closed | `passed-evidence-gated-advertisement-with-no-advertisement-issued` | `plans/implementation/network-participation/560-advertisement-must-be-evidence-gated.md` | `plans/closure/network-participation/560-status.md`: one verification rule with two callers (in-process capability seam and the offline `i2pr advertisement verify`), a typed refusal per unmet predicate and a permit constructible only by the rule. **No advertisement issued** — R3 needs a stock peer across two independent families, which a private LAN cannot produce. `router.version` stays `0.9.62`; the advertised count stays zero. Open findings F2–F5 are recorded, not widened |
+
+| 570 | closed | `passed-reseeded-public-floodfills-are-dial-candidates` | `plans/implementation/network-participation/570-reseeded-floodfills-are-the-joins-first-peers.md` | `plans/closure/network-participation/570-status.md` | Infrastructure. A verified reseed fixture's floodfill RouterInfo with qualified public SSU2 is the dial and publication candidate when `ssu2.public_dial` is set. The sparsity gate uses the existing thresholds (50 routers, 5 floodfills). An NTCP2-only floodfill is `skipped_no_ssu2`. No public socket. **Advertises nothing** — `router.version` stays `0.9.62` and the inventory's advertised count stays zero. |
+| 571 | blocked | `blocked-session-not-measured` | `plans/implementation/network-participation/571-one-ssu2-session-to-a-public-floodfill.md` | `plans/closure/network-participation/571-status.md` | Capability. ADR 0043 R1 is not measured. Plan 570 is closed. The ignored lane fails closed without `I2PR_PUBLIC_JOIN_R1_CONFIG` and `I2PR_PUBLIC_JOIN_R1_EVIDENCE`. No session and no correlated lookup. This blocked close does not unblock Plan 572. Routine CI does not send the traffic. |
+| 572 | blocked | `blocked-delivery-status-not-measured` | `plans/implementation/network-participation/572-publish-a-globally-routable-address.md` | `plans/closure/network-participation/572-status.md` | Capability. ADR 0043 R2-public is not measured. Plan 549 is still registered and Plan 571 did not pass. The ignored lane fails closed without its environment, and `scripts/check-public-join-r2-evidence.sh` rejects an R2-LAN file. A pass would not unblock Plans 493 or 494. |
+| 573 | closed | `passed-public-path-waits-for-a-confirmed-address` | `plans/implementation/network-participation/573-the-public-path-publishes-and-grows-sessions-like-i2pd.md` | `plans/closure/network-participation/573-status.md` | Infrastructure. ADR 0045. A globally routable handshake address against a non-routable bind is a candidate. A confirming peer test installs it. The publisher uses the operator's dial grant and waits 10 seconds while the record has no publishable direct host. A failed dial is deferred. Floodfill stays deferred. The corrected trial sent no store and did not enter `Firewalled`. Does not measure R1 or R2 and does not unblock Plans 493 or 494. The wait governs the direct host. It is not the join. |
+| 574 | registered | `registered-demonstrate-the-router-joined` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | | Capability. ADR 0046. The join is a netdb of public routers, a live SSU2 session to one of them, and ordinary participant I2NP on that session, measured before shutdown. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. The 2026-12-08 trial is not a pass. A later run handed the lookup and got no answer because SessionConfirmed named the LAN bind; that defect is Plan 575 and that oracle is Plan 576, which later passed. Floodfill stays deferred. **Advertises nothing.** |
+| 575 | passed | `passed-sessionconfirmed-names-the-address-peers-see` | `plans/implementation/network-participation/575-sessionconfirmed-names-the-address-peers-see.md` | `plans/closure/network-participation/575-status.md` | Infrastructure. ADR 0047. A public bind that is not globally routable is not the SSU2 host. `ssu2.external_ipv4` is the forwarded IPv4; this host's reading on 2026-12-08 is `96.236.59.180`, and the port stays `17654`. With the key absent, the record is i2pd's unpublished address. A firewalled peer test clears a declared host. No live peer. **Advertises nothing.** |
+| 576 | passed | `passed-a-public-peer-accepts-the-session-and-answers` | `plans/implementation/network-participation/576-a-public-peer-accepts-the-session-and-answers.md` | `plans/closure/network-participation/576-status.md` | Capability. One authorized run on 2026-12-08. Peer prefix `7b5e95d6` answered lookup id `1244270` with DatabaseStore and ACKed that id. The local SessionConfirmed line is not acceptance. Does not measure R1 or R2-public and does not close Plan 574. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 
@@ -560,6 +596,12 @@ A roadmap that reaches a *controlled-mesh* participant — with 488–492 passed
 and 493 blocked on the topology gate — is a legitimate intermediate closure
 under the same rules the rest of the repository uses, provided it is called
 exactly that.
+
+A passed Plan 574 is the intermediate fact that the router joined under
+ADR 0046. It does not close this roadmap, does not measure R2-public, and
+does not advertise. Plan 576 passed (`passed-a-public-peer-accepts-the-session-and-answers`):
+one public peer accepted the session and answered the participant lookup.
+It does not close this roadmap, and it does not close Plan 574.
 
 ## 12. Milestone status summary
 

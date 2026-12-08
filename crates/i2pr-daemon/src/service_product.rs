@@ -7846,14 +7846,19 @@ pub(crate) async fn ensure_peer_session_for_record(
     public_dial: bool,
     cancellation: &CancellationToken,
 ) -> Result<(), ServiceProductError> {
-    let target_material = record
+    // A peer publishes one address per family. A packet for a family this
+    // router has not bound is staged on a queue no socket drains, so the
+    // dial uses the first address whose family has a bound socket and whose
+    // literal the profile accepts.
+    let (bound_v4, bound_v6) = ssu2_handle.service().bound_families();
+    let unconstrained = !bound_v4 && !bound_v6;
+    let mut profile_refusal = None;
+    let selected = record
         .router_info()
         .addresses()
         .iter()
         .filter(|address| address.transport_style() == "SSU2")
         .find_map(|address| {
-            // Diagnostic: each step is named, so a refused dial can never look
-            // like a dial that was never attempted.
             let parsed = match i2pr_runtime::Ssu2RouterAddress::parse(address) {
                 Ok(parsed) => parsed,
                 Err(error) => {
@@ -7862,36 +7867,51 @@ pub(crate) async fn ensure_peer_session_for_record(
                 }
             };
             let Some(endpoint) = parsed.endpoint() else {
-                tracing::warn!("ssu2 dial target: SSU2 address carries no endpoint");
+                tracing::debug!("ssu2 dial target: SSU2 address carries no endpoint");
                 return None;
             };
             let Some(intro) = parsed.intro_key() else {
-                tracing::warn!("ssu2 dial target: SSU2 address carries no intro key");
+                tracing::debug!("ssu2 dial target: SSU2 address carries no intro key");
                 return None;
             };
-            Some((endpoint, parsed.static_public_key(), intro))
-        })
-        .ok_or_else(|| {
-            ServiceProductError::Provisioning(ProvisioningFailure::from(
-                "selected first hop has no dialable validated SSU2 address".to_owned(),
-            ))
-        })?;
-    let static_key =
-        i2pr_runtime::Ssu2PublicKey::new(*target_material.1.as_bytes()).map_err(|_| {
-            ServiceProductError::Provisioning(ProvisioningFailure::from(
-                "selected first-hop static key is invalid".to_owned(),
-            ))
-        })?;
-    let intro_key = i2pr_runtime::IntroKey::new(*target_material.2.as_bytes());
-    let address = std::net::SocketAddr::new(target_material.0.ip(), target_material.0.port());
-    let target = crate::router_i2np::daemon_dial_target_for_profile(
-        router_hash,
-        address,
-        static_key,
-        intro_key,
-        qualification_profile,
-        public_dial,
-    )?;
+            let socket = std::net::SocketAddr::new(endpoint.ip(), endpoint.port());
+            let family_bound = if socket.is_ipv4() { bound_v4 } else { bound_v6 };
+            if !unconstrained && !family_bound {
+                tracing::debug!("ssu2 dial target: address family has no bound socket");
+                return None;
+            }
+            let Ok(static_key) =
+                i2pr_runtime::Ssu2PublicKey::new(*parsed.static_public_key().as_bytes())
+            else {
+                return None;
+            };
+            let intro_key = i2pr_runtime::IntroKey::new(*intro.as_bytes());
+            match crate::router_i2np::daemon_dial_target_for_profile(
+                router_hash,
+                socket,
+                static_key,
+                intro_key,
+                qualification_profile,
+                public_dial,
+            ) {
+                Ok(target) => Some(target),
+                Err(error) => {
+                    profile_refusal = Some(error);
+                    None
+                }
+            }
+        });
+    let target = match selected {
+        Some(target) => target,
+        None => {
+            return Err(match profile_refusal {
+                Some(error) => error.into(),
+                None => ServiceProductError::Provisioning(ProvisioningFailure::from(
+                    "selected first hop has no dialable validated SSU2 address".to_owned(),
+                )),
+            });
+        }
+    };
     dial_destination_peer(
         DestinationDialAuthority {
             router_hash,
@@ -8354,6 +8374,7 @@ async fn publish_creator_router_info(
     local_hash: Hash,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     cancellation: &CancellationToken,
 ) {
     let Some(router_info) = ssu2_handle.service().installed_local_router_info() else {
@@ -8442,6 +8463,7 @@ async fn publish_creator_router_info(
         &publication_handle,
         dial_timeout,
         qualification_profile,
+        public_dial,
         &mut rng,
         cancellation,
     )
@@ -8517,6 +8539,7 @@ async fn provision_all_service_router_material(
         peer.local_hash,
         options.dial_timeout,
         options.ssu2_qualification_profile,
+        options.ssu2_public_dial,
         cancellation,
     )
     .await;

@@ -322,6 +322,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         ntcp2_endpoint_scope,
         inspection: &inspection,
         publication_inbox,
+        admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
     })
     .await
     {
@@ -337,6 +338,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         live_bootstrap.clone(),
         router_hash,
         &children,
+        group_lifecycle.admit_new_sessions_flag(),
     ) {
         owner.shutdown().await;
         return Err(result);
@@ -460,6 +462,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         target,
         establishment_tx,
         transit_peers,
+        group_lifecycle,
     })
 }
 
@@ -477,6 +480,7 @@ struct RouterInfoPublicationSpawn<'a> {
     ntcp2_endpoint_scope: i2pr_runtime::Ntcp2DialScope,
     inspection: &'a crate::i2pcontrol_inspection::InspectionHandles,
     publication_inbox: crate::router_info_publication_task::PublicationAcknowledgementInbox,
+    admit_new_sessions: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Spawns the RouterInfo publication on the service's child scope.
@@ -503,6 +507,7 @@ async fn spawn_router_info_publication(
         ntcp2_endpoint_scope,
         inspection,
         publication_inbox,
+        admit_new_sessions,
     } = inputs;
     let self_publication_counters: Arc<crate::i2pcontrol_inspection::SelfPublicationCounterCell> =
         Arc::new(std::sync::Mutex::new(
@@ -538,6 +543,8 @@ async fn spawn_router_info_publication(
         inbox: publication_inbox,
         dial_timeout: crate::service_product::ServiceProductOptions::default().dial_timeout,
         qualification_profile: ssu2_config.qualification_profile,
+        public_dial: ssu2_config.public_dial,
+        publish_bound_address: ssu2_config.publish_bound_address,
         // The router's own published address
         // is behind the operator's explicit opt-in.
         // The NTCP2 publication authority is a
@@ -556,6 +563,7 @@ async fn spawn_router_info_publication(
         // scope the operator's profile admits.
         ntcp2_endpoint: controlled_ntcp2_endpoint,
         ntcp2_scope: ntcp2_endpoint_scope,
+        admit_new_sessions,
     };
     if children
         .spawn(move |cancellation| async move {

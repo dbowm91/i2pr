@@ -1190,8 +1190,8 @@ mod tests {
     use super::*;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_proto::{Date, Mapping};
-    use sad_rsa::pkcs1v15::{SigningKey, VerifyingKey};
-    use sad_rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
+    use sad_rsa::pkcs1v15::SigningKey;
+    use sad_rsa::signature::{RandomizedSigner, SignatureEncoding};
     use sad_rsa::traits::PublicKeyParts;
 
     // sad-rsa 0.2 uses `rand_core` 0.10. Use a deterministic
@@ -1225,13 +1225,12 @@ mod tests {
 
     fn sign_with_rsa_4096(seed: u64, message: &[u8]) -> Vec<u8> {
         let private = rsa_4096_pair(seed);
-        let signing_key = SigningKey::<sad_rsa::sha2::Sha512>::new(private);
-        let mut rng = sad_rng(seed);
-        let sig: sad_rsa::pkcs1v15::Signature = signing_key.sign_with_rng(&mut rng, message);
-        sig.to_bytes().to_vec()
+        i2pr_su3::sign_rsa_sha512(&private, message).expect("SU3 signature")
     }
 
     fn verify_rsa_4096(seed: u64, message: &[u8], signature: &[u8]) -> Result<(), String> {
+        use sad_rsa::sha2::Digest as _;
+        use sad_rsa::traits::SignatureScheme as _;
         let (n, e) = rsa_4096_public(seed);
         let n_bits = (n.len() as u32).checked_mul(8).unwrap_or(2048);
         let e_bits = (e.len() as u32).checked_mul(8).unwrap_or(32);
@@ -1241,10 +1240,10 @@ mod tests {
             sad_rsa::BoxedUint::from_be_slice(&e, e_bits).map_err(|e| format!("exponent: {e}"))?;
         let public =
             sad_rsa::RsaPublicKey::new(n_int, e_int).map_err(|e| format!("public key: {e}"))?;
-        let vk = VerifyingKey::<sad_rsa::sha2::Sha512>::new(public);
-        let sig = sad_rsa::pkcs1v15::Signature::try_from(signature)
-            .map_err(|e| format!("signature: {e}"))?;
-        vk.verify(message, &sig).map_err(|e| format!("verify: {e}"))
+        let digest = sad_rsa::sha2::Sha512::digest(message);
+        sad_rsa::Pkcs1v15Sign::new_unprefixed()
+            .verify(&public, &digest, signature)
+            .map_err(|e| format!("verify: {e}"))
     }
 
     fn make_archive(records: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1396,6 +1395,19 @@ mod tests {
     /// RouterInfo publication dates and validation-context timestamps
     /// stay within the freshness window.
     const TEST_NOW_MS: u64 = 1_700_000_000_000; // 2023-11-14T22:13:20Z
+
+    #[test]
+    fn digestinfo_pkcs1_is_not_an_su3_signature() {
+        let message = b"header-and-content";
+        let signer_seed = 0xD16E_5711_u64;
+        let private = rsa_4096_pair(signer_seed);
+        let signing_key = SigningKey::<sad_rsa::sha2::Sha512>::new(private);
+        let mut rng = sad_rng(signer_seed);
+        let signature = signing_key.sign_with_rng(&mut rng, message);
+        let error = verify_rsa_4096(signer_seed, message, &signature.to_bytes())
+            .expect_err("DigestInfo PKCS#1 is a different signature");
+        assert!(error.starts_with("verify:"), "{error}");
+    }
 
     #[test]
     fn su3_end_to_end_validates_and_ingests() {

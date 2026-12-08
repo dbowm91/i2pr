@@ -21,9 +21,9 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 75 | 70 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 79 | 74 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 73 | 70 top level + 3 under `scripts/interop/` |
+| `check-*` on disk (all classes) | 77 | 74 top level + 3 under `scripts/interop/` |
 | Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
@@ -41,7 +41,7 @@ from this document's roster.
 
 ## `scripts/` — guardrail shells
 
-70 `check-*` files exist on disk in `scripts/` (73 counting `scripts/interop/`),
+74 `check-*` files exist on disk in `scripts/` (77 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -183,6 +183,10 @@ evidence key.
 | `scripts/check-http-anonymity-evidence.sh` | anonymity | Thin bash wrapper that resolves the evidence root (default `target/interop/anonymity/http-profile-evidence`) and delegates to the Python checker. | **no** | **no** |
 | `scripts/check-http-anonymity-evidence.py` | anonymity | HTTP anonymity profile evidence integrity; takes repo root + evidence root. Invoked by the wrapper above, and runnable directly. | **no** | **no** |
 | `scripts/check-streaming-fingerprint-evidence.sh` | anonymity | Validates a Plan 312 Streaming-fingerprint evidence directory (takes the evidence dir as its single argument; parses CSV rows). | **no** | **no** |
+| `scripts/check-public-join-r1-evidence.sh` | public join | Sanitized public-join R1 evidence: requires `tier=R1`, the ignore gate, one established session, one correlated lookup, a `DatabaseStore` or `DatabaseSearchReply`, an 8-character lowercase peer-hash prefix, and at least two reseed sources. Rejects a URL, a 64-hex hash, and `caps=f`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-r2-evidence.sh` | public join | Sanitized public-join R2-public evidence: requires `tier=R2-public`, the ignore gate, a correlated DeliveryStatus, address class `globally-routable`, the address as sha256, and reachability held across one observation TTL. Rejects an R2-LAN tier, an address literal, and capability letters `f`, `R`, and `C`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-membership-evidence.sh` | public join | Sanitized public-join membership evidence: requires `tier=join`, the ignore gate, at least 50 netdb routers and 5 floodfills, one established session, an 8-character lowercase peer-hash prefix, and a `DatabaseLookup` handed to that session before shutdown. Accepts `lookup_reply` of `none`, `DatabaseStore`, or `DatabaseSearchReply`. Rejects a file that marks a confirmed address, a self-store, a correlated self-lookup, a DeliveryStatus, a peer test, or sessions after shutdown as required, and rejects a 64-hex hash, a URL, and `caps=f`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-peer-answer-evidence.sh` | public join | Sanitized public-join peer-answer evidence: requires `tier=peer-answer`, `external_ipv4_set=1`, an external handshake host, `peer_accepted=1` with `lookup_reply` of `DatabaseStore` or `DatabaseSearchReply` or `lookup_acked=1`, an 8-character lowercase peer-hash prefix, and graceful shutdown without a retransmit-schedule exhaustion. Rejects `ssu2_outbound_dial_established` as acceptance, local-established substitution, a published LAN host, a hardcoded peer, `caps=f`, R1 or R2-public measurement flags, a 64-hex hash, a URL, and LAN host tokens. Reads only the evidence file. | no | no |
 
 ### Source-lock and planning hygiene
 
@@ -308,7 +312,7 @@ registry-drift guard, to the floor and to `ci.yml`):
 | Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
 | Total routine-floor steps | 74 | — |
 | Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
-| `check-*` files on disk | 70 (73 with `scripts/interop/`) | 73 checker rows |
+| `check-*` files on disk | 74 (77 with `scripts/interop/`) | 77 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.

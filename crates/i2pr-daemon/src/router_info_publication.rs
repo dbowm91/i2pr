@@ -72,6 +72,14 @@ use rand_core::RngCore;
 /// no need for.
 pub const PUBLICATION_INTERVAL_MS: u64 = 39 * 60 * 1_000;
 
+/// The reference's initial publish interval, in milliseconds.
+///
+/// `ROUTER_INFO_INITIAL_PUBLISH_INTERVAL` is 10 seconds
+/// (`libi2pd/RouterContext.h`). It applies only while the installed
+/// record has no direct SSU2 address. Once a direct address is
+/// installed, [`PUBLICATION_INTERVAL_MS`] is the period.
+pub const PUBLICATION_INITIAL_INTERVAL_MS: u64 = 10_000;
+
 /// The number of nearest floodfills that receive one publication.
 ///
 /// The reference asks one floodfill per publish and then, every
@@ -368,6 +376,53 @@ pub fn record_is_publishable(encoded: &[u8], now_ms: u64) -> bool {
         && published <= now_ms.saturating_add(PUBLICATION_MAX_FUTURE_SKEW_MS)
 }
 
+/// Whether the record carries a direct SSU2 address.
+///
+/// A direct address has a host and a port. An introducer-only address
+/// and an address-less record do not, and the publisher waits on the
+/// 10-second initial interval instead of walking fifteen floodfills.
+pub fn record_has_direct_ssu2_address(encoded: &[u8]) -> bool {
+    direct_ssu2_hosts(encoded)
+        .iter()
+        .any(|host| !host.is_empty())
+}
+
+/// Whether the record may be sent as a direct-address store.
+///
+/// A globally routable host is publishable: that is the peer-test
+/// observation. A loopback or private host is publishable only when the
+/// operator set `publish_bound_address`. Until one of those is true the
+/// publisher waits on the 10-second initial interval.
+pub fn record_has_publishable_direct_address(encoded: &[u8], publish_bound_address: bool) -> bool {
+    direct_ssu2_hosts(encoded)
+        .iter()
+        .any(|host| match host.parse::<std::net::IpAddr>() {
+            Ok(ip) if i2pr_runtime::is_globally_routable_unicast(ip) => true,
+            Ok(_) => publish_bound_address,
+            Err(_) => false,
+        })
+}
+
+fn direct_ssu2_hosts(encoded: &[u8]) -> Vec<String> {
+    let Ok(info) = i2pr_proto::RouterInfo::decode(encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+    else {
+        return Vec::new();
+    };
+    info.addresses()
+        .iter()
+        .filter(|address| address.transport_style() == "SSU2")
+        .filter_map(|address| {
+            let host = address.options().get("host")?;
+            let port = address.options().get("port")?;
+            if host.is_empty() || port.is_empty() {
+                None
+            } else {
+                Some(host.to_owned())
+            }
+        })
+        .collect()
+}
+
 /// The runtime-neutral publication schedule.
 ///
 /// The schedule owns the period, the last attempt's clock reading, and the
@@ -377,6 +432,11 @@ pub fn record_is_publishable(encoded: &[u8], now_ms: u64) -> bool {
 pub struct RouterInfoPublicationSchedule {
     period_ms: u64,
     last_attempt_ms: Option<u64>,
+    /// Set while the installed record has no direct SSU2 address.
+    ///
+    /// The next check is then [`PUBLICATION_INITIAL_INTERVAL_MS`], and
+    /// the fifteen-target cycle is not started.
+    awaiting_direct_address: bool,
     counters: RouterInfoPublicationCounters,
 }
 
@@ -386,6 +446,7 @@ impl RouterInfoPublicationSchedule {
         Self {
             period_ms,
             last_attempt_ms: None,
+            awaiting_direct_address: false,
             counters: RouterInfoPublicationCounters::default(),
         }
     }
@@ -402,10 +463,29 @@ impl RouterInfoPublicationSchedule {
     /// period. After that, a publication is due exactly one period after
     /// the last attempt.
     pub fn is_due(&self, now_ms: u64) -> bool {
+        let period = if self.awaiting_direct_address {
+            PUBLICATION_INITIAL_INTERVAL_MS
+        } else {
+            self.period_ms
+        };
         match self.last_attempt_ms {
             None => true,
-            Some(last) => now_ms.saturating_sub(last) >= self.period_ms,
+            Some(last) => now_ms.saturating_sub(last) >= period,
         }
+    }
+
+    /// Remembers that the installed record has no direct SSU2 address.
+    ///
+    /// The fifteen-target cycle is not started. The next check is the
+    /// 10-second initial interval.
+    pub fn note_awaiting_direct_address(&mut self, now_ms: u64) {
+        self.last_attempt_ms = Some(now_ms);
+        self.awaiting_direct_address = true;
+    }
+
+    /// Whether the schedule is waiting for a direct SSU2 address.
+    pub const fn awaiting_direct_address(&self) -> bool {
+        self.awaiting_direct_address
     }
 
     /// The schedule's counters, mutably.
@@ -469,6 +549,7 @@ impl RouterInfoPublicationSchedule {
     /// after this one.
     pub fn record(&mut self, now_ms: u64, outcome: RouterInfoPublicationOutcome) {
         self.last_attempt_ms = Some(now_ms);
+        self.awaiting_direct_address = false;
         self.count_attempt(outcome);
     }
 
@@ -862,10 +943,10 @@ impl RouterInfoPublicationOwner {
         let remaining = PUBLICATION_CYCLE_TARGETS - self.cycle.asked.len();
         let selection =
             publication_targets_excluding(store, &self.local_hash, &self.cycle.asked, &self.policy);
-        let mut targets: Vec<RouterHash> = selection
-            .targets()
-            .iter()
-            .copied()
+        let admission = crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
+        let mut targets: Vec<RouterHash> = admission
+            .targets
+            .into_iter()
             .take(PUBLICATION_FLOODFILLS)
             .take(remaining)
             .collect();
@@ -984,10 +1065,10 @@ impl RouterInfoPublicationOwner {
             );
         };
         let selection = publication_targets(store, &self.local_hash, &self.policy);
-        let targets: Vec<RouterHash> = selection
-            .targets()
-            .iter()
-            .copied()
+        let admission = crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
+        let targets: Vec<RouterHash> = admission
+            .targets
+            .into_iter()
             .take(PUBLICATION_FLOODFILLS)
             .collect();
         if targets.is_empty() {
@@ -1019,6 +1100,7 @@ pub async fn refresh_router_info<R: RngCore>(
     bootstrap: Option<&Arc<Mutex<crate::bootstrap::Bootstrap>>>,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
@@ -1037,6 +1119,7 @@ pub async fn refresh_router_info<R: RngCore>(
         local_record,
         dial_timeout,
         qualification_profile,
+        public_dial,
         rng,
         cancellation,
         clock,
@@ -1061,6 +1144,7 @@ pub async fn advance_publication_cycle<R: RngCore>(
     bootstrap: Option<&Arc<Mutex<crate::bootstrap::Bootstrap>>>,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
@@ -1085,6 +1169,7 @@ pub async fn advance_publication_cycle<R: RngCore>(
         local_record,
         dial_timeout,
         qualification_profile,
+        public_dial,
         rng,
         cancellation,
         clock,
@@ -1114,6 +1199,7 @@ async fn publish_once<R: RngCore>(
     local_record: Option<Vec<u8>>,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
@@ -1136,6 +1222,7 @@ async fn publish_once<R: RngCore>(
             local_record,
             dial_timeout,
             qualification_profile,
+            public_dial,
             rng,
             cancellation,
             clock,
@@ -1165,6 +1252,7 @@ async fn publish_once_inner<R: RngCore>(
     local_record: Option<Vec<u8>>,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
     clock: &PublicationClock,
@@ -1237,6 +1325,7 @@ async fn publish_once_inner<R: RngCore>(
         ssu2_handle,
         dial_timeout,
         qualification_profile,
+        public_dial,
         rng,
         cancellation,
     )
@@ -1295,6 +1384,7 @@ pub async fn publish_router_info<R: RngCore>(
     ssu2_handle: &crate::router_i2np::Ssu2PublicationHandle,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
 ) -> RouterInfoPublicationOutcome {
@@ -1317,6 +1407,7 @@ pub async fn publish_router_info<R: RngCore>(
                 ssu2_handle,
                 dial_timeout,
                 qualification_profile,
+                public_dial,
                 rng,
                 cancellation,
             ),
@@ -1376,6 +1467,7 @@ async fn deliver_publication_attempt<R: RngCore>(
     ssu2_handle: &crate::router_i2np::Ssu2PublicationHandle,
     dial_timeout: Duration,
     qualification_profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
     rng: &mut R,
     cancellation: &i2pr_runtime::CancellationToken,
 ) -> bool {
@@ -1394,9 +1486,7 @@ async fn deliver_publication_attempt<R: RngCore>(
             crate::service_product::DestinationDialPurpose::CreatorRouterInfoPublication,
             dial_timeout,
             qualification_profile,
-            // The publication task is not given the public-dial
-            // grant, so its dial stays on the profile's own scope.
-            false,
+            public_dial,
             cancellation,
         )
         .await

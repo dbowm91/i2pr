@@ -23,6 +23,9 @@ pub enum ReseedIngestError {
     /// The trust-set lookup rejected the signer identifier.
     #[error("reseed signer not in trust set")]
     UnknownSigner,
+    /// The signer certificate was outside its validity interval.
+    #[error("reseed signer certificate is outside its validity interval")]
+    CertificateExpired,
     /// The bundle could not be parsed or verified.
     #[error("reseed bundle failed verification: {0}")]
     Verification(String),
@@ -186,11 +189,14 @@ impl<'a> ReseedIngestor<'a> {
             validation_context,
         )
         .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-        if matches!(
-            verifier_report.outcome,
-            ReseedVerifyOutcome::RejectedTrust { .. }
-        ) {
-            return Err(ReseedIngestError::UnknownSigner);
+        match &verifier_report.outcome {
+            ReseedVerifyOutcome::RejectedTrust { reason } if *reason == "certificate_expired" => {
+                return Err(ReseedIngestError::CertificateExpired);
+            }
+            ReseedVerifyOutcome::RejectedTrust { .. } => {
+                return Err(ReseedIngestError::UnknownSigner);
+            }
+            _ => {}
         }
         if verifier_report.accepted.is_empty() {
             return Err(ReseedIngestError::EmptyResult);

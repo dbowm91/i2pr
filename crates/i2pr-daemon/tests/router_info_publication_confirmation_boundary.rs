@@ -51,8 +51,8 @@ use std::path::{Path, PathBuf};
 const NETDB_MODULE: &str = "crates/i2pr-netdb/src/publication.rs";
 /// The publication module: the schedule, the plan and the confirmation.
 const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
-/// The composition root: the inbound owner and the refresh tick.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// The publication task: the inbound acknowledgement and the refresh tick.
+const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
 /// The service product: the one-shot publication.
 const SERVICE_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 

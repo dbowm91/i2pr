@@ -21,6 +21,8 @@ use crate::config::Ssu2Config;
 use crate::i2pcontrol_inspection::InspectionHandles;
 use crate::router_i2np::{
     Ntcp2RouterDeliveryRegistry, decode_authenticated_router_i2np, floodfill_body_from_message,
+    note_participant_lookup_reply,
+    reinstall_operator_session_router_info_after_declared_host_suppressed,
 };
 use crate::ssu2_relay_roles::IntroducerRole;
 use crate::ssu2_supervision::{NormalSsu2Owner, install_transit_creator_correlation};
@@ -29,6 +31,7 @@ use crate::{
     NORMAL_FLOODFILL_MAX_RECORD_AGE_MS, correlate_ntcp2_lookup_reply, export_local_router_info,
     run_floodfill_evaluation, spawn_controlled_request_driven_lookup,
 };
+use i2pr_storage::Ssu2TransportIdentityStore;
 
 /// Values the enabled SSU2 service already owns when the pump starts.
 pub(crate) struct Ssu2CentralPumpInputs {
@@ -75,6 +78,7 @@ pub(crate) struct Ssu2CentralPumpInputs {
     pub target: Option<crate::relay_target::RelayTargetOwner>,
     pub establishment_tx: tokio::sync::mpsc::Sender<crate::relay_requester::RelayEstablishment>,
     pub transit_peers: BTreeSet<i2pr_proto::Hash>,
+    pub group_lifecycle: crate::service_lifecycle::ServiceLifecycleController,
 }
 
 /// Runs the enabled-path supervision loop until shutdown or failure.
@@ -123,6 +127,7 @@ pub(crate) async fn run_ssu2_central_pump(
         mut target,
         establishment_tx,
         mut transit_peers,
+        group_lifecycle,
     } = inputs;
 
     // The sanitized local receipt export is
@@ -321,6 +326,18 @@ pub(crate) async fn run_ssu2_central_pump(
                 };
                 let outcome = decoded.outcome();
                 let message = decoded.message();
+                if transport == AuthenticatedRouterTransport::Ssu2 {
+                    let reply = match message.map(i2pr_proto::I2npMessage::body) {
+                        Some(i2pr_proto::I2npBody::DatabaseStore(_)) => Some("DatabaseStore"),
+                        Some(i2pr_proto::I2npBody::DatabaseSearchReply(_)) => {
+                            Some("DatabaseSearchReply")
+                        }
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        note_participant_lookup_reply(inbound.peer, reply);
+                    }
+                }
                 let mut product_effect = false;
                 if let (
                     Some(bootstrap),
@@ -756,6 +773,9 @@ pub(crate) async fn run_ssu2_central_pump(
                 }
             }
             _ = group_tick.tick() => {
+                group_lifecycle.note_transport_sessions(
+                    owner.handle().service().snapshot().active_sessions,
+                );
                 // The router's own peer test
                 // rides this tick, in **every** posture.
                 //
@@ -817,6 +837,23 @@ pub(crate) async fn run_ssu2_central_pump(
                         now_ms,
                     );
                     peer_test.drive(owner.handle(), &token, now_ms);
+                    if owner
+                        .handle()
+                        .service()
+                        .take_declared_external_reinstall_pending()
+                        && let Ok(router_hash) = bundle.identity().hash()
+                    {
+                        let transport_store = Ssu2TransportIdentityStore::in_data_dir(&data_dir);
+                        if let Ok(transport) = transport_store.load(*router_hash.as_bytes()) {
+                            let _ = reinstall_operator_session_router_info_after_declared_host_suppressed(
+                                &bundle,
+                                owner.handle().service(),
+                                &ssu2_config,
+                                &transport,
+                                now_ms,
+                            );
+                        }
+                    }
                 }
                 if let Err(error) = owner.advance_groups().await {
                     tracing::warn!(

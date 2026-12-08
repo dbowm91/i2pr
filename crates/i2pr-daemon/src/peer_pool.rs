@@ -113,6 +113,8 @@ pub struct PeerPoolPeerState {
     pub dialing: bool,
     /// Whether the peer held a session when the pool last saw it.
     pub had_session: bool,
+    /// Whether a failed dial is waiting until other candidates are offered.
+    pub deferred: bool,
     /// Whether the peer was admitted to the pool's population.
     ///
     /// A peer is admitted when the pool holds a session with it, whether
@@ -159,11 +161,18 @@ pub struct PeerPoolCounters {
     pub dials_refused: u64,
     /// The number of dials that failed.
     pub dials_failed: u64,
+    /// Failed dials skipped so another admitted candidate is offered first.
+    pub dials_deferred: u64,
     /// The number of dials that were cancelled.
     pub dials_cancelled: u64,
     /// The number of peers the selection named that were no longer
     /// in the store when the dial was resolved.
     pub peers_absent: u64,
+    /// Selected peers with no qualified SSU2 address.
+    ///
+    /// Distinct from a profile refusal (`ControlledProfile`): the peer was
+    /// not dialled, so the transport's scope never saw it.
+    pub skipped_no_ssu2: u64,
 }
 
 impl PeerPoolCounters {
@@ -183,8 +192,10 @@ impl PeerPoolCounters {
         counts.insert("dials-established", self.dials_established);
         counts.insert("dials-refused", self.dials_refused);
         counts.insert("dials-failed", self.dials_failed);
+        counts.insert("dials-deferred", self.dials_deferred);
         counts.insert("dials-cancelled", self.dials_cancelled);
         counts.insert("peers-absent", self.peers_absent);
+        counts.insert("skipped-no-ssu2", self.skipped_no_ssu2);
         counts
     }
 }
@@ -270,6 +281,11 @@ impl PeerPoolOwner {
                 &self.policy,
             );
         }
+        let admission = crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
+        self.counters.skipped_no_ssu2 = self
+            .counters
+            .skipped_no_ssu2
+            .saturating_add(admission.skipped_no_ssu2);
         self.counters.candidates_examined = self
             .counters
             .candidates_examined
@@ -279,15 +295,22 @@ impl PeerPoolOwner {
             .candidates_refused
             .saturating_add(u64::from(selection.refusals().total()));
         let mut planned = Vec::new();
-        for (index, peer) in selection.targets().iter().enumerate() {
+        for (index, peer) in admission.targets.iter().enumerate() {
             if index >= MAX_POOLED_PEERS {
                 // The pool's ceiling **refuses** the candidate; it never
                 // evicts a peer it already holds.
                 self.counters.ceiling_refused = self.counters.ceiling_refused.saturating_add(1);
                 continue;
             }
-            let state = self.peers.entry(*peer).or_default();
             let holds_session = established.contains(peer.as_hash());
+            if !holds_session
+                && self.peers.get(peer).is_some_and(|state| state.deferred)
+                && self.other_candidates_unoffered(&admission.targets, peer, established)
+            {
+                self.counters.dials_deferred = self.counters.dials_deferred.saturating_add(1);
+                continue;
+            }
+            let state = self.peers.entry(*peer).or_default();
             if holds_session {
                 self.counters.sessions_reused = self.counters.sessions_reused.saturating_add(1);
                 if !state.admitted {
@@ -311,12 +334,38 @@ impl PeerPoolOwner {
                 self.counters.budget_refused = self.counters.budget_refused.saturating_add(1);
                 continue;
             }
+            state.deferred = false;
             state.dialing = true;
             state.attempts = state.attempts.saturating_add(1);
             self.counters.dials_started = self.counters.dials_started.saturating_add(1);
             planned.push(*peer);
         }
         planned
+    }
+
+    /// Whether some other candidate inside the ceiling has not been offered a dial.
+    ///
+    /// A peer that holds a session, or that already has an attempt, has been
+    /// offered. Peers past the ceiling have been refused and do not keep a
+    /// failed dial deferred.
+    fn other_candidates_unoffered(
+        &self,
+        targets: &[RouterHash],
+        peer: &RouterHash,
+        established: &[i2pr_proto::Hash],
+    ) -> bool {
+        targets.iter().take(MAX_POOLED_PEERS).any(|other| {
+            if other == peer {
+                return false;
+            }
+            if established.contains(other.as_hash()) {
+                return false;
+            }
+            !self
+                .peers
+                .get(other)
+                .is_some_and(|state| state.attempts > 0 || state.dialing)
+        })
     }
 
     /// Records the outcome of one planned dial.
@@ -334,6 +383,7 @@ impl PeerPoolOwner {
                 // admitted. The admission is counted once, whether the
                 // session was established by the pool's own dial or found
                 // already there.
+                state.deferred = false;
                 if !state.admitted {
                     self.counters.peers_admitted = self.counters.peers_admitted.saturating_add(1);
                     state.admitted = true;
@@ -345,6 +395,7 @@ impl PeerPoolOwner {
                 self.counters.dials_refused = self.counters.dials_refused.saturating_add(1);
             }
             PeerPoolDialOutcome::Failed => {
+                state.deferred = true;
                 self.counters.dials_failed = self.counters.dials_failed.saturating_add(1);
             }
             PeerPoolDialOutcome::Cancelled => {
@@ -383,6 +434,33 @@ mod tests {
         RouterIdentityBundle::generate(&mut rng).expect("deterministic identity")
     }
 
+    /// A loopback SSU2 address that [`i2pr_netdb::is_qualified_ssu2_address`] accepts.
+    fn qualified_loopback_ssu2(port: u16) -> i2pr_proto::RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("host".to_owned(), "127.0.0.1".to_owned()),
+            ("port".to_owned(), port.to_string()),
+            ("mtu".to_owned(), "1280".to_owned()),
+            ("v".to_owned(), "2".to_owned()),
+            ("caps".to_owned(), "4".to_owned()),
+            (
+                "s".to_owned(),
+                i2pr_netdb::encode(&[0x31; 32]).expect("static key"),
+            ),
+            (
+                "i".to_owned(),
+                i2pr_netdb::encode(&[0x32; 32]).expect("intro key"),
+            ),
+        ])
+        .expect("address options");
+        i2pr_proto::RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "SSU2".to_owned(),
+            options,
+        )
+        .expect("address")
+    }
+
     /// A validated floodfill record that publishes an explicit version.
     ///
     /// `version` is `None` for a record that publishes no version at all,
@@ -393,6 +471,9 @@ mod tests {
         options
             .insert("caps".to_owned(), "f".to_owned())
             .expect("caps");
+        options
+            .insert("netId".to_owned(), "2".to_owned())
+            .expect("netId");
         if let Some(version) = version {
             options
                 .insert("router.version".to_owned(), version.to_owned())
@@ -402,7 +483,7 @@ mod tests {
         let info = bundle
             .sign_router_info(
                 published,
-                Vec::new(),
+                vec![qualified_loopback_ssu2(1)],
                 Vec::new(),
                 options.build().expect("options"),
             )
@@ -596,11 +677,45 @@ mod tests {
         owner.record_dial_outcome(&planned[1], PeerPoolDialOutcome::Refused);
         assert_eq!(owner.counters().dials_failed, 1);
         assert_eq!(owner.counters().dials_refused, 1);
-        // The failed peer is released, so it is retried on the next
-        // period rather than wedging the pool.
+        // The failed peer is released. It is deferred while another
+        // candidate inside the ceiling has not been offered a dial.
         let state = owner.peer_state(&planned[0]).expect("peer state");
         assert!(!state.dialing);
+        assert!(state.deferred);
         assert_eq!(state.attempts, 1);
+        let refused = owner.peer_state(&planned[1]).expect("peer state");
+        assert!(!refused.deferred);
+    }
+
+    #[test]
+    fn a_failed_dial_yields_until_every_other_candidate_has_been_offered() {
+        let store = store_with(4);
+        let mut owner = PeerPoolOwner::new(true);
+        let first = owner.plan(&store, &local_hash(), &[]);
+        assert_eq!(first.len(), 2);
+        owner.record_dial_outcome(&first[0], PeerPoolDialOutcome::Established);
+        owner.record_dial_outcome(&first[1], PeerPoolDialOutcome::Failed);
+        let held = [*first[0].as_hash()];
+        let second = owner.plan(&store, &local_hash(), &held);
+        assert!(
+            !second.contains(&first[1]),
+            "the failed peer stays deferred while another candidate is unoffered"
+        );
+        assert_eq!(
+            second.len(),
+            2,
+            "the third and fourth floodfills are planned"
+        );
+        assert!(owner.counters().dials_deferred >= 1);
+        owner.record_dial_outcome(&second[0], PeerPoolDialOutcome::Established);
+        owner.record_dial_outcome(&second[1], PeerPoolDialOutcome::Refused);
+        let held = [*first[0].as_hash(), *second[0].as_hash()];
+        let third = owner.plan(&store, &local_hash(), &held);
+        assert!(
+            third.contains(&first[1]),
+            "once every other candidate has been offered, the failed peer is dialled again"
+        );
+        assert!(third.contains(&second[1]), "a refused dial is not deferred");
     }
 
     #[test]
@@ -612,6 +727,192 @@ mod tests {
         assert_eq!(owner.counters().peers_absent, 1);
         let state = owner.peer_state(&planned[0]).expect("peer state");
         assert!(!state.dialing);
+    }
+
+    #[test]
+    fn a_published_direct_address_is_dialable_without_the_publication_qualifier() {
+        let published = published_direct_ssu2();
+        assert!(
+            !i2pr_netdb::is_qualified_ssu2_address(&published),
+            "the publication rule refuses a role-letter address that omits mtu"
+        );
+        let mut store =
+            RouterInfoStore::with_config(RouterInfoStoreConfig::new(256, 16 * 1024 * 1024));
+        store.insert(floodfill_with_address(9_200, published));
+        store.insert(floodfill_with_address(9_201, introducer_only_ssu2()));
+        let mut owner = PeerPoolOwner::new(true);
+        let planned = owner.plan(&store, &local_hash(), &[]);
+        assert_eq!(planned.len(), 1, "the published direct address is planned");
+        assert_eq!(
+            owner.counters().skipped_no_ssu2,
+            1,
+            "an introducer-only address has no endpoint and is a skip"
+        );
+        let record = store.get(&planned[0]).expect("planned record");
+        assert_eq!(
+            record.router_info().addresses()[0].options().get("caps"),
+            Some("BC")
+        );
+        assert!(
+            record.router_info().addresses()[0]
+                .options()
+                .get("mtu")
+                .is_none()
+        );
+    }
+
+    /// A direct SSU2 address in the form a published peer writes: role
+    /// letters, no MTU, and a `pq` option. The static and intro bytes are
+    /// test constants.
+    fn published_direct_ssu2() -> i2pr_proto::RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("caps".to_owned(), "BC".to_owned()),
+            ("host".to_owned(), "8.8.8.8".to_owned()),
+            (
+                "i".to_owned(),
+                i2pr_netdb::encode(&[0x41; 32]).expect("intro key"),
+            ),
+            ("port".to_owned(), "12345".to_owned()),
+            ("pq".to_owned(), "4,3".to_owned()),
+            (
+                "s".to_owned(),
+                i2pr_netdb::encode(&[0x42; 32]).expect("static key"),
+            ),
+            ("v".to_owned(), "2".to_owned()),
+        ])
+        .expect("address options");
+        i2pr_proto::RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "SSU2".to_owned(),
+            options,
+        )
+        .expect("address")
+    }
+
+    /// An introducer-only SSU2 address: the transport parser accepts it and
+    /// it has no host, so it is not a dial target.
+    fn introducer_only_ssu2() -> i2pr_proto::RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("caps".to_owned(), "4".to_owned()),
+            (
+                "i".to_owned(),
+                i2pr_netdb::encode(&[0x24; 32]).expect("intro key"),
+            ),
+            ("iexp0".to_owned(), "1800000000".to_owned()),
+            (
+                "ih0".to_owned(),
+                i2pr_netdb::encode(&[0x5A; 32]).expect("introducer hash"),
+            ),
+            ("itag0".to_owned(), "7".to_owned()),
+            ("mtu".to_owned(), "1280".to_owned()),
+            (
+                "s".to_owned(),
+                i2pr_netdb::encode(&[0x43; 32]).expect("static key"),
+            ),
+            ("v".to_owned(), "2".to_owned()),
+        ])
+        .expect("address options");
+        i2pr_proto::RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "SSU2".to_owned(),
+            options,
+        )
+        .expect("address")
+    }
+
+    fn floodfill_with_address(
+        seed: u64,
+        address: i2pr_proto::RouterAddress,
+    ) -> i2pr_netdb::ValidatedRouterInfo {
+        let bundle = identity(seed);
+        let mut options = Mapping::builder();
+        options
+            .insert("caps".to_owned(), "f".to_owned())
+            .expect("caps");
+        options
+            .insert("netId".to_owned(), "2".to_owned())
+            .expect("netId");
+        options
+            .insert("router.version".to_owned(), FLOOR_VERSION.to_owned())
+            .expect("version");
+        let published = Date::from_millis(1_700_000_000_000);
+        let info = bundle
+            .sign_router_info(
+                published,
+                vec![address],
+                Vec::new(),
+                options.build().expect("options"),
+            )
+            .expect("sign");
+        i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            i2pr_netdb::ValidationContext::new(published),
+        )
+        .expect("validate")
+    }
+
+    #[test]
+    fn an_ntcp2_only_floodfill_is_skipped_and_not_dialled() {
+        let mut store = store_with(1);
+        store.insert(ntcp2_only_floodfill(9_100));
+        let mut owner = PeerPoolOwner::new(true);
+        let planned = owner.plan(&store, &local_hash(), &[]);
+        assert_eq!(
+            owner.counters().skipped_no_ssu2,
+            1,
+            "the NTCP2-only floodfill is a counted skip"
+        );
+        assert_eq!(
+            planned.len(),
+            1,
+            "the qualified SSU2 floodfill is still planned"
+        );
+        assert_eq!(owner.counters().dials_refused, 0);
+    }
+
+    /// A floodfill whose only address is NTCP2.
+    fn ntcp2_only_floodfill(seed: u64) -> i2pr_netdb::ValidatedRouterInfo {
+        let bundle = identity(seed);
+        let mut options = Mapping::builder();
+        options
+            .insert("caps".to_owned(), "f".to_owned())
+            .expect("caps");
+        options
+            .insert("netId".to_owned(), "2".to_owned())
+            .expect("netId");
+        options
+            .insert("router.version".to_owned(), FLOOR_VERSION.to_owned())
+            .expect("version");
+        let address_options = Mapping::from_entries(vec![
+            ("host".to_owned(), "127.0.0.1".to_owned()),
+            ("port".to_owned(), "1700".to_owned()),
+        ])
+        .expect("ntcp2 options");
+        let address = i2pr_proto::RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "NTCP2".to_owned(),
+            address_options,
+        )
+        .expect("ntcp2 address");
+        let published = Date::from_millis(1_700_000_000_000);
+        let info = bundle
+            .sign_router_info(
+                published,
+                vec![address],
+                Vec::new(),
+                options.build().expect("options"),
+            )
+            .expect("sign");
+        i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            i2pr_netdb::ValidationContext::new(published),
+        )
+        .expect("validate")
     }
 
     #[test]
@@ -634,6 +935,7 @@ mod tests {
             "dials-failed",
             "dials-cancelled",
             "peers-absent",
+            "skipped-no-ssu2",
         ] {
             assert!(reasons.contains_key(expected), "{expected} is a reason");
         }

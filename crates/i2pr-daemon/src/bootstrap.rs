@@ -141,6 +141,99 @@ impl BootstrapPolicy {
     }
 }
 
+/// Whether an enabled reseed may open one HTTPS fetch.
+///
+/// The two thresholds are the existing NetDB keys. A store that is already
+/// at or above both does not fetch. A disabled reseed never fetches, even
+/// when the store is empty. Either unmet threshold is enough to fetch once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReseedSparsity {
+    /// Reseed is disabled. The fetch function is not called.
+    Disabled,
+    /// Both thresholds are already met. The fetch function is not called.
+    Sufficient,
+    /// At least one threshold is unmet. One fetch may run.
+    Sparse {
+        /// The validated router count is below `netdb.min_router_infos`.
+        routers: bool,
+        /// The floodfill-advertiser count is below
+        /// `netdb.min_floodfill_advertisers`.
+        floodfills: bool,
+    },
+}
+
+impl ReseedSparsity {
+    /// Whether this decision may call the online reseed fetch.
+    pub const fn fetches(self) -> bool {
+        matches!(self, Self::Sparse { .. })
+    }
+}
+
+/// The three sparsity counters. A disabled reseed increments none of them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReseedSparsityCounters {
+    /// Fetches skipped because both thresholds were already met.
+    pub reseed_skipped_sufficient: u64,
+    /// Fetches attempted because the router count was below its threshold.
+    pub reseed_attempted_sparse_routers: u64,
+    /// Fetches attempted because the floodfill count was below its threshold.
+    pub reseed_attempted_sparse_floodfills: u64,
+}
+
+impl ReseedSparsityCounters {
+    /// Records one decision. A decision that is sparse for both reasons
+    /// increments both attempt counters and still authorizes one fetch.
+    pub fn record(mut self, decision: ReseedSparsity) -> Self {
+        match decision {
+            ReseedSparsity::Disabled => {}
+            ReseedSparsity::Sufficient => {
+                self.reseed_skipped_sufficient = self.reseed_skipped_sufficient.saturating_add(1);
+            }
+            ReseedSparsity::Sparse {
+                routers,
+                floodfills,
+            } => {
+                if routers {
+                    self.reseed_attempted_sparse_routers =
+                        self.reseed_attempted_sparse_routers.saturating_add(1);
+                }
+                if floodfills {
+                    self.reseed_attempted_sparse_floodfills =
+                        self.reseed_attempted_sparse_floodfills.saturating_add(1);
+                }
+            }
+        }
+        self
+    }
+}
+
+/// Decides whether the online reseed fetch may run.
+///
+/// `min_router_infos` and `min_floodfill_advertisers` are the configured
+/// NetDB thresholds. This function does not invent a second threshold and
+/// does not read the network.
+pub fn reseed_sparsity(
+    reseed_enabled: bool,
+    record_count: usize,
+    floodfill_advertisers: usize,
+    min_router_infos: usize,
+    min_floodfill_advertisers: usize,
+) -> ReseedSparsity {
+    if !reseed_enabled {
+        return ReseedSparsity::Disabled;
+    }
+    let routers = record_count < min_router_infos;
+    let floodfills = floodfill_advertisers < min_floodfill_advertisers;
+    if routers || floodfills {
+        ReseedSparsity::Sparse {
+            routers,
+            floodfills,
+        }
+    } else {
+        ReseedSparsity::Sufficient
+    }
+}
+
 /// Typed reason a configured reseed anchor failed the trust rules.
 ///
 /// The anchor audit and `build_trust_set` share **one**
@@ -400,7 +493,7 @@ pub struct Bootstrap {
     last_reseed_summary: Option<ReseedSummary>,
     reseed_config: ReseedConfig,
     reseed_offline_path: Option<std::path::PathBuf>,
-    reseed_online_bundle: Option<Vec<u8>>,
+    reseed_online_bundles: Vec<Vec<u8>>,
 }
 
 impl Bootstrap {
@@ -417,7 +510,7 @@ impl Bootstrap {
             last_reseed_summary: None,
             reseed_config,
             reseed_offline_path: None,
-            reseed_online_bundle: None,
+            reseed_online_bundles: Vec::new(),
         }
     }
 
@@ -432,7 +525,14 @@ impl Bootstrap {
     /// before the bootstrap owner was constructed. The normal SU3 ingestion
     /// path still verifies it again before any cache write.
     pub fn with_online_reseed_bundle(mut self, bundle: Vec<u8>) -> Self {
-        self.reseed_online_bundle = Some(bundle);
+        self.reseed_online_bundles = vec![bundle];
+        self
+    }
+
+    /// Supplies every HTTPS-acquired bundle kept by one fetch pass.
+    /// Each bundle is verified again before any cache write.
+    pub fn with_online_reseed_bundles(mut self, bundles: Vec<Vec<u8>>) -> Self {
+        self.reseed_online_bundles = bundles;
         self
     }
 
@@ -596,22 +696,24 @@ impl Bootstrap {
         self.run_local(builder, now_seconds)?;
         let mut final_state = self.compute_state(policy);
         self.snapshot.state = final_state;
-        if matches!(
+        let online_bundles = std::mem::take(&mut self.reseed_online_bundles);
+        if policy.reseed_enabled && !online_bundles.is_empty() {
+            // A bundle reaches this owner only after the daemon acquired it
+            // over verified HTTPS from a configured anchor. Apply every kept
+            // bundle, including one that does not by itself meet the minimum.
+            self.snapshot.state = BootstrapState::Reseeding;
+            for bundle in &online_bundles {
+                self.snapshot.anchor_bundles_acquired =
+                    self.snapshot.anchor_bundles_acquired.saturating_add(1);
+                final_state = self.run_reseed_bundle(data_dir, policy, now_seconds, bundle)?;
+            }
+        } else if matches!(
             final_state,
             BootstrapState::Empty | BootstrapState::ReseedRequired
         ) && policy.reseed_enabled
         {
             self.snapshot.state = BootstrapState::Reseeding;
-            final_state = if let Some(bundle) = self.reseed_online_bundle.take() {
-                // A bundle reaches this owner only after the daemon acquired
-                // it over verified HTTPS from a configured anchor, so its
-                // presence is the acquisition count.
-                self.snapshot.anchor_bundles_acquired =
-                    self.snapshot.anchor_bundles_acquired.saturating_add(1);
-                self.run_reseed_bundle(data_dir, policy, now_seconds, &bundle)?
-            } else {
-                self.run_offline_reseed(data_dir, policy, now_seconds)?
-            };
+            final_state = self.run_offline_reseed(data_dir, policy, now_seconds)?;
         }
         self.snapshot.state = final_state;
         // The anchor audit runs once, after the pipeline, on the
@@ -760,6 +862,9 @@ impl Bootstrap {
                 let outcome = match &error {
                     i2pr_netdb_persist::reseed_ingest::ReseedIngestError::UnknownSigner => {
                         "unknown-signer"
+                    }
+                    i2pr_netdb_persist::reseed_ingest::ReseedIngestError::CertificateExpired => {
+                        "certificate-expired"
                     }
                     i2pr_netdb_persist::reseed_ingest::ReseedIngestError::EmptyResult => {
                         "empty-result"
@@ -1353,5 +1458,52 @@ mod tests {
             labels.push(label);
             assert_eq!(reason.to_string(), label);
         }
+    }
+
+    #[test]
+    fn reseed_sparsity_fetches_below_either_threshold_and_never_when_disabled() {
+        let sparse_routers = reseed_sparsity(true, 49, 5, 50, 5);
+        assert_eq!(
+            sparse_routers,
+            ReseedSparsity::Sparse {
+                routers: true,
+                floodfills: false
+            }
+        );
+        assert!(sparse_routers.fetches());
+        let sparse_floodfills = reseed_sparsity(true, 50, 4, 50, 5);
+        assert_eq!(
+            sparse_floodfills,
+            ReseedSparsity::Sparse {
+                routers: false,
+                floodfills: true
+            }
+        );
+        assert!(sparse_floodfills.fetches());
+        let both = reseed_sparsity(true, 0, 0, 50, 5);
+        assert_eq!(
+            both,
+            ReseedSparsity::Sparse {
+                routers: true,
+                floodfills: true
+            }
+        );
+        let counters = ReseedSparsityCounters::default().record(both);
+        assert_eq!(counters.reseed_attempted_sparse_routers, 1);
+        assert_eq!(counters.reseed_attempted_sparse_floodfills, 1);
+        assert_eq!(counters.reseed_skipped_sufficient, 0);
+
+        let sufficient = reseed_sparsity(true, 50, 5, 50, 5);
+        assert_eq!(sufficient, ReseedSparsity::Sufficient);
+        assert!(!sufficient.fetches());
+        let skipped = ReseedSparsityCounters::default().record(sufficient);
+        assert_eq!(skipped.reseed_skipped_sufficient, 1);
+        assert_eq!(skipped.reseed_attempted_sparse_routers, 0);
+
+        let disabled = reseed_sparsity(false, 0, 0, 50, 5);
+        assert_eq!(disabled, ReseedSparsity::Disabled);
+        assert!(!disabled.fetches());
+        let untouched = ReseedSparsityCounters::default().record(disabled);
+        assert_eq!(untouched, ReseedSparsityCounters::default());
     }
 }

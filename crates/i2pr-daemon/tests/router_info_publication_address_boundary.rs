@@ -67,6 +67,8 @@ const OWNER_MODULE: &str = "crates/i2pr-daemon/src/self_publication.rs";
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
 /// The composition root.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// The publication task is the composition that refreshes the address and then re-dates it.
+const PUBLICATION_TASK_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
 /// The netdb's local RouterInfo builders.
 const NETDB_LOCAL_MODULE: &str = "crates/i2pr-netdb/src/local.rs";
 /// The crypto crate's re-dating helper.
@@ -692,7 +694,7 @@ fn the_family_capability_is_carried() {
 #[test]
 fn the_record_is_installed_and_published() {
     let reason = check_the_record_is_installed_and_published(
-        &source_of(COMPOSITION_MODULE),
+        &source_of(PUBLICATION_TASK_MODULE),
         &source_of(OWNER_MODULE),
     );
     assert!(

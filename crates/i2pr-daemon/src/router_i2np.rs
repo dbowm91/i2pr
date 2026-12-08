@@ -50,17 +50,20 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use i2pr_crypto::{OsRng, RouterIdentityBundle, router_identity_hash};
-use i2pr_netdb::{CONTROLLED_ROUTER_VERSION, controlled_router_options};
+use i2pr_netdb::{
+    CONTROLLED_ROUTER_VERSION, LookupKind, RouterHash, RouterInfoStore, controlled_router_options,
+};
 use i2pr_proto::{
     Date, Hash, I2npBody, I2npHeader, I2npMessage, Mapping, MessageType, RouterAddress, RouterInfo,
     SHORT_BUILD_RECORD_SIZE,
 };
 use i2pr_runtime::{
-    CancellationToken, ChildScope, IntroKey, Ssu2DialTarget, Ssu2EstablishedLink,
+    CancellationToken, ChildScope, IntroKey, Ssu2DialTarget, Ssu2Endpoint, Ssu2EstablishedLink,
     Ssu2IdentityMaterial, Ssu2PublicKey, Ssu2RouterAddress, Ssu2RuntimeConfig,
     Ssu2RuntimeDeadlines, Ssu2RuntimeLimits, Ssu2RuntimeService, Ssu2SendOutcome,
     Ssu2ServiceHandle, Ssu2SocketConfig, constants,
@@ -859,6 +862,204 @@ pub(crate) fn build_initiator_database_lookup_probe(
         .map_err(|_| RouterDeliveryError::InvalidControlledProbe)
 }
 
+/// Queue-admission bound for the one participant lookup.
+const PARTICIPANT_LOOKUP_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Latches the single participant-lookup attempt for this process.
+static PARTICIPANT_LOOKUP_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+
+/// Session peer that accepted this process's participant lookup.
+static PARTICIPANT_LOOKUP_PEER: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// Hands one RouterInfo `DatabaseLookup` to an established SSU2 session.
+///
+/// The reply route is this router on the same session: `delivery_flag` is
+/// false and there is no reply tunnel. The target is another router hash
+/// from the bootstrap store, preferring a floodfill other than the session
+/// peer. The bootstrap lock is held only while that hash is copied. The
+/// lookup type is [`LookupKind::RouterInfo`] (wire code 2). One attempt is
+/// made per process; a later call returns without sending.
+pub(crate) fn hand_participant_lookup(
+    service: &Ssu2RuntimeService,
+    bootstrap: &Mutex<crate::bootstrap::Bootstrap>,
+    local_hash: RouterHash,
+    session_peer: RouterHash,
+) {
+    if PARTICIPANT_LOOKUP_ATTEMPTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let target = {
+        let Ok(guard) = bootstrap.lock() else {
+            tracing::info!(
+                reason = "bootstrap_lock",
+                "participant lookup handoff failed"
+            );
+            return;
+        };
+        select_participant_lookup_target(guard.store(), local_hash, session_peer)
+    };
+    let Some(target) = target else {
+        tracing::info!(reason = "no_other_router", "participant lookup skipped");
+        return;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0);
+    if now_ms == 0 {
+        tracing::info!(reason = "clock", "participant lookup handoff failed");
+        return;
+    }
+    let bytes = match encode_participant_router_lookup(local_hash, target, now_ms) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            tracing::info!(reason, "participant lookup handoff failed");
+            return;
+        }
+    };
+    let message = match EncodedI2npMessage::new(bytes) {
+        Ok(message) => message,
+        Err(_) => {
+            tracing::info!(reason = "encode", "participant lookup handoff failed");
+            return;
+        }
+    };
+    let outcome = service.send_i2np(
+        PeerId::from_hash(*session_peer.as_hash()),
+        message,
+        PARTICIPANT_LOOKUP_SEND_TIMEOUT,
+    );
+    match outcome {
+        Ssu2SendOutcome::Accepted => {
+            let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+            let hash_bytes = target.as_bytes();
+            let mut message_id =
+                u32::from_be_bytes([hash_bytes[0], hash_bytes[1], hash_bytes[2], hash_bytes[3]]);
+            if message_id == 0 {
+                message_id = 1;
+            }
+            tracing::info!(
+                peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                target_prefix = %router_hash_prefix(target.as_bytes()),
+                message_id,
+                "participant lookup handed to session"
+            );
+        }
+        Ssu2SendOutcome::QueueFull => {
+            tracing::info!(reason = "queue_full", "participant lookup handoff failed");
+        }
+        Ssu2SendOutcome::ResourceDenied => {
+            tracing::info!(
+                reason = "resource_denied",
+                "participant lookup handoff failed"
+            );
+        }
+        Ssu2SendOutcome::Closed => {
+            tracing::info!(reason = "closed", "participant lookup handoff failed");
+        }
+        Ssu2SendOutcome::TooLarge => {
+            tracing::info!(reason = "too_large", "participant lookup handoff failed");
+        }
+        Ssu2SendOutcome::DeadlineElapsed => {
+            tracing::info!(
+                reason = "deadline_elapsed",
+                "participant lookup handoff failed"
+            );
+        }
+    }
+}
+
+/// Picks the lookup key from the bootstrap store.
+///
+/// A floodfill other than the session peer wins. Any other hash wins over
+/// the session peer. The session peer is the key only when it is the only
+/// router besides this one. An empty store yields nothing.
+fn select_participant_lookup_target(
+    store: &RouterInfoStore,
+    local_hash: RouterHash,
+    session_peer: RouterHash,
+) -> Option<RouterHash> {
+    for record in store.floodfill_advertisers() {
+        let key = record.key();
+        if key != local_hash && key != session_peer {
+            return Some(key);
+        }
+    }
+    for (key, _) in store.iter() {
+        if *key != local_hash && *key != session_peer {
+            return Some(*key);
+        }
+    }
+    for (key, _) in store.iter() {
+        if *key != local_hash {
+            return Some(*key);
+        }
+    }
+    None
+}
+
+/// Encodes one direct RouterInfo `DatabaseLookup` in the short SSU2 header.
+fn encode_participant_router_lookup(
+    local_hash: RouterHash,
+    target: RouterHash,
+    now_ms: u64,
+) -> Result<Vec<u8>, &'static str> {
+    let expiration_seconds = now_ms
+        .checked_div(1_000)
+        .and_then(|seconds| seconds.checked_add(90))
+        .and_then(|seconds| u32::try_from(seconds).ok())
+        .ok_or("expiration")?;
+    let hash_bytes = target.as_bytes();
+    let mut message_id =
+        u32::from_be_bytes([hash_bytes[0], hash_bytes[1], hash_bytes[2], hash_bytes[3]]);
+    if message_id == 0 {
+        message_id = 1;
+    }
+    let lookup = i2pr_proto::DatabaseLookupMessage {
+        key: *target.as_hash(),
+        from: *local_hash.as_hash(),
+        delivery_flag: false,
+        reply_tunnel_id: None,
+        lookup_type: LookupKind::RouterInfo.wire_code(),
+        excluded_peers: Vec::new(),
+        reply_encryption: i2pr_proto::ReplyEncryption::None,
+    };
+    let message = I2npMessage::new_short_transport(
+        message_id,
+        expiration_seconds,
+        I2npBody::DatabaseLookup(Box::new(lookup)),
+    )
+    .map_err(|_| "encode")?;
+    message
+        .encode_short_transport_to_vec(MAX_ROUTER_I2NP_BYTES)
+        .map_err(|_| "encode")
+}
+
+/// Logs one DatabaseStore or DatabaseSearchReply from the session that
+/// accepted the participant lookup. Other peers stay quiet here.
+pub(crate) fn note_participant_lookup_reply(peer: PeerId, reply: &'static str) {
+    let Some(asked) = PARTICIPANT_LOOKUP_PEER.get() else {
+        return;
+    };
+    if peer.hash().as_bytes() != asked {
+        return;
+    }
+    tracing::info!(
+        peer_prefix = %router_hash_prefix(peer.hash().as_bytes()),
+        reply,
+        "participant lookup reply"
+    );
+}
+
+/// First eight lowercase hex characters of a router hash.
+fn router_hash_prefix(bytes: &[u8; 32]) -> String {
+    let mut prefix = String::with_capacity(8);
+    for byte in bytes.iter().take(4) {
+        prefix.push_str(&format!("{byte:02x}"));
+    }
+    prefix
+}
+
 /// Builds a controlled qualification DatabaseStore for the exact signed local
 /// RouterInfo. Its response route is the authenticated router hash and tunnel
 /// zero, matching the ordinary direct DeliveryStatus form.
@@ -1558,6 +1759,8 @@ pub fn ssu2_runtime_config_from(
         // own, records nothing without a live started test, and starts tests only
         // through the narrow controlled APIs the M12 activation composition calls.
         controlled_peer_test: true,
+        external_ipv4: config.external_ipv4,
+        configured_ssu2_port: config.port,
         // Ssu2DaemonService rejects every non-qualified bind above. The
         // private-LAN and controlled-loopback profiles are explicit local
         // qualification modes; ordinary/default-off startup never constructs
@@ -1728,7 +1931,72 @@ pub fn generate_controlled_identity_with_keys(
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
-    generate_identity_with_keys(bundle, host, port, transport, false)
+    generate_identity_with_keys(bundle, host, port, transport, false, false, None)
+}
+
+/// Session RouterInfo parameters for an operator public bind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OperatorBindSessionParams {
+    pub external_ipv4: Option<std::net::Ipv4Addr>,
+    pub declared_external_suppressed: bool,
+    pub introducer_service: bool,
+}
+
+/// Builds SSU2 identity material for an operator public bind.
+///
+/// `bind_host` is the configured socket bind. On a non-routable bind the
+/// record names `external_ipv4` when set, or i2pd's unpublished address
+/// when the key is absent or suppressed after a firewalled peer test.
+pub(crate) fn generate_operator_bind_identity_with_keys(
+    bundle: &RouterIdentityBundle,
+    bind_host: &str,
+    port: u16,
+    transport: &Ssu2TransportIdentityMaterial,
+    params: OperatorBindSessionParams,
+) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
+    generate_identity_with_keys(
+        bundle,
+        bind_host,
+        port,
+        transport,
+        false,
+        true,
+        Some(params),
+    )
+}
+
+/// Reinstalls SessionConfirmed material after a firewalled peer test cleared
+/// a declared external host.
+pub(crate) fn reinstall_operator_session_router_info_after_declared_host_suppressed(
+    bundle: &RouterIdentityBundle,
+    service: &Ssu2RuntimeService,
+    ssu2_config: &crate::config::Ssu2Config,
+    transport: &Ssu2TransportIdentityMaterial,
+    now_ms: u64,
+) -> Result<(), i2pr_runtime::Ssu2PublicationUnavailable> {
+    if !service.declared_external_session_suppressed() {
+        return Ok(());
+    }
+    let Some(bound) = service
+        .local_bound_endpoint()
+        .map(Ssu2Endpoint::socket_addr)
+    else {
+        return Err(i2pr_runtime::Ssu2PublicationUnavailable::NoBoundSocket);
+    };
+    let params = OperatorBindSessionParams {
+        external_ipv4: ssu2_config.external_ipv4,
+        declared_external_suppressed: true,
+        introducer_service: ssu2_config.introducer_service,
+    };
+    let identity = generate_operator_bind_identity_with_keys(
+        bundle,
+        &bound.ip().to_string(),
+        bound.port(),
+        transport,
+        params,
+    )
+    .map_err(|_| i2pr_runtime::Ssu2PublicationUnavailable::InvalidPublication)?;
+    service.install_local_router_info(identity.router_info, now_ms)
 }
 
 /// Re-dates and re-signs the router's own RouterInfo, and installs it.
@@ -2125,13 +2393,54 @@ pub fn published_ntcp2_address(
     .map_err(|_| Ssu2ServiceError::InvalidIdentity)
 }
 
+fn operator_bind_ssu2_option_entries(
+    bind_ip: std::net::IpAddr,
+    port: u16,
+    static_public: &[u8; 32],
+    intro_bytes: &[u8; 32],
+    params: OperatorBindSessionParams,
+) -> Result<Vec<(String, String)>, Ssu2ServiceError> {
+    let bind_not_globally_routable = !i2pr_runtime::is_globally_routable_unicast(bind_ip);
+    if bind_not_globally_routable
+        && (params.declared_external_suppressed || params.external_ipv4.is_none())
+    {
+        return Ok(vec![
+            ("port".to_owned(), port.to_string()),
+            ("v".to_owned(), "2".to_owned()),
+            ("caps".to_owned(), "4".to_owned()),
+            ("s".to_owned(), i2p_b64_encode(static_public)),
+            ("i".to_owned(), i2p_b64_encode(intro_bytes)),
+        ]);
+    }
+    let session_host = if bind_not_globally_routable {
+        params
+            .external_ipv4
+            .ok_or(Ssu2ServiceError::InvalidIdentity)?
+            .to_string()
+    } else {
+        bind_ip.to_string()
+    };
+    let mut caps = String::from("B");
+    if params.introducer_service {
+        caps.push('C');
+    }
+    Ok(vec![
+        ("host".to_owned(), session_host),
+        ("port".to_owned(), port.to_string()),
+        ("v".to_owned(), "2".to_owned()),
+        ("caps".to_owned(), caps),
+        ("s".to_owned(), i2p_b64_encode(static_public)),
+        ("i".to_owned(), i2p_b64_encode(intro_bytes)),
+    ])
+}
+
 pub(crate) fn generate_private_lan_identity_with_keys(
     bundle: &RouterIdentityBundle,
     host: &str,
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
-    generate_identity_with_keys(bundle, host, port, transport, true)
+    generate_identity_with_keys(bundle, host, port, transport, true, false, None)
 }
 
 fn generate_identity_with_keys(
@@ -2140,12 +2449,15 @@ fn generate_identity_with_keys(
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
     private_lan: bool,
+    operator_bind: bool,
+    operator_params: Option<OperatorBindSessionParams>,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
-    let host_ip: std::net::IpAddr = host.parse().map_err(|_| {
+    let bind_ip: std::net::IpAddr = host.parse().map_err(|_| {
         Ssu2ServiceError::ControlledProfile("SSU2 identity host must be an IP literal".to_owned())
     })?;
-    let allowed_host = host_ip.is_loopback()
-        || (private_lan && matches!(host_ip, std::net::IpAddr::V4(ip) if ip.is_private()));
+    let allowed_host = bind_ip.is_loopback()
+        || (private_lan && matches!(bind_ip, std::net::IpAddr::V4(ip) if ip.is_private()))
+        || (operator_bind && crate::ntcp2_activation::operator_bind_address_permitted(bind_ip));
     if !allowed_host {
         return Err(Ssu2ServiceError::ControlledProfile(
             "SSU2 identity host is outside the selected qualification profile".to_owned(),
@@ -2170,14 +2482,26 @@ fn generate_identity_with_keys(
         return Err(Ssu2ServiceError::InvalidIdentity);
     }
     let intro = IntroKey::new(intro_bytes);
-    let options = Mapping::from_entries(vec![
-        ("host".to_string(), host_ip.to_string()),
-        ("port".to_string(), port.to_string()),
-        ("v".to_string(), "2".to_string()),
-        ("s".to_string(), i2p_b64_encode(&static_key.public_bytes())),
-        ("i".to_string(), i2p_b64_encode(&intro_bytes)),
-    ])
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let option_entries = if operator_bind {
+        let params = operator_params.ok_or(Ssu2ServiceError::InvalidIdentity)?;
+        operator_bind_ssu2_option_entries(
+            bind_ip,
+            port,
+            &static_key.public_bytes(),
+            &intro_bytes,
+            params,
+        )?
+    } else {
+        vec![
+            ("host".to_string(), bind_ip.to_string()),
+            ("port".to_string(), port.to_string()),
+            ("v".to_string(), "2".to_string()),
+            ("s".to_string(), i2p_b64_encode(&static_key.public_bytes())),
+            ("i".to_string(), i2p_b64_encode(&intro_bytes)),
+        ]
+    };
+    let options =
+        Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let address = RouterAddress::new(
         10,
         Date::from_millis(9_999_999_999_999),
@@ -2658,6 +2982,7 @@ mod tests {
         DatabaseStoreData, DatabaseStoreMessage, Date, DeferredBuildRecords, DeferredPayload,
         DeliveryStatusMessage, I2npBody, I2npMessage, MessageType, OpaqueMessageBody,
     };
+    use i2pr_runtime::PeerTestOutcome;
     use i2pr_transport::PeerId;
 
     const NOW_MS: u64 = 1_700_000_000_000;
@@ -3691,10 +4016,197 @@ mod tests {
         use rand_core::OsRng;
         let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
         assert!(generate_controlled_identity(&bundle, "192.0.2.1", 44001).is_err());
+        assert!(generate_controlled_identity(&bundle, "192.168.182.143", 17654).is_err());
         assert!(generate_controlled_identity(&bundle, "127.0.0.1", 0).is_err());
         let material =
             generate_controlled_identity(&bundle, "127.0.0.1", 44001).expect("controlled");
         assert!(!material.router_info.is_empty());
+        let router_hash = *bundle.identity().hash().expect("router hash").as_bytes();
+        let transport = Ssu2TransportIdentityMaterial::generate(router_hash, &mut OsRng)
+            .expect("transport keys");
+        let params = OperatorBindSessionParams {
+            external_ipv4: None,
+            declared_external_suppressed: false,
+            introducer_service: false,
+        };
+        assert!(
+            generate_operator_bind_identity_with_keys(
+                &bundle,
+                "192.168.182.143",
+                17654,
+                &transport,
+                params
+            )
+            .is_ok()
+        );
+        assert!(
+            generate_operator_bind_identity_with_keys(
+                &bundle, "0.0.0.0", 17654, &transport, params
+            )
+            .is_err()
+        );
+        assert!(
+            generate_operator_bind_identity_with_keys(
+                &bundle,
+                "192.168.182.143",
+                0,
+                &transport,
+                params
+            )
+            .is_err()
+        );
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        let declared = generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &transport,
+            OperatorBindSessionParams {
+                external_ipv4: Some(external),
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("declared external identity");
+        let info = i2pr_proto::RouterInfo::decode(
+            &declared.router_info,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), Some("8.8.8.8"));
+        let unpublished = generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &transport,
+            OperatorBindSessionParams {
+                external_ipv4: None,
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("unpublished identity");
+        let info = i2pr_proto::RouterInfo::decode(
+            &unpublished.router_info,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode unpublished");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), None);
+        assert!(
+            address
+                .options()
+                .get("caps")
+                .is_some_and(|caps| caps.contains('4'))
+        );
+    }
+
+    #[test]
+    fn private_lan_identity_still_names_rfc1918_bind() {
+        use i2pr_storage::Ssu2TransportIdentityMaterial;
+        let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let transport =
+            Ssu2TransportIdentityMaterial::generate(router_hash, &mut OsRng).expect("transport");
+        let material =
+            generate_private_lan_identity_with_keys(&bundle, "192.168.10.25", 44_123, &transport)
+                .expect("private lan identity");
+        let info = i2pr_proto::RouterInfo::decode(
+            &material.router_info,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), Some("192.168.10.25"));
+    }
+
+    #[test]
+    fn firewalled_reinstall_drops_declared_external_host() {
+        use i2pr_proto::RouterInfo;
+        use i2pr_storage::Ssu2TransportIdentityMaterial;
+        let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let transport =
+            Ssu2TransportIdentityMaterial::generate(router_hash, &mut OsRng).expect("transport");
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        let identity = generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &transport,
+            OperatorBindSessionParams {
+                external_ipv4: Some(external),
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("identity");
+        let mut runtime_config = Ssu2RuntimeConfig::default();
+        runtime_config.external_ipv4 = Some(external);
+        runtime_config.configured_ssu2_port = 17_654;
+        runtime_config.peer_test = true;
+        let service = Ssu2RuntimeService::new(runtime_config, identity).expect("service");
+        service.qualification_override_bound_v4(std::net::SocketAddr::from((
+            [192, 168, 182, 143],
+            17_654,
+        )));
+        let now_ms = wall_secs().saturating_mul(1000);
+        let ssu2_config = crate::config::Config::parse(
+            "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nbind_ipv4 = \"192.168.182.143\"\nport = 17654\npublic_bind = true\nexternal_ipv4 = \"8.8.8.8\"\n",
+        )
+        .expect("config")
+        .ssu2;
+        service
+            .install_local_router_info(
+                generate_operator_bind_identity_with_keys(
+                    &bundle,
+                    "192.168.182.143",
+                    17_654,
+                    &transport,
+                    OperatorBindSessionParams {
+                        external_ipv4: Some(external),
+                        declared_external_suppressed: false,
+                        introducer_service: false,
+                    },
+                )
+                .expect("identity")
+                .router_info,
+                now_ms,
+            )
+            .expect("initial install");
+        service.note_peer_test_outcome(PeerTestOutcome::FirewalledLikely {
+            family: i2pr_transport::AddressFamily::Ipv4,
+        });
+        reinstall_operator_session_router_info_after_declared_host_suppressed(
+            &bundle,
+            &service,
+            &ssu2_config,
+            &transport,
+            now_ms,
+        )
+        .expect("reinstall");
+        let installed = service.installed_local_router_info().expect("installed");
+        let info = RouterInfo::decode(&installed, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), None);
     }
 
     #[test]

@@ -402,6 +402,50 @@ fn firewalled_snapshot(
     }
 }
 
+/// The MTU a published direct address omits.
+///
+/// A direct address whose MTU is the ordinary 1500-byte Ethernet MTU
+/// leaves `mtu` out, which is how a published i2pd direct address looks.
+/// Any other MTU in the transport's accepted range is written.
+pub const ORDINARY_DIRECT_MTU: u16 = 1500;
+
+/// Option entries for a peer-test-confirmed observed address.
+///
+/// This is not the bound-address builder. The host is the address a peer
+/// reported and a peer test confirmed. Reachability state is not consulted:
+/// the caller has already decided the address may be published. `mtu` is
+/// omitted when it is [`ORDINARY_DIRECT_MTU`].
+pub fn observed_direct_option_entries(
+    static_public: [u8; 32],
+    intro_public: [u8; 32],
+    endpoint: Ssu2Endpoint,
+    mtu: u16,
+    caps: &Ssu2Capabilities,
+) -> Result<Vec<(String, String)>, PublicationError> {
+    let static_key =
+        StaticPublicKey::new(static_public).map_err(|_| PublicationError::InvalidKey)?;
+    let _intro = AddressIntroKey::new(intro_public).map_err(|_| PublicationError::InvalidKey)?;
+    if mtu != ORDINARY_DIRECT_MTU
+        && !(constants::SSU2_MIN_MTU..=constants::SSU2_MAX_MTU).contains(&mtu)
+    {
+        return Err(PublicationError::InvalidMtu);
+    }
+    let mut options = Vec::new();
+    if !caps.as_str().is_empty() {
+        options.push(("caps".to_owned(), caps.as_str().to_owned()));
+    }
+    options.push(("host".to_owned(), endpoint.ip().to_string()));
+    options.push(("i".to_owned(), encode_i2p_base64(&intro_public)));
+    if mtu != ORDINARY_DIRECT_MTU {
+        options.push(("mtu".to_owned(), mtu.to_string()));
+    }
+    options.push(("port".to_owned(), endpoint.port().to_string()));
+    options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
+    options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
+    options.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(options)
+}
+
 /// Parses a snapshot back through the strict production parser.
 ///
 /// Test and composition helper proving the snapshot is well-formed
@@ -842,5 +886,25 @@ mod tests {
                 assert!(!value.contains('f'), "i2pr never publishes caps=f");
             }
         }
+    }
+
+    #[test]
+    fn an_ordinary_mtu_is_omitted_from_an_observed_direct_address() {
+        let caps = Ssu2Capabilities::parse("B").expect("caps");
+        let ordinary = observed_direct_option_entries(STATIC, INTRO, endpoint(), 1500, &caps)
+            .expect("ordinary");
+        assert!(ordinary.iter().all(|(key, _)| key != "mtu"));
+        assert!(
+            ordinary
+                .iter()
+                .any(|(key, value)| key == "v" && value == "2")
+        );
+        let explicit = observed_direct_option_entries(STATIC, INTRO, endpoint(), 1280, &caps)
+            .expect("explicit");
+        assert!(
+            explicit
+                .iter()
+                .any(|(key, value)| key == "mtu" && value == "1280")
+        );
     }
 }

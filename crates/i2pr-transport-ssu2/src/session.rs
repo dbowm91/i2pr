@@ -615,6 +615,9 @@ pub struct Ssu2Session {
     sent: VecDeque<SentPacket>,
     pending_retransmit: VecDeque<RetransmittableFragment>,
     outbound: VecDeque<OutboundMessage>,
+    /// Message ids whose send completed since the last take: acked, or
+    /// dropped after the fragment retransmission ceiling.
+    outbound_delivery: Vec<(u32, bool)>,
     queued_controls: VecDeque<QueuedControl>,
 
     reassembly: BTreeMap<u32, ReassemblyEntry>,
@@ -720,6 +723,7 @@ impl Ssu2Session {
             sent: VecDeque::new(),
             pending_retransmit: VecDeque::new(),
             outbound: VecDeque::new(),
+            outbound_delivery: Vec::new(),
             queued_controls: VecDeque::new(),
             reassembly: BTreeMap::new(),
             reassembly_bytes: 0,
@@ -733,6 +737,27 @@ impl Ssu2Session {
             remote_terminate: None,
             counters,
         })
+    }
+
+    /// Returns outbound I2NP ids that were acked or dropped since the
+    /// previous call. `true` means every fragment was acknowledged.
+    /// `false` means the retransmission ceiling dropped the message.
+    pub fn take_outbound_delivery(&mut self) -> Vec<(u32, bool)> {
+        std::mem::take(&mut self.outbound_delivery)
+    }
+
+    fn note_outbound_delivery(&mut self, message_id: u32, acked: bool) {
+        if self
+            .outbound_delivery
+            .iter()
+            .any(|(id, _)| *id == message_id)
+        {
+            return;
+        }
+        if self.outbound_delivery.len() >= 32 {
+            self.outbound_delivery.remove(0);
+        }
+        self.outbound_delivery.push((message_id, acked));
     }
 
     /// Requests the one-shot bootstrap ACK: the next transmit carries
@@ -2334,6 +2359,7 @@ impl Ssu2Session {
             let message = &self.outbound[position];
             if message.fragments.is_empty() {
                 self.outbound.remove(position);
+                self.note_outbound_delivery(message_id, true);
             }
         }
     }
@@ -2375,6 +2401,7 @@ impl Ssu2Session {
             .position(|message| message.message_id == message_id)
         {
             self.outbound.remove(position);
+            self.note_outbound_delivery(message_id, false);
         }
         self.pending_retransmit
             .retain(|fragment| fragment.message_id != message_id);

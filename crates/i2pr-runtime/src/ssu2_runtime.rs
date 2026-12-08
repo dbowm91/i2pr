@@ -69,7 +69,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -601,6 +601,11 @@ pub struct Ssu2RuntimeConfig {
     /// handoff and the target's seam is live; the daemon's
     /// `ssu2.relay_target` key (default off) is the only production gate.
     pub relay_target: bool,
+    /// Operator-declared external IPv4 for SessionConfirmed on a
+    /// non-routable bind. Absent by default.
+    pub external_ipv4: Option<std::net::Ipv4Addr>,
+    /// Configured SSU2 service port (`ssu2.port`).
+    pub configured_ssu2_port: u16,
 }
 
 impl Ssu2RuntimeConfig {
@@ -636,6 +641,20 @@ pub fn may_publish_bound_address(bound: std::net::SocketAddr, publish_bound_addr
         return false;
     }
     bound.ip().is_loopback() || publish_bound_address
+}
+
+/// Whether `ip` is a globally routable unicast address.
+fn address_is_globally_routable(ip: IpAddr) -> bool {
+    crate::ntcp2_runtime::is_globally_routable_unicast(ip)
+}
+
+/// Whether `observed` is a candidate external address for `bound`.
+///
+/// A globally routable observation against a bind that is not globally
+/// routable is a candidate. Two addresses in the same scope that disagree
+/// are not: that disagreement stays the firewalled contradiction.
+fn is_external_address_candidate(bound: &Ssu2Endpoint, observed: &Ssu2Endpoint) -> bool {
+    !address_is_globally_routable(bound.ip()) && address_is_globally_routable(observed.ip())
 }
 
 /// Configuration validation failure for the runtime SSU2 adapter.
@@ -1771,6 +1790,20 @@ struct ServiceState {
     /// unsolicited, and recording an introducer nobody asked for would put
     /// an unauthenticated peer into the router's introducer set.
     outstanding_tag_requests: BTreeSet<PeerId>,
+    /// A globally routable address a peer reported while this router is
+    /// bound to an address that is not globally routable.
+    ///
+    /// The candidate is not published and it is not a firewalled verdict.
+    /// A confirming peer test copies it into [`Self::confirmed_external`].
+    external_candidate: Option<Ssu2Endpoint>,
+    /// The observed address a peer test confirmed, when `peer_test` is on.
+    ///
+    /// This is the direct host the router may publish. It is never the
+    /// bound RFC1918 or loopback address. A firewalled peer-test result
+    /// clears it.
+    confirmed_external: Option<Ssu2Endpoint>,
+    /// A firewalled peer test cleared the declared external host.
+    declared_external_session_suppressed: bool,
 }
 
 impl ServiceState {
@@ -1826,6 +1859,7 @@ struct Shared {
     sockets: Mutex<ServiceSockets>,
     counters: ServiceCounters,
     qualification_observer: Option<crate::ssu2_qualification_observer::Ssu2QualificationObserver>,
+    declared_external_reinstall_pending: AtomicBool,
 }
 
 impl fmt::Debug for Shared {
@@ -2317,6 +2351,9 @@ impl Ssu2RuntimeService {
                     production_peer_tests: BTreeSet::new(),
                     peer_test_inbox: VecDeque::new(),
                     outstanding_tag_requests: BTreeSet::new(),
+                    external_candidate: None,
+                    confirmed_external: None,
+                    declared_external_session_suppressed: false,
                 }),
                 peer_relay,
                 notify: Notify::new(),
@@ -2326,6 +2363,7 @@ impl Ssu2RuntimeService {
                 sockets: Mutex::new(ServiceSockets::default()),
                 counters: ServiceCounters::default(),
                 qualification_observer,
+                declared_external_reinstall_pending: AtomicBool::new(false),
             }),
         })
     }
@@ -3377,6 +3415,29 @@ impl Ssu2RuntimeService {
             .or_else(|| self.bound_endpoint(AddressFamily::Ipv6))
     }
 
+    /// Whether a firewalled peer test cleared the declared external host.
+    pub fn declared_external_session_suppressed(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .map(|state| state.declared_external_session_suppressed)
+            .unwrap_or(false)
+    }
+
+    /// Takes the pending SessionConfirmed reinstall after a firewalled verdict.
+    pub fn take_declared_external_reinstall_pending(&self) -> bool {
+        self.shared
+            .declared_external_reinstall_pending
+            .swap(false, Ordering::Relaxed)
+    }
+
+    /// Qualification-only: pins the bound IPv4 socket used by the install gate.
+    pub fn qualification_override_bound_v4(&self, bind: SocketAddr) {
+        if let Ok(mut sockets) = self.shared.sockets.lock() {
+            sockets.v4 = Some(bind);
+        }
+    }
+
     /// Returns this router's own 32-byte hash.
     ///
     /// The target role's verification is bound to the target, and the
@@ -3583,9 +3644,10 @@ impl Ssu2RuntimeService {
     ///
     /// The observation is an authenticated peer's report of the
     /// address at which it sees this router. An agreement corroborates the
-    /// router's reachability; a disagreement **contradicts** it, because
-    /// the router is behind a NAT and must not publish a reachability
-    /// claim it cannot honour.
+    /// router's reachability. A globally routable observation against a
+    /// bind that is not globally routable is stored as an external
+    /// candidate and is not a firewalled verdict. A disagreement between
+    /// two addresses in the same scope still contradicts reachability.
     ///
     /// The comparison is made against the **bound** socket for the
     /// observation's family, and a family with no bound socket is
@@ -3622,21 +3684,29 @@ impl Ssu2RuntimeService {
                     now,
                 );
             }
+            Some(bound) if is_external_address_candidate(&bound, &observed) => {
+                // The peer sees this router at a globally routable
+                // address and the socket is bound to one that is not.
+                // That is the external candidate a later peer test may
+                // confirm. It is not a firewalled verdict, and it does
+                // not corroborate the bound address.
+                if state
+                    .confirmed_external
+                    .is_some_and(|confirmed| confirmed.ip() != observed.ip())
+                {
+                    state.confirmed_external = None;
+                }
+                state.external_candidate = Some(observed);
+            }
             Some(_) => {
-                // The peer sees this router at a different address. The
-                // observation disagrees with the bound address, so it
-                // contradicts -- and a contradiction never also
-                // corroborates.
-                //
-                // The disagreement is this router's own
-                // **firewalled fact**: the peer sees the router at an
-                // address the router does not own, so the router is
-                // behind a NAT. It is therefore recorded as the
-                // **firewalled verdict**, not as a bare disagreement, so
-                // the router's state says `Firewalled` rather than
-                // `Unreachable`. This is the same fact the
-                // specification's peer-test result table reports as
-                // FIREWALLED, and both routes reach the same state.
+                // Two addresses in the same scope disagree. The
+                // disagreement is this router's own firewalled fact:
+                // the peer sees the router at an address the router
+                // does not own inside the scope it bound. It is recorded
+                // as the firewalled verdict, and a contradiction never
+                // also corroborates.
+                state.external_candidate = None;
+                state.confirmed_external = None;
                 state.reachability.record(
                     ReachabilitySignal::PeerTestResult {
                         family,
@@ -3751,6 +3821,9 @@ impl Ssu2RuntimeService {
         &self,
         wall_now_ms: u64,
     ) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
+        if let Some(material) = self.confirmed_observed_publication_material(wall_now_ms) {
+            return material;
+        }
         match self.publication_material(wall_now_ms) {
             Ok(material) => Ok(material),
             Err(Ssu2PublicationUnavailable::ReachabilityUnqualified) => {
@@ -3759,6 +3832,81 @@ impl Ssu2RuntimeService {
             }
             Err(reason) => Err(reason),
         }
+    }
+
+    /// Builds direct publication material for a peer-test-confirmed observed address.
+    ///
+    /// Returns `None` when there is nothing confirmed, so the caller falls
+    /// through to the bound-address path. `publish_bound_address` is not
+    /// consulted: this host is the observation, not the bind.
+    fn confirmed_observed_publication_material(
+        &self,
+        wall_now_ms: u64,
+    ) -> Option<Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable>> {
+        if self.shared.shutdown.is_cancelled() || !self.shared.config.peer_test {
+            return None;
+        }
+        let confirmed = self
+            .shared
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.confirmed_external)?;
+        if !address_is_globally_routable(confirmed.ip()) {
+            return None;
+        }
+        Some(self.build_observed_publication_material(confirmed, wall_now_ms))
+    }
+
+    /// Renders the confirmed observed address as a direct SSU2 address.
+    ///
+    /// Caps are `B`, plus `C` only while the introducer role is live,
+    /// because that letter is a claim the router must be able to honour.
+    /// The family letter is omitted: the host names the family, which is
+    /// how a published i2pd direct address is written. `mtu` is omitted
+    /// when the local MTU is the ordinary 1500.
+    fn build_observed_publication_material(
+        &self,
+        endpoint: Ssu2Endpoint,
+        wall_now_ms: u64,
+    ) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
+        let family = match endpoint.ip() {
+            IpAddr::V4(_) => AddressFamily::Ipv4,
+            IpAddr::V6(_) => AddressFamily::Ipv6,
+        };
+        let mut caps = String::from("B");
+        if self.introducer_service_enabled() {
+            caps.push('C');
+        }
+        let capabilities = i2pr_transport_ssu2::Ssu2Capabilities::parse(&caps)
+            .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+        let entries = i2pr_transport_ssu2::observed_direct_option_entries(
+            X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes(),
+            *self.shared.local_intro.as_bytes(),
+            endpoint,
+            self.shared.local_mtu,
+            &capabilities,
+        )
+        .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+        let options = Mapping::from_entries(entries)
+            .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+        let address = RouterAddress::new(
+            10,
+            Date::from_millis(wall_now_ms),
+            "SSU2".to_owned(),
+            options,
+        )
+        .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+        let now = self.service_now();
+        Ok(Ssu2PublicationMaterial {
+            address,
+            form: Ssu2PublicationForm::Direct,
+            advertises_introducer_role: capabilities.supports_relay(),
+            evidence_expires_at: now
+                .saturating_add(self.shared.config.reachability.observation_ttl),
+            reachability: ReachabilityState::ObservedUnconfirmed,
+            bound_family: family,
+        })
     }
 
     /// Builds direct SSU2 publication material only from the actual live bound endpoint and
@@ -4849,6 +4997,54 @@ impl Ssu2RuntimeService {
         };
         let now = self.service_now();
         state.reachability.record(signal, now);
+        self.note_confirmed_external_locked(state, outcome);
+    }
+
+    /// Installs or clears the confirmed observed address.
+    ///
+    /// `peer_test` stays the gate. A confirming outcome installs the
+    /// observed address only when it is a globally routable candidate
+    /// against the non-routable bind. A firewalled outcome removes that
+    /// host. `publish_bound_address` is not consulted.
+    fn note_confirmed_external_locked(&self, state: &mut ServiceState, outcome: PeerTestOutcome) {
+        if !self.shared.config.peer_test {
+            return;
+        }
+        match outcome {
+            PeerTestOutcome::DirectReachabilityConfirmed { observed, .. } => {
+                let family = match observed.ip() {
+                    IpAddr::V4(_) => AddressFamily::Ipv4,
+                    IpAddr::V6(_) => AddressFamily::Ipv6,
+                };
+                let Some(bound) = self.bound_endpoint(family) else {
+                    return;
+                };
+                if !is_external_address_candidate(&bound, &observed) {
+                    return;
+                }
+                if state
+                    .external_candidate
+                    .is_some_and(|candidate| candidate.ip() != observed.ip())
+                {
+                    return;
+                }
+                state.confirmed_external = Some(observed);
+            }
+            PeerTestOutcome::FirewalledLikely { .. } => {
+                state.confirmed_external = None;
+                if self.shared.config.external_ipv4.is_some()
+                    && !state.declared_external_session_suppressed
+                {
+                    state.declared_external_session_suppressed = true;
+                    self.shared
+                        .declared_external_reinstall_pending
+                        .store(true, Ordering::Relaxed);
+                }
+            }
+            PeerTestOutcome::AddressMismatch { .. }
+            | PeerTestOutcome::Inconclusive { .. }
+            | PeerTestOutcome::Rejected { .. } => {}
+        }
     }
 
     /// Returns the currently installed local RouterInfo bytes, if readable.
@@ -5003,6 +5199,18 @@ impl Ssu2RuntimeService {
         {
             return Err(Ssu2PublicationUnavailable::InvalidPublication);
         }
+        let (confirmed_external, declared_external_suppressed) = self
+            .shared
+            .state
+            .lock()
+            .ok()
+            .map(|state| {
+                (
+                    state.confirmed_external,
+                    state.declared_external_session_suppressed,
+                )
+            })
+            .unwrap_or((None, false));
         let sockets = self
             .shared
             .sockets
@@ -5050,7 +5258,36 @@ impl Ssu2RuntimeService {
                             [sockets.v4, sockets.v6].into_iter().flatten().any(|bound| {
                                 bound.ip() == endpoint.ip() && bound.port() == endpoint.port()
                             });
-                        is_bound && own_keys
+                        // A peer-test-confirmed observed address is the
+                        // published host on a NAT binding. It is not the
+                        // bound socket, and it is accepted only when it is
+                        // that confirmed globally routable endpoint.
+                        let is_confirmed_observation =
+                            confirmed_external.is_some_and(|confirmed| {
+                                confirmed.ip() == endpoint.ip()
+                                    && confirmed.port() == endpoint.port()
+                                    && address_is_globally_routable(endpoint.ip())
+                            });
+                        let bound_socket = SocketAddr::new(endpoint.ip(), endpoint.port());
+                        let is_bound_allowed = is_bound
+                            && may_publish_bound_address(
+                                bound_socket,
+                                self.shared.config.publish_bound_address,
+                            );
+                        let expected_port = sockets
+                            .v4
+                            .or(sockets.v6)
+                            .map(|bound| bound.port())
+                            .unwrap_or(self.shared.config.configured_ssu2_port);
+                        let is_declared_external =
+                            self.shared.config.external_ipv4.is_some_and(|external| {
+                                !declared_external_suppressed
+                                    && endpoint.ip() == IpAddr::V4(external)
+                                    && endpoint.port() == expected_port
+                                    && address_is_globally_routable(endpoint.ip())
+                            });
+                        (is_bound_allowed || is_confirmed_observation || is_declared_external)
+                            && own_keys
                     }
                     // The **introducer-only** form carries **no**
                     // endpoint: the router is reached through the
@@ -5059,9 +5296,18 @@ impl Ssu2RuntimeService {
                     Ssu2AddressClass::IntroducerOnly => {
                         !parsed.introducers().is_empty() && own_keys
                     }
-                    // A static-key-only address names no contact at
-                    // all, so it is not the router's published address.
-                    Ssu2AddressClass::UnpublishedStatic => false,
+                    Ssu2AddressClass::UnpublishedStatic => {
+                        let Some(bound) = sockets.v4.or(sockets.v6) else {
+                            return false;
+                        };
+                        let unpublished_ok = self.shared.config.external_ipv4.is_none()
+                            || declared_external_suppressed;
+                        own_keys
+                            && parsed.port() == Some(bound.port())
+                            && parsed.intro_key().is_some()
+                            && parsed.capabilities().supports_ipv4()
+                            && unpublished_ok
+                    }
                 }
             });
         drop(sockets);
@@ -5403,6 +5649,18 @@ impl Ssu2RuntimeService {
         }
     }
 
+    /// Whether each address family has a bound socket.
+    ///
+    /// The bound addresses stay inside the runtime. A dial uses this so a
+    /// packet is not staged on a family no socket drains.
+    pub fn bound_families(&self) -> (bool, bool) {
+        self.shared
+            .sockets
+            .lock()
+            .map(|guard| (guard.v4.is_some(), guard.v6.is_some()))
+            .unwrap_or((false, false))
+    }
+
     fn sockets_bound(&self) -> Option<(Option<SocketAddr>, Option<SocketAddr>)> {
         self.shared
             .sockets
@@ -5696,6 +5954,40 @@ pub const SSU2_SEND_QUEUE_BYTES: usize = 256 * 1024;
 pub const SSU2_MAX_PENDING_WRITE_RECEIPTS: usize = 512;
 
 /// Maps a close reason to a wire termination code.
+fn log_session_outbound_delivery(state: &mut ServiceState, link_id: &LinkId) {
+    let (peer, notes) = {
+        let Some(record) = state.active.get_mut(link_id) else {
+            return;
+        };
+        let notes = record.session.take_outbound_delivery();
+        if notes.is_empty() {
+            return;
+        }
+        (record.peer, notes)
+    };
+    let hash = peer.hash();
+    let bytes = hash.as_bytes();
+    let peer_prefix = format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3]
+    );
+    for (message_id, acked) in notes {
+        if acked {
+            tracing::info!(
+                peer_prefix = %peer_prefix,
+                message_id,
+                "outbound i2np acked"
+            );
+        } else {
+            tracing::info!(
+                peer_prefix = %peer_prefix,
+                message_id,
+                "outbound i2np retransmit exhausted"
+            );
+        }
+    }
+}
+
 fn termination_code(reason: TerminationCategory) -> u8 {
     match reason {
         TerminationCategory::Timeout => 2,
@@ -8037,6 +8329,7 @@ impl Ssu2RuntimeService {
             record.data_rx_observed = true;
             record.confirmed_resend = None;
         }
+        log_session_outbound_delivery(state, &link_id);
         for event in outcome.events {
             match event {
                 SessionEvent::I2npMessage(message) => {
@@ -8265,6 +8558,7 @@ impl Ssu2RuntimeService {
                     Some(record) => record.session.poll(now_ms, now_secs).into_iter().next(),
                     None => None,
                 };
+                log_session_outbound_delivery(state, &link_id);
                 match action {
                     Some(SessionAction::Transmit(datagram)) => {
                         let addr = match state.active.get(&link_id) {
@@ -8893,6 +9187,7 @@ impl Ssu2RuntimeService {
                     Some(record) => record.session.poll(now_ms, now_secs).into_iter().next(),
                     None => None,
                 };
+                log_session_outbound_delivery(state, &link_id);
                 match action {
                     Some(SessionAction::Transmit(datagram)) => {
                         let addr = match state.active.get(&link_id) {
@@ -11792,6 +12087,356 @@ mod tests {
         assert_eq!(
             i2pr_transport::network_status_code(&condition.v4),
             i2pr_transport::NetworkStatusCode::Unknown
+        );
+    }
+
+    fn service_bound_to(bind: SocketAddr, peer_test: bool) -> (Ssu2RuntimeService, PathKeys) {
+        let keys = make_path_keys();
+        let mut config = Ssu2RuntimeConfig::default();
+        config.peer_test = peer_test;
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        service.shared.sockets.lock().expect("sockets").v4 = Some(bind);
+        (service, keys)
+    }
+
+    fn endpoint(ip: IpAddr, port: u16) -> Ssu2Endpoint {
+        Ssu2Endpoint::new(ip, port).expect("endpoint")
+    }
+
+    #[test]
+    fn note_observed_rfc1918_bind_and_global_observation_is_not_firewalled() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let (service, _) = service_bound_to(bind, false);
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 17_654);
+        let state = service.note_observed_external_address(observed);
+        assert_ne!(state, ReachabilityState::Firewalled);
+        let stored = service
+            .shared
+            .state
+            .lock()
+            .expect("state")
+            .external_candidate;
+        assert_eq!(stored, Some(observed));
+    }
+
+    #[test]
+    fn note_observed_loopback_disagreement_stays_firewalled() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let (service, _) = service_bound_to(bind, false);
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)), 43_000);
+        let state = service.note_observed_external_address(observed);
+        assert_eq!(state, ReachabilityState::Firewalled);
+    }
+
+    #[test]
+    fn note_observed_peer_test_disabled_does_not_install_the_candidate() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let (service, _) = service_bound_to(bind, false);
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 17_654);
+        service.note_observed_external_address(observed);
+        service.note_peer_test_outcome(PeerTestOutcome::DirectReachabilityConfirmed {
+            family: AddressFamily::Ipv4,
+            observed,
+            evidence_peers: 1,
+        });
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        assert!(
+            service.self_publication_material(now_ms).is_err(),
+            "peer_test = false installs no observed address"
+        );
+    }
+
+    #[test]
+    fn note_observed_confirmed_peer_test_installs_the_observed_host() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let (service, keys) = service_bound_to(bind, true);
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 17_654);
+        service.note_observed_external_address(observed);
+        service.note_peer_test_outcome(PeerTestOutcome::DirectReachabilityConfirmed {
+            family: AddressFamily::Ipv4,
+            observed,
+            evidence_peers: 1,
+        });
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        let material = service
+            .self_publication_material(now_ms)
+            .expect("confirmed observation is publishable");
+        let parsed = Ssu2RouterAddress::parse(&material.address).expect("address");
+        assert_eq!(parsed.endpoint().expect("direct").ip(), observed.ip());
+        let caps = material.address.options().get("caps").unwrap_or("");
+        assert!(caps.contains('B'));
+        assert!(!caps.contains('f') && !caps.contains('F'));
+        assert!(!caps.contains('C'), "introducer stays off");
+        let signed = keys
+            .bundle
+            .sign_router_info(
+                Date::from_millis(now_ms),
+                vec![material.address],
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign");
+        let encoded = signed
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode");
+        service
+            .install_local_router_info(encoded, now_ms)
+            .expect("the confirmed observation installs");
+    }
+
+    #[test]
+    fn install_gate_accepts_declared_external_and_refuses_lan_host() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let keys = make_path_keys();
+        let mut config = Ssu2RuntimeConfig::default();
+        config.external_ipv4 = Some(external);
+        config.configured_ssu2_port = 17_654;
+        config.publish_bound_address = false;
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        service.shared.sockets.lock().expect("sockets").v4 = Some(bind);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        let declared = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            IpAddr::V4(external),
+            17_654,
+            now_ms,
+        );
+        service
+            .install_local_router_info(declared, now_ms)
+            .expect("declared external installs");
+        let lan =
+            sign_bound_router_info(&keys.bundle, &keys.static_public, &keys.intro, bind, now_ms);
+        assert_eq!(
+            service.install_local_router_info(lan, now_ms),
+            Err(Ssu2PublicationUnavailable::InvalidPublication)
+        );
+    }
+
+    fn sign_ssu2_router_info_with_host(
+        bundle: &RouterIdentityBundle,
+        static_public: &Ssu2PublicKey,
+        intro: &IntroKey,
+        host: IpAddr,
+        port: u16,
+        published_ms: u64,
+    ) -> Vec<u8> {
+        let options = Mapping::from_entries(vec![
+            ("host".to_string(), host.to_string()),
+            ("port".to_string(), port.to_string()),
+            ("v".to_string(), "2".to_string()),
+            ("caps".to_string(), "B".to_string()),
+            ("s".to_string(), i2p_b64_encode(static_public.as_bytes())),
+            ("i".to_string(), i2p_b64_encode(intro.as_bytes())),
+        ])
+        .expect("options");
+        let address = RouterAddress::new(
+            10,
+            Date::from_millis(published_ms),
+            "SSU2".to_string(),
+            options,
+        )
+        .expect("address");
+        bundle
+            .sign_router_info(
+                Date::from_millis(published_ms),
+                vec![address],
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode")
+    }
+
+    fn sign_unpublished_ssu2_router_info(
+        bundle: &RouterIdentityBundle,
+        static_public: &Ssu2PublicKey,
+        intro: &IntroKey,
+        port: u16,
+        published_ms: u64,
+    ) -> Vec<u8> {
+        let options = Mapping::from_entries(vec![
+            ("port".to_string(), port.to_string()),
+            ("v".to_string(), "2".to_string()),
+            ("caps".to_string(), "4".to_string()),
+            ("s".to_string(), i2p_b64_encode(static_public.as_bytes())),
+            ("i".to_string(), i2p_b64_encode(intro.as_bytes())),
+        ])
+        .expect("options");
+        let address = RouterAddress::new(
+            10,
+            Date::from_millis(published_ms),
+            "SSU2".to_string(),
+            options,
+        )
+        .expect("address");
+        bundle
+            .sign_router_info(
+                Date::from_millis(published_ms),
+                vec![address],
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode")
+    }
+
+    #[test]
+    fn firewalled_suppression_installs_unpublished_record_without_host() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let keys = make_path_keys();
+        let mut config = Ssu2RuntimeConfig::default();
+        config.external_ipv4 = Some(external);
+        config.configured_ssu2_port = 17_654;
+        config.peer_test = true;
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        service.shared.sockets.lock().expect("sockets").v4 = Some(bind);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        let declared = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            IpAddr::V4(external),
+            17_654,
+            now_ms,
+        );
+        service
+            .install_local_router_info(declared, now_ms)
+            .expect("declared host installs");
+        service.note_peer_test_outcome(PeerTestOutcome::FirewalledLikely {
+            family: AddressFamily::Ipv4,
+        });
+        assert!(service.declared_external_session_suppressed());
+        let unpublished = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_654,
+            now_ms,
+        );
+        service
+            .install_local_router_info(unpublished, now_ms)
+            .expect("unpublished installs after firewalled");
+        let installed = service.installed_local_router_info().expect("installed");
+        let info = RouterInfo::decode(&installed, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), None);
+        assert_eq!(
+            service.install_local_router_info(
+                sign_ssu2_router_info_with_host(
+                    &keys.bundle,
+                    &keys.static_public,
+                    &keys.intro,
+                    IpAddr::V4(external),
+                    17_654,
+                    now_ms,
+                ),
+                now_ms,
+            ),
+            Err(Ssu2PublicationUnavailable::InvalidPublication)
+        );
+    }
+
+    #[test]
+    fn observed_unconfirmed_leaves_declared_external_host_installed() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let keys = make_path_keys();
+        let mut config = Ssu2RuntimeConfig::default();
+        config.external_ipv4 = Some(external);
+        config.configured_ssu2_port = 17_654;
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        service.shared.sockets.lock().expect("sockets").v4 = Some(bind);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        let declared = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            IpAddr::V4(external),
+            17_654,
+            now_ms,
+        );
+        service
+            .install_local_router_info(declared, now_ms)
+            .expect("install");
+        let observed = Ssu2Endpoint::new(IpAddr::V4(external), 17_654).expect("endpoint");
+        service.note_observed_external_address(observed);
+        assert!(!service.declared_external_session_suppressed());
+        let installed = service.installed_local_router_info().expect("installed");
+        let info = RouterInfo::decode(&installed, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), Some("8.8.8.8"));
+    }
+
+    #[test]
+    fn note_observed_firewalled_peer_test_installs_no_direct_host() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let (service, _) = service_bound_to(bind, true);
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 17_654);
+        service.note_observed_external_address(observed);
+        service.note_peer_test_outcome(PeerTestOutcome::DirectReachabilityConfirmed {
+            family: AddressFamily::Ipv4,
+            observed,
+            evidence_peers: 1,
+        });
+        service.note_peer_test_outcome(PeerTestOutcome::FirewalledLikely {
+            family: AddressFamily::Ipv4,
+        });
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        assert!(
+            service.self_publication_material(now_ms).is_err(),
+            "a firewalled peer test publishes no direct host"
         );
     }
 }

@@ -18,14 +18,16 @@
 
 use i2pr_crypto::RouterIdentityBundle;
 use i2pr_daemon::router_info_publication::{
-    PUBLICATION_FLOODFILLS, PUBLICATION_INTERVAL_MS, RouterInfoPublicationOutcome,
-    RouterInfoPublicationOwner, RouterInfoPublicationPlan, RouterInfoPublicationSchedule,
+    PUBLICATION_FLOODFILLS, PUBLICATION_INITIAL_INTERVAL_MS, PUBLICATION_INTERVAL_MS,
+    RouterInfoPublicationOutcome, RouterInfoPublicationOwner, RouterInfoPublicationPlan,
+    RouterInfoPublicationSchedule, record_has_direct_ssu2_address,
+    record_has_publishable_direct_address,
 };
 use i2pr_netdb::{
     RouterHash, RouterInfoStore, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext,
     router_hash,
 };
-use i2pr_proto::{Date, Mapping};
+use i2pr_proto::{Date, Mapping, RouterAddress};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -49,6 +51,33 @@ fn bundle(seed: u64) -> RouterIdentityBundle {
     RouterIdentityBundle::generate(&mut rng).expect("deterministic test identity")
 }
 
+/// A loopback SSU2 address the publication admission accepts.
+fn qualified_loopback_ssu2() -> RouterAddress {
+    let options = Mapping::from_entries(vec![
+        ("host".to_owned(), "127.0.0.1".to_owned()),
+        ("port".to_owned(), "1701".to_owned()),
+        ("mtu".to_owned(), "1280".to_owned()),
+        ("v".to_owned(), "2".to_owned()),
+        ("caps".to_owned(), "4".to_owned()),
+        (
+            "s".to_owned(),
+            i2pr_netdb::encode(&[0x41; 32]).expect("static key"),
+        ),
+        (
+            "i".to_owned(),
+            i2pr_netdb::encode(&[0x42; 32]).expect("intro key"),
+        ),
+    ])
+    .expect("address options");
+    RouterAddress::new(
+        10,
+        Date::from_millis(9_999_999_999_999),
+        "SSU2".to_owned(),
+        options,
+    )
+    .expect("address")
+}
+
 /// A validated RouterInfo signed by `signer`.
 ///
 /// `version` is the published `router.version`. When it is `None` the
@@ -56,6 +85,7 @@ fn bundle(seed: u64) -> RouterIdentityBundle {
 fn validated(signer: &RouterIdentityBundle, version: Option<&str>) -> ValidatedRouterInfo {
     let mut options = Mapping::builder();
     options.insert("caps".to_owned(), "f".to_owned()).unwrap();
+    options.insert("netId".to_owned(), "2".to_owned()).unwrap();
     if let Some(version) = version {
         options
             .insert("router.version".to_owned(), version.to_owned())
@@ -63,7 +93,12 @@ fn validated(signer: &RouterIdentityBundle, version: Option<&str>) -> ValidatedR
     }
     let published = Date::from_millis(T0);
     let info = signer
-        .sign_router_info(published, Vec::new(), Vec::new(), options.build().unwrap())
+        .sign_router_info(
+            published,
+            vec![qualified_loopback_ssu2()],
+            Vec::new(),
+            options.build().unwrap(),
+        )
         .expect("sign");
     ValidatedRouterInfo::from_router_info(info, None, ValidationContext::new(published))
         .expect("validate")
@@ -121,6 +156,91 @@ fn the_first_publication_is_due_at_the_schedule_start() {
         schedule.is_due(T0),
         "a schedule that has not run is due whatever the clock says"
     );
+}
+
+#[test]
+fn a_record_without_a_direct_address_waits_ten_seconds_and_then_returns_to_the_period() {
+    let mut schedule = RouterInfoPublicationSchedule::new(PUBLICATION_INTERVAL_MS);
+    schedule.note_awaiting_direct_address(T0);
+    assert!(schedule.awaiting_direct_address());
+    assert!(!schedule.is_due(T0), "noting the wait consumes the attempt");
+    assert!(
+        !schedule.is_due(T0 + PUBLICATION_INITIAL_INTERVAL_MS - 1),
+        "the wait is the full ten seconds"
+    );
+    assert!(
+        schedule.is_due(T0 + PUBLICATION_INITIAL_INTERVAL_MS),
+        "the publisher looks again after ten seconds"
+    );
+    schedule.record(
+        T0 + PUBLICATION_INITIAL_INTERVAL_MS,
+        RouterInfoPublicationOutcome::Published {
+            targets: 3,
+            accepted: 3,
+        },
+    );
+    assert!(
+        !schedule.awaiting_direct_address(),
+        "a real publication leaves the ten-second wait"
+    );
+    assert!(
+        !schedule.is_due(T0 + PUBLICATION_INITIAL_INTERVAL_MS + PUBLICATION_INITIAL_INTERVAL_MS),
+        "after a publication the period is the long interval"
+    );
+    assert!(schedule.is_due(T0 + PUBLICATION_INITIAL_INTERVAL_MS + PUBLICATION_INTERVAL_MS));
+}
+
+#[test]
+fn a_direct_ssu2_host_and_port_are_a_direct_address() {
+    let signer = bundle(LOCAL_SEED);
+    let with_host = validated(&signer, Some(ELIGIBLE_VERSION));
+    let encoded = with_host
+        .encoded(1 << 20)
+        .expect("the addressed record encodes");
+    assert!(record_has_direct_ssu2_address(&encoded));
+    assert!(
+        !record_has_publishable_direct_address(&encoded, false),
+        "a loopback host is not published unless the operator publishes the bind"
+    );
+    assert!(record_has_publishable_direct_address(&encoded, true));
+    let global = signer
+        .sign_router_info(
+            Date::from_millis(T0),
+            vec![
+                RouterAddress::new(
+                    10,
+                    Date::from_millis(9_999_999_999_999),
+                    "SSU2".to_owned(),
+                    Mapping::from_entries(vec![
+                        ("host".to_owned(), "8.8.8.8".to_owned()),
+                        ("port".to_owned(), "17654".to_owned()),
+                    ])
+                    .expect("options"),
+                )
+                .expect("address"),
+            ],
+            Vec::new(),
+            Mapping::builder().build().expect("options"),
+        )
+        .expect("sign");
+    let global = global.encode_to_vec(1 << 20).expect("encode");
+    assert!(
+        record_has_publishable_direct_address(&global, false),
+        "a globally routable host is publishable without publishing the bind"
+    );
+    let bare = signer
+        .sign_router_info(
+            Date::from_millis(T0),
+            Vec::new(),
+            Vec::new(),
+            Mapping::builder().build().expect("options"),
+        )
+        .expect("sign");
+    let encoded = bare
+        .encode_to_vec(1 << 20)
+        .expect("the bare record encodes");
+    assert!(!record_has_direct_ssu2_address(&encoded));
+    assert!(!record_has_direct_ssu2_address(&[]));
 }
 
 #[test]

@@ -8,11 +8,55 @@ use i2pr_storage::{IdentityStore, Ssu2TransportIdentityStore};
 
 use crate::i2pcontrol_inspection::InspectionHandles;
 use crate::router_i2np::{
-    Ssu2DaemonService, generate_controlled_identity_with_keys,
+    OperatorBindSessionParams, Ssu2DaemonService, Ssu2ServiceError,
+    generate_controlled_identity_with_keys, generate_operator_bind_identity_with_keys,
     generate_private_lan_identity_with_keys,
 };
 
 const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
+
+fn log_session_address_form(router_info: &[u8], bind_ip: std::net::IpAddr) {
+    let Ok(info) = i2pr_proto::RouterInfo::decode(
+        router_info,
+        i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+    ) else {
+        return;
+    };
+    let Some(address) = info
+        .addresses()
+        .iter()
+        .find(|address| address.transport_style() == "SSU2")
+    else {
+        return;
+    };
+    let form = match address.options().get("host") {
+        None => "unpublished",
+        Some(host) if host == bind_ip.to_string() => "lan-bind",
+        Some(_) => "declared-external",
+    };
+    tracing::info!(form, "operator session address");
+}
+
+fn identity_for_bind(
+    ssu2_config: &crate::config::Ssu2Config,
+    bundle: &i2pr_crypto::RouterIdentityBundle,
+    host: &str,
+    port: u16,
+    transport: &i2pr_storage::Ssu2TransportIdentityMaterial,
+) -> Result<i2pr_runtime::Ssu2IdentityMaterial, Ssu2ServiceError> {
+    if ssu2_config.qualification_profile == crate::config::Ssu2QualificationProfile::PrivateLan {
+        generate_private_lan_identity_with_keys(bundle, host, port, transport)
+    } else if ssu2_config.public_bind {
+        let params = OperatorBindSessionParams {
+            external_ipv4: ssu2_config.external_ipv4,
+            declared_external_suppressed: false,
+            introducer_service: ssu2_config.introducer_service,
+        };
+        generate_operator_bind_identity_with_keys(bundle, host, port, transport, params)
+    } else {
+        generate_controlled_identity_with_keys(bundle, host, port, transport)
+    }
+}
 
 pub(crate) struct Ssu2BindInputs<'a> {
     pub ssu2_config: crate::config::Ssu2Config,
@@ -105,23 +149,13 @@ pub(crate) async fn bind_ssu2_service(
     } else {
         ssu2_config.port
     };
-    let identity = match if ssu2_config.qualification_profile
-        == crate::config::Ssu2QualificationProfile::PrivateLan
-    {
-        generate_private_lan_identity_with_keys(
-            &bundle,
-            &initial_host,
-            initial_port,
-            &transport_identity,
-        )
-    } else {
-        generate_controlled_identity_with_keys(
-            &bundle,
-            &initial_host,
-            initial_port,
-            &transport_identity,
-        )
-    } {
+    let identity = match identity_for_bind(
+        &ssu2_config,
+        &bundle,
+        &initial_host,
+        initial_port,
+        &transport_identity,
+    ) {
         Ok(identity) => identity,
         Err(error) => {
             let detail =
@@ -193,23 +227,13 @@ pub(crate) async fn bind_ssu2_service(
             i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::InvalidState, detail),
         ));
     }
-    let signed = match if ssu2_config.qualification_profile
-        == crate::config::Ssu2QualificationProfile::PrivateLan
-    {
-        generate_private_lan_identity_with_keys(
-            &bundle,
-            &bound.ip().to_string(),
-            bound.port(),
-            &transport_identity,
-        )
-    } else {
-        generate_controlled_identity_with_keys(
-            &bundle,
-            &bound.ip().to_string(),
-            bound.port(),
-            &transport_identity,
-        )
-    } {
+    let signed = match identity_for_bind(
+        &ssu2_config,
+        &bundle,
+        &bound.ip().to_string(),
+        bound.port(),
+        &transport_identity,
+    ) {
         Ok(identity) => identity,
         Err(error) => {
             handle.shutdown();
@@ -242,6 +266,7 @@ pub(crate) async fn bind_ssu2_service(
             i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::InvalidState, detail),
         ));
     }
+    log_session_address_form(&base_router_info, bound.ip());
     inspection.publish_ssu2(handle.service().clone());
 
     Ok(Ssu2BindOutcome {
