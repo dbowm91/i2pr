@@ -63,7 +63,7 @@ use i2pr_netdb::{
     DestinationHash, LeaseSet2ValidationContext, LookupPolicy, RouterHash, RouterInfoStoreConfig,
     ValidatedLeaseSet2, ValidatedRouterInfo,
 };
-use i2pr_proto::{Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE, base32_encode};
+use i2pr_proto::{Date, Hash, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE};
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope, Ssu2InboundI2np};
 use i2pr_service_tunnels::{ServiceTunnelSet, StaticAliasTable};
 use i2pr_transport::Deadline;
@@ -78,9 +78,7 @@ use rand_core::{RngCore, SeedableRng};
 use thiserror::Error;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::destination_peers::{
-    DestinationPeerCandidate, select_projected_destination_path_os,
-};
+use crate::destination_peers::{DestinationPeerCandidate, select_projected_destination_path_os};
 use crate::destination_tunnels::{
     DestinationTunnelCoordinator, LeaseStoreIngestOutcome, reply_path_for_inbound_route,
 };
@@ -93,8 +91,7 @@ use crate::exploratory_build::{
 };
 use crate::inbound_dispatch::{self, InboundDispatchOutcome};
 use crate::router_i2np::{
-    Ssu2DaemonHandle, Ssu2DaemonService,
-    generate_controlled_identity, verify_reference_router_info,
+    Ssu2DaemonHandle, Ssu2DaemonService, generate_controlled_identity, verify_reference_router_info,
 };
 use crate::sam::streams::RouterNetworkSummary;
 use crate::service_delivery::{
@@ -102,11 +99,14 @@ use crate::service_delivery::{
 };
 use crate::service_tunnels::{
     DeferredActivationRequest, DestinationProductOperation, EncryptedTargetStatus,
-    InboundOwnerMissClass, RouterNetworkSamProvisioningFailure,
-    ServiceTunnelManager, ServiceTunnelManagerConfig,
+    InboundOwnerMissClass, RouterNetworkSamProvisioningFailure, ServiceTunnelManager,
+    ServiceTunnelManagerConfig,
 };
 
+mod ids;
 mod provision;
+
+pub use ids::{B32Label, SpecId};
 
 /// Per-process tunnel-id allocator for real
 /// per-service Destination tunnel material.
@@ -537,7 +537,7 @@ pub struct ServiceDestinationPublicInfo {
     /// SHA-256 of the canonical public Destination encoding.
     pub destination_hash: [u8; 32],
     /// Canonical `<52-char base32>.b32.i2p` form of the hash.
-    pub destination_b32: String,
+    pub destination_b32: B32Label,
     /// Canonical public Destination base64.
     pub destination_b64: String,
 }
@@ -3144,7 +3144,7 @@ impl ServiceProduct {
         let destination_b64 = self.manager.service_destination_b64(spec_id)?;
         let public_bytes = i2pr_api::sam::base64::decode(&destination_b64, 4096).ok()?;
         let destination_hash = *i2pr_crypto::sha256(&public_bytes).as_bytes();
-        let destination_b32 = format!("{}.b32.i2p", base32_encode(&destination_hash));
+        let destination_b32 = B32Label::from_destination_hash(&destination_hash);
         Some(ServiceDestinationPublicInfo {
             destination_hash,
             destination_b32,

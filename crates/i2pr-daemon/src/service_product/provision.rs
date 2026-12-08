@@ -38,7 +38,7 @@ use crate::service_tunnels::RemoteTargetProjection;
 use crate::tunnel_liveness::TunnelLivenessScheduler;
 
 use super::{
-    Plan212TunnelIdAllocator, ServiceProductError, ServiceProductOptions,
+    Plan212TunnelIdAllocator, ServiceProductError, ServiceProductOptions, SpecId,
     await_destination_build_install, destination_build_dial_authority,
     ensure_selected_peer_session, fresh_message_id, provision_encrypted_service_target,
     publish_service_ls2_for_service, queue_startup_inbound, record_hop_selection,
@@ -46,6 +46,12 @@ use super::{
     resolve_remote_destination_for_service, selected_peer_material, should_retry_bootstrap_build,
     should_retry_inbound_build, wait_for_startup_inbound, wall_ms, wall_secs,
 };
+
+fn parsed_spec_id(runtime_spec_id: &str) -> Result<SpecId, ServiceProductError> {
+    SpecId::parse(runtime_spec_id).map_err(|_| {
+        ServiceProductError::Provisioning(format!("{runtime_spec_id}: invalid spec id"))
+    })
+}
 
 type PendingOutboundBuild = (
     DestinationBuildRequest,
@@ -132,7 +138,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     ) -> Result<(), ServiceProductError> {
         let mut provisioned_destinations = HashSet::new();
         for runtime in runtimes {
-            let spec_id = runtime.spec_id.clone();
+            let spec_id = parsed_spec_id(&runtime.spec_id)?;
             if !provisioned_destinations.insert(runtime.destination_id) {
                 continue;
             }
@@ -144,7 +150,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn provision_one_destination(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
     ) -> Result<(), ServiceProductError> {
         let resolved = self
             .resolve_group_build_targets(spec_id, runtime.destination_id)
@@ -213,7 +219,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
 
     async fn resolve_group_build_targets(
         &mut self,
-        spec_id: &str,
+        spec_id: &SpecId,
         destination_id: i2pr_client::DestinationId,
     ) -> Result<ResolvedGroupBuild, ServiceProductError> {
         self.coordinator.advance_time(wall_ms());
@@ -258,7 +264,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn stage_one_build(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
         build_index: u16,
         resolved: &ResolvedGroupBuild,
         bootstrap_outbound_role_slot: Option<TunnelSlot>,
@@ -335,7 +341,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                     ],
                     [ids[1], ids[2], ids[3]],
                     [ids[2], ids[3], ids[4]],
-                    &spec_id,
+                    spec_id.as_ref(),
                 )
             })
             .transpose()?;
@@ -412,7 +418,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn bootstrap_first_outbound(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
         build_index: u16,
         candidates: &[DestinationPeerCandidate],
         pending_outbound: &mut Vec<PendingOutboundBuild>,
@@ -515,7 +521,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                             ],
                             [retry_ids[1], retry_ids[2], retry_ids[3]],
                             [retry_ids[2], retry_ids[3], retry_ids[4]],
-                            &spec_id,
+                            spec_id.as_ref(),
                         )?;
                         let retry_creator = TunnelId::new(retry_ids[0]).map_err(|_| {
                             ServiceProductError::Provisioning(format!(
@@ -592,7 +598,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn install_inbound_generation(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
         candidates: &[DestinationPeerCandidate],
         bootstrap_outbound_role_slot: Option<TunnelSlot>,
         iteration: BuildIteration,
@@ -678,7 +684,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         ],
                         inbound_receive_layout,
                         inbound_next_layout,
-                        &spec_id,
+                        spec_id.as_ref(),
                     )
                 })
                 .transpose()?;
@@ -947,7 +953,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     fn gate_usable_leases(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
     ) -> Result<(Vec<InboundLeaseSource>, u64), ServiceProductError> {
         let now_secs = wall_secs();
         let (lease_sources, minimum_inbound) = self
@@ -973,7 +979,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn submit_pending_outbound(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
         pending_outbound: Vec<PendingOutboundBuild>,
         bootstrap_outbound_role_slot: Option<TunnelSlot>,
     ) -> Result<Vec<(TunnelSlot, DestinationOutboundRole)>, ServiceProductError> {
@@ -1136,7 +1142,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
     async fn publish_destination_lease_set(
         &mut self,
         runtime: &Arc<crate::service_tunnels::ServiceRuntime>,
-        spec_id: &str,
+        spec_id: &SpecId,
         publication: DestinationLeasePublication,
     ) -> Result<(), ServiceProductError> {
         let DestinationLeasePublication {
@@ -1238,8 +1244,8 @@ impl<'a> ServiceRouterProvisioning<'a> {
         // publication on that lookup would skip every real server.
         let mut published_destinations = std::collections::HashSet::new();
         for runtime in runtimes {
-            let spec_id = runtime.spec_id.clone();
-            if self.manager.spec_is_server(&spec_id) {
+            let spec_id = parsed_spec_id(&runtime.spec_id)?;
+            if self.manager.spec_is_server(spec_id.as_ref()) {
                 if !published_destinations.insert(runtime.destination_id) {
                     continue;
                 }
@@ -1259,7 +1265,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
             }
             // Look up the spec's configured destination reference from
             // the manager's committed specs.
-            let Some(reference) = self.manager.spec_reference_for_service(&spec_id) else {
+            let Some(reference) = self.manager.spec_reference_for_service(spec_id.as_ref()) else {
                 continue;
             };
             // Gate 1 in force: `ServiceTunnelSpec::validate` has
@@ -1287,7 +1293,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         self.destination_tunnels,
                         self.ssu2_handle,
                         runtime.destination_id,
-                        &spec_id,
+                        spec_id.as_ref(),
                         address,
                         self.options,
                     )
