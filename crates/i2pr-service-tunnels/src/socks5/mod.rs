@@ -80,6 +80,6 @@ pub use request::{
     ConnectDestination, PORT_FIELD_LEN, REQUEST_HEADER_LEN, RequestOutcome, RequestParser,
 };
 pub use socks4a::{
-    SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome, Socks4aRequestParser,
-    build_socks4a_reply,
+    SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome, Socks4aReplyCode,
+    Socks4aRequestParser, build_socks4a_reply,
 };

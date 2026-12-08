@@ -817,20 +817,35 @@ pub enum ShortBuildError {
     Protocol(#[from] CodecError),
 }
 
+/// Short-build request vs reply plaintext discriminant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaintextKind {
+    /// Outbound tunnel-build request plaintext.
+    Request,
+    /// Inbound tunnel-build reply plaintext.
+    Reply,
+}
+
+impl PlaintextKind {
+    /// Whether this kind is a reply plaintext buffer.
+    pub const fn is_reply(self) -> bool {
+        matches!(self, Self::Reply)
+    }
+}
+
 /// Decoder/encoder helper exposed for the build cryptography layer.
-pub const fn plaintext_size(is_reply: bool) -> usize {
-    if is_reply {
-        SHORT_REPLY_PLAINTEXT_SIZE
-    } else {
-        SHORT_REQUEST_PLAINTEXT_SIZE
+pub const fn plaintext_size(kind: PlaintextKind) -> usize {
+    match kind {
+        PlaintextKind::Request => SHORT_REQUEST_PLAINTEXT_SIZE,
+        PlaintextKind::Reply => SHORT_REPLY_PLAINTEXT_SIZE,
     }
 }
 
 /// Helper that classifies a plaintext buffer by length.
-pub fn classify_plaintext_kind(input: &[u8]) -> Result<bool, ShortBuildError> {
+pub fn classify_plaintext_kind(input: &[u8]) -> Result<PlaintextKind, ShortBuildError> {
     match input.len() {
-        SHORT_REQUEST_PLAINTEXT_SIZE => Ok(false),
-        SHORT_REPLY_PLAINTEXT_SIZE => Ok(true),
+        SHORT_REQUEST_PLAINTEXT_SIZE => Ok(PlaintextKind::Request),
+        SHORT_REPLY_PLAINTEXT_SIZE => Ok(PlaintextKind::Reply),
         actual => Err(ShortBuildError::PlaintextLength {
             actual,
             expected: 0,
@@ -1180,6 +1195,22 @@ mod tests {
             ShortReplyRecord::new(BuildOptions::empty(), ShortResponseCode::BandwidthRejected);
         let bytes = reply.encode_deterministic_zero_padded();
         assert_eq!(bytes[SHORT_REPLY_PLAINTEXT_SIZE - 1], 30);
+    }
+
+    #[test]
+    fn plaintext_kind_classifies_by_length() {
+        let request = [0_u8; SHORT_REQUEST_PLAINTEXT_SIZE];
+        let reply = [0_u8; SHORT_REPLY_PLAINTEXT_SIZE];
+        assert_eq!(
+            classify_plaintext_kind(&request).expect("request"),
+            PlaintextKind::Request
+        );
+        assert_eq!(
+            classify_plaintext_kind(&reply).expect("reply"),
+            PlaintextKind::Reply
+        );
+        assert_eq!(plaintext_size(PlaintextKind::Request), SHORT_REQUEST_PLAINTEXT_SIZE);
+        assert_eq!(plaintext_size(PlaintextKind::Reply), SHORT_REPLY_PLAINTEXT_SIZE);
     }
 
     /// The production RNG-padded request encoder

@@ -49,6 +49,25 @@ pub const SOCKS4A_GRANTED: u8 = 90;
 /// SOCKS4a rejected reply code.
 pub const SOCKS4A_REJECTED: u8 = 91;
 
+/// Typed SOCKS4a terminal reply code (granted vs rejected).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Socks4aReplyCode {
+    /// `CD = 90` — connection granted.
+    Granted,
+    /// `CD = 91` — connection rejected.
+    Rejected,
+}
+
+impl Socks4aReplyCode {
+    /// Wire `CD` byte for this reply.
+    pub const fn wire_byte(self) -> u8 {
+        match self {
+            Self::Granted => SOCKS4A_GRANTED,
+            Self::Rejected => SOCKS4A_REJECTED,
+        }
+    }
+}
+
 /// Typed terminal outcome of a SOCKS4a CONNECT request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Socks4aOutcome {
@@ -71,13 +90,17 @@ pub enum Socks4aOutcome {
 }
 
 /// Builds one bounded SOCKS4a reply. Never echoes request bytes.
-pub fn build_socks4a_reply(granted: bool) -> [u8; SOCKS4A_REPLY_LEN] {
-    let code = if granted {
-        SOCKS4A_GRANTED
-    } else {
-        SOCKS4A_REJECTED
-    };
-    [0x00, code, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+pub fn build_socks4a_reply(code: Socks4aReplyCode) -> [u8; SOCKS4A_REPLY_LEN] {
+    [
+        0x00,
+        code.wire_byte(),
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+    ]
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -451,11 +474,11 @@ mod tests {
     #[test]
     fn reply_shape_is_bounded_neutral() {
         assert_eq!(
-            build_socks4a_reply(true),
+            build_socks4a_reply(Socks4aReplyCode::Granted),
             [0x00, SOCKS4A_GRANTED, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(
-            build_socks4a_reply(false),
+            build_socks4a_reply(Socks4aReplyCode::Rejected),
             [0x00, SOCKS4A_REJECTED, 0, 0, 0, 0, 0, 0]
         );
     }

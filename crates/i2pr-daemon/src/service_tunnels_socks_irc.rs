@@ -111,7 +111,9 @@ pub async fn run_socks_irc_connection(
     {
         if via_socks4a {
             let _ = stream
-                .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                    i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                ))
                 .await;
         } else {
             let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -127,7 +129,9 @@ pub async fn run_socks_irc_connection(
         Err(_error) => {
             if via_socks4a {
                 let _ = stream
-                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                    i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                ))
                     .await;
             } else {
                 let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -154,7 +158,9 @@ pub async fn run_socks_irc_connection(
         Err(_error) => {
             if via_socks4a {
                 let _ = stream
-                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                    i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                ))
                     .await;
             } else {
                 let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -187,7 +193,9 @@ pub async fn run_socks_irc_connection(
     }
     if via_socks4a {
         if stream
-            .write_all(&i2pr_service_tunnels::build_socks4a_reply(true))
+            .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                i2pr_service_tunnels::Socks4aReplyCode::Granted,
+            ))
             .await
             .is_err()
         {

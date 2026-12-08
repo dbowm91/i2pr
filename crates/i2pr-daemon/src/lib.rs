@@ -78,6 +78,7 @@ pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
 mod ssu2_bind;
+mod ssu2_timers;
 pub mod ssu2_introducer;
 pub mod ssu2_qualification_export;
 pub mod ssu2_qualification_receipts;
@@ -114,7 +115,7 @@ use i2pr_netdb::{
 use i2pr_netdb_persist::{ReseedIngestLimits, ReseedIngestor};
 use i2pr_proto::Date;
 use i2pr_runtime::{ServiceClassification, ServiceName, ServiceSpec};
-use i2pr_storage::{IdentityStore, Ssu2TransportIdentityStore};
+use i2pr_storage::IdentityStore;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{SeedableRng, TryRngCore};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -2685,8 +2686,6 @@ fn register_netdb_participation_service(
     Ok(())
 }
 
-/// Bounded normal-path evaluation period.
-const NORMAL_FLOODFILL_EVALUATION_PERIOD: Duration = Duration::from_secs(30);
 /// Serving-NetDB record age ceiling for the normal path (mirrors the
 /// controlled coordinator default).
 const NORMAL_FLOODFILL_MAX_RECORD_AGE_MS: u64 = 60 * 60 * 1000;
@@ -4288,20 +4287,11 @@ fn register_ssu2_service(
                     } else {
                         None
                     };
-                    let mut evaluation = tokio::time::interval(
-                        NORMAL_FLOODFILL_EVALUATION_PERIOD,
-                    );
-                    evaluation
-                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut group_tick = tokio::time::interval(Duration::from_millis(250));
-                    group_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    // The relay handoff drain tick. The runtime's
-                    // relay channel is bounded at
-                    // `max_inbound_relay_queue` (default 16); the tick
-                    // bounds how long a relay block waits for the
-                    // introducer (Bob) role owner.
-                    let mut relay_tick = tokio::time::interval(Duration::from_millis(100));
-                    relay_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let crate::ssu2_timers::Ssu2PumpTimers {
+                        mut evaluation,
+                        mut group_tick,
+                        mut relay_tick,
+                    } = crate::ssu2_timers::Ssu2PumpTimers::new();
                     // The publication has its **own task**, and
                     // this loop holds **none** of the publication's state.
                     // The only thing that crosses the boundary is the
@@ -5096,9 +5086,8 @@ fn register_ssu2_service(
                             }
                         }
                     };
-                    let mut receipt_export_tick = tokio::time::interval(Duration::from_millis(500));
-                    receipt_export_tick
-                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut receipt_export_tick =
+                        crate::ssu2_timers::Ssu2PumpTimers::receipt_export_tick();
                     if request_driven_lookup_probe_enabled {
                         tracing::info!("controlled request-driven NTCP2 lookup worker scheduled");
                         spawn_controlled_request_driven_lookup(

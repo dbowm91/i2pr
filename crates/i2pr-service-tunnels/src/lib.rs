@@ -93,7 +93,8 @@ pub use outproxy::{
 pub use socks5::{
     ConnectDestination, ConnectPortPolicy, GreetingOutcome, GreetingParser, RequestOutcome,
     RequestParser, SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome,
-    Socks4aRequestParser, Socks5ClientOptions, Socks5Error, Socks5ErrorKind, Socks5Limits,
+    Socks4aReplyCode, Socks4aRequestParser, Socks5ClientOptions, Socks5Error, Socks5ErrorKind,
+    Socks5Limits,
     Socks5ReplyCode, build_reply as build_socks5_reply,
     build_reply_from_code as build_socks5_reply_from_code, build_socks4a_reply,
 };

@@ -38,7 +38,7 @@ use i2pr_runtime::CancellationToken;
 use i2pr_service_tunnels::{
     ConnectDestination, GreetingOutcome, GreetingParser, ProxyCredentials, RequestOutcome,
     RequestParser, Socks4aOutcome, Socks4aRequestParser, Socks5ClientOptions, Socks5Error,
-    Socks5ErrorKind, Socks5Limits, build_socks4a_reply, build_socks5_reply,
+    Socks4aReplyCode, Socks5ErrorKind, Socks5Limits, build_socks4a_reply, build_socks5_reply,
     build_socks5_reply_from_code,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -542,7 +542,9 @@ async fn negotiate_socks4a(
             leftover,
         } => (destination, leftover),
         Socks4aOutcome::Rejected => {
-            let _ = stream.write_all(&build_socks4a_reply(false)).await;
+            let _ = stream
+                .write_all(&build_socks4a_reply(Socks4aReplyCode::Rejected))
+                .await;
             let _ = stream.shutdown().await;
             return Err(Socks5ConnectionOutcome::Forbidden);
         }
@@ -568,8 +570,11 @@ where
 
 /// Writes one bounded SOCKS4a reply (8 bytes, never echoes
 /// request state).
-async fn write_socks4a_reply(stream: &mut TcpStream, granted: bool) -> std::io::Result<()> {
-    if let Err(error) = stream.write_all(&build_socks4a_reply(granted)).await {
+async fn write_socks4a_reply(
+    stream: &mut TcpStream,
+    code: Socks4aReplyCode,
+) -> std::io::Result<()> {
+    if let Err(error) = stream.write_all(&build_socks4a_reply(code)).await {
         debug!(error = %error, "socks4a reply write failed");
     }
     Ok(())
@@ -586,7 +591,7 @@ pub async fn reject_socks_request(
     code: i2pr_service_tunnels::Socks5ReplyCode,
 ) {
     if via_socks4a {
-        let _ = write_socks4a_reply(stream, false).await;
+        let _ = write_socks4a_reply(stream, Socks4aReplyCode::Rejected).await;
     } else {
         let reply = build_socks5_reply(code);
         let _ = write_reply(stream, reply).await;
@@ -1037,7 +1042,7 @@ pub async fn run_socks5_connection(
         }
     };
     if via_socks4a {
-        if let Err(error) = write_socks4a_reply(&mut stream, true).await {
+        if let Err(error) = write_socks4a_reply(&mut stream, Socks4aReplyCode::Granted).await {
             debug!(error = %error, "socks4a success reply write failed");
             terminate_streaming(
                 &manager,

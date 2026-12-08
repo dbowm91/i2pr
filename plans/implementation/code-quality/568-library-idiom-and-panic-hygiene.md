@@ -94,8 +94,9 @@ section does not move the plan's status.
   `UnknownProfileLabel`, `Display` and `FromStr`; `profile_store.rs` parses through them.
   `SamVersion` gained `core::str::FromStr` and lost `render()`; `from_str_matches_display`
   covers the round-trip. `bool_label`/`parse_bool` stay because the wire text is `0`/`1`,
-  not `true`/`false`. `PlaintextKind` and `build_socks4a_reply`'s `granted: bool` are not
-  done.
+  not `true`/`false`.
+- **WP4 progress.** `PlaintextKind` replaces bool returns/params on `plaintext_size` and
+  `classify_plaintext_kind`; `Socks4aReplyCode` replaces `build_socks4a_reply(granted: bool)`.
 - **WP5 is partial.** `floodfill_role.rs` has `parse_ssu2_fields`,
   `has_ssu2_option_vocabulary` and `parse_ssu2_introducer_fields`; the validators call them
   instead of repeating the prologue.
@@ -106,8 +107,8 @@ section does not move the plan's status.
   (`8efc10c4`).
 - **WP1 note.** A raw `rg` count over `crates/{netdb,client,tunnel,api,proto}/src` still mixes
   production and test modules; category A/B/C classification remains open work.
-- **Remaining:** WP1 (classified panic census), remaining WP2 sweep, `PlaintextKind`/SOCKS4a in
-  WP4, WP7 (category-B conversion) and WP8 (deny lint).
+- **Remaining:** WP1 (classified panic census), remaining WP2 sweep, WP7 (category-B conversion)
+  and WP8 (deny lint).
 
 ## Failure, cancellation, restart, contention
 
