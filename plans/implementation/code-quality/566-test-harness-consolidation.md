@@ -125,6 +125,18 @@ Owner-infrastructure checks that share helper text but pin different `OWNER_MODU
 
 - **Remaining:** closure with full diffstat and test counts.
 
+## Closure correction (2026-12-08)
+
+`b0ea1580` marked this plan closed and refreshed one Plan 546 digest, in
+`ssu2_only_reachability_boundary.rs` only. The same WP3/WP4 edits had moved
+four other predecessor digests (`exploratory_driver_boundary.rs`,
+`publication_bound_address_boundary.rs`, `ssu2_relay_requester_boundary.rs`,
+`ssu2_relay_target_boundary.rs`). Refreshing those constants re-hashes files
+that are themselves byte-pinned, so the correction restores the four guards
+to the bytes the pins name and reverts the one-sided digest refresh. The
+unpinned `\n    false\n` probes and the unpinned gate-arm deletion stay.
+The authoritative account is `plans/closure/code-quality/566-status.md`.
+
 ## Failure, cancellation, restart, contention
 
 Each extraction is mechanical and independently revertible. If a boundary test's own source is

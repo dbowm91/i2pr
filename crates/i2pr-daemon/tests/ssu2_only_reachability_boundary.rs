@@ -74,7 +74,7 @@ const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "47c8396e254bb50e71491a729714110203450c332f2a186c65aae0aa6509ea77";
+    "ec7ddc4eebe65ea37b0293f3105a3b4bf8c5f88eb2ad0fb3e008c09fc72022b9";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
