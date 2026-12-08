@@ -74,7 +74,7 @@ live tree, after:                comment-hygiene: clean                     exit
 - The self-test's empty-Rust arm, empty-script arm and populated pass.
 - The append-only property of the two addenda: `git show --numstat` reports +23/−0 and
   +20/−0.
-- The roadmap's three state lines agree on four closed and four open.
+- The roadmap's three state lines agree on five closed and three open.
 - `check-outproxy-request-path.sh` is still green after the doc edits.
 
 ## Verification

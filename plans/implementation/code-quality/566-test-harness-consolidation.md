@@ -89,7 +89,7 @@ plan's status.
   the one `scripts/check-comment-hygiene.py` names in `PINNED_FILES`.
 - **WP2 is complete.** `crates/i2pr-daemon/tests/support/boundary_scan.rs` is the single
   scanner module, included by path. `df23534f` changed 39 files, removing 5,061 net lines.
-- **WP1 is partial.** 23 integration-test `temp_data_dir` copies were removed and the helper
+- **WP1 is partial.** 22 integration-test `temp_data_dir` copies were removed and the helper
   now lives in `crates/i2pr-daemon/tests/support/fixtures.rs`; `d17916f1` changed 22 files,
   removing 156 net lines. The module also defines `ephemeral_destination`, but the five
   `service_tunnel_*_product.rs` tests still define their own and do not use it;
