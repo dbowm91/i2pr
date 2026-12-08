@@ -79,6 +79,34 @@ None. Test code plus testkit helpers.
    `i2pr-testkit`; source scanners live in the test-support module; do not paste a scanner into a
    new boundary test.
 
+## Progress (2026-12-08)
+
+Recorded by Plan 569 from the audit of the committed work; this section does not move the
+plan's status.
+
+- **WP0 is complete.** The pin census found every raw byte pin inside
+  `crates/i2pr-daemon/tests/*.rs`; no pin exists outside that directory. The pinned set is
+  the one `scripts/check-comment-hygiene.py` names in `PINNED_FILES`.
+- **WP2 is complete.** `crates/i2pr-daemon/tests/support/boundary_scan.rs` is the single
+  scanner module, included by path. `df23534f` changed 39 files, removing 5,061 net lines.
+- **WP1 is partial.** 23 integration-test `temp_data_dir` copies were removed and the helper
+  now lives in `crates/i2pr-daemon/tests/support/fixtures.rs`; `d17916f1` changed 22 files,
+  removing 156 net lines. The module also defines `ephemeral_destination`, but the five
+  `service_tunnel_*_product.rs` tests still define their own and do not use it;
+  `service_tunnel_spec` was not extracted. Six `#[cfg(test)]` `temp_data_dir` copies remain
+  in `crates/i2pr-daemon/src/service_tunnels.rs`, where the integration-test module cannot
+  be included.
+- **WP1 is amended.** `ephemeral_destination` and `service_tunnel_spec` carry
+  `i2pr-client` and `i2pr-service-tunnels` types, and `i2pr-testkit`'s dependency allowlist
+  (`scripts/check-dependency-direction.sh`) does not include those crates. Widening it is a
+  trust-boundary change this polish plan must not make, so both stay test-local.
+  `temp_data_dir` stays with its daemon-test consumers instead of adding an `i2pr-testkit`
+  dev-dependency for one helper; it moves to the testkit if a second crate needs it.
+- **Acceptance criterion 5 is amended:** `i2pr-testkit` gains no helper in this plan; each
+  scanner and each fixture helper the tree uses has one definition per compilation unit.
+- **Remaining:** finish WP1 (migrate or delete the unused `ephemeral_destination` copy),
+  WP3 (twin tests), WP4 (weak assertions), WP5 (the `CONTRIBUTING.md` paragraph).
+
 ## Failure, cancellation, restart, contention
 
 Each extraction is mechanical and independently revertible. If a boundary test's own source is

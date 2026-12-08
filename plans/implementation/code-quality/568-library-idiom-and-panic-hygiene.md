@@ -76,6 +76,32 @@ Typed errors, enums, `FromStr`/`Display` impls, by-value flow, and panic reclass
    to a crate's `lib.rs` only when its category-A remainder is zero or carries ≤5 documented
    `#[allow]`s; otherwise record the remaining count and why.
 
+## Progress (2026-12-08)
+
+Recorded by Plan 569 from the audit of the committed work (`af45d892`, 14 files); this
+section does not move the plan's status.
+
+- **WP2 is partial.** `UnsolicitedStoreError::Decompression` now carries
+  `DecompressionError` through `#[from]`, with a new `DecompressedTooLarge { size, ceiling }`
+  variant; `rejects_empty_compressed_payload_with_typed_source` covers it.
+  `TransitBandwidthParseError::BuildOptions(String)` and the wider
+  `to_string()`/`format!("{error:?}")` sweep are not done.
+- **WP3 is partial.** `EciesPayload::into_blocks` (`crates/i2pr-proto/src/ecies_payload.rs`)
+  lets `decode_decrypted_payload` consume the payload without cloning;
+  `encode_garlic_clove_payload` and `encode_new_session_payload` take `GarlicCloveBlock` by
+  value. `process_obep_records` and the larger clone audit are not done.
+- **WP4 and WP6 are partial.** `ProfileTier` and `ProfileState` gained
+  `UnknownProfileLabel`, `Display` and `FromStr`; `profile_store.rs` parses through them.
+  `SamVersion` gained `core::str::FromStr` and lost `render()`; `from_str_matches_display`
+  covers the round-trip. `bool_label`/`parse_bool` stay because the wire text is `0`/`1`,
+  not `true`/`false`. `PlaintextKind` and `build_socks4a_reply`'s `granted: bool` are not
+  done.
+- **WP5 is partial.** `floodfill_role.rs` has `parse_ssu2_fields`,
+  `has_ssu2_option_vocabulary` and `parse_ssu2_introducer_fields`; the validators call them
+  instead of repeating the prologue.
+- **Remaining:** WP1 (the panic census), the rest of WP2 and WP3, the `bool`/enum work in
+  WP4, WP7 (category-B conversion) and WP8 (the deny lint).
+
 ## Failure, cancellation, restart, contention
 
 Each crate is independent. A typed-error conversion that changes a `Display` string used by a
