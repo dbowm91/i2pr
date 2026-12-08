@@ -69,7 +69,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN506_GUARD,
-        "f046c16e5933b5da2b2e340d6492eaf01debb8b4f6d9437d1d4f0d586edc9643",
+        "eb74ef189cee2ca2c4e73cb2c8a73c061e52a886531f9914fd003d351d4ac4d8",
     ),
     (
         PLAN507_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "00d867382608e02dbe75c4c9ad38522b3b3a48d3b40ecd6f7910e4df49c2513a",
+        "fa5fb8471172d7d56d09c3ffbcbd311d9eed88e89f46be56580130de4379951f",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "7f7d8feeeeb33ff80ca21987839b8b47b7c2c6ce863538bc26d64360c3f222fc",
+        "20c61d65e48160fd4a9c3195f5f86e4b2b1abaa637abb4e6897526c47c7a40db",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "48018fcd7dc7b5c77f1cedba16c3e4f2e06bc86360af359d488252454c57f596",
+        "65d78a53d075917399da0aeaa315b11a76a952ea5e3e413cee19f5ccf6b0dd82",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "e65f26670b8923b191ed1ca5e823193a614bc4b271bb293255054961797bed01",
+        "7f12f24f19c54cdd961de55a76665f4a0c5c20c7cf9cddd6d9484b9c554be2ea",
     ),
     (
         PLAN503_GUARD,

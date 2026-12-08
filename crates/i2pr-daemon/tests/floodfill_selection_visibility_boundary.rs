@@ -67,7 +67,7 @@ const PLAN506_LANE_SHA256: &str =
     "ffabd287ec94cdcd044e58784b97dd5ae9f920ce016627d2792f87801b5ef28f";
 /// PLAN506_GUARD, byte for byte.
 const PLAN506_GUARD_SHA256: &str =
-    "f046c16e5933b5da2b2e340d6492eaf01debb8b4f6d9437d1d4f0d586edc9643";
+    "eb74ef189cee2ca2c4e73cb2c8a73c061e52a886531f9914fd003d351d4ac4d8";
 /// PLAN507_LANE, byte for byte.
 const PLAN507_LANE_SHA256: &str =
     "709ec1b47e731bd71edb7ca65f4ef889e4695f36cf5a012cf7d70b5ceae2c5da";
