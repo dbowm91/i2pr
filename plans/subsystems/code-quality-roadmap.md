@@ -122,4 +122,4 @@ with no plan-state mirrors; `check-tooling-inventory.py` and the routine floor g
 
 ## 12. Milestone status summary
 
-Registered 8; active 0; closed 6 (562–566, 569); open 2 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain; 568 partial — census landed and Category B = 0, closure remain).
+Registered 8; active 0; closed 6 (562–566, 569); open 2 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain; 568 partial — census at `568-panic-census.md` is A 79 / B 18 / C 4903, category-B conversion remains).
