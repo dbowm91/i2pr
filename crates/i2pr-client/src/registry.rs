@@ -37,7 +37,8 @@ use crate::message::{
     BoundedPayloadQueue, DestinationPayload, PayloadError, QueuedOutbound, RoutingUnavailable,
 };
 use crate::pool::{
-    BuildFailureDisposition, DestinationPoolError, DestinationTunnelPool, InboundLeaseSource,
+    BuildFailureDisposition, DestinationPoolError, DestinationPoolRegisterError,
+    DestinationTunnelPool, InboundLeaseSource,
 };
 
 /// Deterministic destination lifecycle state.
@@ -548,9 +549,9 @@ impl DestinationRuntime {
             crate::identity::DestinationOwnership::ClientOwned
         ) {
             return Err(DestinationRuntimeError::Pool(
-                DestinationPoolError::Register(
-                    "zero-hop routes require a client-owned destination".to_owned(),
-                ),
+                DestinationPoolError::Register(DestinationPoolRegisterError::from(
+                    "zero-hop routes require a client-owned destination",
+                )),
             ));
         }
         let inbound = i2pr_tunnel::LocalZeroHopInbound::new(
@@ -560,7 +561,7 @@ impl DestinationRuntime {
             lifetime_seconds,
         )
         .map_err(|error| {
-            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.to_string()))
+            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.into()))
         })?;
         let outbound = i2pr_tunnel::LocalZeroHopOutbound::new(
             outbound_route_id,
@@ -568,7 +569,7 @@ impl DestinationRuntime {
             lifetime_seconds,
         )
         .map_err(|error| {
-            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.to_string()))
+            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.into()))
         })?;
         let inbound_slot = self
             .pool

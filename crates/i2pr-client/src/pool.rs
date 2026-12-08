@@ -14,8 +14,8 @@ use i2pr_proto::Hash;
 use i2pr_tunnel::pool::ActivationError;
 use i2pr_tunnel::{
     BoundedTunnelPool, EstablishedMaterial, EstablishedTunnel, LocalZeroHopInbound,
-    LocalZeroHopOutbound, RegisterError, RegisterOutcome, TunnelDirection, TunnelId, TunnelSlot,
-    TunnelState,
+    LocalZeroHopOutbound, PoolFullError, RegisterError, RegistrationError, RegisterOutcome,
+    TunnelDirection, TunnelId, TunnelSlot, TunnelState, ZeroHopError,
 };
 
 use crate::config::{DestinationConfig, DestinationConfigError};
@@ -168,7 +168,7 @@ impl DestinationTunnelPool {
     ) -> Result<TunnelSlot, DestinationPoolError> {
         if !entry.is_usable(now_seconds) {
             return Err(DestinationPoolError::Register(
-                "zero-hop inbound already expired".to_owned(),
+                DestinationPoolRegisterError::from("zero-hop inbound already expired"),
             ));
         }
         // Duplicate tunnel id is idempotent.
@@ -182,7 +182,9 @@ impl DestinationTunnelPool {
         for registration in self.inner.inbound_registrations() {
             if registration.tunnel_id() == entry.receive_tunnel() {
                 return Err(DestinationPoolError::Register(
-                    "zero-hop tunnel id aliases an active remote route".to_owned(),
+                    DestinationPoolRegisterError::from(
+                        "zero-hop tunnel id aliases an active remote route",
+                    ),
                 ));
             }
         }
@@ -190,7 +192,7 @@ impl DestinationTunnelPool {
             self.inner.inbound_len() + usize::from(self.zero_hop_inbound.is_some() as u8);
         if combined >= usize::from(self.config.inbound_target()) {
             return Err(DestinationPoolError::Register(
-                "destination inbound pool full".to_owned(),
+                DestinationPoolRegisterError::from("destination inbound pool full"),
             ));
         }
         let slot = self.alloc_zero_hop_slot();
@@ -214,7 +216,7 @@ impl DestinationTunnelPool {
     ) -> Result<TunnelSlot, DestinationPoolError> {
         if !entry.is_usable(now_seconds) {
             return Err(DestinationPoolError::Register(
-                "zero-hop outbound already expired".to_owned(),
+                DestinationPoolRegisterError::from("zero-hop outbound already expired"),
             ));
         }
         if let Some((slot, existing)) = &self.zero_hop_outbound
@@ -227,7 +229,7 @@ impl DestinationTunnelPool {
             self.inner.outbound_len() + usize::from(self.zero_hop_outbound.is_some() as u8);
         if combined >= usize::from(self.config.outbound_target()) {
             return Err(DestinationPoolError::Register(
-                "destination outbound pool full".to_owned(),
+                DestinationPoolRegisterError::from("destination outbound pool full"),
             ));
         }
         let slot = self.alloc_zero_hop_slot();
@@ -683,6 +685,44 @@ impl DestinationTunnelPool {
     }
 }
 
+/// Rejection detail surfaced through [`DestinationPoolError::Register`].
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+pub enum DestinationPoolRegisterError {
+    /// Pool-specific ad hoc rejection text.
+    #[error("{0}")]
+    Message(String),
+    /// Zero-hop construction rejected the entry.
+    #[error("{0}")]
+    ZeroHop(#[from] ZeroHopError),
+    /// The shared pool is at capacity for the requested direction.
+    #[error("{0}")]
+    PoolFull(#[from] PoolFullError),
+    /// The registration failed validation before the pool accepted it.
+    #[error("{0}")]
+    InvalidRegistration(#[from] RegistrationError),
+}
+
+impl From<RegisterError> for DestinationPoolRegisterError {
+    fn from(error: RegisterError) -> Self {
+        match error {
+            RegisterError::Full { kind, .. } => Self::PoolFull(kind),
+            RegisterError::Invalid(inner) => Self::InvalidRegistration(inner),
+        }
+    }
+}
+
+impl From<&'static str> for DestinationPoolRegisterError {
+    fn from(message: &'static str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl From<String> for DestinationPoolRegisterError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
 /// Typed destination pool failures.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -702,15 +742,12 @@ pub enum DestinationPoolError {
     },
     /// The bounded pool rejected the registration.
     #[error("destination pool registration rejected: {0}")]
-    Register(String),
+    Register(#[from] DestinationPoolRegisterError),
 }
 
 impl From<RegisterError> for DestinationPoolError {
     fn from(error: RegisterError) -> Self {
-        match error {
-            RegisterError::Full { kind, .. } => Self::Register(format!("{kind}")),
-            RegisterError::Invalid(inner) => Self::Register(format!("{inner}")),
-        }
+        Self::Register(error.into())
     }
 }
 
@@ -828,6 +865,14 @@ mod tests {
         let slot = pool.inbound_lease_sources(0)[0].slot();
         assert!(pool.mark_failed(slot));
         assert_eq!(pool.inbound_lease_covering_count(0), 0);
+    }
+
+    #[test]
+    fn destination_pool_register_error_variants_are_typed() {
+        assert!(matches!(
+            DestinationPoolRegisterError::from(ZeroHopError::ZeroTunnelId),
+            DestinationPoolRegisterError::ZeroHop(ZeroHopError::ZeroTunnelId)
+        ));
     }
 
     #[test]

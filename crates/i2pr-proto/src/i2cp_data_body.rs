@@ -228,7 +228,7 @@ pub enum I2cpDataBodyDecodeError {
     },
     /// The deflate stream failed to decompress (malformed or
     /// truncated deflate data as reported by the inflater).
-    DecompressionFailed(String),
+    DeflateIo(std::io::Error),
     /// A codec error from the underlying length/structure codec.
     Codec(CodecError),
 }
@@ -280,8 +280,8 @@ impl core::fmt::Display for I2cpDataBodyDecodeError {
                 formatter,
                 "I2CP Data body stored-block header byte {observed:#04x} is not 0x01"
             ),
-            Self::DecompressionFailed(detail) => {
-                write!(formatter, "I2CP Data body deflate error: {detail}")
+            Self::DeflateIo(error) => {
+                write!(formatter, "I2CP Data body deflate error: {error:?}")
             }
             Self::Codec(error) => write!(formatter, "I2CP Data body codec: {error}"),
         }
@@ -289,6 +289,12 @@ impl core::fmt::Display for I2cpDataBodyDecodeError {
 }
 
 impl std::error::Error for I2cpDataBodyDecodeError {}
+
+impl From<std::io::Error> for I2cpDataBodyDecodeError {
+    fn from(error: std::io::Error) -> Self {
+        Self::DeflateIo(error)
+    }
+}
 
 /// Errors surfaced by [`encode_i2cp_data_body`].
 #[derive(Debug)]
@@ -515,9 +521,7 @@ pub fn decode_i2cp_data_body(input: &[u8]) -> Result<I2cpDataBody, I2cpDataBodyD
                 if error.kind() == std::io::ErrorKind::UnexpectedEof {
                     return Err(I2cpDataBodyDecodeError::Truncated);
                 }
-                return Err(I2cpDataBodyDecodeError::DecompressionFailed(format!(
-                    "{error:?}"
-                )));
+                return Err(I2cpDataBodyDecodeError::DeflateIo(error));
             }
         }
     }
@@ -627,6 +631,15 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deflate_io_failure_is_typed() {
+        let source = std::io::Error::new(std::io::ErrorKind::InvalidData, "bad deflate");
+        assert!(matches!(
+            I2cpDataBodyDecodeError::from(source),
+            I2cpDataBodyDecodeError::DeflateIo(_)
+        ));
+    }
 
     #[test]
     fn round_trip_for_each_protocol_recovers_original_payload() {

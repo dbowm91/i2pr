@@ -141,13 +141,48 @@ impl core::fmt::Display for InboundDispatchOutcome {
     }
 }
 
+/// Typed codec failures surfaced through [`InboundDispatchError::Codec`].
+#[derive(Debug, Eq, PartialEq)]
+pub enum InboundDispatchCodecFailure {
+    /// The standard I2NP decoder rejected the bytes.
+    I2np(i2pr_proto::CodecError),
+    /// The ECIES message decoder rejected the bytes.
+    Ecies(i2pr_crypto::EciesError),
+    /// Ad hoc dispatch rejection text.
+    Detail(String),
+}
+
+impl core::fmt::Display for InboundDispatchCodecFailure {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::I2np(error) => write!(formatter, "{error:?}"),
+            Self::Ecies(error) => write!(formatter, "{error:?}"),
+            Self::Detail(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for InboundDispatchCodecFailure {}
+
+impl From<i2pr_proto::CodecError> for InboundDispatchCodecFailure {
+    fn from(error: i2pr_proto::CodecError) -> Self {
+        Self::I2np(error)
+    }
+}
+
+impl From<i2pr_crypto::EciesError> for InboundDispatchCodecFailure {
+    fn from(error: i2pr_crypto::EciesError) -> Self {
+        Self::Ecies(error)
+    }
+}
+
 /// Typed inbound dispatch failures.
 #[derive(Debug)]
 pub enum InboundDispatchError {
     /// The supplied envelope is not an I2NP `Garlic` message.
     NotGarlic,
     /// The I2NP codec rejected the envelope bytes.
-    Codec(String),
+    Codec(InboundDispatchCodecFailure),
     /// The encrypted envelope is shorter than the smallest valid
     /// ECIES message.
     EnvelopeTooShort {
@@ -189,7 +224,7 @@ impl core::fmt::Display for InboundDispatchError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::NotGarlic => formatter.write_str("envelope is not an I2NP Garlic body"),
-            Self::Codec(message) => write!(formatter, "I2NP codec: {message}"),
+            Self::Codec(failure) => write!(formatter, "I2NP codec: {failure}"),
             Self::EnvelopeTooShort { actual, minimum } => write!(
                 formatter,
                 "encrypted envelope too short: {actual} bytes, minimum {minimum}"
@@ -220,9 +255,15 @@ impl core::fmt::Display for InboundDispatchError {
 
 impl std::error::Error for InboundDispatchError {}
 
+impl From<InboundDispatchCodecFailure> for InboundDispatchError {
+    fn from(failure: InboundDispatchCodecFailure) -> Self {
+        Self::Codec(failure)
+    }
+}
+
 impl From<CodecError> for InboundDispatchError {
     fn from(error: CodecError) -> Self {
-        Self::Codec(format!("{error:?}"))
+        Self::Codec(error.into())
     }
 }
 
@@ -397,8 +438,8 @@ impl DestinationDispatcher {
             }));
         }
         if self.destinations.contains_key(&destination) {
-            return Err(InboundDispatchError::Codec(format!(
-                "destination {destination:?} already registered"
+            return Err(InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
+                format!("destination {destination:?} already registered"),
             )));
         }
         self.destinations
@@ -456,7 +497,7 @@ impl DestinationDispatcher {
         };
         if bytes.is_empty() {
             return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                "empty Garlic payload".to_owned(),
+                InboundDispatchCodecFailure::Detail("empty Garlic payload".to_owned()),
             ));
         }
         let classified = session.classify(&bytes);
@@ -469,7 +510,7 @@ impl DestinationDispatcher {
                     Ok(m) => m,
                     Err(error) => {
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            format!("{error:?}"),
+                            error.into(),
                         ));
                     }
                 };
@@ -507,7 +548,7 @@ impl DestinationDispatcher {
                     Ok(m) => m,
                     Err(error) => {
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            format!("{error:?}"),
+                            error.into(),
                         ));
                     }
                 };
@@ -543,7 +584,9 @@ impl DestinationDispatcher {
                                 minimum,
                             }) => InboundDispatchError::EnvelopeTooShort { actual, minimum },
                             _ => InboundDispatchError::Codec(
-                                "unclassified garlic envelope rejected".to_owned(),
+                                InboundDispatchCodecFailure::Detail(
+                                    "unclassified garlic envelope rejected".to_owned(),
+                                ),
                             ),
                         });
                     }
@@ -899,6 +942,24 @@ mod tests {
         let released = dispatcher.unregister_destination(destination);
         assert_eq!(released, 0);
         assert_eq!(dispatcher.destination_count(), 0);
+    }
+
+    #[test]
+    fn inbound_dispatch_codec_failure_variants_are_typed() {
+        use i2pr_proto::CodecError;
+
+        assert!(matches!(
+            InboundDispatchCodecFailure::from(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            }),
+            InboundDispatchCodecFailure::I2np(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            })
+        ));
     }
 
     #[test]

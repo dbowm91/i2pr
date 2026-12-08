@@ -62,8 +62,8 @@ use crate::build_crypto::{
     NoiseRequestState, ValidatedRecordSlot, derive_layer_keys,
 };
 use crate::data::{
-    DeliveryInstruction, FragmentDelivery, TunnelMessageBuilder, TunnelMessageParser,
-    TunnelPayloadHeader,
+    DeliveryInstruction, FragmentDelivery, TunnelMessageBuilder, TunnelMessageError,
+    TunnelMessageParser, TunnelPayloadHeader,
 };
 use crate::fragment::{BoundedReassembler, ReassemblyError, ReassemblyKey, TunnelFragment};
 use crate::identity::{TunnelId, TunnelPeer};
@@ -1105,8 +1105,17 @@ pub enum TransitDataFatalError {
     #[error("transit data-plane RNG unavailable")]
     RandomnessUnavailable,
     /// Tunnel message framing rejected a recovered plaintext.
-    #[error("transit tunnel message builder failed: {0}")]
-    TunnelMessage(String),
+    #[error("transit tunnel message builder failed: {0:?}")]
+    TunnelMessage(#[from] TunnelMessageError),
+    /// Nested standard I2NP encode failed before tunnel framing.
+    #[error("transit tunnel message builder failed: nested-encode: {0:?}")]
+    TunnelMessageNestedEncode(#[from] i2pr_proto::CodecError),
+    /// The IBGW gateway carried a zero tunnel id.
+    #[error("transit tunnel message builder failed: ibgw zero tunnel id {actual}")]
+    TunnelMessageIbgwZeroTunnelId {
+        /// Raw tunnel id field from the gateway message.
+        actual: u32,
+    },
     /// A completed OBEP message had no retained first-fragment
     /// delivery instruction. The data plane refuses to fabricate
     /// a fallback and surfaces the failure to the daemon owner.
@@ -1361,10 +1370,9 @@ impl TransitHopRegistration {
         // expected id is the registry key the caller already
         // resolved; exact equality is required.
         let actual_tunnel_id = TunnelId::new(gateway.tunnel_id).map_err(|_| {
-            TransitDataFatalError::TunnelMessage(format!(
-                "ibgw zero tunnel id {actual}",
-                actual = gateway.tunnel_id
-            ))
+            TransitDataFatalError::TunnelMessageIbgwZeroTunnelId {
+                actual: gateway.tunnel_id,
+            }
         })?;
         if actual_tunnel_id != expected_receive {
             // Mismatched gateway tunnel id — silently drop; the
@@ -1391,9 +1399,7 @@ impl TransitHopRegistration {
         let inner_bytes = gateway
             .message
             .encode_standard_to_vec(i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
-            .map_err(|error| {
-                TransitDataFatalError::TunnelMessage(format!("nested-encode: {error:?}"))
-            })?;
+            .map_err(TransitDataFatalError::TunnelMessageNestedEncode)?;
         // Corrective: claim a per-registration fragment
         // message id instead of the historical constant `1`, so
         // concurrent fragmented ingresses on this registration
@@ -1410,10 +1416,10 @@ impl TransitHopRegistration {
             header.message_id,
             &inner_bytes,
         )
-        .map_err(|error| TransitDataFatalError::TunnelMessage(format!("{error:?}")))?;
+        .map_err(TransitDataFatalError::TunnelMessage)?;
         let cell_pairs = TunnelMessageBuilder::new()
             .build_cells(&fragments, rng)
-            .map_err(|error| TransitDataFatalError::TunnelMessage(format!("{error:?}")))?;
+            .map_err(TransitDataFatalError::TunnelMessage)?;
         let mut cells = Vec::with_capacity(cell_pairs.len());
         for (iv, plaintext) in cell_pairs {
             let (next_iv, next_payload) =
@@ -2887,6 +2893,32 @@ mod tests {
         assert!(!gateway_nested_is_multicell_capable(0));
         assert!(!gateway_nested_is_multicell_capable(
             crate::data::MAX_FRAGMENT_BODY_BYTES
+        ));
+    }
+
+    #[test]
+    fn transit_data_fatal_tunnel_message_variants_are_typed() {
+        use i2pr_proto::CodecError;
+
+        assert!(matches!(
+            TransitDataFatalError::TunnelMessage(TunnelMessageError::EmptyMessage),
+            TransitDataFatalError::TunnelMessage(TunnelMessageError::EmptyMessage)
+        ));
+        assert!(matches!(
+            TransitDataFatalError::TunnelMessageNestedEncode(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            }),
+            TransitDataFatalError::TunnelMessageNestedEncode(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            })
+        ));
+        assert!(matches!(
+            TransitDataFatalError::TunnelMessageIbgwZeroTunnelId { actual: 0 },
+            TransitDataFatalError::TunnelMessageIbgwZeroTunnelId { actual: 0 }
         ));
     }
 

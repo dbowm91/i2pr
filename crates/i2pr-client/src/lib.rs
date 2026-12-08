@@ -65,7 +65,8 @@ pub use datagram::{
     MAX_DATAGRAM_OUTBOUND_QUEUE, MAX_DATAGRAM_RECEIVE_QUEUE, RAW_DATAGRAM_PROTOCOL,
 };
 pub use dispatch::{
-    DestinationDispatcher, InboundDispatchError, InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS,
+    DestinationDispatcher, InboundDispatchCodecFailure, InboundDispatchError,
+    InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS,
     MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION, MAX_INBOUND_PENDING_MESSAGES,
 };
 pub use encrypted_leaseset::{
@@ -94,7 +95,8 @@ pub use message::{
     QueuedOutbound, RoutingUnavailable,
 };
 pub use pool::{
-    BuildFailureDisposition, DestinationPoolError, DestinationTunnelPool, InboundLeaseSource,
+    BuildFailureDisposition, DestinationPoolError, DestinationPoolRegisterError,
+    DestinationTunnelPool, InboundLeaseSource,
     outcome_slot,
 };
 pub use registry::{
