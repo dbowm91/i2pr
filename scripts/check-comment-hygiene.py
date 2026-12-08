@@ -14,8 +14,9 @@ scripts/check-* file: a rule literal or an error message below the header is
 code, and the guard must not force prose rules onto it.
 
 Exit codes: 0 = clean; 1 = at least one violation; 2 = the guard could not
-run. --self-test builds accept and reject fixtures and fails if either arm is
-wrong, including the string-literal and allowlist arms.
+run, including when it cannot enumerate the tree at all: an empty source list
+is not a clean tree. --self-test builds accept and reject fixtures and fails
+if either arm is wrong, including the string-literal and allowlist arms.
 
 Scope: reads the tree. It never edits a file, opens a socket, or executes a
 project script.
@@ -283,15 +284,35 @@ def check_script_files() -> list[Path]:
     return [p for p in sorted((ROOT / "scripts").glob("check-*")) if p.suffix in {".py", ".sh"}]
 
 
+def require_enumerated(rust: list[Path], scripts: list[Path]) -> None:
+    """Refuse to scan nothing: an empty list means the tree was not found.
+
+    A guard that reports "clean" because its glob selected no file is the
+    failure mode the fail-closed rules exist to prevent, so an unenumerable
+    tree is exit 2 ("cannot run"), not a pass.
+    """
+    if not rust:
+        raise RuntimeError(
+            "no Rust sources under crates/, tools/ or fuzz/; the scan would pass vacuously"
+        )
+    if not scripts:
+        raise RuntimeError(
+            "no scripts/check-* sources; the header scan would pass vacuously"
+        )
+
+
 def scan_tree(allowlist: dict[str, dict[str, str]]) -> list[tuple[str, int, str, str, str]]:
     findings: list[tuple[str, int, str, str, str]] = []
-    for path in rust_files():
+    rust = rust_files()
+    scripts = check_script_files()
+    require_enumerated(rust, scripts)
+    for path in rust:
         rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         if not CANDIDATE.search(text):
             continue
         findings.extend(scan_comment_lines(rel, iter_rust_comments(text), allowlist))
-    for path in check_script_files():
+    for path in scripts:
         rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         if not CANDIDATE.search(text):
@@ -358,6 +379,21 @@ def self_test() -> int:
         problems.append("pinned-file arm reported a byte-frozen guard")
     if not scan_comment_lines("a.rs", [(1, 0, " plan 1 is pinned.")], {}):
         problems.append("pinned-file arm suppressed an unpinned file")
+
+    for rust, scripts, label in (
+        ([], [Path("x.sh")], "an empty Rust list"),
+        ([Path("x.rs")], [], "an empty script list"),
+    ):
+        try:
+            require_enumerated(rust, scripts)
+        except RuntimeError:
+            pass
+        else:
+            problems.append(f"enumeration arm accepted {label}")
+    try:
+        require_enumerated([Path("x.rs")], [Path("x.sh")])
+    except RuntimeError:
+        problems.append("enumeration arm rejected a populated tree")
 
     for problem in problems:
         print(f"self-test: {problem}", file=sys.stderr)
