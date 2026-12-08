@@ -1,4 +1,4 @@
-//! STREAM CONNECT phase decomposition (Plan 567).
+//! STREAM CONNECT phase decomposition.
 //!
 //! Resolve, dial, and handshake phases for `STREAM CONNECT` live here;
 //! `sam.rs` owns session wiring and attribution helpers shared with ACCEPT.
