@@ -72,3 +72,23 @@ The doc-path guard's own negative control, run independently: a temp tree naming
 ## Roadmap disposition
 
 564 is **closed**. Plans 565–568 remain registered.
+
+## Addendum — 2026-12-08 audit (Plan 569)
+
+Appended after the record was closed; no existing line above was changed.
+
+- **`0378e57c` fixed the `AGENTS.md` bullet.** The "did not close" section says
+  `AGENTS.md` and `docs/architecture/i2pr-service-tunnels.md` both still claim no
+  HTTP/SOCKS handler consults the provider. The commit replaced the `AGENTS.md` sentence,
+  and the replacement is true: `open_client_route` is called at
+  `crates/i2pr-daemon/src/service_tunnels_http.rs:488,1015` and
+  `crates/i2pr-daemon/src/service_tunnels_socks5.rs:945`.
+- **The deep-dive defect was four passages, not two.** `:682-687`, the reachability
+  paragraph near `:500`, `:1045` and `:1148` all claimed no request path consulted the
+  provider. `:1148` is a different false claim — it said Plan 342 remains registered,
+  while `plans/registry.md:357` records 342 as a scoped pass with all four request paths
+  wired. Plan 569 corrected all four and left the capability position unchanged: loopback
+  evidence only, no advertisement, Plan 327 still blocked on live-failover and restart.
+- **The registry row was corrected** to match, and the "recorded, not fixed" sentence no
+  longer names `AGENTS.md`.
+

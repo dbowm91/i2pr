@@ -190,3 +190,26 @@ in this tree (see their own records when they close).
 - Do not "fix" the pinned-file exemption by bumping the pinned digests. The
   tripwires exist to make that a deliberate, explained act; a hygiene sweep is not
   a reason.
+
+## Addendum — 2026-12-08 audit (Plan 569)
+
+Appended after the record was closed; no existing line above was changed.
+
+- **The checker could pass on an empty enumeration.** `main` treated an empty source list
+  as clean, so a copy of the checker in a tree with no `crates/`, `tools/` or `fuzz/`
+  reported `comment-hygiene: clean` and exited 0. Plan 569 added a predicate that raises
+  when either the Rust list or the `scripts/check-*` list is empty; the guard now exits 2
+  with a message naming the missing list. The live scan was and remains clean.
+- **The scope is Rust comments and guard-script headers, not every script body.** The
+  checker reads only the header of a `scripts/check-*` file, as `CONTRIBUTING.md` states,
+  so 536 `#`-comment lines matching the provenance pattern remain in the bodies of 31
+  guard scripts. Many are genuine provenance
+  (`check-m6-mixed-router-acceptance-evidence.sh`,
+  `check-service-tunnel-acceptance-evidence.sh`,
+  `check-m11-transit-qualification-evidence.sh`); some document the guard's own `plans/`
+  patterns. "The tree is clean under it" is true only inside that scope, and the roadmap's
+  completion definition now says so.
+- **The matrix's pinned-path count is 38; `PINNED_FILES` has 36.** The 131-line figure is
+  accurate: 132 comment lines match the four rules, 127 with the plan token alone. The
+  checker's set is the authority; no pinned file changed.
+
