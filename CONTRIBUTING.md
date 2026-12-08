@@ -166,6 +166,13 @@ without a new plan-of-record:
 Lane architecture and tooling overviews live in `docs/architecture/interop-apparatus.md`
 and `docs/architecture/tooling.md`.
 
+## Panics
+
+Production `expect`/`unwrap` may remain only where a local invariant makes
+failure impossible, stated in one line at the site; otherwise return a typed
+error. Prefer `clippy::expect_used` / `clippy::unwrap_used` denies once a
+crate's category-B remainder is zero.
+
 ## Security and testing
 
 Treat all external input as hostile. Add malformed, boundary, cancellation,

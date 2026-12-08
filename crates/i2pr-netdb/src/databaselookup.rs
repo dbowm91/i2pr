@@ -52,11 +52,12 @@ pub fn build_databaselookup(
             maximum: LOOKUP_EXCLUDED_PEER_BUDGET,
         });
     }
-    let (delivery_flag, reply_tunnel_id, reply_gateway) = match reply_path {
-        Some(path) => (true, Some(path.tunnel_id()), Some(path.gateway())),
-        None => return Err(DatabaseLookupBuildError::ReplyPathMissing),
+    let Some(path) = reply_path else {
+        return Err(DatabaseLookupBuildError::ReplyPathMissing);
     };
-    let from_hash = reply_gateway.expect("delivery_flag implies gateway");
+    let delivery_flag = true;
+    let reply_tunnel_id = Some(path.tunnel_id());
+    let from_hash = path.gateway();
     let message = DatabaseLookupMessage {
         key: i2pr_proto::Hash::from_bytes(*target.as_bytes()),
         from: i2pr_proto::Hash::from_bytes(*from_hash.as_bytes()),

@@ -226,8 +226,7 @@ impl EncryptedOutbound {
     }
 }
 
-/// + §I mirror type: typed recipient-side failure from
-/// the ECIES session manager.
+/// Typed recipient-side failure from the ECIES session manager.
 #[derive(Debug)]
 pub enum EciesSessionError {
     /// No installed session and the pending-handshake capacity was

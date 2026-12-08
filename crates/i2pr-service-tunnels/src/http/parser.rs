@@ -299,6 +299,7 @@ fn parse_header_line(
         ));
     }
     let mut name_chars = raw_name.chars();
+    // Category A: `raw_name` was rejected above when empty.
     let first = name_chars.next().expect("non-empty");
     if !(first.is_ascii_alphanumeric() || first == '!') {
         return Err(rejected(

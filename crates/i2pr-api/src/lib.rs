@@ -48,6 +48,7 @@
 //! daemon composition root — never in `i2pr-client`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]
 
 pub mod i2cp;
 pub mod sam;

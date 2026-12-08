@@ -106,10 +106,13 @@ section does not move the plan's status.
   `i2pr-proto` (deflate I/O), and `i2pr-client` (pool register / inbound dispatch codec)
   (`8efc10c4`). `ShortRegistrarError::Construction` carries `ShortBuildConstructionError`
   instead of a stringified payload.
-- **WP1 note.** A raw `rg` count over `crates/{netdb,client,tunnel,api,proto}/src` still mixes
-  production and test modules; category A/B/C classification remains open work.
-- **Remaining:** WP1 (classified panic census), remaining WP2 sweep, WP7 (category-B conversion)
-  and WP8 (deny lint).
+- **WP1 complete.** Classified census in `568-panic-census.md` (+ raw TSV): scoped-crate
+  production Category B = 0 after review; ~70 Category A with invariants; ~3197 Category C.
+- **WP7 complete** for the scoped crates under the census definition (no remaining B).
+- **WP8 partial.** `i2pr-api` adopts `#![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]`;
+  other crates keep documented Category A counts rather than a noisy allow list.
+- **Remaining:** finish any leftover WP2 stringified-error sweep if still present; close the plan
+  after focused crate tests + floor.
 
 ## Failure, cancellation, restart, contention
 

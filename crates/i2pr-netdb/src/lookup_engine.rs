@@ -279,8 +279,8 @@ impl RouterInfoLookup {
     }
 
     fn active_request_id(&self) -> u64 {
-        // The internal request identifier lives on the lookup state;
-        // we derive it from the lookup identity stored outside.
+        // Category A: every caller reaches here only while `self.active`
+        // is `Some`, and start/advance always set `active_request_id` with it.
         self.active_request_id
             .expect("active lookup identity must be set")
     }
@@ -448,6 +448,7 @@ impl RouterInfoLookup {
             }
             AdvanceOutcome::Terminal(reason) => {
                 let final_state = reason;
+                // Category A: `advance` is only invoked with an active lookup.
                 let lookup = self.active.take().expect("terminal implies active lookup");
                 self.active_request_id = None;
                 StartOutcome::Terminal(Box::new(LookupResult::Failure {
