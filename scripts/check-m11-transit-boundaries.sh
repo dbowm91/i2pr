@@ -554,12 +554,23 @@ def rule_lib_has_no_direct_owner_dispatch(ctx):
 
 
 def rule_lib_constructs_the_owner(ctx):
-    if not word(BUILDER).search(ctx.lib.code):
-        return [
-            "production lib.rs must construct the transit owner through "
-            "transit_composition::build_transit_owner"
-        ]
-    return []
+    # Construction stays on the composition path. The call may live in
+    # ssu2_transit_setup.rs; lib.rs must still reach that installer, and
+    # the installer must still call build_transit_owner. A lib.rs that
+    # calls build_transit_owner directly remains valid for the controls.
+    if word(BUILDER).search(ctx.lib.code):
+        return []
+    setup = getattr(ctx, "setup", None)
+    if (
+        setup is not None
+        and word(BUILDER).search(setup.code)
+        and call("install_ssu2_transit").search(ctx.lib.code)
+    ):
+        return []
+    return [
+        "production lib.rs must construct the transit owner through "
+        "transit_composition::build_transit_owner"
+    ]
 
 
 def rule_composition_keeps_the_disabled_probe(ctx):
@@ -602,14 +613,15 @@ RULES = [
 
 
 class Context:
-    def __init__(self, lib, comp):
+    def __init__(self, lib, comp, setup=None):
         self.lib = lib
         self.comp = comp
+        self.setup = setup
 
 
-def evaluate(lib, comp):
+def evaluate(lib, comp, setup=None):
     """Every violation of the rule set, as (rule id, message) pairs."""
-    context = Context(lib, comp)
+    context = Context(lib, comp, setup)
     hits = []
     for rule_id, rule in RULES:
         for message in rule(context):
@@ -956,7 +968,9 @@ def check_production_tree(lib_path, comp_path):
         return
     lib = Source(lib_path, read(lib_path))
     comp = Source(comp_path, read(comp_path))
-    for rule_id, message in evaluate(lib, comp):
+    setup_path = os.path.join(os.path.dirname(lib_path), "ssu2_transit_setup.rs")
+    setup = Source(setup_path, read(setup_path)) if os.path.isfile(setup_path) else None
+    for rule_id, message in evaluate(lib, comp, setup):
         fail(f"rule 10 [{rule_id}]: {message}")
 
 
@@ -1631,8 +1645,11 @@ fi
 #     must exist), must reach the live owner's `handle_inbound`, and must
 #     own the construction entry point;
 #   * the production `lib.rs` must still reference the live-owner
-#     module, and must construct the owner through the composition
-#     module's entry point.
+#     module, and the owner must still be constructed through the
+#     composition module's entry point. That call lives in `lib.rs`
+#     or in `ssu2_transit_setup.rs` reached by `install_ssu2_transit`
+#     from `lib.rs`. The controls still require a direct
+#     `build_transit_owner` call when no setup module is supplied.
 #
 # This runs LAST, so that every pre-existing rule above still runs and
 # still reports before the Plan 502 gate is judged. Nothing else in this

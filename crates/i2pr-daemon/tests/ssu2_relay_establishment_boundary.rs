@@ -53,6 +53,7 @@ const DAEMON_TARGET_MODULE: &str = "crates/i2pr-daemon/src/relay_target.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const DAEMON_ROUTER_I2NP: &str = "crates/i2pr-daemon/src/router_i2np.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
 const DAEMON_DRAIN: &str = "crates/i2pr-daemon/src/ssu2_relay_drain.rs";
 
 use std::fs;
@@ -194,7 +195,11 @@ impl Sources {
             daemon_target: source_of(DAEMON_TARGET_MODULE),
             daemon_config: source_of(DAEMON_CONFIG),
             daemon_router_i2np: source_of(DAEMON_ROUTER_I2NP),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(RELAY_ROLES_MODULE),
+            ),
             daemon_drain: source_of(DAEMON_DRAIN),
             runtime: source_of(RUNTIME_MODULE),
             transport_relay: source_of(TRANSPORT_RELAY_MODULE),

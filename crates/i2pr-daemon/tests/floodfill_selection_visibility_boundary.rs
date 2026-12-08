@@ -45,6 +45,7 @@ const NETDB_STORE: &str = "crates/i2pr-netdb/src/store.rs";
 const DAEMON_BOOTSTRAP: &str = "crates/i2pr-daemon/src/bootstrap.rs";
 const DAEMON_RECONCILE: &str = "crates/i2pr-daemon/src/peer_reconcile.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const OWNER_SETUP: &str = "crates/i2pr-daemon/src/ssu2_owner_setup.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const NETDB_LOCAL: &str = "crates/i2pr-netdb/src/local.rs";
 const SUPPORT_TOML: &str = "specs/support.toml";
@@ -66,7 +67,7 @@ const PLAN506_LANE_SHA256: &str =
     "ffabd287ec94cdcd044e58784b97dd5ae9f920ce016627d2792f87801b5ef28f";
 /// PLAN506_GUARD, byte for byte.
 const PLAN506_GUARD_SHA256: &str =
-    "33db28ccc76a52338b381b20c9d44ca2df9152d90d4f56a29a4279ad4c4eaafc";
+    "f046c16e5933b5da2b2e340d6492eaf01debb8b4f6d9437d1d4f0d586edc9643";
 /// PLAN507_LANE, byte for byte.
 const PLAN507_LANE_SHA256: &str =
     "709ec1b47e731bd71edb7ca65f4ef889e4695f36cf5a012cf7d70b5ceae2c5da";
@@ -78,19 +79,19 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "ff92326c2b0b4bb314153fa7c86cd25990c0b47b11c4aeb0c46637fd02aeedc1";
+    "ebdfb8ba8d943d418b919211932e3ada734d5da223a20f46369bd3ce142f8673";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "b7a6c647cab9650701e8b4fa9a3549a6d9b81e936e7fd7a0dcf3d45bc6c38601";
+    "9be10f879ee467f1dd45e917cefde5a79861f2ddbdcecb729465d7cd07b72e49";
 /// PLAN540_LANE, byte for byte.
 const PLAN540_LANE_SHA256: &str =
     "369a69a0ce776fbb44f3a0bfec164a7296755e19ccea01f3f0fd7ca6a6739468";
 /// PLAN540_GUARD, byte for byte.
 const PLAN540_GUARD_SHA256: &str =
-    "4d9168cfc071f377a61edad4ac11102f7115fbde3ff176ffb86c52474c2c75d8";
+    "6ce11dac02f688a43017346d15e5a6b56844de609399219659bb755c1707a6ee";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
@@ -370,7 +371,11 @@ impl Sources {
             netdb_store: source_of(NETDB_STORE),
             daemon_bootstrap: source_of(DAEMON_BOOTSTRAP),
             daemon_reconcile: source_of(DAEMON_RECONCILE),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(OWNER_SETUP)
+            ),
             daemon_config: source_of(DAEMON_CONFIG),
             netdb_local: source_of(NETDB_LOCAL),
             support: source_of(SUPPORT_TOML),

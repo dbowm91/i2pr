@@ -476,9 +476,9 @@ fn check_the_publication_is_untouched(publication: &str) -> Result<(), String> {
 // Rule 13: the pool's task is spawned only under the opt-in, and only once.
 // ---------------------------------------------------------------------------
 
-fn check_the_pool_task_runs_only_under_the_opt_in(daemon: &str) -> Result<(), String> {
-    let code = code_view(daemon);
-    let body = squeezed(&required_item_body(&code, "fn register_ssu2_service(")?);
+fn check_the_pool_task_runs_only_under_the_opt_in(task: &str) -> Result<(), String> {
+    let code = code_view(task);
+    let body = squeezed(&required_item_body(&code, "fn spawn_ssu2_peer_pool(")?);
     let gate = body
         .find("ifssu2_config.peer_pool{")
         .or_else(|| body.find("ifconfig.peer_pool{"));
@@ -491,7 +491,12 @@ fn check_the_pool_task_runs_only_under_the_opt_in(daemon: &str) -> Result<(), St
     if spawn < gate {
         return Err("the pool's task must be spawned under the opt-in".to_owned());
     }
-    if squeezed(&code).matches("run_peer_pool_task(").count() != 1 {
+    // The definition is one match. Every other match is a call. The
+    // service spawns the task from this module, exactly once.
+    let squeezed_code = squeezed(&code);
+    let matches = squeezed_code.matches("run_peer_pool_task(").count();
+    let definitions = squeezed_code.matches("fnrun_peer_pool_task(").count();
+    if matches.saturating_sub(definitions) != 1 {
         return Err("the pool's task must be spawned exactly once".to_owned());
     }
     Ok(())
@@ -564,12 +569,16 @@ fn the_guard_accepts_the_real_tree() {
         ),
         (
             "the pool's task runs only under the opt-in",
-            check_the_pool_task_runs_only_under_the_opt_in(&daemon),
+            check_the_pool_task_runs_only_under_the_opt_in(&task),
         ),
     ];
     for (name, result) in checks {
         assert!(result.is_ok(), "rule failed: {name}: {result:?}");
     }
+    assert!(
+        !code_view(&daemon).contains("run_peer_pool_task("),
+        "the pool task is spawned from its own module, not also from the composition root"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -817,7 +826,7 @@ async fn deliver_publication_attempt<R: RngCore>(coordinator: &mut PublicationCo
 #[test]
 fn the_guard_reports_a_pool_task_that_runs_without_the_opt_in() {
     let daemon = r#"
-fn register_ssu2_service(config: &Ssu2Config) -> Result<(), Ssu2ServiceError> {
+fn spawn_ssu2_peer_pool(config: &Ssu2Config) -> Result<(), Ssu2ServiceError> {
     let _ = run_peer_pool_task(peer_pool_task, cancellation);
     Ok(())
 }

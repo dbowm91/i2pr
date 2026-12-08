@@ -53,8 +53,8 @@ use std::path::{Path, PathBuf};
 const OWNER_MODULE: &str = "crates/i2pr-daemon/src/self_publication.rs";
 /// The daemon's configuration surface.
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
-/// The composition root.
-const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+/// Relay role construction. The service loop stays in the composition root.
+const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
 /// The netdb's local RouterInfo builders.
 const NETDB_LOCAL_MODULE: &str = "crates/i2pr-netdb/src/local.rs";
 /// The netdb's address qualification rules.
@@ -175,10 +175,7 @@ fn check_the_role_is_reachable_behind_its_opt_in(composition: &str) -> Option<St
     if code.contains("SSU2 service requires the strict controlled profile") {
         return Some("the composition must not refuse the introducer role outright".to_owned());
     }
-    let Some(body) = item_body(
-        &code,
-        "let mut introducer = if ssu2_config.introducer_service",
-    ) else {
+    let Some(body) = item_body(&code, "let introducer = if ssu2_config.introducer_service") else {
         return Some("the composition's role construction is absent".to_owned());
     };
     if !body.contains("Ssu2IntroducerService::new(") {
@@ -426,7 +423,7 @@ fn the_switch_stays_off_by_default() {
 #[test]
 fn the_role_is_reachable_behind_its_opt_in() {
     assert_eq!(
-        check_the_role_is_reachable_behind_its_opt_in(&source_of(COMPOSITION_MODULE)),
+        check_the_role_is_reachable_behind_its_opt_in(&source_of(RELAY_ROLES_MODULE)),
         None
     );
 }

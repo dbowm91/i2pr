@@ -178,3 +178,50 @@ pub async fn run_peer_pool_task(
     publish_counters(&owner, &counters_cell);
     Ok(())
 }
+
+/// Spawns the pool's task when the operator opted in.
+///
+/// The pool is default-off. A router that has not asked for it spawns
+/// no task and generates no handshake traffic. The task is spawned under
+/// the service's own child scope, so it is owned, cancelled and joined
+/// with the service.
+pub(crate) fn spawn_ssu2_peer_pool(
+    ssu2_config: &crate::config::Ssu2Config,
+    inspection: &crate::i2pcontrol_inspection::InspectionHandles,
+    publication: crate::router_i2np::Ssu2PublicationHandle,
+    live_bootstrap: Option<Arc<StdMutex<crate::bootstrap::Bootstrap>>>,
+    router_hash: i2pr_proto::Hash,
+    children: &i2pr_runtime::ChildScope,
+) -> Result<(), i2pr_runtime::ServiceResult> {
+    if ssu2_config.peer_pool {
+        let peer_pool_counters: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell> = Arc::new(
+            std::sync::Mutex::new(crate::peer_pool::PeerPoolCounters::default()),
+        );
+        inspection.publish_peer_pool_counters(Arc::clone(&peer_pool_counters));
+        let peer_pool_task = PeerPoolTask {
+            owner: crate::peer_pool::PeerPoolOwner::new(true),
+            handle: publication,
+            bootstrap: live_bootstrap,
+            local_hash: Some(RouterHash::from_hash(router_hash)),
+            dial_timeout: crate::service_product::ServiceProductOptions::default().dial_timeout,
+            qualification_profile: ssu2_config.qualification_profile,
+            public_dial: ssu2_config.public_dial,
+            counters_cell: peer_pool_counters,
+        };
+        if children
+            .spawn(move |cancellation| async move {
+                run_peer_pool_task(peer_pool_task, cancellation).await
+            })
+            .is_err()
+        {
+            let detail = i2pr_core::HealthDetail::new(
+                "the outbound peer-session pool task could not be spawned",
+            )
+            .ok();
+            return Err(i2pr_runtime::ServiceResult::Failed(
+                i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::Internal, detail),
+            ));
+        }
+    }
+    Ok(())
+}

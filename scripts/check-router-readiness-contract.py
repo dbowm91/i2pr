@@ -18,6 +18,7 @@ SOURCE_FILES = {
     "ntcp2_link": "crates/i2pr-runtime/src/ntcp2_link.rs",
     "ntcp2_activation": "crates/i2pr-daemon/src/ntcp2_activation.rs",
     "daemon": "crates/i2pr-daemon/src/lib.rs",
+    "ssu2_relay_roles": "crates/i2pr-daemon/src/ssu2_relay_roles.rs",
     "router_i2np": "crates/i2pr-daemon/src/router_i2np.rs",
     "floodfill": "crates/i2pr-daemon/src/floodfill.rs",
 }
@@ -55,7 +56,7 @@ def source_controls() -> dict[str, tuple[str, str]]:
             # the composition constructs the role owner **only** behind the
             # explicit opt-in.
             "introducer publication must remain rejected unless the role is live": ("ssu2_runtime", "parsed.capabilities().supports_relay() && !self.introducer_service_enabled()"),
-            "the introducer role must be constructed only behind the explicit opt-in": ("daemon", "let mut introducer = if ssu2_config.introducer_service {"),
+            "the introducer role must be constructed only behind the explicit opt-in": ("ssu2_relay_roles", "let introducer = if ssu2_config.introducer_service {"),
             "SSU2 advertisement must remain refused by the socket boundary": ("router_i2np", "if config.advertise\n        && config.qualification_profile == crate::config::Ssu2QualificationProfile::PrivateLan\n    {\n        return Err(Ssu2ServiceError::ControlledProfile(\n            \"the private-LAN SSU2 profile cannot publish an SSU2 address\""),
             "SSU2 advertisement opt-in test must remain": ("router_i2np", "fn socket_config_permits_the_controlled_advertisement_opt_in()"),
             "introducer role must remain rejected unless the SSU2 service runs": ("config", "if raw.introducer_service && !raw.enabled {"),

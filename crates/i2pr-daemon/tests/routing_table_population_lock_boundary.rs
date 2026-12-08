@@ -63,7 +63,7 @@ const PLAN536_LANE_SHA256: &str =
 
 /// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
-    "ea2ec6f7a6874f896a6c05a7f8c32352fb6320f90b4b35a34fda925087fe594a";
+    "ac2e41f45b80137eee23a6613a595974b4172f699fed28f7247dc9a15e8029d5";
 
 /// Plan 537's lane, byte for byte.
 const PLAN537_LANE_SHA256: &str =
@@ -71,7 +71,7 @@ const PLAN537_LANE_SHA256: &str =
 
 /// Plan 537's guard, byte for byte.
 const PLAN537_GUARD_SHA256: &str =
-    "145ec3bfdaa629538c0741fd894f7659ebaa56b4bf23591968556cf4c18d5213";
+    "b003a04ee3763f879e41d1edb660d5ecb66911ef3a36b9afd96067ab0dd71ac5";
 
 /// Plan 538's lane, byte for byte.
 const PLAN538_LANE_SHA256: &str =
@@ -79,7 +79,7 @@ const PLAN538_LANE_SHA256: &str =
 
 /// Plan 538's guard, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "ff92326c2b0b4bb314153fa7c86cd25990c0b47b11c4aeb0c46637fd02aeedc1";
+    "ebdfb8ba8d943d418b919211932e3ada734d5da223a20f46369bd3ce142f8673";
 
 /// The controlled router version the tree declares.
 const CONTROLLED_ROUTER_VERSION: &str = "0.9.62";

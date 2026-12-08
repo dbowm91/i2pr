@@ -51,6 +51,7 @@ const PRODUCT_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 
 /// The composition root.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const OWNER_SETUP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_owner_setup.rs";
 
 /// The inspection seam.
 const INSPECTION_MODULE: &str = "crates/i2pr-daemon/src/i2pcontrol_inspection.rs";
@@ -414,6 +415,20 @@ fn replace_occurrence(source: &str, needle: &str, replacement: &str, nth: usize)
         offset = after;
     }
     source.to_owned()
+}
+
+/// Replaces `needle` inside the product spec, not an earlier copy of the
+/// same text. The publication task names `live_bootstrap.clone()` too, and
+/// that earlier copy is not the handle the product receives.
+fn replace_in_product_spec(source: &str, needle: &str, replacement: &str) -> String {
+    let Some(anchor_at) = source.find(PRODUCT_SPEC_ANCHOR) else {
+        return source.to_owned();
+    };
+    let Some(relative) = source[anchor_at..].find(needle) else {
+        return source.to_owned();
+    };
+    let nth = source[..anchor_at + relative].matches(needle).count();
+    replace_occurrence(source, needle, replacement, nth)
 }
 
 /// Returns the number of occurrences of `token` in `text`.
@@ -853,11 +868,19 @@ struct Landed {
     destination_peers: String,
 }
 
+fn composition_source() -> String {
+    format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(OWNER_SETUP_MODULE),
+    )
+}
+
 fn landed() -> Landed {
     Landed {
         reconcile: source_of(RECONCILE_MODULE),
         product: source_of(PRODUCT_MODULE),
-        composition: source_of(COMPOSITION_MODULE),
+        composition: composition_source(),
         inspection: source_of(INSPECTION_MODULE),
         participation: source_of(PARTICIPATION_MODULE),
         destination_peers: source_of(DESTINATION_PEERS_MODULE),
@@ -893,11 +916,12 @@ fn the_landed_tree_holds_every_rule() {
 #[test]
 fn the_composition_must_hand_the_product_the_bootstrap_handle() {
     let landed = landed();
-    let mutated = replace_occurrence(
+    // The publication task also clones the live bootstrap. The product
+    // spec is the occurrence the reconcile reads.
+    let mutated = replace_in_product_spec(
         &landed.composition,
         "bootstrap: live_bootstrap.clone()",
         "bootstrap: None",
-        0,
     );
     assert_ne!(
         mutated, landed.composition,
@@ -922,11 +946,10 @@ fn the_composition_must_hand_the_product_the_bootstrap_handle() {
 #[test]
 fn the_composition_must_hand_the_product_the_peer_profile_handle() {
     let landed = landed();
-    let mutated = replace_occurrence(
+    let mutated = replace_in_product_spec(
         &landed.composition,
         "peer_profiles: Some(peer_profiles.clone())",
         "peer_profiles: None",
-        0,
     );
     assert_ne!(
         mutated, landed.composition,
@@ -1630,6 +1653,11 @@ fn the_guard_reads_the_real_tree() {
     // must exist and be non-trivial.
     assert!(source_of(RECONCILE_MODULE).len() > 4_000);
     assert!(source_of(PRODUCT_MODULE).contains("reconcile_peer_knowledge"));
-    assert!(source_of(COMPOSITION_MODULE).contains("publish_peer_reconcile_counters"));
+    assert!(source_of(OWNER_SETUP_MODULE).contains("publish_peer_reconcile_counters"));
+    assert!(
+        source_of(COMPOSITION_MODULE).contains(
+            "let reconcile_period_ms = config.netdb.participation_maintenance_period_ms;"
+        )
+    );
     assert!(source_of(INSPECTION_MODULE).contains("peer_reconcile_counters_snapshot"));
 }

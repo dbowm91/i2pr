@@ -51,6 +51,7 @@ use std::path::{Path, PathBuf};
 
 const DAEMON_REQUESTER_MODULE: &str = "crates/i2pr-daemon/src/relay_requester.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const RUNTIME_MODULE: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
 const PEER_RELAY_MODULE: &str = "crates/i2pr-runtime/src/ssu2_peer_relay.rs";
@@ -70,7 +71,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 531's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "36bd51fb125cf1c4ba5724f0cc9a4483a476a8c4fce9f9753abe45e177c56cb8";
+    "886394987ed989e65e5cc61633cd351716812b9fbd3c1e98ec10347d759530b3";
 
 /// Plan 536's lane, byte for byte.
 ///
@@ -81,7 +82,7 @@ const PLAN536_LANE_SHA256: &str =
 
 /// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
-    "ea2ec6f7a6874f896a6c05a7f8c32352fb6320f90b4b35a34fda925087fe594a";
+    "ac2e41f45b80137eee23a6613a595974b4172f699fed28f7247dc9a15e8029d5";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -417,7 +418,11 @@ impl Sources {
     fn from_tree() -> Self {
         Self {
             daemon_requester: source_of(DAEMON_REQUESTER_MODULE),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(RELAY_ROLES_MODULE),
+            ),
             daemon_config: source_of(DAEMON_CONFIG),
             runtime: source_of(RUNTIME_MODULE),
             peer_relay: source_of(PEER_RELAY_MODULE),

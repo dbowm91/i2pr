@@ -39,6 +39,7 @@ const DAEMON_REQUESTER_MODULE: &str = "crates/i2pr-daemon/src/relay_requester.rs
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const DAEMON_ROUTER_I2NP: &str = "crates/i2pr-daemon/src/router_i2np.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const RELAY_ROLES_MODULE: &str = "crates/i2pr-daemon/src/ssu2_relay_roles.rs";
 const DAEMON_DRAIN: &str = "crates/i2pr-daemon/src/ssu2_relay_drain.rs";
 
 use std::fs;
@@ -54,6 +55,16 @@ fn source_of(relative: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!("read {}: {error}", path.display());
     })
+}
+
+/// The service loop stays in the composition root. Role construction lives
+/// in the relay-roles module, and the wiring rules read both.
+fn composition_with_relay_roles() -> String {
+    format!(
+        "{}\n{}",
+        source_of(DAEMON_COMPOSITION),
+        source_of(RELAY_ROLES_MODULE)
+    )
 }
 
 /// Removes comments from Rust source text.
@@ -682,7 +693,7 @@ fn no_configuration_key_besides_the_one_opt_in() {
 #[test]
 fn the_owner_is_wired_to_the_existing_tick() {
     let reason = check_the_owner_is_wired_to_the_existing_tick(
-        &source_of(DAEMON_COMPOSITION),
+        &composition_with_relay_roles(),
         &source_of(DAEMON_DRAIN),
     );
     assert_eq!(reason, None, "{reason:?}");
@@ -921,7 +932,7 @@ fn the_guard_reports_a_second_configuration_key() {
 
 #[test]
 fn the_guard_reports_an_owner_that_is_never_driven() {
-    let mut composition = source_of(DAEMON_COMPOSITION);
+    let mut composition = composition_with_relay_roles();
     composition = composition.replace(
         "crate::relay_requester::drive_relay_request(",
         "crate::relay_requester::unused_drive(",
@@ -936,7 +947,7 @@ fn the_guard_reports_an_owner_that_is_never_driven() {
 
 #[test]
 fn the_guard_reports_an_owner_that_is_never_constructed() {
-    let mut composition = source_of(DAEMON_COMPOSITION);
+    let mut composition = composition_with_relay_roles();
     composition = composition.replace(
         "crate::relay_requester::RelayRequesterOwner::new(",
         "crate::relay_requester::UnusedOwner::new(",
@@ -954,7 +965,7 @@ fn the_guard_reports_a_drain_that_drops_the_hole_punch() {
     let mut drain = source_of(DAEMON_DRAIN);
     drain = drain.replace("owner.on_hole_punch(", "drop_hole_punch(");
     let reason =
-        check_the_owner_is_wired_to_the_existing_tick(&source_of(DAEMON_COMPOSITION), &drain);
+        check_the_owner_is_wired_to_the_existing_tick(&composition_with_relay_roles(), &drain);
     assert!(
         reason.is_some(),
         "a drain that drops the hole punch must fail the rule"

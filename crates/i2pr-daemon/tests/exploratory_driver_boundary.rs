@@ -54,6 +54,7 @@ const PRODUCT_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 
 /// The composition root.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const OWNER_SETUP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_owner_setup.rs";
 
 /// The configuration module.
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
@@ -731,12 +732,32 @@ fn check_posture_is_off_by_default(config_source: &str) -> Option<String> {
 /// The posture is read from the configuration and the construction must sit
 /// inside the branch that tests it, so a driver that is built unconditionally
 /// trips the rule.
+fn live_composition() -> String {
+    format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(OWNER_SETUP_MODULE),
+    )
+}
+
 fn check_composition_builds_the_driver_gated(composition_source: &str) -> Option<String> {
     let composition = code_view(composition_source);
-    let Some(body) = function_body(&composition, "register_ssu2_service") else {
-        return Some("`fn register_ssu2_service` must exist in the composition".to_owned());
+    // Construction may live in the owner builder. A sibling function that
+    // merely names the driver still fails: the branch has to sit in the
+    // function that owns the construction, and the posture still has to be
+    // read from configuration.
+    let owner_fn = if composition.contains("fn build_normal_ssu2_owner") {
+        "build_normal_ssu2_owner"
+    } else {
+        "register_ssu2_service"
     };
-    if !body.contains("config.exploratory.builds") {
+    let Some(body) = function_body(&composition, owner_fn) else {
+        return Some(format!("`fn {owner_fn}` must exist in the composition"));
+    };
+    if !composition.contains("config.exploratory.builds") {
+        return Some("the composition must read the posture from the configuration".to_owned());
+    }
+    if owner_fn == "register_ssu2_service" && !body.contains("config.exploratory.builds") {
         return Some("the composition must read the posture from the configuration".to_owned());
     }
     if !body.contains("if exploratory_builds") {
@@ -960,7 +981,7 @@ fn check_counters_are_published(product_source: &str, inspection_source: &str) -
 /// construction sits inside the branch that tests it.
 #[test]
 fn rule_1_the_composition_builds_the_driver_only_on_the_operator_posture() {
-    let composition = source_of(COMPOSITION_MODULE);
+    let composition = live_composition();
     let config = source_of(CONFIG_MODULE);
     assert_eq!(
         check_composition_builds_the_driver_gated(&composition),
@@ -1155,7 +1176,7 @@ fn rule_11_a_named_target_passes_the_same_version_gate() {
 /// probe cannot pass because the edit silently did nothing.
 #[test]
 fn the_guard_fires_on_a_weakened_copy_of_the_landed_source() {
-    let composition = source_of(COMPOSITION_MODULE);
+    let composition = live_composition();
     let config = source_of(CONFIG_MODULE);
     let product = source_of(PRODUCT_MODULE);
     let driver = source_of(DRIVER_MODULE);

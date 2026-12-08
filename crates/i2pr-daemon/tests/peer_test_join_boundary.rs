@@ -13,7 +13,8 @@
 //!    `corroboration`;
 //! 2. **the owner is not gated on an unrelated subsystem** — the daemon's
 //!    construction reads `ssu2_config.peer_test` and sits at the same block
-//!    depth as the `has_enabled_groups` gate rather than inside it, so
+//!    depth as the call that builds the group product, rather than inside
+//!    that product's `has_enabled_groups` branch, so
 //!    `service_tunnels_active` cannot become its precondition;
 //! 3. **the verdict join is attributed** — exactly one production call site,
 //!    in the `Completed(round_trip)` arm, passing the link and the sealed
@@ -38,6 +39,7 @@ const DAEMON_LIB: &str = "crates/i2pr-daemon/src/lib.rs";
 const PEER_TEST_RUNTIME: &str = "crates/i2pr-daemon/src/peer_test_runtime.rs";
 const PEER_TEST: &str = "crates/i2pr-daemon/src/peer_test.rs";
 const SSU2_RUNTIME: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
+const OWNER_SETUP: &str = "crates/i2pr-daemon/src/ssu2_owner_setup.rs";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -153,6 +155,7 @@ struct Sources {
     peer_test_runtime: String,
     peer_test: String,
     ssu2_runtime: String,
+    owner_setup: String,
 }
 
 impl Sources {
@@ -163,6 +166,7 @@ impl Sources {
             peer_test_runtime: code_view(&source_of(PEER_TEST_RUNTIME)),
             peer_test: code_view(&source_of(PEER_TEST)),
             ssu2_runtime: code_view(&source_of(SSU2_RUNTIME)),
+            owner_setup: code_view(&source_of(OWNER_SETUP)),
         }
     }
 }
@@ -331,7 +335,19 @@ fn rule_the_owner_is_not_gated(sources: &Sources) -> Option<String> {
             return Some(format!("the owner's construction reads the {gate} gate"));
         }
     }
-    let Some(owner_gate) = body.find("let mut owner = if has_enabled_groups {") else {
+    if !sources
+        .owner_setup
+        .contains("let owner = if has_enabled_groups {")
+    {
+        return Some("the destination-group gate this rule compares against is absent".to_owned());
+    }
+    // The gate lives in the owner builder. The composition call must sit at
+    // the same depth as the peer-test construction, so the construction
+    // cannot move inside that gate.
+    let Some(owner_gate) = body
+        .find("build_normal_ssu2_owner(")
+        .or_else(|| body.find("let owner = if has_enabled_groups {"))
+    else {
         return Some("the destination-group gate this rule compares against is absent".to_owned());
     };
     if marker >= owner_gate {

@@ -79,11 +79,14 @@ pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
 mod ssu2_bind;
 pub mod ssu2_introducer;
+mod ssu2_owner_setup;
 pub mod ssu2_qualification_export;
 pub mod ssu2_qualification_receipts;
 pub mod ssu2_relay_drain;
+mod ssu2_relay_roles;
 mod ssu2_supervision;
 mod ssu2_timers;
+mod ssu2_transit_setup;
 pub mod transit_compose;
 pub mod transit_composition;
 pub mod transit_local;
@@ -118,7 +121,7 @@ use i2pr_runtime::{ServiceClassification, ServiceName, ServiceSpec};
 use i2pr_storage::IdentityStore;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{SeedableRng, TryRngCore};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -3801,7 +3804,6 @@ fn register_ssu2_service(
     discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
 ) -> Result<(), DaemonError> {
     use crate::router_i2np::{decode_authenticated_router_i2np, floodfill_body_from_message};
-    use crate::transit_owner::TransitLiveOwner;
     let ssu2_config = config.ssu2.clone();
     let data_dir = config.router.data_dir.clone();
     let router_info_store_config =
@@ -4174,204 +4176,34 @@ fn register_ssu2_service(
                     } else {
                         None
                     };
-                    let mut owner = if has_enabled_groups {
-                        let Some(bootstrap) = bootstrap.as_ref() else {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(
-                                "validated bootstrap store unavailable for Destination groups",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        };
-                        // The destination coordinator's store is
-                        // the **authority** the router's floodfill selection
-                        // reads, so it is seeded with the router's floodfill
-                        // advertisers and not with the group provider's
-                        // hash-ordered prefix.
-                        let router_infos = match bootstrap.lock() {
-                            Ok(bootstrap) => bootstrap.floodfill_advertiser_snapshot(),
-                            Err(_) => {
-                                handle.shutdown();
-                                let detail = i2pr_core::HealthDetail::new(
-                                    "validated bootstrap store unavailable for Destination groups",
-                                )
-                                .ok();
-                                return i2pr_runtime::ServiceResult::Failed(
-                                    i2pr_core::ServiceFailure::new(
-                                        i2pr_core::ServiceFailureCategory::InvalidState,
-                                        detail,
-                                    ),
-                                );
-                            }
-                        };
-                        let Some(ssu2_bind) = handle.local_v4().or_else(|| handle.local_v6()) else {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(
-                                    "Destination groups require a bound SSU2 endpoint permitted by the selected qualification profile",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        };
-                        // Build the exploratory build driver when
-                        // the operator has enabled the `[exploratory]`
-                        // posture. The driver's peer selection and its
-                        // peer-material resolver both read the daemon's own
-                        // peer-profile store, so they can never disagree
-                        // about which peer exists.
-                        let exploratory_driver = if exploratory_builds {
-                            let profiles = peer_profiles.clone();
-                            let resolver = std::sync::Arc::new(
-                                crate::exploratory_driver::ProfileStorePeerResolver::new(
-                                    profiles.clone(),
-                                ),
-                            );
-                            Some(
-                                crate::exploratory_driver::ExploratoryDriver::with_relay_sessions(
-                                    true,
-                                    profiles,
-                                    resolver,
-                                    relay_sessions.clone(),
-                                ),
-                            )
-                        } else {
-                            None
-                        };
-                        let spec = crate::service_product::ServiceProductSpec {
-                            data_dir: data_dir.clone(),
-                            ssu2_bind,
-                            router_bundle: Arc::clone(&bundle),
-                            service_tunnels: Arc::new(service_tunnels.tunnels.clone()),
-                            aliases: Arc::new(service_tunnels.aliases.clone()),
-                            aggregate_connection_ceiling: service_tunnels
-                                .limits
-                                .max_active_connections_aggregate,
-                            per_service_connection_ceiling: service_tunnels
-                                .limits
-                                .max_active_connections_per_service,
-                            reference: None,
- extra_bootstrap_peers: Vec::new(),
-                            options: crate::service_product::ServiceProductOptions {
-                                ssu2_qualification_profile: ssu2_config.qualification_profile,
-                                ssu2_public_dial: ssu2_config.public_dial,
-                                // The router's relay-tag request
-                                // is an explicit opt-in and it is off by
-                                // default.
-                                introducer_request: ssu2_config.introducer_request,
-                                ..Default::default()
-                            },
-                            addressbook: addressbook.shared(),
-                            // The one shared manager, also held
-                            // by the I2PControl control state.
-                            shared_manager: shared_service_manager.clone(),
-                            // The exploratory build driver, when
-                            // the operator has enabled the `[exploratory]`
-                            // posture. The driver selects its peers through
-                            // the daemon's own peer-profile store and
-                            // records its observations back into it, so the
-                            // store is no longer empty in a live router and
-                            // the liveness scheduler finally has
-                            // a population to watch.
-                            exploratory_driver,
-                            // The live bootstrap handle and the
-                            // live peer-profile handle the reconcile needs.
-                            // The bootstrap handle lets the reconcile
-                            // snapshot the router's real peer population;
-                            // the profile handle lets it learn that
-                            // population into the store the driver
-                            // selects from. The cadence is the **existing**
-                            // NetDB participation maintenance period, so
-                            // there is one source of truth and no second
-                            // configuration knob.
-                            bootstrap: live_bootstrap.clone(),
-                            peer_profiles: Some(peer_profiles.clone()),
-                            reconcile_period_ms,
-                            // The live NetDB discovery spine. The
-                            // product's tick delivers the request the NetDB
-                            // participation owner composes, and the two
-                            // owners share one routing table.
-                            discovery: discovery.clone(),
-                        };
-                        match crate::service_product::ServiceProduct::start_over_existing_daemon(
-                            spec,
+                    let owner = match crate::ssu2_owner_setup::build_normal_ssu2_owner(
+                        crate::ssu2_owner_setup::Ssu2OwnerInputs {
+                            has_enabled_groups,
                             handle,
-                            children.clone(),
-                            token.clone(),
-                            router_infos,
+                            bootstrap: &bootstrap,
+                            exploratory_builds,
+                            peer_profiles: &peer_profiles,
+                            relay_sessions: &relay_sessions,
+                            data_dir: &data_dir,
+                            bundle: &bundle,
+                            service_tunnels: &service_tunnels,
+                            ssu2_config: &ssu2_config,
+                            addressbook: &addressbook,
+                            shared_service_manager: &shared_service_manager,
+                            live_bootstrap: &live_bootstrap,
+                            reconcile_period_ms,
+                            discovery: &discovery,
+                            children: &children,
+                            token: &token,
                             router_info_store_config,
-                            group_lifecycle.clone(),
-                        )
-                        .await
-                        {
-                            Ok(product) => {
-                                // Publish the live peer-eligibility
-                                // receipt owner so the running router's
-                                // peer-eligibility decisions are observable
-                                // through the inspection plane. The owner
-                                // carries counts and stable reason labels
-                                // only.
-                                inspection.publish_version_eligibility(
-                                    product.version_eligibility(),
-                                );
-                                // Publish the live tunnel-liveness
-                                // counter cell so the running router's
-                                // liveness posture is observable through the
-                                // inspection plane. The cell carries counts
-                                // only: no peer, tunnel or payload.
-                                // Publish the live
-                                // exploratory-build driver counters so the
-                                // running router's exploratory posture is
-                                // observable through the inspection plane.
-                                // The counters carry counts and stable
-                                // reason labels only.
-                                inspection.publish_exploratory_driver_counters(
-                                    product.exploratory_driver_counters_cell(),
-                                );
-                                inspection.publish_liveness_counters(
-                                    product.liveness_counters_cell(),
-                                );
-                                // Publish the live peer-knowledge
-                                // reconcile counters so the running router's
-                                // peer-knowledge posture is observable through
-                                // the inspection plane. The counters carry
-                                // counts and stable reason labels only.
-                                inspection.publish_peer_reconcile_counters(
-                                    product.peer_reconcile_counters_cell(),
-                                );
-                                // Publish the live relay-tag
-                                // request counters so the running router's
-                                // introducer-acquisition posture is
-                                // observable through the inspection plane.
-                                // The counters carry counts only.
-                                inspection.publish_introducer_request_counters(
-                                    product.introducer_request_counters_cell(),
-                                );
-                                NormalSsu2Owner::Groups(Box::new(product))
-                            }
-                            Err(error) => {
-                                let detail = i2pr_core::HealthDetail::new(format!(
-                                    "Destination-group product failed before readiness: {error}"
-                                ))
-                                .ok();
-                                return i2pr_runtime::ServiceResult::Failed(
-                                    i2pr_core::ServiceFailure::new(
-                                        i2pr_core::ServiceFailureCategory::InvalidState,
-                                        detail,
-                                    ),
-                                );
-                            }
-                        }
-                    } else {
-                        NormalSsu2Owner::Router(handle)
+                            group_lifecycle: &group_lifecycle,
+                            inspection: &inspection,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(owner) => owner,
+                        Err(result) => return result,
                     };
                     // The publication runs on its **own task**.
                     //
@@ -4463,362 +4295,62 @@ fn register_ssu2_service(
                             ),
                         );
                     }
-                    // The outbound peer-session pool runs on
-                    // its **own task**, for the same reason the
-                    // publication does: a session establishment is an
-                    // await, and the daemon's `select!` loop must never
-                    // block on a handshake. The task is spawned under the
-                    // service's own child scope, so it is owned,
-                    // cancelled and joined with the service.
-                    //
-                    // The pool is an explicit, default-off opt-in, so a
-                    // router that has not asked for it spawns no task
-                    // at all and generates no handshake traffic.
-                    if ssu2_config.peer_pool {
-                        let peer_pool_counters: Arc<
-                            crate::i2pcontrol_inspection::PeerPoolCounterCell,
-                        > = Arc::new(std::sync::Mutex::new(
-                            crate::peer_pool::PeerPoolCounters::default(),
-                        ));
-                        inspection.publish_peer_pool_counters(Arc::clone(
-                            &peer_pool_counters,
-                        ));
-                        let peer_pool_task =
-                            crate::peer_pool_task::PeerPoolTask {
-                                owner: crate::peer_pool::PeerPoolOwner::new(true),
-                                handle: owner.handle().publication_handle(),
-                                bootstrap: live_bootstrap.clone(),
-                                local_hash: Some(i2pr_netdb::RouterHash::from_hash(
-                                    router_hash,
-                                )),
-                                dial_timeout: crate::service_product::
-                                    ServiceProductOptions::default()
-                                    .dial_timeout,
-                                qualification_profile: ssu2_config.qualification_profile,
-                                public_dial: ssu2_config.public_dial,
-                                counters_cell: peer_pool_counters,
-                            };
-                        if children
-                            .spawn(move |cancellation| async move {
-                                crate::peer_pool_task::run_peer_pool_task(
-                                    peer_pool_task,
-                                    cancellation,
-                                )
-                                .await
-                            })
-                            .is_err()
-                        {
-                            owner.shutdown().await;
-                            let detail = i2pr_core::HealthDetail::new(
-                                "the outbound peer-session pool task could not be spawned",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::Internal,
-                                    detail,
-                                ),
-                            );
-                        }
+                    // The outbound peer-session pool runs on its own task.
+                    // Spawn ownership and the opt-in gate live with the task.
+                    if let Err(result) = crate::peer_pool_task::spawn_ssu2_peer_pool(
+                        &ssu2_config,
+                        &inspection,
+                        owner.handle().publication_handle(),
+                        live_bootstrap.clone(),
+                        router_hash,
+                        &children,
+                    ) {
+                        owner.shutdown().await;
+                        return result;
                     }
-                    // The router hashes the transit owner holds an
-                    // index entry for. The set is bounded by the live
-                    // session set and by the transit peer index's own
-                    // capacity.
-                    let mut transit_peers: BTreeSet<i2pr_proto::Hash> = BTreeSet::new();
-                    // The transit data-plane owner.
-                    //
-                    // Every input is derived by the composition from the
-                    // normalized configuration, the router identity bundle,
-                    // and the transport seams this service already owns. The
-                    // owner is constructed **only** when the operator opted
-                    // in; the default product constructs nothing at all.
-                    //
-                    // A construction failure leaves the router running
-                    // **without** an owner: it never falls back to
-                    // something that implies participation.
-                    let transit_inputs =
-                        crate::transit_composition::TransitCompositionInputs {
+                    let crate::ssu2_transit_setup::Ssu2TransitSetup {
+                        peers: mut transit_peers,
+                        owner: mut transit_owner,
+                    } = crate::ssu2_transit_setup::install_ssu2_transit(
+                        crate::ssu2_transit_setup::Ssu2TransitInputs {
                             transit: transit_config,
                             bandwidth: transit_bandwidth_config,
                             governor: transit_bandwidth.as_ref(),
                             delivery: Some(owner.handle().delivery().clone()),
                             cancellation: Some(cancellation.clone()),
                             identity: Some(bundle.as_ref()),
-                        };
-                    // Transit participation is a **claim** about
-                    // this router's place in the network, so it is admitted
-                    // only when the validated peer set is non-empty. The
-                    // refusal is typed, counted in the log, and not fatal:
-                    // the router keeps running and keeps every listener it
-                    // was configured to bind.
-                    let transit_participation = bootstrap
-                        .as_ref()
-                        .and_then(|handle| {
-                            handle
-                                .lock()
-                                .ok()
-                                .map(|bootstrap| bootstrap.participation())
-                        })
-                        .unwrap_or(bootstrap::ParticipationPosture::Refused(
-                            bootstrap::ParticipationRefused::NoPeerSet,
-                        ));
-                    let mut transit_owner: Option<TransitLiveOwner<ChaCha8Rng>> = if transit_config
-                        .participation
-                        && transit_participation.refusal().is_some()
-                    {
-                        let reason = transit_participation
-                            .refusal()
-                            .map(bootstrap::ParticipationRefused::label)
-                            .unwrap_or("no-peer-set");
-                        tracing::warn!(
-                            participation = "refused",
-                            reason,
-                            validated_peers = transit_participation.validated_peers(),
-                            "transit participation was requested but the validated peer set is empty; the router keeps running without transit"
-                        );
-                        None
-                    } else {
-                        match crate::transit_composition::build_transit_owner(&transit_inputs) {
-                            Ok(owner) => owner,
-                            Err(error) => {
-                                tracing::warn!(
-                                    reason = %error,
-                                    "the transit data-plane owner was not installed; the router \
-                                     keeps running without transit participation"
-                                );
-                                None
-                            }
-                        }
-                    };
-                    // The LOCAL consumer for an OBEP delivery
-                    // action.
-                    //
-                    // A LOCAL action is produced by any peer that reaches
-                    // this router's OBEP, so the consumer is installed on the
-                    // owner that already exists: no listener, no socket and
-                    // no task are added, and the delivery runs on the pump
-                    // that produced the action. Without it every LOCAL action
-                    // fell through to `TransitLiveError::NoLocalConsumer`,
-                    // which is one opaque refusal with no counter and no
-                    // statement about why.
-                    //
-                    // What it can deliver is bounded by what this
-                    // composition owns: a `DatabaseStore` carrying a
-                    // `RouterInfo` goes into the router's **own** validated
-                    // store. A destination-addressed delivery has no
-                    // router-owned dispatcher here, so it is a distinct
-                    // counted refusal, not a silent drop and not a fake
-                    // delivery.
-                    if let Some(owner) = transit_owner.as_mut()
-                        && let Some(handle) = bootstrap.as_ref()
-                    {
-                        let counters = Arc::new(
-                            crate::transit_local::LocalConsumerCounters::default(),
-                        );
-                        let mut consumer = crate::transit_local::TransitLocalConsumer::new(
-                            Arc::clone(handle),
-                            Arc::clone(&counters),
-                        );
-                        owner.install_local_sink(move |action| consumer.deliver(action));
-                        inspection.publish_transit_local_counters(Arc::clone(&counters));
-                    }
-                    // The participation posture is published only
-                    // when the owner exists, and it carries the **service's
-                    // own** volume handle. A router that installed no owner
-                    // keeps the `Disabled` posture the composition root
-                    // published: the Disabled posture owns no counters, so
-                    // the selectors report zeros because there is nothing to
-                    // read, not because a zero was substituted.
-                    if let Some(counters) = transit_owner
-                        .as_mut()
-                        .and_then(|owner| owner.volume_counters())
-                    {
-                        inspection.publish_transit_participation(
-                            crate::transit_volume::TransitParticipation::Enabled(counters),
-                        );
-                    }
-                    // The SSU2 introducer (Bob) role owner.
-                    //
-                    // The role is constructed only when the operator opted
-                    // in with `ssu2.introducer_service`; the key is default
-                    // off, so an ordinary deployment constructs no role
-                    // owner and drains nothing.
-                    //
-                    // The resolver answers a requester's signing key only
-                    // from the NetDB's validated store. A peer this NetDB
-                    // does not hold yields `None`, and the role owner then
-                    // refuses the block rather than guessing.
-                    let mut introducer = if ssu2_config.introducer_service {
-                        let Some(bootstrap) = bootstrap.as_ref() else {
-                            owner.shutdown().await;
-                            let detail = i2pr_core::HealthDetail::new(
-                                "validated bootstrap store unavailable for the SSU2 introducer role",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_runtime::ServiceFailure::new(
-                                    i2pr_runtime::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        };
-                        let signers =
-                            crate::ssu2_introducer::NetDbSignerResolver::new(Arc::clone(bootstrap));
-                        let owner_handle = crate::ssu2_introducer::Ssu2IntroducerService::new(
-                            crate::ssu2_introducer::Ssu2IntroducerConfig {
-                                enabled: true,
-                                ..Default::default()
-                            },
-                            owner.handle().service().clone(),
+                            bootstrap: &bootstrap,
+                            inspection: &inspection,
+                        },
+                    );
+                    let (
+                        mut owner,
+                        crate::ssu2_relay_roles::Ssu2RelayRoles {
+                            mut introducer,
+                            requester_signers,
+                            mut requester_rng,
+                            mut requester,
+                            mut target,
+                            establishment_tx,
+                        },
+                    ) = match crate::ssu2_relay_roles::install_ssu2_relay_roles(
+                        crate::ssu2_relay_roles::Ssu2RelayRoleInputs {
+                            ssu2_config: &ssu2_config,
+                            bootstrap: &bootstrap,
+                            owner,
+                            bundle: &bundle,
                             local_router_hash,
-                        );
-                        // The carriage puts the role owner's
-                        // produced block on the session with the peer it is
-                        // for. It holds the same runtime — the one that owns
-                        // the live sessions — so the block reaches the wire
-                        // through the runtime's own bounded control queue.
-                        let carriage = crate::ssu2_relay_drain::RuntimeRelayCarriage::new(
-                            owner.handle().service().clone(),
-                        );
-                        Some((owner_handle, signers, carriage))
-                    } else {
-                        None
+                            inspection: &inspection,
+                            children: &children,
+                            live_bootstrap,
+                            relay_sessions,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(installed) => installed,
+                        Err(result) => return result,
                     };
-                    // The SSU2 requester (Alice) role owner.
-                    //
-                    // The role is constructed only when the operator opted
-                    // in with `ssu2.relay_requester`; the key is default
-                    // off, so an ordinary deployment constructs no role
-                    // owner, sends no relay request and drains nothing.
-                    //
-                    // The resolver answers the **target's** signing key
-                    // only from the NetDB's validated store, exactly as
-                    // the introducer's resolver does. A target this
-                    // NetDB does not hold yields `None`, and the owner
-                    // refuses the event rather than guessing.
-                    let requester_signers = bootstrap.as_ref().map(|bootstrap| {
-                        crate::ssu2_introducer::NetDbSignerResolver::new(Arc::clone(bootstrap))
-                    });
-                    let mut requester_rng = if ssu2_config.relay_requester {
-                        rand_chacha::ChaCha8Rng::try_from_os_rng().ok()
-                    } else {
-                        None
-                    };
-                    let mut requester = match (
-                        ssu2_config.relay_requester,
-                        requester_signers.as_ref(),
-                        requester_rng.as_mut(),
-                    ) {
-                        (true, Some(_), Some(rng)) => {
-                            let signer = std::sync::Arc::new(
-                                crate::relay_requester::LocalIdentitySigner::new(Arc::clone(
-                                    &bundle,
-                                )),
-                            );
-                            let _ = rng;
-                            Some(crate::relay_requester::RelayRequesterOwner::new(
-                                true,
-                                owner.handle().service().clone(),
-                                signer,
-                            ))
-                        }
-                        _ => None,
-                    };
-                    // The SSU2 target (Charlie) role owner.
-                    //
-                    // The role is constructed only when the operator opted
-                    // in with `ssu2.relay_target`; the key is default
-                    // off, so an ordinary deployment constructs no role
-                    // owner, answers no introduction and stages no hole
-                    // punch.
-                    //
-                    // The role needs no randomness of its own.
-                    // The accept's establishment token is issued by the
-                    // runtime's responder table, and the runtime owns both
-                    // the table and the entropy.
-                    let mut target = if ssu2_config.relay_target {
-                        // The router's **own** identity key signs the
-                        // accept, so the target owner and the
-                        // requester owner share one signer and one
-                        // implementation of the router's signing.
-                        let signer = std::sync::Arc::new(
-                            crate::relay_requester::LocalIdentitySigner::new(Arc::clone(
-                                &bundle,
-                            )),
-                        );
-                        Some(crate::relay_target::RelayTargetOwner::new(
-                            true,
-                            owner.handle().service().clone(),
-                            signer,
-                        ))
-                    } else {
-                        None
-                    };
-                    // The relay establishment's handoff.
-                    //
-                    // The requester owner publishes one establishment per
-                    // completed exchange and the establishment's task takes
-                    // them. The handoff is bounded, and a handoff that is
-                    // full returns the material to the owner rather than
-                    // dropping it.
-                    //
-                    // The task is spawned only when the requester role is
-                    // on: the establishment is part of that role, and a
-                    // router that has not asked to reach a peer through a
-                    // relay dials nothing.
-                    let (establishment_tx, establishment_rx) =
-                        tokio::sync::mpsc::channel(crate::relay_establishment::RELAY_ESTABLISHMENT_QUEUE);
-                    if ssu2_config.relay_requester {
-                        let establishment_counters: Arc<
-                            crate::relay_establishment::RelayEstablishmentCounterCell,
-                        > = Arc::new(std::sync::Mutex::new(
-                            crate::relay_establishment::RelayEstablishmentCounters::default(),
-                        ));
-                        inspection.publish_relay_establishment_counters(Arc::clone(
-                            &establishment_counters,
-                        ));
-                        // The local observation table is published
-                        // so the running router's relayed-peer posture is
-                        // observable. The seam reads the counts only.
-                        if let Some(handle) = relay_sessions.as_ref() {
-                            inspection.publish_relay_session_peers(Arc::clone(handle));
-                        }
-                        let establishment_task = crate::relay_establishment_task::RelayEstablishmentTask {
-                            owner: crate::relay_establishment::RelayEstablishmentOwner::new(true),
-                            service: owner.handle().service().clone(),
-                            bootstrap: live_bootstrap.clone(),
-                            qualification_profile: ssu2_config.qualification_profile,
-                            public_dial: ssu2_config.public_dial,
-                            dial_timeout: crate::service_product::ServiceProductOptions::default()
-                                .dial_timeout,
-                            receiver: establishment_rx,
-                            counters_cell: establishment_counters,
-                            relay_sessions: relay_sessions.clone(),
-                        };
-                        if children
-                            .spawn(move |cancellation| async move {
-                                crate::relay_establishment_task::run_relay_establishment_task(
-                                    establishment_task,
-                                    cancellation,
-                                )
-                                .await
-                            })
-                            .is_err()
-                        {
-                            owner.shutdown().await;
-                            let detail = i2pr_core::HealthDetail::new(
-                                "the relay establishment task could not be spawned",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_runtime::ServiceFailure::new(
-                                    i2pr_runtime::ServiceFailureCategory::Internal,
-                                    detail,
-                                ),
-                            );
-                        }
-                    }
                     if !owner
                         .handle()
                         .delivery()

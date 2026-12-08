@@ -59,7 +59,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 532's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "4823f8f37e3c48111171281cc391962e2901eeeb35d581f8f9a7f34a4f949edc";
+    "d64bba8113f73281b00d9d2eed5374a9a62895d1d370d48b0f49113160b15684";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
