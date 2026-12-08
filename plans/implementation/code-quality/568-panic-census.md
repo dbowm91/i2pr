@@ -1,8 +1,8 @@
-# Plan 568 — classified panic census (WP1)
+# Plan 568 — classified panic census
 
-Date: 2026-12-08. Tree: `b0ea1580` (the extractor reads the working tree).
+Date: 2026-12-08. The extractor reads the working tree.
 
-This pass classifies calls. It does not convert them and it does not change wire behaviour.
+Before this conversion, commit `3337d963` classified 97 production calls as A 79 / B 18 / C 4903. This file records the tree after `f1091831`: A 79 / B 0 / C 4975 / production 79. The conversion returns typed errors, or wraps a publication counter to 1, and does not change a `Display` string a test or evidence lane matches.
 
 ## Method
 
@@ -20,9 +20,9 @@ What it counts: `.expect(`, `.expect_err(`, `.unwrap(`, `.unwrap_err(`. It skips
 
 What is production: the call is compiled into the library. A `#[cfg(...)]` item is test-only only when the cfg is false for every production build (`test` set false, every other atom treated as true). `#[cfg(any(test, feature = "x"))]` stays in the production set. `crates/<crate>/tests/**/*.rs` is test-only. A `pub mod` with no `#[cfg(test)]` is production even when its name is `testing` or it builds fixtures.
 
-Checked against the plan's earlier whole-tree count for these crates (netdb 35, client 27, tunnel 25, proto 5, i2pcontrol 4, service-tunnels 2, api 0). This tree has 97 production calls: netdb is 34 after `build_databaselookup` stopped using `expect`, and the other six crates match. All 97 production calls are `.expect(`. Production `.unwrap(`, `.expect_err(`, and `.unwrap_err(` are zero.
+Checked against the plan's earlier whole-tree count for these crates (netdb 35, client 27, tunnel 25, proto 5, i2pcontrol 4, service-tunnels 2, api 0). Commit `3337d963` had 97 production calls, all `.expect(`. This tree has 79 production calls, still all `.expect(`. Production `.unwrap(`, `.expect_err(`, and `.unwrap_err(` are zero. The 18 calls removed from the production set are the category-B conversions below.
 
-Classification of those 97, read at the call:
+Classification of the 79 that remain, read at the call:
 
 - **A** — the `Err`/`None` arm cannot run because a check in the same function, a private field updated only by those checks, or a constant that satisfies the callee's predicates makes it impossible. The one-line invariant is listed below.
 - **B** — external bytes, config, a caller-supplied argument, or a `Result` the function does not discharge can reach the panic. An unclear site is B.
@@ -34,27 +34,33 @@ Classification of those 97, read at the call:
 
 | Crate | A | B | C (`#[cfg(test)]`) | C (`tests/`) | C total | Production |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| i2pr-netdb | 31 | 3 | 575 | 418 | 993 | 34 |
-| i2pr-client | 15 | 12 | 358 | 1114 | 1472 | 27 |
-| i2pr-tunnel | 23 | 2 | 1016 | 12 | 1028 | 25 |
+| i2pr-netdb | 31 | 0 | 583 | 418 | 1001 | 31 |
+| i2pr-client | 15 | 0 | 413 | 1121 | 1534 | 15 |
+| i2pr-tunnel | 23 | 0 | 1018 | 12 | 1030 | 23 |
 | i2pr-api | 0 | 0 | 452 | 24 | 476 | 0 |
-| i2pr-i2pcontrol | 3 | 1 | 18 | 66 | 84 | 4 |
+| i2pr-i2pcontrol | 3 | 0 | 18 | 66 | 84 | 3 |
 | i2pr-service-tunnels | 2 | 0 | 332 | 0 | 332 | 2 |
 | i2pr-proto | 5 | 0 | 420 | 98 | 518 | 5 |
-| **Total** | **79** | **18** | **3171** | **1732** | **4903** | **97** |
+| **Total** | **79** | **0** | **3236** | **1739** | **4975** | **79** |
 
-97 + 4903 = 5000 calls. 79 + 18 = 97.
+79 + 4975 = 5054 calls. The 72 calls added to C are the test `expect` / `expect_err` / `unwrap` / `unwrap_err` the conversions moved onto test callers, plus the new regression tests. Commit `3337d963` was 97 production and 4903 C.
 
-## Category B hotspots
+## Category B
 
-| Site | B calls | Why they cluster |
-| --- | ---: | --- |
-| `crates/i2pr-client/src/testing.rs` | 9 | `pub mod testing` is compiled into the library. `established_material` expects a scripted short-build to succeed, and one tunnel id is a wrapping function of the caller seed. |
-| `crates/i2pr-netdb/src/publication.rs` | 2 | Monotonic request id (`u64`) and reply token (`u32`) use `checked_add(1)` with no local ceiling. |
-| `crates/i2pr-tunnel/src/multirecord.rs` | 2 | Fixture plaintext builds `TunnelId` from raw bytes and from a hash prefix that can be zero. |
-| one call each | 5 | Bundle clove cap, service-shaping config, streaming connection lookup, hidden reply-path constructor, TunnelManager field-type lookup. |
+Zero. The 18 calls from commit `3337d963` were converted as follows. `crates/i2pr-client/src/testing.rs` stays in the library: `crates/i2pr-client/tests/plan166_trajectory.rs` and `crates/i2pr-daemon/tests/sam_stream.rs` link that library without `cfg(test)`, so gating the module would remove the fixture those tests call. The helpers return `Result`, and the test callers `expect`.
 
-## Category B inventory
+| Former site | Conversion |
+| --- | --- |
+| `crates/i2pr-client/src/testing.rs` (9) | `fixture_path`, `established_material`, `established_inbound`, and `established_outbound` return `FixtureError`. The receive-id `expect` stays: its low byte is `index` (1 or 2). A seed of `0xFF00_0000` now returns `ZeroCreatorTunnelId`. |
+| `crates/i2pr-netdb/src/publication.rs:304` and `:309` | Request ids and reply tokens wrap to 1 after the type maximum. Zero stays reserved (a reply token of 0 asks for no reply; request id 0 is the unknown-request sentinel). A value still bound to a live attempt returns `RequestIdReuse` or `ReplyTokenReuse`. |
+| `crates/i2pr-client/src/bundle.rs` clove `push` | A clove `push` that hits the 64-block cap returns `BundleError::PayloadSequence`. The empty-sequence DateTime `push` stays at `bundle.rs:133`. |
+| `crates/i2pr-client/src/config.rs:205` | `from_service_shaping` returns the `DestinationConfigError` from `try_new`. |
+| `crates/i2pr-client/src/streaming/manager.rs:1113` | A stream id whose connection row is absent returns `UnknownConnection`. |
+| `crates/i2pr-tunnel/src/multirecord.rs:1633` and `:1634` | A zero receive id or a zero hash-prefix next id returns `MultiRecordError::ShortRecord(ShortBuildError::ZeroTunnelId)`. |
+| `crates/i2pr-netdb/src/lookup_engine.rs:219` | `new_with_reply_path` and `seed_active_with_reply_path_for_test` return `ReplyPathError::ZeroTunnelId`. |
+| `crates/i2pr-i2pcontrol/src/tunnel_request.rs:566` | A missing Proposal field type returns `TunnelRequestError::BadOption(ContractError::UnknownLiteral)`. |
+
+## Category B inventory at `3337d963`
 
 | Site | Expression | Why it is B |
 | --- | --- | --- |
@@ -117,7 +123,7 @@ The slice length equals the array length, so `try_into` cannot fail.
 | `crates/i2pr-netdb/src/store.rs:193` | The preceding `checked_add(extra)` succeeded, and `(total - old) + new` equals that sum. |
 | `crates/i2pr-netdb/src/store.rs:224` | The same `checked_add(encoded_len)` just returned `Some` within the ceiling. |
 | `crates/i2pr-netdb/src/server_store.rs:186` | `next_bytes` was just rejected when `None`, and nothing assigns it before the `expect`. |
-| `crates/i2pr-client/src/bundle.rs:129` | The sequence is empty and the block cap is 64, so the first `push` cannot hit the cap. |
+| `crates/i2pr-client/src/bundle.rs:133` | The sequence is empty and the block cap is 64, so the first `push` cannot hit the cap. |
 | `crates/i2pr-tunnel/src/data.rs:315` | The previous statement returned when `fragments.len() != 1`. |
 | `crates/i2pr-tunnel/src/pool.rs:800` | `best.expect` is the right operand of `best.is_none() \|\|`, so it runs only when `best` is `Some`. |
 | `crates/i2pr-tunnel/src/data_plane_registry.rs:264` | `outbound.insert(slot, role)` just ran and nothing removes `slot` before the `get`. |
@@ -147,30 +153,30 @@ The slice length equals the array length, so `try_into` cannot fail.
 
 | Site | Invariant |
 | --- | --- |
-| `crates/i2pr-netdb/src/lookup_engine.rs:285` | `active_request_id()` is called only from `active_lookup` while `active` is `Some`, and every `active = Some` in this file is paired with `active_request_id = Some` first. |
-| `crates/i2pr-netdb/src/lookup_engine.rs:452` | Every `AdvanceOutcome::Terminal` arm in `advance_attempt` stores `self.active` immediately before returning, and `handle_start_outcome` is the only consumer. |
+| `crates/i2pr-netdb/src/lookup_engine.rs:287` | `active_request_id()` is called only from `active_lookup` while `active` is `Some`, and every `active = Some` in this file is paired with `active_request_id = Some` first. |
+| `crates/i2pr-netdb/src/lookup_engine.rs:454` | Every `AdvanceOutcome::Terminal` arm in `advance_attempt` stores `self.active` immediately before returning, and `handle_start_outcome` is the only consumer. |
 
 ### Constants that satisfy the callee
 
 | Site | Invariant |
 | --- | --- |
 | `crates/i2pr-netdb/src/lookup_policy.rs:65` | The six default constants pass every predicate in `LookupPolicy::new` (non-zero, peer budget ≤ candidates, suggested limit ≤ 128 and ≤ 256, total deadline ≥ per-attempt). |
-| `crates/i2pr-netdb/src/publication.rs:504` | `default_policy` passes those same six constants to `LookupPolicy::new`. |
+| `crates/i2pr-netdb/src/publication.rs:514` | `default_policy` passes those same six constants to `LookupPolicy::new`. |
 | `crates/i2pr-client/src/config.rs:139` | `balanced` literals sit inside `DestinationConfig::try_new` (targets 2, minimum 1, concurrency 2, failure 8, pending 64 and 128 KiB, margins 60/120, lifetime 600). |
 | `crates/i2pr-client/src/config.rs:163` | `service_compatibility_profile` uses the same literals with hop length 3, and hop length is not a `try_new` failure. |
-| `crates/i2pr-client/src/config.rs:586` | `RegistryConfig::try_new(4, 1024)` is within 16 destinations and 4096 queued commands. |
+| `crates/i2pr-client/src/config.rs:589` | `RegistryConfig::try_new(4, 1024)` is within 16 destinations and 4096 queued commands. |
 | `crates/i2pr-client/src/routing.rs:351` | `try_new(64, 32, 60, 64)` is within 256 lookups, 64 pending, margin 600, and 256 remotes. |
 | `crates/i2pr-client/src/session.rs:117` | `try_new(8, 8, 8, 600)` is within 64 peers, 64 handshakes, 32 tag lookahead, and idle `1..=1800`. |
 | `crates/i2pr-client/src/streaming/config.rs:304` | `balanced` literals sit inside every `StreamingConfig::try_new` ceiling (windows ≤ 128, unacked 128, retransmit 8, timeouts non-zero, delayed ACK 750 ≤ 60_000). |
 | `crates/i2pr-client/src/streaming/config.rs:331` | `interactive` uses the same timeouts with windows 16, unacked 32, and delayed ACK 100. |
 | `crates/i2pr-client/src/streaming/testing.rs:17` | `try_new(4, 2, 2, 4, 4, 4, 8, 4, 5_000, 30_000, 5_000, 750, 2, 30_000)` sits inside those same ceilings. |
-| `crates/i2pr-client/src/streaming/manager.rs:2287` | `FLAG_DELAY_REQUESTED` is `0x0040` and `StreamingFlags::new` rejects only `FLAG_RESERVED_MASK` (`0xF000`). |
-| `crates/i2pr-client/src/streaming/manager.rs:2291` | `StreamingFlags::new(0)` clears no reserved bit. |
+| `crates/i2pr-client/src/streaming/manager.rs:2288` | `FLAG_DELAY_REQUESTED` is `0x0040` and `StreamingFlags::new` rejects only `FLAG_RESERVED_MASK` (`0xF000`). |
+| `crates/i2pr-client/src/streaming/manager.rs:2292` | `StreamingFlags::new(0)` clears no reserved bit. |
 | `crates/i2pr-tunnel/src/config.rs:60` | `DEFAULT_EXPLORATORY_SECONDS` is 600, and `TunnelLifetime::from_seconds` accepts `1..=1800`. |
 | `crates/i2pr-tunnel/src/established.rs:588` | `TunnelId::new` rejects only 0, and the argument is `u32::MAX`. |
 | `crates/i2pr-tunnel/src/pool.rs:268` | `TunnelId::new` rejects only 0, and the argument is `u32::MAX`. |
 | `crates/i2pr-tunnel/src/roles.rs:1214` | `TunnelId::new` rejects only 0, and the argument is the literal `1`. |
-| `crates/i2pr-client/src/testing.rs:60` | The receive id is `0x0010_0000` plus a multiple of `0x100` plus `index`, and `index` is 1 or 2, so the low byte cannot be 0. |
+| `crates/i2pr-client/src/testing.rs:102` | The receive id is `0x0010_0000` plus a multiple of `0x100` plus `index`, and `index` is 1 or 2, so the low byte cannot be 0. |
 | `crates/i2pr-proto/src/i2cp_data_body.rs:374` | `n` was capped at `MAX_I2CP_DATA_BODY_PAYLOAD` (61440), so `23 + n` fits in `u32`. |
 | `crates/i2pr-proto/src/i2cp_data_body.rs:376` | That same cap is below `u16::MAX`, so `u16::try_from(n)` succeeds. |
 | `crates/i2pr-proto/src/i2cp_data_body.rs:397` | `n ≤ 61440`, so `u32::try_from(n)` succeeds. |
@@ -208,4 +214,4 @@ The slice length equals the array length, so `try_into` cannot fail.
 
 ## WP8 note
 
-`i2pr-api` has no production `expect` or `unwrap`. Its `lib.rs` already denies both outside tests. The other crates still have an A remainder above a five-allow deny (netdb 31, client 15, tunnel 23) or at the threshold (proto 5, i2pcontrol 3, service-tunnels 2). This census does not add those denies. Category B (18) is the conversion work.
+`i2pr-api` has no production `expect` or `unwrap`. Its `lib.rs` already denies both outside tests. The other crates still have an A remainder above a five-allow deny (netdb 31, client 15, tunnel 23) or at the threshold (proto 5, i2pcontrol 3, service-tunnels 2). This census does not add those denies. Category B is zero.

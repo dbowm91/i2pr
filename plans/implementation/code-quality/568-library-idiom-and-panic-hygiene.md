@@ -1,6 +1,6 @@
 # 568 — Library idiom and panic hygiene
 
-Status: registered
+Status: closed (`plans/closure/code-quality/568-status.md`)
 
 ## Objective
 
@@ -114,8 +114,16 @@ section does not move the plan's status.
   `i2pr-transport*` is still outside this census. Category B was not converted in this pass.
 - **WP8 partial.** `i2pr-api` adopts `#![cfg_attr(not(test), deny(clippy::expect_used, clippy::unwrap_used))]`;
   other crates keep documented Category A counts rather than a noisy allow list.
-- **Remaining:** WP2 stringified-error sweep, WP7 (the 18 category-B sites), WP8 for the
+- **Remaining at the time of that note:** WP2 stringified-error sweep, WP7 (the 18 category-B sites), WP8 for the
   crates that still have an A remainder, and the `i2pr-transport*` census.
+
+## Closure (2026-12-08)
+
+`f1091831` converts the 18 category-B expects. The census is now A 79 / B 0 / C 4975,
+production 79. The authority for what closed and what remains is
+`plans/closure/code-quality/568-status.md`. The stringified-error sweep, the
+`i2pr-transport*` census, and deny lints above the five-allow threshold stay recorded
+there.
 
 ## Failure, cancellation, restart, contention
 

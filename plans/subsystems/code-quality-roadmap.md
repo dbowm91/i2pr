@@ -39,7 +39,7 @@ claim moves, no test is deleted without a 1:1 coverage mapping.
 
 ## 4. Current state
 
-Eight plans are registered: 562–566 and 569 are closed; 567 and 568 remain open with
+Eight plans are registered: 562–566, 568, and 569 are closed; 567 remains open with
 partial progress. Measurements and per-area evidence are in the audit named above.
 `plans/registry.md` carries the live state.
 
@@ -80,7 +80,7 @@ policy to the files it splits.
 | 565 | closed | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | [565-status.md](../closure/code-quality/565-status.md) |
 | 566 | closed | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | [566-status.md](../closure/code-quality/566-status.md) |
 | 567 | registered (partial: base32, SAM signals, ssu2_supervision, stream_connect) | Daemon god-functions split along ownership seams; duplicate encoder and option parser removed | [567](../implementation/code-quality/567-daemon-decomposition.md) | — |
-| 568 | registered (partial) | Sampled library idiom defects fixed; production panic surface classified and reduced | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | — |
+| 568 | closed | Category-B production panics are zero; the census records A 79, and the remaining idiom work stays in the closure | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | [568-status.md](../closure/code-quality/568-status.md) |
 | 569 | closed | Post-audit corrections: fail-closed enumeration, roadmap state, outproxy claims, partial-work records | [569](../implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) | [569-status.md](../closure/code-quality/569-status.md) |
 
 ## 8. Cross-cutting requirements
@@ -122,4 +122,4 @@ with no plan-state mirrors; `check-tooling-inventory.py` and the routine floor g
 
 ## 12. Milestone status summary
 
-Registered 8; active 0; closed 6 (562–566, 569); open 2 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain; 568 partial — census at `568-panic-census.md` is A 79 / B 18 / C 4903, category-B conversion remains).
+Registered 8; active 0; closed 7 (562–566, 568, 569); open 1 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain).
