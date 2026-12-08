@@ -123,7 +123,8 @@ fn install_test_bridge(
     use i2pr_client::build_signed_lease_set2;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let identity = i2pr_client::DestinationIdentity::generate(&mut rng).expect("identity");
-    let mut outbound_material = established_outbound(seed.wrapping_mul(3).wrapping_add(2));
+    let mut outbound_material =
+        established_outbound(seed.wrapping_mul(3).wrapping_add(2)).expect("established material");
     let outbound_tunnel = outbound_material
         .into_established_tunnel()
         .expect("outbound tunnel");
@@ -132,7 +133,8 @@ fn install_test_bridge(
         let mut pool =
             i2pr_client::DestinationTunnelPool::new(i2pr_client::DestinationConfig::balanced())
                 .expect("pool");
-        let inbound_mat = i2pr_client::testing::established_inbound(seed);
+        let inbound_mat =
+            i2pr_client::testing::established_inbound(seed).expect("established material");
         pool.register_inbound(inbound_mat, 1_000).expect("inbound");
         let sources = pool.inbound_lease_sources(1_000);
         build_signed_lease_set2(&identity, &sources, 1_000).expect("signed ls2")
@@ -146,7 +148,8 @@ fn install_test_bridge(
     // Return a placeholder bridge so callers keep symmetric API.
     let mut rng2 = ChaCha8Rng::seed_from_u64(seed.wrapping_add(0xFFFF_FFFF));
     let identity2 = i2pr_client::DestinationIdentity::generate(&mut rng2).expect("identity");
-    let mut outbound2_mat = established_outbound(seed.wrapping_mul(7).wrapping_add(202));
+    let mut outbound2_mat =
+        established_outbound(seed.wrapping_mul(7).wrapping_add(202)).expect("established material");
     let outbound2 = outbound2_mat
         .into_established_tunnel()
         .expect("outbound tunnel 2");
@@ -155,7 +158,8 @@ fn install_test_bridge(
         let mut pool =
             i2pr_client::DestinationTunnelPool::new(i2pr_client::DestinationConfig::balanced())
                 .expect("pool");
-        let inbound_mat = i2pr_client::testing::established_inbound(seed.wrapping_add(1));
+        let inbound_mat = i2pr_client::testing::established_inbound(seed.wrapping_add(1))
+            .expect("established material");
         pool.register_inbound(inbound_mat, 1_000).expect("inbound");
         let sources = pool.inbound_lease_sources(1_000);
         build_signed_lease_set2(&identity2, &sources, 1_000).expect("signed ls2")

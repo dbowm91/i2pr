@@ -96,6 +96,9 @@ pub enum BundleError {
     /// The underlying send composition rejected the input.
     #[error("bundled reply composition failed: {0}")]
     Composition(#[from] crate::routing::SendError),
+    /// The ECIES payload sequence rejected a clove block.
+    #[error("bundled reply payload sequence rejected: {0}")]
+    PayloadSequence(i2pr_proto::CodecError),
 }
 
 /// Encodes a New Session Reply garlic payload carrying a DateTime
@@ -121,16 +124,17 @@ pub fn encode_bundled_reply_payload(
         });
     }
     let mut sequence = EciesPayloadSequence::empty();
-    // The count check above plus the 64-block sequence ceiling
-    // keeps every push below; the expects document infallibility
-    // rather than hiding a codec result.
+    // The sequence starts empty and the block cap is 64, so the first
+    // DateTime push cannot hit the cap. A later clove push can: `max_cloves`
+    // is a caller `u8`, so 64 cloves pass the count check while the
+    // DateTime block already occupies one slot.
     sequence
         .push(EciesPayloadBlock::DateTime(now_seconds))
         .expect("datetime block fits the payload sequence");
     for clove in cloves {
         sequence
             .push(EciesPayloadBlock::GarlicClove(clove.clone()))
-            .expect("bounded cloves fit the payload sequence");
+            .map_err(BundleError::PayloadSequence)?;
     }
     sequence
         .encode_to_vec(MAX_DESTINATION_PAYLOAD_BYTES, true)
@@ -173,6 +177,23 @@ mod tests {
         assert_eq!(data.len(), 3);
         assert_eq!(data[0].message, vec![1; 16]);
         assert_eq!(data[2].message, vec![3; 16]);
+    }
+
+    #[test]
+    fn bundled_reply_rejects_payload_sequence_cap() {
+        let cloves: Vec<_> = (0..i2pr_proto::MAX_ECIES_PAYLOAD_BLOCKS)
+            .map(|byte| data_clove(byte as u8))
+            .collect();
+        let error = encode_bundled_reply_payload(
+            1_000,
+            &cloves,
+            i2pr_proto::MAX_ECIES_PAYLOAD_BLOCKS as u8,
+        )
+        .expect_err("sequence cap");
+        assert!(matches!(
+            error,
+            BundleError::PayloadSequence(i2pr_proto::CodecError::LengthExceeded { .. })
+        ));
     }
 
     #[test]

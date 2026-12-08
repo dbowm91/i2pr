@@ -29,7 +29,7 @@ use crate::lease_set2::{
 use crate::lookup_action::{
     LookupAction, LookupFinalState, MAX_DECOMPRESSED_ROUTER_INFO_BYTES, decompress_router_info,
 };
-use crate::lookup_id::{LookupId, LookupKind, ReplyPath, WaiterSet};
+use crate::lookup_id::{LookupId, LookupKind, ReplyPath, ReplyPathError, WaiterSet};
 use crate::lookup_policy::LookupPolicy;
 use crate::router_info::{RouterHash, ValidatedRouterInfo, ValidationContext, router_hash};
 use crate::store::RouterInfoStore;
@@ -204,20 +204,22 @@ impl ActiveLookup {
     /// Test-only constructor that pre-seeds the reply path so
     /// composition tests in adjacent crates can drive the
     /// ingestion paths without racing `accept_reply_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplyPathError::ZeroTunnelId`] when `reply_tunnel_id` is zero.
     #[doc(hidden)]
     pub fn new_with_reply_path(
         lookup_id: LookupId,
         policy_max_suggested_hashes: usize,
         reply_gateway: RouterHash,
         reply_tunnel_id: u32,
-    ) -> Self {
-        use crate::lookup_id::ReplyPath;
-        Self {
+    ) -> Result<Self, ReplyPathError> {
+        let reply_path = ReplyPath::new(reply_gateway, reply_tunnel_id)?;
+        Ok(Self {
             kind: lookup_id.kind(),
             target: lookup_id.target(),
-            reply_path: Some(
-                ReplyPath::new(reply_gateway, reply_tunnel_id).expect("non-zero tunnel id"),
-            ),
+            reply_path: Some(reply_path),
             excluded: vec![lookup_id.target()],
             queried: Vec::new(),
             suggestions: Vec::with_capacity(policy_max_suggested_hashes),
@@ -225,7 +227,7 @@ impl ActiveLookup {
             suggestions_merged: 0,
             pinned: None,
             preferred: None,
-        }
+        })
     }
 
     fn diagnostics(&self) -> LookupDiagnostics {
@@ -653,20 +655,26 @@ impl RouterInfoLookup {
     /// start. Production callers must continue to drive the state
     /// machine through `start` / `accept_reply_path` /
     /// `handle_pending_after_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplyPathError::ZeroTunnelId`] when `reply_tunnel_id` is zero.
     #[doc(hidden)]
     pub fn seed_active_with_reply_path_for_test(
         &mut self,
         lookup_id: LookupId,
         reply_gateway: RouterHash,
         reply_tunnel_id: u32,
-    ) {
-        self.active_request_id = Some(lookup_id.request_id());
-        self.active = Some(ActiveLookup::new_with_reply_path(
+    ) -> Result<(), ReplyPathError> {
+        let active = ActiveLookup::new_with_reply_path(
             lookup_id,
             self.policy.max_suggested_hashes(),
             reply_gateway,
             reply_tunnel_id,
-        ));
+        )?;
+        self.active_request_id = Some(lookup_id.request_id());
+        self.active = Some(active);
+        Ok(())
     }
 
     /// Test-only accessor that returns the active lookup state.
@@ -1174,6 +1182,18 @@ mod tests {
     use i2pr_proto::{Date, Mapping};
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
+
+    #[test]
+    fn new_with_reply_path_rejects_zero_tunnel_id() {
+        let error = ActiveLookup::new_with_reply_path(
+            LookupId::new(1, LookupKind::RouterInfo, RouterHash::from_bytes([1; 32])),
+            4,
+            RouterHash::from_bytes([2; 32]),
+            0,
+        )
+        .expect_err("zero tunnel id");
+        assert_eq!(error, ReplyPathError::ZeroTunnelId);
+    }
 
     fn bundle(seed: u64) -> RouterIdentityBundle {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);

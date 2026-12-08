@@ -7236,7 +7236,8 @@ mod tests {
         assert_eq!(spec.shaping.inbound_quantity, 4);
         assert_eq!(spec.shaping.outbound_quantity, 4);
         assert_eq!(spec.shaping.length_hops, 3);
-        let projected = crate::service_tunnels::ServiceTunnelManager::destination_config_for(&spec);
+        let projected = crate::service_tunnels::ServiceTunnelManager::destination_config_for(&spec)
+            .expect("service shaping");
         assert_eq!(projected.inbound_target(), 4);
         assert_eq!(projected.outbound_target(), 4);
         assert_eq!(projected.length_hops(), 3);
@@ -7466,7 +7467,8 @@ mod tests {
         let definition = normalize_definition("shp296b", TunnelType::Client, &options, false)
             .expect("296 shaping admitted");
         let spec = build_control_spec(&definition).expect("296 shaping builds");
-        let projected = crate::service_tunnels::ServiceTunnelManager::destination_config_for(&spec);
+        let projected = crate::service_tunnels::ServiceTunnelManager::destination_config_for(&spec)
+            .expect("service shaping");
         assert_eq!(projected.backup_quantity(), 2);
         assert_eq!(projected.effective_inbound_target(), 6);
         assert_eq!(projected.effective_outbound_target(), 6);
@@ -7516,6 +7518,7 @@ mod tests {
             assert!(spec.reply_bundling);
             assert!(
                 crate::service_tunnels::ServiceTunnelManager::destination_config_for(&spec)
+                    .expect("service shaping")
                     .reply_bundling()
             );
         }

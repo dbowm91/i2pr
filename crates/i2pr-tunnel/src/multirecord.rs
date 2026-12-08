@@ -1629,9 +1629,13 @@ fn fixture_request_plaintext(
         next_router.as_bytes()[2],
         next_router.as_bytes()[3],
     ]);
+    let receive_id = crate::identity::TunnelId::new(receive_tunnel)
+        .map_err(|_| crate::short_record::ShortBuildError::ZeroTunnelId { field: "receive" })?;
+    let next_id = crate::identity::TunnelId::new(next_tunnel)
+        .map_err(|_| crate::short_record::ShortBuildError::ZeroTunnelId { field: "next" })?;
     let record = ShortRequestRecord::try_new(
-        crate::identity::TunnelId::new(receive_tunnel).expect("id"),
-        crate::identity::TunnelId::new(next_tunnel).expect("id"),
+        receive_id,
+        next_id,
         *next_router,
         role,
         crate::short_record::LayerEncryptionType::Aes,
@@ -1657,6 +1661,30 @@ mod tests {
     use crate::short_record::LayerEncryptionType;
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
+
+    #[test]
+    fn fixture_request_plaintext_rejects_zero_tunnel_ids() {
+        let nonzero_router = Hash::from_bytes([1; 32]);
+        let receive_error =
+            fixture_request_plaintext([0, 0, 0, 0], HopRole::Participant, &nonzero_router)
+                .expect_err("zero receive id");
+        assert!(matches!(
+            receive_error,
+            MultiRecordError::ShortRecord(crate::short_record::ShortBuildError::ZeroTunnelId {
+                field: "receive"
+            })
+        ));
+        let zero_router = Hash::from_bytes([0; 32]);
+        let next_error =
+            fixture_request_plaintext([0x10, 0x00, 0x00, 0x01], HopRole::Participant, &zero_router)
+                .expect_err("zero next id");
+        assert!(matches!(
+            next_error,
+            MultiRecordError::ShortRecord(crate::short_record::ShortBuildError::ZeroTunnelId {
+                field: "next"
+            })
+        ));
+    }
 
     #[test]
     fn min_record_count_policy() {

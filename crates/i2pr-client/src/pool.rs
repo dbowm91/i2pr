@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn inbound_material_yields_gateway_and_receive_tunnel_id() {
         let mut pool = pool();
-        let material = established_inbound(11);
+        let material = established_inbound(11).expect("established material");
         let expected_gateway = material.inbound_gateway().0.hash();
         let expected_tunnel = material.inbound_gateway().1.get();
         pool.register_inbound(material, 1_000).expect("register");
@@ -784,8 +784,11 @@ mod tests {
     #[test]
     fn advertised_expiry_never_exceeds_tunnel_expiry() {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(12), 1_000)
-            .expect("register");
+        pool.register_inbound(
+            established_inbound(12).expect("established material"),
+            1_000,
+        )
+        .expect("register");
         let source = pool.inbound_lease_sources(1_000)[0];
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
         assert_eq!(source.tunnel_expires_seconds(), 1_000 + lifetime);
@@ -801,7 +804,7 @@ mod tests {
     fn expired_or_failed_tunnel_is_not_advertised() {
         let mut pool = pool();
         let slot = pool
-            .register_inbound(established_inbound(13), 0)
+            .register_inbound(established_inbound(13).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.inbound_lease_sources(0).len(), 1);
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
@@ -819,7 +822,7 @@ mod tests {
 
     fn pool_with_one_inbound(seed: u64) -> DestinationTunnelPool {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(seed), 0)
+        pool.register_inbound(established_inbound(seed).expect("established material"), 0)
             .expect("register");
         pool
     }
@@ -833,7 +836,7 @@ mod tests {
         // advertised lease to die before the replacement existed, and the
         // rotation had nothing better to publish.
         let mut pool = pool();
-        pool.register_inbound(established_inbound(31), 0)
+        pool.register_inbound(established_inbound(31).expect("established material"), 0)
             .expect("register");
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
         let publication =
@@ -860,7 +863,7 @@ mod tests {
     #[test]
     fn inbound_covering_count_ignores_withdrawn_and_failed_tunnels() {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(32), 0)
+        pool.register_inbound(established_inbound(32).expect("established material"), 0)
             .expect("register");
         let slot = pool.inbound_lease_sources(0)[0].slot();
         assert!(pool.mark_failed(slot));
@@ -879,7 +882,7 @@ mod tests {
     fn direction_mismatch_is_rejected() {
         let mut pool = pool();
         let error = pool
-            .register_inbound(established_outbound(15), 0)
+            .register_inbound(established_outbound(15).expect("established material"), 0)
             .expect_err("mismatch");
         assert!(matches!(
             error,
@@ -888,7 +891,7 @@ mod tests {
             }
         ));
         let error = pool
-            .register_outbound(established_inbound(16), 0)
+            .register_outbound(established_inbound(16).expect("established material"), 0)
             .expect_err("mismatch");
         assert!(matches!(
             error,
@@ -917,7 +920,7 @@ mod tests {
             }
         );
         assert!(pool.replacement_paused());
-        pool.register_inbound(established_inbound(17), 0)
+        pool.register_inbound(established_inbound(17).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.consecutive_failures(), 0);
         assert!(!pool.replacement_paused());
@@ -927,10 +930,10 @@ mod tests {
     fn usability_requires_minimum_inbound_and_one_outbound() {
         let mut pool = pool();
         assert!(!pool.is_usable(0));
-        pool.register_inbound(established_inbound(18), 0)
+        pool.register_inbound(established_inbound(18).expect("established material"), 0)
             .expect("register");
         assert!(!pool.is_usable(0));
-        pool.register_outbound(established_outbound(19), 0)
+        pool.register_outbound(established_outbound(19).expect("established material"), 0)
             .expect("register");
         assert!(pool.is_usable(0));
     }
@@ -949,11 +952,11 @@ mod tests {
                 .expect("config");
         let mut pool = DestinationTunnelPool::new(config).expect("pool");
         for seed in [31, 32, 33, 34] {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register");
         }
         for seed in [35, 36] {
-            pool.register_outbound(established_outbound(seed), 0)
+            pool.register_outbound(established_outbound(seed).expect("established material"), 0)
                 .expect("register");
         }
         assert_eq!(pool.standby_inbound(), 2);
@@ -964,11 +967,13 @@ mod tests {
         // bounds registration: one more inbound tunnel stands by, and
         // the next has nowhere to stand by.
         assert!(
-            pool.register_inbound(established_inbound(37), 0).is_ok(),
+            pool.register_inbound(established_inbound(37).expect("established material"), 0)
+                .is_ok(),
             "the replacement headroom admits one tunnel past base plus backup"
         );
         assert!(
-            pool.register_inbound(established_inbound(38), 0).is_err(),
+            pool.register_inbound(established_inbound(38).expect("established material"), 0)
+                .is_err(),
             "registration past base plus backup plus the replacement headroom must fail"
         );
         // Fail two base tunnels: both promote, usability holds,
@@ -1002,10 +1007,10 @@ mod tests {
                 .expect("config");
         let mut pool = DestinationTunnelPool::new(config).expect("pool");
         for seed in [41, 42, 43] {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register");
         }
-        pool.register_outbound(established_outbound(44), 0)
+        pool.register_outbound(established_outbound(44).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.standby_inbound(), 1);
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
@@ -1023,9 +1028,9 @@ mod tests {
     #[test]
     fn release_all_drops_every_slot() {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(20), 0)
+        pool.register_inbound(established_inbound(20).expect("established material"), 0)
             .expect("register");
-        pool.register_outbound(established_outbound(21), 0)
+        pool.register_outbound(established_outbound(21).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.len(), 2);
         assert_eq!(pool.release_all(), 2);
@@ -1036,11 +1041,11 @@ mod tests {
     fn replacement_tunnel_replaces_the_advertised_lease_source() {
         let mut pool = pool();
         let first = pool
-            .register_inbound(established_inbound(22), 0)
+            .register_inbound(established_inbound(22).expect("established material"), 0)
             .expect("register");
         let original = pool.inbound_lease_sources(0)[0];
         assert!(pool.remove(first));
-        pool.register_inbound(established_inbound(23), 10)
+        pool.register_inbound(established_inbound(23).expect("established material"), 10)
             .expect("register");
         let replacement = pool.inbound_lease_sources(10)[0];
         assert_ne!(replacement.slot(), original.slot());
@@ -1051,10 +1056,13 @@ mod tests {
     fn group_pool_holds_two_inbound_and_outbound_paths_then_expires_them() {
         let mut pool = pool();
         for seed in 31..33 {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register inbound target slot");
-            pool.register_outbound(established_outbound(seed + 10), 0)
-                .expect("register outbound target slot");
+            pool.register_outbound(
+                established_outbound(seed + 10).expect("established material"),
+                0,
+            )
+            .expect("register outbound target slot");
         }
         assert_eq!(pool.inbound_registrations().len(), 2);
         assert_eq!(pool.outbound_registrations().len(), 2);
@@ -1064,13 +1072,17 @@ mod tests {
         // so the tunnel that replaces an expiring lease can be admitted
         // while that tunnel is still alive. The outbound pool keeps its
         // plain target bound.
-        assert!(pool.register_inbound(established_inbound(99), 0).is_ok());
         assert!(
-            pool.register_inbound(established_inbound(98), 0).is_err(),
+            pool.register_inbound(established_inbound(99).expect("established material"), 0)
+                .is_ok()
+        );
+        assert!(
+            pool.register_inbound(established_inbound(98).expect("established material"), 0)
+                .is_err(),
             "the replacement headroom admits exactly one tunnel"
         );
         assert!(
-            pool.register_outbound(established_outbound(100), 0)
+            pool.register_outbound(established_outbound(100).expect("established material"), 0)
                 .is_err()
         );
 
@@ -1089,7 +1101,7 @@ mod tests {
     #[test]
     fn inbound_slot_maps_to_local_endpoint_receive_id() {
         let mut pool = pool();
-        let material = established_inbound(40);
+        let material = established_inbound(40).expect("established material");
         let creator = material.creator_tunnel_id();
         let local = material.local_inbound_receive();
         assert_ne!(creator, local, "fixture must exercise distinct namespaces");
@@ -1112,10 +1124,10 @@ mod tests {
     fn inbound_local_translation_cleared_on_every_removal_path() {
         let mut pool = pool();
         let first = pool
-            .register_inbound(established_inbound(41), 0)
+            .register_inbound(established_inbound(41).expect("established material"), 0)
             .expect("register");
         let second = pool
-            .register_inbound(established_inbound(42), 0)
+            .register_inbound(established_inbound(42).expect("established material"), 0)
             .expect("register");
         assert!(pool.inbound_local_receive(first).is_some());
         assert!(pool.inbound_local_receive(second).is_some());
@@ -1128,7 +1140,7 @@ mod tests {
         assert_eq!(pool.inbound_local_receive(second), None);
 
         let third = pool
-            .register_inbound(established_inbound(43), 0)
+            .register_inbound(established_inbound(43).expect("established material"), 0)
             .expect("register");
         assert!(pool.inbound_local_receive(third).is_some());
         let lifetime = u64::from(pool.config().tunnel_lifetime_seconds());
@@ -1137,7 +1149,7 @@ mod tests {
         assert_eq!(pool.inbound_local_receive(third), None);
 
         let fourth = pool
-            .register_inbound(established_inbound(44), 0)
+            .register_inbound(established_inbound(44).expect("established material"), 0)
             .expect("register");
         assert!(pool.inbound_local_receive(fourth).is_some());
         pool.release_all();

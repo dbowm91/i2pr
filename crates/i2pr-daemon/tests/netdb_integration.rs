@@ -1180,11 +1180,13 @@ mod plan117_phase_e {
 
     fn seed_lookup(lookup_id: i2pr_netdb::LookupId) -> RouterInfoLookup {
         let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
         lookup
     }
 
@@ -2244,11 +2246,13 @@ mod plan117_phase_g {
 
         let lookup_id = LookupId::new(7, LookupKind::RouterInfo, target_hash);
         let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
         let envelope =
             I2npMessage::decode_standard(&envelope_bytes, MAX_I2NP_PAYLOAD_SIZE).expect("decode");
         let response = route_database_search_reply(
@@ -2317,11 +2321,13 @@ mod plan117_phase_g {
             LookupKind::RouterInfo,
             RouterHash::from_bytes([0xFF; 32]),
         );
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
 
         let local_bundle = make_bundle(0xB01);
         let local = i2pr_netdb::LocalRouterInfoBuilder::new(&local_bundle)

@@ -15,7 +15,47 @@ use i2pr_tunnel::{
 };
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
+use thiserror::Error;
 use zeroize::Zeroizing;
+
+/// Failure of a deterministic established-tunnel fixture.
+///
+/// The messages match the checks the fixture used to panic on, so a
+/// regression still names the step that failed.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum FixtureError {
+    /// `seed` wrapped the creator tunnel id through zero.
+    #[error("nonzero creator tunnel id")]
+    ZeroCreatorTunnelId,
+    /// The fixture path failed validation.
+    #[error("fixture path is valid")]
+    InvalidPath(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+    /// The short-build state machine rejected `prepare`.
+    #[error("prepare")]
+    Prepare(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+    /// The short-build state machine rejected the delivery action.
+    #[error("deliver action")]
+    DeliverAction(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+    /// The short-build state machine rejected dispatch.
+    #[error("dispatch")]
+    Dispatch(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+    /// `prepare` did not retain a payload.
+    #[error("prepared payload")]
+    MissingPayload,
+    /// A scripted hop rejected the payload.
+    #[error("deterministic hop processing")]
+    HopProcessing(#[source] Box<i2pr_tunnel::multirecord::MultiRecordError>),
+    /// The build-reply event was rejected.
+    #[error("build reply")]
+    BuildReply(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+    /// The reply did not reach `Established`.
+    #[error("deterministic fixture must reach Established")]
+    NotEstablished,
+    /// Established material was not available after `Established`.
+    #[error("established material")]
+    MissingMaterial(#[source] Box<i2pr_tunnel::short::ShortBuildConstructionError>),
+}
 
 const FIXTURE_HOP_COUNT: u8 = 2;
 
@@ -49,9 +89,11 @@ fn hop_router_hash(seed: u64, index: u8) -> Hash {
 /// Builds a deterministic two-hop [`ShortBuildPath`] for the requested
 /// direction. Every tunnel identifier is derived from `seed` so two fixtures
 /// never collide inside one bounded pool.
-pub fn fixture_path(seed: u64, direction: TunnelDirection) -> ShortBuildPath {
+pub fn fixture_path(seed: u64, direction: TunnelDirection) -> Result<ShortBuildPath, FixtureError> {
     let mut hops = Vec::new();
     for index in 1..=FIXTURE_HOP_COUNT {
+        // The receive id is `0x0010_0000` plus a multiple of `0x100` plus
+        // `index`, and `index` is 1 or 2, so the low byte cannot be 0.
         let receive = TunnelId::new(
             0x0010_0000_u32
                 .wrapping_add((seed as u32).wrapping_mul(0x100))
@@ -82,37 +124,50 @@ pub fn fixture_path(seed: u64, direction: TunnelDirection) -> ShortBuildPath {
         TunnelDirection::Outbound => (None, Some(hop_router_hash(seed, 0xCD))),
         TunnelDirection::Inbound => (Some(hop_router_hash(seed, 0xAB)), None),
     };
-    ShortBuildPath {
+    Ok(ShortBuildPath {
         attempt_id: BuildAttemptId::new(seed),
         direction,
         originator_hash,
         outbound_reply_router,
         creator_tunnel_id: TunnelId::new(0x0100_0000_u32.wrapping_add(seed as u32))
-            .expect("nonzero creator tunnel id"),
+            .map_err(|_| FixtureError::ZeroCreatorTunnelId)?,
         hops,
         request_time: Date::from_millis(60_000),
         next_message_id: 0x1234_5678,
         options: BuildOptions::empty(),
-    }
+    })
 }
 
 /// Drives a deterministic short tunnel build to `Established` and returns the
 /// genuine [`EstablishedMaterial`] the destination pool consumes.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when the deterministic trajectory fails to reach `Established`; that
-/// would be a regression in the `i2pr-tunnel` short-build implementation.
-pub fn established_material(seed: u64, direction: TunnelDirection) -> EstablishedMaterial {
-    let path = fixture_path(seed, direction);
-    path.validate().expect("fixture path is valid");
+/// Returns [`FixtureError`] when `seed` wraps the creator tunnel id to zero
+/// or the short-build trajectory fails to reach `Established`.
+pub fn established_material(
+    seed: u64,
+    direction: TunnelDirection,
+) -> Result<EstablishedMaterial, FixtureError> {
+    let path = fixture_path(seed, direction)?;
+    path.validate()
+        .map_err(|error| FixtureError::InvalidPath(Box::new(error)))?;
     let mut machine = ShortBuildStateMachine::new(path, 60_000);
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x5EED);
-    let message = machine.prepare(&mut rng).expect("prepare");
-    let _action = machine.deliver_action(message).expect("deliver action");
-    machine.mark_dispatched().expect("dispatch");
+    let message = machine
+        .prepare(&mut rng)
+        .map_err(|error| FixtureError::Prepare(Box::new(error)))?;
+    let _action = machine
+        .deliver_action(message)
+        .map_err(|error| FixtureError::DeliverAction(Box::new(error)))?;
+    machine
+        .mark_dispatched()
+        .map_err(|error| FixtureError::Dispatch(Box::new(error)))?;
     let cryptography = EciesX25519BuildCryptography::new();
-    let mut payload = machine.last_payload().expect("prepared payload").to_vec();
+    let mut payload = machine
+        .last_payload()
+        .ok_or(FixtureError::MissingPayload)?
+        .to_vec();
     for index in 1..=FIXTURE_HOP_COUNT {
         let (next_payload, _result) = MessageHopProcessor::process_hop(
             &cryptography,
@@ -122,30 +177,37 @@ pub fn established_material(seed: u64, direction: TunnelDirection) -> Establishe
             ShortResponseCode::Accepted,
             &mut rng,
         )
-        .expect("deterministic hop processing");
+        .map_err(|error| FixtureError::HopProcessing(Box::new(error)))?;
         payload = next_payload;
     }
     let outcome = machine
         .handle_event(BuildEvent::BuildReply {
             reply: Zeroizing::new(payload),
         })
-        .expect("build reply");
-    assert!(
-        matches!(outcome, Some(ShortBuildOutcome::Established { .. })),
-        "deterministic fixture must reach Established"
-    );
+        .map_err(|error| FixtureError::BuildReply(Box::new(error)))?;
+    if !matches!(outcome, Some(ShortBuildOutcome::Established { .. })) {
+        return Err(FixtureError::NotEstablished);
+    }
     machine
         .take_established_material(0)
-        .expect("established material")
+        .map_err(|error| FixtureError::MissingMaterial(Box::new(error)))
 }
 
 /// Deterministic inbound established material.
-pub fn established_inbound(seed: u64) -> EstablishedMaterial {
+///
+/// # Errors
+///
+/// See [`established_material`].
+pub fn established_inbound(seed: u64) -> Result<EstablishedMaterial, FixtureError> {
     established_material(seed, TunnelDirection::Inbound)
 }
 
 /// Deterministic outbound established material.
-pub fn established_outbound(seed: u64) -> EstablishedMaterial {
+///
+/// # Errors
+///
+/// See [`established_material`].
+pub fn established_outbound(seed: u64) -> Result<EstablishedMaterial, FixtureError> {
     established_material(seed, TunnelDirection::Outbound)
 }
 
@@ -155,7 +217,7 @@ mod tests {
 
     #[test]
     fn inbound_fixture_produces_real_inbound_material() {
-        let material = established_inbound(1);
+        let material = established_inbound(1).expect("established material");
         assert_eq!(material.direction(), TunnelDirection::Inbound);
         assert_eq!(material.hops().len(), usize::from(FIXTURE_HOP_COUNT));
         assert_eq!(
@@ -167,19 +229,25 @@ mod tests {
 
     #[test]
     fn outbound_fixture_produces_real_outbound_material() {
-        let material = established_outbound(2);
+        let material = established_outbound(2).expect("established material");
         assert_eq!(material.direction(), TunnelDirection::Outbound);
         assert_eq!(material.hops().len(), usize::from(FIXTURE_HOP_COUNT));
     }
 
     #[test]
     fn distinct_seeds_produce_distinct_gateways_and_tunnel_ids() {
-        let first = established_inbound(3);
-        let second = established_inbound(4);
+        let first = established_inbound(3).expect("established material");
+        let second = established_inbound(4).expect("established material");
         assert_ne!(
             first.inbound_gateway().0.hash(),
             second.inbound_gateway().0.hash()
         );
         assert_ne!(first.creator_tunnel_id(), second.creator_tunnel_id());
+    }
+
+    #[test]
+    fn creator_tunnel_id_wrap_returns_error() {
+        let error = established_inbound(0xFF00_0000).expect_err("wrapped creator id");
+        assert!(matches!(error, FixtureError::ZeroCreatorTunnelId));
     }
 }

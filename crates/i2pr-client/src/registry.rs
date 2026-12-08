@@ -1084,10 +1084,16 @@ mod tests {
     fn usable_runtime(seed: u64, now: u64) -> DestinationRuntime {
         let mut runtime = runtime(seed);
         runtime
-            .admit_inbound(established_inbound(seed.wrapping_mul(3) + 1), now)
+            .admit_inbound(
+                established_inbound(seed.wrapping_mul(3) + 1).expect("established material"),
+                now,
+            )
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(seed.wrapping_mul(3) + 2), now)
+            .admit_outbound(
+                established_outbound(seed.wrapping_mul(3) + 2).expect("established material"),
+                now,
+            )
             .expect("outbound");
         runtime.refresh_lease_set(now).expect("refresh");
         runtime
@@ -1103,10 +1109,13 @@ mod tests {
         // rotation then had no replacement to publish.
         let mut runtime = runtime(4_871);
         runtime
-            .admit_inbound(established_inbound(4_872), 0)
+            .admit_inbound(established_inbound(4_872).expect("established material"), 0)
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(4_873), 0)
+            .admit_outbound(
+                established_outbound(4_873).expect("established material"),
+                0,
+            )
             .expect("outbound");
         let config = DestinationConfig::balanced();
         let lifetime = u64::from(config.tunnel_lifetime_seconds());
@@ -1143,7 +1152,10 @@ mod tests {
     fn pool_activation_keeps_group_registration_and_inbound_lease_source() {
         let mut runtime = runtime(31_515);
         let slot = runtime
-            .admit_inbound(established_inbound(31_516), 1_000)
+            .admit_inbound(
+                established_inbound(31_516).expect("established material"),
+                1_000,
+            )
             .expect("register inbound material");
         let activated = runtime
             .activate_tunnel(slot, 1_001)
@@ -1180,7 +1192,7 @@ mod tests {
     fn inbound_only_destination_stays_building() {
         let mut runtime = runtime(3);
         runtime
-            .admit_inbound(established_inbound(31), 0)
+            .admit_inbound(established_inbound(31).expect("established material"), 0)
             .expect("inbound");
         assert_eq!(runtime.state(), DestinationState::BuildingTunnels);
         runtime.refresh_lease_set(0).expect("refresh");
@@ -1210,10 +1222,10 @@ mod tests {
         let identity = DestinationIdentity::generate(&mut rng).expect("identity");
         let mut runtime = DestinationRuntime::new(identity, config).expect("runtime");
         runtime
-            .admit_inbound(established_inbound(51), 0)
+            .admit_inbound(established_inbound(51).expect("established material"), 0)
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(52), 0)
+            .admit_outbound(established_outbound(52).expect("established material"), 0)
             .expect("outbound");
         runtime.refresh_lease_set(0).expect("refresh");
         assert_eq!(runtime.state(), DestinationState::Usable);
@@ -1260,7 +1272,10 @@ mod tests {
         assert_eq!(runtime.state(), DestinationState::Stopping);
         assert!(runtime.lease_set().is_none());
         assert!(matches!(
-            runtime.admit_inbound(established_inbound(71), 1_000),
+            runtime.admit_inbound(
+                established_inbound(71).expect("established material"),
+                1_000
+            ),
             Err(DestinationRuntimeError::Stopping)
         ));
         assert_eq!(
@@ -1309,10 +1324,10 @@ mod tests {
         let mut registry = DestinationRegistry::new(RegistryConfig::default());
         let mut runtime = runtime(12);
         runtime
-            .admit_inbound(established_inbound(121), 0)
+            .admit_inbound(established_inbound(121).expect("established material"), 0)
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(122), 0)
+            .admit_outbound(established_outbound(122).expect("established material"), 0)
             .expect("outbound");
         let id = registry.insert(runtime).expect("insert");
         let shutdown = registry.remove(&id).expect("removed");

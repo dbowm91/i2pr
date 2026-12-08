@@ -45,8 +45,9 @@ use i2pr_client::streaming::manager::{
     StreamingManagerError,
 };
 use i2pr_client::{
-    DestinationConfig, DestinationId, DestinationIdentity, DestinationOutboundRole,
-    DestinationRegistry, DestinationRuntime, DestinationShutdown, RegistryConfig,
+    DestinationConfig, DestinationConfigError, DestinationId, DestinationIdentity,
+    DestinationOutboundRole, DestinationRegistry, DestinationRuntime, DestinationShutdown,
+    RegistryConfig,
 };
 use i2pr_crypto::{OsRng, X25519_KEY_LENGTH};
 use i2pr_netdb::{DestinationHash, LeaseSet2ValidationContext, ValidatedLeaseSet2};
@@ -4832,14 +4833,20 @@ impl ServiceTunnelManager {
     /// delivery flag are carried alongside.
     pub fn destination_config_for(
         spec: &i2pr_service_tunnels::ServiceTunnelSpec,
-    ) -> DestinationConfig {
-        Self::destination_config_for_shaping(&spec.shaping).with_reply_bundling(spec.reply_bundling)
+    ) -> Result<DestinationConfig, DestinationConfigError> {
+        Ok(Self::destination_config_for_shaping(&spec.shaping)?
+            .with_reply_bundling(spec.reply_bundling))
     }
 
     /// Projects explicit shaping into a destination config.
+    ///
+    /// # Errors
+    ///
+    /// Returns the destination-config error when the shaping values sit
+    /// outside the destination ceilings.
     pub fn destination_config_for_shaping(
         shaping: &i2pr_service_tunnels::TunnelShaping,
-    ) -> DestinationConfig {
+    ) -> Result<DestinationConfig, DestinationConfigError> {
         DestinationConfig::from_service_shaping(
             shaping.inbound_quantity,
             shaping.outbound_quantity,

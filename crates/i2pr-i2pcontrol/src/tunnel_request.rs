@@ -563,7 +563,7 @@ pub fn decode_tunnel_request(
                         .value_type
                 };
                 let wire_type = crate::proposal_wire::proposal_tunnel_value_type(key)
-                    .expect("Proposal field type was checked");
+                    .ok_or(TunnelRequestError::BadOption(ContractError::UnknownLiteral))?;
                 let adapter_type_matches = matches!(
                     (wire_type, option_value_type),
                     (

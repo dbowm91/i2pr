@@ -79,6 +79,12 @@ pub enum PublicationError {
         /// The reused reply token.
         token: u32,
     },
+    /// A request id reused a value already bound to another attempt.
+    #[error("publication request id {request_id} reused across attempts")]
+    RequestIdReuse {
+        /// The reused request identifier.
+        request_id: u64,
+    },
     /// The coordinator was asked to publish while no local RouterInfo
     /// snapshot was registered.
     #[error("no local RouterInfo snapshot registered")]
@@ -298,15 +304,19 @@ impl PublicationCoordinator {
             return Err(PublicationError::NoLocalSnapshot);
         }
         let request_id = self.next_request_id;
-        self.next_request_id = self
-            .next_request_id
-            .checked_add(1)
-            .expect("request id overflow");
         let reply_token = self.next_reply_token;
-        self.next_reply_token = self
-            .next_reply_token
-            .checked_add(1)
-            .expect("reply token overflow");
+        if self.attempts.contains_key(&request_id) {
+            return Err(PublicationError::RequestIdReuse { request_id });
+        }
+        if self.tokens_by_value.contains_key(&reply_token) {
+            return Err(PublicationError::ReplyTokenReuse { token: reply_token });
+        }
+        // Request ids and reply tokens mint from 1. Zero is reserved: a
+        // DatabaseStore reply token of 0 asks for no reply, and request id 0
+        // is the unknown-request sentinel. After the type maximum the counter
+        // wraps to 1. A value still bound to a live attempt was refused above.
+        self.next_request_id = request_id.checked_add(1).unwrap_or(1);
+        self.next_reply_token = reply_token.checked_add(1).unwrap_or(1);
         let encoded = local.encoded().to_vec();
         if encoded.len() > i2pr_proto::MAX_I2NP_PAYLOAD_SIZE - 64 {
             return Err(PublicationError::NoLocalSnapshot);
@@ -582,6 +592,55 @@ mod tests {
             ValidationContext::new(Date::from_millis(1)),
         )
         .expect("validate")
+    }
+
+    #[test]
+    fn publication_counters_wrap_to_one() {
+        let signer = bundle(0x710);
+        let floodfill = bundle(0x711);
+        let mut store = RouterInfoStore::default();
+        store.insert(validate(&floodfill));
+        let peer = router_hash(floodfill.identity()).unwrap();
+        let mut coordinator = PublicationCoordinator::new(PublicationCoordinator::default_policy());
+        coordinator.register_local(local_router_info(&signer));
+        coordinator.next_request_id = u64::MAX;
+        coordinator.next_reply_token = u32::MAX;
+        let record = coordinator.begin_attempt(peer, &store).expect("attempt");
+        assert_eq!(record.attempt.request_id(), u64::MAX);
+        assert_eq!(record.attempt.reply_token(), u32::MAX);
+        assert_eq!(coordinator.next_request_id, 1);
+        assert_eq!(coordinator.next_reply_token, 1);
+        let wrapped = coordinator
+            .begin_attempt(peer, &store)
+            .expect("wrapped attempt");
+        assert_eq!(wrapped.attempt.request_id(), 1);
+        assert_eq!(wrapped.attempt.reply_token(), 1);
+    }
+
+    #[test]
+    fn publication_refuses_a_live_reply_token_and_request_id() {
+        let signer = bundle(0x712);
+        let floodfill = bundle(0x713);
+        let mut store = RouterInfoStore::default();
+        store.insert(validate(&floodfill));
+        let peer = router_hash(floodfill.identity()).unwrap();
+        let mut coordinator = PublicationCoordinator::new(PublicationCoordinator::default_policy());
+        coordinator.register_local(local_router_info(&signer));
+        let first = coordinator.begin_attempt(peer, &store).expect("attempt");
+        assert_eq!(first.attempt.request_id(), 1);
+        assert_eq!(first.attempt.reply_token(), 1);
+        coordinator.next_request_id = 2;
+        coordinator.next_reply_token = 1;
+        let token_error = coordinator.begin_attempt(peer, &store).unwrap_err();
+        assert_eq!(token_error, PublicationError::ReplyTokenReuse { token: 1 });
+        assert_eq!(coordinator.next_reply_token, 1);
+        assert_eq!(coordinator.next_request_id, 2);
+        coordinator.next_request_id = 1;
+        coordinator.next_reply_token = 2;
+        let id_error = coordinator.begin_attempt(peer, &store).unwrap_err();
+        assert_eq!(id_error, PublicationError::RequestIdReuse { request_id: 1 });
+        assert_eq!(coordinator.next_request_id, 1);
+        assert_eq!(coordinator.next_reply_token, 2);
     }
 
     #[test]

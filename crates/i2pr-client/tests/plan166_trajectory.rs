@@ -62,10 +62,16 @@ fn usable_client_runtime(
     let mut runtime =
         DestinationRuntime::new_client_owned(public.clone(), config).expect("client runtime");
     runtime
-        .admit_inbound(established_inbound(seed.wrapping_mul(3) + 1), NOW_SECONDS)
+        .admit_inbound(
+            established_inbound(seed.wrapping_mul(3) + 1).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("inbound");
     runtime
-        .admit_outbound(established_outbound(seed.wrapping_mul(3) + 2), NOW_SECONDS)
+        .admit_outbound(
+            established_outbound(seed.wrapping_mul(3) + 2).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("outbound");
     (identity, public, runtime)
 }
@@ -212,8 +218,11 @@ fn install_with_foreign_lease_is_rejected() {
     let foreign_source = {
         let mut pool = i2pr_client::DestinationTunnelPool::new(DestinationConfig::balanced())
             .expect("foreign pool");
-        pool.register_inbound(established_inbound(99), NOW_SECONDS)
-            .expect("foreign inbound");
+        pool.register_inbound(
+            established_inbound(99).expect("established material"),
+            NOW_SECONDS,
+        )
+        .expect("foreign inbound");
         pool.inbound_lease_sources(NOW_SECONDS).remove(0)
     };
     let record = build_signed_lease_set2(
@@ -243,7 +252,7 @@ fn install_with_unknown_pool_lease_is_rejected_after_eviction() {
     let evicted = leases_a[0];
     runtime
         .admit_inbound(
-            established_inbound(602),
+            established_inbound(602).expect("established material"),
             NOW_SECONDS + u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds()) / 2,
         )
         .expect("inbound two");
@@ -351,7 +360,10 @@ fn refreshed_lease_set_replaces_old_one_through_install_only() {
     let new_now =
         NOW_SECONDS + u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds()) / 2;
     runtime
-        .admit_inbound(established_inbound(901), new_now)
+        .admit_inbound(
+            established_inbound(901).expect("established material"),
+            new_now,
+        )
         .expect("inbound two");
     let leases2 = runtime.inbound_lease_sources(new_now);
     let second = build_signed_lease_set2(&identity, &leases2, NOW_SECONDS.try_into().unwrap())
@@ -412,10 +424,16 @@ fn router_owned_runtime_rejects_client_install() {
     let mut runtime =
         DestinationRuntime::new(identity, DestinationConfig::balanced()).expect("runtime");
     runtime
-        .admit_inbound(established_inbound(121), NOW_SECONDS)
+        .admit_inbound(
+            established_inbound(121).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("inbound");
     runtime
-        .admit_outbound(established_outbound(122), NOW_SECONDS)
+        .admit_outbound(
+            established_outbound(122).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("outbound");
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
     let record = build_signed_lease_set2(

@@ -163,7 +163,7 @@ impl DestinationConfig {
         .expect("service compatibility destination configuration is within every ceiling")
     }
 
-    /// Builds a configuration from validated service-tunnel shaping.
+    /// Builds a configuration from service-tunnel shaping.
     ///
     /// Projection: quantities drive the inbound/outbound pool
     /// targets and the single shared hop length drives both directions
@@ -175,17 +175,21 @@ impl DestinationConfig {
     /// sampler. Every other field keeps the [`Self::balanced`]
     /// default, and `minimum_usable_inbound` keeps the I2CP precedent
     /// (`min(inbound, balanced minimum)` = 1), so `(2, 2, 2, 0, 0)`
-    /// reproduces [`Self::balanced`] exactly. Caller ceilings
-    /// (1..=6 quantities, 1..=3 length, 0..=3 backup, -2..=+2
-    /// variance, per-direction quantity plus backup within the pool
-    /// maximum) sit inside the destination ceilings, hence the expect.
+    /// reproduces [`Self::balanced`] exactly.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`DestinationConfigError`] from [`Self::try_new`].
+    /// That rejects a zero quantity, a quantity above 8, backup above 3,
+    /// variance outside `-2..=2`, and a direction whose quantity plus
+    /// backup exceeds the pool maximum.
     pub fn from_service_shaping(
         inbound_quantity: u8,
         outbound_quantity: u8,
         length_hops: u8,
         backup_quantity: u8,
         length_variance: i8,
-    ) -> Self {
+    ) -> Result<Self, DestinationConfigError> {
         Self::try_new(
             u16::from(inbound_quantity),
             u16::from(outbound_quantity),
@@ -202,7 +206,6 @@ impl DestinationConfig {
             DEFAULT_LEASE_PUBLICATION_MARGIN_SECONDS,
             DEFAULT_LEASE_ROTATION_MARGIN_SECONDS,
         )
-        .expect("service shaping ceilings sit inside destination ceilings")
     }
 
     /// Returns a copy with the garlic reply-bundling delivery
@@ -818,10 +821,11 @@ mod tests {
         // in-bounds shaping projects quantity/length truthfully.
         // Zero backup/variance reproduces balanced.
         assert_eq!(
-            DestinationConfig::from_service_shaping(2, 2, 2, 0, 0),
+            DestinationConfig::from_service_shaping(2, 2, 2, 0, 0).expect("service shaping"),
             DestinationConfig::balanced()
         );
-        let shaped = DestinationConfig::from_service_shaping(4, 1, 3, 0, 0);
+        let shaped =
+            DestinationConfig::from_service_shaping(4, 1, 3, 0, 0).expect("service shaping");
         assert_eq!(shaped.inbound_target(), 4);
         assert_eq!(shaped.outbound_target(), 1);
         assert_eq!(shaped.minimum_usable_inbound(), 1);
@@ -834,7 +838,8 @@ mod tests {
         // Backup raises the effective pool targets while
         // usability keys on the base target; variance is carried
         // for the build sampler; bundling defaults off.
-        let shaped = DestinationConfig::from_service_shaping(2, 3, 2, 2, -1);
+        let shaped =
+            DestinationConfig::from_service_shaping(2, 3, 2, 2, -1).expect("service shaping");
         assert_eq!(shaped.inbound_target(), 2);
         assert_eq!(shaped.outbound_target(), 3);
         assert_eq!(shaped.backup_quantity(), 2);
@@ -846,6 +851,26 @@ mod tests {
         let bundled = shaped.with_reply_bundling(true);
         assert!(bundled.reply_bundling());
         assert_eq!(bundled.effective_inbound_target(), 4);
+    }
+
+    #[test]
+    fn service_shaping_outside_destination_ceilings_is_an_error() {
+        assert!(matches!(
+            DestinationConfig::from_service_shaping(0, 2, 2, 0, 0),
+            Err(DestinationConfigError::ZeroInboundTarget)
+        ));
+        assert!(matches!(
+            DestinationConfig::from_service_shaping(9, 2, 2, 0, 0),
+            Err(DestinationConfigError::InboundExceedsMaximum { .. })
+        ));
+        assert!(matches!(
+            DestinationConfig::from_service_shaping(2, 2, 2, 4, 0),
+            Err(DestinationConfigError::BackupExceedsMaximum { .. })
+        ));
+        assert!(matches!(
+            DestinationConfig::from_service_shaping(2, 2, 2, 0, 3),
+            Err(DestinationConfigError::VarianceOutOfRange { actual: 3 })
+        ));
     }
 
     #[test]

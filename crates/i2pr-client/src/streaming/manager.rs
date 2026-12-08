@@ -1100,17 +1100,18 @@ impl StreamingManager {
         // Established traffic must carry the exact
         // port tuple fixed by the handshake. A mismatched delivery is
         // rejected without corrupting connection state.
-        let tuple_ok = self
-            .connections
-            .get(&connection_id)
-            .map(|conn| conn.ports_match(source_port, destination_port))
-            .unwrap_or(false);
-        if !tuple_ok {
-            let (expected_source, expected_destination) = self
-                .connections
-                .get(&connection_id)
-                .map(|conn| (conn.remote_port(), conn.local_port()))
-                .expect("connection exists");
+        let recorded_ports = self.connections.get(&connection_id).map(|conn| {
+            (
+                conn.ports_match(source_port, destination_port),
+                conn.remote_port(),
+                conn.local_port(),
+            )
+        });
+        let Some((ports_match, expected_source, expected_destination)) = recorded_ports else {
+            self.note_data_rejected();
+            return Err(StreamingManagerError::UnknownConnection);
+        };
+        if !ports_match {
             self.note_data_rejected();
             return Err(StreamingManagerError::PortTupleMismatch {
                 expected_destination,
@@ -2729,6 +2730,29 @@ mod tests {
             StreamingSendLimit::default(),
         )
         .expect("data packet encoding")
+    }
+
+    #[test]
+    fn data_packet_for_missing_connection_is_unknown_connection() {
+        let mut manager = StreamingManager::new(StreamingConfig::balanced());
+        let local = destination(7);
+        let send_stream_id = 0x3333_3333;
+        manager.inbound_by_stream.insert(
+            send_stream_id,
+            crate::streaming::connection::ConnectionId::new(1),
+        );
+        let data = raw_data_packet(send_stream_id, 0x4444_4444, 1);
+        let error = manager
+            .process_inbound_packet(&data, &[0_u8; 32], &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
+            .expect_err("missing connection");
+        assert!(matches!(
+            error,
+            super::StreamingManagerError::UnknownConnection
+        ));
+        let ingress = manager.data_packet_ingress();
+        assert_eq!(ingress.observed, 1);
+        assert_eq!(ingress.rejected, 1);
+        assert_eq!(ingress.accepted, 0);
     }
 
     #[test]

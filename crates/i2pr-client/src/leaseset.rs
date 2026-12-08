@@ -946,11 +946,17 @@ mod tests {
     fn pool_with_inbound(seeds: &[u64], now: u64) -> DestinationTunnelPool {
         let mut pool = DestinationTunnelPool::new(DestinationConfig::balanced()).expect("pool");
         for seed in seeds {
-            pool.register_inbound(established_inbound(*seed), now)
-                .expect("inbound");
+            pool.register_inbound(
+                established_inbound(*seed).expect("established material"),
+                now,
+            )
+            .expect("inbound");
         }
-        pool.register_outbound(established_outbound(9_000), now)
-            .expect("outbound");
+        pool.register_outbound(
+            established_outbound(9_000).expect("established material"),
+            now,
+        )
+        .expect("outbound");
         pool
     }
 
@@ -1120,7 +1126,10 @@ mod tests {
         // A replacement tunnel arrives while the rotation window is open.
         let mut second = pool_with_inbound(&[6], inside);
         second
-            .register_inbound(established_inbound(5), inside)
+            .register_inbound(
+                established_inbound(5).expect("established material"),
+                inside,
+            )
             .expect("second inbound");
         let second_leases = second.inbound_lease_sources(inside);
         assert_ne!(first_leases, second_leases, "the tunnel set changed");

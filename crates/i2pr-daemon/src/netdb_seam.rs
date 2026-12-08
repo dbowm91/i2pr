@@ -1582,7 +1582,8 @@ mod tests {
         // via the state machine's own surface.
         let lookup_id = LookupId::new(9, LookupKind::LeaseSet2, RouterHash::from_bytes([0x55; 32]));
         seam.lease_set2_lookup_mut_test_only()
-            .seed_active_with_reply_path_for_test(lookup_id, RouterHash::from_bytes([0x77; 32]), 1);
+            .seed_active_with_reply_path_for_test(lookup_id, RouterHash::from_bytes([0x77; 32]), 1)
+            .expect("non-zero tunnel id");
         seam.lease_set2_lookup_mut_test_only()
             .set_active_request_id(9);
         assert_eq!(seam.active_lease_set2_lookup(), Some(lookup_id));
