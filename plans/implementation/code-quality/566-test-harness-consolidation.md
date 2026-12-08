@@ -89,13 +89,13 @@ plan's status.
   the one `scripts/check-comment-hygiene.py` names in `PINNED_FILES`.
 - **WP2 is complete.** `crates/i2pr-daemon/tests/support/boundary_scan.rs` is the single
   scanner module, included by path. `df23534f` changed 39 files, removing 5,061 net lines.
-- **WP1 is partial.** 22 integration-test `temp_data_dir` copies were removed and the helper
-  now lives in `crates/i2pr-daemon/tests/support/fixtures.rs`; `d17916f1` changed 22 files,
-  removing 156 net lines. The module also defines `ephemeral_destination`, but the five
-  `service_tunnel_*_product.rs` tests still define their own and do not use it;
-  `service_tunnel_spec` was not extracted. Six `#[cfg(test)]` `temp_data_dir` copies remain
-  in `crates/i2pr-daemon/src/service_tunnels.rs`, where the integration-test module cannot
-  be included.
+- **WP1 is complete for the integration-test surface.** 22 integration-test `temp_data_dir`
+  copies were removed and the helper now lives in
+  `crates/i2pr-daemon/tests/support/fixtures.rs`; `d17916f1` changed 22 files, removing 156
+  net lines. The five `service_tunnel_*_product.rs` tests now import the shared
+  `ephemeral_destination` helper. `service_tunnel_spec` was not extracted. Six
+  `#[cfg(test)]` `temp_data_dir` copies remain in `crates/i2pr-daemon/src/service_tunnels.rs`,
+  where the integration-test module cannot be included.
 - **WP1 is amended.** `ephemeral_destination` and `service_tunnel_spec` carry
   `i2pr-client` and `i2pr-service-tunnels` types, and `i2pr-testkit`'s dependency allowlist
   (`scripts/check-dependency-direction.sh`) does not include those crates. Widening it is a
@@ -104,8 +104,16 @@ plan's status.
   dev-dependency for one helper; it moves to the testkit if a second crate needs it.
 - **Acceptance criterion 5 is amended:** `i2pr-testkit` gains no helper in this plan; each
   scanner and each fixture helper the tree uses has one definition per compilation unit.
-- **Remaining:** finish WP1 (migrate or delete the unused `ephemeral_destination` copy),
-  WP3 (twin tests), WP4 (weak assertions), WP5 (the `CONTRIBUTING.md` paragraph).
+- **WP3 is partial.** The byte-identical introducer gate scans and the scanner self-test were
+  deduplicated (`ssu2_reachability_contradiction_boundary` defers gate coverage to
+  `ssu2_peer_test_verdict_boundary`; `exploratory_driver_boundary` defers the extractor
+  self-test to `version_floor_boundary`). Other apparent twins keep distinct module pins or
+  inverted probes and were left intact.
+- **WP4 is partial.** The advertisement-default probes now require the literal `\n    false\n`
+  body instead of any `false` substring (nine boundary guards).
+- **WP5 is complete.** `CONTRIBUTING.md` documents the `tests/support/` split.
+- **Remaining:** full WP3 twin map where literals are truly 1:1; finish WP4 on the relay and
+  publication-bound helpers; closure with diffstat and the twin table.
 
 ## Failure, cancellation, restart, contention
 

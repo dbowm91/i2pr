@@ -84,8 +84,8 @@ section does not move the plan's status.
 - **WP2 is partial.** `UnsolicitedStoreError::Decompression` now carries
   `DecompressionError` through `#[from]`, with a new `DecompressedTooLarge { size, ceiling }`
   variant; `rejects_empty_compressed_payload_with_typed_source` covers it.
-  `TransitBandwidthParseError::BuildOptions(String)` and the wider
-  `to_string()`/`format!("{error:?}")` sweep are not done.
+  `TransitBandwidthParseError::BuildOptions` now carries `#[from] ShortBuildError`; the wider
+  `to_string()`/`format!("{error:?}")` sweep is not done.
 - **WP3 is partial.** `EciesPayload::into_blocks` (`crates/i2pr-proto/src/ecies_payload.rs`)
   lets `decode_decrypted_payload` consume the payload without cloning;
   `encode_garlic_clove_payload` and `encode_new_session_payload` take `GarlicCloveBlock` by

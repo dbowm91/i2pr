@@ -201,7 +201,7 @@ fn check_the_switch_stays_off_by_default(config: &str) -> Option<String> {
     let Some(default) = item_body(&code, "fn default_ssu2_advertise") else {
         return Some("the advertisement switch's default is absent".to_owned());
     };
-    if !default.contains("false") {
+    if !default.contains("\n    false\n") {
         return Some("the advertisement switch must default to off".to_owned());
     }
     let Some(normalize) = item_body(&code, "fn normalize_ssu2") else {

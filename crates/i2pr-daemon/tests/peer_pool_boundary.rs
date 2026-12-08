@@ -205,7 +205,7 @@ fn impl_body(code: &str, header: &str) -> Option<String> {
 fn check_the_opt_in_defaults_off_and_needs_the_service(config: &str) -> Result<(), String> {
     let code = code_view(config);
     let default = required_item_body(&code, "fn default_ssu2_peer_pool(")?;
-    if !default.contains("false") {
+    if !default.contains("\n    false\n") {
         return Err("the peer-pool default must be off".to_owned());
     }
     let normalize = required_item_body(&code, "fn normalize_ssu2(raw: &RawSsu2Config)")?;

@@ -295,7 +295,7 @@ fn rule_the_default_posture_is_unchanged(sources: &Sources) -> Option<String> {
     let Some(default) = item_body(&config, "fn default_ssu2_peer_test(") else {
         return Some("the peer-test default helper is absent".to_owned());
     };
-    if !default.contains("false") {
+    if !default.contains("\n    false\n") {
         return Some("the peer-test default must stay off".to_owned());
     }
     let Some(normalize) = item_body(&config, "fn normalize_ssu2(raw: &RawSsu2Config)") else {

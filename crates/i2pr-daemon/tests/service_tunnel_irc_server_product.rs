@@ -38,7 +38,7 @@
 #[path = "support/fixtures.rs"]
 mod fixtures;
 
-use fixtures::temp_data_dir;
+use fixtures::{ephemeral_destination, temp_data_dir};
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -46,7 +46,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use i2pr_service_tunnels::{
     DestinationPolicy as DPolicy, ServerTarget, ServiceTimeouts, ServiceTunnelId,
@@ -61,11 +60,6 @@ use i2pr_daemon::service_tunnels_irc_server::{
     RegistrationOutcome, RegistrationRejection, RegistrationState, intercept_registration,
     project_peer_hostname,
 };
-
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
 
 fn build_manager(data_dir: &Path, server: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let tunnel_set = ServiceTunnelSet {

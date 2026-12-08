@@ -78,7 +78,7 @@ policy to the files it splits.
 | 563 | closed | Guard scripts fail closed: Tokio rule live, `tools/` scanned, bash 4 declared, empty globs refused; the vector-checker merge is deferred with its reason | [563](../implementation/code-quality/563-guard-script-fail-closed-and-consolidation.md) | [563-status.md](../closure/code-quality/563-status.md) |
 | 564 | closed | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | [564-status.md](../closure/code-quality/564-status.md) |
 | 565 | closed | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | [565-status.md](../closure/code-quality/565-status.md) |
-| 566 | registered (WP0–WP2 landed) | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | — |
+| 566 | registered (WP0–WP2, WP1 fixtures, WP5 landed; WP3–WP4 partial) | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | — |
 | 567 | registered | Daemon god-functions split along ownership seams; duplicate encoder and option parser removed | [567](../implementation/code-quality/567-daemon-decomposition.md) | — |
 | 568 | registered (partial) | Sampled library idiom defects fixed; production panic surface classified and reduced | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | — |
 | 569 | closed | Post-audit corrections: fail-closed enumeration, roadmap state, outproxy claims, partial-work records | [569](../implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) | [569-status.md](../closure/code-quality/569-status.md) |
@@ -122,4 +122,4 @@ with no plan-state mirrors; `check-tooling-inventory.py` and the routine floor g
 
 ## 12. Milestone status summary
 
-Registered 8; active 0; closed 5 (562–565, 569); open 3 (566 partial, 567, 568 partial).
+Registered 8; active 0; closed 5 (562–565, 569); open 3 (566 partial — WP3–WP4 and closure remain; 567 not started; 568 partial — panic census and category-B conversion remain).

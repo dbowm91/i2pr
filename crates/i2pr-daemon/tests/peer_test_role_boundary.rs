@@ -220,7 +220,7 @@ fn select_arm_body(code: &str, head: &str) -> Option<String> {
 fn check_the_opt_in_defaults_off_and_needs_the_service(config: &str) -> Option<String> {
     let code = code_view(config);
     let default = item_body(&code, "fn default_ssu2_peer_test(")?;
-    if !default.contains("false") {
+    if !default.contains("\n    false\n") {
         return Some("the peer-test default must be off".to_owned());
     }
     let normalize = item_body(&code, "fn normalize_ssu2(raw: &RawSsu2Config)")?;

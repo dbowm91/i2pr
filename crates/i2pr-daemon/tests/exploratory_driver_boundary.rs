@@ -1688,48 +1688,6 @@ fn publish_exploratory_driver_counters(&self) {
     );
 }
 
-/// The function-body extractor must be correct on the shapes a real crate
-/// contains: a nested block, a string literal that holds a brace, a character
-/// literal that holds a brace, and a function that is the last item in the
-/// file.
-#[test]
-fn the_function_body_extractor_handles_nested_blocks_strings_and_a_trailing_item() {
-    let source = "\
-fn outer() -> u8 {
-    let text = \"}\";
-    let brace = '{';
-    if true {
-        let inner = \"{\";
-        let _ = (text, brace, inner);
-    }
-    7
-}
-fn last() -> u8 {
-    let text = \"{\";
-    text.len() as u8
-}
-";
-    let code = code_view(source);
-    let outer = function_body(&code, "outer").expect("the outer body must be found");
-    assert!(
-        outer.contains("if true {"),
-        "a nested block must stay inside the body"
-    );
-    assert!(
-        !outer.contains("fn last"),
-        "the body must end at its own closing brace"
-    );
-    let last = function_body(&code, "last").expect("the trailing body must be found");
-    assert!(
-        last.contains("text.len()"),
-        "the trailing item's body must be found"
-    );
-    assert!(
-        function_body(&code, "absent").is_none(),
-        "an absent function must not be found"
-    );
-}
-
 /// The variant enumerator must read the enum's own source, and a variant that
 /// the mapping does not handle must be reported.
 #[test]

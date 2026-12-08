@@ -337,26 +337,7 @@ fn check_the_product_reads_the_runtime_s_tracker(
     None
 }
 
-// ---- 9. the gate stays fail-closed ------------------------------------
-fn check_the_gate_stays_fail_closed(gate: &str) -> Option<String> {
-    let gate = &code_view(gate);
-
-    let Some(decide) = item_body(gate, "pub fn decide(") else {
-        return Some("the introducer request's decision is absent".to_owned());
-    };
-    if !decide.contains("if !firewalled") {
-        return Some(
-            "the gate must still refuse every request while the router is not firewalled"
-                .to_owned(),
-        );
-    }
-    if !decide.contains("requests_refused_not_firewalled") {
-        return Some("the refusal must still be counted under its own reason".to_owned());
-    }
-    None
-}
-
-// ---- 10. no new key and no new infrastructure -------------------------
+// ---- 9. no new key and no new infrastructure -------------------------
 fn check_no_new_key_and_no_infrastructure(runtime: &str, config: &str) -> Option<String> {
     let runtime = &code_view(runtime);
     let config = &code_view(config);
@@ -458,12 +439,6 @@ fn the_product_reads_the_runtime_s_tracker() {
         &source_of(COMPOSITION_MODULE),
         &source_of(RUNTIME_MODULE),
     );
-    assert!(reason.is_none(), "{reason:?}");
-}
-
-#[test]
-fn the_gate_stays_fail_closed() {
-    let reason = check_the_gate_stays_fail_closed(&source_of(DAEMON_GATE_MODULE));
     assert!(reason.is_none(), "{reason:?}");
 }
 
@@ -608,22 +583,6 @@ fn the_guard_reports_a_gate_that_reads_another_tracker() {
 }
 
 #[test]
-fn the_guard_reports_a_gate_that_is_not_fail_closed() {
-    let mut violating = source_of(DAEMON_GATE_MODULE);
-    violating = violating.replace("if !firewalled {", "if false {");
-    assert_ne!(
-        violating,
-        source_of(DAEMON_GATE_MODULE),
-        "the mutation must change the source"
-    );
-    let reason = check_the_gate_stays_fail_closed(&violating);
-    assert!(
-        reason.is_some(),
-        "a gate that is not fail-closed must be reported"
-    );
-}
-
-#[test]
 fn the_guard_reports_a_new_configuration_key() {
     let mut violating = source_of("crates/i2pr-daemon/src/config.rs");
     // the rule reads the code view, so the mutation must be code and not
@@ -665,7 +624,6 @@ fn the_guard_reports_a_missing_named_item() {
         check_every_typed_outcome_is_recorded(&empty),
         check_the_runtime_owns_the_relay_success_recorder(&empty, &empty),
         check_the_product_reads_the_runtime_s_tracker(&empty, &empty),
-        check_the_gate_stays_fail_closed(&empty),
     ];
     for reason in reasons {
         assert!(

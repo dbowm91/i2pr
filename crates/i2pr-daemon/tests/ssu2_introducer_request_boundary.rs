@@ -165,7 +165,7 @@ fn check_the_opt_in_defaults_off_and_needs_the_service(config: &str) -> Option<S
     let Some(default) = item_body(&code, "fn default_ssu2_introducer_request(") else {
         return Some("the relay-tag request default must exist".to_owned());
     };
-    if !default.contains("false") {
+    if !default.contains("\n    false\n") {
         return Some("the relay-tag request default must be off".to_owned());
     }
     let Some(normalize) = item_body(&code, "fn normalize_ssu2(raw: &RawSsu2Config)") else {

@@ -109,6 +109,14 @@ the production workspace and requires nightly `cargo-fuzz`; use
 `bash scripts/fuzz-smoke.sh` for bounded local smoke runs. Fuzz-only
 dependencies must not be added to production manifests.
 
+Daemon integration tests that scan production source share helpers through
+`crates/i2pr-daemon/tests/support/` (`boundary_scan.rs` for comment-stripping
+and brace-aware extractors, `fixtures.rs` for typed fixtures that need client or
+service-tunnel crates). Include those modules with `#[path = "support/…"]` from
+each test binary so each helper has exactly one definition. Deterministic byte
+fixtures belong in `i2pr-testkit` when the allowlist permits; do not paste a
+scanner or a second copy of a shared fixture into a new boundary test.
+
 Transport crates stay runtime-neutral: no Tokio, sockets, `async fn`, filesystem
 access, generic Noise/provider APIs, or plugin registries. `i2pr-runtime` remains
 the sole production owner of Tokio tasks, sockets, timers, channels, and wakeable

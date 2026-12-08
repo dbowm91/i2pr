@@ -22,14 +22,13 @@
 #[path = "support/fixtures.rs"]
 mod fixtures;
 
-use fixtures::temp_data_dir;
+use fixtures::{ephemeral_destination, temp_data_dir};
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
 use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_service_tunnels::{
     DestinationPolicy, DestinationRef, LocalListenerSpec, ServerTarget, ServiceTimeouts,
     ServiceTunnelId, ServiceTunnelKind, ServiceTunnelSet, ServiceTunnelSpec, StaticAliasTable,
@@ -46,11 +45,6 @@ fn deterministic_destination(seed: u64) -> DestinationIdentity {
     use rand_core::SeedableRng;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     DestinationIdentity::generate(&mut rng).expect("deterministic identity")
-}
-
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
 }
 
 fn build_manager(

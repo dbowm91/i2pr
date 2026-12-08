@@ -77,8 +77,8 @@ use crate::multirecord::{
 };
 use crate::roles::{RouterDeliveryAction, RouterDeliveryKind};
 use crate::short_record::{
-    BuildOptions, HopRole, REQUEST_EXPIRATION_SECONDS, ShortReplyRecord, ShortRequestRecord,
-    ShortResponseCode,
+    BuildOptions, HopRole, REQUEST_EXPIRATION_SECONDS, ShortBuildError, ShortReplyRecord,
+    ShortRequestRecord, ShortResponseCode,
 };
 
 /// Hard upper bound on the replay window size for a transit data
@@ -172,8 +172,7 @@ impl TransitBandwidthRequest {
         }
         let mapping = i2pr_proto::Mapping::from_entries(entries)
             .map_err(TransitBandwidthParseError::Mapping)?;
-        BuildOptions::from_mapping(mapping)
-            .map_err(|error| TransitBandwidthParseError::BuildOptions(error.to_string()))
+        BuildOptions::from_mapping(mapping).map_err(TransitBandwidthParseError::BuildOptions)
     }
 }
 
@@ -203,7 +202,7 @@ impl TransitBandwidthReply {
                 )])
                 .map_err(TransitBandwidthParseError::Mapping)?;
                 BuildOptions::from_mapping(mapping)
-                    .map_err(|error| TransitBandwidthParseError::BuildOptions(error.to_string()))
+                    .map_err(TransitBandwidthParseError::BuildOptions)
             }
             None => Ok(BuildOptions::empty()),
         }
@@ -260,7 +259,7 @@ pub enum TransitBandwidthParseError {
     Mapping(#[from] i2pr_proto::CodecError),
     /// The resulting [`BuildOptions`] could not be constructed.
     #[error("bandwidth reply encoding failed: {0}")]
-    BuildOptions(String),
+    BuildOptions(#[from] ShortBuildError),
 }
 
 fn parse_positive_decimal_kbps(
@@ -3181,6 +3180,19 @@ mod tests {
             outcome,
             Err(TransitBandwidthParseError::LimitOnNonInboundGateway { .. })
         ));
+    }
+
+    #[test]
+    fn bandwidth_reply_build_options_carries_typed_short_build_error() {
+        let reply = TransitBandwidthReply {
+            available_kbps: Some(42),
+        };
+        let encoded = reply.to_build_options().expect("valid reply encodes");
+        let _ = encoded.mapping();
+        let empty = TransitBandwidthReply::default()
+            .to_build_options()
+            .expect("empty");
+        assert_eq!(empty.mapping().encoded_body_len().expect("length"), 0);
     }
 
     // ------------------------------------------------------------------
