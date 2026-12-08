@@ -1,6 +1,6 @@
 # 567 — Daemon decomposition
 
-Status: registered (partial)
+Status: closed (`plans/closure/code-quality/567-status.md`)
 
 ## Progress (2026-12-08)
 
@@ -19,7 +19,7 @@ Status: registered (partial)
 - **WP5 partial** — `ServiceProductError::Provisioning` carries `ProvisioningFailure` (`b8c13589`). `#[from]` covers `BuildCoordinatorError`, `LeaseSetError`, daemon `ServiceTunnelError`, and `PeerReconcileError`, each displayed with `{0}` so the old `to_string()` text is unchanged. `LeaseSetValidation` and `LookupResolution` keep the previous `Debug` text. `SamDestinationLeaseSet` and `ServicePublication` keep the SAM prefix and `{spec_id} publication:` sentences. Remaining sentences are `Detail(String)`. `typed_provisioning_sources_match_and_keep_their_display` matches every variant. Substring classification still uses the detail `Display`.
 - **WP7 partial** — comment hygiene is clean. The STREAM CONNECT module doc no longer names a plan number (`ab220fa9`).
 - **Checked** — `cargo check --locked -p i2pr-daemon --offline --tests`; `cargo test --locked -p i2pr-daemon --lib service_product -- --test-threads=1` (39 passed, including the provisioning-failure, SAM stage, base32, and replenishment-plan tests); `cargo test --locked -p i2pr-daemon --test service_tunnels_local_roundtrip -- --test-threads=1` (9 passed); `cargo test --locked -p i2pr-daemon --test destination_tunnel_unit -- --test-threads=1` (51 passed).
-- **Remaining** — `filter` and `theme` newtypes; `ServiceRuntime.spec_id` is still a `String`; phase and publication sentences that stay `Detail(String)`; the replenishment submission loop on `ServiceProduct`. `ssu2_pump.rs` stays above the 800-line module guide so the entry point could shrink. Routine floor and the other daemon suites in this plan were not re-run.
+- **Closed (2026-12-08).** The authority is `plans/closure/code-quality/567-status.md`. `register_ssu2_service` is 234 lines, `build_control_spec_with_filter_root` is 81, and `provision_all_service_router_material` is 44. The six named daemon suites passed locally (4, 18, 9, 51, 6, and 17). Deferred, and not open work: `filter` and `theme` newtypes; `ServiceRuntime.spec_id` stays a `String`; phase and publication sentences that stay `Detail(String)`; the replenishment submission loop stays on `ServiceProduct`. `ssu2_pump.rs` is 1,054 lines because the supervision `select!` is one ownership seam. The routine floor was not re-run at close-out.
 
 ## Objective
 

@@ -205,6 +205,14 @@ CLI binary) plus four unit tests over the diagnostic formatter.
 | `src/ssu2_relay_drain.rs` | 215 | Plan 498 bounded drain from the runtime's relay handoff into the introducer (Bob) role owner. A **pull** seam (`RelayEventSource`), one pass of at most `MAX_RELAY_DRAIN_PER_PASS` (16) events, and a counts-only outcome. It never fails its caller and never logs a peer hash, a key, a tag, or a payload. **Plan 499** adds a **carriage** seam (`RelayCarriage`) beside the pull seam and the production `RuntimeRelayCarriage` over the runtime that owns the sessions, so a produced block is carried onto the wire instead of counted and dropped; `awaiting_carriage` becomes `carried` plus `carriage_refusals` by reason | `drain_relay_events`, `RelayEventSource`, `RelayCarriage`, `RuntimeRelayCarriage`, `RelayDrainOutcome`, `MAX_RELAY_DRAIN_PER_PASS` |
 | `src/ssu2_qualification_receipts.rs` | 283 | Plan 480 private local qualification readout: the permission-gated, pure projection of one SSU2 observer epoch into the Plan 476 local-observed phase vocabulary. Carries phase labels and counts only — no key, RouterInfo, address, endpoint, payload or transient message ID — and `live_qualification` stays `"not-run"`. **Plan 476** adds the `PrivateLan` read scope, the direction-preserving session phases and `request_sent`, and the `reply_correlated` boolean | `LocalQualificationProfile`, `LocalQualificationPermit`, `LocalObservedReceipt`, `LocalReceiptCollector`, `LOCAL_PHASES` |
 | `src/ssu2_qualification_export.rs` | 411 | Plan 476 sanitized local receipt export: writes the count-only projection of the local observer epoch to an operator-designated file (`[ssu2] qualification_receipt_path`, absolute path, parent directory must exist, mode `0600`). Opt-in, never a listener, never a publication permit; a collector refusal is recorded and is **sticky** for the life of the process | `LocalReceiptExporter`, `EXPORT_SCHEMA` |
+| `src/ssu2_bind.rs` | 255 | Private enabled-path bind: persistent identity, socket start, and the bound RouterInfo install. The disabled ingress path stays in `register_ssu2_service` | `bind_ssu2_service`, `Ssu2BindInputs`, `Ssu2BindOutcome` |
+| `src/ssu2_timers.rs` | 42 | Private pump intervals. Each interval uses `MissedTickBehavior::Skip` | `Ssu2PumpTimers`, `NORMAL_FLOODFILL_EVALUATION_PERIOD` |
+| `src/ssu2_supervision.rs` | 145 | Private supervision helpers: the inbound-queue facade the live loop drives, and creator-correlation facts installed on the transit owner. Starts no transport and no listener | `NormalSsu2Owner`, `install_transit_creator_correlation` |
+| `src/ssu2_relay_roles.rs` | 253 | Private relay-role setup: introducer, requester, and target construction, plus the relay-establishment task spawn under the service child scope | `install_ssu2_relay_roles`, `IntroducerRole` |
+| `src/ssu2_transit_setup.rs` | 172 | Private transit install: the owner and the LOCAL consumer, only when the operator opted in and the validated peer set admits participation. A refusal leaves the router running without an owner | `install_ssu2_transit`, `Ssu2TransitInputs` |
+| `src/ssu2_owner_setup.rs` | 271 | Private owner choice: the destination-group product when a group can exist, otherwise the router-only owner on the already-bound handle | `build_normal_ssu2_owner` |
+| `src/ssu2_enabled_setup.rs` | 579 | Private enabled-path setup after the bind: floodfill state, timers, the RouterInfo publication task, peer-test owners, the owner, transit, and relay roles. Readiness is signalled before the returned inputs go to the pump | `prepare_ssu2_enabled_service`, `spawn_router_info_publication`, `Ssu2ServiceState` |
+| `src/ssu2_pump.rs` | 1 054 | Private supervision pump. After readiness it owns the local receipt exporter and the central `select!` loop. Cancellation, inbound dispatch, floodfill evaluation, and the existing ticks stay in that one scope | `run_ssu2_central_pump`, `Ssu2CentralPumpInputs` |
 
 ### Destinations and the shared streaming pump
 
@@ -352,6 +360,7 @@ mode transfers the generic transport into the same supervised raw driver.
 | File | Lines | Responsibility | Key public types |
 | --- | --- | --- | --- |
 | `src/sam.rs` | current | SAM listener composition; Plan 368 adds PRIMARY/subsessions and ordinary loopback UDP datagram bridge; private app path remains injected-stream/typed manager operation and has no host UDP endpoint authority | `SamServiceState`, `SamServiceError`, private connection seam, `StreamingPools`, `execute_session_create`, `execute_stream_connect`, `execute_stream_accept`, `set_addressbook_handle` |
+| `src/sam/stream_connect.rs` | 651 | `STREAM CONNECT` resolve, dial, and handshake. `sam.rs` keeps session wiring and the attribution helpers shared with ACCEPT | `execute_stream_connect`, `resolve_stream_connect`, `dial_stream_connect`, `handshake_stream_connect` |
 | `src/sam/datagram_udp.rs` | current | Bounded SAM UDP 3.x header parser and DATAGRAM1/2/3/RAW wire formatter; host endpoint remains loopback-only | `DatagramPacket`, `parse_packet`, `encode_received` |
 | `src/sam/fabric.rs` | 457 | Plan 149 localhost product fabric: OS-CSPRNG tunnel material, signed LeaseSet2, per-destination runtime-driver factory, typed delivery sweep counters | `SamLocalProductFabric`, `LocalDestinationProduct`, `LocalhostInboundTunnelFactory`, `DeliverySweepCounters`, `LocalDeliveryDegradation` |
 | `src/sam/streams.rs` | 2 075 | Plans 138/143/144 SAM Streaming bridge; Plan 392 adds an identity-bound staged router projection so a committed Destination can accumulate bounded inbound/outbound roles before its first usable LS2 | `SamDestinationBridge`, `SamDestinations`, `RouterDestinationNetworkState`, `InboundReceiveProjectionError`, `bridge_to_peer`, `BridgeDiagnostics`, `SamDestinationHandle::lookup_by_peer_hash`, `receiver_streaming`, `peer_destination_hash` |
@@ -377,6 +386,7 @@ the existing daemon `ChildScope` ownership and service limits.
 | `src/i2pcontrol.rs` | 3 449 | Plan 287 supervised loopback-default I2PControl TLS + JSON-RPC listener: daemon-owned TLS (managed ephemeral self-signed for loopback, explicit PEM otherwise), in-memory token table, source-IP throttle, bounded connection/in-flight permits, sequential no-fanout batch dispatch with deferred mints, graceful `close_notify` shutdown; extended by Plans 288/289/294 with RouterInfo, ClientServicesInfo, TunnelManager, and AddressBook dispatch | `I2pControlServiceState`, `I2pControlServiceError`, `I2pControlServiceSnapshot`, `dispatch_body`, `ct_password_eq`, `build_tls_config`, `new_with_inspection`, `set_control_manager`, `set_addressbook_manager`, `process_router_info`, `process_client_services`, `process_tunnel_manager`, `process_addressbook` |
 | `src/i2pcontrol_inspection.rs` | 2 687 | Plan 288 narrow inspection handles and pure response builders: static config truth plus publish-gated dynamic snapshots; select-form validation with canonical ordering; truthful service shapes; Plans 294/295 address-book getters, live log-ring/metrics/SSU2 cells, and composition attestations | `InspectionHandles`, `ServiceEndpoint`, `StartupServiceEntry`, `PublishedSnapshots` (`publish_*`), `FloodfillMode`, `PublishError`, `InspectionGap`, `SelectError`, `select_router_info`, `select_client_services`, `router_info_result`, `client_service_result`, `publish_addressbook`, `publish_log_ring`, `publish_metrics`, `publish_ssu2`, `publish_bans`, `MAX_INSPECTION_LIST = 1024`, `MAX_INSPECTION_STATE_STRING = 32`, `MAX_LOCAL_ROUTER_INFO_BYTES = 786_432`, `MAX_INSPECTION_HASH_STRING = 64` |
 | `src/i2pcontrol_tunnels.rs` | 9 483 | Plan 289 TunnelManager control state over the **one** shared M10 manager (ADR 0031, Plan 337). The composition root builds that manager once in `build_shared_service_manager` and injects the same `Arc` into the control state and the destination-group product, so a control-created runtime is the runtime the product delivers and publishes through. `for_config` takes the manager rather than building one. The I2PControl service declares `depends_on("ssu2-router")`. Three shared-manager changes are load-bearing: `candidate_set` carries startup-owned specs through verbatim, `verify_agreement` scopes its "no extra runtime" rule to names this coordinator does not own, and `shutdown` reconciles back to the startup-only set instead of tearing the manager down. `sync_els2_materials` installs or drops the Plan 334 publication material at the end of a committed transaction and **fails the transaction closed** when a type-5 definition's identity record is unreadable. `rollback_state` (Plan 338) reconciles the shared manager to the rolled-back candidate; all five failure paths await it, and a rollback that cannot reconcile is logged, not swallowed | tunnel control-state, versioned generation store, transaction coordinator, twelve-family typed mapping types |
+| `src/i2pcontrol_tunnel_options.rs` | 1 437 | Included by `#[path]` from `i2pcontrol_tunnels.rs`. One descriptor row per accepted control option outside the pool-shaping table: name, kind gate, parse, and the field it writes. Cross-field rules stay in the spec builder | `parse_control_options`, `ControlSpecInputs`, `IDENTITY_OPTIONS`, `HTTP_FILTER_OPTIONS`, `HTTP_SERVER_OPTIONS`, `ENDPOINT_OPTIONS`, `CONNECTION_RATE_OPTIONS`, `PROFILE_AND_IDLE_OPTIONS`, `PROXY_AND_ACCESS_OPTIONS`, `STREAMR_OPTIONS`, `SERVER_DIAL_OPTIONS`, `ACKNOWLEDGED_OPTIONS` |
 | `src/outbound_secret.rs` | 467 | **Plan 341** restart-safe outbound proxy secret owner. HKDF-SHA256 derives a ChaCha20-Poly1305 key from the router signing seed; the proxy credential is sealed under a random nonce with an associated-data frame | `OutboundSecretKey`, `RouterBoundOutboundSecrets`, `OUTBOUND_SECRET_KEY_INFO`, `OUTBOUND_SECRET_KEY_LEN = 32`, `OUTBOUND_SECRET_NONCE_LEN = 12`, `OUTBOUND_SECRET_TAG_LEN = 16` |
 
 ### Router console (Plans 356–358)
@@ -429,11 +439,11 @@ under Key contracts for the lifecycle detail.
 
 ## Public surface
 
-### The actual `pub mod` / `mod` declarations (`src/lib.rs:9`–70`)
+### The actual `pub mod` / `mod` declarations (`src/lib.rs:9`–99)
 
-76 `pub mod` + 6 private modules + 5 `sam/` submodules:
+77 `pub mod` + 14 private modules + 6 `sam/` submodules:
 
-`pub mod` — `addressbook`, `app_gateway`, `app_manager_bridge`, `app_runtime`,
+`pub mod` — `addressbook`, `advertisement`, `app_gateway`, `app_manager_bridge`, `app_runtime`,
 `bootstrap`, `cli`, `config`, `console`, `control_sources`,
 `destination_peers`, `destination_streaming`, `destination_tunnels`,
 `encrypted_service_resolver`, `encrypted_target_credential`, `error`,
@@ -468,7 +478,9 @@ said 57 and omitted 16 modules that already shipped (`health`,
 family, the `relay_*` family, `router_info_publication*` and
 `self_publication`). Verified against
 `grep -o '^pub mod [a-z_0-9]*' crates/i2pr-daemon/src/lib.rs` on 2026-12-05; the
-private-module and `sam/` counts were correct and are unchanged.
+private-module and `sam/` counts were correct then. The SSU2 registration split
+added the eight private `ssu2_*` modules and `sam/stream_connect`, and
+`advertisement` is in the public list above.
 
 `console` and `i2pcontrol_dispatch` were added by Plans 356–358;
 `app_gateway`, `app_manager_bridge` by Plan 368 and `app_runtime` by Plan 369.
@@ -485,7 +497,15 @@ Private — `mod addressbook_fetch`, `mod bandwidth_eligibility`, `mod news`,
 `mod service_lifecycle`,
 `mod app_runtime_qualification` (the Plan 369 WP5 `#[cfg(test)]` black-box
 module; it compiles out of every real build, which is why it may name the
-fixture binaries freely), and `mod tests` (in-crate test module).
+fixture binaries freely), `mod tests` (in-crate test module), and the SSU2
+registration modules `mod ssu2_bind`, `mod ssu2_timers`, `mod ssu2_supervision`,
+`mod ssu2_relay_roles`, `mod ssu2_transit_setup`, `mod ssu2_owner_setup`,
+`mod ssu2_enabled_setup`, and `mod ssu2_pump`.
+
+`i2pcontrol_tunnel_options.rs` is included by `#[path]` from
+`i2pcontrol_tunnels.rs`; it is not a `lib.rs` module. `service_product`
+declares private `ids` and `provision`. `sam` declares `stream_connect` beside
+`datagram_udp`, `fabric`, `faults`, `raw_stream`, and `streams`.
 
 ### The actual `pub use` re-exports (`src/lib.rs:74`–79`)
 

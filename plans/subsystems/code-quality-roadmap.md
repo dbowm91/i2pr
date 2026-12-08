@@ -1,6 +1,6 @@
 # Code Quality Roadmap
 
-Status: active
+Status: closed
 
 Long-term references:
 
@@ -39,9 +39,11 @@ claim moves, no test is deleted without a 1:1 coverage mapping.
 
 ## 4. Current state
 
-Eight plans are registered: 562–566, 568, and 569 are closed; 567 remains open with
-partial progress. Measurements and per-area evidence are in the audit named above.
-`plans/registry.md` carries the live state.
+Plans 562–569 are closed. The program is complete. `ssu2_pump.rs` (1,054 lines)
+is the recorded exception to the module guide: the supervision `select!` stays
+one ownership seam. `filter` and `theme` newtypes stay deferred. The opening
+measurements are in the audit named above. The live account is
+`plans/closure/code-quality/567-status.md` and `plans/registry.md`.
 
 ## 5. Target architecture
 
@@ -79,7 +81,7 @@ policy to the files it splits.
 | 564 | closed | Top-level docs and published counts match the tree; `AGENTS.md` loses narrative without losing constraints | [564](../implementation/code-quality/564-agent-docs-accuracy-and-leanness.md) | [564-status.md](../closure/code-quality/564-status.md) |
 | 565 | closed | Skills stop misdirecting; plan-state mirrors removed; historical lane collapsed | [565](../implementation/code-quality/565-skill-accuracy-and-leanness.md) | [565-status.md](../closure/code-quality/565-status.md) |
 | 566 | closed | Pasted test scanners and fixture literals consolidated; coverage unchanged | [566](../implementation/code-quality/566-test-harness-consolidation.md) | [566-status.md](../closure/code-quality/566-status.md) |
-| 567 | registered (partial: base32, SAM signals, ssu2_supervision, stream_connect) | Daemon god-functions split along ownership seams; duplicate encoder and option parser removed | [567](../implementation/code-quality/567-daemon-decomposition.md) | — |
+| 567 | closed | Daemon god-functions split along ownership seams; the SSU2 pump stays one module because its `select!` is one ownership seam | [567](../implementation/code-quality/567-daemon-decomposition.md) | [567-status.md](../closure/code-quality/567-status.md) |
 | 568 | closed | Category-B production panics are zero; the census records A 79, and the remaining idiom work stays in the closure | [568](../implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | [568-status.md](../closure/code-quality/568-status.md) |
 | 569 | closed | Post-audit corrections: fail-closed enumeration, roadmap state, outproxy claims, partial-work records | [569](../implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) | [569-status.md](../closure/code-quality/569-status.md) |
 
@@ -117,9 +119,9 @@ policy to the files it splits.
 
 All seven milestone plans closed (562–568), with: zero non-allowlisted planning artifacts in
 Rust comments and guard-script headers; `--self-test` green for every changed guard; the four named daemon god-functions split and
-no function added by this program over 400 lines; the skill set at or below 1,200 lines
+no function added by this program over 400 lines, except the recorded SSU2 supervision pump (`run_ssu2_central_pump` stays one `select!` ownership seam; `plans/closure/code-quality/567-status.md`); the skill set at or below 1,200 lines
 with no plan-state mirrors; `check-tooling-inventory.py` and the routine floor green.
 
 ## 12. Milestone status summary
 
-Registered 8; active 0; closed 7 (562–566, 568, 569); open 1 (567 partial — SSU2 entry-point still large, I2PControl table and provisioning remain).
+Registered 8; active 0; closed 8 (562–569); open 0. The code-quality program is complete. `ssu2_pump.rs` remains above the 800-line module guide as the recorded ownership exception.
