@@ -304,7 +304,7 @@ The order is **substrate-first**, and it is not a preference. I2P's Kademlia key
 
 ## Active subsystem roadmaps
 
-- **Code quality (parallel)**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 covering source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and a post-audit correction pass. 562–565 are closed; 566 and 568 carry partial work; 567 is not started; 569 corrects the 2026-12-08 audit's findings. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.
+- **Code quality (parallel)**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 covering source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and a post-audit correction pass. 562–565 and 569 are closed; 566 and 568 carry partial work; 567 is not started. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.
 
 | Subsystem | Status | Roadmap | Current milestone | Dependencies or blockers |
 |---|---|---|---|---|
@@ -587,7 +587,7 @@ Roadmap: [code-quality-roadmap](subsystems/code-quality-roadmap.md).
 | 566 | **registered (partial: WP0–WP2 landed)** | [test harness](implementation/code-quality/566-test-harness-consolidation.md) | `df23534f` (WP2) and `d17916f1` (WP1 partial) landed; WP3–WP5 remain. After 563; pin census before extraction; ≥5,000 test lines removed with coverage mapped |
 | 567 | **registered** | [daemon decomposition](implementation/code-quality/567-daemon-decomposition.md) | Applies 562's comment policy; `register_ssu2_service` ≤300 lines; one base32 encoder |
 | 568 | **registered (partial)** | [library idiom](implementation/code-quality/568-library-idiom-and-panic-hygiene.md) | `af45d892` landed typed errors, by-value payloads, `FromStr`/`Display` and the `floodfill_role` extraction; the panic census and the category-B conversion remain. Independent; category-B panics zero in the scoped crates; typed error payloads |
-| **569** | **registered: post-audit accuracy and fail-closed follow-up** | [post-audit accuracy](implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) | Corrects the 2026-12-08 audit: the hygiene checker's empty enumeration, the roadmap's stale state, three outproxy request-path passages, and the unrecorded partial 566/568 state |
+| **569** | **closed: post-audit accuracy, and the checker fails closed on an empty tree** | [post-audit accuracy](implementation/code-quality/569-post-audit-accuracy-and-fail-closed-follow-up.md) -- closure `plans/closure/code-quality/569-status.md` | `ef121f0e` makes the comment-hygiene checker exit 2 when it cannot enumerate the tree (the audit found it reported "clean" on an empty copy); `ea0be250` corrects the roadmap's §4/§6/§7/§10/§11/§12 state and records the partial 566/568 work; `311ff2f2` corrects four outproxy request-path passages; `1c6a2c14` and `b32fd737` record the partial work and append corrections to the 562 and 564 records without rewriting them. No production, capability, or pinned-byte change. |
 
 ## Recently closed work
 
