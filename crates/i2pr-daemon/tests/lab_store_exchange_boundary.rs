@@ -41,6 +41,7 @@ const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const DAEMON_FLOODFILL: &str = "crates/i2pr-daemon/src/floodfill.rs";
 const DAEMON_PUBLICATION: &str = "crates/i2pr-daemon/src/router_info_publication.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 const DAEMON_ADVERTISEMENT: &str = "crates/i2pr-daemon/src/advertisement.rs";
 const NETDB_LOOKUP_POLICY: &str = "crates/i2pr-netdb/src/lookup_policy.rs";
 const ADR: &str = "docs/adr/0044-lab-scoped-store-exchange.md";
@@ -67,6 +68,15 @@ const PLAN560_GUARD_SHA256: &str =
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+/// The composition root plus the enabled-path setup it calls.
+fn daemon_composition() -> String {
+    format!(
+        "{}\n{}",
+        source_of(DAEMON_COMPOSITION),
+        source_of(ENABLED_SETUP)
+    )
 }
 
 /// Reads one source file from the real tree.
@@ -425,7 +435,7 @@ fn every_rule_holds_on_the_real_tree() {
     let config = strip_comments(&source_of(DAEMON_CONFIG));
     let floodfill = strip_comments(&source_of(DAEMON_FLOODFILL));
     let publication = strip_comments(&source_of(DAEMON_PUBLICATION));
-    let composition = strip_comments(&source_of(DAEMON_COMPOSITION));
+    let composition = strip_comments(&daemon_composition());
     let advertisement = strip_comments(&source_of(DAEMON_ADVERTISEMENT));
     let policy = strip_comments(&source_of(NETDB_LOOKUP_POLICY));
     let adr = strip_comments(&source_of(ADR));
@@ -470,7 +480,7 @@ fn rule_two_fires_when_the_ceiling_is_widened() {
 #[test]
 fn rule_three_fires_when_one_direction_is_dropped() {
     let config = strip_comments(&source_of(DAEMON_CONFIG));
-    let mut composition = strip_comments(&source_of(DAEMON_COMPOSITION));
+    let mut composition = strip_comments(&daemon_composition());
     composition = composition.replacen(".with_lab_targets(", ".with_lab_senders(", 1);
     match rule_three(&config, &composition) {
         Ok(()) => panic!("rule 3 must fail closed when the sender half is dropped"),

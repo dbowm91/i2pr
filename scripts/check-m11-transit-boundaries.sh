@@ -583,6 +583,15 @@ def rule_lib_constructs_the_owner(ctx):
         and call("install_ssu2_transit").search(ctx.lib.code)
     ):
         return []
+    enabled = getattr(ctx, "enabled", None)
+    if (
+        setup is not None
+        and enabled is not None
+        and word(BUILDER).search(setup.code)
+        and call("install_ssu2_transit").search(enabled.code)
+        and call("prepare_ssu2_enabled_service").search(ctx.lib.code)
+    ):
+        return []
     return [
         "production lib.rs must construct the transit owner through "
         "transit_composition::build_transit_owner"
@@ -629,16 +638,17 @@ RULES = [
 
 
 class Context:
-    def __init__(self, lib, comp, setup=None, pump=None):
+    def __init__(self, lib, comp, setup=None, pump=None, enabled=None):
         self.lib = lib
         self.comp = comp
         self.setup = setup
         self.pump = pump
+        self.enabled = enabled
 
 
-def evaluate(lib, comp, setup=None, pump=None):
+def evaluate(lib, comp, setup=None, pump=None, enabled=None):
     """Every violation of the rule set, as (rule id, message) pairs."""
-    context = Context(lib, comp, setup, pump)
+    context = Context(lib, comp, setup, pump, enabled)
     hits = []
     for rule_id, rule in RULES:
         for message in rule(context):
@@ -989,7 +999,9 @@ def check_production_tree(lib_path, comp_path):
     setup = Source(setup_path, read(setup_path)) if os.path.isfile(setup_path) else None
     pump_path = os.path.join(os.path.dirname(lib_path), "ssu2_pump.rs")
     pump = Source(pump_path, read(pump_path)) if os.path.isfile(pump_path) else None
-    for rule_id, message in evaluate(lib, comp, setup, pump):
+    enabled_path = os.path.join(os.path.dirname(lib_path), "ssu2_enabled_setup.rs")
+    enabled = Source(enabled_path, read(enabled_path)) if os.path.isfile(enabled_path) else None
+    for rule_id, message in evaluate(lib, comp, setup, pump, enabled):
         fail(f"rule 10 [{rule_id}]: {message}")
 
 
@@ -1668,8 +1680,10 @@ fi
 #     module, and the owner must still be constructed through the
 #     composition module's entry point. That call lives in `lib.rs`
 #     or in `ssu2_transit_setup.rs` reached by `install_ssu2_transit`
-#     from `lib.rs`. The controls still require a direct
-#     `build_transit_owner` call when no setup module is supplied.
+#     from `lib.rs`, or from `ssu2_enabled_setup.rs` when `lib.rs`
+#     reaches that module through `prepare_ssu2_enabled_service`.
+#     The controls still require a direct `build_transit_owner` call
+#     when no setup module is supplied.
 #
 # This runs LAST, so that every pre-existing rule above still runs and
 # still reports before the Plan 502 gate is judged. Nothing else in this

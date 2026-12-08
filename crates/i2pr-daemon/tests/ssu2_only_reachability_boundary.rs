@@ -40,6 +40,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 const OWNER: &str = "crates/i2pr-daemon/src/peer_test_runtime.rs";
 const PRODUCT: &str = "crates/i2pr-daemon/src/service_product.rs";
@@ -216,7 +217,12 @@ struct Sources {
 impl Sources {
     fn from_tree() -> Sources {
         Sources {
-            composition: format!("{}\n{}", source_of(COMPOSITION), source_of(PUMP_MODULE)),
+            composition: format!(
+                "{}\n{}\n{}",
+                source_of(COMPOSITION),
+                source_of(ENABLED_SETUP),
+                source_of(PUMP_MODULE)
+            ),
             owner: source_of(OWNER),
             product: source_of(PRODUCT),
             daemon_config: source_of(DAEMON_CONFIG),

@@ -43,6 +43,7 @@ const DAEMON_TABLE: &str = "crates/i2pr-daemon/src/relay_session_peer.rs";
 const DAEMON_TASK: &str = "crates/i2pr-daemon/src/relay_establishment_task.rs";
 const DAEMON_CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const DAEMON_COMPOSITION: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 const DAEMON_INSPECTION: &str = "crates/i2pr-daemon/src/i2pcontrol_inspection.rs";
 const NETDB_SELECTION: &str = "crates/i2pr-netdb/src/selection.rs";
 const NETDB_PROFILE: &str = "crates/i2pr-netdb/src/profile.rs";
@@ -181,7 +182,11 @@ impl Sources {
             daemon_table: source_of(DAEMON_TABLE),
             daemon_task: source_of(DAEMON_TASK),
             daemon_config: source_of(DAEMON_CONFIG),
-            daemon_composition: source_of(DAEMON_COMPOSITION),
+            daemon_composition: format!(
+                "{}\n{}",
+                source_of(DAEMON_COMPOSITION),
+                source_of(ENABLED_SETUP)
+            ),
             daemon_inspection: source_of(DAEMON_INSPECTION),
             netdb_selection: source_of(NETDB_SELECTION),
             netdb_profile: source_of(NETDB_PROFILE),

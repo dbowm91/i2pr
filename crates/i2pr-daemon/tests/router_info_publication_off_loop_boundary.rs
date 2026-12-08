@@ -53,6 +53,7 @@ use std::path::{Path, PathBuf};
 
 /// The composition root: the SSU2 service's loop hands the publication task off.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
 /// The publication module: the schedule, the cycle, the selection and the
 /// delivery.
@@ -79,8 +80,9 @@ fn workspace_root() -> PathBuf {
 /// Reads one source file from the real tree.
 fn composition_with_pump() -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         source_of(COMPOSITION_MODULE),
+        source_of(ENABLED_SETUP),
         source_of(PUMP_MODULE)
     )
 }
@@ -191,15 +193,15 @@ fn code_without_item(code: &str, signature: &str) -> Option<String> {
 
 /// Returns the offset of a **call site** for `needle`.
 ///
-/// The definition is skipped, so the returned offset is a call and never the
-/// item's own declaration.
+/// A definition is an occurrence whose prefix ends in `fn`. Everything else
+/// is a call, including a call whose opening parenthesis is followed by a
+/// newline. The returned offset is never the item's own declaration.
 fn call_site(code: &str, needle: &str) -> Option<usize> {
-    let definition = find_definition(code, needle);
     let mut offset = 0usize;
     while let Some(position) = code[offset..].find(needle) {
         let start = offset + position;
         offset = start + needle.len();
-        if Some(start) == definition {
+        if code[..start].trim_end().ends_with("fn") {
             continue;
         }
         return Some(start);

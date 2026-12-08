@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 
 const REACHABILITY: &str = "crates/i2pr-transport/src/reachability.rs";
 const DAEMON_LIB: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 const PEER_TEST_RUNTIME: &str = "crates/i2pr-daemon/src/peer_test_runtime.rs";
 const PEER_TEST: &str = "crates/i2pr-daemon/src/peer_test.rs";
 const SSU2_RUNTIME: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
@@ -162,7 +163,11 @@ impl Sources {
     fn from_tree() -> Self {
         Self {
             reachability: code_view(&source_of(REACHABILITY)),
-            daemon_lib: code_view(&source_of(DAEMON_LIB)),
+            daemon_lib: code_view(&format!(
+                "{}\n{}",
+                source_of(DAEMON_LIB),
+                source_of(ENABLED_SETUP)
+            )),
             peer_test_runtime: code_view(&source_of(PEER_TEST_RUNTIME)),
             peer_test: code_view(&source_of(PEER_TEST)),
             ssu2_runtime: code_view(&source_of(SSU2_RUNTIME)),
@@ -307,7 +312,7 @@ fn rule_the_class_model_is_not_widened(sources: &Sources) -> Option<String> {
 // ---- 2. the owner is not gated on an unrelated subsystem -----------------
 
 fn rule_the_owner_is_not_gated(sources: &Sources) -> Option<String> {
-    let Some(body) = item_body(&sources.daemon_lib, "fn register_ssu2_service(") else {
+    let Some(body) = item_body(&sources.daemon_lib, "fn prepare_ssu2_enabled_service(") else {
         return Some("the SSU2 service composition is absent".to_owned());
     };
     if sources.daemon_lib.matches("PeerTestRuntime::new(").count() != 1 {
@@ -548,8 +553,8 @@ fn the_probe_fires_when_the_owner_reads_the_service_gate() {
 fn the_probe_fires_when_the_owner_moves_inside_the_gate() {
     let mut sources = Sources::from_tree();
     sources.daemon_lib = sources.daemon_lib.replace(
-        "let peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);",
-        "if has_enabled_groups {\n                        let peer_test =\n                        crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);\n                    }",
+        "let peer_test = crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);",
+        "if has_enabled_groups {\n        let peer_test = crate::peer_test_runtime::PeerTestRuntime::new(ssu2_config.peer_test);\n    }",
     );
     assert!(rule_the_owner_is_not_gated(&sources).is_some());
 }

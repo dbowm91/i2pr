@@ -70,6 +70,7 @@ const OWNER_MODULE: &str = "crates/i2pr-daemon/src/self_publication.rs";
 const CONFIG_MODULE: &str = "crates/i2pr-daemon/src/config.rs";
 /// The composition root.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
+const ENABLED_SETUP: &str = "crates/i2pr-daemon/src/ssu2_enabled_setup.rs";
 /// The daemon's inspection seam.
 const INSPECTION_MODULE: &str = "crates/i2pr-daemon/src/i2pcontrol_inspection.rs";
 /// The netdb's local RouterInfo builders.
@@ -736,10 +737,13 @@ fn the_empty_introducer_reason_is_counted() {
 
 #[test]
 fn the_counters_reach_the_inspection_seam() {
-    let reason = check_the_counters_reach_the_inspection_seam(
-        &source_of(INSPECTION_MODULE),
-        &source_of(COMPOSITION_MODULE),
+    let composition = format!(
+        "{}\n{}",
+        source_of(COMPOSITION_MODULE),
+        source_of(ENABLED_SETUP)
     );
+    let reason =
+        check_the_counters_reach_the_inspection_seam(&source_of(INSPECTION_MODULE), &composition);
     assert!(
         reason.is_none(),
         "the counters must be observable: {reason:?}"
