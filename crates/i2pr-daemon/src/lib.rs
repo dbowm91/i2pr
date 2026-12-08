@@ -81,6 +81,7 @@ pub mod ssu2_introducer;
 pub mod ssu2_qualification_export;
 pub mod ssu2_qualification_receipts;
 pub mod ssu2_relay_drain;
+mod ssu2_supervision;
 pub mod transit_compose;
 pub mod transit_composition;
 pub mod transit_local;
@@ -121,8 +122,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use crate::transit_owner::TransitLiveOwner;
 
 /// Bounded startup deadline installed on every supervised daemon service.
 ///
@@ -2751,151 +2750,7 @@ struct Ntcp2IngressOwner {
 /// lifetime, and the number of facts is bounded by the coordinator's
 /// pending-build and tunnel-retention ceilings times the number of builds
 /// the router performs.
-fn install_transit_creator_correlation(
-    transit: &mut TransitLiveOwner<ChaCha8Rng>,
-    owner: &NormalSsu2Owner,
-    now_ms: u64,
-) {
-    let (builds, tunnel_ids) = owner.transit_creator_correlation();
-    for (peer, message_id) in builds {
-        transit.install_creator_build(peer, message_id, now_ms);
-    }
-    for tunnel_id in tunnel_ids {
-        transit.install_creator_data(tunnel_id, now_ms);
-        transit.install_creator_gateway(tunnel_id, now_ms);
-    }
-    // The sweep rides this tick, so the owner gains no second
-    // timer and the facts stay bounded over the router's lifetime.
-    transit.expire_creator_correlation(now_ms);
-}
-
-/// One inbound queue owner for the normal daemon. The group product wraps
-/// the same SSU2 handle; it never starts another transport or receiver.
-enum NormalSsu2Owner {
-    Router(crate::router_i2np::Ssu2DaemonHandle),
-    Groups(Box<crate::service_product::ServiceProduct>),
-}
-
-impl NormalSsu2Owner {
-    fn handle(&self) -> &crate::router_i2np::Ssu2DaemonHandle {
-        match self {
-            Self::Router(handle) => handle,
-            Self::Groups(product) => product.ssu2_handle(),
-        }
-    }
-
-    /// The router's own coordinator facts the transit owner
-    /// must bypass.
-    ///
-    /// The documented order is creator/service first, transit second,
-    /// unknown fail-closed. Without these facts the transit owner would
-    /// claim the router's **own** coordinator traffic as transit work.
-    ///
-    /// A router that owns no build coordinator owns no coordinator
-    /// traffic, so it has nothing to bypass and the correlation stays
-    /// empty.
-    fn transit_creator_correlation(&self) -> (Vec<(i2pr_transport::PeerId, u32)>, Vec<u32>) {
-        match self {
-            Self::Router(_) => (Vec::new(), Vec::new()),
-            Self::Groups(product) => (
-                product.transit_creator_builds(),
-                product.transit_creator_tunnel_ids(),
-            ),
-        }
-    }
-
-    fn qualification_observer(&self) -> Option<i2pr_runtime::Ssu2QualificationObserver> {
-        self.handle().qualification_observer()
-    }
-
-    async fn next_inbound(&mut self) -> Option<i2pr_runtime::Ssu2InboundI2np> {
-        match self {
-            Self::Router(handle) => handle.next_inbound().await,
-            Self::Groups(product) => product.next_inbound().await,
-        }
-    }
-
-    /// Pulls the next authenticated inbound relay block without
-    /// waiting.
-    ///
-    /// The runtime's relay handoff is a second bounded channel beside the
-    /// I2NP handoff, and the daemon's live inbound loop drains it into the
-    /// introducer (Bob) role owner. The pull is non-blocking so the drain
-    /// can run on its own bounded tick.
-    fn try_next_relay_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRelay> {
-        match self {
-            Self::Router(handle) => handle.try_next_relay_event(),
-            Self::Groups(product) => product.try_next_relay_event(),
-        }
-    }
-
-    /// Pulls the next inbound requester event without waiting.
-    ///
-    /// The requester's events have their own bounded handoff beside the
-    /// relay handoff, and the daemon's live inbound loop drains it into
-    /// the requester (Alice) role owner. The pull is non-blocking so the
-    /// drain can run on its own bounded tick.
-    fn try_next_requester_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRequesterEvent> {
-        match self {
-            Self::Router(handle) => handle.try_next_requester_event(),
-            Self::Groups(product) => product.try_next_requester_event(),
-        }
-    }
-
-    fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
-        match self {
-            Self::Router(handle) => handle.try_next_target_event(),
-            Self::Groups(product) => product.try_next_target_event(),
-        }
-    }
-
-    async fn process_group_inbound(
-        &mut self,
-        inbound: &i2pr_runtime::Ssu2InboundI2np,
-        outcome: crate::router_i2np::RouterI2npOutcome,
-        message: Option<&i2pr_proto::I2npMessage>,
-    ) -> Result<(), crate::service_product::ServiceProductError> {
-        if let Self::Groups(product) = self {
-            product.process_inbound(inbound, outcome, message).await;
-            product.advance_destination_pools().await?;
-        }
-        Ok(())
-    }
-
-    async fn advance_groups(&mut self) -> Result<(), crate::service_product::ServiceProductError> {
-        if let Self::Groups(product) = self {
-            product.advance_destination_pools().await?;
-        }
-        Ok(())
-    }
-
-    async fn shutdown(self) {
-        match self {
-            Self::Router(handle) => handle.shutdown(),
-            Self::Groups(product) => {
-                let _ = (*product).shutdown().await;
-            }
-        }
-    }
-}
-
-impl crate::ssu2_relay_drain::RelayEventSource for NormalSsu2Owner {
-    fn try_next_relay_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRelay> {
-        NormalSsu2Owner::try_next_relay_event(self)
-    }
-}
-
-impl crate::ssu2_relay_drain::RequesterEventSource for NormalSsu2Owner {
-    fn try_next_requester_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRequesterEvent> {
-        NormalSsu2Owner::try_next_requester_event(self)
-    }
-}
-
-impl crate::ssu2_relay_drain::TargetEventSource for NormalSsu2Owner {
-    fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
-        NormalSsu2Owner::try_next_target_event(self)
-    }
-}
+use crate::ssu2_supervision::{NormalSsu2Owner, install_transit_creator_correlation};
 
 struct FloodfillEvaluationContext<'a> {
     data_dir: &'a std::path::Path,

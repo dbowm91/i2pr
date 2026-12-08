@@ -1,0 +1,145 @@
+//! SSU2 service supervision helpers extracted from the composition root.
+//!
+//! Owns the inbound queue facade the live SSU2 loop drives, without
+//! starting transport or listeners.
+
+use crate::transit_owner::TransitLiveOwner;
+use rand_chacha::ChaCha8Rng;
+
+/// Installs the coordinator correlation facts the transit owner must
+/// bypass so the router's own traffic is never claimed as transit work.
+///
+/// The sets only grow: a fact that was true stays true for the router's
+/// lifetime, and the number of facts is bounded by the coordinator's
+/// pending-build and tunnel-retention ceilings times the number of builds
+/// the router performs.
+pub(crate) fn install_transit_creator_correlation(
+    transit: &mut TransitLiveOwner<ChaCha8Rng>,
+    owner: &NormalSsu2Owner,
+    now_ms: u64,
+) {
+    let (builds, tunnel_ids) = owner.transit_creator_correlation();
+    for (peer, message_id) in builds {
+        transit.install_creator_build(peer, message_id, now_ms);
+    }
+    for tunnel_id in tunnel_ids {
+        transit.install_creator_data(tunnel_id, now_ms);
+        transit.install_creator_gateway(tunnel_id, now_ms);
+    }
+    // The sweep rides this tick, so the owner gains no second
+    // timer and the facts stay bounded over the router's lifetime.
+    transit.expire_creator_correlation(now_ms);
+}
+
+/// One inbound queue owner for the normal daemon. The group product wraps
+/// the same SSU2 handle; it never starts another transport or receiver.
+pub(crate) enum NormalSsu2Owner {
+    Router(crate::router_i2np::Ssu2DaemonHandle),
+    Groups(Box<crate::service_product::ServiceProduct>),
+}
+
+impl NormalSsu2Owner {
+    pub(crate) fn handle(&self) -> &crate::router_i2np::Ssu2DaemonHandle {
+        match self {
+            Self::Router(handle) => handle,
+            Self::Groups(product) => product.ssu2_handle(),
+        }
+    }
+
+    /// The router's own coordinator facts the transit owner
+    /// must bypass.
+    pub(crate) fn transit_creator_correlation(
+        &self,
+    ) -> (Vec<(i2pr_transport::PeerId, u32)>, Vec<u32>) {
+        match self {
+            Self::Router(_) => (Vec::new(), Vec::new()),
+            Self::Groups(product) => (
+                product.transit_creator_builds(),
+                product.transit_creator_tunnel_ids(),
+            ),
+        }
+    }
+
+    pub(crate) fn qualification_observer(&self) -> Option<i2pr_runtime::Ssu2QualificationObserver> {
+        self.handle().qualification_observer()
+    }
+
+    pub(crate) async fn next_inbound(&mut self) -> Option<i2pr_runtime::Ssu2InboundI2np> {
+        match self {
+            Self::Router(handle) => handle.next_inbound().await,
+            Self::Groups(product) => product.next_inbound().await,
+        }
+    }
+
+    pub(crate) fn try_next_relay_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRelay> {
+        match self {
+            Self::Router(handle) => handle.try_next_relay_event(),
+            Self::Groups(product) => product.try_next_relay_event(),
+        }
+    }
+
+    pub(crate) fn try_next_requester_event(
+        &mut self,
+    ) -> Option<i2pr_runtime::Ssu2InboundRequesterEvent> {
+        match self {
+            Self::Router(handle) => handle.try_next_requester_event(),
+            Self::Groups(product) => product.try_next_requester_event(),
+        }
+    }
+
+    pub(crate) fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
+        match self {
+            Self::Router(handle) => handle.try_next_target_event(),
+            Self::Groups(product) => product.try_next_target_event(),
+        }
+    }
+
+    pub(crate) async fn process_group_inbound(
+        &mut self,
+        inbound: &i2pr_runtime::Ssu2InboundI2np,
+        outcome: crate::router_i2np::RouterI2npOutcome,
+        message: Option<&i2pr_proto::I2npMessage>,
+    ) -> Result<(), crate::service_product::ServiceProductError> {
+        if let Self::Groups(product) = self {
+            product.process_inbound(inbound, outcome, message).await;
+            product.advance_destination_pools().await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn advance_groups(
+        &mut self,
+    ) -> Result<(), crate::service_product::ServiceProductError> {
+        if let Self::Groups(product) = self {
+            product.advance_destination_pools().await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn shutdown(self) {
+        match self {
+            Self::Router(handle) => handle.shutdown(),
+            Self::Groups(product) => {
+                let _ = (*product).shutdown().await;
+            }
+        }
+    }
+}
+
+impl crate::ssu2_relay_drain::RelayEventSource for NormalSsu2Owner {
+    fn try_next_relay_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRelay> {
+        NormalSsu2Owner::try_next_relay_event(self)
+    }
+}
+
+impl crate::ssu2_relay_drain::RequesterEventSource for NormalSsu2Owner {
+    fn try_next_requester_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundRequesterEvent> {
+        NormalSsu2Owner::try_next_requester_event(self)
+    }
+}
+
+impl crate::ssu2_relay_drain::TargetEventSource for NormalSsu2Owner {
+    fn try_next_target_event(&mut self) -> Option<i2pr_runtime::Ssu2InboundTarget> {
+        NormalSsu2Owner::try_next_target_event(self)
+    }
+}
