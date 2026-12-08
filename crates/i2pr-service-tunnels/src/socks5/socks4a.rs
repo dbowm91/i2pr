@@ -91,16 +91,7 @@ pub enum Socks4aOutcome {
 
 /// Builds one bounded SOCKS4a reply. Never echoes request bytes.
 pub fn build_socks4a_reply(code: Socks4aReplyCode) -> [u8; SOCKS4A_REPLY_LEN] {
-    [
-        0x00,
-        code.wire_byte(),
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-        0x00,
-    ]
+    [0x00, code.wire_byte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

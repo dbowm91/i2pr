@@ -37,7 +37,7 @@ pub enum ShortRegistrarError {
     /// The state machine reported success but the build-derived
     /// material could not be extracted.
     #[error("registrar could not extract established material: {0}")]
-    Construction(String),
+    Construction(#[from] crate::short::ShortBuildConstructionError),
     /// The pool rejected the registration.
     #[error("registrar failed: {0}")]
     Registration(RegisterError),
@@ -111,16 +111,13 @@ impl<'a> ShortBuildRegistrar<'a> {
             machine
                 .take_established_material(now_seconds)
                 .map_err(|error| match error {
-                    super::short::ShortBuildConstructionError::NotEstablished => {
+                    crate::short::ShortBuildConstructionError::NotEstablished => {
                         ShortRegistrarError::NotEstablished
                     }
-                    super::short::ShortBuildConstructionError::EstablishedMaterialAlreadyTaken => {
+                    crate::short::ShortBuildConstructionError::EstablishedMaterialAlreadyTaken => {
                         ShortRegistrarError::AlreadyConsumed
                     }
-                    super::short::ShortBuildConstructionError::EstablishedPathStateInvalid {
-                        reason,
-                    } => ShortRegistrarError::Construction(reason.to_string()),
-                    other => ShortRegistrarError::Construction(other.to_string()),
+                    other => ShortRegistrarError::Construction(other),
                 })?;
         self.admit_material(material, now_seconds)
     }
@@ -214,5 +211,16 @@ mod tests {
         ));
         assert_eq!(pool.inbound_len(), 0);
         assert_eq!(pool.outbound_len(), 0);
+    }
+
+    #[test]
+    fn construction_error_carries_typed_source() {
+        use crate::short::ShortBuildConstructionError;
+
+        let error = ShortRegistrarError::Construction(ShortBuildConstructionError::NotEstablished);
+        assert!(matches!(
+            error,
+            ShortRegistrarError::Construction(ShortBuildConstructionError::NotEstablished)
+        ));
     }
 }

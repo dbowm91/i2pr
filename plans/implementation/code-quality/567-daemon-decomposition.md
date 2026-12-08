@@ -7,7 +7,7 @@ Status: registered (partial)
 - **WP0** — Behaviour oracle is the existing daemon integration suites named in this plan; no census file added separately.
 - **WP3** — `service_product` uses `i2pr_proto::base32_encode` only; local encoder removed (`771b2a49`).
 - **WP6** — `SamDestinationSignalKind` centralizes outbound/established `Notify` lookup (`771b2a49`).
-- **WP1 partial** — `ssu2_supervision.rs` holds `NormalSsu2Owner` and `install_transit_creator_correlation` (`e250762b`); `ssu2_bind.rs` owns the enabled bind pipeline (`bind_ssu2_service`); `ssu2_timers.rs` owns `Ssu2PumpTimers` and `NORMAL_FLOODFILL_EVALUATION_PERIOD`. Handshake wiring and the supervision `select!` loop remain in `register_ssu2_service`.
+- **WP1 partial** — `ssu2_supervision.rs` holds `NormalSsu2Owner` and `install_transit_creator_correlation` (`e250762b`); `ssu2_bind.rs` owns the enabled bind pipeline (`bind_ssu2_service`); `ssu2_timers.rs` owns `Ssu2PumpTimers` and `NORMAL_FLOODFILL_EVALUATION_PERIOD`; `run_router_info_publication_task` lives in `router_info_publication_task.rs` with `router_info_publication_off_loop_boundary` scanning both modules. Handshake wiring and the supervision `select!` loop remain in `register_ssu2_service`.
 - **SAM decomposition** — `sam/stream_connect.rs` splits CONNECT resolve/dial/handshake (`7a2f6315`); `execute_stream_connect` no longer lives in `sam.rs`.
 - **Remaining** — complete SSU2 module split and boundary-scanner path updates; table-driven I2PControl parser (`build_control_spec_with_filter_root`); provisioning phases; identifier newtypes; typed provisioning errors; comment policy on touched files.
 

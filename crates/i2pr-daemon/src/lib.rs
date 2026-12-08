@@ -78,12 +78,12 @@ pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
 mod ssu2_bind;
-mod ssu2_timers;
 pub mod ssu2_introducer;
 pub mod ssu2_qualification_export;
 pub mod ssu2_qualification_receipts;
 pub mod ssu2_relay_drain;
 mod ssu2_supervision;
+mod ssu2_timers;
 pub mod transit_compose;
 pub mod transit_composition;
 pub mod transit_local;
@@ -3767,185 +3767,6 @@ fn register_ntcp2_service(
 /// with its own `PUBLISH_TIMEOUT`
 /// (`FloodfillNetworkDatabaseFacade.java:174`).
 ///
-/// The task owns the publication's whole world: the owner (the schedule,
-/// the cycle, the correlator and the cycle's record), the transport
-/// capability, the identity and the acknowledgement inbox. The transport's
-/// service loop holds **none** of it.
-async fn run_router_info_publication_task(
-    task: crate::router_info_publication_task::RouterInfoPublicationTask,
-    cancellation: i2pr_runtime::CancellationToken,
-) -> Result<(), i2pr_runtime::ChildTaskFailure> {
-    let crate::router_info_publication_task::RouterInfoPublicationTask {
-        mut publication_owner,
-        handle,
-        bundle,
-        bootstrap,
-        mut rng,
-        mut inbox,
-        dial_timeout,
-        qualification_profile,
-        self_publication,
-        self_publication_counters,
-        ntcp2_endpoint,
-        ntcp2_scope,
-    } = task;
-    // The publication's ticks are **its own**. The transport's
-    // service loop gains no timer: it carries none of the publication's
-    // ticks, and the publication's ticks carry none of the transport's
-    // work.
-    let mut publication_tick = tokio::time::interval(Duration::from_millis(
-        crate::router_info_publication::PUBLICATION_INTERVAL_MS,
-    ));
-    publication_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut publication_ladder_tick = tokio::time::interval(Duration::from_millis(
-        crate::router_info_publication_task::PUBLICATION_LADDER_TICK_MS,
-    ));
-    publication_ladder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        // The acknowledgements the bounded handoff could not take
-        // are folded in under the **unmatched** reason, so none of them is
-        // dropped silently. The fold is a read-and-clear, so it is safe to
-        // run it on every wake of the task.
-        inbox.fold_overflow(&mut publication_owner);
-        tokio::select! {
-            _ = cancellation.cancelled() => {
-                // A cancelled publication stops at its next
-                // await, the cycle is halted, and the cancellation is
-                // counted under its own reason.
-                publication_owner.halt_cycle();
-                publication_owner.schedule_mut().record_cancelled();
-                break;
-            }
-            Some(message_id) = inbox.recv() => {
-                // The correlator matches the inbound
-                // `DeliveryStatus` to the attempt it names, and an
-                // acknowledgement that names no live attempt is refused
-                // and counted under its own reason.
-                //
-                // The correlation happens on the publication's
-                // **own** task, so the transport's service loop never
-                // waits for it.
-                match publication_owner.confirm(message_id) {
-                    crate::router_info_publication::PublicationConfirmation::Confirmed {
-                        request_id,
-                    } => {
-                        tracing::info!(
-                            request_id,
-                            "router RouterInfo publication acknowledged by the network"
-                        );
-                    }
-                    crate::router_info_publication::PublicationConfirmation::Unmatched => {
-                        tracing::debug!(
-                            "router RouterInfo publication acknowledgement matched no live attempt"
-                        );
-                    }
-                }
-            }
-            _ = publication_tick.tick() => {
-                // One republication, when the schedule says it
-                // is due. Every outcome is counted by reason, and a
-                // refusal never stops the router.
-                //
-                // The publication is a **cycle**, and a cycle
-                // that is already running is left alone -- the periodic
-                // tick must not start a second one over the first.
-                let now_ms = wall_clock_ms();
-                if publication_owner.is_due(now_ms) && publication_owner.begin_cycle() {
-                    // The cycle's record is re-dated and
-                    // re-signed **once**, here, so every rung of the cycle
-                    // publishes the same bytes. The reference dates the
-                    // record before each publish cycle
-                    // (`libi2pd/RouterContext.cpp:1474`) and its resend
-                    // rungs publish that same record.
-                    // The router's own published address is
-                    // decided **before** the cycle re-dates the record, so
-                    // the cycle publishes the addressed record and every
-                    // rung of the cycle publishes the same bytes. The
-                    // transport owns the decision; the owner only
-                    // installs and counts.
-                    let self_publication_outcome =
-                        self_publication.refresh(&bundle, handle.service(), now_ms);
-                    // Publish the owner's counter snapshot so
-                    // the running router's own published-address posture
-                    // is observable through the inspection plane. The
-                    // counters carry counts and stable reason labels
-                    // only.
-                    if let Ok(mut cell) = self_publication_counters.lock() {
-                        *cell = self_publication.counters().snapshot();
-                    }
-                    if !matches!(
-                        self_publication_outcome,
-                        crate::self_publication::SelfPublicationOutcome::Disabled
-                    ) {
-                        tracing::info!(
-                            outcome = ?self_publication_outcome,
-                            "the router's own published address was refreshed"
-                        );
-                    }
-                    let local_record = crate::router_i2np::refresh_local_router_info_record(
-                        &bundle,
-                        &handle,
-                        now_ms,
-                        ntcp2_endpoint,
-                        ntcp2_scope,
-                    );
-                    // The cycle's record is decided **once**,
-                    // here, and every rung of the cycle publishes it. A
-                    // rung never reads a copy back out of the runtime, so
-                    // the record cannot change under the cycle.
-                    publication_owner.set_cycle_record(local_record);
-                    let outcome = crate::router_info_publication::refresh_router_info(
-                        &mut publication_owner,
-                        &handle,
-                        bootstrap.as_ref(),
-                        dial_timeout,
-                        qualification_profile,
-                        &mut rng,
-                        &cancellation,
-                        &wall_clock_ms,
-                    )
-                    .await;
-                    tracing::info!(
-                        transition = "router_info_publication",
-                        outcome = ?outcome,
-                        "router RouterInfo publication",
-                    );
-                }
-            }
-            _ = publication_ladder_tick.tick() => {
-                // The publication's confirmation deadline rides
-                // **this** tick -- the publication's own ladder tick -- so
-                // no new timer is introduced in the transport's service
-                // loop. A batch the network did not acknowledge within
-                // the reference's timeout is followed by the next batch,
-                // and a delivery refusal is followed at once.
-                let publication_now_ms = wall_clock_ms();
-                if publication_owner.cycle_expired(publication_now_ms)
-                    && let Some(outcome) =
-                        crate::router_info_publication::advance_publication_cycle(
-                            &mut publication_owner,
-                            &handle,
-                            bootstrap.as_ref(),
-                            dial_timeout,
-                            qualification_profile,
-                            &mut rng,
-                            &cancellation,
-                            &wall_clock_ms,
-                        )
-                        .await
-                {
-                    tracing::info!(
-                        transition = "router_info_publication_retry",
-                        outcome = ?outcome,
-                        "router RouterInfo publication retry",
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Registers the supervised loopback SSU2 router service in the
 /// supplied builder. This is the first daemon activation of
 /// the existing SSU2 runtime under the strict controlled profile
@@ -4626,7 +4447,7 @@ fn register_ssu2_service(
                         };
                     if children
                         .spawn(move |cancellation| async move {
-                            run_router_info_publication_task(publication_task, cancellation).await
+                            crate::router_info_publication_task::run_router_info_publication_task(publication_task, cancellation).await
                         })
                         .is_err()
                     {

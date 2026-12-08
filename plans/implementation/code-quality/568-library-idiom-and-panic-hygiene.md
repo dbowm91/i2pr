@@ -104,7 +104,8 @@ section does not move the plan's status.
   fragments/deliveries by value where the reassembler allows.
 - **WP2 progress.** Additional typed errors in `i2pr-tunnel` (`TransitDataFatalError`),
   `i2pr-proto` (deflate I/O), and `i2pr-client` (pool register / inbound dispatch codec)
-  (`8efc10c4`).
+  (`8efc10c4`). `ShortRegistrarError::Construction` carries `ShortBuildConstructionError`
+  instead of a stringified payload.
 - **WP1 note.** A raw `rg` count over `crates/{netdb,client,tunnel,api,proto}/src` still mixes
   production and test modules; category A/B/C classification remains open work.
 - **Remaining:** WP1 (classified panic census), remaining WP2 sweep, WP7 (category-B conversion)

@@ -37,8 +37,8 @@ use i2pr_crypto::OsRng;
 use i2pr_runtime::CancellationToken;
 use i2pr_service_tunnels::{
     ConnectDestination, GreetingOutcome, GreetingParser, ProxyCredentials, RequestOutcome,
-    RequestParser, Socks4aOutcome, Socks4aRequestParser, Socks5ClientOptions, Socks5Error,
-    Socks4aReplyCode, Socks5ErrorKind, Socks5Limits, build_socks4a_reply, build_socks5_reply,
+    RequestParser, Socks4aOutcome, Socks4aReplyCode, Socks4aRequestParser, Socks5ClientOptions,
+    Socks5Error, Socks5ErrorKind, Socks5Limits, build_socks4a_reply, build_socks5_reply,
     build_socks5_reply_from_code,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};

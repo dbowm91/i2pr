@@ -51,7 +51,7 @@ use boundary_scan::{brace_balanced_block, strip_comments};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The composition root: the SSU2 service's loop and the publication's task.
+/// The composition root: the SSU2 service's loop hands the publication task off.
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/lib.rs";
 /// The publication module: the schedule, the cycle, the selection and the
 /// delivery.
@@ -59,7 +59,7 @@ const PUBLICATION_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication
 /// The publication's task module: the bounded acknowledgement handoff.
 const TASK_MODULE: &str = "crates/i2pr-daemon/src/router_info_publication_task.rs";
 
-/// The publication's task, in the composition root.
+/// The publication's task runner, in the publication's task module.
 const PUBLICATION_TASK: &str = "async fn run_router_info_publication_task";
 
 /// The ceiling the publication's delivery timeout may not exceed, in
@@ -198,6 +198,14 @@ fn call_site(code: &str, needle: &str) -> Option<usize> {
     None
 }
 
+/// Returns the composition view with the publication task item removed when
+/// it still lives in the composition root.
+fn composition_without_publication_task(composition: &str) -> String {
+    code_without_item(composition, PUBLICATION_TASK)
+        .map(String::from)
+        .unwrap_or_else(|| composition.to_owned())
+}
+
 // ----------------------------------------------------------------------
 // The rules.
 // ----------------------------------------------------------------------
@@ -209,9 +217,7 @@ fn call_site(code: &str, needle: &str) -> Option<usize> {
 /// there, and none of them is named anywhere else in the composition root.
 fn check_the_loop_never_awaits_the_publication(composition: &str) -> Option<String> {
     let code = code_view(composition);
-    let Some(remainder) = code_without_item(&code, PUBLICATION_TASK) else {
-        return Some("the publication's task is absent".to_owned());
-    };
+    let remainder = composition_without_publication_task(&code);
     for needle in [
         "crate::router_info_publication::refresh_router_info(",
         "crate::router_info_publication::advance_publication_cycle(",
@@ -232,9 +238,7 @@ fn check_the_loop_never_awaits_the_publication(composition: &str) -> Option<Stri
 /// and handed to the task -- there is exactly one owner of the cycle.
 fn check_the_publications_state_is_not_owned_by_the_loop(composition: &str) -> Option<String> {
     let code = code_view(composition);
-    let Some(remainder) = code_without_item(&code, PUBLICATION_TASK) else {
-        return Some("the publication's task is absent".to_owned());
-    };
+    let remainder = composition_without_publication_task(&code);
     for needle in ["let mut publication_owner", "let publication_owner"] {
         if remainder.contains(needle) {
             return Some(format!(
@@ -265,7 +269,10 @@ fn check_the_publications_state_is_not_owned_by_the_loop(composition: &str) -> O
 /// The task is spawned under the service's own child scope -- never on an
 /// ownerless task -- in a moved closure that owns the publication's state,
 /// and the task stops when its cancellation fires.
-fn check_the_task_is_spawned_with_ownership_and_cancellation(composition: &str) -> Option<String> {
+fn check_the_task_is_spawned_with_ownership_and_cancellation(
+    composition: &str,
+    task_module: &str,
+) -> Option<String> {
     let code = code_view(composition);
     if code.contains("tokio::spawn(") {
         return Some("the publication must not run on an ownerless task".to_owned());
@@ -292,7 +299,8 @@ fn check_the_task_is_spawned_with_ownership_and_cancellation(composition: &str) 
             "the publication's task must be given the scope's cancellation token".to_owned(),
         );
     }
-    let Some(body) = item_body(&code, PUBLICATION_TASK) else {
+    let task_code = code_view(task_module);
+    let Some(body) = item_body(&task_code, PUBLICATION_TASK) else {
         return Some("the publication's task is absent".to_owned());
     };
     if !body.contains("cancellation.cancelled()") {
@@ -397,11 +405,12 @@ fn check_the_delivery_timeout_is_bounded_and_owned(publication: &str) -> Option<
 ///
 /// The publication's period tick and the ladder's tick belong to the
 /// publication's task, so the transport's loop gains no timer.
-fn check_the_loop_carries_no_publication_timer(composition: &str) -> Option<String> {
+fn check_the_loop_carries_no_publication_timer(
+    composition: &str,
+    task_module: &str,
+) -> Option<String> {
     let code = code_view(composition);
-    let Some(remainder) = code_without_item(&code, PUBLICATION_TASK) else {
-        return Some("the publication's task is absent".to_owned());
-    };
+    let remainder = composition_without_publication_task(&code);
     for needle in ["publication_tick", "publication_ladder_tick"] {
         if remainder.contains(needle) {
             return Some(format!(
@@ -409,7 +418,8 @@ fn check_the_loop_carries_no_publication_timer(composition: &str) -> Option<Stri
             ));
         }
     }
-    let Some(body) = item_body(&code, PUBLICATION_TASK) else {
+    let task_code = code_view(task_module);
+    let Some(body) = item_body(&task_code, PUBLICATION_TASK) else {
         return Some("the publication's task is absent".to_owned());
     };
     if !body.contains("publication_tick") || !body.contains("publication_ladder_tick") {
@@ -443,8 +453,10 @@ fn the_publications_state_is_not_owned_by_the_loop() {
 
 #[test]
 fn the_task_is_spawned_with_ownership_and_cancellation() {
-    let reason =
-        check_the_task_is_spawned_with_ownership_and_cancellation(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_task_is_spawned_with_ownership_and_cancellation(
+        &source_of(COMPOSITION_MODULE),
+        &source_of(TASK_MODULE),
+    );
     assert!(
         reason.is_none(),
         "the task must be owned and cancellable: {reason:?}"
@@ -480,7 +492,10 @@ fn the_delivery_timeout_is_bounded_and_owned() {
 
 #[test]
 fn the_loop_carries_no_publication_timer() {
-    let reason = check_the_loop_carries_no_publication_timer(&source_of(COMPOSITION_MODULE));
+    let reason = check_the_loop_carries_no_publication_timer(
+        &source_of(COMPOSITION_MODULE),
+        &source_of(TASK_MODULE),
+    );
     assert!(
         reason.is_none(),
         "the transport's loop must carry no publication timer: {reason:?}"
@@ -583,7 +598,7 @@ fn compose() {
     tokio::spawn(run_router_info_publication_task(task, cancellation));
 }
 ";
-    let reason = check_the_task_is_spawned_with_ownership_and_cancellation(violating);
+    let reason = check_the_task_is_spawned_with_ownership_and_cancellation(violating, violating);
     assert!(
         reason.is_some(),
         "an ownerless publication task must be reported: {reason:?}"
@@ -604,7 +619,7 @@ fn compose() {
     });
 }
 ";
-    let reason = check_the_task_is_spawned_with_ownership_and_cancellation(violating);
+    let reason = check_the_task_is_spawned_with_ownership_and_cancellation(violating, violating);
     assert!(
         reason.is_some(),
         "a task that never observes its cancellation must be reported: {reason:?}"
@@ -769,7 +784,8 @@ fn compose() {
     let _ = publication_tick.tick();
 }
 ";
-    let reason = check_the_loop_carries_no_publication_timer(violating);
+    let task = "async fn run_router_info_publication_task() { let _ = 1; }";
+    let reason = check_the_loop_carries_no_publication_timer(violating, task);
     assert!(
         reason.is_some(),
         "a loop that carries a publication timer must be reported: {reason:?}"

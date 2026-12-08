@@ -1209,8 +1209,14 @@ mod tests {
             classify_plaintext_kind(&reply).expect("reply"),
             PlaintextKind::Reply
         );
-        assert_eq!(plaintext_size(PlaintextKind::Request), SHORT_REQUEST_PLAINTEXT_SIZE);
-        assert_eq!(plaintext_size(PlaintextKind::Reply), SHORT_REPLY_PLAINTEXT_SIZE);
+        assert_eq!(
+            plaintext_size(PlaintextKind::Request),
+            SHORT_REQUEST_PLAINTEXT_SIZE
+        );
+        assert_eq!(
+            plaintext_size(PlaintextKind::Reply),
+            SHORT_REPLY_PLAINTEXT_SIZE
+        );
     }
 
     /// The production RNG-padded request encoder

@@ -1,7 +1,7 @@
 //! The publication's **bounded** acknowledgement handoff.
 //!
 //! The router's own RouterInfo publication runs on its **own task**
-//! (`run_router_info_publication_task` in the daemon's composition root),
+//! (`run_router_info_publication_task` in this module),
 //! and the SSU2 service's `select!` loop never awaits it. The loop still
 //! sees the floodfill's inbound `DeliveryStatus`, so the acknowledgement
 //! has to cross the boundary — and it crosses it over a **bounded**
@@ -189,4 +189,136 @@ impl std::fmt::Debug for RouterInfoPublicationTask {
             .debug_struct("RouterInfoPublicationTask")
             .finish_non_exhaustive()
     }
+}
+
+fn wall_clock_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+/// The task owns the publication's whole world: the owner (the schedule,
+/// the cycle, the correlator and the cycle's record), the transport
+/// capability, the identity and the acknowledgement inbox. The transport's
+/// service loop holds **none** of it.
+pub(crate) async fn run_router_info_publication_task(
+    task: RouterInfoPublicationTask,
+    cancellation: i2pr_runtime::CancellationToken,
+) -> Result<(), i2pr_runtime::ChildTaskFailure> {
+    let RouterInfoPublicationTask {
+        mut publication_owner,
+        handle,
+        bundle,
+        bootstrap,
+        mut rng,
+        mut inbox,
+        dial_timeout,
+        qualification_profile,
+        self_publication,
+        self_publication_counters,
+        ntcp2_endpoint,
+        ntcp2_scope,
+    } = task;
+    let mut publication_tick = tokio::time::interval(std::time::Duration::from_millis(
+        crate::router_info_publication::PUBLICATION_INTERVAL_MS,
+    ));
+    publication_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut publication_ladder_tick =
+        tokio::time::interval(std::time::Duration::from_millis(PUBLICATION_LADDER_TICK_MS));
+    publication_ladder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        inbox.fold_overflow(&mut publication_owner);
+        tokio::select! {
+            _ = cancellation.cancelled() => {
+                publication_owner.halt_cycle();
+                publication_owner.schedule_mut().record_cancelled();
+                break;
+            }
+            Some(message_id) = inbox.recv() => {
+                match publication_owner.confirm(message_id) {
+                    crate::router_info_publication::PublicationConfirmation::Confirmed {
+                        request_id,
+                    } => {
+                        tracing::info!(
+                            request_id,
+                            "router RouterInfo publication acknowledged by the network"
+                        );
+                    }
+                    crate::router_info_publication::PublicationConfirmation::Unmatched => {
+                        tracing::debug!(
+                            "router RouterInfo publication acknowledgement matched no live attempt"
+                        );
+                    }
+                }
+            }
+            _ = publication_tick.tick() => {
+                let now_ms = wall_clock_ms();
+                if publication_owner.is_due(now_ms) && publication_owner.begin_cycle() {
+                    let self_publication_outcome =
+                        self_publication.refresh(&bundle, handle.service(), now_ms);
+                    if let Ok(mut cell) = self_publication_counters.lock() {
+                        *cell = self_publication.counters().snapshot();
+                    }
+                    if !matches!(
+                        self_publication_outcome,
+                        crate::self_publication::SelfPublicationOutcome::Disabled
+                    ) {
+                        tracing::info!(
+                            outcome = ?self_publication_outcome,
+                            "the router's own published address was refreshed"
+                        );
+                    }
+                    let local_record = crate::router_i2np::refresh_local_router_info_record(
+                        &bundle,
+                        &handle,
+                        now_ms,
+                        ntcp2_endpoint,
+                        ntcp2_scope,
+                    );
+                    publication_owner.set_cycle_record(local_record);
+                    let outcome = crate::router_info_publication::refresh_router_info(
+                        &mut publication_owner,
+                        &handle,
+                        bootstrap.as_ref(),
+                        dial_timeout,
+                        qualification_profile,
+                        &mut rng,
+                        &cancellation,
+                        &wall_clock_ms,
+                    )
+                    .await;
+                    tracing::info!(
+                        transition = "router_info_publication",
+                        outcome = ?outcome,
+                        "router RouterInfo publication",
+                    );
+                }
+            }
+            _ = publication_ladder_tick.tick() => {
+                let publication_now_ms = wall_clock_ms();
+                if publication_owner.cycle_expired(publication_now_ms)
+                    && let Some(outcome) =
+                        crate::router_info_publication::advance_publication_cycle(
+                            &mut publication_owner,
+                            &handle,
+                            bootstrap.as_ref(),
+                            dial_timeout,
+                            qualification_profile,
+                            &mut rng,
+                            &cancellation,
+                            &wall_clock_ms,
+                        )
+                        .await
+                {
+                    tracing::info!(
+                        transition = "router_info_publication_retry",
+                        outcome = ?outcome,
+                        "router RouterInfo publication retry",
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
