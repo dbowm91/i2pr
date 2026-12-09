@@ -33,6 +33,8 @@ Research specs (dossier map: `specs/README.md`):
 Related ADRs:
 
 - `docs/adr/0013-ntcp2-data-phase-and-blocks.md`, `0017-rootless-sealed-namespace-interop-evidence.md`, `0021-minimal-java-support-topology.md`, `0022-direct-reference-router-ntcp2-interop-drivers.md`.
+- `docs/adr/0048-either-transport-participation.md` — explicit NTCP2 opt-in beside SSU2. The compiled default stays off.
+- `docs/adr/0049-ntcp2-preferred-participation.md` — that opt-in delivers on NTCP2 first. Live proof is a router already on the public network.
 
 ## 1. Purpose and ownership boundary
 
@@ -49,7 +51,7 @@ Historic plans: 030–101 (global i2pr numbers, preserved).
 
 ## 3. Non-goals
 
-- The compiled default stays NTCP2-disabled, and nothing is advertised. ADR 0048 narrows that historical non-goal: an explicit operator config may dial NTCP2 beside SSU2 (Plans 578–582). Plan 435 remains the two-family qualification. No new interop lane without a plan-of-record.
+- The compiled default stays NTCP2-disabled, and nothing is advertised. ADR 0048 narrows that historical non-goal: an explicit operator config may dial NTCP2 beside SSU2 (Plans 578–582). ADR 0049 makes that opt-in NTCP2-first (Plans 583–584). Plan 435 remains the two-family qualification. Operating a second router is not the interop method. No new interop lane without a plan-of-record.
 
 ## 4. Current state
 
@@ -57,7 +59,7 @@ Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-dae
 
 ## 5. Target architecture
 
-Historical lanes stay as recorded. ADR 0048 is the architecture for opt-in NTCP2 beside SSU2: the compiled default stays off, a published public NTCP2 host is `ssu2.external_ipv4` or the address is withheld, and Plan 435 remains the two-family qualification. Changes still require a plan-of-record in this subsystem, following `plans/README.md`.
+Historical lanes stay as recorded. ADR 0048 is the architecture for opt-in NTCP2 beside SSU2: the compiled default stays off, a published public NTCP2 host is `ssu2.external_ipv4` or the address is withheld, and Plan 435 remains the two-family qualification. ADR 0049 is the selection rule on that opt-in: a qualified NTCP2 peer is delivered on NTCP2 first, SSU2 remains for a peer with no such address, and the live peer is a router already on the public network. Changes still require a plan-of-record in this subsystem, following `plans/README.md`.
 
 ## 6. Dependency graph
 
@@ -68,6 +70,10 @@ Either-transport participation (ADR 0048, 2026-12-08). The peer is a public I2P 
 578 → 579 → 580
 578 + 579 → 581
 579 + 580 + 581 → 582
+
+NTCP2-first participation (ADR 0049, 2026-12-09). Delivery is still SSU2-first until Plan 583. The other router is already operating. A second router we start does not pass.
+582 → 583 (registered: NTCP2 is the first transport; execute first)
+581 → 584 (registered: a public peer dials us on NTCP2; execute beside 583)
 ```
 
 ## 7. Milestones
@@ -185,6 +191,8 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 580 | passed | `passed-public-ntcp2-peers-are-dial-candidates` | `plans/implementation/ntcp2-transport/580-public-ntcp2-peers-are-dial-candidates.md` | `plans/closure/ntcp2-transport/580-status.md`: public NTCP2 admission is separate from the SSU2 pool. `skipped_no_ssu2` stays. No live dial. **Advertises nothing.** |
 | 581 | passed | `passed-an-ntcp2-address-names-the-external-host-or-no-host` | `plans/implementation/ntcp2-transport/581-an-ntcp2-address-names-the-external-host-or-no-host.md` | `plans/closure/ntcp2-transport/581-status.md`: a public NTCP2 host is `ssu2.external_ipv4` or the address is withheld. The private-LAN bind rule stays Plan 496. **Advertises nothing.** |
 | 582 | passed | `passed-a-live-peer-answers-on-ntcp2-and-on-ssu2` | `plans/implementation/ntcp2-transport/582-a-live-peer-answers-on-ntcp2-and-on-ssu2.md` | `plans/closure/ntcp2-transport/582-status.md`: one 2026-12-09 run. NTCP2 peer `0012fc6e` returned DatabaseStore for lookup `4195516143`. SSU2 peer `7b5e95d6` ACKed lookup `1244270`. Both peers are public. NTCP2 stayed unpublished. Plan 435 stays blocked. **Advertises nothing.** |
+| 583 | registered | `registered-ntcp2-is-the-first-transport` | `plans/implementation/ntcp2-transport/583-ntcp2-is-the-first-transport.md` | Execute first. ADR 0049. `RouterDelivery::deliver_inner` is SSU2-first today. A qualified NTCP2 peer is delivered on NTCP2 even when SSU2 is up. SSU2 stays for a peer with no NTCP2 address. The peer is already on the public network. **Advertises nothing.** |
+| 584 | registered | `registered-a-public-peer-dials-us-on-ntcp2` | `plans/implementation/ntcp2-transport/584-a-public-peer-dials-us-on-ntcp2.md` | Execute beside 583. Before shutdown, one inbound NTCP2 session we did not dial carries a typed I2NP message. The 2026-12-09 drain handshake does not pass. A quiet window closes blocked. Operating a second router is a stop. **Advertises nothing.** |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
@@ -279,4 +287,4 @@ Closed as exit-with-localized-defect. New NTCP2 work needs a new plan-of-record;
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. The compiled default stays off. Plan 435 stays blocked.
+Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. ADR 0049 and Plans 583–584 are the next work: NTCP2-first delivery, then an inbound public dial. The compiled default stays off. Plan 435 stays blocked.

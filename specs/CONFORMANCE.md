@@ -5288,3 +5288,16 @@ at `transport.ntcp2.listen_port` as well as on SSU2. The bind is not
 substituted. The private-LAN profile still names its RFC1918 bind.
 `router.version` stays `0.9.62`, and `specs/support.toml` does not gain
 `advertised = true`.
+
+### NTCP2 is the preferred participant transport (ADR 0049)
+
+`docs/adr/0049-ntcp2-preferred-participation.md` records the selection
+decision. The code still delivers on SSU2 when that session exists and uses
+NTCP2 only when SSU2 reports no session (`RouterDelivery::deliver_inner`).
+The accepted rule, once Plan 583 lands, is the reverse for a peer that
+publishes a qualified NTCP2 address: deliver on NTCP2, and use SSU2 when
+that address is absent or the NTCP2 attempt has failed. SSU2 stays. The
+compiled default stays NTCP2 off. Live evidence is a router already
+operating on the public network. Operating a second router is not the
+proof. `router.version` stays `0.9.62`. `specs/support.toml` does not gain
+`advertised = true`. Plan 435's matrix stays `not claimed`.
