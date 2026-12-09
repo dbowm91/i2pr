@@ -123,7 +123,7 @@ One authorized run, while the process is up:
 - a peer with no qualified NTCP2 address, if the run sends to one, is `transport=ssu2`;
 - `published_lan_host=0`, `local_caps_f=0`, `hardcoded_peer=0`, `shutdown=1`.
 
-The netdb on that run contains at least one NTCP2-only router (the population `skipped_no_ssu2` counts). The NTCP2 dial loop attempts one of them. An answer from that peer is sufficient for this plan's lookup oracle when the dual-address case is also met. Absence of any NTCP2-only router in the snapshot fails the run; the remedy is another run against the live netdb, not a router we start.
+A dialable NTCP2-only router is not required. On the 2026-12-09 04:51Z run the admitted NTCP2 set was 76 and every snapshot logged `ntcp2_only_routers=0`: each admitted record also parsed as a direct SSU2 address, and the one record without SSU2 had no globally routable host (`skipped_no_ntcp2=1`), so the dial loop had no such peer to attempt. The lookup oracle is the dual-address case. Peer `0012fc6e` publishes both families, the lookup line was `transport=ntcp2`, and that peer returned `DatabaseStore` for message id `4195516143`. SSU2 sessions in the same window were other peers (`0a2fbb22`, then `18dab25d`). `skipped_no_ssu2` stays the SSU2 pool's counter and stayed 0 because no selected floodfill lacked a direct SSU2 address. Evidence may record `ntcp2_only_routers=0` only together with `dual_address_lookup=1` and `answering_peer_publishes_ssu2=1`. An omitted count, or zero without those lines, still fails. The remedy for a missing lookup answer is another run against the live netdb, not a router we start.
 
 ## 14. Stop conditions
 

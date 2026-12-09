@@ -105,3 +105,13 @@ other router is one already on the public network. This trial does not start
 a second router to be that peer. Inbound NTCP2 sessions, exploratory tunnels,
 a local destination LeaseSet, a stream probe, and transit participation are
 logged when a run turns them on. Their compiled defaults stay off.
+
+A later run the same day, 04:51Z to 05:03Z, handed the same lookup id
+`4195516143` to peer `0012fc6e` on NTCP2 again and received `DatabaseStore`
+about 283 ms later. That peer publishes SSU2 as well. SSU2 acknowledgements
+in the window were peers `0a2fbb22` and `18dab25d`, not the lookup peer. The
+admitted NTCP2 set was 76 records, all of which also had a direct SSU2
+address, so `ntcp2_only_routers` stayed 0; one further record had no
+dialable host and was not attempted. The sanitized record is
+`ntcp2-first-2026-12-09.txt`. An NTCP2-only peer is not required when the
+admitted set has none and a dual-address peer answers on NTCP2.
