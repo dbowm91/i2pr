@@ -703,6 +703,7 @@ pub(crate) async fn run_ssu2_central_pump(
                         &inbound,
                         now_ms,
                         now_ms / 1_000,
+                        transport,
                     );
                 }
             }

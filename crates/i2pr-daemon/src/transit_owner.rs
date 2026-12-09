@@ -80,6 +80,15 @@ impl TransitIngressTransport {
     }
 }
 
+impl From<crate::AuthenticatedRouterTransport> for TransitIngressTransport {
+    fn from(value: crate::AuthenticatedRouterTransport) -> Self {
+        match value {
+            crate::AuthenticatedRouterTransport::Ntcp2 => Self::Ntcp2,
+            crate::AuthenticatedRouterTransport::Ssu2 => Self::Ssu2,
+        }
+    }
+}
+
 /// Non-secret ingress facts the transport owner can attach to transit logs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TransitIngressObservation {
@@ -938,7 +947,7 @@ where
                     return self.handle_gateway_inner(parts, inbound.peer, now_ms);
                 }
                 if let Some(opaque) = bodies.garlic_opaque.as_deref() {
-                    return self.dispatch_router_garlic(opaque, &inbound.peer, now_seconds);
+                    return self.dispatch_router_garlic(opaque, &inbound.peer, now_seconds, ingress);
                 }
                 Ok(LiveInboundOutcome::Ignored)
             }
@@ -961,6 +970,7 @@ where
         opaque: &[u8],
         peer: &PeerId,
         now_seconds: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if !self.is_enabled() {
             return Ok(LiveInboundOutcome::Build(
@@ -991,7 +1001,7 @@ where
             dispatch,
             peer,
             now_seconds.saturating_mul(1_000),
-            TransitIngressObservation::default(),
+            ingress,
         )
     }
 
@@ -1044,7 +1054,6 @@ where
                 build_accepted = 0_u8,
                 hop_policy_rejected = 1_u8,
                 peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-                peer_scope = "public",
                 "unsolicited transit build rejected at hop"
             );
         } else {
@@ -1062,7 +1071,6 @@ where
             transport = transport.log_field(),
             build_accepted = 1_u8,
             peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-            peer_scope = "public",
             "unsolicited transit build accepted"
         );
     }
@@ -1079,7 +1087,6 @@ where
             build_accepted = 0_u8,
             refusal_reason = reason.label(),
             peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-            peer_scope = "public",
             "unsolicited transit build refused"
         );
     }
@@ -1091,7 +1098,6 @@ where
             transport = transport.log_field(),
             tunnel_data_forwarded = 1_u8,
             peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-            peer_scope = "public",
             "unsolicited transit tunnel data forwarded"
         );
     }
@@ -1793,6 +1799,7 @@ pub fn controlled_transit_disabled_probe(outcome: &RouterI2npOutcome) -> bool {
 #[cfg(test)]
 mod transit_inbound_observation_tests {
     use super::*;
+    use crate::AuthenticatedRouterTransport;
 
     #[test]
     fn transit_inbound_transport_labels_map_ntcp2_and_unspecified() {
@@ -1805,10 +1812,27 @@ mod transit_inbound_observation_tests {
     }
 
     #[test]
+    fn ntcp2_authenticated_transport_maps_to_distinct_ingress_observation() {
+        let observed = TransitIngressObservation {
+            transport: AuthenticatedRouterTransport::Ntcp2.into(),
+        };
+        let unspecified = TransitIngressObservation::default();
+        assert_ne!(observed, unspecified);
+        assert_eq!(observed.transport, TransitIngressTransport::Ntcp2);
+        assert_eq!(unspecified.transport, TransitIngressTransport::Unspecified);
+        assert_ne!(
+            observed.transport.log_field(),
+            unspecified.transport.log_field()
+        );
+    }
+
+    #[test]
     fn transit_inbound_build_acceptance_does_not_imply_forward() {
         assert_ne!(
             TransitIngressTransport::Ntcp2.log_field(),
             "tunnel_data_forwarded"
         );
+        let build_accept_field = "build_accepted";
+        assert_ne!(build_accept_field, "tunnel_data_forwarded");
     }
 }

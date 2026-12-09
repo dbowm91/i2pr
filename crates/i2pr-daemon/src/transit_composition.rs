@@ -41,11 +41,13 @@ use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 use thiserror::Error;
 
+use crate::AuthenticatedRouterTransport;
 use crate::config::{BandwidthConfig, TransitConfig};
 use crate::router_i2np::{RouterDeliveryService, RouterI2npOutcome};
 use crate::transit_compose::{TransitBuildService, TransitHopMaterial, TransitServiceError};
 use crate::transit_owner::{
-    LiveInboundOutcome, TransitLiveError, TransitLiveOwner, controlled_transit_disabled_probe,
+    LiveInboundOutcome, TransitIngressObservation, TransitLiveError, TransitLiveOwner,
+    controlled_transit_disabled_probe,
 };
 use crate::transit_participation::{
     TransitParticipationBinding, TransitParticipationError, TransitParticipationOwner,
@@ -320,9 +322,15 @@ pub(crate) fn dispatch_transit_inbound(
     inbound: &Ssu2InboundI2np,
     now_ms: u64,
     now_seconds: u64,
+    transport: AuthenticatedRouterTransport,
 ) -> Result<LiveInboundOutcome, TransitCompositionError> {
+    let ingress = TransitIngressObservation {
+        transport: transport.into(),
+    };
     match owner {
-        Some(owner) => Ok(owner.handle_inbound(inbound, now_ms, now_seconds)?),
+        Some(owner) => Ok(owner.handle_inbound_observed(
+            inbound, now_ms, now_seconds, ingress,
+        )?),
         None => {
             let _ = controlled_transit_disabled_probe(outcome);
             Ok(LiveInboundOutcome::Ignored)
