@@ -91,11 +91,65 @@ use i2pr_tunnel::short::{
 };
 use i2pr_tunnel::short_record::HopRole;
 
+use crate::ntcp2_inbound_log;
 use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryRequest, RouterDeliveryService, RouterDeliveryTicket,
     RouterDeliveryTransport, RouterI2npError, RouterI2npKind, RouterI2npOutcome,
     dispatch_router_i2np,
 };
+
+/// Sanitized transport label for exploratory build emission evidence.
+pub(crate) fn exploratory_delivery_transport_label(
+    transport: RouterDeliveryTransport,
+) -> &'static str {
+    transport.as_str()
+}
+
+/// Whether a terminal build outcome counts as an installed tunnel for evidence.
+#[allow(dead_code)]
+pub(crate) const fn exploratory_build_outcome_is_installed(
+    outcome: &ShortBuildOutcome,
+) -> bool {
+    matches!(outcome, ShortBuildOutcome::Established { .. })
+}
+
+fn log_exploratory_build_emission(
+    transport: RouterDeliveryTransport,
+    peer_hash: i2pr_proto::Hash,
+    message_id: u32,
+) {
+    tracing::info!(
+        tier = "ntcp2-exploratory",
+        transport = exploratory_delivery_transport_label(transport),
+        peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer_hash.as_bytes()),
+        message_id,
+        "exploratory build first-hop emission"
+    );
+}
+
+fn log_exploratory_tunnel_installed(
+    transport: &'static str,
+    peer_hash: i2pr_proto::Hash,
+) {
+    tracing::info!(
+        tier = "ntcp2-exploratory",
+        transport,
+        tunnel_installed = 1_u8,
+        peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer_hash.as_bytes()),
+        "exploratory tunnel installed"
+    );
+}
+
+fn log_exploratory_build_refused(transport: &'static str, peer_hash: i2pr_proto::Hash) {
+    tracing::info!(
+        tier = "ntcp2-exploratory",
+        transport,
+        tunnel_installed = 0_u8,
+        peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer_hash.as_bytes()),
+        build_rejected = 1_u8,
+        "exploratory build reply refused"
+    );
+}
 
 /// Maximum number of simultaneous pending exploratory build
 /// attempts the coordinator tracks. The ceiling is conservative
@@ -842,6 +896,10 @@ struct PendingBuild {
     /// and NTCP2 (`deliver_with_link_and_receipt`) attach a ticket;
     /// a missing ticket marks the cell unobserved, never emitted.
     delivery_set: BuildDeliverySet,
+    /// First-hop transport family recorded on exploratory emission.
+    emission_transport: Option<&'static str>,
+    /// First-hop router hash for exploratory observation logs.
+    first_hop_hash: i2pr_proto::Hash,
     /// Live state machine. The coordinator never spawns a task
     /// per attempt; the daemon-owned pump drives every attempt.
     state: ShortBuildStateMachine,
@@ -1999,6 +2057,8 @@ impl ExploratoryBuildCoordinator {
         // checked against session rotation without naming peers.
         let mut delivery_links: Vec<u64> = Vec::new();
         let mut delivery_family: Option<&'static str> = None;
+        let mut exploratory_emission_transport: Option<RouterDeliveryTransport> = None;
+        let is_exploratory = request.destination_id.is_none();
         // Redacted per-cell accounting: wire lengths and fresh
         // transport message IDs (ephemeral randoms, same class
         // as link generations) so a tunneled send that never
@@ -2053,6 +2113,16 @@ impl ExploratoryBuildCoordinator {
                         })?;
                 let (cell_result, selected, ticket) = delivery
                     .deliver_with_ticket(delivery_request, &i2pr_runtime::CancellationToken::new());
+                if is_exploratory && exploratory_emission_transport.is_none() {
+                    if let Some(transport) = selected {
+                        exploratory_emission_transport = Some(transport);
+                        log_exploratory_build_emission(
+                            transport,
+                            first_peer_hash,
+                            request.message_id,
+                        );
+                    }
+                }
                 if let Some(transport) = selected {
                     let family = transport.as_str();
                     delivery_family = Some(match delivery_family {
@@ -2092,6 +2162,12 @@ impl ExploratoryBuildCoordinator {
             // message ID, recorded with the same redacted accounting.
             cell_wire_lens.push(wire_len);
             cell_message_ids.push(outer_message_id);
+            if is_exploratory {
+                if let Some(transport) = selected {
+                    exploratory_emission_transport = Some(transport);
+                    log_exploratory_build_emission(transport, first_peer_hash, request.message_id);
+                }
+            }
             if let Some(transport) = selected {
                 delivery_family = Some(transport.as_str());
                 let generation = match transport {
@@ -2183,6 +2259,8 @@ impl ExploratoryBuildCoordinator {
             garlic_tag,
             inbound_observation: InboundBuildObservation::default(),
             delivery_set,
+            emission_transport: exploratory_emission_transport.map(|transport| transport.as_str()),
+            first_hop_hash: first_peer_hash,
             state,
         };
         self.pending_tunnel_ids
@@ -2612,6 +2690,10 @@ impl ExploratoryBuildCoordinator {
                 hop_index,
                 reply_code,
             } => {
+                if pending.destination_id.is_none() {
+                    let transport = pending.emission_transport.unwrap_or("unobserved");
+                    log_exploratory_build_refused(transport, pending.first_hop_hash);
+                }
                 self.counters.hop_rejections = self.counters.hop_rejections.saturating_add(1);
                 self.record_attempt_failure(pending.destination_id);
                 vec![BuildCoordinatorOutcome::HopRejected {
@@ -2669,6 +2751,8 @@ impl ExploratoryBuildCoordinator {
     ) -> Vec<BuildCoordinatorOutcome> {
         let now_seconds = self.now_ms / 1000;
         let direction = pending.direction;
+        let emission_transport = pending.emission_transport;
+        let first_hop_hash = pending.first_hop_hash;
         let hop_count = material.hops().len();
         if let Some(destination_id) = pending.destination_id {
             if self.established_handoffs.len() >= MAX_DESTINATION_HANDOFFS {
@@ -2742,6 +2826,9 @@ impl ExploratoryBuildCoordinator {
             }
         };
         self.activate_registry(direction, slot, tunnel, now_seconds);
+        if let Some(transport) = emission_transport {
+            log_exploratory_tunnel_installed(transport, first_hop_hash);
+        }
         vec![BuildCoordinatorOutcome::Installed {
             slot,
             registration,
@@ -3379,6 +3466,8 @@ mod tests {
                 failed: false,
                 unobserved: false,
             },
+            emission_transport: Some("ntcp2"),
+            first_hop_hash: Hash::from_bytes([0x41; 32]),
             state: ShortBuildStateMachine::new(
                 short_build_path(
                     &BuildPathRequest {
@@ -3602,6 +3691,8 @@ mod tests {
             garlic_tag: Some([0xB1; GARLIC_REPLY_TAG_LEN]),
             inbound_observation: InboundBuildObservation::default(),
             delivery_set: BuildDeliverySet::default(),
+            emission_transport: None,
+            first_hop_hash: terminal.router_hash(),
             state: ShortBuildStateMachine::new(path, 1_700_000_060_000),
         };
         let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
@@ -3714,6 +3805,8 @@ mod tests {
             garlic_tag: None,
             inbound_observation: InboundBuildObservation::default(),
             delivery_set: BuildDeliverySet::default(),
+            emission_transport: None,
+            first_hop_hash: path.hops[0].router_hash(),
             state: ShortBuildStateMachine::new(path, 1_700_000_060_000),
         };
         let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
@@ -3879,6 +3972,8 @@ mod tests {
                 garlic_tag: None,
                 inbound_observation: InboundBuildObservation::default(),
                 delivery_set: BuildDeliverySet::default(),
+                emission_transport: None,
+                first_hop_hash: path.hops[0].router_hash(),
                 state: ShortBuildStateMachine::new(path, 60_000),
             }
         }
@@ -3979,6 +4074,8 @@ mod tests {
                 garlic_tag: None,
                 inbound_observation: InboundBuildObservation::default(),
                 delivery_set: BuildDeliverySet::default(),
+                emission_transport: None,
+                first_hop_hash: path.hops[0].router_hash(),
                 state: ShortBuildStateMachine::new(path, 60_000),
             }
         }
@@ -4308,7 +4405,11 @@ mod plan_504_tests {
     use crate::exploratory_build::{
         ExploratoryBuildCoordinator, ExploratoryPoolConfig, REASSEMBLER_AGGREGATE_BYTES,
         REASSEMBLER_CAPACITY, REASSEMBLER_EXPIRY_MS, RegisterError,
+        exploratory_build_outcome_is_installed, exploratory_delivery_transport_label,
     };
+    use crate::router_i2np::RouterDeliveryTransport;
+    use i2pr_tunnel::TunnelId;
+    use i2pr_tunnel::short::ShortBuildOutcome;
     use crate::inbound_dispatch::{InboundDispatchOutcome, dispatch_inbound_tunnel_data};
     use crate::router_i2np::{RouterI2npKind, RouterI2npOutcome};
     use crate::tunnel_liveness::{LivenessAction, LivenessConfig, TunnelLivenessScheduler};
@@ -4694,5 +4795,34 @@ mod plan_504_tests {
             1,
             "the unauthenticated answer is counted, not credited"
         );
+    }
+
+    #[test]
+    fn exploratory_tunnel_delivery_transport_label_maps_ntcp2_and_ssu2() {
+        let link = i2pr_transport::LinkId::new(1).expect("link generation");
+        assert_eq!(
+            exploratory_delivery_transport_label(RouterDeliveryTransport::Ntcp2(link)),
+            "ntcp2"
+        );
+        assert_eq!(
+            exploratory_delivery_transport_label(RouterDeliveryTransport::Ssu2(link)),
+            "ssu2"
+        );
+    }
+
+    #[test]
+    fn exploratory_tunnel_refusal_is_not_installed() {
+        assert!(!exploratory_build_outcome_is_installed(
+            &ShortBuildOutcome::HopRejected {
+                hop_index: 0,
+                reply_code: i2pr_tunnel::short_record::ShortResponseCode::BandwidthRejected,
+            }
+        ));
+        assert!(exploratory_build_outcome_is_installed(
+            &ShortBuildOutcome::Established {
+                slot: TunnelId::new(0x1001).expect("tunnel id"),
+                per_hop_replies: Vec::new(),
+            }
+        ));
     }
 }

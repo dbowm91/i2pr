@@ -351,6 +351,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         router_hash,
         &children,
         group_lifecycle.admit_new_sessions_flag(),
+        ntcp2_max_active_links,
     ) {
         owner.shutdown().await;
         return Err(result);

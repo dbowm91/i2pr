@@ -57,8 +57,8 @@ fn check_the_handoff_ignores_publication(router_i2np: &str) -> Option<String> {
     if let Some(failure) = rejects_publication_gates(body, "hand_participant_lookup") {
         return Some(failure);
     }
-    if !body.contains("send_i2np") {
-        return Some("the handoff must send on the established session".to_owned());
+    if !body.contains("deliver_with_transport") {
+        return Some("the handoff must deliver through the router delivery selector".to_owned());
     }
     if body.contains("begin_cycle") {
         return Some("the handoff must not start a publication cycle".to_owned());

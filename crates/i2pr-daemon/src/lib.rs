@@ -22,6 +22,7 @@ pub mod console;
 pub mod control_sources;
 pub mod destination_peers;
 pub mod destination_streaming;
+mod stream_probe;
 pub mod destination_tunnels;
 pub mod encrypted_service_resolver;
 pub mod encrypted_target_credential;
@@ -40,6 +41,7 @@ pub mod introducer_request;
 pub mod netdb_participation;
 pub mod netdb_seam;
 pub mod netdb_tunnels;
+mod ntcp2_inbound_log;
 mod news;
 pub mod ntcp2_activation;
 pub mod outbound_lookup;
@@ -3575,6 +3577,7 @@ fn register_ntcp2_service(
                                         dial_scope = outbound_dial_scope.name(),
                                         "NTCP2 outbound peer dial attempt did not authenticate"
                                     );
+                                    outbound_delivery.note_ntcp2_dial_failed(peer);
                                     continue;
                                 }
                             };
@@ -3587,7 +3590,9 @@ fn register_ntcp2_service(
                                 link.close();
                                 continue;
                             }
+                            outbound_delivery.clear_ntcp2_dial_failure(peer);
                             tracing::info!(
+                                direction = "outbound",
                                 link_generation = raw_id,
                                 "NTCP2 authenticated outbound link promoted"
                             );
@@ -3730,7 +3735,9 @@ fn register_ntcp2_service(
                                     &task_scope, inbound, handshake, raw_id,
                                 ) else { return Ok(()); };
                                 tracing::info!(
+                                    direction = "inbound",
                                     link_generation = raw_id,
+                                    peer_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
                                     "NTCP2 authenticated inbound link promoted"
                                 );
                             let (send_tx, mut send_rx) = tokio::sync::mpsc::channel(16);
@@ -3768,6 +3775,22 @@ fn register_ntcp2_service(
                                         received = link.recv_i2np_messages(&task_cancel) => {
                                             let Ok(Some(messages)) = received else { break; };
                                             for bytes in messages {
+                                                let peer_prefix =
+                                                    ntcp2_inbound_log::peer_hash_prefix(
+                                                        peer.hash().as_bytes(),
+                                                    );
+                                                let i2np_type =
+                                                    ntcp2_inbound_log::i2np_type_label(&bytes);
+                                                let accepting =
+                                                    !task_cancel.is_cancelled();
+                                                let counts = u8::from(
+                                                    ntcp2_inbound_log::inbound_i2np_counts(
+                                                        "inbound",
+                                                        accepting,
+                                                        i2np_type,
+                                                        peer_prefix.as_str(),
+                                                    ),
+                                                );
                                                 if !forward_authenticated_ntcp2_message(
                                                     &task_ingress,
                                                     peer,
@@ -3781,6 +3804,12 @@ fn register_ntcp2_service(
                                                     return Ok(());
                                                 }
                                                 tracing::info!(
+                                                    direction = "inbound",
+                                                    link_generation = raw_id,
+                                                    peer_prefix = %peer_prefix,
+                                                    i2np_type = i2np_type,
+                                                    accepting = u8::from(accepting),
+                                                    counts = counts,
                                                     "authenticated NTCP2 I2NP message forwarded to router ingress"
                                                 );
                                             }

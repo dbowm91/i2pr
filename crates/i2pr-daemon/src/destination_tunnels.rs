@@ -88,6 +88,41 @@ use i2pr_tunnel::roles::OutboundGatewayRole;
 use rand_core::{CryptoRng, RngCore};
 use thiserror::Error;
 
+use crate::ntcp2_inbound_log;
+
+/// Sanitized first-hop transport label for public LeaseSet evidence.
+pub(crate) fn leaseset_first_hop_transport_label(transport: &str) -> &str {
+    match transport {
+        "ntcp2" | "ssu2" => transport,
+        _ => "unspecified",
+    }
+}
+
+fn log_leaseset_store_observation(
+    first_hop_transport: &str,
+    first_hop: &Hash,
+    floodfill: &Hash,
+) {
+    tracing::info!(
+        tier = "ntcp2-leaseset",
+        leaseset_store = 1_u8,
+        first_hop_transport = leaseset_first_hop_transport_label(first_hop_transport),
+        first_hop_prefix = %ntcp2_inbound_log::peer_hash_prefix(first_hop.as_bytes()),
+        store_floodfill_prefix = %ntcp2_inbound_log::peer_hash_prefix(floodfill.as_bytes()),
+        "local leaseset store emitted through outbound tunnel"
+    );
+}
+
+fn log_leaseset_fetch_observation(fetch_floodfill: &Hash, leaseset_hash: &Hash) {
+    tracing::info!(
+        tier = "ntcp2-leaseset",
+        leaseset_fetch = 1_u8,
+        fetch_floodfill_prefix = %ntcp2_inbound_log::peer_hash_prefix(fetch_floodfill.as_bytes()),
+        leaseset_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(leaseset_hash.as_bytes()),
+        "remote leaseset fetch completed through outbound tunnel"
+    );
+}
+
 /// Maximum concurrent remote LeaseSet2 lookups the coordinator tracks.
 pub const MAX_CONCURRENT_LEASE_LOOKUPS: usize = 8;
 /// Maximum retained inbound reply paths.
@@ -407,6 +442,8 @@ struct PendingLeaseLookup {
     destination: Option<DestinationHash>,
     deadline_ms: u64,
     retries: u32,
+    /// Floodfill router hash for the most recent lookup dispatch.
+    last_floodfill: Option<RouterHash>,
 }
 
 /// One pending local LeaseSet2 publication tracked by the coordinator.
@@ -1191,6 +1228,7 @@ impl DestinationTunnelCoordinator {
                         destination,
                         deadline_ms,
                         retries: 0,
+                        last_floodfill: None,
                     },
                 );
                 self.retained_paths.insert(request_id, reply_path);
@@ -1329,6 +1367,29 @@ impl DestinationTunnelCoordinator {
         Ok((dispatch, proof))
     }
 
+    /// Records the floodfill target for one pending lookup request.
+    pub fn note_lease_lookup_dispatch_floodfill(
+        &mut self,
+        request_id: u64,
+        floodfill: RouterHash,
+    ) -> Result<(), DestinationTunnelError> {
+        let pending = self
+            .pending
+            .get_mut(&request_id)
+            .ok_or(DestinationTunnelError::UnknownLookup)?;
+        pending.last_floodfill = Some(floodfill);
+        Ok(())
+    }
+
+    /// Emits the public-join store observation after a tunneled publication compose.
+    pub fn observe_leaseset_store_via_tunnel(
+        &self,
+        first_hop_transport: &str,
+        proof: &crate::netdb_tunnels::PublicationPathProof,
+    ) {
+        log_leaseset_store_observation(first_hop_transport, &proof.first_hop, &proof.floodfill);
+    }
+
     /// Ingests one tunnel-recovered `DatabaseStore` envelope into the
     /// LeaseSet2 lookup state machine through the ordinary
     /// validation path into the authoritative LeaseSet2 cache.
@@ -1453,6 +1514,14 @@ impl DestinationTunnelCoordinator {
                         published_seconds: validated.lease_set2().published_seconds(),
                         expires_seconds: validated.lease_set2().expires_seconds(),
                     };
+                    if let (Some(floodfill), Some(destination)) =
+                        (pending.last_floodfill, pending.destination)
+                    {
+                        log_leaseset_fetch_observation(
+                            floodfill.as_hash(),
+                            destination.as_hash(),
+                        );
+                    }
                     self.counters.lookups_succeeded =
                         self.counters.lookups_succeeded.saturating_add(1);
                     self.pending.remove(&request_id);
@@ -2147,5 +2216,26 @@ mod tests {
             .expect_err("direct must reject");
         assert_eq!(error, DestinationTunnelError::DirectTransportRejected);
         assert_eq!(coord.counters().direct_rejections, 1);
+    }
+
+    #[test]
+    fn leaseset_ntcp2_transport_labels_normalize() {
+        assert_eq!(leaseset_first_hop_transport_label("ntcp2"), "ntcp2");
+        assert_eq!(leaseset_first_hop_transport_label("ssu2"), "ssu2");
+        assert_eq!(leaseset_first_hop_transport_label("mixed"), "unspecified");
+    }
+
+    #[test]
+    fn leaseset_ntcp2_store_and_fetch_prefixes_differ() {
+        let store_flood = Hash::from_bytes([0x11; 32]);
+        let fetch_flood = Hash::from_bytes([0x22; 32]);
+        let destination = Hash::from_bytes([0x33; 32]);
+        let store_prefix = ntcp2_inbound_log::peer_hash_prefix(store_flood.as_bytes());
+        let fetch_prefix = ntcp2_inbound_log::peer_hash_prefix(fetch_flood.as_bytes());
+        let hash_prefix = ntcp2_inbound_log::peer_hash_prefix(destination.as_bytes());
+        assert_ne!(store_prefix, fetch_prefix);
+        assert_eq!(store_prefix.len(), 8);
+        assert_eq!(fetch_prefix.len(), 8);
+        assert_eq!(hash_prefix.len(), 8);
     }
 }

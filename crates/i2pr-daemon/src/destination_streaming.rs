@@ -35,6 +35,11 @@
 
 #![forbid(unsafe_code)]
 
+pub use crate::stream_probe::{
+    STREAM_PROBE_PAYLOAD, StreamProbeTarget, log_stream_probe_idle_armed,
+    log_stream_probe_success, parse_stream_probe_destination, stream_probe_armed,
+};
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

@@ -45,6 +45,7 @@ use rand_core::{CryptoRng, RngCore, TryCryptoRng};
 use thiserror::Error;
 
 use crate::exploratory_build::CREATOR_CORRELATION_RETENTION_MS;
+use crate::ntcp2_inbound_log;
 use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryService, RouterI2npKind, RouterI2npOutcome,
     dispatch_router_i2np_with_transit_bodies, extract_inner_short_build,
@@ -55,6 +56,36 @@ use crate::transit_compose::{
 };
 use crate::transit_participation::{TransitParticipationBinding, TransitRefusalReason};
 use crate::transit_volume::TransitVolumeCounters;
+
+/// Authenticated ingress transport family for transit observation logs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TransitIngressTransport {
+    /// The caller did not supply a transport family.
+    #[default]
+    Unspecified,
+    /// Inbound traffic arrived on an established NTCP2 session.
+    Ntcp2,
+    /// Inbound traffic arrived on an established SSU2 session.
+    Ssu2,
+}
+
+impl TransitIngressTransport {
+    /// Returns the sanitized evidence field for this transport.
+    pub const fn log_field(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Ntcp2 => "ntcp2",
+            Self::Ssu2 => "ssu2",
+        }
+    }
+}
+
+/// Non-secret ingress facts the transport owner can attach to transit logs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransitIngressObservation {
+    /// Transport family of the authenticated session, when known.
+    pub transport: TransitIngressTransport,
+}
 
 /// Live transit owner errors.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
@@ -838,6 +869,22 @@ where
         now_ms: u64,
         now_seconds: u64,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
+        self.handle_inbound_observed(
+            inbound,
+            now_ms,
+            now_seconds,
+            TransitIngressObservation::default(),
+        )
+    }
+
+    /// Like [`Self::handle_inbound`], with an explicit ingress transport observation.
+    pub fn handle_inbound_observed(
+        &mut self,
+        inbound: &i2pr_runtime::Ssu2InboundI2np,
+        now_ms: u64,
+        now_seconds: u64,
+        ingress: TransitIngressObservation,
+    ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.cancellation.is_cancelled() {
             // Cancelled owners drain and refuse further delivery;
             // short-build delivery reports Cancelled with no new
@@ -869,7 +916,7 @@ where
                             LiveBuildOutcome::DisabledReserved,
                         ));
                     };
-                    self.dispatch_build_body(body, &peer, message_id, now_seconds)
+                    self.dispatch_build_body(body, &peer, message_id, now_seconds, ingress)
                 }
                 _ => Ok(LiveInboundOutcome::ReplyIgnored),
             },
@@ -884,6 +931,7 @@ where
                 peer,
                 bodies.tunnel_data_cell.as_ref(),
                 now_ms,
+                ingress,
             )?),
             RouterI2npOutcome::Unsupported { .. } => {
                 if let Some(parts) = bodies.tunnel_gateway {
@@ -939,7 +987,12 @@ where
         if self.creator_builds.contains(&creator_key, now_seconds) {
             return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::CreatorBypass));
         }
-        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000))
+        self.deliver_dispatched(
+            dispatch,
+            peer,
+            now_seconds.saturating_mul(1_000),
+            TransitIngressObservation::default(),
+        )
     }
 
     /// Delivers one routed build dispatch with rollback and typed
@@ -954,6 +1007,7 @@ where
         dispatch: TransitDispatch,
         peer: &PeerId,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.is_self_reply(&dispatch) {
             return self.deliver_self_reply(dispatch, peer, now_ms);
@@ -982,9 +1036,64 @@ where
             }
         };
         let evidence = TransitBuildEvidence::from_dispatch(&dispatch, delivery);
+        if evidence.rejected {
+            tracing::info!(
+                tier = "ntcp2-transit",
+                direction = "inbound",
+                transport = ingress.transport.log_field(),
+                build_accepted = 0_u8,
+                hop_policy_rejected = 1_u8,
+                peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+                peer_scope = "public",
+                "unsolicited transit build rejected at hop"
+            );
+        } else {
+            Self::log_inbound_build_accepted(peer, ingress.transport);
+        }
         Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Dispatched(
             evidence,
         )))
+    }
+
+    fn log_inbound_build_accepted(peer: &PeerId, transport: TransitIngressTransport) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            build_accepted = 1_u8,
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            peer_scope = "public",
+            "unsolicited transit build accepted"
+        );
+    }
+
+    fn log_inbound_build_refused(
+        peer: &PeerId,
+        transport: TransitIngressTransport,
+        reason: TransitRefusalReason,
+    ) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            build_accepted = 0_u8,
+            refusal_reason = reason.label(),
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            peer_scope = "public",
+            "unsolicited transit build refused"
+        );
+    }
+
+    fn log_inbound_tunnel_data_forwarded(peer: &PeerId, transport: TransitIngressTransport) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            tunnel_data_forwarded = 1_u8,
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            peer_scope = "public",
+            "unsolicited transit tunnel data forwarded"
+        );
     }
 
     /// Returns true when the dispatch terminates an OBEP build
@@ -1088,6 +1197,7 @@ where
         peer: &PeerId,
         message_id: u32,
         now_seconds: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         let creator_key = (peer.hash(), message_id);
         if self.creator_builds.contains(&creator_key, now_seconds) {
@@ -1104,6 +1214,7 @@ where
         // unknown fail-closed) is unchanged and a refused request never
         // allocates a registration.
         if let Some(reason) = self.refuse_unless_participating(peer, now_seconds) {
+            Self::log_inbound_build_refused(peer, ingress.transport, reason);
             return Ok(LiveInboundOutcome::Build(
                 LiveBuildOutcome::ParticipationRefused(reason),
             ));
@@ -1117,7 +1228,7 @@ where
             };
             dispatch
         };
-        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000))
+        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000), ingress)
     }
 
     /// Revalidates the participation posture and asks it to admit one
@@ -1166,6 +1277,7 @@ where
         peer: PeerId,
         cell: Option<&TunnelDataMessage>,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         // Ownership order: creator/service first, transit second,
         // unknown fail closed. The probe is consulted before any
@@ -1243,6 +1355,9 @@ where
                 };
                 // The cell is already consumed, so no rollback applies
                 // to data forwards; the terminal outcome is observed.
+                if matches!(delivery, RouterDeliveryOutcome::Accepted) {
+                    Self::log_inbound_tunnel_data_forwarded(&peer, ingress.transport);
+                }
                 Ok(LiveInboundOutcome::Data(TransitDataDisposition::Forwarded(
                     TransitDataForwardEvidence {
                         receive_tunnel: tunnel_id,
@@ -1264,7 +1379,13 @@ where
                 // the data-plane duplicate window before delivery,
                 // so re-entry cannot double-install a registration.
                 if let Some((body, inner_msgid)) = extract_inner_short_build(&action.message) {
-                    return self.dispatch_build_body(&body, &peer, inner_msgid, now_ms / 1_000);
+                    return self.dispatch_build_body(
+                        &body,
+                        &peer,
+                        inner_msgid,
+                        now_ms / 1_000,
+                        ingress,
+                    );
                 }
                 let message_len = action.message.len();
                 let inner_type = action
@@ -1667,4 +1788,27 @@ impl<R> Drop for TransitLiveOwner<R> {
 /// [`TransitLiveOwner::handle_inbound`].
 pub fn controlled_transit_disabled_probe(outcome: &RouterI2npOutcome) -> bool {
     TransitOwner::is_transit_managed(outcome)
+}
+
+#[cfg(test)]
+mod transit_inbound_observation_tests {
+    use super::*;
+
+    #[test]
+    fn transit_inbound_transport_labels_map_ntcp2_and_unspecified() {
+        assert_eq!(TransitIngressTransport::Ntcp2.log_field(), "ntcp2");
+        assert_eq!(TransitIngressTransport::Ssu2.log_field(), "ssu2");
+        assert_eq!(
+            TransitIngressTransport::Unspecified.log_field(),
+            "unspecified"
+        );
+    }
+
+    #[test]
+    fn transit_inbound_build_acceptance_does_not_imply_forward() {
+        assert_ne!(
+            TransitIngressTransport::Ntcp2.log_field(),
+            "tunnel_data_forwarded"
+        );
+    }
 }

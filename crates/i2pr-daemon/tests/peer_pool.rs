@@ -333,6 +333,7 @@ impl PoolHarness {
             dial_timeout: DIAL_TIMEOUT,
             qualification_profile: profile,
             public_dial: false,
+            ntcp2_lookup_capacity: 128,
             counters_cell: Arc::clone(&cell),
             admit_new_sessions: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };

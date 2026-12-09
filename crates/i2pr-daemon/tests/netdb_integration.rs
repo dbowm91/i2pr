@@ -97,6 +97,8 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             exploration_max_peers: 8,
             exploration_deadline_ms: 30_000,
             participation_maintenance_period_ms: 60_000,
+            trial_local_destination: None,
+            stream_probe_target: None,
         },
         reseed: ReseedConfig {
             enabled: false,

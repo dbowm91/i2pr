@@ -21,9 +21,9 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 79 | 74 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 87 | 82 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 77 | 74 top level + 3 under `scripts/interop/` |
+| `check-*` on disk (all classes) | 85 | 82 top level + 3 under `scripts/interop/` |
 | Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
@@ -41,7 +41,7 @@ from this document's roster.
 
 ## `scripts/` — guardrail shells
 
-74 `check-*` files exist on disk in `scripts/` (77 counting `scripts/interop/`),
+82 `check-*` files exist on disk in `scripts/` (85 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -189,6 +189,12 @@ evidence key.
 | `scripts/check-public-join-peer-answer-evidence.sh` | public join | Sanitized public-join peer-answer evidence: requires `tier=peer-answer`, `external_ipv4_set=1`, an external handshake host, `peer_accepted=1` with `lookup_reply` of `DatabaseStore` or `DatabaseSearchReply` or `lookup_acked=1`, an 8-character lowercase peer-hash prefix, and graceful shutdown without a retransmit-schedule exhaustion. Rejects `ssu2_outbound_dial_established` as acceptance, local-established substitution, a published LAN host, a hardcoded peer, `caps=f`, R1 or R2-public measurement flags, a 64-hex hash, a URL, and LAN host tokens. Reads only the evidence file. | no | no |
 | `scripts/check-public-join-publish-evidence.sh` | public join | Sanitized public-join publish evidence (Plan 577): requires `peer_scope=public`, `peer_test_confirmed=1`, `published_host_is_external=1`, `published_lan_host=0`, `store_attempted=1`, and an 8-character lowercase `floodfill_prefix`. Rejects loopback or private-LAN scope, a published LAN host or `192.168.182.143`, SessionConfirmed-only fixtures, Plan 576 lookup-reply fixtures without confirmation and store, a 64-hex hash, a URL, and LAN host tokens. Reads only the evidence file. | no | no |
 | `scripts/check-public-join-either-transport-evidence.sh` | public join | Sanitized either-transport peer-answer evidence (Plan 582): requires `tier=either-transport-peer-answer`, `ssu2_peer_scope=public` and `ntcp2_peer_scope=public`, `ssu2_peer_accepted=1` and `ntcp2_peer_accepted=1`, distinct non-zero `ssu2_lookup_message_id` and `ntcp2_lookup_message_id`, 8-character lowercase prefixes per family, each family with `DatabaseStore`, `DatabaseSearchReply`, or `lookup_acked=1`, `ntcp2_published=0`, and `published_lan_host=0`. Rejects handshake-only, single-family, loopback or private-LAN scope, LAN-published NTCP2, a 64-hex hash, a URL, and `192.168.0.0/16`, `10.0.0.0/8`, and `127.0.0.0/8` tokens. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-ntcp2-first-evidence.sh` | public join | Sanitized NTCP2-first lookup evidence: requires `tier=ntcp2-first`, `lookup_transport=ntcp2`, a public 8-character peer prefix, a non-zero message id, `DatabaseStore`, `DatabaseSearchReply`, or `lookup_acked=1`, at least one NTCP2-only router, and clean shutdown. Rejects an SSU2 lookup while an NTCP2 session is present, handshake-only acceptance, a LAN host, `caps=f`, a 64-hex hash, and a URL. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-inbound-evidence.sh` | public join | Sanitized inbound NTCP2 evidence: requires `direction=inbound`, `noise_authenticated=1`, a counted I2NP type, an 8-character public peer prefix, `accepting=1`, and `before_shutdown=1`. Rejects outbound, drain-only, handshake-only, LAN, and `caps=f` fixtures. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-exploratory-evidence.sh` | public join | Sanitized exploratory-tunnel evidence: requires `transport=ntcp2`, `tunnel_installed=1`, a public 8-character first-hop prefix, and `exploration_default=0`. Rejects an SSU2 first hop and a refused build counted as success. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-leaseset-evidence.sh` | public join | Sanitized LeaseSet2 evidence: requires a tunneled NTCP2 store and a fetch from a different floodfill, with listeners and floodfill participation off. Rejects a direct store and equal floodfill prefixes. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-stream-evidence.sh` | public join | Sanitized streaming-probe evidence: requires lookup, SYN, SYN-ACK, and one ACKed payload on an NTCP2 first hop, to a destination that is not local and not hardcoded. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-transit-evidence.sh` | public join | Sanitized inbound transit evidence: requires an accepted unsolicited NTCP2 build and one forwarded TunnelData cell, with participation still default-off and caps unchanged. Rejects a build this router created and an SSU2 arrival. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 
 ### Source-lock and planning hygiene
 
@@ -314,7 +320,7 @@ registry-drift guard, to the floor and to `ci.yml`):
 | Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
 | Total routine-floor steps | 74 | — |
 | Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
-| `check-*` files on disk | 74 (77 with `scripts/interop/`) | 77 checker rows |
+| `check-*` files on disk | 82 (85 with `scripts/interop/`) | 79 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.

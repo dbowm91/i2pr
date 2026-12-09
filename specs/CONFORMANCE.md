@@ -5292,11 +5292,12 @@ substituted. The private-LAN profile still names its RFC1918 bind.
 ### NTCP2 is the preferred participant transport (ADR 0049)
 
 `docs/adr/0049-ntcp2-preferred-participation.md` records the selection
-decision. The code still delivers on SSU2 when that session exists and uses
-NTCP2 only when SSU2 reports no session (`RouterDelivery::deliver_inner`).
-The accepted rule, once Plan 583 lands, is the reverse for a peer that
-publishes a qualified NTCP2 address: deliver on NTCP2, and use SSU2 when
-that address is absent or the NTCP2 attempt has failed. SSU2 stays. The
+decision. `RouterDelivery::deliver_inner` follows it. A live NTCP2 link is
+used ahead of an SSU2 session to the same peer. A peer that publishes a
+qualified public NTCP2 address, and has no NTCP2 link yet, is dialed on
+NTCP2 and that message is not also sent on SSU2. SSU2 carries the message
+when the peer has no qualified NTCP2 address, and on a later message after
+the NTCP2 dial has failed and the peer also has qualified SSU2. The
 compiled default stays NTCP2 off. Live evidence is a router already
 operating on the public network. Operating a second router is not the
 proof. `router.version` stays `0.9.62`. `specs/support.toml` does not gain

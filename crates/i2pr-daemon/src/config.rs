@@ -302,6 +302,12 @@ struct RawNetDbConfig {
     /// own one-hour ceiling.
     #[serde(default = "default_netdb_participation_maintenance_period_ms")]
     participation_maintenance_period_ms: u64,
+    /// Optional service id for one in-process trial destination. Empty disables creation.
+    #[serde(default)]
+    trial_local_destination: Option<String>,
+    /// Optional remote destination for a trial streaming probe. Empty disables the probe.
+    #[serde(default)]
+    stream_probe_destination: Option<String>,
 }
 
 impl Default for RawNetDbConfig {
@@ -320,6 +326,8 @@ impl Default for RawNetDbConfig {
             exploration_deadline_ms: default_netdb_exploration_deadline_ms(),
             participation_maintenance_period_ms: default_netdb_participation_maintenance_period_ms(
             ),
+            trial_local_destination: None,
+            stream_probe_destination: None,
         }
     }
 }
@@ -1949,7 +1957,7 @@ pub struct TransportConfig {
 }
 
 /// Normalized NetDB configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetDbConfig {
     /// Whether the local NetDB and cache loader are active.
     pub enabled: bool,
@@ -1993,6 +2001,10 @@ pub struct NetDbConfig {
     /// own one-hour ceiling. The key is **additive** — it changes no other
     /// key's meaning.
     pub participation_maintenance_period_ms: u64,
+    /// Optional service id for one in-process trial destination. Empty disables creation.
+    pub trial_local_destination: Option<String>,
+    /// Parsed trial streaming probe target, if configured.
+    pub stream_probe_target: Option<crate::stream_probe::StreamProbeTarget>,
 }
 
 /// Normalized reseed configuration.
@@ -4423,6 +4435,17 @@ fn normalize_netdb(raw: &RawNetDbConfig) -> Result<NetDbConfig, ConfigError> {
             reason: "exceeds the participation maintenance safety limit",
         });
     }
+    let trial_local_destination = raw
+        .trial_local_destination
+        .as_ref()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let stream_probe_target =
+        crate::stream_probe::parse_stream_probe_destination(&raw.stream_probe_destination)
+            .map_err(|_| ConfigError::Semantic {
+                field: "netdb.stream_probe_destination",
+                reason: "must be a base32 or 52-character .b32.i2p host",
+            })?;
     Ok(NetDbConfig {
         enabled: raw.enabled,
         max_records: raw.max_records as usize,
@@ -4436,6 +4459,8 @@ fn normalize_netdb(raw: &RawNetDbConfig) -> Result<NetDbConfig, ConfigError> {
         exploration_max_peers: raw.exploration_max_peers as usize,
         exploration_deadline_ms: raw.exploration_deadline_ms,
         participation_maintenance_period_ms: raw.participation_maintenance_period_ms,
+        trial_local_destination,
+        stream_probe_target,
     })
 }
 
@@ -6541,6 +6566,8 @@ data_dir = "./state"
             config.netdb.participation_maintenance_period_ms,
             default_netdb_participation_maintenance_period_ms()
         );
+        assert!(config.netdb.trial_local_destination.is_none());
+        assert!(config.netdb.stream_probe_target.is_none());
     }
 
     #[test]

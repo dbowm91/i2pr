@@ -96,3 +96,12 @@ sanitized record is `either-transport-2026-12-09.txt`. The process then
 exited and TCP and UDP `17654` were free. This run does not advertise NTCP2,
 and it does not close Plan 435 or Plan 574. No confirming peer test installed
 `confirmed_external` on this run.
+
+Participant I2NP now prefers NTCP2. A peer that publishes a qualified NTCP2
+address is sent that message on NTCP2, including when an SSU2 session to the
+same peer is already up. A peer with no such address still receives it on
+SSU2, and a later message may use SSU2 after the NTCP2 dial has failed. The
+other router is one already on the public network. This trial does not start
+a second router to be that peer. Inbound NTCP2 sessions, exploratory tunnels,
+a local destination LeaseSet, a stream probe, and transit participation are
+logged when a run turns them on. Their compiled defaults stay off.

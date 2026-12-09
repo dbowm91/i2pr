@@ -880,24 +880,59 @@ static NTCP2_PARTICIPANT_LOOKUP_PEER: OnceLock<[u8; 32]> = OnceLock::new();
 /// I2NP message id of the NTCP2 participant lookup.
 static NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID: OnceLock<u32> = OnceLock::new();
 
-/// Hands one RouterInfo `DatabaseLookup` to an established SSU2 session.
+/// Whether one validated record names a direct SSU2 endpoint the pool may dial.
+fn record_has_qualified_ssu2_dial_endpoint(record: &i2pr_netdb::ValidatedRouterInfo) -> bool {
+    if record
+        .router_info()
+        .options()
+        .get("netId")
+        .is_some_and(|net_id| net_id != "2")
+    {
+        return false;
+    }
+    record.router_info().addresses().iter().any(|address| {
+        let Ok(parsed) = Ssu2RouterAddress::parse(address) else {
+            return false;
+        };
+        parsed.endpoint().is_some() && parsed.intro_key().is_some()
+    })
+}
+
+fn participant_transport_profile_for_record(
+    record: &i2pr_netdb::ValidatedRouterInfo,
+    public_dial: bool,
+) -> ParticipantTransportProfile {
+    if crate::ssu2_admission::admit_ntcp2_dial_target(record, public_dial).is_ok() {
+        ParticipantTransportProfile::Ntcp2Qualified {
+            ssu2: record_has_qualified_ssu2_dial_endpoint(record),
+        }
+    } else {
+        ParticipantTransportProfile::Ssu2Only
+    }
+}
+
+/// Hands one RouterInfo `DatabaseLookup` through the router delivery selector.
 ///
 /// The reply route is this router on the same session: `delivery_flag` is
 /// false and there is no reply tunnel. The target is another router hash
 /// from the bootstrap store, preferring a floodfill other than the session
 /// peer. The bootstrap lock is held only while that hash is copied. The
-/// lookup type is [`LookupKind::RouterInfo`] (wire code 2). One attempt is
-/// made per process; a later call returns without sending.
+/// lookup type is [`LookupKind::RouterInfo`] (wire code 2). One accepted
+/// handoff is latched per transport family.
 pub(crate) fn hand_participant_lookup(
-    service: &Ssu2RuntimeService,
+    delivery: &RouterDeliveryService,
     bootstrap: &Mutex<crate::bootstrap::Bootstrap>,
     local_hash: RouterHash,
     session_peer: RouterHash,
+    public_dial: bool,
+    ntcp2_lookup_capacity: usize,
 ) {
-    if PARTICIPANT_LOOKUP_ATTEMPTED.swap(true, Ordering::Relaxed) {
+    if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
+        || PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
+    {
         return;
     }
-    let target = {
+    let (profile, target) = {
         let Ok(guard) = bootstrap.lock() else {
             tracing::info!(
                 reason = "bootstrap_lock",
@@ -905,12 +940,21 @@ pub(crate) fn hand_participant_lookup(
             );
             return;
         };
-        select_participant_lookup_target(guard.store(), local_hash, session_peer)
+        let store = guard.store();
+        let target =
+            select_participant_lookup_target(store, local_hash, session_peer);
+        let Some(target) = target else {
+            tracing::info!(reason = "no_other_router", "participant lookup skipped");
+            return;
+        };
+        let profile = store
+            .get(&session_peer)
+            .map(|record| participant_transport_profile_for_record(record, public_dial))
+            .unwrap_or(ParticipantTransportProfile::Ssu2Only);
+        (profile, target)
     };
-    let Some(target) = target else {
-        tracing::info!(reason = "no_other_router", "participant lookup skipped");
-        return;
-    };
+    let peer = PeerId::from_hash(*session_peer.as_hash());
+    delivery.note_participant_profile(peer, profile);
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
@@ -919,7 +963,11 @@ pub(crate) fn hand_participant_lookup(
         tracing::info!(reason = "clock", "participant lookup handoff failed");
         return;
     }
-    let message_id = participant_lookup_message_id_ssu2(&target);
+    let message_id = if delivery.ntcp2_peer_link(peer).is_some() {
+        participant_lookup_message_id_ntcp2(&target)
+    } else {
+        participant_lookup_message_id_ssu2(&target)
+    };
     let bytes = match encode_participant_router_lookup(local_hash, target, now_ms, message_id) {
         Ok(bytes) => bytes,
         Err(reason) => {
@@ -927,49 +975,109 @@ pub(crate) fn hand_participant_lookup(
             return;
         }
     };
-    let message = match EncodedI2npMessage::new(bytes) {
-        Ok(message) => message,
+    let request = match RouterDeliveryRequest::new(
+        peer,
+        bytes,
+        PARTICIPANT_LOOKUP_SEND_TIMEOUT,
+    ) {
+        Ok(request) => request,
         Err(_) => {
-            tracing::info!(reason = "encode", "participant lookup handoff failed");
+            tracing::info!(reason = "request", "participant lookup handoff failed");
             return;
         }
     };
-    let outcome = service.send_i2np(
-        PeerId::from_hash(*session_peer.as_hash()),
-        message,
-        PARTICIPANT_LOOKUP_SEND_TIMEOUT,
-    );
+    let cancellation = CancellationToken::new();
+    let ntcp2_link_id = delivery.ntcp2_peer_link(peer);
+    let mut ntcp2_lookup_registered = false;
+    if let Some(link_id) = ntcp2_link_id {
+        if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED
+            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let expires_ms = now_ms.saturating_add(90_000);
+        let registered = delivery.with_ntcp2_registry(|registry| {
+            registry.register_lookup(
+                peer,
+                link_id,
+                *target.as_hash(),
+                now_ms,
+                expires_ms,
+                ntcp2_lookup_capacity,
+            )
+        });
+        if !registered.unwrap_or(false) {
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                reason = "lookup_register",
+                "participant lookup handoff failed"
+            );
+            return;
+        }
+        ntcp2_lookup_registered = true;
+    }
+    let (outcome, transport) = delivery.deliver_with_transport(request, &cancellation);
     match outcome {
-        Ssu2SendOutcome::Accepted => {
-            let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
-            tracing::info!(
-                transport = "ssu2",
-                peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
-                target_prefix = %router_hash_prefix(target.as_bytes()),
-                message_id,
-                "participant lookup handed to session"
-            );
+        RouterDeliveryOutcome::Accepted => {
+            match transport {
+                Some(RouterDeliveryTransport::Ntcp2(_)) => {
+                    let _ = NTCP2_PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+                    let _ = NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID.set(message_id);
+                    tracing::info!(
+                        transport = "ntcp2",
+                        peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                        message_id,
+                        "participant lookup handed to session"
+                    );
+                }
+                Some(RouterDeliveryTransport::Ssu2(_)) => {
+                    let _ = PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
+                    let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+                    tracing::info!(
+                        transport = "ssu2",
+                        peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                        message_id,
+                        "participant lookup handed to session"
+                    );
+                }
+                None => {
+                    tracing::info!(reason = "no_transport", "participant lookup handoff failed");
+                }
+            }
         }
-        Ssu2SendOutcome::QueueFull => {
-            tracing::info!(reason = "queue_full", "participant lookup handoff failed");
+        RouterDeliveryOutcome::NoActiveSession => {
+            if ntcp2_lookup_registered {
+                if let Some(link_id) = ntcp2_link_id {
+                    delivery.with_ntcp2_registry(|registry| {
+                        registry.cancel_lookup(peer, link_id);
+                    });
+                }
+                NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            }
+            if matches!(profile, ParticipantTransportProfile::Ntcp2Qualified { .. }) {
+                tracing::info!(
+                    peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                    "participant lookup waiting for ntcp2"
+                );
+            } else {
+                tracing::info!(reason = "no_session", "participant lookup handoff failed");
+            }
         }
-        Ssu2SendOutcome::ResourceDenied => {
-            tracing::info!(
-                reason = "resource_denied",
-                "participant lookup handoff failed"
-            );
-        }
-        Ssu2SendOutcome::Closed => {
-            tracing::info!(reason = "closed", "participant lookup handoff failed");
-        }
-        Ssu2SendOutcome::TooLarge => {
-            tracing::info!(reason = "too_large", "participant lookup handoff failed");
-        }
-        Ssu2SendOutcome::DeadlineElapsed => {
-            tracing::info!(
-                reason = "deadline_elapsed",
-                "participant lookup handoff failed"
-            );
+        RouterDeliveryOutcome::QueueFull
+        | RouterDeliveryOutcome::ResourceDenied
+        | RouterDeliveryOutcome::TooLarge
+        | RouterDeliveryOutcome::DeadlineElapsed
+        | RouterDeliveryOutcome::Cancelled => {
+            if ntcp2_lookup_registered {
+                if let Some(link_id) = ntcp2_link_id {
+                    delivery.with_ntcp2_registry(|registry| {
+                        registry.cancel_lookup(peer, link_id);
+                    });
+                }
+                NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            }
+            tracing::info!(reason = "handoff_failed", "participant lookup handoff failed");
         }
     }
 }
@@ -1431,6 +1539,22 @@ impl RouterDeliveryTransport {
     }
 }
 
+/// How a peer's RouterInfo qualifies for each transport family.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ParticipantTransportProfile {
+    /// No qualified public NTCP2 address; delivery may use SSU2.
+    Ssu2Only,
+    /// A qualified public NTCP2 address is present; `ssu2` records SSU2 too.
+    Ntcp2Qualified { ssu2: bool },
+}
+
+#[derive(Clone, Debug, Default)]
+struct PeerNtcp2DeliveryState {
+    profile: Option<ParticipantTransportProfile>,
+    ntcp2_dial_failed: bool,
+    ntcp2_dial_pending: bool,
+}
+
 /// Bounded registry of currently authenticated NTCP2 link send queues.
 ///
 /// The registry stores only queue handles keyed by authenticated peer and
@@ -1441,6 +1565,7 @@ pub(crate) struct Ntcp2RouterDeliveryRegistry {
     links: Arc<Mutex<HashMap<(PeerId, LinkId), Ntcp2RouterLinkRoute>>>,
     pending_lookups: Arc<Mutex<PendingLookupMap>>,
     dial_requests: Arc<Mutex<Option<tokio::sync::mpsc::Sender<PeerId>>>>,
+    peer_state: Arc<Mutex<HashMap<PeerId, PeerNtcp2DeliveryState>>>,
 }
 
 type PendingLookupMap = HashMap<(PeerId, LinkId), (Hash, u64)>;
@@ -1460,6 +1585,78 @@ struct Ntcp2RouterLinkRoute {
 }
 
 impl Ntcp2RouterDeliveryRegistry {
+    /// Remembers how a peer's RouterInfo qualifies for each transport family.
+    pub(crate) fn note_participant_profile(
+        &self,
+        peer: PeerId,
+        profile: ParticipantTransportProfile,
+    ) -> bool {
+        let Ok(mut peers) = self.peer_state.lock() else {
+            return false;
+        };
+        peers
+            .entry(peer)
+            .or_default()
+            .profile = Some(profile);
+        true
+    }
+
+    /// Records a failed authenticated NTCP2 dial and clears any pending flag.
+    pub(crate) fn note_ntcp2_dial_failed(&self, peer: PeerId) -> bool {
+        let Ok(mut peers) = self.peer_state.lock() else {
+            return false;
+        };
+        let state = peers.entry(peer).or_default();
+        state.ntcp2_dial_failed = true;
+        state.ntcp2_dial_pending = false;
+        true
+    }
+
+    /// Clears failed and pending NTCP2 dial state after a live link accepts traffic.
+    pub(crate) fn clear_ntcp2_dial_failure(&self, peer: PeerId) -> bool {
+        let Ok(mut peers) = self.peer_state.lock() else {
+            return false;
+        };
+        if let Some(state) = peers.get_mut(&peer) {
+            state.ntcp2_dial_failed = false;
+            state.ntcp2_dial_pending = false;
+        }
+        true
+    }
+
+    pub(crate) fn participant_profile(&self, peer: PeerId) -> Option<ParticipantTransportProfile> {
+        let Ok(peers) = self.peer_state.lock() else {
+            return None;
+        };
+        peers.get(&peer).and_then(|state| state.profile)
+    }
+
+    pub(crate) fn ntcp2_dial_failed(&self, peer: PeerId) -> bool {
+        let Ok(peers) = self.peer_state.lock() else {
+            return false;
+        };
+        peers
+            .get(&peer)
+            .is_some_and(|state| state.ntcp2_dial_failed)
+    }
+
+    pub(crate) fn ntcp2_dial_pending(&self, peer: PeerId) -> bool {
+        let Ok(peers) = self.peer_state.lock() else {
+            return false;
+        };
+        peers
+            .get(&peer)
+            .is_some_and(|state| state.ntcp2_dial_pending)
+    }
+
+    pub(crate) fn set_ntcp2_dial_pending(&self, peer: PeerId, pending: bool) -> bool {
+        let Ok(mut peers) = self.peer_state.lock() else {
+            return false;
+        };
+        peers.entry(peer).or_default().ntcp2_dial_pending = pending;
+        true
+    }
+
     /// Attaches the supervised outbound dial request queue.
     pub(crate) fn attach_dial_request_sender(
         &self,
@@ -1794,6 +1991,36 @@ impl RouterDeliveryService {
         true
     }
 
+    pub(crate) fn note_participant_profile(
+        &self,
+        peer: PeerId,
+        profile: ParticipantTransportProfile,
+    ) -> bool {
+        self.with_ntcp2_registry(|registry| registry.note_participant_profile(peer, profile))
+            .unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_ntcp2_dial_failed(&self, peer: PeerId) -> bool {
+        self.with_ntcp2_registry(|registry| registry.note_ntcp2_dial_failed(peer))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn ntcp2_peer_link(&self, peer: PeerId) -> Option<LinkId> {
+        self.with_ntcp2_registry(|registry| registry.current_peer_link(peer))
+            .flatten()
+    }
+
+    pub(crate) fn with_ntcp2_registry<R>(
+        &self,
+        inspect: impl FnOnce(&Ntcp2RouterDeliveryRegistry) -> R,
+    ) -> Option<R> {
+        let Ok(guard) = self.ntcp2.lock() else {
+            return None;
+        };
+        guard.as_ref().map(inspect)
+    }
+
     /// Delivers one validated request to its established session.
     ///
     /// Cancellation is checked before admission; no delivery task is
@@ -1807,8 +2034,8 @@ impl RouterDeliveryService {
         self.deliver_with_transport(request, cancellation).0
     }
 
-    /// Applies the common SSU2-first, NTCP2-fallback policy and returns the
-    /// exact family/link generation selected for diagnostics and qualification.
+    /// Applies the NTCP2-preferred participant selector and returns the exact
+    /// family/link generation selected for diagnostics and qualification.
     pub(crate) fn deliver_with_transport(
         &self,
         request: RouterDeliveryRequest,
@@ -1859,12 +2086,52 @@ impl RouterDeliveryService {
             timeout,
         } = request;
         let ntcp2_bytes = message.as_bytes().to_vec();
+        let registry = self
+            .ntcp2
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(registry) = registry.as_ref() {
+            if registry.current_peer_link(peer).is_some() {
+                let (outcome, link_id, completion) =
+                    registry.deliver_with_link_and_receipt(peer, ntcp2_bytes, with_ticket);
+                if outcome == RouterDeliveryOutcome::Accepted {
+                    registry.clear_ntcp2_dial_failure(peer);
+                }
+                return (
+                    outcome,
+                    link_id.map(RouterDeliveryTransport::Ntcp2),
+                    completion,
+                );
+            }
+            match registry.participant_profile(peer) {
+                Some(ParticipantTransportProfile::Ntcp2Qualified { ssu2: false })
+                    if registry.ntcp2_dial_failed(peer) =>
+                {
+                    return (RouterDeliveryOutcome::NoActiveSession, None, None);
+                }
+                Some(ParticipantTransportProfile::Ntcp2Qualified { .. })
+                    if !registry.ntcp2_dial_failed(peer) =>
+                {
+                    if !registry.ntcp2_dial_pending(peer) {
+                        registry.set_ntcp2_dial_pending(peer, true);
+                        registry.request_outbound_dial(peer);
+                    }
+                    return (RouterDeliveryOutcome::NoActiveSession, None, None);
+                }
+                _ => {}
+            }
+        }
+        let encoded = match EncodedI2npMessage::new(ntcp2_bytes.clone()) {
+            Ok(encoded) => encoded,
+            Err(_) => return (RouterDeliveryOutcome::TooLarge, None, None),
+        };
         let (ssu2_outcome, ssu2_link, ssu2_ticket) = if with_ticket {
             let (outcome, link_id, ticket) =
-                self.service.send_i2np_with_receipt(peer, message, timeout);
+                self.service.send_i2np_with_receipt(peer, encoded, timeout);
             (outcome, link_id, ticket)
         } else {
-            let (outcome, link_id) = self.service.send_i2np_with_link(peer, message, timeout);
+            let (outcome, link_id) = self.service.send_i2np_with_link(peer, encoded, timeout);
             (outcome, link_id, None)
         };
         let outcome = match ssu2_outcome {
@@ -1879,24 +2146,28 @@ impl RouterDeliveryService {
             let transport = ssu2_link.map(RouterDeliveryTransport::Ssu2);
             return (outcome, transport, ssu2_ticket);
         }
-        let Ok(registry) = self.ntcp2.lock() else {
+        let Some(registry) = registry else {
             return (outcome, None, None);
         };
-        match registry.as_ref() {
-            Some(registry) => {
-                let (outcome, link_id, completion) =
-                    registry.deliver_with_link_and_receipt(peer, ntcp2_bytes, with_ticket);
-                if outcome == RouterDeliveryOutcome::NoActiveSession {
-                    registry.request_outbound_dial(peer);
-                }
-                (
-                    outcome,
-                    link_id.map(RouterDeliveryTransport::Ntcp2),
-                    completion,
-                )
-            }
-            None => (outcome, None, None),
+        if matches!(
+            registry.participant_profile(peer),
+            Some(ParticipantTransportProfile::Ntcp2Qualified { .. })
+        ) {
+            return (RouterDeliveryOutcome::NoActiveSession, None, None);
         }
+        let (outcome, link_id, completion) =
+            registry.deliver_with_link_and_receipt(peer, ntcp2_bytes, with_ticket);
+        if outcome == RouterDeliveryOutcome::NoActiveSession {
+            registry.request_outbound_dial(peer);
+        }
+        if outcome == RouterDeliveryOutcome::Accepted {
+            registry.clear_ntcp2_dial_failure(peer);
+        }
+        (
+            outcome,
+            link_id.map(RouterDeliveryTransport::Ntcp2),
+            completion,
+        )
     }
 }
 
@@ -3952,15 +4223,31 @@ mod tests {
             let (outcome, selected) =
                 delivery.deliver_with_transport(send(message_id), &cancellation);
             assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
-            assert!(matches!(selected, Some(RouterDeliveryTransport::Ssu2(_))));
-            let inbound = tokio::time::timeout(Duration::from_secs(5), handle_b.next_inbound())
-                .await
-                .expect("SSU2 inbound deadline")
-                .expect("SSU2 inbound message");
-            assert_eq!(inbound.bytes, send(message_id).message.as_bytes());
-            assert!(ntcp2_receiver.try_recv().is_err());
             if message_id == 0x461_0001 {
+                assert!(matches!(
+                    selected,
+                    Some(RouterDeliveryTransport::Ntcp2(_))
+                ));
+                let ntcp_frame = ntcp2_receiver
+                    .recv()
+                    .await
+                    .expect("NTCP2 queue accepts when both families exist");
+                assert_eq!(ntcp_frame.bytes, send(message_id).message.as_bytes());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                        .await
+                        .is_err(),
+                    "SSU2 must not receive while NTCP2 is selected"
+                );
                 ntcp2.remove(peer_b, ntcp2_link);
+            } else {
+                assert!(matches!(selected, Some(RouterDeliveryTransport::Ssu2(_))));
+                let inbound = tokio::time::timeout(Duration::from_secs(5), handle_b.next_inbound())
+                    .await
+                    .expect("SSU2 inbound deadline")
+                    .expect("SSU2 inbound message");
+                assert_eq!(inbound.bytes, send(message_id).message.as_bytes());
+                assert!(ntcp2_receiver.try_recv().is_err());
             }
         }
 
@@ -4155,13 +4442,22 @@ mod tests {
 
         let (outcome, selected) = delivery.deliver_with_transport(send(0x461_1001), &cancellation);
         assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
-        assert!(matches!(selected, Some(RouterDeliveryTransport::Ssu2(_))));
-        let ssu_inbound = tokio::time::timeout(Duration::from_secs(5), handle_b.next_inbound())
+        assert!(matches!(
+            selected,
+            Some(RouterDeliveryTransport::Ntcp2(_))
+        ));
+        let ntcp_bytes = receiver
+            .recv()
             .await
-            .expect("SSU2 receive deadline")
-            .expect("SSU2 I2NP message");
-        assert!(receiver.try_recv().is_err());
-
+            .expect("NTCP2 queue accepts when both families exist")
+            .bytes;
+        assert_eq!(ntcp_bytes, send(0x461_1001).message.as_bytes());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                .await
+                .is_err(),
+            "SSU2 must not receive while NTCP2 is selected"
+        );
         registry.remove(peer_b, link_id);
         outbound.close();
         inbound.close();
@@ -4247,7 +4543,7 @@ mod tests {
             ntcp_inbound,
             vec![send(0x461_1003).message.as_bytes().to_vec()]
         );
-        assert_eq!(ssu_inbound.peer, peer_a);
+        assert_eq!(ssu_inbound_after_ntcp2_loss.peer, peer_a);
 
         outbound_replacement.close();
         inbound_replacement.close();
@@ -4259,6 +4555,203 @@ mod tests {
         scope_ntcp_b.shutdown().await;
         token_ssu_a.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
         token_ssu_b.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+    }
+
+    async fn deliver_inner_ssu2_session_pair() -> (
+        crate::router_i2np::Ssu2DaemonHandle,
+        crate::router_i2np::Ssu2DaemonHandle,
+        PeerId,
+        CancellationToken,
+        CancellationToken,
+        ChildScope,
+        ChildScope,
+    ) {
+        let text = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\n";
+        let config = crate::config::Config::parse(text)
+            .expect("controlled config")
+            .ssu2;
+        let bundle_a = RouterIdentityBundle::generate(&mut OsRng).expect("identity A");
+        let bundle_b = RouterIdentityBundle::generate(&mut OsRng).expect("identity B");
+        let identity_a =
+            generate_controlled_identity(&bundle_a, "127.0.0.1", 44_021).expect("SSU2 identity A");
+        let identity_b =
+            generate_controlled_identity(&bundle_b, "127.0.0.1", 44_022).expect("SSU2 identity B");
+        let peer_b = PeerId::from_hash(identity_b.router_hash);
+        let router_hash_b = identity_b.router_hash;
+        let static_secret_b =
+            i2pr_crypto::X25519PrivateKey::from_bytes(identity_b.static_secret_bytes);
+        let static_public_b = i2pr_runtime::Ssu2PublicKey::new(static_secret_b.public_bytes())
+            .expect("SSU2 static public key");
+        let intro_b = identity_b.intro_key;
+        let token_a = CancellationToken::new();
+        let token_b = CancellationToken::new();
+        let scope_a = ChildScope::for_test(&token_a, i2pr_runtime::ChildFailurePolicy::FailParent);
+        let scope_b = ChildScope::for_test(&token_b, i2pr_runtime::ChildFailurePolicy::FailParent);
+        let service_a = Ssu2DaemonService::new(&config, identity_a).expect("service A");
+        let service_b = Ssu2DaemonService::new(&config, identity_b).expect("service B");
+        let handle_a = service_a
+            .start(
+                &scope_a,
+                &crate::config::Ssu2Config {
+                    port: 0,
+                    ..config.clone()
+                },
+            )
+            .await
+            .expect("bind A");
+        let handle_b = service_b
+            .start(
+                &scope_b,
+                &crate::config::Ssu2Config {
+                    port: 0,
+                    ..config.clone()
+                },
+            )
+            .await
+            .expect("bind B");
+        let target = i2pr_runtime::Ssu2DialTarget::new(
+            peer_b,
+            router_hash_b,
+            handle_b.local_v4().expect("B bind"),
+            static_public_b,
+            intro_b,
+        )
+        .expect("validated loopback target");
+        handle_a
+            .dial(target, Duration::from_secs(5), &token_a)
+            .await
+            .expect("SSU2 session establishes");
+        (handle_a, handle_b, peer_b, token_a, token_b, scope_a, scope_b)
+    }
+
+    #[tokio::test]
+    async fn deliver_inner_ssu2_only_profile_uses_ssu2_without_ntcp2_queue_traffic() {
+        let (handle_a, mut handle_b, peer_b, _token_a, _token_b, _scope_a, _scope_b) =
+            deliver_inner_ssu2_session_pair().await;
+        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let (_ntcp2_sender, mut ntcp2_receiver) =
+            tokio::sync::mpsc::channel::<Ntcp2RouterDeliveryMessage>(2);
+        let delivery = handle_a.delivery().clone();
+        assert!(delivery.attach_ntcp2_registry(registry));
+        delivery.note_participant_profile(peer_b, ParticipantTransportProfile::Ssu2Only);
+        let cancellation = CancellationToken::new();
+        let bytes = delivery_status_short(0x461_2001, (NOW_MS / 1000) as u32 + 60);
+        let request =
+            RouterDeliveryRequest::new(peer_b, bytes.clone(), Duration::from_secs(2)).expect("req");
+        let (outcome, selected) = delivery.deliver_with_transport(request, &cancellation);
+        assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
+        assert!(matches!(selected, Some(RouterDeliveryTransport::Ssu2(_))));
+        assert!(ntcp2_receiver.try_recv().is_err());
+        let inbound = tokio::time::timeout(Duration::from_secs(5), handle_b.next_inbound())
+            .await
+            .expect("SSU2 inbound deadline")
+            .expect("SSU2 inbound message");
+        assert_eq!(inbound.bytes, bytes);
+        handle_a.shutdown();
+        handle_b.shutdown();
+    }
+
+    #[tokio::test]
+    async fn deliver_inner_ntcp2_qualified_waits_and_requests_dial_without_ssu2_send() {
+        let (handle_a, mut handle_b, peer_b, _token_a, _token_b, _scope_a, _scope_b) =
+            deliver_inner_ssu2_session_pair().await;
+        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let delivery = handle_a.delivery().clone();
+        assert!(delivery.attach_ntcp2_registry(registry));
+        delivery.note_participant_profile(
+            peer_b,
+            ParticipantTransportProfile::Ntcp2Qualified { ssu2: true },
+        );
+        let cancellation = CancellationToken::new();
+        let request = RouterDeliveryRequest::new(
+            peer_b,
+            delivery_status_short(0x461_2002, (NOW_MS / 1000) as u32 + 60),
+            Duration::from_secs(2),
+        )
+        .expect("req");
+        assert_eq!(
+            delivery.deliver_with_transport(request, &cancellation),
+            (RouterDeliveryOutcome::NoActiveSession, None)
+        );
+        assert_eq!(dial_receiver.recv().await, Some(peer_b));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                .await
+                .is_err()
+        );
+        handle_a.shutdown();
+        handle_b.shutdown();
+    }
+
+    #[tokio::test]
+    async fn deliver_inner_after_ntcp2_dial_failed_dual_peer_uses_ssu2() {
+        let (handle_a, mut handle_b, peer_b, _token_a, _token_b, _scope_a, _scope_b) =
+            deliver_inner_ssu2_session_pair().await;
+        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let delivery = handle_a.delivery().clone();
+        assert!(delivery.attach_ntcp2_registry(registry));
+        delivery.note_participant_profile(
+            peer_b,
+            ParticipantTransportProfile::Ntcp2Qualified { ssu2: true },
+        );
+        delivery.note_ntcp2_dial_failed(peer_b);
+        let cancellation = CancellationToken::new();
+        let bytes = delivery_status_short(0x461_2003, (NOW_MS / 1000) as u32 + 60);
+        let request =
+            RouterDeliveryRequest::new(peer_b, bytes.clone(), Duration::from_secs(2)).expect("req");
+        let (outcome, selected) = delivery.deliver_with_transport(request, &cancellation);
+        assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
+        assert!(matches!(selected, Some(RouterDeliveryTransport::Ssu2(_))));
+        let inbound = tokio::time::timeout(Duration::from_secs(5), handle_b.next_inbound())
+            .await
+            .expect("SSU2 inbound deadline")
+            .expect("SSU2 inbound message");
+        assert_eq!(inbound.bytes, bytes);
+        handle_a.shutdown();
+        handle_b.shutdown();
+    }
+
+    #[tokio::test]
+    async fn deliver_inner_pending_ntcp2_dial_second_message_skips_ssu2() {
+        let (handle_a, mut handle_b, peer_b, _token_a, _token_b, _scope_a, _scope_b) =
+            deliver_inner_ssu2_session_pair().await;
+        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let delivery = handle_a.delivery().clone();
+        assert!(delivery.attach_ntcp2_registry(registry));
+        delivery.note_participant_profile(
+            peer_b,
+            ParticipantTransportProfile::Ntcp2Qualified { ssu2: true },
+        );
+        let cancellation = CancellationToken::new();
+        let send = || {
+            RouterDeliveryRequest::new(
+                peer_b,
+                delivery_status_short(0x461_2004, (NOW_MS / 1000) as u32 + 60),
+                Duration::from_secs(2),
+            )
+            .expect("req")
+        };
+        assert_eq!(
+            delivery.deliver_with_transport(send(), &cancellation),
+            (RouterDeliveryOutcome::NoActiveSession, None)
+        );
+        assert_eq!(dial_receiver.recv().await, Some(peer_b));
+        assert_eq!(
+            delivery.deliver_with_transport(send(), &cancellation),
+            (RouterDeliveryOutcome::NoActiveSession, None)
+        );
+        assert!(dial_receiver.try_recv().is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                .await
+                .is_err()
+        );
+        handle_a.shutdown();
+        handle_b.shutdown();
     }
 
     fn inbound_with(bytes: Vec<u8>) -> i2pr_runtime::Ssu2InboundI2np {
