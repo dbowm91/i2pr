@@ -44,7 +44,7 @@ use crate::destination_tunnels::{
 };
 use crate::exploratory_build::{
     BuildCoordinatorError, BuildCoordinatorOutcome, BuildDirection, BuildRequest,
-    ExploratoryBuildCoordinator, PeerBuildMaterial,
+    ExploratoryBuildCoordinator, PeerBuildMaterial, SubmitResult,
 };
 use crate::inbound_dispatch::{InboundDispatchOutcome, dispatch_inbound_tunnel_data};
 use crate::netdb_participation::PeerParticipationHandle;
@@ -119,6 +119,8 @@ pub(crate) struct TrialDestinationRunner {
     build_peer: Option<RouterHash>,
     outbound_build_submitted: bool,
     inbound_build_submitted: bool,
+    /// Earliest time another build or publication may be attempted.
+    build_retry_after_ms: u64,
     rng: ChaCha8Rng,
     cancellation: CancellationToken,
     signed_lease_set2: Option<LeaseSet2>,
@@ -180,6 +182,7 @@ impl TrialDestinationRunner {
             build_peer: None,
             outbound_build_submitted: false,
             inbound_build_submitted: false,
+            build_retry_after_ms: 0,
             rng,
             cancellation: spec.cancellation,
             signed_lease_set2: None,
@@ -210,7 +213,11 @@ impl TrialDestinationRunner {
         }
         match self.phase {
             TrialPhase::WaitingForNetwork => self.try_begin_builds(handle).await,
-            TrialPhase::BuildingTunnels => {}
+            TrialPhase::BuildingTunnels => {
+                if !self.outbound_build_submitted || !self.inbound_build_submitted {
+                    self.try_begin_builds(handle).await;
+                }
+            }
             TrialPhase::Publishing => self.try_publish(handle, now_ms).await,
             TrialPhase::LookingUp { .. } | TrialPhase::Completed | TrialPhase::Failed => {}
         }
@@ -260,6 +267,9 @@ impl TrialDestinationRunner {
     }
 
     async fn try_begin_builds(&mut self, handle: &Ssu2DaemonHandle) {
+        if wall_ms() < self.build_retry_after_ms {
+            return;
+        }
         let pair = {
             let coord = self.destination_coordinator.lock().await;
             distinct_floodfill_pair(&coord, self.destination_hash)
@@ -278,7 +288,6 @@ impl TrialDestinationRunner {
         let Some(static_key) = static_key else {
             return;
         };
-        self.phase = TrialPhase::BuildingTunnels;
         let delivery = handle.delivery().clone();
         let bridge = ShortBuildI2npBridge::new();
         let cancellation = self.cancellation.clone();
@@ -294,7 +303,7 @@ impl TrialDestinationRunner {
                 &mut self.rng,
                 &cancellation,
             )
-            .is_ok()
+            .unwrap_or(false)
         {
             self.outbound_build_submitted = true;
         }
@@ -310,13 +319,22 @@ impl TrialDestinationRunner {
                 &mut self.rng,
                 &cancellation,
             )
-            .is_ok()
+            .unwrap_or(false)
         {
             self.inbound_build_submitted = true;
+        }
+        if self.outbound_build_submitted || self.inbound_build_submitted {
+            self.phase = TrialPhase::BuildingTunnels;
+        }
+        if !self.outbound_build_submitted || !self.inbound_build_submitted {
+            self.build_retry_after_ms = wall_ms().saturating_add(2_000);
         }
     }
 
     async fn try_publish(&mut self, handle: &Ssu2DaemonHandle, now_ms: u64) {
+        if now_ms < self.build_retry_after_ms {
+            return;
+        }
         if self.outbound_role.is_none() {
             return;
         }
@@ -424,7 +442,7 @@ impl TrialDestinationRunner {
             let mut coord = self.destination_coordinator.lock().await;
             let _ = coord.cancel_ls2_publication(publication_id);
             self.outbound_role = Some(outbound_role);
-            self.phase = TrialPhase::Failed;
+            self.build_retry_after_ms = wall_ms().saturating_add(2_000);
             return;
         };
         {
@@ -1029,7 +1047,7 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
     local_router_hash: Hash,
     rng: &mut R,
     cancellation: &CancellationToken,
-) -> Result<(), BuildCoordinatorError> {
+) -> Result<bool, BuildCoordinatorError> {
     let (role, receive, next, creator, outbound_reply, originator) = match direction {
         BuildDirection::Outbound => (
             HopRole::OutboundEndpoint,
@@ -1068,18 +1086,21 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
     let expiration_seconds = u32::try_from(wall_ms() / 1000)
         .unwrap_or(u32::MAX)
         .saturating_add(60);
-    coordinator.submit(
-        request,
-        delivery,
-        bridge,
-        BridgeHeader::ShortTransport {
-            message_id: 0x5860_2001,
-            expiration_seconds,
-        },
-        rng,
-    )?;
+    let submitted = matches!(
+        coordinator.submit(
+            request,
+            delivery,
+            bridge,
+            BridgeHeader::ShortTransport {
+                message_id: 0x5860_2001,
+                expiration_seconds,
+            },
+            rng,
+        )?,
+        SubmitResult::Submitted { .. }
+    );
     let _ = cancellation;
-    Ok(())
+    Ok(submitted)
 }
 
 fn deliver_dispatch_with_ticket(

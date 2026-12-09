@@ -730,24 +730,21 @@ async fn the_driver_names_a_peer_through_the_version_gated_selection() {
     );
     assert_eq!(driver.counters().no_eligible_peer, 0);
 
-    // The observation is recorded against the **selected** peer only: the
-    // below-floor peer's profile is never touched.
+    // A missing session asks for a dial. It is not an observation that the
+    // selected peer is unreachable, and the below-floor peer stays untouched.
     assert_eq!(
         profile_state(&profiles, &at_floor_key),
-        ProfileState::Unreachable,
-        "the selected peer must carry the observation"
+        ProfileState::NeverTried,
+        "a session miss must not blame the selected peer"
     );
     assert_eq!(
         profile_state(&profiles, &below_key),
         ProfileState::NeverTried,
         "a refused peer must not carry an observation"
     );
-    assert_eq!(
-        driver.counters().unreachable,
-        1,
-        "the unreachable peer must be counted once"
-    );
-    assert_eq!(action, ExploratoryDriverAction::PeerNotReachable);
+    assert_eq!(driver.counters().unreachable, 0);
+    assert_eq!(driver.counters().session_not_ready, 1);
+    assert_eq!(action, ExploratoryDriverAction::SessionNotReady);
 }
 
 /// Plan 505's second obligation: the driver builds through the single build
@@ -1114,7 +1111,8 @@ async fn the_counters_are_reachable_and_the_seam_reports_a_gap() {
     );
     let counters = driver.counters();
     assert_eq!(counters.selections, 1, "the counters must move");
-    assert_eq!(counters.peer_not_reachable, 1);
+    assert_eq!(counters.session_not_ready, 1);
+    assert_eq!(counters.peer_not_reachable, 0);
 
     // The published cell carries the same counts.
     let cell: Arc<ExploratoryDriverCounterCell> = Arc::new(std::sync::Mutex::new(counters));
@@ -1123,7 +1121,8 @@ async fn the_counters_are_reachable_and_the_seam_reports_a_gap() {
         .exploratory_driver_counters_snapshot()
         .expect("the published cell must be readable");
     assert_eq!(snapshot.selections, 1);
-    assert_eq!(snapshot.peer_not_reachable, 1);
+    assert_eq!(snapshot.session_not_ready, 1);
+    assert_eq!(snapshot.peer_not_reachable, 0);
     assert_eq!(snapshot.attempts, 0);
 }
 

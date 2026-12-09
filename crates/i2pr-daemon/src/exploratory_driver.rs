@@ -50,7 +50,7 @@ use crate::exploratory_build::{
     SubmitResult,
 };
 use crate::netdb_participation::PeerParticipationHandle;
-use crate::router_i2np::RouterDeliveryService;
+use crate::router_i2np::{RouterDeliveryOutcome, RouterDeliveryService};
 
 /// The public build identity of one peer.
 ///
@@ -331,6 +331,12 @@ pub struct ExploratoryDriverCounters {
     pub peer_material_absent: u64,
     /// Submissions the narrow delivery seam refused.
     pub peer_not_reachable: u64,
+    /// Submissions deferred because the peer had no live session yet.
+    ///
+    /// A pending dial is not an observation that the peer is unreachable.
+    pub session_not_ready: u64,
+    /// Selections that used a peer which already had an authenticated link.
+    pub live_ntcp2_selections: u64,
     /// Submissions the coordinator refused for a local reason.
     pub coordinator_rejected: u64,
     /// Peer selections the version gate refused for an unknown version.
@@ -395,6 +401,8 @@ pub enum ExploratoryDriverAction {
     SubmittedInbound,
     /// The narrow delivery seam refused the build request.
     PeerNotReachable,
+    /// The peer has no live session yet. The driver will try again.
+    SessionNotReady,
     /// The coordinator refused the submission for a local reason.
     CoordinatorRejected,
 }
@@ -488,6 +496,8 @@ pub struct ExploratoryDriver {
     counters: ExploratoryDriverCounters,
     /// The driver's clock, advanced by [`Self::drive`].
     now_ms: u64,
+    /// Earliest time the driver may submit again after a session miss.
+    session_retry_after_ms: u64,
     /// The local observations of the peers this router reached
     /// through a relay. The handle is present only when the operator has
     /// asked for the requester role.
@@ -541,6 +551,7 @@ impl ExploratoryDriver {
             state: DriverState::Idle,
             counters: ExploratoryDriverCounters::default(),
             now_ms: 0,
+            session_retry_after_ms: 0,
             relay_sessions,
         }
     }
@@ -600,7 +611,12 @@ impl ExploratoryDriver {
                 return ExploratoryDriverAction::AwaitingReply;
             }
             DriverState::Idle => {
-                let peer = match self.select_peer(now_ms) {
+                if now_ms < self.session_retry_after_ms {
+                    self.counters.session_not_ready =
+                        self.counters.session_not_ready.saturating_add(1);
+                    return ExploratoryDriverAction::SessionNotReady;
+                }
+                let peer = match self.select_peer(now_ms, delivery) {
                     Some(peer) => peer,
                     None => {
                         self.counters.no_eligible_peer =
@@ -660,6 +676,16 @@ impl ExploratoryDriver {
                     BuildDirection::Outbound => ExploratoryDriverAction::SubmittedOutbound,
                     BuildDirection::Inbound => ExploratoryDriverAction::SubmittedInbound,
                 }
+            }
+            Ok(SubmitResult::Rejected {
+                delivery: outcome, ..
+            }) if matches!(outcome, RouterDeliveryOutcome::NoActiveSession) => {
+                // The selector asked for a dial and did not send. That is
+                // not a completed attempt, and it is not the peer's fault.
+                self.counters.session_not_ready = self.counters.session_not_ready.saturating_add(1);
+                self.session_retry_after_ms = now_ms.saturating_add(2_000);
+                self.state = DriverState::Idle;
+                ExploratoryDriverAction::SessionNotReady
             }
             Ok(SubmitResult::Rejected { .. }) => {
                 // The narrow outbound seam refused the request: the peer
@@ -757,7 +783,11 @@ impl ExploratoryDriver {
     ///
     /// The refusals the gate counted are added to the driver's own counters
     /// by reason, so a peer below the floor is never a silent skip.
-    fn select_peer(&mut self, now_ms: u64) -> Option<SelectedPeer> {
+    fn select_peer(
+        &mut self,
+        now_ms: u64,
+        delivery: &RouterDeliveryService,
+    ) -> Option<SelectedPeer> {
         // The peer this router reached through a relay is the
         // route's **subject**, not one more candidate. The deliberate reach
         // is taken from the local observation table and honoured when it is
@@ -790,6 +820,9 @@ impl ExploratoryDriver {
                 }
             }
         }
+        if let Some(peer) = self.live_ntcp2_build_peer(delivery) {
+            return Some(peer);
+        }
         let seed = self.selection_seed(now_ms);
         let Some(selection) = self.profiles.with(|profiles| {
             profiles.advance_time(now_ms);
@@ -814,6 +847,23 @@ impl ExploratoryDriver {
         let candidate = selection.candidates.into_iter().next()?;
         self.counters.selections = self.counters.selections.saturating_add(1);
         Some(SelectedPeer { key: candidate.key })
+    }
+
+    /// Prefers a peer that already has an authenticated NTCP2 link.
+    ///
+    /// A one-hop build can be admitted on that session. Peers that fail the
+    /// version floor are skipped here and left to the ordinary draw.
+    fn live_ntcp2_build_peer(&mut self, delivery: &RouterDeliveryService) -> Option<SelectedPeer> {
+        for peer in delivery.live_ntcp2_peers() {
+            let key = RouterHash::from_bytes(*peer.hash().as_bytes());
+            if self.relay_target_eligibility(key) == RelayTargetEligibility::Eligible {
+                self.counters.live_ntcp2_selections =
+                    self.counters.live_ntcp2_selections.saturating_add(1);
+                self.counters.selections = self.counters.selections.saturating_add(1);
+                return Some(SelectedPeer { key });
+            }
+        }
+        None
     }
 
     /// Takes the oldest live local observation, if there is one.

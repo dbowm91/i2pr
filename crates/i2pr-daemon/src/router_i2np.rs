@@ -1716,6 +1716,25 @@ impl Ntcp2RouterDeliveryRegistry {
             .max_by_key(|link_id| link_id.value())
     }
 
+    /// Peers that currently have a live authenticated link, either direction.
+    ///
+    /// Closed senders are dropped first. The result is capped so a caller
+    /// that prefers an established session cannot walk an unbounded map.
+    pub(crate) fn live_peer_ids(&self) -> Vec<PeerId> {
+        let Ok(mut links) = self.links.lock() else {
+            return Vec::new();
+        };
+        links.retain(|_, route| !route.sender.is_closed());
+        let mut peers: Vec<PeerId> = links.keys().map(|(peer, _)| *peer).collect();
+        peers.sort();
+        peers.dedup();
+        const MAX_LIVE_PEERS: usize = 64;
+        if peers.len() > MAX_LIVE_PEERS {
+            peers.truncate(MAX_LIVE_PEERS);
+        }
+        peers
+    }
+
     /// Registers one bounded queue for this authenticated peer generation.
     /// A peer may hold concurrent inbound and outbound links; generation keys
     /// keep delivery and response correlation attached to the exact socket.
@@ -2002,6 +2021,12 @@ impl RouterDeliveryService {
     pub(crate) fn ntcp2_peer_link(&self, peer: PeerId) -> Option<LinkId> {
         self.with_ntcp2_registry(|registry| registry.current_peer_link(peer))
             .flatten()
+    }
+
+    /// Authenticated NTCP2 peers a build can use without waiting for a dial.
+    pub(crate) fn live_ntcp2_peers(&self) -> Vec<PeerId> {
+        self.with_ntcp2_registry(|registry| registry.live_peer_ids())
+            .unwrap_or_default()
     }
 
     pub(crate) fn with_ntcp2_registry<R>(
