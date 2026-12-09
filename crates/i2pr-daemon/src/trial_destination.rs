@@ -997,12 +997,24 @@ fn load_or_create_identity(
     };
     let mut padding = Zeroizing::new(vec![0_u8; record.padding().len()]);
     padding.copy_from_slice(record.padding());
-    DestinationIdentity::from_private_bytes_legacy_x25519(
-        *record.signing_seed(),
-        *record.static_secret(),
-        padding,
-    )
-    .map_err(|error| TrialDestinationError::Identity(error.to_string()))
+    // A v2 record is the Java-compatible shape: 96-byte padding plus the
+    // public 256-byte filler. A v1 record is the older X25519 shape and
+    // keeps its longer padding so a reload does not mint a new identity.
+    let identity = if let Some(filler) = record.legacy_filler() {
+        DestinationIdentity::from_explicit_parts(
+            *record.signing_seed(),
+            *record.static_secret(),
+            *filler,
+            padding,
+        )
+    } else {
+        DestinationIdentity::from_private_bytes_legacy_x25519(
+            *record.signing_seed(),
+            *record.static_secret(),
+            padding,
+        )
+    };
+    identity.map_err(|error| TrialDestinationError::Identity(error.to_string()))
 }
 
 fn distinct_floodfill_pair(
@@ -1131,6 +1143,24 @@ fn deliver_dispatch_with_ticket(
 mod tests {
     use crate::destination_tunnels::DestinationTunnelCoordinator;
     use i2pr_netdb::{LookupPolicy, RouterInfoStoreConfig};
+
+    #[test]
+    fn a_generated_service_destination_reloads_as_the_same_identity() {
+        let dir = std::env::temp_dir().join(format!(
+            "i2pr-trial-identity-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let first = super::load_or_create_identity(&dir, "trial-lease").expect("create");
+        let second = super::load_or_create_identity(&dir, "trial-lease").expect("reload");
+        assert_eq!(first.id().as_netdb_key(), second.id().as_netdb_key());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn trial_publication_rejects_direct_transport_counting() {
