@@ -73,7 +73,7 @@ Either-transport participation (ADR 0048, 2026-12-08). The peer is a public I2P 
 
 NTCP2-first participation (ADR 0049, 2026-12-09). Plan 583 passed: a dual-address public peer received the lookup on NTCP2 and returned DatabaseStore. The other router is already operating. A second router we start does not pass.
 582 → 583 (passed: NTCP2 is the first transport)
-581 → 584 (registered: a public peer dials us on NTCP2)
+581 → 584 (passed: a public peer dialed us on NTCP2 and sent ShortTunnelBuild)
 ```
 
 ## 7. Milestones
@@ -192,7 +192,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 581 | passed | `passed-an-ntcp2-address-names-the-external-host-or-no-host` | `plans/implementation/ntcp2-transport/581-an-ntcp2-address-names-the-external-host-or-no-host.md` | `plans/closure/ntcp2-transport/581-status.md`: a public NTCP2 host is `ssu2.external_ipv4` or the address is withheld. The private-LAN bind rule stays Plan 496. **Advertises nothing.** |
 | 582 | passed | `passed-a-live-peer-answers-on-ntcp2-and-on-ssu2` | `plans/implementation/ntcp2-transport/582-a-live-peer-answers-on-ntcp2-and-on-ssu2.md` | `plans/closure/ntcp2-transport/582-status.md`: one 2026-12-09 run. NTCP2 peer `0012fc6e` returned DatabaseStore for lookup `4195516143`. SSU2 peer `7b5e95d6` ACKed lookup `1244270`. Both peers are public. NTCP2 stayed unpublished. Plan 435 stays blocked. **Advertises nothing.** |
 | 583 | passed | `passed-dual-address-ntcp2-lookup-answered-with-databasestore` | `plans/implementation/ntcp2-transport/583-ntcp2-is-the-first-transport.md` | `plans/closure/ntcp2-transport/583-status.md`: one 2026-12-09 run. Peer `0012fc6e` returned DatabaseStore for lookup `4195516143` on NTCP2. The peer also publishes SSU2. The admitted set had no dialable NTCP2-only router. Plan 584 stays open. **Advertises nothing.** |
-| 584 | registered | `registered-a-public-peer-dials-us-on-ntcp2` | `plans/implementation/ntcp2-transport/584-a-public-peer-dials-us-on-ntcp2.md` | Execute beside 583. Before shutdown, one inbound NTCP2 session we did not dial carries a typed I2NP message. The 2026-12-09 drain handshake does not pass. A quiet window closes blocked. Operating a second router is a stop. **Advertises nothing.** |
+| 584 | passed | `passed-a-public-peer-dials-us-on-ntcp2` | `plans/implementation/ntcp2-transport/584-a-public-peer-dials-us-on-ntcp2.md` | `plans/closure/ntcp2-transport/584-status.md`: one 2026-12-09 run. Peer `258303d4` completed an inbound NTCP2 session and sent ShortTunnelBuild before shutdown. Transit stayed off. **Advertises nothing.** |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
@@ -287,4 +287,4 @@ Closed as exit-with-localized-defect. New NTCP2 work needs a new plan-of-record;
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. Plan 583 passed: a dual-address peer answered a lookup on NTCP2. Plan 584 is the remaining transport measurement, an inbound public dial. The compiled default stays off. Plan 435 stays blocked.
+Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. Plan 583 passed: a dual-address peer answered a lookup on NTCP2. Plan 584 passed: peer `258303d4` sent ShortTunnelBuild on an inbound session. The compiled default stays off. Plan 435 stays blocked.

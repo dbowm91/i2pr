@@ -406,11 +406,11 @@ a default or advertises anything; ADR 0043 D5 makes advertisement a permit that 
 
 NTCP2-first (ADR 0049). Priority over 577. The other party is a router
 already on the public network. Operating a second router does not pass.
-583 (passed) and 584 (registered)
+583 (passed) and 584 (passed; inbound ShortTunnelBuild, transit stayed off)
 583 → 585 (passed; exploratory tunnel, first hop NTCP2, peer that also publishes SSU2)
 585 → 586 (passed; destination LeaseSet stored and fetched on NTCP2)
 586 → 587 (registered; Streaming to a destination the operator names)
-584 → 588 (registered; unsolicited transit build on inbound NTCP2)
+584 → 588 (registered; unsolicited transit; the 584 wait is over)
 ```
 
 Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–588. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–588.
@@ -499,7 +499,7 @@ Filenames keep global i2pr numbers.
 | 585 | passed | `passed-exploratory-tunnel-first-hop-on-ntcp2` | `plans/implementation/network-participation/585-an-exploratory-tunnel-goes-out-on-ntcp2.md` | `plans/closure/network-participation/585-status.md` | Capability. ADR 0049. One 2026-12-09 run. Peer `9ecf3154` accepted the first hop on NTCP2 and the tunnel installed. The peer also publishes SSU2. `exploration_enabled` stays default-off. **Advertises nothing.** |
 | 586 | passed | `passed-destination-leaseset-returns-over-ntcp2` | `plans/implementation/network-participation/586-a-destination-leaseset-returns-over-ntcp2.md` | `plans/closure/network-participation/586-status.md` | Capability, closed. One manual run on 2026-12-09. Store first hop `a525c37a` on NTCP2. Fetch floodfill `b95aca60`. Destination prefix `a2133502`. Floodfill participation stayed off. **Advertises nothing.** |
 | 587 | registered | `registered-a-stream-to-a-destination-already-on-the-network` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability. Plan 586 passed. The live run waits for the operator to name the remote destination. SYN, SYN-ACK, and one ACKed data packet. The library does not hardcode that destination, and this plan does not host it. **Advertises nothing.** |
-| 588 | registered | `registered-an-unsolicited-transit-tunnel-arrives-on-ntcp2` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | | Capability. Live run waits on Plan 584. One inbound NTCP2 build we did not create is accepted and one TunnelData cell is forwarded. A quiet window closes blocked. Starting a router to send the build is a stop. **Advertises nothing.** |
+| 588 | registered | `registered-an-unsolicited-transit-tunnel-arrives-on-ntcp2` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | | Capability. Plan 584 passed, so the live run may start. One inbound NTCP2 build we did not create is accepted and one TunnelData cell is forwarded. The 05:28Z ShortTunnelBuild does not pass. A quiet window closes blocked. Starting a router to send the build is a stop. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 

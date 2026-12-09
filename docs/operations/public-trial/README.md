@@ -116,6 +116,16 @@ dialable host and was not attempted. The sanitized record is
 `ntcp2-first-2026-12-09.txt`. A peer that publishes both transports is a
 normal pass. An NTCP2-only peer is not required.
 
+The next process, 05:27Z to 05:33Z, was dialed on NTCP2 by peer
+`258303d4`. The handshake was inbound, reached noise authentication at
+05:28:27Z, and that peer sent a short tunnel build on the same link
+before shutdown was requested at 05:33:38Z. This process did not place
+that dial, and no second router was started to open it. The window is
+shorter than 30 minutes because the message was already logged. The
+sanitized record is `ntcp2-inbound-2026-12-09.txt`. Transit
+participation stayed off, so the build is not an accepted transit
+tunnel. The run does not advertise NTCP2.
+
 A later run the same day, 05:47Z, stored an in-process destination
 LeaseSet through an NTCP2 tunnel whose first hop was peer `a525c37a` and
 fetched it from floodfill `b95aca60`. The destination prefix was
