@@ -52,6 +52,31 @@ pub struct AddressBookSubsystemConfig {
     pub enabled: bool,
     /// State directory (resolved; never touched while disabled).
     pub state_dir: PathBuf,
+    /// Subscription URLs applied when the subsystem activates.
+    pub subscriptions: Vec<String>,
+    /// Optional hosts-file seed read once at activation.
+    pub seed_file: Option<PathBuf>,
+    /// Loopback proxy host for the existing subscription fetch, when set.
+    pub proxy_host: Option<String>,
+    /// Loopback proxy port for the existing subscription fetch, when set.
+    pub proxy_port: Option<u16>,
+    /// Per-request fetch bound in seconds, when the operator set one.
+    pub lookup_timeout_secs: Option<u64>,
+}
+
+impl AddressBookSubsystemConfig {
+    /// Enabled or disabled configuration with no subscriptions and no proxy.
+    pub fn bare(enabled: bool, state_dir: PathBuf) -> Self {
+        Self {
+            enabled,
+            state_dir,
+            subscriptions: Vec::new(),
+            seed_file: None,
+            proxy_host: None,
+            proxy_port: None,
+            lookup_timeout_secs: None,
+        }
+    }
 }
 
 /// Narrow shared resolver cell: one `Arc` shared by the manager and
@@ -186,11 +211,85 @@ impl AddressBookManager {
         match manager
             .load_or_import()
             .and_then(|()| manager.reconcile_publication())
+            .and_then(|()| manager.apply_startup_sources())
         {
             Ok(()) => manager.publish_snapshot(),
             Err(reason) => manager.deactivate_with(reason),
         }
         manager
+    }
+
+    /// Subscription URLs from the process configuration.
+    pub fn startup_subscriptions(&self) -> Vec<String> {
+        self.config.subscriptions.clone()
+    }
+
+    /// Applies the process subscription list, optional proxy, and optional
+    /// hosts-file seed after the generation has loaded.
+    fn apply_startup_sources(&self) -> Result<(), &'static str> {
+        if let (Some(host), Some(port)) = (&self.config.proxy_host, self.config.proxy_port) {
+            let mut entries = BTreeMap::new();
+            entries.insert("proxy_host".to_owned(), host.clone());
+            entries.insert("proxy_port".to_owned(), port.to_string());
+            if let Some(timeout) = self.config.lookup_timeout_secs {
+                entries.insert("lookup_timeout".to_owned(), timeout.to_string());
+            }
+            self.apply_config(&entries)
+                .map_err(|_| "address-book proxy refused")?;
+        } else if let Some(timeout) = self.config.lookup_timeout_secs {
+            let mut entries = BTreeMap::new();
+            entries.insert("lookup_timeout".to_owned(), timeout.to_string());
+            self.apply_config(&entries)
+                .map_err(|_| "address-book proxy refused")?;
+        }
+        if let Some(path) = &self.config.seed_file {
+            self.import_indexer_seed(path)?;
+        }
+        if !self.config.subscriptions.is_empty() {
+            self.replace_subscriptions(&self.config.subscriptions)
+                .map_err(|_| "address-book subscriptions refused")?;
+        }
+        Ok(())
+    }
+
+    fn import_indexer_seed(&self, path: &Path) -> Result<(), &'static str> {
+        let metadata = fs::symlink_metadata(path).map_err(|_| "indexer seed unavailable")?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err("indexer seed unavailable");
+        }
+        if metadata.len() > crate::indexer_page::MAX_INDEXER_SEED_BYTES as u64 {
+            return Err("indexer seed exceeds its bound");
+        }
+        let bytes = fs::read(path).map_err(|_| "indexer seed unavailable")?;
+        if bytes.len() > crate::indexer_page::MAX_INDEXER_SEED_BYTES {
+            return Err("indexer seed exceeds its bound");
+        }
+        let entries = ingest_subscription_body(&bytes).map_err(|_| "indexer seed rejected")?;
+        let mut matched = 0usize;
+        for url in &self.config.subscriptions {
+            let Some((host, _)) = crate::indexer_page::subscription_endpoint(url) else {
+                continue;
+            };
+            let Some(destination) = entries
+                .iter()
+                .find(|(name, _)| name.as_str() == host)
+                .map(|(_, destination)| destination.clone())
+            else {
+                continue;
+            };
+            self.apply_entry(EntryMutation {
+                book: i2pr_addressbook::BookKind::Router,
+                hostname: host,
+                destination: Some(destination),
+                delete: false,
+            })
+            .map_err(|_| "indexer seed rejected")?;
+            matched = matched.saturating_add(1);
+        }
+        if !self.config.subscriptions.is_empty() && matched == 0 {
+            return Err("indexer seed missed every subscription host");
+        }
+        Ok(())
     }
 
     /// Loads current, then backup, then first-activation import. A
@@ -288,6 +387,7 @@ impl AddressBookManager {
     }
 
     fn deactivate_with(&mut self, reason: &'static str) {
+        tracing::warn!(reason, "address book activation failed");
         if let Ok(mut state) = self.state.lock() {
             state.active = false;
             state.addressbook = AddressBook::new();
@@ -953,17 +1053,11 @@ mod tests {
     use super::*;
 
     fn enabled_config(dir: &Path) -> AddressBookSubsystemConfig {
-        AddressBookSubsystemConfig {
-            enabled: true,
-            state_dir: dir.join("addressbook"),
-        }
+        AddressBookSubsystemConfig::bare(true, dir.join("addressbook"))
     }
 
     fn disabled_config(dir: &Path) -> AddressBookSubsystemConfig {
-        AddressBookSubsystemConfig {
-            enabled: false,
-            state_dir: dir.join("addressbook"),
-        }
+        AddressBookSubsystemConfig::bare(false, dir.join("addressbook"))
     }
 
     fn destination_text() -> String {
@@ -971,6 +1065,27 @@ mod tests {
         let mut bytes = vec![0u8; 384];
         bytes.extend_from_slice(&[5u8, 0, 4, 0, 7, 0, 4]);
         i2pr_api::sam::base64::encode(&bytes)
+    }
+
+    #[test]
+    fn indexer_seed_installs_only_subscription_hosts() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let destination = destination_text();
+        let seed = directory.path().join("seed.txt");
+        std::fs::write(
+            &seed,
+            format!("notbob.i2p={destination}\nother.i2p={destination}\n"),
+        )
+        .expect("seed");
+        let mut config =
+            AddressBookSubsystemConfig::bare(true, directory.path().join("addressbook"));
+        config.subscriptions = vec!["http://notbob.i2p/hosts.txt".to_owned()];
+        config.seed_file = Some(seed);
+        let manager = AddressBookManager::activate(config);
+        assert!(manager.is_active());
+        assert!(manager.shared().lookup("notbob.i2p").is_some());
+        assert!(manager.shared().lookup("other.i2p").is_none());
+        assert_eq!(manager.startup_subscriptions().len(), 1);
     }
 
     async fn read_proxy_request(stream: &mut tokio::net::TcpStream) -> String {

@@ -2774,10 +2774,9 @@ mod tests {
     fn plan294_addressbook_method_drives_the_canonical_owner() {
         use crate::addressbook::{AddressBookManager, AddressBookSubsystemConfig};
         let directory = tempfile::tempdir().expect("temp directory");
-        let manager = Arc::new(AddressBookManager::activate(AddressBookSubsystemConfig {
-            enabled: true,
-            state_dir: directory.path().join("addressbook"),
-        }));
+        let manager = Arc::new(AddressBookManager::activate(
+            AddressBookSubsystemConfig::bare(true, directory.path().join("addressbook")),
+        ));
         assert!(manager.is_active());
         let state = test_state(TEST_PASSWORD);
         state.set_addressbook_manager(Arc::clone(&manager));
@@ -2976,10 +2975,10 @@ mod tests {
         // not-active failure, still no fabrication.
         let directory = tempfile::tempdir().expect("temp directory");
         let idle = Arc::new(crate::addressbook::AddressBookManager::activate(
-            crate::addressbook::AddressBookSubsystemConfig {
-                enabled: false,
-                state_dir: directory.path().join("addressbook"),
-            },
+            crate::addressbook::AddressBookSubsystemConfig::bare(
+                false,
+                directory.path().join("addressbook"),
+            ),
         ));
         state.set_addressbook_manager(idle);
         let response = json_of(&dispatch(

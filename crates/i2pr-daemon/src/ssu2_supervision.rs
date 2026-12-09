@@ -234,25 +234,50 @@ impl NormalSsu2Owner {
                     let launch = {
                         let mut runner = trial.lock().await;
                         runner.advance_tick(&owner.handle).await;
-                        runner.prepare_probe()
+                        if runner.indexer_configured() {
+                            Err(runner.prepare_indexer())
+                        } else {
+                            Ok(runner.prepare_probe())
+                        }
                     };
-                    if let Some(launch) = launch {
-                        let delivery = owner.handle.delivery().clone();
-                        let runner = Arc::clone(trial);
-                        match crate::trial_destination::spawn_trial_probe(
-                            &owner.children,
-                            runner,
-                            launch,
-                            delivery,
-                        ) {
-                            Ok(()) => trial.lock().await.mark_probe_spawned(),
-                            Err(error) => {
-                                tracing::warn!(
-                                    reason = %error,
-                                    "streaming probe task was not started"
-                                );
+                    match launch {
+                        Err(Some(launch)) => {
+                            let delivery = owner.handle.delivery().clone();
+                            let runner = Arc::clone(trial);
+                            match crate::trial_destination::spawn_indexer_fetch(
+                                &owner.children,
+                                runner,
+                                launch,
+                                delivery,
+                            ) {
+                                Ok(()) => trial.lock().await.mark_indexer_spawned(),
+                                Err(error) => {
+                                    tracing::warn!(
+                                        reason = %error,
+                                        "indexer page fetch was not started"
+                                    );
+                                }
                             }
                         }
+                        Ok(Some(launch)) => {
+                            let delivery = owner.handle.delivery().clone();
+                            let runner = Arc::clone(trial);
+                            match crate::trial_destination::spawn_trial_probe(
+                                &owner.children,
+                                runner,
+                                launch,
+                                delivery,
+                            ) {
+                                Ok(()) => trial.lock().await.mark_probe_spawned(),
+                                Err(error) => {
+                                    tracing::warn!(
+                                        reason = %error,
+                                        "streaming probe task was not started"
+                                    );
+                                }
+                            }
+                        }
+                        Err(None) | Ok(None) => {}
                     }
                 }
             }

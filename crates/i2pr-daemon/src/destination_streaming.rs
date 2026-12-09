@@ -236,6 +236,16 @@ fn send_stream_probe_payload(
     remote: &i2pr_client::streaming::manager::RemoteDestination,
     now_ms: u64,
 ) -> Result<u32, StreamingManagerError> {
+    send_stream_bytes(bridge, connection_id, remote, STREAM_PROBE_PAYLOAD, now_ms)
+}
+
+fn send_stream_bytes(
+    bridge: &SamDestinationHandle,
+    connection_id: ConnectionId,
+    remote: &i2pr_client::streaming::manager::RemoteDestination,
+    payload: &[u8],
+    now_ms: u64,
+) -> Result<u32, StreamingManagerError> {
     bridge.with(|local_bridge| {
         let identity = local_bridge.identity();
         let _request = local_bridge.streaming_mut().send_data(
@@ -244,7 +254,7 @@ fn send_stream_probe_payload(
             remote,
             STREAM_PROBE_LOCAL_PORT,
             STREAM_PROBE_REMOTE_PORT,
-            STREAM_PROBE_PAYLOAD,
+            payload,
             now_ms,
         )?;
         let sequence = local_bridge
@@ -254,6 +264,162 @@ fn send_stream_probe_payload(
             .unwrap_or(1);
         Ok(sequence)
     })
+}
+
+const INDEXER_FETCH_DEADLINE: Duration = Duration::from_secs(120);
+const INDEXER_RESPONSE_IDLE: Duration = Duration::from_secs(2);
+
+/// Opens one stream to an address-book indexer and reads its subscription page.
+///
+/// `Some` is a hosts page: HTTP 200 and at least one valid hosts line. `None`
+/// means this indexer did not return one inside the deadline.
+pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
+    target: &crate::indexer_page::IndexerPageTarget,
+    local_destination_hash: DestinationHash,
+    local_destination_id: DestinationId,
+    delivery: &mut D,
+    bridge: &SamDestinationHandle,
+    cancellation: &i2pr_runtime::CancellationToken,
+) -> Option<(Vec<u8>, usize)> {
+    use crate::indexer_page::{
+        IndexerHttpView, IndexerResponseBuffer, MAX_INDEXER_INGEST_LINES,
+        bounded_subscription_body, indexer_http_request, log_indexer_page_retrieved,
+    };
+
+    if stream_probe_refuses_local_destination(target.destination, local_destination_hash)
+        || !delivery.router_material_ready()
+    {
+        return None;
+    }
+    let remote_hash = target.destination;
+    let remote_prefix = crate::ntcp2_inbound_log::peer_hash_prefix(target.destination.as_bytes());
+    if !delivery.remote_lease_available(remote_hash) {
+        delivery.begin_remote_lease_lookup(remote_hash);
+    }
+    let deadline = Instant::now() + INDEXER_FETCH_DEADLINE;
+    let mut lookup_logged = false;
+    while !delivery.remote_lease_available(remote_hash) {
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            return None;
+        }
+        let advance = delivery.advance(local_destination_id).await;
+        if advance.lookup_fulfilled {
+            lookup_logged = true;
+            log_stream_probe_lookup(&remote_prefix);
+        }
+        sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
+    }
+    if !lookup_logged {
+        log_stream_probe_lookup(&remote_prefix);
+    }
+    let Some(validated) = delivery.cached_remote_lease(remote_hash) else {
+        return None;
+    };
+    let remote = match remote_destination_from_lease_set2(remote_hash, &validated) {
+        Ok(remote) => remote,
+        Err(_) => return None,
+    };
+    if bridge
+        .with(|local_bridge| {
+            local_bridge
+                .routing_mut()
+                .install_remote_lease_set2(validated)
+                .map(|_| ())
+        })
+        .is_err()
+    {
+        return None;
+    }
+    let connection_id = match queue_stream_probe_syn(bridge, &remote, streaming_now_ms()) {
+        Ok(connection_id) => connection_id,
+        Err(_) => return None,
+    };
+    let syn_ack_before =
+        bridge.with(|local_bridge| local_bridge.streaming().syn_response_ingress());
+    let request = indexer_http_request(&target.host, &target.path);
+    let mut transport: Option<&'static str> = None;
+    let mut syn_ack_seen = false;
+    let mut request_sent = false;
+    let mut response = IndexerResponseBuffer::default();
+    let mut quiet_since: Option<Instant> = None;
+
+    while Instant::now() < deadline {
+        if cancellation.is_cancelled() {
+            return None;
+        }
+        let advance = delivery.advance(local_destination_id).await;
+        if transport.is_none() {
+            transport = advance.outbound_tunnel_transport;
+        }
+        bridge.with(|local_bridge| {
+            local_bridge.poll_streaming_timers(streaming_now_ms());
+        });
+        if !syn_ack_seen
+            && bridge.with(|local_bridge| {
+                stream_probe_syn_ack_observed(
+                    local_bridge.streaming(),
+                    connection_id,
+                    syn_ack_before,
+                )
+            })
+        {
+            syn_ack_seen = true;
+        }
+        if syn_ack_seen && !request_sent {
+            if send_stream_bytes(bridge, connection_id, &remote, &request, streaming_now_ms())
+                .is_err()
+            {
+                return None;
+            }
+            request_sent = true;
+        }
+        if request_sent {
+            let chunk = delivery.drain_application_bytes(connection_id);
+            if chunk.is_empty() {
+                if quiet_since.is_none() {
+                    quiet_since = Some(Instant::now());
+                }
+            } else {
+                response.push(&chunk);
+                quiet_since = None;
+            }
+            let idle = quiet_since.is_some_and(|since| since.elapsed() >= INDEXER_RESPONSE_IDLE);
+            let view = if idle && response.has_body() {
+                response.finish()
+            } else {
+                response.view()
+            };
+            match view {
+                IndexerHttpView::Incomplete => {}
+                IndexerHttpView::Unusable => return None,
+                IndexerHttpView::Complete { status, body } => {
+                    if status != 200 {
+                        return None;
+                    }
+                    let (ingest, entries) =
+                        bounded_subscription_body(&body, MAX_INDEXER_INGEST_LINES);
+                    if entries == 0 {
+                        return None;
+                    }
+                    let hop = transport.unwrap_or("unspecified");
+                    if hop != "ntcp2" {
+                        tracing::info!(
+                            tier = "ntcp2-indexer",
+                            indexer = %target.label,
+                            http_status = status,
+                            first_hop_transport = hop,
+                            "indexer page hop was not ntcp2"
+                        );
+                        return None;
+                    }
+                    log_indexer_page_retrieved(target, status, body.len(), entries, hop);
+                    return Some((ingest, entries));
+                }
+            }
+        }
+        sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
+    }
+    None
 }
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};

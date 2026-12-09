@@ -8757,10 +8757,7 @@ mod plan294_addressbook_resolution_tests {
 
     fn active_handle(dir: &Path) -> crate::addressbook::SharedAddressBook {
         let manager = crate::addressbook::AddressBookManager::activate(
-            crate::addressbook::AddressBookSubsystemConfig {
-                enabled: true,
-                state_dir: dir.join("addressbook"),
-            },
+            crate::addressbook::AddressBookSubsystemConfig::bare(true, dir.join("addressbook")),
         );
         assert!(manager.is_active());
         manager

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use i2pr_client::streaming::config::StreamingConfig;
+use i2pr_client::streaming::connection::ConnectionId;
 use i2pr_client::{
     DestinationId, DestinationIdentity, DestinationOutboundRole, DestinationRouting,
     DestinationRoutingConfig, EciesSessionConfig, EciesSessionManager, InboundLeaseSource,
@@ -98,6 +99,9 @@ pub(crate) struct TrialDestinationSpec {
     pub router_info_store_config: RouterInfoStoreConfig,
     pub cancellation: CancellationToken,
     pub stream_probe_target: Option<StreamProbeTarget>,
+    pub addressbook: crate::addressbook::SharedAddressBook,
+    pub addressbook_manager: Arc<crate::addressbook::AddressBookManager>,
+    pub indexer_subscriptions: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,6 +150,12 @@ pub(crate) struct TrialDestinationRunner {
     cancellation: CancellationToken,
     signed_lease_set2: Option<LeaseSet2>,
     stream_probe_target: Option<StreamProbeTarget>,
+    addressbook: crate::addressbook::SharedAddressBook,
+    addressbook_manager: Arc<crate::addressbook::AddressBookManager>,
+    indexer_subscriptions: Vec<String>,
+    indexer_spawned: bool,
+    indexer_unresolved_logged: bool,
+    next_probe_lookup_message: u32,
     probe_bridge: Option<SamDestinationHandle>,
     probe_spawned: bool,
     probe_lookup_id: Option<u64>,
@@ -160,6 +170,15 @@ pub(crate) struct TrialProbeLaunch {
     target: StreamProbeTarget,
     local_hash: DestinationHash,
     local_id: DestinationId,
+}
+
+/// Material for one in-process indexer page fetch.
+pub(crate) struct IndexerFetchLaunch {
+    bridge: SamDestinationHandle,
+    targets: Vec<crate::indexer_page::IndexerPageTarget>,
+    local_hash: DestinationHash,
+    local_id: DestinationId,
+    addressbook: Arc<crate::addressbook::AddressBookManager>,
 }
 
 impl TrialDestinationRunner {
@@ -215,6 +234,12 @@ impl TrialDestinationRunner {
             cancellation: spec.cancellation,
             signed_lease_set2: None,
             stream_probe_target: spec.stream_probe_target,
+            addressbook: spec.addressbook,
+            addressbook_manager: spec.addressbook_manager,
+            indexer_subscriptions: spec.indexer_subscriptions,
+            indexer_spawned: false,
+            indexer_unresolved_logged: false,
+            next_probe_lookup_message: PROBE_LOOKUP_MESSAGE,
             probe_bridge: None,
             probe_spawned: false,
             probe_lookup_id: None,
@@ -774,18 +799,65 @@ impl TrialDestinationRunner {
     ///
     /// A later call returns the same bridge when the task has not been spawned yet,
     /// so a refused spawn does not take the outbound role a second time.
-    pub(crate) fn prepare_probe(&mut self) -> Option<TrialProbeLaunch> {
-        let target = self.stream_probe_target?;
-        if self.probe_spawned {
+    pub(crate) fn indexer_configured(&self) -> bool {
+        !self.indexer_subscriptions.is_empty()
+    }
+
+    /// Drops a finished or abandoned remote lookup so the next indexer can use the seam.
+    pub(crate) async fn clear_probe_lookup(&mut self) {
+        if let Some(lookup_id) = self.probe_lookup_id.take() {
+            let mut coord = self.destination_coordinator.lock().await;
+            let _ = coord.cancel_lookup(lookup_id);
+        }
+        self.probe_remote = None;
+        self.probe_lookup_completed = false;
+        self.probe_garlic.clear();
+    }
+
+    fn resolve_indexer_targets(&self) -> Vec<crate::indexer_page::IndexerPageTarget> {
+        self.indexer_subscriptions
+            .iter()
+            .filter_map(|url| {
+                let (host, _) = crate::indexer_page::subscription_endpoint(url)?;
+                let entry = self.addressbook.lookup(&host)?;
+                crate::indexer_page::target_from_subscription(url, &entry.destination)
+            })
+            .collect()
+    }
+
+    /// Installs router-backed streaming state for an indexer page fetch.
+    pub(crate) fn prepare_indexer(&mut self) -> Option<IndexerFetchLaunch> {
+        if !self.indexer_configured() || self.indexer_spawned {
             return None;
         }
+        let targets = self.resolve_indexer_targets();
+        if targets.is_empty() {
+            if !self.indexer_unresolved_logged {
+                self.indexer_unresolved_logged = true;
+                tracing::warn!(
+                    subscriptions = self.indexer_subscriptions.len(),
+                    "indexer subscription did not resolve to a stored destination"
+                );
+            }
+            return None;
+        }
+        let bridge = self.streaming_bridge()?;
+        Some(IndexerFetchLaunch {
+            bridge,
+            targets,
+            local_hash: self.destination_hash,
+            local_id: self.identity.id(),
+            addressbook: Arc::clone(&self.addressbook_manager),
+        })
+    }
+
+    pub(crate) fn mark_indexer_spawned(&mut self) {
+        self.indexer_spawned = true;
+    }
+
+    fn streaming_bridge(&mut self) -> Option<SamDestinationHandle> {
         if let Some(bridge) = &self.probe_bridge {
-            return Some(TrialProbeLaunch {
-                bridge: bridge.clone(),
-                target,
-                local_hash: self.destination_hash,
-                local_id: self.identity.id(),
-            });
+            return Some(bridge.clone());
         }
         if !matches!(
             self.phase,
@@ -828,8 +900,17 @@ impl TrialDestinationRunner {
         }
         let handle = SamDestinationHandle::new(bridge);
         self.probe_bridge = Some(handle.clone());
+        Some(handle)
+    }
+
+    pub(crate) fn prepare_probe(&mut self) -> Option<TrialProbeLaunch> {
+        let target = self.stream_probe_target?;
+        if self.probe_spawned || self.indexer_configured() {
+            return None;
+        }
+        let bridge = self.streaming_bridge()?;
         Some(TrialProbeLaunch {
-            bridge: handle,
+            bridge,
             target,
             local_hash: self.destination_hash,
             local_id: self.identity.id(),
@@ -893,6 +974,8 @@ impl TrialDestinationRunner {
             let _ = coord.cancel_lookup(lookup_id);
             return false;
         };
+        let message_id = self.next_probe_lookup_message;
+        self.next_probe_lookup_message = self.next_probe_lookup_message.wrapping_add(1);
         let dispatch = {
             let coord = self.destination_coordinator.lock().await;
             let rng = &mut self.rng;
@@ -902,7 +985,7 @@ impl TrialDestinationRunner {
                     .compose_lookup_via_tunnel(
                         &action,
                         role.role(),
-                        PROBE_LOOKUP_MESSAGE,
+                        message_id,
                         now_ms.saturating_add(60_000),
                         deadline,
                         rng,
@@ -982,6 +1065,62 @@ pub(crate) fn spawn_trial_probe(
             &token,
         )
         .await;
+        Ok(())
+    })
+}
+
+/// Fetches shipped indexer pages one at a time. A quiet indexer does not fail the router.
+pub(crate) fn spawn_indexer_fetch(
+    children: &ChildScope,
+    runner: Arc<Mutex<TrialDestinationRunner>>,
+    launch: IndexerFetchLaunch,
+    delivery: RouterDeliveryService,
+) -> Result<(), i2pr_runtime::ChildScopeError> {
+    let IndexerFetchLaunch {
+        bridge,
+        targets,
+        local_hash,
+        local_id,
+        addressbook,
+    } = launch;
+    children.spawn(move |token| async move {
+        for target in targets {
+            if token.is_cancelled() {
+                break;
+            }
+            runner.lock().await.clear_probe_lookup().await;
+            if !wait_for_probe_lookup_slot(&runner, &token).await {
+                break;
+            }
+            let mut tunnel = match TrialProbeDelivery::new(
+                Arc::clone(&runner),
+                bridge.clone(),
+                delivery.clone(),
+                target.destination,
+                token.clone(),
+            ) {
+                Ok(tunnel) => tunnel,
+                Err(()) => break,
+            };
+            let Some((body, _entries)) = crate::destination_streaming::run_indexer_page(
+                &target,
+                local_hash,
+                local_id,
+                &mut tunnel,
+                &bridge,
+                &token,
+            )
+            .await
+            else {
+                continue;
+            };
+            if !body.is_empty() {
+                if let Err(error) = addressbook.ingest_body(&body) {
+                    tracing::warn!(reason = %error, "indexer page was not stored");
+                }
+            }
+            break;
+        }
         Ok(())
     })
 }
@@ -1155,6 +1294,17 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
             lookup_fulfilled,
             outbound_tunnel_transport: self.drain_streaming_sends(),
         }
+    }
+
+    fn drain_application_bytes(&mut self, connection_id: ConnectionId) -> Vec<u8> {
+        let delivered = self
+            .bridge
+            .with(|bridge| bridge.streaming_mut().drain_delivered_for(connection_id));
+        let mut bytes = Vec::new();
+        for item in delivered {
+            bytes.extend_from_slice(&item.bytes);
+        }
+        bytes
     }
 }
 

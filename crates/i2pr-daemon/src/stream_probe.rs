@@ -122,6 +122,11 @@ pub(crate) trait StreamProbeTunnelDelivery {
         &mut self,
         local_destination_id: i2pr_client::DestinationId,
     ) -> StreamProbeAdvance;
+
+    /// Takes in-order application bytes for one streaming connection.
+    fn drain_application_bytes(&mut self, _connection_id: ConnectionId) -> Vec<u8> {
+        Vec::new()
+    }
 }
 
 pub(crate) const fn normalize_stream_transport(transport: &str) -> &str {

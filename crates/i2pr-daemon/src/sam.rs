@@ -6950,10 +6950,10 @@ mod tests {
         // Active subsystem: committed entries resolve through the same
         // owner the control plane mutates.
         let directory = tempfile::tempdir().expect("temp directory");
-        let manager = AddressBookManager::activate(AddressBookSubsystemConfig {
-            enabled: true,
-            state_dir: directory.path().join("addressbook"),
-        });
+        let manager = AddressBookManager::activate(AddressBookSubsystemConfig::bare(
+            true,
+            directory.path().join("addressbook"),
+        ));
         assert!(manager.is_active());
         let mut bytes = vec![0u8; 384];
         bytes.extend_from_slice(&[5u8, 0, 4, 0, 7, 0, 4]);

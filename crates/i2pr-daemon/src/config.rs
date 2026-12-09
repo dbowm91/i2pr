@@ -898,6 +898,21 @@ struct RawAddressBookConfig {
     enabled: bool,
     #[serde(default)]
     state_dir: Option<String>,
+    /// Subscription URLs. Empty leaves the stored set untouched.
+    #[serde(default)]
+    subscriptions: Vec<String>,
+    /// Hosts-file seed applied to the router book for those subscriptions.
+    #[serde(default)]
+    seed_file: Option<String>,
+    /// Loopback HTTP proxy the subscription fetch may use.
+    #[serde(default)]
+    proxy_host: Option<String>,
+    /// Loopback HTTP proxy port. Required when `proxy_host` is set.
+    #[serde(default)]
+    proxy_port: Option<u16>,
+    /// Per-request fetch bound in seconds.
+    #[serde(default)]
+    lookup_timeout_secs: Option<u64>,
 }
 
 impl Default for RawAddressBookConfig {
@@ -905,6 +920,11 @@ impl Default for RawAddressBookConfig {
         Self {
             enabled: default_addressbook_enabled(),
             state_dir: None,
+            subscriptions: Vec::new(),
+            seed_file: None,
+            proxy_host: None,
+            proxy_port: None,
+            lookup_timeout_secs: None,
         }
     }
 }
@@ -3395,9 +3415,92 @@ fn normalize_addressbook(
             }
         }
     };
+    if (!raw.subscriptions.is_empty()
+        || raw.seed_file.is_some()
+        || raw.proxy_host.is_some()
+        || raw.proxy_port.is_some()
+        || raw.lookup_timeout_secs.is_some())
+        && !raw.enabled
+    {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.enabled",
+            reason: "subscriptions, a seed file, or a proxy require the address book to be enabled",
+        });
+    }
+    if raw.subscriptions.len() > i2pr_addressbook::MAX_SUBSCRIPTION_URLS {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.subscriptions",
+            reason: "too many subscription URLs",
+        });
+    }
+    for url in &raw.subscriptions {
+        i2pr_addressbook::validate_subscription_url(url).map_err(|_| ConfigError::Semantic {
+            field: "addressbook.subscriptions",
+            reason: "subscription URL must be an http(s) .i2p host",
+        })?;
+    }
+    let seed_file = match raw.seed_file.as_deref() {
+        None => None,
+        Some(value) => {
+            if value.trim().is_empty() || value.contains('\0') {
+                return Err(ConfigError::Semantic {
+                    field: "addressbook.seed_file",
+                    reason: "must be a non-empty path without NUL bytes",
+                });
+            }
+            let path = PathBuf::from(value);
+            Some(if path.is_absolute() {
+                path
+            } else {
+                data_dir.join(path)
+            })
+        }
+    };
+    let proxy_host = match raw.proxy_host.as_deref() {
+        None => None,
+        Some(value) => {
+            let host: IpAddr = value.parse().map_err(|_| ConfigError::Semantic {
+                field: "addressbook.proxy_host",
+                reason: "proxy host must be a loopback address",
+            })?;
+            if !host.is_loopback() {
+                return Err(ConfigError::Semantic {
+                    field: "addressbook.proxy_host",
+                    reason: "proxy host must be a loopback address",
+                });
+            }
+            Some(host.to_string())
+        }
+    };
+    if proxy_host.is_some() != raw.proxy_port.is_some() {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.proxy_port",
+            reason: "proxy host and port are set together",
+        });
+    }
+    if raw.proxy_port == Some(0) {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.proxy_port",
+            reason: "proxy port must be non-zero",
+        });
+    }
+    if let Some(timeout) = raw.lookup_timeout_secs
+        && (timeout < i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS
+            || timeout > i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS)
+    {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.lookup_timeout_secs",
+            reason: "lookup timeout is outside 1..=300 seconds",
+        });
+    }
     Ok(crate::addressbook::AddressBookSubsystemConfig {
         enabled: raw.enabled,
         state_dir,
+        subscriptions: raw.subscriptions.clone(),
+        seed_file,
+        proxy_host,
+        proxy_port: raw.proxy_port,
+        lookup_timeout_secs: raw.lookup_timeout_secs,
     })
 }
 
@@ -7670,6 +7773,23 @@ data_dir = "./state"
         // Unknown keys fail closed.
         let text = format!("{MINIMAL}\n[addressbook]\nfetch_command = \"curl\"\n");
         assert!(matches!(Config::parse(&text), Err(ConfigError::Parse(_))));
+    }
+
+    #[test]
+    fn addressbook_subscriptions_require_an_i2p_host_and_an_enabled_book() {
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = true\nsubscriptions = [\"http://notbob.i2p/hosts.txt\", \"http://i2p-projekt.i2p/hosts.txt\"]\n"
+        );
+        let config = Config::parse(&text).expect("shipped subscriptions");
+        assert_eq!(config.addressbook.subscriptions.len(), 2);
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = true\nsubscriptions = [\"http://example.com/hosts.txt\"]\n"
+        );
+        assert!(Config::parse(&text).is_err());
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = false\nsubscriptions = [\"http://notbob.i2p/hosts.txt\"]\n"
+        );
+        assert!(Config::parse(&text).is_err());
     }
 
     /// Writes a fresh self-signed PEM identity pair into the

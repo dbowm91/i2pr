@@ -291,6 +291,9 @@ pub(crate) async fn build_normal_ssu2_owner(
                     router_info_store_config,
                     cancellation: token.clone(),
                     stream_probe_target,
+                    addressbook: addressbook.shared(),
+                    addressbook_manager: Arc::clone(addressbook),
+                    indexer_subscriptions: addressbook.startup_subscriptions(),
                 },
             ) {
                 Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),

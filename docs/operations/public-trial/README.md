@@ -32,6 +32,7 @@ for this trial.
 | `external_ipv4` | `96.236.59.180` | The IPv4 address public peers see on this NAT path (read from this host 2026-12-08). UDP still binds `192.168.182.143`; SessionConfirmed names this external address on port `17654`, not the LAN bind. |
 | `advertise` | `false` | No capability advertisement. |
 | `[netdb] exploration_enabled` | unset, so `false` | Exploration stays off. |
+| `[addressbook] enabled` | unset, so `false` | This file fetches no subscription. A separate overlay may name the two hosts Java I2P 2.13.0 writes as its default list, `notbob.i2p` and `i2p-projekt.i2p`, plus a seed file outside this tree. The seed is not a retrieved page. |
 | `[transport.ntcp2] enabled` | `true` | NTCP2 beside SSU2 on the public path. `publish_bound_address = false`. |
 | `transport.ntcp2.public_bind` | `true` | TCP binds `192.168.182.143` (NAT path), not loopback. |
 | `transport.ntcp2.public_dial` | `true` | Dial a public NTCP2 peer from the reseeded netdb. `qualification_profile = "controlled_loopback"` is only the parse gate that allows this key. With `public_dial` set, the outbound loop dials admitted public peers instead of waiting for a loopback qualification request. |

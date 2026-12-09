@@ -75,10 +75,10 @@ fn build_manager(data_dir: &Path) -> ServiceTunnelManager {
 }
 
 fn activate_books(data_dir: &Path) -> AddressBookManager {
-    AddressBookManager::activate(AddressBookSubsystemConfig {
-        enabled: true,
-        state_dir: data_dir.join("addressbook"),
-    })
+    AddressBookManager::activate(AddressBookSubsystemConfig::bare(
+        true,
+        data_dir.join("addressbook"),
+    ))
 }
 
 #[tokio::test(flavor = "current_thread")]
