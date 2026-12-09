@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::transit_owner::TransitLiveOwner;
 use rand_chacha::ChaCha8Rng;
+use rand_core::SeedableRng;
 use tokio::sync::Mutex;
 
 /// Installs the coordinator correlation facts the transit owner must
@@ -34,10 +35,94 @@ pub(crate) fn install_transit_creator_correlation(
     transit.expire_creator_correlation(now_ms);
 }
 
+/// One exploratory tunnel lane on a router that has no destination groups.
+///
+/// The build goes through [`crate::exploratory_driver::ExploratoryDriver`]
+/// and [`crate::exploratory_build::ExploratoryBuildCoordinator`]. The lane
+/// exists only when `netdb.exploration_enabled` is set for that process.
+pub(crate) struct RouterExploratory {
+    driver: crate::exploratory_driver::ExploratoryDriver,
+    coordinator: crate::exploratory_build::ExploratoryBuildCoordinator,
+    local_router_hash: Option<i2pr_proto::Hash>,
+}
+
+impl RouterExploratory {
+    pub(crate) fn new(
+        profiles: crate::netdb_participation::PeerParticipationHandle,
+        resolver: Arc<dyn crate::exploratory_driver::PeerBuildIdentityResolver + Send + Sync>,
+        relay_sessions: Option<crate::relay_session_peer::RelaySessionPeerHandle>,
+        local_router_hash: i2pr_proto::Hash,
+    ) -> Self {
+        let mut coordinator = crate::exploratory_build::ExploratoryBuildCoordinator::new(
+            i2pr_tunnel::config::ExploratoryPoolConfig::balanced(),
+        );
+        coordinator.advance_time(wall_ms());
+        Self {
+            driver: crate::exploratory_driver::ExploratoryDriver::with_relay_sessions(
+                true,
+                profiles,
+                resolver,
+                relay_sessions,
+            ),
+            coordinator,
+            local_router_hash: Some(local_router_hash),
+        }
+    }
+
+    pub(crate) fn advance(&mut self, delivery: &crate::router_i2np::RouterDeliveryService) {
+        let now_ms = wall_ms();
+        self.coordinator.advance_time(now_ms);
+        let expired = self.coordinator.expire_pending();
+        if !expired.is_empty() {
+            self.driver.observe_outcomes(&expired);
+        }
+        let Ok(mut rng) = ChaCha8Rng::try_from_os_rng() else {
+            return;
+        };
+        let bridge = i2pr_tunnel::bridge::ShortBuildI2npBridge::new();
+        let _action = self.driver.drive(
+            now_ms,
+            &mut self.coordinator,
+            delivery,
+            &bridge,
+            self.local_router_hash,
+            &mut rng,
+        );
+    }
+
+    pub(crate) fn process_inbound(
+        &mut self,
+        inbound: &i2pr_runtime::Ssu2InboundI2np,
+        outcome: crate::router_i2np::RouterI2npOutcome,
+    ) {
+        let routed = self
+            .coordinator
+            .route_inbound_i2np_classified(inbound, outcome);
+        if !routed.coordinator.is_empty() {
+            self.driver.observe_outcomes(&routed.coordinator);
+        }
+    }
+
+    pub(crate) fn creator_correlation(&self) -> (Vec<(i2pr_transport::PeerId, u32)>, Vec<u32>) {
+        (
+            self.coordinator.reserved_creator_builds(),
+            self.coordinator.reserved_tunnel_ids(),
+        )
+    }
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
 /// Router-only owner that may optionally carry the public-trial destination lane.
 pub(crate) struct RouterOnlyOwner {
     pub(crate) handle: crate::router_i2np::Ssu2DaemonHandle,
     pub(crate) trial: Option<Arc<Mutex<crate::trial_destination::TrialDestinationRunner>>>,
+    pub(crate) exploratory: Option<RouterExploratory>,
     pub(crate) children: i2pr_runtime::ChildScope,
 }
 
@@ -62,7 +147,11 @@ impl NormalSsu2Owner {
         &self,
     ) -> (Vec<(i2pr_transport::PeerId, u32)>, Vec<u32>) {
         match self {
-            Self::Router(_) => (Vec::new(), Vec::new()),
+            Self::Router(owner) => owner
+                .exploratory
+                .as_ref()
+                .map(RouterExploratory::creator_correlation)
+                .unwrap_or_else(|| (Vec::new(), Vec::new())),
             Self::Groups(product) => (
                 product.transit_creator_builds(),
                 product.transit_creator_tunnel_ids(),
@@ -123,6 +212,9 @@ impl NormalSsu2Owner {
                         .process_inbound(inbound, outcome, message)
                         .await;
                 }
+                if let Some(exploratory) = owner.exploratory.as_mut() {
+                    exploratory.process_inbound(inbound, outcome);
+                }
             }
         }
         Ok(())
@@ -134,6 +226,10 @@ impl NormalSsu2Owner {
         match self {
             Self::Groups(product) => product.advance_destination_pools().await?,
             Self::Router(owner) => {
+                let delivery = owner.handle.delivery().clone();
+                if let Some(exploratory) = owner.exploratory.as_mut() {
+                    exploratory.advance(&delivery);
+                }
                 if let Some(trial) = owner.trial.as_ref() {
                     let launch = {
                         let mut runner = trial.lock().await;

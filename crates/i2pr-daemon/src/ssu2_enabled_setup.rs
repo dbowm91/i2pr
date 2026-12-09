@@ -67,6 +67,11 @@ pub(crate) struct Ssu2ServiceState {
     /// Exploratory build posture, copied like every other configuration
     /// value the service closure reads.
     pub(crate) exploratory_builds: bool,
+    /// Whether the router-only owner submits exploratory tunnel builds.
+    ///
+    /// This is `netdb.exploration_enabled`. It stays false unless the
+    /// operator sets it for one process. It does not start a destination.
+    pub(crate) exploration_enabled: bool,
     /// Peer-knowledge reconcile period. It reuses the NetDB participation
     /// maintenance period so the router has one peer cadence.
     pub(crate) reconcile_period_ms: u64,
@@ -145,6 +150,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         publication_ntcp2_scope,
         floodfill_config_path,
         exploratory_builds,
+        exploration_enabled,
         reconcile_period_ms,
         publish_bound_address,
         lab_peers,
@@ -301,6 +307,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
             handle,
             bootstrap: &bootstrap,
             exploratory_builds,
+            exploration_enabled,
             peer_profiles: &peer_profiles,
             relay_sessions: &relay_sessions,
             data_dir: &data_dir,

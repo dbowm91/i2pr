@@ -29,6 +29,7 @@ pub(crate) struct Ssu2OwnerInputs<'a> {
     pub handle: Ssu2DaemonHandle,
     pub bootstrap: &'a Option<Arc<Mutex<Bootstrap>>>,
     pub exploratory_builds: bool,
+    pub exploration_enabled: bool,
     pub peer_profiles: &'a PeerParticipationHandle,
     pub relay_sessions: &'a Option<RelaySessionPeerHandle>,
     pub data_dir: &'a PathBuf,
@@ -63,6 +64,7 @@ pub(crate) async fn build_normal_ssu2_owner(
         handle,
         bootstrap,
         exploratory_builds,
+        exploration_enabled,
         peer_profiles,
         relay_sessions,
         data_dir,
@@ -301,9 +303,22 @@ pub(crate) async fn build_normal_ssu2_owner(
                 }
             }
         });
+        let exploratory = exploration_enabled.then(|| {
+            let profiles = peer_profiles.clone();
+            let resolver = std::sync::Arc::new(
+                crate::exploratory_driver::ProfileStorePeerResolver::new(profiles.clone()),
+            );
+            crate::ssu2_supervision::RouterExploratory::new(
+                profiles,
+                resolver,
+                relay_sessions.clone(),
+                local_router_hash,
+            )
+        });
         NormalSsu2Owner::Router(crate::ssu2_supervision::RouterOnlyOwner {
             handle,
             trial,
+            exploratory,
             children: children.clone(),
         })
     };

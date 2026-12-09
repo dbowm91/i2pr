@@ -3984,6 +3984,7 @@ fn register_ssu2_service(
         },
         floodfill_config_path: config.source_path.clone(),
         exploratory_builds: config.exploratory.builds,
+        exploration_enabled: config.netdb.exploration_enabled,
         reconcile_period_ms,
         publish_bound_address: config.ssu2.publish_bound_address,
         lab_peers,
