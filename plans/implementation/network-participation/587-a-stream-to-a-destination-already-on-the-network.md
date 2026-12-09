@@ -1,112 +1,131 @@
-# Plan 587 — a stream to a destination already on the network
+# Plan 587 — a shipped indexer page, retrieved from inside I2P
 
 **Status:** registered.
 **Subsystem:** network-participation. **Classification:** capability.
-**Registered:** 2026-12-09.
-**Depends on:** Plan 586 passed. Streaming already has a local owner. Plan 577 is not a dependency. Plan 435 stays blocked.
-**Posture:** Public I2P. The remote destination is one an already-operating router publishes. This plan does not run that router and does not host that destination.
+**Registered:** 2026-12-09. Reframed the same day: the far end is a subscription Java I2P 2.13.0 ships, not a destination the operator invents for the run.
+**Depends on:** Plan 586 passed. The address book and Streaming already have local owners. Plan 577 is not a dependency. Plan 435 stays blocked.
+**Posture:** Public I2P. The indexer is a destination already published on the network. This plan does not run that router and does not host that destination.
 
 ## 1. Objective
 
-This router looks up a destination that is already published on the public network, sends a Streaming SYN through its own outbound tunnel, receives the SYN-ACK, and has one data packet ACKed.
+This router resolves a subscription hostname that Java I2P 2.13.0 ships, looks up that destination's LeaseSet through its own tunnel, and retrieves the subscription page over Streaming. The page is an HTTP 200 whose body contains at least one valid hosts line. The tunnel's first hop is NTCP2.
 
 ## 2. Why ready
 
-The streaming owner and the LeaseSet lookup path exist. Plan 586 proves we can publish and fetch our own LeaseSet through NTCP2-backed tunnels. This plan uses that path against someone else's destination. It does not start until Plan 586 has passed, because a stream with no working tunnel is not evidence about Streaming.
+Plan 586 stored and fetched this router's own LeaseSet through an NTCP2 tunnel. The address book already validates `.i2p` subscription URLs and `hostname=destination` bodies. Java I2P 2.13.0, commit `9134f808337b401e8e53c73734c81fab04280c9d`, names the subscriptions a fresh router writes:
+
+- `apps/susidns/src/java/src/i2p/susi/dns/SubscriptionsBean.java` sets `DEFAULT_SUB` to `http://i2p-projekt.i2p/hosts.txt` and `http://notbob.i2p/hosts.txt`. That is the list a new console stores.
+- `apps/addressbook/java/src/net/i2p/addressbook/Daemon.java` sets `DEFAULT_SUB` to `http://i2p-projekt.i2p/hosts.txt` only. `OLD_DEFAULT_SUB` is `http://www.i2p2.i2p/hosts.txt`.
+- `stats.i2p/cgi-bin/newhosts.txt` is help-page text, not the default list.
+- `installer/resources/subscriptions.txt` is absent at this pin.
+
+`notbob.i2p` and `i2p-projekt.i2p` are also entries in `installer/resources/hosts.txt` at that pin. Those two lines are the seed. The library does not contain them.
 
 ## 3. Current implementation evidence
 
-`crates/i2pr-daemon/src/destination_streaming.rs` is the local owner. The public trial has no remote destination configured. Historical Streaming passes (the closed destination roadmap, and the controlled mixed-router lanes) used a router the lab started. Those files are not this plan's evidence.
+`crates/i2pr-daemon/src/addressbook.rs` owns the book. `crates/i2pr-daemon/src/addressbook_fetch.rs` fetches only through an explicit loopback HTTP proxy. The public trial binds a non-loopback SSU2 address, and the service-tunnel owner refuses that bind, so an HTTP client tunnel is not the path for this run. `crates/i2pr-daemon/src/trial_destination.rs` is the in-process destination that passed Plan 586. That destination opens the stream. Historical Streaming passes used a router the lab started. Those files are not this plan's evidence. A clearnet copy of `hosts.txt` is the seed, not the retrieved page.
 
 ## 4. Invariants
 
-1. **The far destination is not ours.** Its hash is not the local destination from Plan 586. The operator names a hash or a base32 for the run, in the trial file, and the plan does not hardcode one in the library.
-2. **The far router is already operating.** Starting i2pd, Java I2P, or a second i2pr to host the destination is a stop.
-3. **The SYN goes through our tunnel.** A direct I2NP send to the destination's gateway router, skipping the tunnel, does not pass. The first hop of that tunnel is NTCP2.
-4. **The oracle is the stream, not the lookup.** A returned LeaseSet is necessary and is not sufficient. The pass is SYN, SYN-ACK, and one ACKed data packet.
-5. **Nothing is advertised.** No `caps=f`. `router.version` stays `0.9.62`. SAM stays loopback and off. The NAT bind is not published.
+1. **The subscription list is the one Java ships.** The trial overlay names the two `SubscriptionsBean` URLs. Empty means this run fetches nothing. The library hardcodes neither URL nor destination.
+2. **The seed is not the page.** The two matching lines from the pinned `hosts.txt` may be placed in an operator file outside git so the router can resolve the names. Vendoring that file, or committing either destination, is a stop. A clearnet GET of the page does not pass.
+3. **The page comes through our tunnel.** The request is an origin-form GET on a Streaming connection to the resolved destination. The first hop of that tunnel is NTCP2. A direct clearnet socket, a resolver, or an HTTP proxy to the indexer does not pass.
+4. **One retrieved page is enough.** Both shipped indexers are attempted. The pass is one HTTP 200 body with at least one valid hosts line. The evidence names which indexer answered, as `notbob` or `i2p-projekt`.
+5. **The book stays bounded.** At most 1000 valid lines from the page are ingested. A full mirror of the public book is not the pass.
+6. **Nothing is advertised.** No `caps=f`. `router.version` stays `0.9.62`. SAM, I2CP, the console, and service tunnels stay loopback and off. Transit stays off on this process. The NAT bind is not published. The loopback-only rule on the service-tunnel SSU2 owner is not weakened to make an HTTP proxy reach this bind.
 
 ## 5. Scope
 
 ### 5.1 In scope
 
-- A trial-only destination name, default empty. Empty means this run does not open a stream.
-- Lookup, SYN, SYN-ACK, one ACKed payload. The payload is a short fixed probe the plan defines, not an application session.
+- Optional `[addressbook]` subscriptions, a seed file, and an optional loopback proxy. Defaults empty. Subscriptions with the book disabled are a parse error.
+- Seeding only the hostnames those subscriptions name, into the router book.
+- One in-process GET per configured subscription, stopping after the first page that passes.
 - A checker and a sanitized evidence file. The tooling row lands with the script.
 
 ### 5.2 Out of scope
 
-- Hosting a service other people connect to.
-- SAM STREAM as the client. The call is in-process.
-- A general web client, an HTTP proxy, or the outproxy.
-- Retrying against a destination we stood up after a public destination refused the SYN.
+- Hosting an indexer.
+- SAM STREAM or an HTTP client tunnel as the client.
+- The outproxy, a general web client, or fetching `stats.i2p`.
+- Transit participation on the same process. Plan 588 is a later window.
+- Ingesting a hosts file larger than the book's existing entry cap.
 
 ### 5.3 Explicitly refused
 
-- Hardcoding a destination hash in `crates/`.
-- Treating a LeaseSet lookup as the stream.
-- Using Plan 243's or any earlier lab capture as this evidence.
+- A destination hash in `crates/` or in a fixture the test treats as the live indexer.
+- Copying `installer/resources/hosts.txt` into git.
+- Treating the seed file, or a clearnet download of it, as the retrieved page.
+- Removing the non-loopback refusal in the service-tunnel SSU2 owner.
+- Starting i2pd, Java I2P, or a second i2pr so the indexer answers.
 
 ## 6. Required production changes
 
-One optional trial key for the remote destination, empty by default. When it is set, the existing lookup and streaming owners run one connection and log `syn_sent`, `syn_ack`, and `data_acked` with the destination prefix and the first-hop transport. No new streaming message. No new dependency.
+`[addressbook]` gains `subscriptions`, `seed_file`, `proxy_host`, `proxy_port`, and `lookup_timeout_secs`. All default off. When subscriptions are set, the trial destination resolves each host from the router book, looks up the LeaseSet, and sends `GET {path}` with that host. It logs `indexer page retrieved` with the short indexer token, status, body size, valid-line count, an 8-character destination prefix, and the first-hop transport. A hop that is not NTCP2 is logged and is not that line. No new crate and no new dependency.
 
 ## 7. Work packages
 
-1. **WP1 — wait for Plan 586.**
-2. **WP2 — the trial key and the three log lines.**
-3. **WP3 — one run.** The operator chooses a destination that is already up. The plan does not name one in the library.
-4. **WP4 — the checker.** Requires all three stream facts, `transport=ntcp2`, `remote_is_local=0`, `second_router=0`.
+1. **WP1 — the book accepts the shipped URLs and a seed of those hosts only.**
+2. **WP2 — the trial destination retrieves one page and logs the sanitized line.**
+3. **WP3 — the checker.** Requires `page_retrieved=1`, `http_status=200`, `entries` at least 1, `first_hop_transport=ntcp2`, an 8-character prefix, and one of the two indexer tokens.
+4. **WP4 — one run.** The overlay enables the book, the two URLs, the seed file, and the trial destination. Transit stays off. The committed trial file stays unchanged.
 
 ## 8. Failure, cancellation, restart and contention semantics
 
-**Failure.** Lookup failure is `destination-not-found`. SYN without SYN-ACK is `stream-not-accepted`. SYN-ACK without an ACKed data packet is `data-not-acked`. Each is a blocked close of that kind. None of them authorizes hosting the destination ourselves.
+**Failure.** The book refusing the seed is `addressbook-inactive`. Subscriptions that match no seed line are `indexer-not-resolved`. No HTTP 200 with a valid hosts line is `page-not-retrieved`. A page whose first hop is not NTCP2 is `first-hop-not-ntcp2`. Each is a blocked close of that kind. None of them authorizes hosting the indexer or fetching the page on the clearnet.
 
-**Cancellation.** Shutdown aborts the stream. A late ACK does not count.
+**Cancellation.** Shutdown aborts the stream. Bytes that arrive after cancel do not count.
 
-**Restart.** One process per attempt. The remote destination is not restarted by us, because we do not run it.
+**Restart.** One process per attempt. The indexer is not restarted by us.
 
-**Contention.** One stream. It uses one outbound tunnel and does not resize the pool.
+**Contention.** One destination, one stream at a time. A quiet indexer is skipped. The pool is not resized.
 
 ## 9. Compatibility and migration
 
-No streaming wire change. An empty key preserves today's trial, which opens no stream. The remote peer sees an ordinary Streaming connection from a router it can reach.
+No Streaming wire change. An empty subscription list preserves today's trial, which opens no indexer stream. The committed trial file does not enable the book. The remote indexer sees an ordinary Streaming GET from a destination it can reach.
 
 ## 10. Required tests
 
-- An empty key opens no stream.
-- A configured key is parsed and is not written into a log in full: the log carries an 8-character prefix.
-- The predicate fails when SYN-ACK is missing.
-- The predicate fails when the remote hash equals the local destination hash.
+- A subscription URL that is not an `http(s)` `.i2p` host is rejected, and subscriptions with the book disabled are rejected.
+- A seed file installs only hostnames that match a configured subscription.
+- The HTTP view waits for a declared body, and a non-200 status does not keep that body.
+- The bounded copy keeps valid hosts lines and stops at the entry cap.
+- The request carries the subscription host and path.
+- The checker rejects a missing page, a non-NTCP2 hop, a URL, a full hash, and a LAN token.
 
 ## 11. Verification commands
 
 ```text
-cargo test --locked -p i2pr-daemon --lib destination_streaming -- --test-threads=1
-bash scripts/check-public-join-streaming-evidence.sh --self-test
+cargo test --locked -p i2pr-daemon --lib indexer_page -- --test-threads=1
+cargo test --locked -p i2pr-daemon --lib indexer_seed -- --test-threads=1
+cargo test --locked -p i2pr-daemon --lib addressbook_subscriptions_require -- --test-threads=1
+bash scripts/check-public-join-indexer-page-evidence.sh --self-test
 ```
 
-The checker is created in WP4. The live command is the public trial config with the destination key set for that run.
+The live command is one public-trial process with an uncommitted overlay. The seed file is outside the repository.
 
 ## 12. Documentation
 
-The trial README says the key names someone else's destination, the library does not contain one, and a refused connection is not fixed by hosting that destination locally. No inventory change.
+The trial README states that the committed file leaves the address book off, and that a run which fetches a subscription names the two shipped hosts in an overlay plus a seed file outside the tree. The tooling inventory gains the checker row. No inventory advertisement.
 
 ## 13. Acceptance criteria
 
-`lookup_returned=1`, `syn_sent=1`, `syn_ack=1`, `data_acked=1`, `transport=ntcp2`, `destination_prefix` 8 characters, `remote_is_local=0`, `second_router=0`, `sam_public=0`, `local_caps_f=0`, `shutdown=1`.
+`tier=ntcp2-indexer`, `page_retrieved=1`, `http_status=200`, `entries` at least 1, `body_bytes` at least 1, `first_hop_transport=ntcp2`, `indexer` of `notbob` or `i2p-projekt`, `destination_prefix` of 8 lowercase hex characters, `sam_listener=0`, `i2cp_listener=0`, `floodfill_enabled=0`, `local_caps_f=0`, `published_lan_host=0`, `second_router=0`, `shutdown=1`.
 
 ## 14. Stop conditions
 
 - Plan 586 has not passed.
-- The remote destination is a process this plan started.
-- The destination hash is committed in a crate or a fixture that the test treats as the live peer.
-- The probe is widened into an application protocol to make the ACK easier.
+- The indexer is a process this plan started.
+- A destination hash is committed in a crate or a fixture.
+- The pinned hosts file is vendored into git.
+- The service-tunnel loopback bind check is removed or bypassed.
+- Transit or `caps=f` is enabled on the process that fetches the page.
+- The clearnet seed download is written up as the retrieved page.
 
 ## 15. Closure evidence required
 
-Sanitized file. The full destination hash and the payload bytes stay out of the file. A blocked close names which of the three stream facts was missing and does not add a local destination as the remedy.
+One sanitized file under `docs/operations/public-trial/`. It names the indexer token and the counts above. It does not contain a URL, a full hash, the hosts body, or the seed. A blocked close names which acceptance fact was missing and does not add a local indexer as the remedy.
 
 ## 16. Handoff notes
 
-The owner is `crates/i2pr-daemon/src/destination_streaming.rs`. The lookup owner is the destination coordinator. Keep SAM out of the path.
+The fetch owner is `crates/i2pr-daemon/src/destination_streaming.rs` (`run_indexer_page`). The book owner is `crates/i2pr-daemon/src/addressbook.rs`. The trial owner is `crates/i2pr-daemon/src/trial_destination.rs`. Keep SAM and service tunnels out of the path. After a pass, Plan 588 is a separate process with transit on and this fetch off.

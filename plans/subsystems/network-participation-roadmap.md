@@ -409,7 +409,7 @@ already on the public network. Operating a second router does not pass.
 583 (passed) and 584 (passed; inbound ShortTunnelBuild, transit stayed off)
 583 → 585 (passed; exploratory tunnel, first hop NTCP2, peer that also publishes SSU2)
 585 → 586 (passed; destination LeaseSet stored and fetched on NTCP2)
-586 → 587 (registered; Streaming to a destination the operator names)
+586 → 587 (registered; a shipped indexer page retrieved from inside I2P)
 584 → 588 (blocked; 30 minutes, no inbound NTCP2 build)
 ```
 
@@ -498,7 +498,7 @@ Filenames keep global i2pr numbers.
 | 577 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/577-a-confirmed-peer-test-publishes-the-external-host.md` | `plans/closure/network-participation/577-status.md` | Capability. The peer-test request names `ssu2.external_ipv4` when that key is set, and a matching global observation installs it. The 2026-12-09 runs never logged `confirmed_external_installed`. No publish evidence file. Does not close Plan 572 or Plan 574. Does not block Plans 583–588. **Advertises nothing.** |
 | 585 | passed | `passed-exploratory-tunnel-first-hop-on-ntcp2` | `plans/implementation/network-participation/585-an-exploratory-tunnel-goes-out-on-ntcp2.md` | `plans/closure/network-participation/585-status.md` | Capability. ADR 0049. One 2026-12-09 run. Peer `9ecf3154` accepted the first hop on NTCP2 and the tunnel installed. The peer also publishes SSU2. `exploration_enabled` stays default-off. **Advertises nothing.** |
 | 586 | passed | `passed-destination-leaseset-returns-over-ntcp2` | `plans/implementation/network-participation/586-a-destination-leaseset-returns-over-ntcp2.md` | `plans/closure/network-participation/586-status.md` | Capability, closed. One manual run on 2026-12-09. Store first hop `a525c37a` on NTCP2. Fetch floodfill `b95aca60`. Destination prefix `a2133502`. Floodfill participation stayed off. **Advertises nothing.** |
-| 587 | registered | `registered-a-stream-to-a-destination-already-on-the-network` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability. Plan 586 passed. The live run waits for the operator to name the remote destination. SYN, SYN-ACK, and one ACKed data packet. The library does not hardcode that destination, and this plan does not host it. **Advertises nothing.** |
+| 587 | registered | `registered-indexer-page-from-a-shipped-subscription` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability. Plan 586 passed. The run resolves `notbob.i2p` or `i2p-projekt.i2p`, the subscriptions Java I2P 2.13.0 ships, and retrieves that hosts page through an NTCP2 tunnel. The library hardcodes neither destination. A clearnet hosts file is the seed, not the page. Transit stays off on this process. **Advertises nothing.** |
 | 588 | blocked | `blocked-no-unsolicited-build` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | `plans/closure/network-participation/588-status.md` | Capability. One 30-minute run on 2026-12-09 with participation on. No inbound NTCP2 session, so no accepted build and no forwarded tunnel cell. The 05:28Z ShortTunnelBuild is Plan 584. Starting a router to send the build is a stop. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
