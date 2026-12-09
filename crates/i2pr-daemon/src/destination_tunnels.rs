@@ -1654,6 +1654,24 @@ impl DestinationTunnelCoordinator {
         Ok(())
     }
 
+    /// Reports whether one pending lookup has reached its deadline.
+    pub fn lookup_deadline_reached(&self, request_id: u64) -> bool {
+        self.pending
+            .get(&request_id)
+            .is_some_and(|pending| pending.deadline_ms <= self.now_ms)
+    }
+
+    /// Moves one pending lookup's deadline one window past the coordinator
+    /// clock so this tick's expiry does not drop it. The caller still has
+    /// to rotate or cancel. Unknown ids are left alone.
+    pub fn defer_lookup_deadline(&mut self, request_id: u64) -> bool {
+        let Some(pending) = self.pending.get_mut(&request_id) else {
+            return false;
+        };
+        pending.deadline_ms = self.now_ms.saturating_add(DEFAULT_LEASE_LOOKUP_DEADLINE_MS);
+        true
+    }
+
     /// Expires pending lookups past their deadlines. Expired entries
     /// are removed and reported; they never spin.
     pub fn expire_lookups(&mut self) -> Vec<u64> {

@@ -611,6 +611,68 @@ fn lookup_deadline_expires_honestly() {
 }
 
 #[test]
+fn deferred_lookup_survives_the_tick_and_still_rotates() {
+    let mut coord = coordinator();
+    let first = router_bundle(0xD082);
+    bootstrap_floodfill(&mut coord, &first, NOW_MS);
+    let second = router_bundle(0xD083);
+    bootstrap_floodfill(&mut coord, &second, NOW_MS);
+    let target = destination_hash(0x38);
+    let routing_key = router_hash_from_destination(target);
+    let (request_id, first_action) = coord
+        .begin_lease_lookup(target, &routing_key, reply_path())
+        .expect("send");
+    let first_peer = first_action.send_peer().expect("first peer");
+    coord.advance_time(NOW_MS + 60_000);
+    assert!(coord.lookup_deadline_reached(request_id));
+    assert!(coord.defer_lookup_deadline(request_id));
+    assert!(coord.expire_lookups().is_empty());
+    assert_eq!(coord.pending_len(), 1);
+    let second_action = coord
+        .advance_lease_lookup_after_timeout(request_id, &routing_key)
+        .expect("same lookup rotates");
+    let second_peer = second_action.send_peer().expect("second peer");
+    assert_ne!(first_peer, second_peer);
+}
+
+#[test]
+fn search_reply_suggestion_is_the_next_lease_lookup_peer() {
+    let mut coord = coordinator();
+    let floodfill = router_bundle(0xD084);
+    bootstrap_floodfill(&mut coord, &floodfill, NOW_MS);
+    let other = router_bundle(0xD085);
+    bootstrap_floodfill(&mut coord, &other, NOW_MS);
+    let identity = destination_identity(0xD086);
+    let target = identity.id().as_netdb_key();
+    let routing_key = router_hash_from_destination(target);
+    let (request_id, _action) = coord
+        .begin_lease_lookup(target, &routing_key, reply_path())
+        .expect("send");
+    let suggestion = Hash::from_bytes([0xABu8; 32]);
+    let reply = i2pr_proto::DatabaseSearchReplyMessage {
+        key: Hash::from_bytes(*routing_key.as_bytes()),
+        peer_hashes: vec![suggestion],
+        from: Hash::from_bytes([0x02u8; 32]),
+    };
+    let envelope = I2npMessage::new_standard(
+        0xD087,
+        Date::from_millis(NOW_MS),
+        I2npBody::DatabaseSearchReply(reply),
+    )
+    .expect("envelope");
+    coord
+        .ingest_search_reply(request_id, &envelope)
+        .expect("search reply");
+    let next = coord
+        .advance_lease_lookup_after_timeout(request_id, &routing_key)
+        .expect("follow the suggestion");
+    assert_eq!(
+        next.send_peer().expect("peer"),
+        RouterHash::from_hash(suggestion)
+    );
+}
+
+#[test]
 fn lookup_cancellation_frees_slot() {
     let mut coord = coordinator();
     let floodfill = router_bundle(0xD090);

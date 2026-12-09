@@ -640,6 +640,12 @@ impl RouterInfoLookup {
                 }
             }
         };
+        // A search reply names closer peers. Those hashes lead the next
+        // attempt so the peer budget follows the walk. A suggestion is a
+        // hash to query, not a stored record: the flat store remains the
+        // authority for which advertiser a preference may promote. The
+        // per-lookup peer budget still caps how many of either kind are asked.
+        let candidates = with_suggestion_prefix(&state, candidates);
         let outcome = self.advance_attempt(state, &candidates);
         self.handle_start_outcome(outcome, active_id)
     }
@@ -685,6 +691,29 @@ impl RouterInfoLookup {
 }
 
 // Internal helpers --------------------------------------------------
+
+/// Puts unqueried search-reply suggestions ahead of the store selection.
+///
+/// An empty suggestion list returns `selected` unchanged, so a lookup
+/// that has not yet heard a reply keeps the store's order.
+fn with_suggestion_prefix(state: &ActiveLookup, selected: Vec<RouterHash>) -> Vec<RouterHash> {
+    if state.suggestions.is_empty() {
+        return selected;
+    }
+    let mut ordered = Vec::with_capacity(state.suggestions.len().saturating_add(selected.len()));
+    for key in state.suggestions.iter().copied() {
+        if state.queried.contains(&key) || state.excluded.contains(&key) || ordered.contains(&key) {
+            continue;
+        }
+        ordered.push(key);
+    }
+    for key in selected {
+        if !ordered.contains(&key) {
+            ordered.push(key);
+        }
+    }
+    ordered
+}
 
 enum AdvanceOutcome {
     Attempt(RouterHash, DatabaseLookupMessage),
@@ -1838,6 +1867,53 @@ mod tests {
         assert_eq!(
             peer, second_key,
             "a peer ingested during the lookup must still be queried"
+        );
+    }
+
+    #[test]
+    fn a_search_reply_suggestion_is_asked_before_the_remaining_store() {
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x70B);
+        let second = bundle(0x70C);
+        store.insert(floodfill(&first, 1));
+        store.insert(floodfill(&second, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let second_key = router_hash(second.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x76, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start(&store, lookup_id, &routing_key);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert!(peer == first_key || peer == second_key);
+
+        let suggestion = RouterHash::from_bytes([0xABu8; 32]);
+        let reply = DatabaseSearchReplyMessage {
+            key: i2pr_proto::Hash::from_bytes(*target.as_bytes()),
+            peer_hashes: vec![i2pr_proto::Hash::from_bytes(*suggestion.as_bytes())],
+            from: i2pr_proto::Hash::from_bytes(*peer.as_bytes()),
+        };
+        let policy = LookupPolicy::default();
+        handle_search_reply(
+            &mut lookup,
+            lookup_id,
+            &reply,
+            policy.max_suggested_hashes(),
+            policy.suggested_hash_limit(),
+        )
+        .expect("search reply");
+
+        let action = match lookup.advance_after_reply(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { peer, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_eq!(
+            peer, suggestion,
+            "the peer a search reply named must be asked before the rest of the store"
         );
     }
 

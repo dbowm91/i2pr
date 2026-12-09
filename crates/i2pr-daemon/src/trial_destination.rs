@@ -161,7 +161,10 @@ pub(crate) struct TrialDestinationRunner {
     probe_lookup_id: Option<u64>,
     probe_remote: Option<DestinationHash>,
     probe_lookup_completed: bool,
-    probe_lookup_retry: bool,
+    /// The pending indexer lookup reached its deadline and should rotate
+    /// on the same request id. A fresh lookup would ask the closest local
+    /// floodfill again and drop the peers a search reply already named.
+    probe_lookup_due: bool,
     probe_search_replies: Vec<Vec<u8>>,
     probe_garlic: Vec<Vec<u8>>,
 }
@@ -247,7 +250,7 @@ impl TrialDestinationRunner {
             probe_lookup_id: None,
             probe_remote: None,
             probe_lookup_completed: false,
-            probe_lookup_retry: false,
+            probe_lookup_due: false,
             probe_search_replies: Vec::new(),
             probe_garlic: Vec::new(),
         })
@@ -258,6 +261,13 @@ impl TrialDestinationRunner {
         let expired = {
             let mut coord = self.destination_coordinator.lock().await;
             coord.advance_time(now_ms);
+            if let Some(lookup_id) = self.probe_lookup_id
+                && !self.probe_lookup_completed
+                && coord.lookup_deadline_reached(lookup_id)
+                && coord.defer_lookup_deadline(lookup_id)
+            {
+                self.probe_lookup_due = true;
+            }
             coord.expire_lookups()
         };
         if let Some(lookup_id) = self.probe_lookup_id
@@ -265,7 +275,8 @@ impl TrialDestinationRunner {
             && expired.contains(&lookup_id)
         {
             self.probe_lookup_id = None;
-            self.probe_lookup_retry = true;
+            self.probe_lookup_due = false;
+            tracing::info!("indexer lookup stopped");
         }
         self.build_coordinator.advance_time(now_ms);
         let _ = self.peer_reconcile.run(now_ms).await;
@@ -828,13 +839,13 @@ impl TrialDestinationRunner {
         }
         self.probe_remote = None;
         self.probe_lookup_completed = false;
-        self.probe_lookup_retry = false;
+        self.probe_lookup_due = false;
         self.probe_search_replies.clear();
         self.probe_garlic.clear();
     }
 
-    fn take_probe_lookup_retry(&mut self) -> bool {
-        std::mem::take(&mut self.probe_lookup_retry)
+    fn take_probe_lookup_due(&mut self) -> bool {
+        std::mem::take(&mut self.probe_lookup_due)
     }
 
     fn take_probe_search_replies(&mut self) -> Vec<Vec<u8>> {
@@ -1043,8 +1054,8 @@ impl TrialDestinationRunner {
         true
     }
 
-    /// Asks the next floodfill after a search reply. A single refusal is not
-    /// the end of the lookup; the state machine skips peers it already asked.
+    /// Asks the next peer after a search reply. The reply's closer hashes
+    /// lead that choice. A single refusal is not the end of the lookup.
     async fn continue_probe_after_search_reply(
         &mut self,
         bridge: &SamDestinationHandle,
@@ -1072,6 +1083,39 @@ impl TrialDestinationRunner {
         let Some(step) = step else {
             return;
         };
+        self.finish_probe_lookup_step(bridge, delivery, remote, step, true)
+            .await;
+    }
+
+    /// Asks the next peer after a silent attempt, on the same request id.
+    async fn rotate_probe_after_silence(
+        &mut self,
+        bridge: &SamDestinationHandle,
+        delivery: &RouterDeliveryService,
+    ) {
+        let Some(lookup_id) = self.probe_lookup_id else {
+            return;
+        };
+        let Some(remote) = self.probe_remote else {
+            return;
+        };
+        let routing_key = router_hash_from_destination(remote);
+        let step = {
+            let mut coord = self.destination_coordinator.lock().await;
+            coord.advance_lease_lookup_after_timeout(lookup_id, &routing_key)
+        };
+        self.finish_probe_lookup_step(bridge, delivery, remote, step, false)
+            .await;
+    }
+
+    async fn finish_probe_lookup_step(
+        &mut self,
+        bridge: &SamDestinationHandle,
+        delivery: &RouterDeliveryService,
+        remote: DestinationHash,
+        step: Result<LookupAction, DestinationTunnelError>,
+        after_reply: bool,
+    ) {
         let action = match step {
             Ok(action) => action,
             Err(_) => {
@@ -1119,11 +1163,19 @@ impl TrialDestinationRunner {
         if deliver_dispatch_with_ticket(delivery, &dispatch, &self.cancellation).is_none() {
             return;
         }
-        tracing::info!(
-            destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
-            message_id,
-            "indexer lookup continued after search reply"
-        );
+        if after_reply {
+            tracing::info!(
+                destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+                message_id,
+                "indexer lookup continued after search reply"
+            );
+        } else {
+            tracing::info!(
+                destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+                message_id,
+                "indexer lookup continued after silence"
+            );
+        }
     }
 
     async fn probe_lease_if_ready(&self, remote: DestinationHash) -> Option<ValidatedLeaseSet2> {
@@ -1379,22 +1431,26 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
 
     async fn advance(&mut self, _local_destination_id: DestinationId) -> StreamProbeAdvance {
         let mut lookup_fulfilled = false;
-        let (retry, replies) = {
+        let (due, replies) = {
             let mut runner = self.runner.lock().await;
             (
-                runner.take_probe_lookup_retry(),
+                runner.take_probe_lookup_due(),
                 runner.take_probe_search_replies(),
             )
         };
-        if retry {
-            self.lookup_started = false;
-        } else {
-            for reply in &replies {
-                let mut runner = self.runner.lock().await;
-                runner
-                    .continue_probe_after_search_reply(&self.bridge, &self.delivery, reply)
-                    .await;
-            }
+        let mut followed_reply = false;
+        for reply in &replies {
+            let mut runner = self.runner.lock().await;
+            runner
+                .continue_probe_after_search_reply(&self.bridge, &self.delivery, reply)
+                .await;
+            followed_reply = true;
+        }
+        if due && !followed_reply {
+            let mut runner = self.runner.lock().await;
+            runner
+                .rotate_probe_after_silence(&self.bridge, &self.delivery)
+                .await;
         }
         if self.want_lookup && !self.lookup_started {
             let mut runner = self.runner.lock().await;
