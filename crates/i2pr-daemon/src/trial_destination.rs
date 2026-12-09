@@ -16,6 +16,8 @@ use i2pr_client::{
 };
 use i2pr_crypto::OsRng;
 use i2pr_netdb::{
+    DEFAULT_MAX_CANDIDATES_CONSIDERED, DEFAULT_MAX_SUGGESTED_HASHES,
+    DEFAULT_PER_ATTEMPT_DEADLINE_MS, DEFAULT_SUGGESTED_HASH_LIMIT, DEFAULT_TOTAL_DEADLINE_MS,
     DestinationHash, LeaseSet2ValidationContext, LookupAction, LookupPolicy, RouterHash,
     RouterInfoStoreConfig, ValidatedLeaseSet2, router_hash_from_destination,
 };
@@ -177,6 +179,23 @@ pub(crate) struct TrialProbeLaunch {
     local_id: DestinationId,
 }
 
+/// LeaseSet walk for the trial destination.
+///
+/// The shared default stops after eight peers. A public LeaseSet lookup is
+/// still receiving closer hashes at that point, so this walk may use every
+/// candidate the selector is allowed to hold.
+fn trial_lookup_policy() -> LookupPolicy {
+    LookupPolicy::new(
+        DEFAULT_MAX_CANDIDATES_CONSIDERED,
+        DEFAULT_MAX_CANDIDATES_CONSIDERED,
+        DEFAULT_MAX_SUGGESTED_HASHES,
+        DEFAULT_SUGGESTED_HASH_LIMIT,
+        DEFAULT_TOTAL_DEADLINE_MS,
+        DEFAULT_PER_ATTEMPT_DEADLINE_MS,
+    )
+    .expect("trial lookup policy fits the candidate ceiling")
+}
+
 /// Material for one in-process indexer page fetch.
 pub(crate) struct IndexerFetchLaunch {
     bridge: SamDestinationHandle,
@@ -196,7 +215,7 @@ impl TrialDestinationRunner {
         let identity = Arc::new(load_or_create_identity(&spec.data_dir, &spec.service_id)?);
         let destination_hash = identity.id().as_netdb_key();
         let destination_coordinator = Arc::new(Mutex::new(DestinationTunnelCoordinator::new(
-            LookupPolicy::default(),
+            trial_lookup_policy(),
             spec.router_info_store_config,
         )));
         let peer_reconcile = PeerReconcile::new(
@@ -1043,8 +1062,12 @@ impl TrialDestinationRunner {
             let _ = coord.cancel_lookup(lookup_id);
             return false;
         }
+        let asked = action
+            .send_peer()
+            .map(|peer| crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()));
         tracing::info!(
             destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+            peer_prefix = asked.as_deref().unwrap_or("none"),
             message_id,
             "indexer lookup sent"
         );
@@ -1163,15 +1186,20 @@ impl TrialDestinationRunner {
         if deliver_dispatch_with_ticket(delivery, &dispatch, &self.cancellation).is_none() {
             return;
         }
+        let asked = action
+            .send_peer()
+            .map(|peer| crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()));
         if after_reply {
             tracing::info!(
                 destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+                peer_prefix = asked.as_deref().unwrap_or("none"),
                 message_id,
                 "indexer lookup continued after search reply"
             );
         } else {
             tracing::info!(
                 destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+                peer_prefix = asked.as_deref().unwrap_or("none"),
                 message_id,
                 "indexer lookup continued after silence"
             );
@@ -1781,6 +1809,16 @@ mod tests {
         assert_eq!(unique.len(), ids.len());
         assert_ne!(first.terminal_message, first.outer_message);
         assert_ne!(second.terminal_message, second.outer_message);
+    }
+
+    #[test]
+    fn trial_lookup_walks_past_the_default_peer_budget() {
+        let policy = super::trial_lookup_policy();
+        assert!(policy.max_peers_per_lookup() > LookupPolicy::default().max_peers_per_lookup());
+        assert_eq!(
+            policy.max_peers_per_lookup(),
+            policy.max_candidates_considered()
+        );
     }
 
     #[test]

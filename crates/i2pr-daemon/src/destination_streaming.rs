@@ -266,7 +266,7 @@ fn send_stream_bytes(
     })
 }
 
-const INDEXER_FETCH_DEADLINE: Duration = Duration::from_secs(120);
+const INDEXER_FETCH_DEADLINE: Duration = Duration::from_secs(180);
 const INDEXER_RESPONSE_IDLE: Duration = Duration::from_secs(2);
 
 /// Opens one stream to an address-book indexer and reads its subscription page.

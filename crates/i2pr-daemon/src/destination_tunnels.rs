@@ -1661,14 +1661,16 @@ impl DestinationTunnelCoordinator {
             .is_some_and(|pending| pending.deadline_ms <= self.now_ms)
     }
 
-    /// Moves one pending lookup's deadline one window past the coordinator
-    /// clock so this tick's expiry does not drop it. The caller still has
-    /// to rotate or cancel. Unknown ids are left alone.
+    /// Keeps one pending lookup from being dropped on this tick.
+    ///
+    /// The deadline moves one millisecond past the coordinator clock. The
+    /// caller rotates or cancels, and the rotation sets the next full
+    /// window. Unknown ids are left alone.
     pub fn defer_lookup_deadline(&mut self, request_id: u64) -> bool {
         let Some(pending) = self.pending.get_mut(&request_id) else {
             return false;
         };
-        pending.deadline_ms = self.now_ms.saturating_add(DEFAULT_LEASE_LOOKUP_DEADLINE_MS);
+        pending.deadline_ms = self.now_ms.saturating_add(1);
         true
     }
 
