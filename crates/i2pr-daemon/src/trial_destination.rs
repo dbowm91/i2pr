@@ -161,6 +161,8 @@ pub(crate) struct TrialDestinationRunner {
     probe_lookup_id: Option<u64>,
     probe_remote: Option<DestinationHash>,
     probe_lookup_completed: bool,
+    probe_lookup_retry: bool,
+    probe_search_replies: Vec<Vec<u8>>,
     probe_garlic: Vec<Vec<u8>>,
 }
 
@@ -245,6 +247,8 @@ impl TrialDestinationRunner {
             probe_lookup_id: None,
             probe_remote: None,
             probe_lookup_completed: false,
+            probe_lookup_retry: false,
+            probe_search_replies: Vec::new(),
             probe_garlic: Vec::new(),
         })
     }
@@ -256,6 +260,13 @@ impl TrialDestinationRunner {
             coord.advance_time(now_ms);
             coord.expire_lookups()
         };
+        if let Some(lookup_id) = self.probe_lookup_id
+            && !self.probe_lookup_completed
+            && expired.contains(&lookup_id)
+        {
+            self.probe_lookup_id = None;
+            self.probe_lookup_retry = true;
+        }
         self.build_coordinator.advance_time(now_ms);
         let _ = self.peer_reconcile.run(now_ms).await;
         for outcome in self.build_coordinator.expire_pending() {
@@ -751,7 +762,7 @@ impl TrialDestinationRunner {
                         .await;
                 }
             }
-            InboundDispatchOutcome::DatabaseSearchReplyComplete { .. } => {
+            InboundDispatchOutcome::DatabaseSearchReplyComplete { bytes } => {
                 if let TrialPhase::LookingUp { lookup_id } = self.phase
                     && lookup_id != u64::MAX
                 {
@@ -764,6 +775,12 @@ impl TrialDestinationRunner {
                         lookup_id: u64::MAX,
                     };
                     self.build_retry_after_ms = 0;
+                }
+                if self.probe_lookup_id.is_some()
+                    && !self.probe_lookup_completed
+                    && self.probe_search_replies.len() < 8
+                {
+                    self.probe_search_replies.push(bytes);
                 }
             }
             InboundDispatchOutcome::GarlicComplete { bytes }
@@ -811,7 +828,17 @@ impl TrialDestinationRunner {
         }
         self.probe_remote = None;
         self.probe_lookup_completed = false;
+        self.probe_lookup_retry = false;
+        self.probe_search_replies.clear();
         self.probe_garlic.clear();
+    }
+
+    fn take_probe_lookup_retry(&mut self) -> bool {
+        std::mem::take(&mut self.probe_lookup_retry)
+    }
+
+    fn take_probe_search_replies(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.probe_search_replies)
     }
 
     fn resolve_indexer_targets(&self) -> Vec<crate::indexer_page::IndexerPageTarget> {
@@ -1005,10 +1032,98 @@ impl TrialDestinationRunner {
             let _ = coord.cancel_lookup(lookup_id);
             return false;
         }
+        tracing::info!(
+            destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+            message_id,
+            "indexer lookup sent"
+        );
         self.probe_lookup_id = Some(lookup_id);
         self.probe_remote = Some(remote);
         self.probe_lookup_completed = false;
         true
+    }
+
+    /// Asks the next floodfill after a search reply. A single refusal is not
+    /// the end of the lookup; the state machine skips peers it already asked.
+    async fn continue_probe_after_search_reply(
+        &mut self,
+        bridge: &SamDestinationHandle,
+        delivery: &RouterDeliveryService,
+        bytes: &[u8],
+    ) {
+        let Some(lookup_id) = self.probe_lookup_id else {
+            return;
+        };
+        let Some(remote) = self.probe_remote else {
+            return;
+        };
+        let Ok(envelope) = I2npMessage::decode_standard(bytes, MAX_I2NP_PAYLOAD_SIZE) else {
+            return;
+        };
+        let routing_key = router_hash_from_destination(remote);
+        let step = {
+            let mut coord = self.destination_coordinator.lock().await;
+            if coord.ingest_search_reply(lookup_id, &envelope).is_err() {
+                None
+            } else {
+                Some(coord.advance_lease_lookup_after_timeout(lookup_id, &routing_key))
+            }
+        };
+        let Some(step) = step else {
+            return;
+        };
+        let action = match step {
+            Ok(action) => action,
+            Err(_) => {
+                self.probe_lookup_id = None;
+                tracing::info!(
+                    destination_prefix =
+                        %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+                    "indexer lookup stopped"
+                );
+                return;
+            }
+        };
+        let LookupAction::SendDatabaselookup { .. } = &action else {
+            self.probe_lookup_id = None;
+            return;
+        };
+        let now_ms = wall_ms();
+        let Ok(deadline) = Deadline::new(TUNNEL_DEADLINE) else {
+            return;
+        };
+        let message_id = self.next_probe_lookup_message;
+        self.next_probe_lookup_message = self.next_probe_lookup_message.wrapping_add(1);
+        let dispatch = {
+            let coord = self.destination_coordinator.lock().await;
+            let rng = &mut self.rng;
+            bridge.with(|local| {
+                let role = local.router_outbound_role_ref(now_ms)?;
+                coord
+                    .compose_lookup_via_tunnel(
+                        &action,
+                        role.role(),
+                        message_id,
+                        now_ms.saturating_add(60_000),
+                        deadline,
+                        rng,
+                        now_ms,
+                    )
+                    .ok()
+                    .map(|(dispatch, _proof)| dispatch)
+            })
+        };
+        let Some(dispatch) = dispatch else {
+            return;
+        };
+        if deliver_dispatch_with_ticket(delivery, &dispatch, &self.cancellation).is_none() {
+            return;
+        }
+        tracing::info!(
+            destination_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(remote.as_bytes()),
+            message_id,
+            "indexer lookup continued after search reply"
+        );
     }
 
     async fn probe_lease_if_ready(&self, remote: DestinationHash) -> Option<ValidatedLeaseSet2> {
@@ -1264,6 +1379,23 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
 
     async fn advance(&mut self, _local_destination_id: DestinationId) -> StreamProbeAdvance {
         let mut lookup_fulfilled = false;
+        let (retry, replies) = {
+            let mut runner = self.runner.lock().await;
+            (
+                runner.take_probe_lookup_retry(),
+                runner.take_probe_search_replies(),
+            )
+        };
+        if retry {
+            self.lookup_started = false;
+        } else {
+            for reply in &replies {
+                let mut runner = self.runner.lock().await;
+                runner
+                    .continue_probe_after_search_reply(&self.bridge, &self.delivery, reply)
+                    .await;
+            }
+        }
         if self.want_lookup && !self.lookup_started {
             let mut runner = self.runner.lock().await;
             if runner

@@ -289,8 +289,13 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
     if stream_probe_refuses_local_destination(target.destination, local_destination_hash)
         || !delivery.router_material_ready()
     {
+        tracing::info!(
+            indexer = %target.label,
+            "indexer page fetch had no local tunnel"
+        );
         return None;
     }
+    tracing::info!(indexer = %target.label, "indexer page fetch opening");
     let remote_hash = target.destination;
     let remote_prefix = crate::ntcp2_inbound_log::peer_hash_prefix(target.destination.as_bytes());
     if !delivery.remote_lease_available(remote_hash) {
