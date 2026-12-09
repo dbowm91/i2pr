@@ -113,5 +113,5 @@ in the window were peers `0a2fbb22` and `18dab25d`, not the lookup peer. The
 admitted NTCP2 set was 76 records, all of which also had a direct SSU2
 address, so `ntcp2_only_routers` stayed 0; one further record had no
 dialable host and was not attempted. The sanitized record is
-`ntcp2-first-2026-12-09.txt`. An NTCP2-only peer is not required when the
-admitted set has none and a dual-address peer answers on NTCP2.
+`ntcp2-first-2026-12-09.txt`. A peer that publishes both transports is a
+normal pass. An NTCP2-only peer is not required.

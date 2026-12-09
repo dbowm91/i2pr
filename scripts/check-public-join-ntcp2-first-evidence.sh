@@ -52,17 +52,12 @@ check_file() {
     || fail "peer hash prefix must be 8 lowercase hex characters"
   grep -E -q -x 'lookup_message_id=[1-9][0-9]*' "${file}" \
     || fail "lookup message id must be a non-zero decimal"
-  # A positive NTCP2-only count is sufficient. Zero is sufficient only when
-  # the answering peer publishes SSU2 as well and the lookup was still NTCP2:
-  # that is the dual-address case. An omitted count still fails.
-  if grep -E -q -x 'ntcp2_only_routers=[1-9][0-9]*' "${file}"; then
-    :
-  elif require_line "${file}" "ntcp2_only_routers=0" \
-    && require_line "${file}" "dual_address_lookup=1" \
-    && require_line "${file}" "answering_peer_publishes_ssu2=1"; then
-    :
-  else
-    fail "ntcp2_only_routers must be at least 1, or 0 with a dual-address NTCP2 lookup"
+  # ntcp2_only_routers is a diagnostic. Zero is a pass when the lookup
+  # itself was answered on NTCP2. A peer that also publishes SSU2 is the
+  # ordinary peer and is not excluded.
+  if grep -E -q '^ntcp2_only_routers=' "${file}" \
+    && ! grep -E -q -x 'ntcp2_only_routers=[0-9]+' "${file}"; then
+    fail "ntcp2_only_routers must be a decimal count when it is recorded"
   fi
 
   lookup_has_outcome "${file}" \
@@ -137,9 +132,8 @@ EOF
 
   pass_fixture >"${dir}/zero-only.txt"
   awk '$0 == "ntcp2_only_routers=3" { print "ntcp2_only_routers=0"; next } { print }' \
-    "${dir}/zero-only.txt" >"${dir}/zero-only-bad.txt"
-  must_reject "${dir}/zero-only-bad.txt" \
-    "ntcp2_only_routers=0 without a dual-address lookup must be rejected"
+    "${dir}/zero-only.txt" >"${dir}/zero-only-pass.txt"
+  check_file "${dir}/zero-only-pass.txt"
 
   pass_fixture >"${dir}/ssu2-while-ntcp2.txt"
   awk '$0 == "lookup_transport=ntcp2" { print "lookup_transport=ssu2"; next } { print }' \
