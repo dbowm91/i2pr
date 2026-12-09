@@ -133,3 +133,12 @@ fetched it from floodfill `b95aca60`. The destination prefix was
 not public listeners. The sanitized record is
 `ntcp2-leaseset-2026-12-09.txt`. The destination is created inside this
 process. The run does not advertise NTCP2.
+
+A later process, 05:58Z to 06:29Z, turned transit participation on for
+that process only. The committed trial file still leaves participation
+off. The published NTCP2 address was the declared external host, and
+floodfill `20ba3fe7` accepted the record. No inbound NTCP2 session
+arrived, so no unsolicited build was accepted and no tunnel cell was
+forwarded. The creator would have to be a router already on the
+network. A quiet window is a blocked result. No second router was
+started to send the build. The run does not advertise NTCP2.
