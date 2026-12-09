@@ -26,6 +26,15 @@ advertise = false
 peer_pool = true
 peer_test = true
 
+[transport.ntcp2]
+enabled = true
+qualification_profile = "controlled_loopback"
+public_bind = true
+public_dial = true
+publish_bound_address = false
+listen_port = 17654
+bind_address = "192.168.182.143"
+
 [reseed]
 enabled = true
 max_sources = 16

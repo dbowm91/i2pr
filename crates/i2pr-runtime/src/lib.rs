@@ -52,6 +52,7 @@ pub use graph::{
     RestartPolicy, RestartPolicyError, ServiceFuture, ServiceGraph, ServiceGraphBuilder,
     ServiceResult, ServiceSpec,
 };
+pub use i2pr_transport_ntcp2::Ntcp2RouterAddress;
 pub use ntcp2_data_oracle::{
     BOUNDED_STEP_BUDGET, DataOracleError, DataOracleError as DataOracle, MatchedTarget,
     ORACLE_MAX_BLOCKS, ORACLE_MAX_FRAMES, ORACLE_MAX_NON_TARGET_I2NP, ORACLE_MAX_PLAINTEXT_BYTES,

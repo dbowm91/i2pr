@@ -411,6 +411,7 @@ fn a_retry_does_not_move_the_publication_period() {
         i2pr_daemon::router_info_publication::RouterInfoPublicationOutcome::Published {
             targets: 3,
             accepted: 3,
+            floodfill_prefix: None,
         },
     );
     assert_eq!(

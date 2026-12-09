@@ -247,7 +247,7 @@ async fn the_router_publishes_no_address_when_the_opt_in_is_off() {
     let now = now_ms();
     let installed = fixture.install_plain(now);
     let owner = SelfPublicationOwner::new(false);
-    let outcome = owner.refresh(&fixture.bundle, fixture.handle.service(), now);
+    let outcome = owner.refresh(&fixture.bundle, fixture.handle.service(), None, now);
     assert_eq!(
         outcome,
         SelfPublicationOutcome::Disabled,

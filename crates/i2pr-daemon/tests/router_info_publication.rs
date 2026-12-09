@@ -177,6 +177,7 @@ fn a_record_without_a_direct_address_waits_ten_seconds_and_then_returns_to_the_p
         RouterInfoPublicationOutcome::Published {
             targets: 3,
             accepted: 3,
+            floodfill_prefix: None,
         },
     );
     assert!(
@@ -251,6 +252,7 @@ fn a_publication_is_due_exactly_one_period_after_the_last_attempt() {
         RouterInfoPublicationOutcome::Published {
             targets: 3,
             accepted: 3,
+            floodfill_prefix: None,
         },
     );
     assert!(
@@ -274,10 +276,14 @@ fn every_outcome_is_counted_by_its_own_reason() {
         RouterInfoPublicationOutcome::Published {
             targets: 3,
             accepted: 2,
+            floodfill_prefix: None,
         },
         RouterInfoPublicationOutcome::RefusedNoLocalRecord,
         RouterInfoPublicationOutcome::RefusedNoTarget,
-        RouterInfoPublicationOutcome::DeliveryRefused { targets: 3 },
+        RouterInfoPublicationOutcome::DeliveryRefused {
+            targets: 3,
+            floodfill_prefix: None,
+        },
         RouterInfoPublicationOutcome::Cancelled,
     ];
     for (index, outcome) in outcomes.iter().enumerate() {
@@ -310,7 +316,8 @@ fn a_refused_publication_is_never_counted_as_a_publication() {
     assert!(
         RouterInfoPublicationOutcome::Published {
             targets: 1,
-            accepted: 1
+            accepted: 1,
+            floodfill_prefix: None,
         }
         .is_published(),
         "a publication that reached a peer is a publication"
@@ -384,5 +391,95 @@ fn a_floodfill_that_publishes_no_version_is_never_a_target() {
     assert!(
         !targets.contains(&unversioned_hash),
         "a floodfill that publishes no version must never be a target"
+    );
+}
+
+#[test]
+fn a_confirmed_external_ssu2_host_leaves_the_direct_address_wait() {
+    let mut schedule = RouterInfoPublicationSchedule::new(PUBLICATION_INTERVAL_MS);
+    schedule.note_awaiting_direct_address(T0);
+    let signer = bundle(LOCAL_SEED);
+    let external = signer
+        .sign_router_info(
+            Date::from_millis(T0),
+            vec![
+                RouterAddress::new(
+                    10,
+                    Date::from_millis(9_999_999_999_999),
+                    "SSU2".to_owned(),
+                    Mapping::from_entries(vec![
+                        ("host".to_owned(), "8.8.8.8".to_owned()),
+                        ("port".to_owned(), "17654".to_owned()),
+                        ("v".to_owned(), "2".to_owned()),
+                    ])
+                    .expect("options"),
+                )
+                .expect("address"),
+            ],
+            Vec::new(),
+            Mapping::builder().build().expect("options"),
+        )
+        .expect("sign");
+    let encoded = external.encode_to_vec(1 << 20).expect("encode");
+    assert!(
+        record_has_publishable_direct_address(&encoded, false),
+        "the confirmed external host is publishable without publishing the bind"
+    );
+    schedule.record(
+        T0 + PUBLICATION_INITIAL_INTERVAL_MS,
+        RouterInfoPublicationOutcome::Published {
+            targets: 1,
+            accepted: 1,
+            floodfill_prefix: Some([0x01, 0x23, 0xab, 0xcd]),
+        },
+    );
+    assert!(
+        !schedule.awaiting_direct_address(),
+        "a publishable external host leaves the ten-second wait"
+    );
+    let info = i2pr_proto::RouterInfo::decode(&encoded, 1 << 20).expect("decode");
+    let host = info
+        .addresses()
+        .iter()
+        .find(|entry| entry.transport_style() == "SSU2")
+        .and_then(|entry| entry.options().get("host"))
+        .expect("ssu2 host");
+    assert_eq!(host, "8.8.8.8");
+}
+
+#[test]
+fn a_lan_ssu2_host_stays_behind_the_direct_address_wait() {
+    let signer = bundle(LOCAL_SEED);
+    let lan = signer
+        .sign_router_info(
+            Date::from_millis(T0),
+            vec![
+                RouterAddress::new(
+                    10,
+                    Date::from_millis(9_999_999_999_999),
+                    "SSU2".to_owned(),
+                    Mapping::from_entries(vec![
+                        ("host".to_owned(), "192.168.182.143".to_owned()),
+                        ("port".to_owned(), "17654".to_owned()),
+                        ("v".to_owned(), "2".to_owned()),
+                    ])
+                    .expect("options"),
+                )
+                .expect("address"),
+            ],
+            Vec::new(),
+            Mapping::builder().build().expect("options"),
+        )
+        .expect("sign");
+    let encoded = lan.encode_to_vec(1 << 20).expect("encode");
+    assert!(
+        !record_has_publishable_direct_address(&encoded, false),
+        "a LAN SSU2 host is not publishable when the bind is unpublished"
+    );
+    let mut schedule = RouterInfoPublicationSchedule::new(PUBLICATION_INTERVAL_MS);
+    schedule.note_awaiting_direct_address(T0);
+    assert!(
+        schedule.awaiting_direct_address(),
+        "a LAN observation keeps the publisher waiting"
     );
 }

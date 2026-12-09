@@ -56,6 +56,13 @@ pub(crate) struct Ssu2ServiceState {
     /// the SSU2 owner will install it. Present only for the controlled
     /// floodfill profile or the private-LAN NTCP2 profile.
     pub(crate) controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
+    /// Live NTCP2 listener endpoint for the RouterInfo publication task only.
+    ///
+    /// Floodfill dual activation consults [`Self::controlled_ntcp2_endpoint`],
+    /// not this cell.
+    pub(crate) composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
+    /// Address scope for a composed NTCP2 endpoint on the publication task.
+    pub(crate) publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
     pub(crate) floodfill_config_path: Option<std::path::PathBuf>,
     /// Exploratory build posture, copied like every other configuration
     /// value the service closure reads.
@@ -130,6 +137,8 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         ntcp2_publish_bound_address,
         ntcp2_endpoint_scope,
         controlled_ntcp2_endpoint,
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope,
         floodfill_config_path,
         exploratory_builds,
         reconcile_period_ms,
@@ -315,10 +324,13 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         router_hash,
         lab_peers: &lab_peers,
         bundle: &bundle,
+        data_dir: &data_dir,
         live_bootstrap: &live_bootstrap,
         ssu2_config: &ssu2_config,
         ntcp2_publish_bound_address,
         controlled_ntcp2_endpoint,
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope,
         ntcp2_endpoint_scope,
         inspection: &inspection,
         publication_inbox,
@@ -473,12 +485,15 @@ struct RouterInfoPublicationSpawn<'a> {
     router_hash: i2pr_proto::Hash,
     lab_peers: &'a [[u8; 32]],
     bundle: &'a Arc<i2pr_crypto::RouterIdentityBundle>,
+    data_dir: &'a std::path::Path,
     live_bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     ssu2_config: &'a crate::config::Ssu2Config,
     ntcp2_publish_bound_address: bool,
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
+    composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
+    publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
     ntcp2_endpoint_scope: i2pr_runtime::Ntcp2DialScope,
-    inspection: &'a crate::i2pcontrol_inspection::InspectionHandles,
+    inspection: &'a std::sync::Arc<crate::i2pcontrol_inspection::InspectionHandles>,
     publication_inbox: crate::router_info_publication_task::PublicationAcknowledgementInbox,
     admit_new_sessions: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -500,15 +515,23 @@ async fn spawn_router_info_publication(
         router_hash,
         lab_peers,
         bundle,
+        data_dir,
         live_bootstrap,
         ssu2_config,
         ntcp2_publish_bound_address,
         controlled_ntcp2_endpoint,
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope,
         ntcp2_endpoint_scope,
         inspection,
         publication_inbox,
         admit_new_sessions,
     } = inputs;
+    let router_hash_bytes = *bundle.identity().hash().expect("router hash").as_bytes();
+    let ntcp2_transport = i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(data_dir)
+        .load_or_generate(router_hash_bytes, &mut i2pr_crypto::OsRng)
+        .ok()
+        .map(std::sync::Arc::new);
     let self_publication_counters: Arc<crate::i2pcontrol_inspection::SelfPublicationCounterCell> =
         Arc::new(std::sync::Mutex::new(
             crate::self_publication::SelfPublicationCounterSnapshot::default(),
@@ -562,7 +585,13 @@ async fn spawn_router_info_publication(
         // it, and the endpoint must fall inside the
         // scope the operator's profile admits.
         ntcp2_endpoint: controlled_ntcp2_endpoint,
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope,
         ntcp2_scope: ntcp2_endpoint_scope,
+        ntcp2_withhold_placeholder: crate::router_i2np::ntcp2_composition_withhold_placeholder(0),
+        ssu2_external_ipv4: ssu2_config.external_ipv4,
+        ntcp2_transport,
+        inspection: Arc::clone(inspection),
         admit_new_sessions,
     };
     if children

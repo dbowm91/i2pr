@@ -161,7 +161,9 @@ refactor" rule).
   no phase may add a direct socket, resolver, TLS client, plugin load, or
   process spawn.
 - **No SSU1** and **no ML-KEM** in the transport posture; the declared
-  transport surface is SSU2 (classical X25519) with NTCP2 owned by Plan 435.
+  transport surface is SSU2 (classical X25519). Full two-family NTCP2
+  qualification stays Plan 435. Opt-in either-transport participation is
+  ADR 0048 and Plans 578–582 on the NTCP2 roadmap.
 - **No rewriting of closed records.** Historical closure records are
   immutable; corrections are made forward.
 
@@ -389,9 +391,12 @@ a default or advertises anything; ADR 0043 D5 makes advertisement a permit that 
 573             → 575 (passed: SessionConfirmed names the public address
                              or no host; ADR 0047)
 575             → 576 (passed: a public peer answered the lookup)
+550 + 573 + 575 → 577 (blocked: peer-test-not-confirmed; the
+                       request names the external host, and the 2026-12-09
+                       runs never installed it; not R2-public and not the join)
 ```
 
-Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, or 576. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Neither 575 nor 576 unblocks 493 or 494. ADR 0042 D1 has no plan.
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap.
 
 
 ## 7. Milestones
@@ -473,6 +478,7 @@ Filenames keep global i2pr numbers.
 | 574 | registered | `registered-demonstrate-the-router-joined` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | | Capability. ADR 0046. The join is a netdb of public routers, a live SSU2 session to one of them, and ordinary participant I2NP on that session, measured before shutdown. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. The 2026-12-08 trial is not a pass. A later run handed the lookup and got no answer because SessionConfirmed named the LAN bind; that defect is Plan 575 and that oracle is Plan 576, which later passed. Floodfill stays deferred. **Advertises nothing.** |
 | 575 | passed | `passed-sessionconfirmed-names-the-address-peers-see` | `plans/implementation/network-participation/575-sessionconfirmed-names-the-address-peers-see.md` | `plans/closure/network-participation/575-status.md` | Infrastructure. ADR 0047. A public bind that is not globally routable is not the SSU2 host. `ssu2.external_ipv4` is the forwarded IPv4; this host's reading on 2026-12-08 is `96.236.59.180`, and the port stays `17654`. With the key absent, the record is i2pd's unpublished address. A firewalled peer test clears a declared host. No live peer. **Advertises nothing.** |
 | 576 | passed | `passed-a-public-peer-accepts-the-session-and-answers` | `plans/implementation/network-participation/576-a-public-peer-accepts-the-session-and-answers.md` | `plans/closure/network-participation/576-status.md` | Capability. One authorized run on 2026-12-08. Peer prefix `7b5e95d6` answered lookup id `1244270` with DatabaseStore and ACKed that id. The local SessionConfirmed line is not acceptance. Does not measure R1 or R2-public and does not close Plan 574. **Advertises nothing.** |
+| 577 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/577-a-confirmed-peer-test-publishes-the-external-host.md` | `plans/closure/network-participation/577-status.md` | Capability. The peer-test request names `ssu2.external_ipv4` when that key is set, and a matching global observation installs it. The 2026-12-09 runs never logged `confirmed_external_installed`. No publish evidence file. Does not close Plan 572 or Plan 574. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 

@@ -164,6 +164,8 @@ pub enum RouterInfoPublicationOutcome {
         targets: usize,
         /// The number of targets that accepted the store.
         accepted: usize,
+        /// First four bytes of the primary floodfill target hash (lowercase hex when logged).
+        floodfill_prefix: Option<[u8; 4]>,
     },
     /// The router holds no local RouterInfo to publish.
     RefusedNoLocalRecord,
@@ -182,6 +184,8 @@ pub enum RouterInfoPublicationOutcome {
     DeliveryRefused {
         /// The number of targets the publication named.
         targets: usize,
+        /// First four bytes of the primary floodfill target hash (lowercase hex when logged).
+        floodfill_prefix: Option<[u8; 4]>,
     },
     /// The delivery did not finish inside the publication's own timeout.
     ///
@@ -193,6 +197,8 @@ pub enum RouterInfoPublicationOutcome {
         targets: usize,
         /// The number of deliveries that timed out.
         timed_out: usize,
+        /// First four bytes of the primary floodfill target hash (lowercase hex when logged).
+        floodfill_prefix: Option<[u8; 4]>,
     },
     /// The publication was cancelled before it completed.
     Cancelled,
@@ -203,6 +209,36 @@ impl RouterInfoPublicationOutcome {
     pub const fn is_published(&self) -> bool {
         matches!(self, Self::Published { .. })
     }
+
+    /// The first floodfill target prefix when a store attempt was begun.
+    pub const fn floodfill_prefix(&self) -> Option<[u8; 4]> {
+        match self {
+            Self::Published {
+                floodfill_prefix, ..
+            }
+            | Self::DeliveryRefused {
+                floodfill_prefix, ..
+            }
+            | Self::DeliveryTimedOut {
+                floodfill_prefix, ..
+            } => *floodfill_prefix,
+            _ => None,
+        }
+    }
+}
+
+/// Formats the first four bytes of a router hash as eight lowercase hex digits.
+pub fn floodfill_prefix_hex(prefix: [u8; 4]) -> String {
+    let mut output = String::with_capacity(8);
+    for byte in prefix {
+        output.push_str(&format!("{byte:02x}"));
+    }
+    output
+}
+
+fn floodfill_prefix_from_target(target: RouterHash) -> [u8; 4] {
+    let bytes = target.as_bytes();
+    [bytes[0], bytes[1], bytes[2], bytes[3]]
 }
 
 /// The counted publication outcomes.
@@ -1390,6 +1426,9 @@ pub async fn publish_router_info<R: RngCore>(
 ) -> RouterInfoPublicationOutcome {
     let mut accepted = 0usize;
     let mut timed_out = 0usize;
+    let floodfill_prefix = attempts
+        .first()
+        .map(|attempt| floodfill_prefix_from_target(attempt.attempt.peer()));
     for attempt in attempts {
         if cancellation.is_cancelled() {
             return RouterInfoPublicationOutcome::Cancelled;
@@ -1438,15 +1477,18 @@ pub async fn publish_router_info<R: RngCore>(
         RouterInfoPublicationOutcome::Published {
             targets: attempts.len(),
             accepted,
+            floodfill_prefix,
         }
     } else if timed_out > 0 {
         RouterInfoPublicationOutcome::DeliveryTimedOut {
             targets: attempts.len(),
             timed_out,
+            floodfill_prefix,
         }
     } else {
         RouterInfoPublicationOutcome::DeliveryRefused {
             targets: attempts.len(),
+            floodfill_prefix,
         }
     }
 }

@@ -49,7 +49,7 @@ Historic plans: 030–101 (global i2pr numbers, preserved).
 
 ## 3. Non-goals
 
-- No production NTCP2 activation; the daemon stays NTCP2-disabled. No new interop lane without a new plan-of-record.
+- The compiled default stays NTCP2-disabled, and nothing is advertised. ADR 0048 narrows that historical non-goal: an explicit operator config may dial NTCP2 beside SSU2 (Plans 578–582). Plan 435 remains the two-family qualification. No new interop lane without a plan-of-record.
 
 ## 4. Current state
 
@@ -57,13 +57,17 @@ Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-dae
 
 ## 5. Target architecture
 
-Retained historical subsystem: no new architecture is planned here. Changes require a new plan-of-record
-in this subsystem, following `plans/README.md`.
+Historical lanes stay as recorded. ADR 0048 is the architecture for opt-in NTCP2 beside SSU2: the compiled default stays off, a published public NTCP2 host is `ssu2.external_ipv4` or the address is withheld, and Plan 435 remains the two-family qualification. Changes still require a plan-of-record in this subsystem, following `plans/README.md`.
 
 ## 6. Dependency graph
 
 ```text
 030..037 (M3 core) -> 038..066 (harness/candidate iterations) -> 067..099 (probes/correctives) -> 100/101 (exit + daemon hand-off).
+
+Either-transport participation (ADR 0048, 2026-12-08). The peer is a public I2P router. Loopback and the private LAN lab do not pass. Plan 553's closure stands for the compiled default. Plan 435 stays blocked.
+578 → 579 → 580
+578 + 579 → 581
+579 + 580 + 581 → 582
 ```
 
 ## 7. Milestones
@@ -176,6 +180,11 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 496 | passed (source substrate) | `passed-ntcp2-private-lan-operator-profile-and-gate-aware-activation` | `plans/implementation/ntcp2-transport/496-ntcp2-private-lan-operator-profile-and-gate-aware-activation.md` | `plans/closure/ntcp2-transport/496-status.md`: the source-side activation substrate Plan 435 is waiting on — a default-off RFC1918-only NTCP2 operator profile mirroring Plan 453's SSU2 precedent, a profile-scoped `Ntcp2DialScope` dial admission, a socket-derived dual-transport RouterInfo held locally and never published, and a pure profile-aware activation gate replacing Plan 101's blanket loopback refusal with an equally strict per-reason refusal set; the shipped `i2pr` binary bound the operator's real RFC1918 endpoint on both transports in the environment-gated row. Advertises nothing; Plan 435 stays blocked on the external two-family evidence |
 | 553 | closed | `decided-ssu2-only-production-posture` | `plans/implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md` | `plans/closure/ntcp2-transport/553-status.md`: the decision audit of 099/424/446/455/456/459/460 finds no new mechanism, so the single controlled attempt was not spent; the tree records SSU2-only for production — no NTCP2 address in a published RouterInfo, nothing advertised, and the interoperability matrix states the posture instead of `pending`; guard `crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs` |
 | 558 | retained | `retained-publication-machinery-no-composed-transport` | `plans/implementation/ntcp2-transport/558-an-ntcp2-address-must-be-publishable.md` | `plans/closure/ntcp2-transport/558-status.md`: the fourth builder, the `publish_bound_address` authority and the owner's dual path are delivered and guarded; the live composition binds no NTCP2 surface, so the authority is inert and counts `withheld_no_bound_socket` |
+| 578 | passed | `passed-operator-ntcp2-may-dial-beside-ssu2` | `plans/implementation/ntcp2-transport/578-operator-ntcp2-may-dial-beside-ssu2.md` | `plans/closure/ntcp2-transport/578-status.md`: the posture guard accepts an explicit NTCP2 opt-in beside the SSU2 public keys. The default still publishes no NTCP2 address. Plan 553's closure is not rewritten. **Advertises nothing.** |
+| 579 | passed | `passed-the-ssu2-daemon-composes-the-ntcp2-service` | `plans/implementation/ntcp2-transport/579-the-ssu2-daemon-composes-the-ntcp2-service.md` | `plans/closure/ntcp2-transport/579-status.md`: the publication tick sees the NTCP2 socket and withholds the address while `publish_bound_address` is false. **Advertises nothing.** |
+| 580 | passed | `passed-public-ntcp2-peers-are-dial-candidates` | `plans/implementation/ntcp2-transport/580-public-ntcp2-peers-are-dial-candidates.md` | `plans/closure/ntcp2-transport/580-status.md`: public NTCP2 admission is separate from the SSU2 pool. `skipped_no_ssu2` stays. No live dial. **Advertises nothing.** |
+| 581 | passed | `passed-an-ntcp2-address-names-the-external-host-or-no-host` | `plans/implementation/ntcp2-transport/581-an-ntcp2-address-names-the-external-host-or-no-host.md` | `plans/closure/ntcp2-transport/581-status.md`: a public NTCP2 host is `ssu2.external_ipv4` or the address is withheld. The private-LAN bind rule stays Plan 496. **Advertises nothing.** |
+| 582 | passed | `passed-a-live-peer-answers-on-ntcp2-and-on-ssu2` | `plans/implementation/ntcp2-transport/582-a-live-peer-answers-on-ntcp2-and-on-ssu2.md` | `plans/closure/ntcp2-transport/582-status.md`: one 2026-12-09 run. NTCP2 peer `0012fc6e` returned DatabaseStore for lookup `4195516143`. SSU2 peer `7b5e95d6` ACKed lookup `1244270`. Both peers are public. NTCP2 stayed unpublished. Plan 435 stays blocked. **Advertises nothing.** |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
@@ -270,4 +279,4 @@ Closed as exit-with-localized-defect. New NTCP2 work needs a new plan-of-record;
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101.
+Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. The compiled default stays off. Plan 435 stays blocked.

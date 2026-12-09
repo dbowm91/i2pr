@@ -21,6 +21,7 @@ use crate::config::Ssu2Config;
 use crate::i2pcontrol_inspection::InspectionHandles;
 use crate::router_i2np::{
     Ntcp2RouterDeliveryRegistry, decode_authenticated_router_i2np, floodfill_body_from_message,
+    note_ntcp2_participant_lookup_acked, note_ntcp2_participant_lookup_reply,
     note_participant_lookup_reply,
     reinstall_operator_session_router_info_after_declared_host_suppressed,
 };
@@ -326,17 +327,28 @@ pub(crate) async fn run_ssu2_central_pump(
                 };
                 let outcome = decoded.outcome();
                 let message = decoded.message();
-                if transport == AuthenticatedRouterTransport::Ssu2 {
-                    let reply = match message.map(i2pr_proto::I2npMessage::body) {
-                        Some(i2pr_proto::I2npBody::DatabaseStore(_)) => Some("DatabaseStore"),
-                        Some(i2pr_proto::I2npBody::DatabaseSearchReply(_)) => {
-                            Some("DatabaseSearchReply")
-                        }
-                        _ => None,
-                    };
-                    if let Some(reply) = reply {
-                        note_participant_lookup_reply(inbound.peer, reply);
+                let participant_reply = match message.map(i2pr_proto::I2npMessage::body) {
+                    Some(i2pr_proto::I2npBody::DatabaseStore(_)) => Some("DatabaseStore"),
+                    Some(i2pr_proto::I2npBody::DatabaseSearchReply(_)) => {
+                        Some("DatabaseSearchReply")
                     }
+                    _ => None,
+                };
+                if let Some(reply) = participant_reply {
+                    match transport {
+                        AuthenticatedRouterTransport::Ssu2 => {
+                            note_participant_lookup_reply(inbound.peer, reply);
+                        }
+                        AuthenticatedRouterTransport::Ntcp2 => {
+                            note_ntcp2_participant_lookup_reply(inbound.peer, reply);
+                        }
+                    }
+                }
+                if transport == AuthenticatedRouterTransport::Ntcp2
+                    && let Some(i2pr_proto::I2npBody::DeliveryStatus(status)) =
+                        message.map(i2pr_proto::I2npMessage::body)
+                {
+                    note_ntcp2_participant_lookup_acked(inbound.peer, status.message_id);
                 }
                 let mut product_effect = false;
                 if let (

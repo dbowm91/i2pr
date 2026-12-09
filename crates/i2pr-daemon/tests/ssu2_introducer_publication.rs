@@ -523,7 +523,7 @@ async fn the_router_publishes_the_introducer_only_record() {
     a.install_plain(now);
 
     let owner = SelfPublicationOwner::new(true);
-    let outcome = owner.refresh(&a.keys.bundle, a.handle.service(), now);
+    let outcome = owner.refresh(&a.keys.bundle, a.handle.service(), None, now);
     assert_eq!(
         outcome,
         SelfPublicationOutcome::Published,
@@ -589,7 +589,7 @@ async fn the_empty_introducer_set_withdraws_and_is_counted() {
     a.install_plain(now);
 
     let owner = SelfPublicationOwner::new(true);
-    let outcome = owner.refresh(&a.keys.bundle, a.handle.service(), now);
+    let outcome = owner.refresh(&a.keys.bundle, a.handle.service(), None, now);
     assert_eq!(
         outcome,
         SelfPublicationOutcome::Published,

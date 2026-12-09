@@ -275,6 +275,7 @@ fn the_acknowledgement_is_counted_separately_from_the_publication() {
         i2pr_daemon::router_info_publication::RouterInfoPublicationOutcome::Published {
             targets: 1,
             accepted: 1,
+            floodfill_prefix: None,
         },
     );
     assert_eq!(

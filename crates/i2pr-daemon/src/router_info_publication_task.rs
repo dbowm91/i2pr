@@ -182,6 +182,20 @@ pub struct RouterInfoPublicationTask {
     /// `None` means the router has no NTCP2 listener, and a record that
     /// names an NTCP2 address is then refused exactly as before.
     pub ntcp2_endpoint: Option<std::net::SocketAddr>,
+    /// Live NTCP2 listener endpoint supplied only for the self-publication
+    /// refresh. Floodfill dual activation does not read this cell.
+    pub composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
+    /// Scope for [`Self::composed_ntcp2_endpoint`] from
+    /// `ntcp2_activation_scope`.
+    pub publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
+    /// Placeholder address for a composed socket when publication is withheld.
+    pub ntcp2_withhold_placeholder: i2pr_proto::RouterAddress,
+    /// Declared external host for a public published NTCP2 address (ADR 0048).
+    pub ssu2_external_ipv4: Option<std::net::Ipv4Addr>,
+    /// Identity-bound NTCP2 keys the published address must carry.
+    pub ntcp2_transport: Option<std::sync::Arc<i2pr_storage::Ntcp2TransportIdentityMaterial>>,
+    /// Inspection plane the running router publishes snapshots into.
+    pub inspection: std::sync::Arc<crate::i2pcontrol_inspection::InspectionHandles>,
     /// Cleared when the router is shutting down. A cleared flag skips a new
     /// publication dial so the sessions already open can close.
     pub admit_new_sessions: Arc<AtomicBool>,
@@ -233,6 +247,12 @@ pub(crate) async fn run_router_info_publication_task(
         self_publication,
         self_publication_counters,
         ntcp2_endpoint,
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope,
+        ntcp2_withhold_placeholder,
+        ssu2_external_ipv4,
+        ntcp2_transport,
+        inspection,
         ntcp2_scope,
         admit_new_sessions,
     } = task;
@@ -277,10 +297,53 @@ pub(crate) async fn run_router_info_publication_task(
                 }
                 let now_ms = wall_clock_ms();
                 if publication_owner.is_due(now_ms) {
-                    let self_publication_outcome =
-                        self_publication.refresh(&bundle, handle.service(), now_ms);
+                    let composed_endpoint = *composed_ntcp2_endpoint.borrow();
+                    let prior_record = handle.service().installed_local_router_info();
+                    let declared_external_suppressed =
+                        handle.service().declared_external_session_suppressed();
+                    let router_hash = bundle
+                        .identity()
+                        .hash()
+                        .map(|hash| *hash.as_bytes())
+                        .unwrap_or([0u8; 32]);
+                    let mut published_ntcp2_storage = None;
+                    let ntcp2_publication = composed_endpoint.and_then(|endpoint| {
+                        let Some(transport) = ntcp2_transport.as_deref() else {
+                            if self_publication.ntcp2_publish_granted() {
+                                return None;
+                            }
+                            return Some(crate::self_publication::Ntcp2Publication {
+                                address: &ntcp2_withhold_placeholder,
+                                endpoint,
+                                scope: publication_ntcp2_scope,
+                            });
+                        };
+                        crate::router_i2np::ntcp2_composed_publication_handoff(
+                            endpoint,
+                            publication_ntcp2_scope,
+                            ssu2_external_ipv4,
+                            self_publication.ntcp2_publish_granted(),
+                            &ntcp2_withhold_placeholder,
+                            &router_hash,
+                            transport,
+                            &mut published_ntcp2_storage,
+                        )
+                    });
+                    let self_publication_outcome = self_publication.refresh(
+                        &bundle,
+                        handle.service(),
+                        ntcp2_publication,
+                        now_ms,
+                    );
                     if let Ok(mut cell) = self_publication_counters.lock() {
                         *cell = self_publication.counters().snapshot();
+                    }
+                    if let Some(encoded) = handle.service().installed_local_router_info()
+                        && let Ok(info_b64) = i2pr_netdb::encode_router_info(&encoded)
+                    {
+                        let _ = inspection.publish_local_router_info_b64(
+                            info_b64.trim_end_matches('='),
+                        );
                     }
                     if !matches!(
                         self_publication_outcome,
@@ -291,13 +354,85 @@ pub(crate) async fn run_router_info_publication_task(
                             "the router's own published address was refreshed"
                         );
                     }
-                    let local_record = crate::router_i2np::refresh_local_router_info_record(
+                    let (redate_endpoint, redate_scope) = match (ntcp2_endpoint, composed_endpoint)
+                    {
+                        (Some(endpoint), _) => (Some(endpoint), ntcp2_scope),
+                        (None, Some(endpoint)) => (Some(endpoint), publication_ntcp2_scope),
+                        (None, None) => (None, ntcp2_scope),
+                    };
+                    let mut local_record = crate::router_i2np::refresh_local_router_info_record(
                         &bundle,
                         &handle,
                         now_ms,
-                        ntcp2_endpoint,
-                        ntcp2_scope,
+                        redate_endpoint,
+                        redate_scope,
                     );
+                    if !declared_external_suppressed
+                        && publication_ntcp2_scope == i2pr_runtime::Ntcp2DialScope::Public
+                        && let Some(external) = ssu2_external_ipv4.filter(|address| {
+                            i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(
+                                *address,
+                            ))
+                        })
+                        && let Some(endpoint) = composed_endpoint
+                        && let Some(transport) = ntcp2_transport.as_deref()
+                    {
+                        let base = local_record
+                            .clone()
+                            .into_iter()
+                            .chain(prior_record)
+                            .find(|encoded| {
+                                crate::router_i2np::ssu2_record_names_external_host(
+                                    encoded, external,
+                                )
+                            });
+                        if let Some(base) = base {
+                            match crate::router_i2np::attach_public_ntcp2_address(
+                                &bundle,
+                                &base,
+                                endpoint,
+                                external,
+                                transport,
+                                now_ms,
+                            ) {
+                                Ok(updated) => {
+                                    match handle.service().install_scoped_dual_router_info(
+                                        updated.clone(),
+                                        now_ms,
+                                        endpoint,
+                                        publication_ntcp2_scope,
+                                    ) {
+                                        Ok(()) => {
+                                            if let Ok(info_b64) =
+                                                i2pr_netdb::encode_router_info(&updated)
+                                            {
+                                                let _ = inspection.publish_local_router_info_b64(
+                                                    info_b64.trim_end_matches('='),
+                                                );
+                                            }
+                                            tracing::info!(
+                                                transition = "public_ntcp2_address_installed",
+                                                "the published RouterInfo names the declared external host on NTCP2"
+                                            );
+                                            local_record = Some(updated);
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(
+                                                reason = ?error,
+                                                "the public NTCP2 address was not installed"
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        reason = ?error,
+                                        "the public NTCP2 address could not be built"
+                                    );
+                                }
+                            }
+                        }
+                    }
                     let publishable = local_record.as_deref().is_some_and(|encoded| {
                         crate::router_info_publication::record_has_publishable_direct_address(
                             encoded,
@@ -325,11 +460,21 @@ pub(crate) async fn run_router_info_publication_task(
                             &wall_clock_ms,
                         )
                         .await;
-                        tracing::info!(
-                            transition = "router_info_publication",
-                            outcome = ?outcome,
-                            "router RouterInfo publication",
-                        );
+                        if let Some(prefix) = outcome.floodfill_prefix() {
+                            tracing::info!(
+                                transition = "router_info_publication",
+                                outcome = ?outcome,
+                                floodfill_prefix =
+                                    %crate::router_info_publication::floodfill_prefix_hex(prefix),
+                                "router RouterInfo publication",
+                            );
+                        } else {
+                            tracing::info!(
+                                transition = "router_info_publication",
+                                outcome = ?outcome,
+                                "router RouterInfo publication",
+                            );
+                        }
                     }
                 }
             }

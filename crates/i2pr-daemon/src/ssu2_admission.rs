@@ -70,3 +70,147 @@ pub fn admit_ssu2_dial_targets(
         skipped_no_ssu2,
     }
 }
+
+/// Why a peer was not admitted as a public NTCP2 dial target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ntcp2DialSkipReason {
+    /// `transport.ntcp2.public_dial` is false.
+    DialNotGranted,
+    /// No transport-parsable NTCP2 address carries a direct endpoint.
+    NoNtcp2Address,
+    /// Every parsed NTCP2 endpoint names a non-globally-routable host.
+    HostNotGloballyRoutable,
+    /// `router.version` is unknown, uncomparable, or below the DSM floor.
+    RouterVersionBelowFloor,
+    /// `netId` is present and not production network `2`.
+    NetIdNotProduction,
+}
+
+/// Counts for each distinct NTCP2 public-dial skip reason.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Ntcp2DialSkipCounts {
+    pub skipped_dial_not_granted: u64,
+    pub skipped_no_ntcp2: u64,
+    pub skipped_host_not_globally_routable: u64,
+    pub skipped_router_version_below_floor: u64,
+    pub skipped_net_id_not_production: u64,
+}
+
+impl Ntcp2DialSkipCounts {
+    fn record(&mut self, reason: Ntcp2DialSkipReason) {
+        match reason {
+            Ntcp2DialSkipReason::DialNotGranted => {
+                self.skipped_dial_not_granted = self.skipped_dial_not_granted.saturating_add(1);
+            }
+            Ntcp2DialSkipReason::NoNtcp2Address => {
+                self.skipped_no_ntcp2 = self.skipped_no_ntcp2.saturating_add(1);
+            }
+            Ntcp2DialSkipReason::HostNotGloballyRoutable => {
+                self.skipped_host_not_globally_routable =
+                    self.skipped_host_not_globally_routable.saturating_add(1);
+            }
+            Ntcp2DialSkipReason::RouterVersionBelowFloor => {
+                self.skipped_router_version_below_floor =
+                    self.skipped_router_version_below_floor.saturating_add(1);
+            }
+            Ntcp2DialSkipReason::NetIdNotProduction => {
+                self.skipped_net_id_not_production =
+                    self.skipped_net_id_not_production.saturating_add(1);
+            }
+        }
+    }
+}
+
+/// Hash targets this router will dial over public NTCP2 when the grant is set.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ntcp2DialAdmission {
+    pub targets: Vec<RouterHash>,
+    pub skips: Ntcp2DialSkipCounts,
+}
+
+/// Whether one validated record is a public NTCP2 dial candidate.
+pub fn admit_ntcp2_dial_target(
+    record: &i2pr_netdb::ValidatedRouterInfo,
+    public_dial: bool,
+) -> Result<(), Ntcp2DialSkipReason> {
+    if !public_dial {
+        return Err(Ntcp2DialSkipReason::DialNotGranted);
+    }
+    if record
+        .router_info()
+        .options()
+        .get("netId")
+        .is_some_and(|net_id| net_id != "2")
+    {
+        return Err(Ntcp2DialSkipReason::NetIdNotProduction);
+    }
+    let published = i2pr_netdb::published_version_of(record);
+    if i2pr_netdb::dsm_target_eligibility(published) != i2pr_proto::VersionEligibility::Eligible {
+        return Err(Ntcp2DialSkipReason::RouterVersionBelowFloor);
+    }
+    let mut saw_non_routable_host = false;
+    for address in record.router_info().addresses() {
+        let Ok(parsed) = i2pr_runtime::Ntcp2RouterAddress::parse(address) else {
+            continue;
+        };
+        let Some(host) = parsed.host() else {
+            continue;
+        };
+        if i2pr_runtime::is_globally_routable_unicast(host) {
+            return Ok(());
+        }
+        saw_non_routable_host = true;
+    }
+    if saw_non_routable_host {
+        return Err(Ntcp2DialSkipReason::HostNotGloballyRoutable);
+    }
+    Err(Ntcp2DialSkipReason::NoNtcp2Address)
+}
+
+/// Drops targets this router cannot dial over public NTCP2.
+pub fn admit_ntcp2_dial_targets(
+    store: &RouterInfoStore,
+    targets: &[RouterHash],
+    public_dial: bool,
+) -> Ntcp2DialAdmission {
+    let mut admitted = Vec::with_capacity(targets.len());
+    let mut skips = Ntcp2DialSkipCounts::default();
+    if !public_dial {
+        return Ntcp2DialAdmission {
+            targets: admitted,
+            skips,
+        };
+    }
+    for hash in targets {
+        let Some(record) = store.get(hash) else {
+            continue;
+        };
+        match admit_ntcp2_dial_target(&record, true) {
+            Ok(()) => admitted.push(*hash),
+            Err(reason) => skips.record(reason),
+        }
+    }
+    Ntcp2DialAdmission {
+        targets: admitted,
+        skips,
+    }
+}
+
+/// Filters a revalidated peer snapshot for public NTCP2 dial selection.
+pub fn filter_ntcp2_public_dial_peers(
+    peers: Vec<i2pr_netdb::ValidatedRouterInfo>,
+    public_dial: bool,
+) -> (Vec<i2pr_netdb::ValidatedRouterInfo>, Ntcp2DialSkipCounts) {
+    if !public_dial {
+        return (peers, Ntcp2DialSkipCounts::default());
+    }
+    let mut admitted = Vec::with_capacity(peers.len());
+    let mut skips = Ntcp2DialSkipCounts::default();
+    for peer in peers {
+        match admit_ntcp2_dial_target(&peer, true) {
+            Ok(()) => admitted.push(peer),
+            Err(reason) => skips.record(reason),
+        }
+    }
+    (admitted, skips)
+}

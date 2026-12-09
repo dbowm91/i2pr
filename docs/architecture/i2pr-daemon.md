@@ -900,7 +900,12 @@ republishing a record the network will not accept.
   would refuse is refused and counted (`refused_stale_record`), never published;
 - `src/lib.rs` — the publication tick re-dates the cycle's record and hands
   it to the owner; the relay tick, which asks the cycle's later batches, does
-  not re-date and does not re-read the installed copy.
+  not re-date and does not re-read the installed copy;
+- `src/router_info_publication_task.rs` — the SSU2 publication tick can see a
+  composed NTCP2 endpoint. On the public path, when `ssu2.external_ipv4` is
+  set and the listener is up, the published record names that host on NTCP2
+  at the listen port. `publish_bound_address` stays the only permission to
+  publish a bind, and a non-routable bind is not that host.
 
 **One record per cycle.** The cycle's record lives in the owner, and the
 owner is the only source of it. The first batch and every rung therefore

@@ -6,12 +6,16 @@ This directory is the operator configuration for one trial from node B
 started without this file still has reseed and SSU2 off, and it does not
 contact these servers.
 
-The trial is not started by adding this file. UDP `17654` is forwarded to
-this host, and TCP `17654` is forwarded as well. This trial uses the UDP
-forward. It does not open the TCP port: NTCP2 stays off. The host is not
-firewalled. A live I2P router has run from this address before. Hole
-punching, which Java I2P and i2pd both do, is a later parity item and is
-not required for this trial.
+The trial is not started by adding this file. UDP `17654` and TCP `17654`
+are forwarded to this host. The `[transport.ntcp2]` block is the explicit
+public-network opt-in beside SSU2: the listener binds the same NAT path as
+`ssu2.bind_ipv4` (`192.168.182.143`), not loopback, and `publish_bound_address`
+stays false, so the LAN bind is not the published host. With the listener
+up, the stored RouterInfo names `ssu2.external_ipv4` on NTCP2 at the listen
+port.
+`ssu2.external_ipv4` is unchanged. The host is not firewalled. Hole punching,
+which Java I2P and i2pd both do, is a later parity item and is not required
+for this trial.
 
 ## What is enabled
 
@@ -28,7 +32,10 @@ not required for this trial.
 | `external_ipv4` | `96.236.59.180` | The IPv4 address public peers see on this NAT path (read from this host 2026-12-08). UDP still binds `192.168.182.143`; SessionConfirmed names this external address on port `17654`, not the LAN bind. |
 | `advertise` | `false` | No capability advertisement. |
 | `[netdb] exploration_enabled` | unset, so `false` | Exploration stays off. |
-| NTCP2 | unset, so off | SSU2 only. The TCP `17654` forward stays unused. |
+| `[transport.ntcp2] enabled` | `true` | NTCP2 beside SSU2 on the public path. `publish_bound_address = false`. |
+| `transport.ntcp2.public_bind` | `true` | TCP binds `192.168.182.143` (NAT path), not loopback. |
+| `transport.ntcp2.public_dial` | `true` | Dial a public NTCP2 peer from the reseeded netdb. `qualification_profile = "controlled_loopback"` is only the parse gate that allows this key. With `public_dial` set, the outbound loop dials admitted public peers instead of waiting for a loopback qualification request. |
+| `transport.ntcp2.publish_bound_address` | `false` | Do not publish the LAN bind as an NTCP2 host. |
 
 ## Reseed servers
 
@@ -77,3 +84,15 @@ One run with `external_ipv4` set handed a RouterInfo lookup to a peer from
 the reseeded netdb. That peer returned a DatabaseStore and ACKed the lookup.
 The sanitized record is `peer-answer-2026-12-08.txt`. It is one peer on one
 run. It is not an advertisement, and it is not an R1 or R2-public measurement.
+
+## Measured on 2026-12-09
+
+One process, with `[transport.ntcp2] public_dial` set and
+`publish_bound_address` false on both families, handed a RouterInfo lookup
+over NTCP2 to peer `0012fc6e` and one over SSU2 to peer `7b5e95d6`. The NTCP2
+peer returned a DatabaseStore. The SSU2 peer ACKed lookup `1244270`. Both
+peers came from the reseeded netdb and publish globally routable hosts. The
+sanitized record is `either-transport-2026-12-09.txt`. The process then
+exited and TCP and UDP `17654` were free. This run does not advertise NTCP2,
+and it does not close Plan 435 or Plan 574. No confirming peer test installed
+`confirmed_external` on this run.

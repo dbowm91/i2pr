@@ -121,8 +121,8 @@ struct LiveTest {
     alice_hash: [u8; 32],
     bob_hash: [u8; 32],
     charlie_hash: [u8; 32],
-    /// The endpoint under test. Alice's own bound endpoint in the Alice role;
-    /// the endpoint Alice advertised, otherwise.
+    /// The endpoint under test. The address Alice submitted in the Alice
+    /// role; the endpoint Alice advertised, otherwise.
     alice_endpoint: Ssu2Endpoint,
     timestamp: u32,
 }
@@ -207,7 +207,7 @@ impl ThreePartyPeerTest {
             self.next_at_ms = now_ms.saturating_add(THREE_PARTY_RETRY_MS);
             return;
         };
-        let Some(alice_endpoint) = bound_endpoint(service) else {
+        let Some(alice_endpoint) = address_under_test(service) else {
             self.counters.refused_no_bound_endpoint =
                 self.counters.refused_no_bound_endpoint.saturating_add(1);
             self.next_at_ms = now_ms.saturating_add(THREE_PARTY_RETRY_MS);
@@ -287,9 +287,18 @@ impl ThreePartyPeerTest {
         self.register_signer(service, bootstrap, charlie_hash);
         self.counters.started_as_alice = self.counters.started_as_alice.saturating_add(1);
         self.next_at_ms = now_ms.saturating_add(THREE_PARTY_INTERVAL_MS);
+        let address = if service
+            .declared_external_peer_test_endpoint()
+            .is_some_and(|declared| declared == alice_endpoint)
+        {
+            "declared_external"
+        } else {
+            "bound_socket"
+        };
         tracing::info!(
             transition = "three_party_peer_test_started",
             role = "alice",
+            address,
             "the router started its own three-party peer test"
         );
     }
@@ -903,6 +912,20 @@ fn established_peers(service: &Ssu2RuntimeService, local_hash: &[u8; 32]) -> Vec
     peers.sort_unstable();
     peers.dedup();
     peers
+}
+
+/// The endpoint Alice submits in her three-party request.
+///
+/// When `ssu2.external_ipv4` is set, the request names that host on
+/// `ssu2.port`. A missing or unusable port refuses the attempt: the bind is
+/// not a fallback, because a public peer cannot confirm an RFC1918 socket.
+/// Private-LAN and loopback profiles leave the key unset and keep naming the
+/// bound socket, which is the address those peers see.
+pub fn address_under_test(service: &Ssu2RuntimeService) -> Option<Ssu2Endpoint> {
+    if service.external_ipv4().is_some() {
+        return service.declared_external_peer_test_endpoint();
+    }
+    bound_endpoint(service)
 }
 
 /// Reads this router's own bound endpoint for the peer test.

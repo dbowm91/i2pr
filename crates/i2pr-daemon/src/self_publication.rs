@@ -436,6 +436,11 @@ impl SelfPublicationOwner {
         self.enabled
     }
 
+    /// Whether the operator granted NTCP2 address publication.
+    pub const fn ntcp2_publish_granted(&self) -> bool {
+        self.ntcp2_publish
+    }
+
     /// The owner's counters.
     pub const fn counters(&self) -> &SelfPublicationCounters {
         &self.counters
@@ -505,6 +510,11 @@ impl SelfPublicationOwner {
             // than silent.
             self.counters
                 .record_withheld(Ssu2PublicationUnavailable::NoBoundSocket);
+        } else if !self.ntcp2_publish && ntcp2.is_some() {
+            // The composition bound a socket but the operator has not granted
+            // publication. The record stays SSU2-only and the posture is counted.
+            self.counters
+                .record_withheld(Ssu2PublicationUnavailable::NoBoundSocket);
         }
         match installed_record_ownership(installed, ntcp2.map(|publication| publication.address)) {
             Owned::Yes => {}
@@ -554,9 +564,10 @@ impl SelfPublicationOwner {
         &self,
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
+        ntcp2: Option<Ntcp2Publication<'_>>,
         now_ms: u64,
     ) -> SelfPublicationOutcome {
-        self.refresh_ntcp2(bundle, service, None, now_ms)
+        self.refresh_ntcp2(bundle, service, ntcp2, now_ms)
     }
 
     /// Refreshes the router's own published record, carrying the NTCP2
@@ -636,13 +647,14 @@ impl SelfPublicationOwner {
             SelfPublicationDecision::Failed(failure) => SelfPublicationOutcome::Failed(failure),
             SelfPublicationDecision::Install(encoded) => {
                 let installed_result = match ntcp2 {
-                    Some(publication) => service.install_scoped_dual_router_info(
-                        encoded,
-                        now_ms,
-                        publication.endpoint,
-                        publication.scope,
-                    ),
-                    None => service.install_local_router_info(encoded, now_ms),
+                    Some(publication) if self.ntcp2_publish => service
+                        .install_scoped_dual_router_info(
+                            encoded,
+                            now_ms,
+                            publication.endpoint,
+                            publication.scope,
+                        ),
+                    _ => service.install_local_router_info(encoded, now_ms),
                 };
                 match installed_result {
                     Ok(()) => {

@@ -287,6 +287,7 @@ fn a_delivery_that_timed_out_is_refused_under_its_own_reason() {
         RouterInfoPublicationOutcome::DeliveryTimedOut {
             targets: 3,
             timed_out: 1,
+            floodfill_prefix: None,
         },
     );
     assert_eq!(

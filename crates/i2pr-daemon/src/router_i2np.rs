@@ -865,11 +865,20 @@ pub(crate) fn build_initiator_database_lookup_probe(
 /// Queue-admission bound for the one participant lookup.
 const PARTICIPANT_LOOKUP_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Latches the single participant-lookup attempt for this process.
+/// Latches the single SSU2 participant-lookup attempt for this process.
 static PARTICIPANT_LOOKUP_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 
-/// Session peer that accepted this process's participant lookup.
+/// Latches the single NTCP2 participant-lookup attempt for this process.
+static NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+
+/// Session peer that accepted this process's SSU2 participant lookup.
 static PARTICIPANT_LOOKUP_PEER: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// Session peer that accepted this process's NTCP2 participant lookup.
+static NTCP2_PARTICIPANT_LOOKUP_PEER: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// I2NP message id of the NTCP2 participant lookup.
+static NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID: OnceLock<u32> = OnceLock::new();
 
 /// Hands one RouterInfo `DatabaseLookup` to an established SSU2 session.
 ///
@@ -910,7 +919,8 @@ pub(crate) fn hand_participant_lookup(
         tracing::info!(reason = "clock", "participant lookup handoff failed");
         return;
     }
-    let bytes = match encode_participant_router_lookup(local_hash, target, now_ms) {
+    let message_id = participant_lookup_message_id_ssu2(&target);
+    let bytes = match encode_participant_router_lookup(local_hash, target, now_ms, message_id) {
         Ok(bytes) => bytes,
         Err(reason) => {
             tracing::info!(reason, "participant lookup handoff failed");
@@ -932,13 +942,8 @@ pub(crate) fn hand_participant_lookup(
     match outcome {
         Ssu2SendOutcome::Accepted => {
             let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
-            let hash_bytes = target.as_bytes();
-            let mut message_id =
-                u32::from_be_bytes([hash_bytes[0], hash_bytes[1], hash_bytes[2], hash_bytes[3]]);
-            if message_id == 0 {
-                message_id = 1;
-            }
             tracing::info!(
+                transport = "ssu2",
                 peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
                 target_prefix = %router_hash_prefix(target.as_bytes()),
                 message_id,
@@ -1003,18 +1008,13 @@ fn encode_participant_router_lookup(
     local_hash: RouterHash,
     target: RouterHash,
     now_ms: u64,
+    message_id: u32,
 ) -> Result<Vec<u8>, &'static str> {
     let expiration_seconds = now_ms
         .checked_div(1_000)
         .and_then(|seconds| seconds.checked_add(90))
         .and_then(|seconds| u32::try_from(seconds).ok())
         .ok_or("expiration")?;
-    let hash_bytes = target.as_bytes();
-    let mut message_id =
-        u32::from_be_bytes([hash_bytes[0], hash_bytes[1], hash_bytes[2], hash_bytes[3]]);
-    if message_id == 0 {
-        message_id = 1;
-    }
     let lookup = i2pr_proto::DatabaseLookupMessage {
         key: *target.as_hash(),
         from: *local_hash.as_hash(),
@@ -1036,7 +1036,7 @@ fn encode_participant_router_lookup(
 }
 
 /// Logs one DatabaseStore or DatabaseSearchReply from the session that
-/// accepted the participant lookup. Other peers stay quiet here.
+/// accepted the SSU2 participant lookup. Other peers stay quiet here.
 pub(crate) fn note_participant_lookup_reply(peer: PeerId, reply: &'static str) {
     let Some(asked) = PARTICIPANT_LOOKUP_PEER.get() else {
         return;
@@ -1045,10 +1045,226 @@ pub(crate) fn note_participant_lookup_reply(peer: PeerId, reply: &'static str) {
         return;
     }
     tracing::info!(
+        transport = "ssu2",
         peer_prefix = %router_hash_prefix(peer.hash().as_bytes()),
         reply,
         "participant lookup reply"
     );
+}
+
+/// Hands one RouterInfo `DatabaseLookup` to an established NTCP2 session.
+///
+/// One attempt is made per process on the first promoted outbound link; a
+/// failed send does not latch and does not touch the SSU2 latch.
+pub(crate) fn hand_ntcp2_participant_lookup(
+    delivery: &Ntcp2RouterDeliveryRegistry,
+    bootstrap: &Mutex<crate::bootstrap::Bootstrap>,
+    local_hash: RouterHash,
+    session_peer: RouterHash,
+    link_id: LinkId,
+    lookup_capacity: usize,
+) {
+    if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed) {
+        return;
+    }
+    let target = {
+        let Ok(guard) = bootstrap.lock() else {
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "bootstrap_lock",
+                "participant lookup handoff failed"
+            );
+            return;
+        };
+        select_participant_lookup_target(guard.store(), local_hash, session_peer)
+    };
+    let Some(target) = target else {
+        tracing::info!(
+            transport = "ntcp2",
+            reason = "no_other_router",
+            "participant lookup skipped"
+        );
+        return;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0);
+    if now_ms == 0 {
+        tracing::info!(
+            transport = "ntcp2",
+            reason = "clock",
+            "participant lookup handoff failed"
+        );
+        return;
+    }
+    let message_id = participant_lookup_message_id_ntcp2(&target);
+    let bytes = match encode_participant_router_lookup(local_hash, target, now_ms, message_id) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            tracing::info!(
+                transport = "ntcp2",
+                reason,
+                "participant lookup handoff failed"
+            );
+            return;
+        }
+    };
+    let peer = PeerId::from_hash(*session_peer.as_hash());
+    if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED
+        .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let expires_ms = now_ms.saturating_add(90_000);
+    if !delivery.register_lookup(
+        peer,
+        link_id,
+        *target.as_hash(),
+        now_ms,
+        expires_ms,
+        lookup_capacity,
+    ) {
+        NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+        tracing::info!(
+            transport = "ntcp2",
+            reason = "lookup_register",
+            "participant lookup handoff failed"
+        );
+        return;
+    }
+    let (outcome, _) = delivery.deliver_on_link(peer, link_id, bytes);
+    match outcome {
+        RouterDeliveryOutcome::Accepted => {
+            let _ = NTCP2_PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+            let _ = NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID.set(message_id);
+            tracing::info!(
+                transport = "ntcp2",
+                peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                target_prefix = %router_hash_prefix(target.as_bytes()),
+                message_id,
+                "participant lookup handed to session"
+            );
+        }
+        RouterDeliveryOutcome::QueueFull => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "queue_full",
+                "participant lookup handoff failed"
+            );
+        }
+        RouterDeliveryOutcome::ResourceDenied => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "resource_denied",
+                "participant lookup handoff failed"
+            );
+        }
+        RouterDeliveryOutcome::NoActiveSession => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "closed",
+                "participant lookup handoff failed"
+            );
+        }
+        RouterDeliveryOutcome::TooLarge => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "too_large",
+                "participant lookup handoff failed"
+            );
+        }
+        RouterDeliveryOutcome::DeadlineElapsed => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "deadline_elapsed",
+                "participant lookup handoff failed"
+            );
+        }
+        RouterDeliveryOutcome::Cancelled => {
+            delivery.cancel_lookup(peer, link_id);
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+            tracing::info!(
+                transport = "ntcp2",
+                reason = "cancelled",
+                "participant lookup handoff failed"
+            );
+        }
+    }
+}
+
+/// Logs one DatabaseStore or DatabaseSearchReply from the NTCP2 session that
+/// accepted the participant lookup.
+pub(crate) fn note_ntcp2_participant_lookup_reply(peer: PeerId, reply: &'static str) {
+    let Some(asked) = NTCP2_PARTICIPANT_LOOKUP_PEER.get() else {
+        return;
+    };
+    if peer.hash().as_bytes() != asked {
+        return;
+    }
+    tracing::info!(
+        transport = "ntcp2",
+        peer_prefix = %router_hash_prefix(peer.hash().as_bytes()),
+        reply,
+        "participant lookup reply"
+    );
+}
+
+/// Logs one DeliveryStatus that retires the NTCP2 participant lookup id.
+pub(crate) fn note_ntcp2_participant_lookup_acked(peer: PeerId, message_id: u32) {
+    let Some(asked) = NTCP2_PARTICIPANT_LOOKUP_PEER.get() else {
+        return;
+    };
+    let Some(expected_id) = NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID.get() else {
+        return;
+    };
+    if peer.hash().as_bytes() != asked || message_id != *expected_id {
+        return;
+    }
+    tracing::info!(
+        transport = "ntcp2",
+        peer_prefix = %router_hash_prefix(peer.hash().as_bytes()),
+        message_id,
+        lookup_acked = true,
+        "participant lookup acked"
+    );
+}
+
+/// SSU2 participant lookup id: the first four bytes of the target hash.
+fn participant_lookup_message_id_ssu2(target: &RouterHash) -> u32 {
+    let hash_bytes = target.as_bytes();
+    let mut message_id =
+        u32::from_be_bytes([hash_bytes[0], hash_bytes[1], hash_bytes[2], hash_bytes[3]]);
+    if message_id == 0 {
+        message_id = 1;
+    }
+    message_id
+}
+
+/// NTCP2 participant lookup id: bytes four through seven of the target hash.
+fn participant_lookup_message_id_ntcp2(target: &RouterHash) -> u32 {
+    let hash_bytes = target.as_bytes();
+    let mut message_id =
+        u32::from_be_bytes([hash_bytes[4], hash_bytes[5], hash_bytes[6], hash_bytes[7]]);
+    if message_id == 0 {
+        message_id = 2;
+    }
+    let ssu2_id = participant_lookup_message_id_ssu2(target);
+    if message_id == ssu2_id {
+        message_id = message_id.wrapping_add(0x5820) | 1;
+    }
+    message_id
 }
 
 /// First eight lowercase hex characters of a router hash.
@@ -1454,6 +1670,45 @@ impl Ntcp2RouterDeliveryRegistry {
     ) -> (RouterDeliveryOutcome, Option<LinkId>) {
         let (outcome, link, _) = self.deliver_with_link_and_receipt(peer, bytes, false);
         (outcome, link)
+    }
+
+    /// Delivers one message on an exact authenticated peer generation.
+    pub(crate) fn deliver_on_link(
+        &self,
+        peer: PeerId,
+        link_id: LinkId,
+        bytes: Vec<u8>,
+    ) -> (RouterDeliveryOutcome, Option<LinkId>) {
+        if bytes.is_empty() || bytes.len() > MAX_ROUTER_I2NP_BYTES {
+            return (RouterDeliveryOutcome::TooLarge, None);
+        }
+        if !self.is_current(peer, link_id) {
+            return (RouterDeliveryOutcome::NoActiveSession, None);
+        }
+        let Ok(mut links) = self.links.lock() else {
+            return (RouterDeliveryOutcome::NoActiveSession, None);
+        };
+        let key = (peer, link_id);
+        let Some(route) = links
+            .get(&key)
+            .filter(|route| !route.sender.is_closed())
+            .cloned()
+        else {
+            return (RouterDeliveryOutcome::NoActiveSession, None);
+        };
+        match route.sender.try_send(Ntcp2RouterDeliveryMessage {
+            bytes,
+            completion: None,
+        }) {
+            Ok(()) => (RouterDeliveryOutcome::Accepted, Some(link_id)),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                (RouterDeliveryOutcome::QueueFull, Some(link_id))
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                links.remove(&key);
+                (RouterDeliveryOutcome::NoActiveSession, None)
+            }
+        }
     }
 
     fn deliver_with_link_and_receipt(
@@ -2161,6 +2416,87 @@ pub fn generate_controlled_ntcp2_router_info(
     Ok(encoded)
 }
 
+/// Session RouterInfo for a public-path NTCP2 listener.
+///
+/// The host is `ssu2.external_ipv4` and the port is the listen port. The
+/// bound socket is not an input, so an RFC1918 bind cannot become the host.
+/// This record is what the handshake sends. NetDB publication remains the
+/// separate `publish_bound_address` grant.
+pub fn generate_public_path_ntcp2_session_router_info(
+    bundle: &RouterIdentityBundle,
+    external_ipv4: std::net::Ipv4Addr,
+    listen_port: u16,
+    network_id: u16,
+    transport: &Ntcp2TransportIdentityMaterial,
+) -> Result<Vec<u8>, Ssu2ServiceError> {
+    if listen_port < 1024
+        || !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external_ipv4))
+    {
+        return Err(Ssu2ServiceError::ControlledProfile(
+            "a public NTCP2 session record requires a globally routable external host and a non-privileged listen port"
+                .to_owned(),
+        ));
+    }
+    let network_id = u8::try_from(network_id).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let hash = bundle
+        .identity()
+        .hash()
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    if transport.router_hash() != hash.as_bytes() {
+        return Err(Ssu2ServiceError::InvalidIdentity);
+    }
+    let static_key = transport.transport().key();
+    let options = Mapping::from_entries(vec![
+        ("host".to_owned(), external_ipv4.to_string()),
+        ("port".to_owned(), listen_port.to_string()),
+        ("v".to_owned(), "2".to_owned()),
+        ("s".to_owned(), i2p_b64_encode(&static_key.public_bytes())),
+        ("i".to_owned(), i2p_b64_encode(transport.transport().iv())),
+    ])
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let address = RouterAddress::new(
+        10,
+        Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
+        "NTCP2".to_owned(),
+        options,
+    )
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let router_options = Mapping::from_entries(vec![
+        (
+            "router.version".to_owned(),
+            CONTROLLED_ROUTER_VERSION.to_owned(),
+        ),
+        ("netId".to_owned(), network_id.to_string()),
+    ])
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let info = bundle
+        .sign_router_info(
+            Date::from_millis(wall_secs().saturating_mul(1000)),
+            vec![address],
+            Vec::new(),
+            router_options,
+        )
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let encoded = info
+        .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let decoded =
+        i2pr_proto::RouterInfo::decode(&encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    i2pr_crypto::verify_router_info(&decoded).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let published_address = decoded
+        .addresses()
+        .iter()
+        .find(|candidate| candidate.transport_style() == "NTCP2")
+        .ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    if published_address.options().get("host") != Some(external_ipv4.to_string().as_str())
+        || published_address.options().get("port") != Some(listen_port.to_string().as_str())
+    {
+        return Err(Ssu2ServiceError::InvalidIdentity);
+    }
+    Ok(encoded)
+}
+
 /// Builds one signed RouterInfo for the explicit dual-transport loopback
 /// qualification profile. Both endpoint/key tuples are copied from the live
 /// owners' validated configuration and identity-bound stores. No capability
@@ -2336,46 +2672,120 @@ pub fn generate_scoped_dual_transport_router_info(
     Ok(encoded)
 }
 
-/// Builds the **published** NTCP2 address for the endpoint the
-/// socket actually bound.
+/// Placeholder NTCP2 address for a composed socket the operator has not
+/// authorized publishing.
+///
+/// The publication task hands the bound endpoint into `decide_ntcp2` so the
+/// withhold is counted, but the self-publication authority keeps the
+/// published record SSU2-only. This address is never attached to the record.
+pub(crate) fn ntcp2_composition_withhold_placeholder(now_ms: u64) -> RouterAddress {
+    let options = Mapping::from_entries(vec![
+        ("host".to_owned(), "127.0.0.1".to_owned()),
+        ("port".to_owned(), "65535".to_owned()),
+        ("v".to_owned(), "2".to_owned()),
+        (
+            "s".to_owned(),
+            i2pr_netdb::encode(&[0u8; 32]).expect("static"),
+        ),
+        (
+            "i".to_owned(),
+            i2pr_netdb::encode(&[1u8; 32]).expect("intro"),
+        ),
+    ])
+    .expect("withhold placeholder options");
+    RouterAddress::new(10, Date::from_millis(now_ms), "NTCP2".to_owned(), options)
+        .expect("withhold placeholder address")
+}
+
+/// Which host the published NTCP2 address names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublishedNtcp2HostPolicy {
+    /// Private-LAN and loopback profiles: the published host is the bound socket.
+    BoundEndpoint,
+    /// ADR 0048 public path: `ssu2.external_ipv4` and the listen port, or withhold.
+    PublicDeclaredExternal {
+        external_ipv4: Option<std::net::Ipv4Addr>,
+    },
+}
+
+/// Whether a published NTCP2 address was built or withheld on the public path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PublishedNtcp2Outcome {
+    Address(RouterAddress),
+    Withheld,
+}
+
+/// Maps the operator's NTCP2 dial scope to the host policy the builder applies.
+pub(crate) fn published_ntcp2_host_policy(
+    scope: i2pr_runtime::Ntcp2DialScope,
+    external_ipv4: Option<std::net::Ipv4Addr>,
+) -> PublishedNtcp2HostPolicy {
+    match scope {
+        i2pr_runtime::Ntcp2DialScope::Public => {
+            PublishedNtcp2HostPolicy::PublicDeclaredExternal { external_ipv4 }
+        }
+        _ => PublishedNtcp2HostPolicy::BoundEndpoint,
+    }
+}
+
+/// Builds the **published** NTCP2 address for the operator's path.
 ///
 /// This is the one place an NTCP2 address is constructed for publication, and
-/// it is deliberately narrow. It takes the endpoint the caller bound, the
-/// router hash the caller is publishing under, and the transport's own
-/// persisted key material — it mints nothing, derives nothing and rotates
-/// nothing. Key lifecycle belongs to the storage owner.
+/// it is deliberately narrow. It takes the endpoint the listener bound, the
+/// router hash the caller is publishing under, the transport's own persisted
+/// key material, and the host policy for the profile — it mints nothing,
+/// derives nothing and rotates nothing. Key lifecycle belongs to the storage
+/// owner.
 ///
-/// The address it returns is **structurally** complete; nothing here decides
-/// whether it may be published. That answer belongs to the operator's
-/// authority (`[transport.ntcp2] publish_bound_address`), which the
-/// configuration refuses without the bind authority, and to the runtime's
-/// scoped install form, which refuses an address that does not name the
-/// endpoint the socket bound. Three separate answers, each in the place that
-/// can give it.
-///
-/// The endpoint is checked against the operator's own bind authority rather
-/// than against loopback, because a published address is by definition one
-/// the operator asserts is reachable — loopback is not publishable and the
-/// unspecified address, multicast and broadcast are never endpoints.
+/// On the public path the encoded host is `ssu2.external_ipv4`, not the NAT
+/// bind. When that key is absent the outcome is [`PublishedNtcp2Outcome::Withheld`].
+/// The private-LAN path still names the bound endpoint.
 pub fn published_ntcp2_address(
-    endpoint: std::net::SocketAddr,
+    bind_endpoint: std::net::SocketAddr,
     router_hash: &[u8; 32],
     transport: &Ntcp2TransportIdentityMaterial,
-) -> Result<RouterAddress, Ssu2ServiceError> {
-    if endpoint.port() < 1024
-        || !crate::ntcp2_activation::operator_bind_address_permitted(endpoint.ip())
-    {
+    host_policy: PublishedNtcp2HostPolicy,
+) -> Result<PublishedNtcp2Outcome, Ssu2ServiceError> {
+    if bind_endpoint.port() < 1024 {
         return Err(Ssu2ServiceError::ControlledProfile(
-            "a published NTCP2 address requires a non-loopback unicast endpoint on a non-privileged port"
-                .to_owned(),
+            "a published NTCP2 address requires a non-privileged listen port".to_owned(),
         ));
     }
     if transport.router_hash() != router_hash {
         return Err(Ssu2ServiceError::InvalidIdentity);
     }
+    let (host, port) = match host_policy {
+        PublishedNtcp2HostPolicy::BoundEndpoint => {
+            if !crate::ntcp2_activation::operator_bind_address_permitted(bind_endpoint.ip()) {
+                return Err(Ssu2ServiceError::ControlledProfile(
+                    "a published NTCP2 address requires a non-loopback unicast endpoint on a non-privileged port"
+                        .to_owned(),
+                ));
+            }
+            (
+                bind_endpoint.ip().to_string(),
+                bind_endpoint.port().to_string(),
+            )
+        }
+        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
+            external_ipv4: None,
+        } => {
+            return Ok(PublishedNtcp2Outcome::Withheld);
+        }
+        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
+            external_ipv4: Some(external),
+        } => {
+            if !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external)) {
+                return Err(Ssu2ServiceError::ControlledProfile(
+                    "a public published NTCP2 host must be globally routable".to_owned(),
+                ));
+            }
+            (external.to_string(), bind_endpoint.port().to_string())
+        }
+    };
     let options = Mapping::from_entries(vec![
-        ("host".to_owned(), endpoint.ip().to_string()),
-        ("port".to_owned(), endpoint.port().to_string()),
+        ("host".to_owned(), host),
+        ("port".to_owned(), port),
         ("v".to_owned(), "2".to_owned()),
         (
             "s".to_owned(),
@@ -2384,13 +2794,150 @@ pub fn published_ntcp2_address(
         ("i".to_owned(), i2p_b64_encode(transport.transport().iv())),
     ])
     .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-    RouterAddress::new(
+    let address = RouterAddress::new(
         10,
         Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
         "NTCP2".to_owned(),
         options,
     )
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    Ok(PublishedNtcp2Outcome::Address(address))
+}
+
+/// Whether a direct SSU2 address in `encoded` names `external`.
+///
+/// A record with no direct SSU2 host does not. The caller uses this to
+/// choose a base record that already carries the declared host, so adding
+/// NTCP2 does not drop that SSU2 address.
+pub fn ssu2_record_names_external_host(encoded: &[u8], external: std::net::Ipv4Addr) -> bool {
+    let Ok(info) = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+    else {
+        return false;
+    };
+    let expected = external.to_string();
+    info.addresses().iter().any(|address| {
+        address.transport_style() == "SSU2"
+            && address.options().get("host") == Some(expected.as_str())
+            && address
+                .options()
+                .get("port")
+                .is_some_and(|port| !port.is_empty())
+    })
+}
+
+/// Copies `encoded` and names the public NTCP2 address as `external_ipv4`.
+///
+/// The listen port is the bound socket's port. The bound address is not
+/// written into `host`. An NTCP2 address that already names that host and
+/// port is kept. Any other NTCP2 address is replaced. SSU2 addresses are
+/// copied as they stand. This is not the permission to publish a bind.
+pub fn attach_public_ntcp2_address(
+    bundle: &RouterIdentityBundle,
+    encoded: &[u8],
+    bind_endpoint: SocketAddr,
+    external_ipv4: std::net::Ipv4Addr,
+    transport: &Ntcp2TransportIdentityMaterial,
+    now_ms: u64,
+) -> Result<Vec<u8>, Ssu2ServiceError> {
+    if !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external_ipv4)) {
+        return Err(Ssu2ServiceError::ControlledProfile(
+            "a public published NTCP2 host must be globally routable".to_owned(),
+        ));
+    }
+    let info = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let expected_host = external_ipv4.to_string();
+    let expected_port = bind_endpoint.port().to_string();
+    let ntcp2_addresses: Vec<_> = info
+        .addresses()
+        .iter()
+        .filter(|address| address.transport_style() == "NTCP2")
+        .collect();
+    let already = ntcp2_addresses.len() == 1
+        && ntcp2_addresses.iter().any(|address| {
+            address.options().get("host") == Some(expected_host.as_str())
+                && address.options().get("port") == Some(expected_port.as_str())
+        });
+    if already {
+        return Ok(encoded.to_vec());
+    }
+    let router_hash = bundle
+        .identity()
+        .hash()
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let ntcp2 = match published_ntcp2_address(
+        bind_endpoint,
+        router_hash.as_bytes(),
+        transport,
+        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
+            external_ipv4: Some(external_ipv4),
+        },
+    )? {
+        PublishedNtcp2Outcome::Address(address) => address,
+        PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
+    };
+    let mut addresses: Vec<RouterAddress> = info
+        .addresses()
+        .iter()
+        .filter(|address| address.transport_style() != "NTCP2")
+        .cloned()
+        .collect();
+    addresses.push(ntcp2);
+    let signed = bundle
+        .sign_router_info(
+            Date::from_millis(now_ms),
+            addresses,
+            Vec::new(),
+            info.options().clone(),
+        )
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    signed
+        .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+}
+
+/// Hand-off from a composed NTCP2 listener into self-publication.
+///
+/// When publication is not granted, the withhold placeholder is carried so the
+/// counter moves and the record stays SSU2-only. When publication is granted,
+/// the builder produces the path-appropriate host or withholds without naming
+/// the bind on the public path.
+pub(crate) fn ntcp2_composed_publication_handoff<'a>(
+    bind_endpoint: std::net::SocketAddr,
+    publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
+    ssu2_external_ipv4: Option<std::net::Ipv4Addr>,
+    ntcp2_publish_granted: bool,
+    withhold_placeholder: &'a RouterAddress,
+    router_hash: &[u8; 32],
+    transport: &Ntcp2TransportIdentityMaterial,
+    storage: &'a mut Option<RouterAddress>,
+) -> Option<crate::self_publication::Ntcp2Publication<'a>> {
+    if !ntcp2_publish_granted {
+        return Some(crate::self_publication::Ntcp2Publication {
+            address: withhold_placeholder,
+            endpoint: bind_endpoint,
+            scope: publication_ntcp2_scope,
+        });
+    }
+    let host_policy = published_ntcp2_host_policy(publication_ntcp2_scope, ssu2_external_ipv4);
+    match published_ntcp2_address(bind_endpoint, router_hash, transport, host_policy) {
+        Ok(PublishedNtcp2Outcome::Address(address)) => {
+            *storage = Some(address);
+            Some(crate::self_publication::Ntcp2Publication {
+                address: storage.as_ref().expect("stored address"),
+                endpoint: bind_endpoint,
+                scope: publication_ntcp2_scope,
+            })
+        }
+        Ok(PublishedNtcp2Outcome::Withheld) => None,
+        Err(error) => {
+            tracing::warn!(
+                reason = ?error,
+                "the published NTCP2 address could not be built"
+            );
+            None
+        }
+    }
 }
 
 fn operator_bind_ssu2_option_entries(
@@ -3225,6 +3772,35 @@ mod tests {
             registry.deliver_with_link(peer, vec![4]).0,
             RouterDeliveryOutcome::NoActiveSession
         );
+    }
+
+    #[test]
+    fn participant_lookup_latches_are_independent() {
+        PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+        NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+        assert!(!PARTICIPANT_LOOKUP_ATTEMPTED.swap(true, Ordering::Relaxed));
+        assert!(PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed));
+        assert!(!NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed));
+        PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
+        assert!(
+            NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED
+                .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        );
+        assert!(!PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn participant_lookup_message_ids_differ_between_transports() {
+        let target = RouterHash::from_bytes([
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        let ssu2 = participant_lookup_message_id_ssu2(&target);
+        let ntcp2 = participant_lookup_message_id_ntcp2(&target);
+        assert_ne!(ssu2, ntcp2);
+        assert_ne!(ssu2, 0);
+        assert_ne!(ntcp2, 0);
     }
 
     #[tokio::test]

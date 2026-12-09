@@ -629,6 +629,7 @@ pub async fn publish_router_info(targets: &[RouterHash]) -> RouterInfoPublicatio
     RouterInfoPublicationOutcome::Published {
         targets: 1,
         accepted: 1,
+        floodfill_prefix: None,
     }
 }
 ";

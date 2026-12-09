@@ -49,7 +49,7 @@ mod boundary_scan;
 
 use boundary_scan::{skip_string_literal, strip_comments};
 
-use i2pr_daemon::config::{Ntcp2Config, Ntcp2QualificationProfile};
+use i2pr_daemon::config::{Config, ConfigError, Ntcp2Config, Ntcp2QualificationProfile};
 use i2pr_daemon::ntcp2_activation::{Ntcp2ActivationRefusal, ntcp2_activation_scope};
 use std::fs;
 use std::net::IpAddr;
@@ -843,4 +843,140 @@ fn the_matrix_probe_fires_on_a_row_that_states_nothing() {
         !dishonest_matrix_rows(document).is_empty(),
         "a row that states neither the posture nor a closure record must be reported"
     );
+}
+
+// ----------------------------------------------------------------------
+// The accepted opt-in beside the SSU2 public-trial keys.
+//
+// The published host is a globally routable literal. Documentation space
+// (`203.0.113.10`) is refused by the external-host gate, so the fixture
+// uses `8.8.8.8` and does not name an operator address. The bind is not
+// that host. A published host on loopback or in RFC1918 is a refusal.
+// ----------------------------------------------------------------------
+
+fn public_trial_ntcp2_fixture(
+    ntcp2_bind: &str,
+    publish_bound_address: bool,
+    external_ipv4: &str,
+) -> String {
+    format!(
+        "schema_version = 1\n\
+         [router]\n\
+         data_dir = \"./state\"\n\
+         [ssu2]\n\
+         enabled = true\n\
+         qualification_profile = \"controlled_loopback\"\n\
+         bind_ipv4 = \"192.168.10.25\"\n\
+         port = 17654\n\
+         public_bind = true\n\
+         public_dial = true\n\
+         external_ipv4 = \"{external_ipv4}\"\n\
+         publish_bound_address = false\n\
+         [transport.ntcp2]\n\
+         enabled = true\n\
+         qualification_profile = \"controlled_loopback\"\n\
+         bind_address = \"{ntcp2_bind}\"\n\
+         listen_port = 17654\n\
+         public_bind = true\n\
+         public_dial = true\n\
+         publish_bound_address = {publish_bound_address}\n"
+    )
+}
+
+#[test]
+fn the_ntcp2_opt_in_beside_ssu2_public_keys_is_accepted() {
+    let fixture = public_trial_ntcp2_fixture("192.168.10.25", false, "8.8.8.8");
+    assert!(
+        !fixture.contains("96.236.59.180"),
+        "the accepted fixture must not require an operator address"
+    );
+    let config = Config::parse(&fixture).expect("NTCP2 opt-in beside SSU2 public keys");
+    assert!(config.transport.ntcp2.enabled);
+    assert!(config.transport.ntcp2.public_dial);
+    assert!(config.transport.ntcp2.listen_port >= 1024);
+    assert!(!config.transport.ntcp2.publish_bound_address);
+    assert_eq!(
+        config.transport.ntcp2.qualification_profile,
+        Ntcp2QualificationProfile::ControlledLoopback
+    );
+    assert!(config.ssu2.public_bind);
+    assert!(config.ssu2.public_dial);
+    let published = config.ssu2.external_ipv4.expect("published host");
+    assert!(i2pr_runtime::is_globally_routable_unicast(published.into()));
+    assert!(!published.is_loopback());
+    assert!(!published.is_private());
+    assert_ne!(config.transport.ntcp2.bind_address, IpAddr::from(published));
+    assert_ne!(config.ssu2.bind_ipv4, Some(IpAddr::from(published)));
+
+    let conformance = source_of(CONFORMANCE);
+    assert!(conformance.contains(DECISION_HEADING));
+    assert!(conformance.contains("ADR 0048"));
+    assert!(conformance.contains("The default stays NTCP2 off"));
+    assert!(conformance.contains("binds no NTCP2 listener and publishes no NTCP2 address"));
+}
+
+#[test]
+fn a_non_routable_public_bind_cannot_be_published() {
+    let lan = public_trial_ntcp2_fixture("192.168.10.25", true, "8.8.8.8");
+    assert!(matches!(
+        Config::parse(&lan),
+        Err(ConfigError::Semantic {
+            field: "transport.ntcp2.publish_bound_address",
+            reason: "publishing the bound address on the public path requires a globally routable bind",
+        })
+    ));
+    let documentation = public_trial_ntcp2_fixture("203.0.113.10", true, "8.8.8.8");
+    assert!(matches!(
+        Config::parse(&documentation),
+        Err(ConfigError::Semantic {
+            field: "transport.ntcp2.publish_bound_address",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_loopback_or_rfc1918_published_host_is_a_refusal() {
+    for host in ["127.0.0.1", "192.168.1.20", "192.168.182.143"] {
+        let fixture = public_trial_ntcp2_fixture("192.168.10.25", false, host);
+        assert!(
+            matches!(
+                Config::parse(&fixture),
+                Err(ConfigError::Semantic {
+                    field: "ssu2.external_ipv4",
+                    ..
+                })
+            ),
+            "a published host of {host} is a refusal, not the accepted fixture"
+        );
+    }
+}
+
+#[test]
+fn the_private_lan_rfc1918_bind_stays_valid() {
+    let fixture = "schema_version = 1\n\
+         [router]\n\
+         data_dir = \"./state\"\n\
+         [transport.ntcp2]\n\
+         enabled = true\n\
+         qualification_profile = \"private_lan_qualification\"\n\
+         bind_address = \"192.168.10.25\"\n\
+         listen_port = 44321\n\
+         [ssu2]\n\
+         enabled = true\n\
+         qualification_profile = \"private_lan_qualification\"\n\
+         bind_ipv4 = \"192.168.10.25\"\n\
+         bind_ipv6 = \"\"\n\
+         port = 44123\n";
+    let config = Config::parse(fixture).expect("private-LAN RFC1918 bind");
+    assert_eq!(
+        config.transport.ntcp2.qualification_profile,
+        Ntcp2QualificationProfile::PrivateLanQualification
+    );
+    assert!(matches!(
+        config.transport.ntcp2.bind_address,
+        IpAddr::V4(address) if address.is_private()
+    ));
+    assert!(!config.transport.ntcp2.publish_bound_address);
+    assert!(!config.transport.ntcp2.public_dial);
 }

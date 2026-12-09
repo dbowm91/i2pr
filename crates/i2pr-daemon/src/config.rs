@@ -206,6 +206,12 @@ struct RawNtcp2Config {
     /// mechanism exists yet, so an address published under it is published
     /// because the operator said the host is reachable, and the record says
     /// so. A wrong assertion costs the router its place in peers' NetDBs.
+    ///
+    /// On the public path — `public_dial` on either transport, or
+    /// `ssu2.external_ipv4` — the bind must be a globally routable unicast
+    /// address. A loopback, RFC1918, or other non-routable bind is refused.
+    /// The private-LAN profile never reaches that check: its record is not
+    /// published.
     #[serde(default = "default_ntcp2_publish_bound_address")]
     publish_bound_address: bool,
     #[serde(default = "default_ntcp2_connect_timeout_ms")]
@@ -1909,7 +1915,9 @@ pub struct Ntcp2Config {
     /// NTCP2 address where another router can read it. It requires
     /// [`Self::public_bind`], because a record must not name an address the
     /// router may not occupy, and it is refused on the private-LAN profile,
-    /// which is never published.
+    /// which is never published. On the public path — `public_dial` on
+    /// either transport, or `ssu2.external_ipv4` — it is also refused when
+    /// the bind is not a globally routable unicast address.
     pub publish_bound_address: bool,
     /// TCP connect timeout.
     pub connect_timeout: Duration,
@@ -4010,6 +4018,20 @@ fn validate_limit(field: &'static str, value: u64, maximum: u64) -> Result<(), C
     Ok(())
 }
 
+/// The public path is an operator dial toward peers on the public network.
+///
+/// It is `transport.ntcp2.public_dial`, `ssu2.public_dial`, or a declared
+/// `ssu2.external_ipv4`. The private-LAN profile does not set those keys.
+/// `public_bind` alone is the permission to occupy a non-loopback address,
+/// including an RFC1918 bind, and is not this path.
+fn ntcp2_on_public_path(raw: &RawNtcp2Config, ssu2: &RawSsu2Config) -> bool {
+    let external_host = ssu2
+        .external_ipv4
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    raw.public_dial || ssu2.public_dial || external_host
+}
+
 fn normalize_ntcp2(
     raw: &RawNtcp2Config,
     ssu2: &RawSsu2Config,
@@ -4115,6 +4137,17 @@ fn normalize_ntcp2(
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.publish_bound_address",
                 reason: "publishing the bound address requires public_bind = true; a record must not name an address the router may not occupy",
+            });
+        }
+        // ADR 0048: the public path may publish a bind only when that bind
+        // is globally routable. The private-LAN profile is already refused
+        // above, so its RFC1918 bind stays a valid endpoint.
+        if ntcp2_on_public_path(raw, ssu2)
+            && !i2pr_runtime::is_globally_routable_unicast(bind_address)
+        {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
             });
         }
     }
@@ -6331,6 +6364,127 @@ data_dir = "./state"
                 ..
             })
         ));
+    }
+
+    /// The public-trial SSU2 keys plus the explicit NTCP2 opt-in.
+    ///
+    /// The published host is a globally routable literal. `203.0.113.10` is
+    /// documentation space and the existing external-host gate refuses it,
+    /// so the fixture uses `8.8.8.8` and does not name an operator address.
+    /// The bind is an RFC1918 literal and is not that host.
+    fn ntcp2_beside_ssu2_public_keys(
+        ntcp2_bind: &str,
+        publish_bound_address: bool,
+        external_ipv4: &str,
+    ) -> String {
+        format!(
+            "{MINIMAL}\n\
+             [ssu2]\n\
+             enabled = true\n\
+             qualification_profile = \"controlled_loopback\"\n\
+             bind_ipv4 = \"192.168.10.25\"\n\
+             port = 17654\n\
+             public_bind = true\n\
+             public_dial = true\n\
+             external_ipv4 = \"{external_ipv4}\"\n\
+             publish_bound_address = false\n\
+             [transport.ntcp2]\n\
+             enabled = true\n\
+             qualification_profile = \"controlled_loopback\"\n\
+             bind_address = \"{ntcp2_bind}\"\n\
+             listen_port = 17654\n\
+             public_bind = true\n\
+             public_dial = true\n\
+             publish_bound_address = {publish_bound_address}\n"
+        )
+    }
+
+    #[test]
+    fn ntcp2_opt_in_parses_beside_ssu2_public_trial_keys() {
+        assert!(!default_ntcp2_enabled());
+        assert_eq!(default_ntcp2_listen_port(), 0);
+
+        let omitted = Config::parse(MINIMAL).expect("defaults");
+        assert!(!omitted.transport.ntcp2.enabled);
+        assert_eq!(omitted.transport.ntcp2.listen_port, 0);
+        assert!(!omitted.transport.ntcp2.public_dial);
+        assert!(!omitted.transport.ntcp2.publish_bound_address);
+
+        let accepted = ntcp2_beside_ssu2_public_keys("192.168.10.25", false, "8.8.8.8");
+        assert!(
+            !accepted.contains("96.236.59.180"),
+            "the fixture must not require an operator address"
+        );
+        let config = Config::parse(&accepted).expect("NTCP2 opt-in beside SSU2 public keys");
+        assert!(config.transport.ntcp2.enabled);
+        assert!(config.transport.ntcp2.public_dial);
+        assert!(config.transport.ntcp2.listen_port >= 1024);
+        assert!(!config.transport.ntcp2.publish_bound_address);
+        assert_eq!(
+            config.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::ControlledLoopback
+        );
+        assert!(config.ssu2.public_bind);
+        assert!(config.ssu2.public_dial);
+        let published = config.ssu2.external_ipv4.expect("published host");
+        assert_eq!(published, std::net::Ipv4Addr::new(8, 8, 8, 8));
+        assert!(i2pr_runtime::is_globally_routable_unicast(IpAddr::from(
+            published
+        )));
+        assert_ne!(config.transport.ntcp2.bind_address, IpAddr::from(published));
+        assert_ne!(config.ssu2.bind_ipv4, Some(IpAddr::from(published)));
+
+        let lan_publish = ntcp2_beside_ssu2_public_keys("192.168.10.25", true, "8.8.8.8");
+        assert!(matches!(
+            Config::parse(&lan_publish),
+            Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
+            })
+        ));
+        let documentation_publish = ntcp2_beside_ssu2_public_keys("203.0.113.10", true, "8.8.8.8");
+        assert!(matches!(
+            Config::parse(&documentation_publish),
+            Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
+            })
+        ));
+
+        for host in ["127.0.0.1", "192.168.1.20"] {
+            let refused = ntcp2_beside_ssu2_public_keys("192.168.10.25", false, host);
+            assert!(
+                matches!(
+                    Config::parse(&refused),
+                    Err(ConfigError::Semantic {
+                        field: "ssu2.external_ipv4",
+                        ..
+                    })
+                ),
+                "a published host of {host} is a refusal"
+            );
+        }
+
+        let routable_publish = ntcp2_beside_ssu2_public_keys("8.8.8.8", true, "1.1.1.1");
+        let published_bind =
+            Config::parse(&routable_publish).expect("a globally routable bind may be published");
+        assert!(published_bind.transport.ntcp2.publish_bound_address);
+        assert_ne!(
+            published_bind.transport.ntcp2.bind_address,
+            IpAddr::from(published_bind.ssu2.external_ipv4.expect("published host"))
+        );
+
+        let private_lan = private_lan_config(PRIVATE_LAN_NTCP2_BLOCK, PRIVATE_LAN_SSU2_BLOCK, "");
+        let lan = Config::parse(&private_lan).expect("private-LAN RFC1918 bind stays valid");
+        assert_eq!(
+            lan.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::PrivateLanQualification
+        );
+        assert!(matches!(
+            lan.transport.ntcp2.bind_address,
+            IpAddr::V4(address) if address.is_private()
+        ));
+        assert!(!lan.transport.ntcp2.publish_bound_address);
     }
 
     #[test]

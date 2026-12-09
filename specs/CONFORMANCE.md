@@ -5270,3 +5270,21 @@ The matrix's NTCP2 rows stay `not claimed`. A publication path is not evidence
 that a stock router accepts what it publishes, and the two rows need a stock peer
 that selected this router. `router.version` stays `0.9.62` and no inventory
 surface gains `advertised = true`.
+
+### Operator NTCP2 opt-in beside SSU2 (ADR 0048)
+
+`docs/adr/0048-either-transport-participation.md` records the config decision
+beside the posture above. The default stays NTCP2 off: a configuration that
+omits the NTCP2 block binds no NTCP2 listener and publishes no NTCP2 address.
+An operator may opt in with `transport.ntcp2.enabled = true`,
+`qualification_profile = "controlled_loopback"`, `public_dial = true`, and a
+`listen_port` of at least 1024, with `publish_bound_address = false`. That
+block may sit in the same file as `ssu2.public_bind`, `ssu2.public_dial`, and
+`ssu2.external_ipv4`. The profile token is the existing parse gate that allows
+`public_dial`. On a public path whose NTCP2 bind is not globally routable,
+`publish_bound_address = true` fails at parse. When that listener is up and
+`ssu2.external_ipv4` is set, the publication record names that host on NTCP2
+at `transport.ntcp2.listen_port` as well as on SSU2. The bind is not
+substituted. The private-LAN profile still names its RFC1918 bind.
+`router.version` stays `0.9.62`, and `specs/support.toml` does not gain
+`advertised = true`.

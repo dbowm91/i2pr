@@ -875,6 +875,11 @@ impl InspectionHandles {
         cell.lock().ok().map(|counters| *counters)
     }
 
+    /// Returns the published local RouterInfo snapshot in I2P base64, if any.
+    pub fn local_router_info_b64_snapshot(&self) -> Option<String> {
+        self.snapshots().local_router_info_b64
+    }
+
     /// The composition root publishes the cell the
     /// establishment's own task refreshes, so the running router's relay
     /// establishment posture is observable through the inspection seam.
@@ -978,6 +983,11 @@ impl InspectionHandles {
         if let Ok(mut live) = self.ssu2_live.lock() {
             *live = Some(service);
         }
+    }
+
+    /// Returns a clone of the live SSU2 runtime service when registered.
+    pub fn ssu2_runtime_service(&self) -> Option<Ssu2RuntimeService> {
+        self.ssu2_live.lock().ok().and_then(|live| live.clone())
     }
 
     /// Publishes the live peer-eligibility receipt owner (called once by the

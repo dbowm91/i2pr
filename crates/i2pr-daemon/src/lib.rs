@@ -77,7 +77,7 @@ pub mod service_tunnels_socks5;
 pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
-mod ssu2_admission;
+pub mod ssu2_admission;
 mod ssu2_bind;
 mod ssu2_enabled_setup;
 pub mod ssu2_introducer;
@@ -1103,6 +1103,8 @@ fn build_daemon_graph_inner(
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
         tokio::sync::watch::channel::<Option<Arc<Vec<u8>>>>(None);
+    let (composed_ntcp2_tx, composed_ntcp2_rx) =
+        tokio::sync::watch::channel::<Option<std::net::SocketAddr>>(None);
     let ntcp2_ingress = Ntcp2IngressOwner {
         sender: router_ingress_tx.clone(),
         byte_budget: router_ingress_budget,
@@ -1124,6 +1126,7 @@ fn build_daemon_graph_inner(
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
                 local_router_info: local_router_info_tx.clone(),
+                composed_ntcp2_endpoint: composed_ntcp2_tx.clone(),
             },
         )?;
     }
@@ -1143,6 +1146,7 @@ fn build_daemon_graph_inner(
             ntcp2_ingress.delivery.clone(),
             local_router_info_tx,
             local_router_info_rx,
+            composed_ntcp2_rx,
             // The peer-profile handle the exploratory build
             // driver selects its peers through and records its
             // observations into.
@@ -3047,6 +3051,7 @@ fn ntcp2_service_failure(
     category: i2pr_core::ServiceFailureCategory,
     reason: &'static str,
 ) -> i2pr_runtime::ServiceResult {
+    tracing::warn!(reason, "NTCP2 service failed before it was ready");
     let detail = i2pr_core::HealthDetail::new(reason).ok();
     i2pr_runtime::ServiceResult::Failed(i2pr_core::ServiceFailure::new(category, detail))
 }
@@ -3119,6 +3124,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
+    composed_ntcp2_endpoint: tokio::sync::watch::Sender<Option<std::net::SocketAddr>>,
 }
 
 /// Registers the guarded loopback NTCP2 runtime owner.
@@ -3137,6 +3143,7 @@ fn register_ntcp2_service(
         bootstrap,
         ingress,
         local_router_info,
+        composed_ntcp2_endpoint,
     } = registration;
     use i2pr_runtime::{
         IpPrefixPolicy, Ntcp2RuntimeConfig, Ntcp2RuntimeDeadlines, Ntcp2RuntimeLimits,
@@ -3194,6 +3201,7 @@ fn register_ntcp2_service(
             let ntcp2_delivery = ntcp2_delivery.clone();
             let bootstrap = bootstrap.clone();
             let local_router_info = local_router_info.clone();
+            let composed_ntcp2_endpoint = composed_ntcp2_endpoint.clone();
             let controlled_dual_transport = controlled_dual_transport;
             let send_initiator_lookup_probe = send_initiator_lookup_probe;
             let ntcp2_send_timeout = config.write_timeout;
@@ -3246,6 +3254,7 @@ fn register_ntcp2_service(
                         );
                     }
                 };
+                let _ = composed_ntcp2_endpoint.send(Some(listener.local_addr()));
                 let bundle = match IdentityStore::in_data_dir(&data_dir).load() {
                     Ok(bundle) => bundle,
                     Err(_) => {
@@ -3358,6 +3367,25 @@ fn register_ntcp2_service(
                         &transport,
                         network_id,
                     )
+                } else if config.public_bind {
+                    // The public path's handshake record names
+                    // `ssu2.external_ipv4` on the listen port. The NAT bind is
+                    // the socket, not the host. NetDB publication stays on the
+                    // separate grant and is not this record.
+                    let Some(external) = ssu2_config.external_ipv4 else {
+                        listener.shutdown();
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::InvalidState,
+                            "public NTCP2 session requires ssu2.external_ipv4; the bind is not the host",
+                        );
+                    };
+                    crate::router_i2np::generate_public_path_ntcp2_session_router_info(
+                        &bundle,
+                        external,
+                        listener.local_addr().port(),
+                        network_id,
+                        &transport,
+                    )
                 } else {
                     crate::router_i2np::generate_controlled_ntcp2_router_info(
                         &bundle,
@@ -3408,9 +3436,12 @@ fn register_ntcp2_service(
                     let outbound_ingress_budget = router_ingress_budget.clone();
                     let outbound_delivery = ntcp2_delivery.clone();
                     let outbound_send_timeout = ntcp2_send_timeout;
-                    let outbound_controlled_floodfill = config.qualification_profile
+                    let outbound_public_dial = config.public_dial;
+                    let outbound_controlled_qualification = config.qualification_profile
                         == crate::config::Ntcp2QualificationProfile::ControlledLoopback;
                     let outbound_dial_scope = dial_scope;
+                    let outbound_lookup_capacity = config.max_active_links;
+                    let outbound_router_hash = router_hash;
                     let _ = children.spawn(move |task_cancel| async move {
                         let mut cursor = 0usize;
                         let mut health_tick = tokio::time::interval(Duration::from_secs(15));
@@ -3426,12 +3457,16 @@ fn register_ntcp2_service(
                                 } => peer,
                                 _ = health_tick.tick() => None,
                             };
-                            // The controlled qualification owns outbound dial
-                            // timing through its explicit request channel.
-                            // Suppress periodic bootstrap dials in this profile
-                            // so its independent initiating-role phases do not
-                            // collide with the stock Java StoreJob.
-                            if outbound_controlled_floodfill && requested_peer.is_none() {
+                            // A controlled-loopback qualification without public_dial
+                            // waits for an explicit request, so its initiating
+                            // phases do not collide with a stock Java StoreJob.
+                            // public_dial is the public-network grant. The
+                            // profile token is only the parse gate and does not
+                            // suppress a periodic dial of admitted public peers.
+                            if outbound_controlled_qualification
+                                && !outbound_public_dial
+                                && requested_peer.is_none()
+                            {
                                 continue;
                             }
                             let outbound_peers = outbound_bootstrap
@@ -3460,6 +3495,27 @@ fn register_ntcp2_service(
                             // the same RouterHash supersedes the old one.
                             let outbound_peers =
                                 revalidate_ntcp2_peer_snapshot(outbound_peers, now_ms);
+                            let (outbound_peers, ntcp2_admission_skips) =
+                                crate::ssu2_admission::filter_ntcp2_public_dial_peers(
+                                    outbound_peers,
+                                    config.public_dial,
+                                );
+                            if ntcp2_admission_skips.skipped_no_ntcp2 > 0
+                                || ntcp2_admission_skips.skipped_host_not_globally_routable > 0
+                                || ntcp2_admission_skips.skipped_router_version_below_floor > 0
+                                || ntcp2_admission_skips.skipped_net_id_not_production > 0
+                            {
+                                tracing::info!(
+                                    skipped_no_ntcp2 = ntcp2_admission_skips.skipped_no_ntcp2,
+                                    skipped_host_not_globally_routable =
+                                        ntcp2_admission_skips.skipped_host_not_globally_routable,
+                                    skipped_router_version_below_floor =
+                                        ntcp2_admission_skips.skipped_router_version_below_floor,
+                                    skipped_net_id_not_production =
+                                        ntcp2_admission_skips.skipped_net_id_not_production,
+                                    "NTCP2 public dial admission skipped peers"
+                                );
+                            }
                             tracing::info!(
                                 validated_peer_records = outbound_peers.len(),
                                 "controlled NTCP2 outbound peer snapshot refreshed"
@@ -3535,6 +3591,16 @@ fn register_ntcp2_service(
                                 link_generation = raw_id,
                                 "NTCP2 authenticated outbound link promoted"
                             );
+                            if let Some(outbound_bootstrap) = outbound_bootstrap.as_ref() {
+                                crate::router_i2np::hand_ntcp2_participant_lookup(
+                                    &outbound_delivery,
+                                    outbound_bootstrap.as_ref(),
+                                    i2pr_netdb::RouterHash::from_bytes(outbound_router_hash),
+                                    candidate.key(),
+                                    link_id,
+                                    outbound_lookup_capacity,
+                                );
+                            }
                             let link_delivery = outbound_delivery.clone();
                             let link_ingress = outbound_ingress.clone();
                             let link_ingress_budget = outbound_ingress_budget.clone();
@@ -3782,6 +3848,7 @@ fn register_ssu2_service(
     ntcp2_delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     local_router_info_rx: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
+    composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
     // The daemon's peer-profile handle. The exploratory build
     // driver selects its peers through it and records its observations back
     // into it, so the store is no longer empty in a live router.
@@ -3832,6 +3899,13 @@ fn register_ssu2_service(
                     config.transport.ntcp2.listen_port,
                 )
             }),
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope: if config.transport.ntcp2.enabled {
+            crate::ntcp2_activation::ntcp2_activation_scope(&config.transport.ntcp2)
+                .unwrap_or(i2pr_runtime::Ntcp2DialScope::Loopback)
+        } else {
+            i2pr_runtime::Ntcp2DialScope::Loopback
+        },
         floodfill_config_path: config.source_path.clone(),
         exploratory_builds: config.exploratory.builds,
         reconcile_period_ms,
