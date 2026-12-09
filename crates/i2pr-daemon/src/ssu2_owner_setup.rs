@@ -45,6 +45,8 @@ pub(crate) struct Ssu2OwnerInputs<'a> {
     pub router_info_store_config: RouterInfoStoreConfig,
     pub group_lifecycle: &'a ServiceLifecycleController,
     pub inspection: &'a Arc<InspectionHandles>,
+    pub trial_local_destination: Option<String>,
+    pub local_router_hash: i2pr_proto::Hash,
 }
 
 /// Builds the destination-group product, or keeps the bound router handle.
@@ -76,6 +78,8 @@ pub(crate) async fn build_normal_ssu2_owner(
         router_info_store_config,
         group_lifecycle,
         inspection,
+        trial_local_destination,
+        local_router_hash,
     } = inputs;
 
     let owner = if has_enabled_groups {
@@ -265,7 +269,31 @@ pub(crate) async fn build_normal_ssu2_owner(
             }
         }
     } else {
-        NormalSsu2Owner::Router(handle)
+        let trial = trial_local_destination.and_then(|service_id| {
+            match crate::trial_destination::TrialDestinationRunner::new(
+                crate::trial_destination::TrialDestinationSpec {
+                    service_id,
+                    data_dir: data_dir.clone(),
+                    bootstrap: live_bootstrap.clone(),
+                    peer_profiles: Some(peer_profiles.clone()),
+                    reconcile_period_ms,
+                    exploratory_builds,
+                    local_router_hash,
+                    router_info_store_config,
+                    cancellation: token.clone(),
+                },
+            ) {
+                Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),
+                Err(error) => {
+                    tracing::warn!(
+                        reason = %error,
+                        "trial destination lane refused to start"
+                    );
+                    None
+                }
+            }
+        });
+        NormalSsu2Owner::Router(crate::ssu2_supervision::RouterOnlyOwner { handle, trial })
     };
     Ok(owner)
 }

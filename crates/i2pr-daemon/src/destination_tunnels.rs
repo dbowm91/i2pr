@@ -113,6 +113,11 @@ fn log_leaseset_store_observation(
     );
 }
 
+/// Whether a completed remote fetch should emit the public-join fetch line.
+pub(crate) fn leaseset_fetch_observation_allowed(store: &Hash, fetch: &Hash) -> bool {
+    store.as_bytes() != fetch.as_bytes()
+}
+
 fn log_leaseset_fetch_observation(fetch_floodfill: &Hash, leaseset_hash: &Hash) {
     tracing::info!(
         tier = "ntcp2-leaseset",
@@ -674,6 +679,8 @@ pub struct DestinationTunnelCoordinator {
     /// The diversity rules the ordinary build-hop
     /// selection honours.
     hop_diversity: crate::destination_peers::HopDiversityPolicy,
+    /// Floodfill that accepted the tunneled local store, for fetch correlation.
+    leaseset_evidence_store_floodfill: Option<RouterHash>,
     /// The live owner of the peer-eligibility receipts. The
     /// coordinator records one receipt per live peer-eligibility decision:
     /// the tunnel-build gate and the DSM-target gate. A coordinator without
@@ -703,6 +710,7 @@ impl DestinationTunnelCoordinator {
                 i2pr_netdb::MAX_PARTICIPATION_TRACKED_PEERS,
             ),
             hop_diversity: crate::destination_peers::HopDiversityPolicy::default(),
+            leaseset_evidence_store_floodfill: None,
             version_eligibility: None,
             next_request_id: INITIAL_DESTINATION_REQUEST_ID,
             now_ms: 0,
@@ -1383,10 +1391,12 @@ impl DestinationTunnelCoordinator {
 
     /// Emits the public-join store observation after a tunneled publication compose.
     pub fn observe_leaseset_store_via_tunnel(
-        &self,
+        &mut self,
         first_hop_transport: &str,
         proof: &crate::netdb_tunnels::PublicationPathProof,
     ) {
+        self.leaseset_evidence_store_floodfill =
+            Some(RouterHash::from_hash(proof.floodfill));
         log_leaseset_store_observation(first_hop_transport, &proof.first_hop, &proof.floodfill);
     }
 
@@ -1517,10 +1527,14 @@ impl DestinationTunnelCoordinator {
                     if let (Some(floodfill), Some(destination)) =
                         (pending.last_floodfill, pending.destination)
                     {
-                        log_leaseset_fetch_observation(
-                            floodfill.as_hash(),
-                            destination.as_hash(),
-                        );
+                        let fetch_hash = floodfill.as_hash();
+                        let store_hash = self
+                            .leaseset_evidence_store_floodfill
+                            .map(|flood| *flood.as_hash())
+                            .unwrap_or(*fetch_hash);
+                        if leaseset_fetch_observation_allowed(&store_hash, fetch_hash) {
+                            log_leaseset_fetch_observation(fetch_hash, destination.as_hash());
+                        }
                     }
                     self.counters.lookups_succeeded =
                         self.counters.lookups_succeeded.saturating_add(1);
@@ -2237,5 +2251,25 @@ mod tests {
         assert_eq!(store_prefix.len(), 8);
         assert_eq!(fetch_prefix.len(), 8);
         assert_eq!(hash_prefix.len(), 8);
+    }
+
+    #[test]
+    fn leaseset_ntcp2_fetch_observation_requires_distinct_floodfills() {
+        let store = Hash::from_bytes([0x11; 32]);
+        let other = Hash::from_bytes([0x22; 32]);
+        assert!(leaseset_fetch_observation_allowed(&store, &other));
+        assert!(!leaseset_fetch_observation_allowed(&store, &store));
+    }
+
+    #[test]
+    fn leaseset_ntcp2_trial_rejects_direct_database_store() {
+        let mut coord = DestinationTunnelCoordinator::new(
+            LookupPolicy::default(),
+            RouterInfoStoreConfig::default(),
+        );
+        let error = coord
+            .note_direct_transport_attempt()
+            .expect_err("direct store must fail closed");
+        assert_eq!(error, DestinationTunnelError::DirectTransportRejected);
     }
 }

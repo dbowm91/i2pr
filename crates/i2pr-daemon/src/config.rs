@@ -6571,6 +6571,21 @@ data_dir = "./state"
     }
 
     #[test]
+    fn trial_local_destination_defaults_off_and_accepts_a_service_id() {
+        let defaults = Config::parse(MINIMAL).expect("valid configuration");
+        assert!(defaults.netdb.trial_local_destination.is_none());
+        let text = format!(
+            "{}\n[netdb]\ntrial_local_destination = \"trial-lease\"\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("valid configuration");
+        assert_eq!(
+            config.netdb.trial_local_destination.as_deref(),
+            Some("trial-lease")
+        );
+    }
+
+    #[test]
     fn the_routing_table_and_the_exploration_can_be_enabled() {
         let text = format!(
             "{}\n[netdb]\nrouting_table_enabled = true\nexploration_enabled = true\n",

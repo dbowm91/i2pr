@@ -84,6 +84,8 @@ pub(crate) struct Ssu2ServiceState {
     pub(crate) shared_service_manager: Option<Arc<crate::service_tunnels::ServiceTunnelManager>>,
     pub(crate) peer_profiles: crate::netdb_participation::PeerParticipationHandle,
     pub(crate) discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
+    /// Optional in-process trial destination service id. Empty disables the lane.
+    pub(crate) trial_local_destination: Option<String>,
 }
 
 /// Bind outcome plus the service state the enabled path consumes.
@@ -155,6 +157,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         shared_service_manager,
         peer_profiles,
         discovery,
+        trial_local_destination,
     } = state;
 
     // Central dispatcher pump: no task per message, no
@@ -305,13 +308,15 @@ pub(crate) async fn prepare_ssu2_enabled_service(
             shared_service_manager: &shared_service_manager,
             live_bootstrap: &live_bootstrap,
             reconcile_period_ms,
-            discovery: &discovery,
-            children: &children,
-            token: &token,
-            router_info_store_config,
-            group_lifecycle: &group_lifecycle,
-            inspection: &inspection,
-        },
+        discovery: &discovery,
+        children: &children,
+        token: &token,
+        router_info_store_config,
+        group_lifecycle: &group_lifecycle,
+        inspection: &inspection,
+        trial_local_destination,
+        local_router_hash: i2pr_proto::Hash::from_bytes(local_router_hash),
+    },
     )
     .await
     {

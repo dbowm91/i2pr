@@ -23,6 +23,7 @@ pub mod control_sources;
 pub mod destination_peers;
 pub mod destination_streaming;
 mod stream_probe;
+mod trial_destination;
 pub mod destination_tunnels;
 pub mod encrypted_service_resolver;
 pub mod encrypted_target_credential;
@@ -3951,6 +3952,7 @@ fn register_ssu2_service(
         shared_service_manager,
         peer_profiles,
         discovery,
+        trial_local_destination: config.netdb.trial_local_destination.clone(),
     };
     builder
         .register(service_spec(

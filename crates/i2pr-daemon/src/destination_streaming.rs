@@ -36,12 +36,233 @@
 #![forbid(unsafe_code)]
 
 pub use crate::stream_probe::{
-    STREAM_PROBE_PAYLOAD, StreamProbeTarget, log_stream_probe_idle_armed,
+    STREAM_PROBE_PAYLOAD, StreamProbeOutcome, StreamProbeTarget, log_stream_probe_idle_armed,
     log_stream_probe_success, parse_stream_probe_destination, stream_probe_armed,
+    stream_probe_refuses_local_destination,
 };
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use i2pr_client::DestinationId;
+use i2pr_client::streaming::connection::ConnectionId;
+use i2pr_client::streaming::manager::{
+    ConnectOutcome, StreamingManagerError, DEFAULT_ADVERTISED_MAX_PAYLOAD,
+};
+use i2pr_crypto::OsRng;
+use i2pr_netdb::DestinationHash;
+
+use crate::sam::streaming_now_ms;
+use crate::sam::streams::SamDestinationHandle;
+use crate::stream_probe::{
+    STREAM_PROBE_LOCAL_PORT, STREAM_PROBE_REMOTE_PORT, log_stream_probe_data_acked,
+    log_stream_probe_lookup, log_stream_probe_syn_ack, log_stream_probe_syn_sent,
+    remote_destination_from_lease_set2, stream_probe_may_log_data_acked, stream_probe_payload_acked,
+    stream_probe_syn_ack_observed, StreamProbeTunnelDelivery,
+};
+
+#[allow(dead_code)]
+const STREAM_PROBE_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(60);
+#[allow(dead_code)]
+const STREAM_PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Runs one optional in-process streaming probe against a configured remote
+/// destination. The caller supplies router-backed destination material through
+/// `bridge` and tunneled delivery through `delivery`.
+#[allow(dead_code)]
+pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
+    target: Option<StreamProbeTarget>,
+    local_destination_hash: DestinationHash,
+    local_destination_id: DestinationId,
+    delivery: &mut D,
+    bridge: Option<&SamDestinationHandle>,
+    cancellation: &i2pr_runtime::CancellationToken,
+) -> StreamProbeOutcome {
+    let Some(target) = target else {
+        return StreamProbeOutcome::Idle;
+    };
+    if stream_probe_refuses_local_destination(target.destination_hash(), local_destination_hash) {
+        return StreamProbeOutcome::RefusedLocalDestination;
+    }
+    let Some(bridge) = bridge else {
+        return StreamProbeOutcome::NotReady;
+    };
+    if !delivery.router_material_ready() {
+        return StreamProbeOutcome::NotReady;
+    }
+
+    let remote_prefix = target.destination_prefix();
+    let remote_hash = target.destination_hash();
+    if !delivery.remote_lease_available(remote_hash) {
+        delivery.begin_remote_lease_lookup(remote_hash);
+    }
+    let deadline = Instant::now() + STREAM_PROBE_HANDSHAKE_DEADLINE;
+    let mut lookup_logged = false;
+    while !delivery.remote_lease_available(remote_hash) {
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            return StreamProbeOutcome::LookupFailed;
+        }
+        let advance = delivery.advance(local_destination_id).await;
+        if advance.lookup_fulfilled {
+            lookup_logged = true;
+            log_stream_probe_lookup(&remote_prefix);
+        }
+        sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
+        if cancellation.is_cancelled() {
+            return StreamProbeOutcome::TimedOut;
+        }
+    }
+    if !lookup_logged {
+        log_stream_probe_lookup(&remote_prefix);
+    }
+
+    let Some(validated) = delivery.cached_remote_lease(remote_hash) else {
+        return StreamProbeOutcome::LookupFailed;
+    };
+    let remote = match remote_destination_from_lease_set2(remote_hash, &validated) {
+        Ok(remote) => remote,
+        Err(_) => return StreamProbeOutcome::LookupFailed,
+    };
+    if let Err(_error) = bridge.with(|local_bridge| {
+        local_bridge
+            .routing_mut()
+            .install_remote_lease_set2(validated)
+            .map(|_| ())
+    }) {
+        return StreamProbeOutcome::NotReady;
+    }
+
+    let now_ms = streaming_now_ms();
+    let connection_id = match queue_stream_probe_syn(bridge, &remote, now_ms) {
+        Ok(connection_id) => connection_id,
+        Err(_) => return StreamProbeOutcome::NotReady,
+    };
+    let syn_ack_before = bridge.with(|local_bridge| local_bridge.streaming().syn_response_ingress());
+    let mut first_hop_transport: Option<&'static str> = None;
+    let mut syn_logged = false;
+    let mut syn_ack_logged = false;
+    let mut probe_sequence: Option<u32> = None;
+    let mut payload_sent = false;
+
+    while Instant::now() < deadline {
+        if cancellation.is_cancelled() {
+            return StreamProbeOutcome::TimedOut;
+        }
+        let advance = delivery.advance(local_destination_id).await;
+        if first_hop_transport.is_none() {
+            first_hop_transport = advance.outbound_tunnel_transport;
+        }
+        if !syn_logged && let Some(transport) = advance.outbound_tunnel_transport {
+            log_stream_probe_syn_sent(transport, &remote_prefix);
+            syn_logged = true;
+        }
+        bridge.with(|local_bridge| {
+            local_bridge.poll_streaming_timers(streaming_now_ms());
+        });
+        if !syn_ack_logged
+            && bridge.with(|local_bridge| {
+                stream_probe_syn_ack_observed(
+                    local_bridge.streaming(),
+                    connection_id,
+                    syn_ack_before,
+                )
+            })
+        {
+            let transport = first_hop_transport.unwrap_or("unspecified");
+            log_stream_probe_syn_ack(transport, &remote_prefix);
+            syn_ack_logged = true;
+        }
+        if syn_ack_logged && !payload_sent {
+            match send_stream_probe_payload(bridge, connection_id, &remote, streaming_now_ms()) {
+                Ok(sequence) => {
+                    probe_sequence = Some(sequence);
+                    payload_sent = true;
+                }
+                Err(_) => return StreamProbeOutcome::TimedOut,
+            }
+        }
+        if payload_sent
+            && stream_probe_may_log_data_acked(syn_ack_logged)
+            && probe_sequence.is_some_and(|sequence| {
+                bridge.with(|local_bridge| {
+                    stream_probe_payload_acked(local_bridge.streaming(), connection_id, sequence)
+                })
+            })
+        {
+            let transport = first_hop_transport.unwrap_or("unspecified");
+            log_stream_probe_data_acked(transport, &remote_prefix);
+            return StreamProbeOutcome::Completed;
+        }
+        sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
+    }
+
+    StreamProbeOutcome::TimedOut
+}
+
+#[allow(dead_code)]
+async fn sleep_or_cancel(
+    cancellation: &i2pr_runtime::CancellationToken,
+    duration: Duration,
+) {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => {}
+        _ = tokio::time::sleep(duration) => {}
+    }
+}
+
+#[allow(dead_code)]
+fn queue_stream_probe_syn(
+    bridge: &SamDestinationHandle,
+    remote: &i2pr_client::streaming::manager::RemoteDestination,
+    now_ms: u64,
+) -> Result<ConnectionId, StreamingManagerError> {
+    let mut os_rng = OsRng;
+    bridge.with(|local_bridge| {
+        let identity = local_bridge.identity();
+        let mut rng = rand_core::UnwrapMut(&mut os_rng);
+        let outcome = local_bridge.streaming_mut().connect(
+            identity.as_ref(),
+            remote,
+            STREAM_PROBE_LOCAL_PORT,
+            STREAM_PROBE_REMOTE_PORT,
+            DEFAULT_ADVERTISED_MAX_PAYLOAD,
+            now_ms,
+            &mut rng,
+        )?;
+        let ConnectOutcome::SynSent { connection_id, .. } = outcome else {
+            return Err(StreamingManagerError::ConnectionTableFull);
+        };
+        Ok(connection_id)
+    })
+}
+
+#[allow(dead_code)]
+fn send_stream_probe_payload(
+    bridge: &SamDestinationHandle,
+    connection_id: ConnectionId,
+    remote: &i2pr_client::streaming::manager::RemoteDestination,
+    now_ms: u64,
+) -> Result<u32, StreamingManagerError> {
+    bridge.with(|local_bridge| {
+        let identity = local_bridge.identity();
+        let _request = local_bridge.streaming_mut().send_data(
+            connection_id,
+            identity.as_ref(),
+            remote,
+            STREAM_PROBE_LOCAL_PORT,
+            STREAM_PROBE_REMOTE_PORT,
+            STREAM_PROBE_PAYLOAD,
+            now_ms,
+        )?;
+        let sequence = local_bridge
+            .streaming()
+            .get_connection(connection_id)
+            .map(|connection| connection.send_window().next_sequence().wrapping_sub(1))
+            .unwrap_or(1);
+        Ok(sequence)
+    })
+}
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 

@@ -46,6 +46,14 @@ check_file() {
     && ! require_line "${file}" "stream_syn=1"; then
     fail "lookup alone is not a stream pass"
   fi
+  if require_line "${file}" "stream_data_acked=1" \
+    && ! require_line "${file}" "stream_syn_ack=1"; then
+    fail "data ack without syn-ack must be rejected"
+  fi
+  if require_line "${file}" "stream_syn_ack=1" \
+    && ! require_line "${file}" "stream_syn=1"; then
+    fail "syn-ack without syn must be rejected"
+  fi
   if grep -F -q -x 'first_hop_transport=ssu2' "${file}"; then
     fail "SSU2 first hop must be rejected"
   fi
@@ -110,6 +118,24 @@ shutdown=1
 remote_destination_prefix=44556677
 EOF
   must_reject "${dir}/lookup-only-bad.txt" "lookup-only must be rejected"
+
+  cat <<'EOF' >"${dir}/data-without-syn-ack-bad.txt"
+tier=ntcp2-stream
+first_hop_transport=ntcp2
+stream_lookup=1
+stream_syn=1
+stream_syn_ack=0
+stream_data_acked=1
+local_destination=0
+hardcoded_destination=0
+sam_listener=0
+local_caps_f=0
+published_lan_host=0
+second_router=0
+shutdown=1
+remote_destination_prefix=44556677
+EOF
+  must_reject "${dir}/data-without-syn-ack-bad.txt" "data ack without syn-ack must be rejected"
 
   awk '$0 == "shutdown=1" { print "shutdown=0"; next } { print }' \
     "${dir}/pass.txt" >"${dir}/no-shutdown-bad.txt"
