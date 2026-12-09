@@ -7,16 +7,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use i2pr_client::{DestinationIdentity, InboundLeaseSource, build_signed_lease_set2};
+use i2pr_client::streaming::config::StreamingConfig;
+use i2pr_client::{
+    DestinationId, DestinationIdentity, DestinationOutboundRole, DestinationRouting,
+    DestinationRoutingConfig, EciesSessionConfig, EciesSessionManager, InboundLeaseSource,
+    build_signed_lease_set2,
+};
 use i2pr_crypto::OsRng;
 use i2pr_netdb::{
-    DestinationHash, LookupAction, LookupPolicy, RouterHash, RouterInfoStoreConfig,
-    router_hash_from_destination,
+    DestinationHash, LeaseSet2ValidationContext, LookupAction, LookupPolicy, RouterHash,
+    RouterInfoStoreConfig, ValidatedLeaseSet2, router_hash_from_destination,
 };
 use i2pr_proto::{
-    DatabaseStoreData, DatabaseStoreMessage, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE, Hash,
+    DatabaseStoreData, DatabaseStoreMessage, Hash, I2npBody, I2npMessage, LeaseSet2,
+    MAX_I2NP_PAYLOAD_SIZE,
 };
-use i2pr_runtime::CancellationToken;
+use i2pr_runtime::{CancellationToken, ChildScope};
 use i2pr_storage::ServiceDestinationStore;
 use i2pr_transport::Deadline;
 use i2pr_tunnel::bridge::{BridgeHeader, ShortBuildI2npBridge};
@@ -31,6 +37,7 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::bootstrap::Bootstrap;
+use crate::destination_streaming::run_stream_probe;
 use crate::destination_tunnels::{
     DestinationTunnelCoordinator, DestinationTunnelError, LeaseStoreIngestOutcome,
     reply_path_for_inbound_route,
@@ -46,7 +53,11 @@ use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryRequest, RouterDeliveryService, RouterDeliveryTransport,
     RouterI2npOutcome, Ssu2DaemonHandle,
 };
+use crate::sam::streams::{
+    RouterDestinationNetworkState, SamDestinationBridge, SamDestinationHandle,
+};
 use crate::service_product::wall_ms;
+use crate::stream_probe::{StreamProbeAdvance, StreamProbeTarget, StreamProbeTunnelDelivery};
 
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const TUNNEL_DEADLINE: Duration = Duration::from_secs(90);
@@ -56,6 +67,8 @@ const OBEP_NEXT: u32 = 0x5860_0011;
 const IBGW_RECEIVE: u32 = 0x5860_0020;
 const IBGW_NEXT: u32 = 0x5860_0021;
 const LOCAL_RECEIVE: u32 = 0x5860_0030;
+const PROBE_LOOKUP_MESSAGE: u32 = 0x5860_3101;
+const MAX_PROBE_GARLIC: usize = 8;
 
 /// Configuration for one trial destination lane.
 pub(crate) struct TrialDestinationSpec {
@@ -68,6 +81,7 @@ pub(crate) struct TrialDestinationSpec {
     pub local_router_hash: Hash,
     pub router_info_store_config: RouterInfoStoreConfig,
     pub cancellation: CancellationToken,
+    pub stream_probe_target: Option<StreamProbeTarget>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,7 +105,7 @@ enum TrialPhase {
 
 /// Router-only trial destination state machine (one destination per process).
 pub(crate) struct TrialDestinationRunner {
-    identity: DestinationIdentity,
+    identity: Arc<DestinationIdentity>,
     destination_hash: DestinationHash,
     destination_coordinator: Arc<Mutex<DestinationTunnelCoordinator>>,
     build_coordinator: ExploratoryBuildCoordinator,
@@ -107,6 +121,22 @@ pub(crate) struct TrialDestinationRunner {
     inbound_build_submitted: bool,
     rng: ChaCha8Rng,
     cancellation: CancellationToken,
+    signed_lease_set2: Option<LeaseSet2>,
+    stream_probe_target: Option<StreamProbeTarget>,
+    probe_bridge: Option<SamDestinationHandle>,
+    probe_spawned: bool,
+    probe_lookup_id: Option<u64>,
+    probe_remote: Option<DestinationHash>,
+    probe_lookup_completed: bool,
+    probe_garlic: Vec<Vec<u8>>,
+}
+
+/// Material for one in-process streaming probe task.
+pub(crate) struct TrialProbeLaunch {
+    bridge: SamDestinationHandle,
+    target: StreamProbeTarget,
+    local_hash: DestinationHash,
+    local_id: DestinationId,
 }
 
 impl TrialDestinationRunner {
@@ -116,7 +146,7 @@ impl TrialDestinationRunner {
                 "trial destination service id is empty".to_owned(),
             ));
         }
-        let identity = load_or_create_identity(&spec.data_dir, &spec.service_id)?;
+        let identity = Arc::new(load_or_create_identity(&spec.data_dir, &spec.service_id)?);
         let destination_hash = identity.id().as_netdb_key();
         let destination_coordinator = Arc::new(Mutex::new(DestinationTunnelCoordinator::new(
             LookupPolicy::default(),
@@ -152,15 +182,24 @@ impl TrialDestinationRunner {
             inbound_build_submitted: false,
             rng,
             cancellation: spec.cancellation,
+            signed_lease_set2: None,
+            stream_probe_target: spec.stream_probe_target,
+            probe_bridge: None,
+            probe_spawned: false,
+            probe_lookup_id: None,
+            probe_remote: None,
+            probe_lookup_completed: false,
+            probe_garlic: Vec::new(),
         })
     }
 
     pub(crate) async fn advance_tick(&mut self, handle: &Ssu2DaemonHandle) {
         let now_ms = wall_ms();
-        self.destination_coordinator
-            .lock()
-            .await
-            .advance_time(now_ms);
+        {
+            let mut coord = self.destination_coordinator.lock().await;
+            coord.advance_time(now_ms);
+            let _expired = coord.expire_lookups();
+        }
         self.build_coordinator.advance_time(now_ms);
         let _ = self.peer_reconcile.run(now_ms).await;
         for outcome in self.build_coordinator.expire_pending() {
@@ -193,17 +232,14 @@ impl TrialDestinationRunner {
         let Some(message) = message else {
             return;
         };
-        if let TrialPhase::LookingUp { lookup_id } = self.phase {
-            self.try_ingest_lookup_reply(lookup_id, message, now_ms)
-                .await;
+        if matches!(self.phase, TrialPhase::LookingUp { .. }) || self.probe_bridge.is_some() {
+            self.accept_tunnel_payload(message, now_ms).await;
         }
     }
 
     fn apply_build_outcome(&mut self, outcome: BuildCoordinatorOutcome) {
         if let BuildCoordinatorOutcome::Installed {
-            direction,
-            slot,
-            ..
+            direction, slot, ..
         } = outcome
         {
             match direction {
@@ -306,7 +342,10 @@ impl TrialDestinationRunner {
             u64::from(tunnel_expires.saturating_sub(60)),
         );
         let ls2 = match build_signed_lease_set2(&self.identity, &[lease_source], published) {
-            Ok(ls2) => ls2,
+            Ok(ls2) => {
+                self.signed_lease_set2 = Some(ls2.clone());
+                ls2
+            }
             Err(error) => {
                 tracing::warn!(
                     reason = %error,
@@ -418,11 +457,9 @@ impl TrialDestinationRunner {
         if fetch_ff == store_ff {
             return Err(DestinationTunnelError::NoEligibleCandidates);
         }
-        let reply_path = reply_path_for_inbound_route(
-            self.build_coordinator.registry(),
-            local_receive,
-        )
-        .map_err(|_| DestinationTunnelError::InvalidReplyPath)?;
+        let reply_path =
+            reply_path_for_inbound_route(self.build_coordinator.registry(), local_receive)
+                .map_err(|_| DestinationTunnelError::InvalidReplyPath)?;
         let (lookup_id, action) = {
             let mut coord = self.destination_coordinator.lock().await;
             let (lookup_id, action) = coord.begin_lease_lookup(
@@ -464,12 +501,7 @@ impl TrialDestinationRunner {
         Ok(())
     }
 
-    async fn try_ingest_lookup_reply(
-        &mut self,
-        lookup_id: u64,
-        message: &I2npMessage,
-        now_ms: u64,
-    ) {
+    async fn accept_tunnel_payload(&mut self, message: &I2npMessage, now_ms: u64) {
         let cell = match message.body() {
             I2npBody::TunnelData(cell) => cell.clone(),
             _ => return,
@@ -482,23 +514,452 @@ impl TrialDestinationRunner {
             Ok(outcome) => outcome,
             Err(_) => return,
         };
-        let bytes = match outcome {
-            InboundDispatchOutcome::DatabaseStoreComplete { bytes } => bytes,
-            _ => return,
-        };
-        let envelope = match I2npMessage::decode_standard(&bytes, MAX_I2NP_PAYLOAD_SIZE) {
-            Ok(envelope) => envelope,
-            Err(_) => return,
-        };
-        let now_secs = u32::try_from(now_ms / 1000).unwrap_or(0);
+        match outcome {
+            InboundDispatchOutcome::DatabaseStoreComplete { bytes } => {
+                let Ok(envelope) = I2npMessage::decode_standard(&bytes, MAX_I2NP_PAYLOAD_SIZE)
+                else {
+                    return;
+                };
+                let now_secs = u32::try_from(now_ms / 1000).unwrap_or(0);
+                let key = database_store_destination(&envelope);
+                if let TrialPhase::LookingUp { lookup_id } = self.phase
+                    && key == Some(self.destination_hash)
+                {
+                    self.finish_lease_ingest(lookup_id, &envelope, now_secs)
+                        .await;
+                }
+                if let Some(lookup_id) = self.probe_lookup_id
+                    && !self.probe_lookup_completed
+                    && key == self.probe_remote
+                {
+                    self.finish_probe_ingest(lookup_id, &envelope, now_secs)
+                        .await;
+                }
+            }
+            InboundDispatchOutcome::GarlicComplete { bytes }
+                if self.probe_bridge.is_some() && self.probe_garlic.len() < MAX_PROBE_GARLIC =>
+            {
+                self.probe_garlic.push(bytes);
+            }
+            _ => {}
+        }
+    }
+
+    async fn finish_lease_ingest(&mut self, lookup_id: u64, envelope: &I2npMessage, now_secs: u32) {
         let ingest = {
             let mut coord = self.destination_coordinator.lock().await;
-            coord.ingest_tunnel_lease_store(lookup_id, &envelope, now_secs)
+            coord.ingest_tunnel_lease_store(lookup_id, envelope, now_secs)
         };
         if matches!(ingest, Ok(LeaseStoreIngestOutcome::Completed { .. })) {
             self.phase = TrialPhase::Completed;
         }
     }
+
+    async fn finish_probe_ingest(&mut self, lookup_id: u64, envelope: &I2npMessage, now_secs: u32) {
+        let ingest = {
+            let mut coord = self.destination_coordinator.lock().await;
+            coord.ingest_tunnel_lease_store(lookup_id, envelope, now_secs)
+        };
+        if matches!(ingest, Ok(LeaseStoreIngestOutcome::Completed { .. })) {
+            self.probe_lookup_completed = true;
+        }
+    }
+
+    /// Installs router-backed streaming state once a tunnel and signed LeaseSet exist.
+    ///
+    /// A later call returns the same bridge when the task has not been spawned yet,
+    /// so a refused spawn does not take the outbound role a second time.
+    pub(crate) fn prepare_probe(&mut self) -> Option<TrialProbeLaunch> {
+        let target = self.stream_probe_target?;
+        if self.probe_spawned {
+            return None;
+        }
+        if let Some(bridge) = &self.probe_bridge {
+            return Some(TrialProbeLaunch {
+                bridge: bridge.clone(),
+                target,
+                local_hash: self.destination_hash,
+                local_id: self.identity.id(),
+            });
+        }
+        if !matches!(
+            self.phase,
+            TrialPhase::LookingUp { .. } | TrialPhase::Completed
+        ) {
+            return None;
+        }
+        let ls2 = self.signed_lease_set2.clone()?;
+        self.outbound_role.as_ref()?;
+        let now_ms = wall_ms();
+        let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
+        let expires_at_ms = now_ms.saturating_add(600_000);
+        let validated = ValidatedLeaseSet2::from_lease_set2(
+            ls2.clone(),
+            Some(self.destination_hash),
+            LeaseSet2ValidationContext::new(now_seconds),
+        )
+        .ok()?;
+        let outbound_role = self.outbound_role.take()?;
+        let network = RouterDestinationNetworkState::new(
+            self.identity.id(),
+            DestinationRouting::new(DestinationRoutingConfig::balanced()),
+            EciesSessionManager::new(EciesSessionConfig::balanced()),
+            DestinationOutboundRole::from_role(outbound_role, expires_at_ms),
+            ls2,
+            validated,
+            vec![LOCAL_RECEIVE],
+            expires_at_ms,
+            expires_at_ms,
+        );
+        let mut bridge = SamDestinationBridge::with_router_identity(
+            Arc::clone(&self.identity),
+            now_seconds,
+            StreamingConfig::balanced(),
+        );
+        if let Err(error) = bridge.install_router_network_state(network, now_ms) {
+            tracing::warn!(reason = %error, "trial streaming bridge refused");
+            return None;
+        }
+        let handle = SamDestinationHandle::new(bridge);
+        self.probe_bridge = Some(handle.clone());
+        Some(TrialProbeLaunch {
+            bridge: handle,
+            target,
+            local_hash: self.destination_hash,
+            local_id: self.identity.id(),
+        })
+    }
+
+    pub(crate) fn mark_probe_spawned(&mut self) {
+        self.probe_spawned = true;
+    }
+
+    async fn probe_lookup_slot_ready(&self) -> bool {
+        if matches!(self.phase, TrialPhase::Failed) {
+            return false;
+        }
+        self.destination_coordinator.lock().await.pending_len() == 0
+    }
+
+    fn probe_lookup_should_stop(&self) -> bool {
+        matches!(self.phase, TrialPhase::Failed) || self.cancellation.is_cancelled()
+    }
+
+    /// Files the remote LeaseSet lookup once the publication lookup has released the seam.
+    pub(crate) async fn start_probe_lookup(
+        &mut self,
+        bridge: &SamDestinationHandle,
+        delivery: &RouterDeliveryService,
+        remote: DestinationHash,
+    ) -> bool {
+        if self.probe_lookup_id.is_some() {
+            return true;
+        }
+        let Some(local_receive) = self.inbound_local_receive else {
+            return false;
+        };
+        let reply_path =
+            match reply_path_for_inbound_route(self.build_coordinator.registry(), local_receive) {
+                Ok(path) => path,
+                Err(_) => return false,
+            };
+        let now_ms = wall_ms();
+        let deadline = match Deadline::new(TUNNEL_DEADLINE) {
+            Ok(deadline) => deadline,
+            Err(_) => return false,
+        };
+        let (lookup_id, action) = {
+            let mut coord = self.destination_coordinator.lock().await;
+            if coord.pending_len() != 0 {
+                return false;
+            }
+            match coord.begin_lease_lookup(
+                remote,
+                &router_hash_from_destination(remote),
+                reply_path,
+            ) {
+                Ok(started) => started,
+                Err(_) => return false,
+            }
+        };
+        let LookupAction::SendDatabaselookup { .. } = &action else {
+            let mut coord = self.destination_coordinator.lock().await;
+            let _ = coord.cancel_lookup(lookup_id);
+            return false;
+        };
+        let dispatch = {
+            let coord = self.destination_coordinator.lock().await;
+            let rng = &mut self.rng;
+            bridge.with(|local| {
+                let role = local.router_outbound_role_ref(now_ms)?;
+                coord
+                    .compose_lookup_via_tunnel(
+                        &action,
+                        role.role(),
+                        PROBE_LOOKUP_MESSAGE,
+                        now_ms.saturating_add(60_000),
+                        deadline,
+                        rng,
+                        now_ms,
+                    )
+                    .ok()
+                    .map(|(dispatch, _proof)| dispatch)
+            })
+        };
+        let Some(dispatch) = dispatch else {
+            let mut coord = self.destination_coordinator.lock().await;
+            let _ = coord.cancel_lookup(lookup_id);
+            return false;
+        };
+        if deliver_dispatch_with_ticket(delivery, &dispatch, &self.cancellation).is_none() {
+            let mut coord = self.destination_coordinator.lock().await;
+            let _ = coord.cancel_lookup(lookup_id);
+            return false;
+        }
+        self.probe_lookup_id = Some(lookup_id);
+        self.probe_remote = Some(remote);
+        self.probe_lookup_completed = false;
+        true
+    }
+
+    async fn probe_lease_if_ready(&self, remote: DestinationHash) -> Option<ValidatedLeaseSet2> {
+        if !self.probe_lookup_completed || self.probe_remote != Some(remote) {
+            return None;
+        }
+        self.destination_coordinator
+            .lock()
+            .await
+            .lease_store()
+            .get(&remote)
+            .cloned()
+    }
+
+    fn take_probe_garlic(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.probe_garlic)
+    }
+}
+
+/// Starts the probe on the service child scope. Lookup and timeout results stay
+/// inside the task so a quiet remote does not fail the router.
+pub(crate) fn spawn_trial_probe(
+    children: &ChildScope,
+    runner: Arc<Mutex<TrialDestinationRunner>>,
+    launch: TrialProbeLaunch,
+    delivery: RouterDeliveryService,
+) -> Result<(), i2pr_runtime::ChildScopeError> {
+    let TrialProbeLaunch {
+        bridge,
+        target,
+        local_hash,
+        local_id,
+    } = launch;
+    children.spawn(move |token| async move {
+        if !wait_for_probe_lookup_slot(&runner, &token).await {
+            return Ok(());
+        }
+        let mut tunnel = match TrialProbeDelivery::new(
+            Arc::clone(&runner),
+            bridge.clone(),
+            delivery,
+            target.destination_hash(),
+            token.clone(),
+        ) {
+            Ok(tunnel) => tunnel,
+            Err(()) => return Ok(()),
+        };
+        let _outcome = run_stream_probe(
+            Some(target),
+            local_hash,
+            local_id,
+            &mut tunnel,
+            Some(&bridge),
+            &token,
+        )
+        .await;
+        Ok(())
+    })
+}
+
+async fn wait_for_probe_lookup_slot(
+    runner: &Arc<Mutex<TrialDestinationRunner>>,
+    token: &CancellationToken,
+) -> bool {
+    loop {
+        if token.is_cancelled() {
+            return false;
+        }
+        let stop = runner.lock().await.probe_lookup_should_stop();
+        if stop {
+            return false;
+        }
+        if runner.lock().await.probe_lookup_slot_ready().await {
+            return true;
+        }
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => return false,
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+    }
+}
+
+struct TrialProbeDelivery {
+    runner: Arc<Mutex<TrialDestinationRunner>>,
+    bridge: SamDestinationHandle,
+    delivery: RouterDeliveryService,
+    remote: DestinationHash,
+    cancellation: CancellationToken,
+    rng: ChaCha8Rng,
+    want_lookup: bool,
+    lookup_started: bool,
+    cached: Option<ValidatedLeaseSet2>,
+}
+
+impl TrialProbeDelivery {
+    fn new(
+        runner: Arc<Mutex<TrialDestinationRunner>>,
+        bridge: SamDestinationHandle,
+        delivery: RouterDeliveryService,
+        remote: DestinationHash,
+        cancellation: CancellationToken,
+    ) -> Result<Self, ()> {
+        let rng = ChaCha8Rng::try_from_os_rng().map_err(|_| ())?;
+        Ok(Self {
+            runner,
+            bridge,
+            delivery,
+            remote,
+            cancellation,
+            rng,
+            want_lookup: false,
+            lookup_started: false,
+            cached: None,
+        })
+    }
+
+    fn dispatch_garlic(&self, batches: &[Vec<u8>]) {
+        if batches.is_empty() {
+            return;
+        }
+        let now_ms = wall_ms();
+        let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
+        self.bridge.with(|bridge| {
+            for bytes in batches {
+                let _ = bridge.dispatch_router_garlic_to_canonical_streaming(
+                    bytes,
+                    now_seconds,
+                    now_ms,
+                    false,
+                    false,
+                );
+            }
+        });
+    }
+
+    fn drain_streaming_sends(&mut self) -> Option<&'static str> {
+        let now_ms = wall_ms();
+        let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
+        let requests = self
+            .bridge
+            .with(|bridge| bridge.streaming_mut().drain_outbound());
+        let mut transport = None;
+        for request in &requests {
+            let plan = self
+                .bridge
+                .with(|bridge| bridge.compose_router_send(request, now_seconds, now_ms));
+            let Ok(plan) = plan else {
+                continue;
+            };
+            let Ok(deadline) = Deadline::new(DELIVERY_TIMEOUT) else {
+                continue;
+            };
+            let Ok(dispatch) = crate::outbound_lookup::deliver_outbound_cells(
+                &plan.cells,
+                now_ms.saturating_add(60_000),
+                deadline,
+                &mut self.rng,
+            ) else {
+                continue;
+            };
+            if let Some(selected) =
+                deliver_dispatch_with_ticket(&self.delivery, &dispatch, &self.cancellation)
+                && transport.is_none()
+            {
+                transport = Some(selected.as_str());
+            }
+        }
+        transport
+    }
+}
+
+impl StreamProbeTunnelDelivery for TrialProbeDelivery {
+    fn router_material_ready(&self) -> bool {
+        let now_ms = wall_ms();
+        self.bridge
+            .with(|bridge| bridge.has_router_network_state(now_ms))
+    }
+
+    fn remote_lease_available(&self, remote: DestinationHash) -> bool {
+        self.remote == remote && self.cached.is_some()
+    }
+
+    fn begin_remote_lease_lookup(&mut self, remote: DestinationHash) {
+        if self.remote == remote {
+            self.want_lookup = true;
+        }
+    }
+
+    fn cached_remote_lease(&self, remote: DestinationHash) -> Option<ValidatedLeaseSet2> {
+        if self.remote == remote {
+            self.cached.clone()
+        } else {
+            None
+        }
+    }
+
+    async fn advance(&mut self, _local_destination_id: DestinationId) -> StreamProbeAdvance {
+        let mut lookup_fulfilled = false;
+        if self.want_lookup && !self.lookup_started {
+            let mut runner = self.runner.lock().await;
+            if runner
+                .start_probe_lookup(&self.bridge, &self.delivery, self.remote)
+                .await
+            {
+                self.lookup_started = true;
+            }
+        }
+        let garlic = {
+            let mut runner = self.runner.lock().await;
+            if self.cached.is_none()
+                && let Some(lease) = runner.probe_lease_if_ready(self.remote).await
+            {
+                self.cached = Some(lease);
+                lookup_fulfilled = true;
+            }
+            runner.take_probe_garlic()
+        };
+        self.dispatch_garlic(&garlic);
+        if let Some(lease) = self.cached.clone() {
+            let now_ms = wall_ms();
+            self.bridge.with(|bridge| {
+                let _ = bridge.install_remote_lease_set2_into_router_state(lease, now_ms);
+            });
+        }
+        StreamProbeAdvance {
+            lookup_fulfilled,
+            outbound_tunnel_transport: self.drain_streaming_sends(),
+        }
+    }
+}
+
+fn database_store_destination(envelope: &I2npMessage) -> Option<DestinationHash> {
+    let I2npBody::DatabaseStore(message) = envelope.body() else {
+        return None;
+    };
+    let DatabaseStoreData::LeaseSet2(lease_set) = &message.data else {
+        return None;
+    };
+    lease_set.key_hash().ok().map(DestinationHash::from_hash)
 }
 
 fn load_or_create_identity(

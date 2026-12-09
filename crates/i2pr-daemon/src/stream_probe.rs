@@ -1,7 +1,6 @@
 //! Trial-only remote streaming probe contract and observation logs.
 
 #![forbid(unsafe_code)]
-#![allow(dead_code)]
 
 use i2pr_client::streaming::connection::{ConnectionId, ConnectionState};
 use i2pr_client::streaming::events::SynResponseIngressAccounting;
@@ -38,6 +37,7 @@ impl StreamProbeTarget {
 }
 
 /// Whether the configured value arms a streaming probe attempt.
+#[allow(dead_code)]
 pub const fn stream_probe_armed(target: &Option<StreamProbeTarget>) -> bool {
     target.is_some()
 }
@@ -46,7 +46,10 @@ pub const fn stream_probe_armed(target: &Option<StreamProbeTarget>) -> bool {
 pub fn parse_stream_probe_destination(
     raw: &Option<String>,
 ) -> Result<Option<StreamProbeTarget>, String> {
-    let Some(text) = raw.as_ref().map(|value| value.trim()).filter(|value| !value.is_empty())
+    let Some(text) = raw
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
     else {
         return Ok(None);
     };
@@ -142,10 +145,7 @@ pub fn log_stream_probe_lookup(remote_destination_prefix: &str) {
 }
 
 /// Emits the outbound SYN observation after tunneled delivery.
-pub fn log_stream_probe_syn_sent(
-    first_hop_transport: &str,
-    remote_destination_prefix: &str,
-) {
+pub fn log_stream_probe_syn_sent(first_hop_transport: &str, remote_destination_prefix: &str) {
     tracing::info!(
         tier = "ntcp2-stream",
         stream_syn = 1_u8,
@@ -158,10 +158,7 @@ pub fn log_stream_probe_syn_sent(
 }
 
 /// Emits the inbound SYN-ACK observation.
-pub fn log_stream_probe_syn_ack(
-    first_hop_transport: &str,
-    remote_destination_prefix: &str,
-) {
+pub fn log_stream_probe_syn_ack(first_hop_transport: &str, remote_destination_prefix: &str) {
     tracing::info!(
         tier = "ntcp2-stream",
         stream_syn_ack = 1_u8,
@@ -174,10 +171,7 @@ pub fn log_stream_probe_syn_ack(
 }
 
 /// Emits the peer-ACK observation for the fixed probe payload.
-pub fn log_stream_probe_data_acked(
-    first_hop_transport: &str,
-    remote_destination_prefix: &str,
-) {
+pub fn log_stream_probe_data_acked(first_hop_transport: &str, remote_destination_prefix: &str) {
     tracing::info!(
         tier = "ntcp2-stream",
         stream_data_acked = 1_u8,
@@ -190,6 +184,7 @@ pub fn log_stream_probe_data_acked(
 }
 
 /// Emits all four observations for harnesses that already proved every transition.
+#[allow(dead_code)]
 pub fn log_stream_probe_success(
     first_hop_transport: &str,
     remote_destination_prefix: &str,
@@ -203,6 +198,7 @@ pub fn log_stream_probe_success(
 }
 
 /// Emits that a probe is armed but idle (configuration present without a live send).
+#[allow(dead_code)]
 pub fn log_stream_probe_idle_armed(remote_destination_prefix: &str) {
     tracing::info!(
         tier = "ntcp2-stream",
@@ -276,11 +272,11 @@ pub(crate) fn remote_destination_from_lease_set2(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use i2pr_client::streaming::manager::{
-        ConnectOutcome, StreamingManager, DEFAULT_ADVERTISED_MAX_PAYLOAD,
-    };
-    use i2pr_client::streaming::StreamingConfig;
     use i2pr_client::DestinationIdentity;
+    use i2pr_client::streaming::StreamingConfig;
+    use i2pr_client::streaming::manager::{
+        ConnectOutcome, DEFAULT_ADVERTISED_MAX_PAYLOAD, StreamingManager,
+    };
     use i2pr_proto::Hash;
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
@@ -293,10 +289,16 @@ mod tests {
     #[test]
     fn stream_probe_empty_config_stays_disarmed() {
         assert!(!stream_probe_armed(&None));
-        assert!(parse_stream_probe_destination(&None).expect("none").is_none());
-        assert!(parse_stream_probe_destination(&Some(String::new()))
-            .expect("blank")
-            .is_none());
+        assert!(
+            parse_stream_probe_destination(&None)
+                .expect("none")
+                .is_none()
+        );
+        assert!(
+            parse_stream_probe_destination(&Some(String::new()))
+                .expect("blank")
+                .is_none()
+        );
     }
 
     #[test]
@@ -347,8 +349,7 @@ mod tests {
             signing_public_key: remote.destination().signing_key().clone(),
             static_public_key: remote.static_public_bytes(),
         };
-        let mut manager =
-            StreamingManager::new(StreamingConfig::balanced());
+        let mut manager = StreamingManager::new(StreamingConfig::balanced());
         let before = manager.syn_response_ingress();
         let outcome = manager
             .connect(
@@ -412,13 +413,21 @@ mod tests {
             .send_window_mut()
             .enqueue(STREAM_PROBE_PAYLOAD.len(), 1_700_000_002)
             .expect("enqueue");
-        assert!(!stream_probe_payload_acked(&manager, connection_id, sequence));
+        assert!(!stream_probe_payload_acked(
+            &manager,
+            connection_id,
+            sequence
+        ));
         let window = manager
             .get_connection_mut(connection_id)
             .expect("connection")
             .send_window_mut();
         let _ = window.acknowledge(sequence, &[]);
-        assert!(stream_probe_payload_acked(&manager, connection_id, sequence));
+        assert!(stream_probe_payload_acked(
+            &manager,
+            connection_id,
+            sequence
+        ));
     }
 
     struct IdleDelivery;

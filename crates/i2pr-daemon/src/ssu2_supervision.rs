@@ -38,6 +38,7 @@ pub(crate) fn install_transit_creator_correlation(
 pub(crate) struct RouterOnlyOwner {
     pub(crate) handle: crate::router_i2np::Ssu2DaemonHandle,
     pub(crate) trial: Option<Arc<Mutex<crate::trial_destination::TrialDestinationRunner>>>,
+    pub(crate) children: i2pr_runtime::ChildScope,
 }
 
 /// One inbound queue owner for the normal daemon. The group product wraps
@@ -134,11 +135,29 @@ impl NormalSsu2Owner {
             Self::Groups(product) => product.advance_destination_pools().await?,
             Self::Router(owner) => {
                 if let Some(trial) = owner.trial.as_ref() {
-                    trial
-                        .lock()
-                        .await
-                        .advance_tick(&owner.handle)
-                        .await;
+                    let launch = {
+                        let mut runner = trial.lock().await;
+                        runner.advance_tick(&owner.handle).await;
+                        runner.prepare_probe()
+                    };
+                    if let Some(launch) = launch {
+                        let delivery = owner.handle.delivery().clone();
+                        let runner = Arc::clone(trial);
+                        match crate::trial_destination::spawn_trial_probe(
+                            &owner.children,
+                            runner,
+                            launch,
+                            delivery,
+                        ) {
+                            Ok(()) => trial.lock().await.mark_probe_spawned(),
+                            Err(error) => {
+                                tracing::warn!(
+                                    reason = %error,
+                                    "streaming probe task was not started"
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

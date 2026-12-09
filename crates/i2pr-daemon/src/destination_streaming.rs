@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 use i2pr_client::DestinationId;
 use i2pr_client::streaming::connection::ConnectionId;
 use i2pr_client::streaming::manager::{
-    ConnectOutcome, StreamingManagerError, DEFAULT_ADVERTISED_MAX_PAYLOAD,
+    ConnectOutcome, DEFAULT_ADVERTISED_MAX_PAYLOAD, StreamingManagerError,
 };
 use i2pr_crypto::OsRng;
 use i2pr_netdb::DestinationHash;
@@ -55,21 +55,18 @@ use i2pr_netdb::DestinationHash;
 use crate::sam::streaming_now_ms;
 use crate::sam::streams::SamDestinationHandle;
 use crate::stream_probe::{
-    STREAM_PROBE_LOCAL_PORT, STREAM_PROBE_REMOTE_PORT, log_stream_probe_data_acked,
-    log_stream_probe_lookup, log_stream_probe_syn_ack, log_stream_probe_syn_sent,
-    remote_destination_from_lease_set2, stream_probe_may_log_data_acked, stream_probe_payload_acked,
-    stream_probe_syn_ack_observed, StreamProbeTunnelDelivery,
+    STREAM_PROBE_LOCAL_PORT, STREAM_PROBE_REMOTE_PORT, StreamProbeTunnelDelivery,
+    log_stream_probe_data_acked, log_stream_probe_lookup, log_stream_probe_syn_ack,
+    log_stream_probe_syn_sent, remote_destination_from_lease_set2, stream_probe_may_log_data_acked,
+    stream_probe_payload_acked, stream_probe_syn_ack_observed,
 };
 
-#[allow(dead_code)]
 const STREAM_PROBE_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(60);
-#[allow(dead_code)]
 const STREAM_PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Runs one optional in-process streaming probe against a configured remote
 /// destination. The caller supplies router-backed destination material through
 /// `bridge` and tunneled delivery through `delivery`.
-#[allow(dead_code)]
 pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
     target: Option<StreamProbeTarget>,
     local_destination_hash: DestinationHash,
@@ -137,7 +134,8 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
         Ok(connection_id) => connection_id,
         Err(_) => return StreamProbeOutcome::NotReady,
     };
-    let syn_ack_before = bridge.with(|local_bridge| local_bridge.streaming().syn_response_ingress());
+    let syn_ack_before =
+        bridge.with(|local_bridge| local_bridge.streaming().syn_response_ingress());
     let mut first_hop_transport: Option<&'static str> = None;
     let mut syn_logged = false;
     let mut syn_ack_logged = false;
@@ -199,11 +197,7 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
     StreamProbeOutcome::TimedOut
 }
 
-#[allow(dead_code)]
-async fn sleep_or_cancel(
-    cancellation: &i2pr_runtime::CancellationToken,
-    duration: Duration,
-) {
+async fn sleep_or_cancel(cancellation: &i2pr_runtime::CancellationToken, duration: Duration) {
     tokio::select! {
         biased;
         _ = cancellation.cancelled() => {}
@@ -211,7 +205,6 @@ async fn sleep_or_cancel(
     }
 }
 
-#[allow(dead_code)]
 fn queue_stream_probe_syn(
     bridge: &SamDestinationHandle,
     remote: &i2pr_client::streaming::manager::RemoteDestination,
@@ -237,7 +230,6 @@ fn queue_stream_probe_syn(
     })
 }
 
-#[allow(dead_code)]
 fn send_stream_probe_payload(
     bridge: &SamDestinationHandle,
     connection_id: ConnectionId,

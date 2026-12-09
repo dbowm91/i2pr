@@ -328,9 +328,7 @@ pub(crate) fn dispatch_transit_inbound(
         transport: transport.into(),
     };
     match owner {
-        Some(owner) => Ok(owner.handle_inbound_observed(
-            inbound, now_ms, now_seconds, ingress,
-        )?),
+        Some(owner) => Ok(owner.handle_inbound_observed(inbound, now_ms, now_seconds, ingress)?),
         None => {
             let _ = controlled_transit_disabled_probe(outcome);
             Ok(LiveInboundOutcome::Ignored)

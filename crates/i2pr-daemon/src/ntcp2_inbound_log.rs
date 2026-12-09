@@ -88,16 +88,14 @@ pub fn inbound_i2np_counts(
 #[cfg(test)]
 mod tests {
     use i2pr_proto::{
-        DatabaseStoreData, DatabaseStoreMessage, Date, DeferredPayload, Hash, I2npBody,
-        I2npMessage,
+        DatabaseStoreData, DatabaseStoreMessage, Date, DeferredPayload, Hash, I2npBody, I2npMessage,
     };
 
     use super::*;
 
     fn sample_database_store_bytes() -> Vec<u8> {
         let gzip: Vec<u8> = vec![0x1F, 0x8B, 0x08, 0x00, 0, 0, 0, 0, 0, 0xFF, 3, 0];
-        let payload =
-            DeferredPayload::new(gzip, usize::from(u16::MAX)).expect("deferred payload");
+        let payload = DeferredPayload::new(gzip, usize::from(u16::MAX)).expect("deferred payload");
         let store = DatabaseStoreMessage {
             key: Hash::from_bytes([0x22; 32]),
             reply_token: 0,
@@ -106,8 +104,7 @@ mod tests {
             data: DatabaseStoreData::RouterInfoCompressed(payload),
         };
         let body = I2npBody::DatabaseStore(Box::new(store));
-        let message =
-            I2npMessage::new_short_transport(0xE1, 4_000_000_000, body).expect("store");
+        let message = I2npMessage::new_short_transport(0xE1, 4_000_000_000, body).expect("store");
         message
             .encode_short_transport_to_vec(MAX_ROUTER_I2NP_BYTES)
             .expect("encode store")
@@ -120,12 +117,7 @@ mod tests {
         assert_eq!(label, "DatabaseStore");
         let prefix = peer_hash_prefix(&[0xAB; 32]);
         assert_eq!(prefix, "abababab");
-        assert!(inbound_i2np_counts(
-            "inbound",
-            true,
-            label,
-            prefix.as_str()
-        ));
+        assert!(inbound_i2np_counts("inbound", true, label, prefix.as_str()));
     }
 
     #[test]

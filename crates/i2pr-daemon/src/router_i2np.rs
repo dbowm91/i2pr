@@ -941,8 +941,7 @@ pub(crate) fn hand_participant_lookup(
             return;
         };
         let store = guard.store();
-        let target =
-            select_participant_lookup_target(store, local_hash, session_peer);
+        let target = select_participant_lookup_target(store, local_hash, session_peer);
         let Some(target) = target else {
             tracing::info!(reason = "no_other_router", "participant lookup skipped");
             return;
@@ -975,11 +974,7 @@ pub(crate) fn hand_participant_lookup(
             return;
         }
     };
-    let request = match RouterDeliveryRequest::new(
-        peer,
-        bytes,
-        PARTICIPANT_LOOKUP_SEND_TIMEOUT,
-    ) {
+    let request = match RouterDeliveryRequest::new(peer, bytes, PARTICIPANT_LOOKUP_SEND_TIMEOUT) {
         Ok(request) => request,
         Err(_) => {
             tracing::info!(reason = "request", "participant lookup handoff failed");
@@ -1019,33 +1014,31 @@ pub(crate) fn hand_participant_lookup(
     }
     let (outcome, transport) = delivery.deliver_with_transport(request, &cancellation);
     match outcome {
-        RouterDeliveryOutcome::Accepted => {
-            match transport {
-                Some(RouterDeliveryTransport::Ntcp2(_)) => {
-                    let _ = NTCP2_PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
-                    let _ = NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID.set(message_id);
-                    tracing::info!(
-                        transport = "ntcp2",
-                        peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
-                        message_id,
-                        "participant lookup handed to session"
-                    );
-                }
-                Some(RouterDeliveryTransport::Ssu2(_)) => {
-                    let _ = PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
-                    let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
-                    tracing::info!(
-                        transport = "ssu2",
-                        peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
-                        message_id,
-                        "participant lookup handed to session"
-                    );
-                }
-                None => {
-                    tracing::info!(reason = "no_transport", "participant lookup handoff failed");
-                }
+        RouterDeliveryOutcome::Accepted => match transport {
+            Some(RouterDeliveryTransport::Ntcp2(_)) => {
+                let _ = NTCP2_PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+                let _ = NTCP2_PARTICIPANT_LOOKUP_MESSAGE_ID.set(message_id);
+                tracing::info!(
+                    transport = "ntcp2",
+                    peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                    message_id,
+                    "participant lookup handed to session"
+                );
             }
-        }
+            Some(RouterDeliveryTransport::Ssu2(_)) => {
+                let _ = PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
+                let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
+                tracing::info!(
+                    transport = "ssu2",
+                    peer_prefix = %router_hash_prefix(session_peer.as_bytes()),
+                    message_id,
+                    "participant lookup handed to session"
+                );
+            }
+            None => {
+                tracing::info!(reason = "no_transport", "participant lookup handoff failed");
+            }
+        },
         RouterDeliveryOutcome::NoActiveSession => {
             if ntcp2_lookup_registered {
                 if let Some(link_id) = ntcp2_link_id {
@@ -1077,7 +1070,10 @@ pub(crate) fn hand_participant_lookup(
                 }
                 NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.store(false, Ordering::Relaxed);
             }
-            tracing::info!(reason = "handoff_failed", "participant lookup handoff failed");
+            tracing::info!(
+                reason = "handoff_failed",
+                "participant lookup handoff failed"
+            );
         }
     }
 }
@@ -1594,10 +1590,7 @@ impl Ntcp2RouterDeliveryRegistry {
         let Ok(mut peers) = self.peer_state.lock() else {
             return false;
         };
-        peers
-            .entry(peer)
-            .or_default()
-            .profile = Some(profile);
+        peers.entry(peer).or_default().profile = Some(profile);
         true
     }
 
@@ -2086,11 +2079,7 @@ impl RouterDeliveryService {
             timeout,
         } = request;
         let ntcp2_bytes = message.as_bytes().to_vec();
-        let registry = self
-            .ntcp2
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
+        let registry = self.ntcp2.lock().ok().and_then(|guard| guard.clone());
         if let Some(registry) = registry.as_ref() {
             if registry.current_peer_link(peer).is_some() {
                 let (outcome, link_id, completion) =
@@ -4224,10 +4213,7 @@ mod tests {
                 delivery.deliver_with_transport(send(message_id), &cancellation);
             assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
             if message_id == 0x461_0001 {
-                assert!(matches!(
-                    selected,
-                    Some(RouterDeliveryTransport::Ntcp2(_))
-                ));
+                assert!(matches!(selected, Some(RouterDeliveryTransport::Ntcp2(_))));
                 let ntcp_frame = ntcp2_receiver
                     .recv()
                     .await
@@ -4442,10 +4428,7 @@ mod tests {
 
         let (outcome, selected) = delivery.deliver_with_transport(send(0x461_1001), &cancellation);
         assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
-        assert!(matches!(
-            selected,
-            Some(RouterDeliveryTransport::Ntcp2(_))
-        ));
+        assert!(matches!(selected, Some(RouterDeliveryTransport::Ntcp2(_))));
         let ntcp_bytes = receiver
             .recv()
             .await
@@ -4621,7 +4604,9 @@ mod tests {
             .dial(target, Duration::from_secs(5), &token_a)
             .await
             .expect("SSU2 session establishes");
-        (handle_a, handle_b, peer_b, token_a, token_b, scope_a, scope_b)
+        (
+            handle_a, handle_b, peer_b, token_a, token_b, scope_a, scope_b,
+        )
     }
 
     #[tokio::test]

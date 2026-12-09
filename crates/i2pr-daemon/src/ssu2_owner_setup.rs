@@ -46,6 +46,7 @@ pub(crate) struct Ssu2OwnerInputs<'a> {
     pub group_lifecycle: &'a ServiceLifecycleController,
     pub inspection: &'a Arc<InspectionHandles>,
     pub trial_local_destination: Option<String>,
+    pub stream_probe_target: Option<crate::stream_probe::StreamProbeTarget>,
     pub local_router_hash: i2pr_proto::Hash,
 }
 
@@ -79,8 +80,14 @@ pub(crate) async fn build_normal_ssu2_owner(
         group_lifecycle,
         inspection,
         trial_local_destination,
+        stream_probe_target,
         local_router_hash,
     } = inputs;
+    if stream_probe_target.is_some() && trial_local_destination.is_none() {
+        tracing::warn!(
+            "stream probe destination ignored because no trial local destination is configured"
+        );
+    }
 
     let owner = if has_enabled_groups {
         let Some(bootstrap) = bootstrap.as_ref() else {
@@ -281,6 +288,7 @@ pub(crate) async fn build_normal_ssu2_owner(
                     local_router_hash,
                     router_info_store_config,
                     cancellation: token.clone(),
+                    stream_probe_target,
                 },
             ) {
                 Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),
@@ -293,7 +301,11 @@ pub(crate) async fn build_normal_ssu2_owner(
                 }
             }
         });
-        NormalSsu2Owner::Router(crate::ssu2_supervision::RouterOnlyOwner { handle, trial })
+        NormalSsu2Owner::Router(crate::ssu2_supervision::RouterOnlyOwner {
+            handle,
+            trial,
+            children: children.clone(),
+        })
     };
     Ok(owner)
 }

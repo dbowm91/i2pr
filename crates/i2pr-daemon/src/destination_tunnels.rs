@@ -98,11 +98,7 @@ pub(crate) fn leaseset_first_hop_transport_label(transport: &str) -> &str {
     }
 }
 
-fn log_leaseset_store_observation(
-    first_hop_transport: &str,
-    first_hop: &Hash,
-    floodfill: &Hash,
-) {
+fn log_leaseset_store_observation(first_hop_transport: &str, first_hop: &Hash, floodfill: &Hash) {
     tracing::info!(
         tier = "ntcp2-leaseset",
         leaseset_store = 1_u8,
@@ -1395,8 +1391,7 @@ impl DestinationTunnelCoordinator {
         first_hop_transport: &str,
         proof: &crate::netdb_tunnels::PublicationPathProof,
     ) {
-        self.leaseset_evidence_store_floodfill =
-            Some(RouterHash::from_hash(proof.floodfill));
+        self.leaseset_evidence_store_floodfill = Some(RouterHash::from_hash(proof.floodfill));
         log_leaseset_store_observation(first_hop_transport, &proof.first_hop, &proof.floodfill);
     }
 

@@ -22,8 +22,6 @@ pub mod console;
 pub mod control_sources;
 pub mod destination_peers;
 pub mod destination_streaming;
-mod stream_probe;
-mod trial_destination;
 pub mod destination_tunnels;
 pub mod encrypted_service_resolver;
 pub mod encrypted_target_credential;
@@ -42,9 +40,9 @@ pub mod introducer_request;
 pub mod netdb_participation;
 pub mod netdb_seam;
 pub mod netdb_tunnels;
-mod ntcp2_inbound_log;
 mod news;
 pub mod ntcp2_activation;
+mod ntcp2_inbound_log;
 pub mod outbound_lookup;
 pub mod outbound_secret;
 pub mod outproxy_options;
@@ -93,12 +91,14 @@ mod ssu2_relay_roles;
 mod ssu2_supervision;
 mod ssu2_timers;
 mod ssu2_transit_setup;
+mod stream_probe;
 pub mod transit_compose;
 pub mod transit_composition;
 pub mod transit_local;
 pub mod transit_owner;
 pub mod transit_participation;
 pub mod transit_volume;
+mod trial_destination;
 pub mod tunnel_liveness;
 pub mod version_eligibility;
 
@@ -3953,6 +3953,7 @@ fn register_ssu2_service(
         peer_profiles,
         discovery,
         trial_local_destination: config.netdb.trial_local_destination.clone(),
+        stream_probe_target: config.netdb.stream_probe_target,
     };
     builder
         .register(service_spec(

@@ -107,9 +107,7 @@ pub(crate) fn exploratory_delivery_transport_label(
 
 /// Whether a terminal build outcome counts as an installed tunnel for evidence.
 #[allow(dead_code)]
-pub(crate) const fn exploratory_build_outcome_is_installed(
-    outcome: &ShortBuildOutcome,
-) -> bool {
+pub(crate) const fn exploratory_build_outcome_is_installed(outcome: &ShortBuildOutcome) -> bool {
     matches!(outcome, ShortBuildOutcome::Established { .. })
 }
 
@@ -127,10 +125,7 @@ fn log_exploratory_build_emission(
     );
 }
 
-fn log_exploratory_tunnel_installed(
-    transport: &'static str,
-    peer_hash: i2pr_proto::Hash,
-) {
+fn log_exploratory_tunnel_installed(transport: &'static str, peer_hash: i2pr_proto::Hash) {
     tracing::info!(
         tier = "ntcp2-exploratory",
         transport,
@@ -4407,13 +4402,13 @@ mod plan_504_tests {
         REASSEMBLER_CAPACITY, REASSEMBLER_EXPIRY_MS, RegisterError,
         exploratory_build_outcome_is_installed, exploratory_delivery_transport_label,
     };
-    use crate::router_i2np::RouterDeliveryTransport;
-    use i2pr_tunnel::TunnelId;
-    use i2pr_tunnel::short::ShortBuildOutcome;
     use crate::inbound_dispatch::{InboundDispatchOutcome, dispatch_inbound_tunnel_data};
+    use crate::router_i2np::RouterDeliveryTransport;
     use crate::router_i2np::{RouterI2npKind, RouterI2npOutcome};
     use crate::tunnel_liveness::{LivenessAction, LivenessConfig, TunnelLivenessScheduler};
     use i2pr_runtime::Ssu2InboundI2np;
+    use i2pr_tunnel::TunnelId;
+    use i2pr_tunnel::short::ShortBuildOutcome;
 
     const NOW_MS: u64 = 1_700_000_000_000;
 

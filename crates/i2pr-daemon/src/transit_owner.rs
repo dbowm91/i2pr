@@ -947,7 +947,12 @@ where
                     return self.handle_gateway_inner(parts, inbound.peer, now_ms);
                 }
                 if let Some(opaque) = bodies.garlic_opaque.as_deref() {
-                    return self.dispatch_router_garlic(opaque, &inbound.peer, now_seconds, ingress);
+                    return self.dispatch_router_garlic(
+                        opaque,
+                        &inbound.peer,
+                        now_seconds,
+                        ingress,
+                    );
                 }
                 Ok(LiveInboundOutcome::Ignored)
             }
@@ -997,12 +1002,7 @@ where
         if self.creator_builds.contains(&creator_key, now_seconds) {
             return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::CreatorBypass));
         }
-        self.deliver_dispatched(
-            dispatch,
-            peer,
-            now_seconds.saturating_mul(1_000),
-            ingress,
-        )
+        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000), ingress)
     }
 
     /// Delivers one routed build dispatch with rollback and typed
