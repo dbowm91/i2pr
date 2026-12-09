@@ -3447,6 +3447,7 @@ fn register_ntcp2_service(
                     let outbound_router_hash = router_hash;
                     let _ = children.spawn(move |task_cancel| async move {
                         let mut cursor = 0usize;
+                        let mut attempted_ntcp2_only = false;
                         let mut health_tick = tokio::time::interval(Duration::from_secs(15));
                         health_tick
                             .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -3519,21 +3520,56 @@ fn register_ntcp2_service(
                                     "NTCP2 public dial admission skipped peers"
                                 );
                             }
+                            let ntcp2_only_routers = outbound_peers
+                                .iter()
+                                .filter(|peer| {
+                                    !crate::ssu2_admission::record_has_direct_ssu2(peer)
+                                })
+                                .count();
                             tracing::info!(
                                 validated_peer_records = outbound_peers.len(),
+                                ntcp2_only_routers,
                                 "controlled NTCP2 outbound peer snapshot refreshed"
                             );
                             if outbound_peers.is_empty() {
                                 continue;
                             }
                             let candidate = if let Some(peer) = requested_peer {
-                                outbound_peers.iter().find(|candidate| {
+                                let found = outbound_peers.iter().find(|candidate| {
                                     candidate.key().as_bytes() == peer.hash().as_bytes()
-                                })
+                                });
+                                if found.is_none() {
+                                    continue;
+                                }
+                                found
                             } else {
-                                let candidate = outbound_peers.get(cursor % outbound_peers.len());
-                                cursor = cursor.wrapping_add(1);
-                                candidate
+                                let preferred = if attempted_ntcp2_only {
+                                    None
+                                } else {
+                                    outbound_peers.iter().find(|peer| {
+                                        peer.key().as_bytes() != &router_hash
+                                            && !crate::ssu2_admission::record_has_direct_ssu2(peer)
+                                    })
+                                };
+                                if let Some(preferred) = preferred {
+                                    let preferred_peer = i2pr_transport::PeerId::from_hash(
+                                        i2pr_proto::Hash::from_bytes(*preferred.key().as_bytes()),
+                                    );
+                                    if outbound_delivery.has_outbound_peer_route(preferred_peer) {
+                                        attempted_ntcp2_only = true;
+                                        let round_robin =
+                                            outbound_peers.get(cursor % outbound_peers.len());
+                                        cursor = cursor.wrapping_add(1);
+                                        round_robin
+                                    } else {
+                                        Some(preferred)
+                                    }
+                                } else {
+                                    let round_robin =
+                                        outbound_peers.get(cursor % outbound_peers.len());
+                                    cursor = cursor.wrapping_add(1);
+                                    round_robin
+                                }
                             };
                             let Some(candidate) = candidate else {
                                 continue;
@@ -3546,6 +3582,16 @@ fn register_ntcp2_service(
                             );
                             if outbound_delivery.has_outbound_peer_route(peer) {
                                 continue;
+                            }
+                            if !crate::ssu2_admission::record_has_direct_ssu2(candidate) {
+                                attempted_ntcp2_only = true;
+                                tracing::info!(
+                                    peer_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                                        candidate.key().as_bytes()
+                                    ),
+                                    ntcp2_only = 1_u8,
+                                    "NTCP2 dial loop attempting a peer with no direct SSU2 address"
+                                );
                             }
                             let static_key =
                                 i2pr_crypto::X25519PrivateKey::from_bytes(**outbound_static_secret);

@@ -865,6 +865,9 @@ mod tests {
             1,
             "the NTCP2-only floodfill is a counted skip"
         );
+        assert!(!crate::ssu2_admission::record_has_direct_ssu2(
+            &ntcp2_only_floodfill(9_100)
+        ));
         assert_eq!(
             planned.len(),
             1,

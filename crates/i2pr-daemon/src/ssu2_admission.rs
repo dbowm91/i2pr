@@ -53,13 +53,7 @@ pub fn admit_ssu2_dial_targets(
         {
             continue;
         }
-        let dialable = record.router_info().addresses().iter().any(|address| {
-            let Ok(parsed) = i2pr_runtime::Ssu2RouterAddress::parse(address) else {
-                return false;
-            };
-            parsed.endpoint().is_some() && parsed.intro_key().is_some()
-        });
-        if dialable {
+        if record_has_direct_ssu2(record) {
             admitted.push(*hash);
         } else {
             skipped_no_ssu2 = skipped_no_ssu2.saturating_add(1);
@@ -69,6 +63,20 @@ pub fn admit_ssu2_dial_targets(
         targets: admitted,
         skipped_no_ssu2,
     }
+}
+
+/// Whether the record carries a direct SSU2 endpoint the pool can dial.
+///
+/// An NTCP2 address, an introducer-only address, and a record the transport
+/// parser rejects are not direct. The NTCP2 dial loop uses this to recognise
+/// a peer the SSU2 pool will not dial.
+pub fn record_has_direct_ssu2(record: &i2pr_netdb::ValidatedRouterInfo) -> bool {
+    record.router_info().addresses().iter().any(|address| {
+        let Ok(parsed) = i2pr_runtime::Ssu2RouterAddress::parse(address) else {
+            return false;
+        };
+        parsed.endpoint().is_some() && parsed.intro_key().is_some()
+    })
 }
 
 /// Why a peer was not admitted as a public NTCP2 dial target.
