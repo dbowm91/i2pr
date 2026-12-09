@@ -2204,7 +2204,12 @@ impl ExploratoryBuildCoordinator {
                 );
             }
             self.counters.delivery_failures = self.counters.delivery_failures.saturating_add(1);
-            if request.destination_id.is_none() {
+            // A session that is still dialing did not receive the build.
+            // Counting that miss pauses the coordinator before a later
+            // session can carry the same request.
+            if request.destination_id.is_none()
+                && !matches!(delivery_outcome, RouterDeliveryOutcome::NoActiveSession)
+            {
                 self.record_failure();
             }
             return Ok(SubmitResult::Rejected {

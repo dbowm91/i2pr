@@ -61,14 +61,30 @@ use crate::stream_probe::{StreamProbeAdvance, StreamProbeTarget, StreamProbeTunn
 
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const TUNNEL_DEADLINE: Duration = Duration::from_secs(90);
-const OUTBOUND_CREATOR: u32 = 0x5860_0001;
-const OBEP_RECEIVE: u32 = 0x5860_0010;
-const OBEP_NEXT: u32 = 0x5860_0011;
-const IBGW_RECEIVE: u32 = 0x5860_0020;
-const IBGW_NEXT: u32 = 0x5860_0021;
-const LOCAL_RECEIVE: u32 = 0x5860_0030;
+const TRIAL_WIRE_ID_START: u32 = 0x5860_4000;
 const PROBE_LOOKUP_MESSAGE: u32 = 0x5860_3101;
 const MAX_PROBE_GARLIC: usize = 8;
+const MAX_SKIPPED_BUILD_PEERS: usize = 8;
+
+/// Tunnel and message ids for one trial build attempt.
+///
+/// A finished attempt retains its ids for the coordinator's replay window,
+/// so the next attempt has to mint a new set. The two directions never share
+/// a set either: the second submit would be refused before it is logged.
+#[derive(Clone, Copy)]
+struct TrialWireIds {
+    receive: u32,
+    next: u32,
+    creator: u32,
+    terminal_message: u32,
+    outer_message: u32,
+}
+
+enum TrialSubmit {
+    Submitted,
+    NotSent,
+    Refused,
+}
 
 /// Configuration for one trial destination lane.
 pub(crate) struct TrialDestinationSpec {
@@ -119,6 +135,11 @@ pub(crate) struct TrialDestinationRunner {
     build_peer: Option<RouterHash>,
     outbound_build_submitted: bool,
     inbound_build_submitted: bool,
+    outbound_wire: Option<TrialWireIds>,
+    inbound_wire: Option<TrialWireIds>,
+    inbound_gateway_tunnel: Option<u32>,
+    next_wire_id: u32,
+    skipped_build_peers: Vec<RouterHash>,
     /// Earliest time another build or publication may be attempted.
     build_retry_after_ms: u64,
     rng: ChaCha8Rng,
@@ -162,6 +183,8 @@ impl TrialDestinationRunner {
         )?;
         let mut build_coordinator =
             ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
+        // One quiet peer and one refusal must not exhaust the candidate list.
+        build_coordinator.set_failure_threshold(64);
         build_coordinator.advance_time(wall_ms());
         let rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
             TrialDestinationError::Identity("operating system randomness unavailable".to_owned())
@@ -182,6 +205,11 @@ impl TrialDestinationRunner {
             build_peer: None,
             outbound_build_submitted: false,
             inbound_build_submitted: false,
+            outbound_wire: None,
+            inbound_wire: None,
+            inbound_gateway_tunnel: None,
+            next_wire_id: TRIAL_WIRE_ID_START,
+            skipped_build_peers: Vec::new(),
             build_retry_after_ms: 0,
             rng,
             cancellation: spec.cancellation,
@@ -198,11 +226,11 @@ impl TrialDestinationRunner {
 
     pub(crate) async fn advance_tick(&mut self, handle: &Ssu2DaemonHandle) {
         let now_ms = wall_ms();
-        {
+        let expired = {
             let mut coord = self.destination_coordinator.lock().await;
             coord.advance_time(now_ms);
-            let _expired = coord.expire_lookups();
-        }
+            coord.expire_lookups()
+        };
         self.build_coordinator.advance_time(now_ms);
         let _ = self.peer_reconcile.run(now_ms).await;
         for outcome in self.build_coordinator.expire_pending() {
@@ -219,6 +247,11 @@ impl TrialDestinationRunner {
                 }
             }
             TrialPhase::Publishing => self.try_publish(handle, now_ms).await,
+            TrialPhase::LookingUp { lookup_id }
+                if lookup_id == u64::MAX || expired.contains(&lookup_id) =>
+            {
+                self.retry_distinct_lookup(handle, now_ms).await;
+            }
             TrialPhase::LookingUp { .. } | TrialPhase::Completed | TrialPhase::Failed => {}
         }
     }
@@ -257,30 +290,107 @@ impl TrialDestinationRunner {
                     }
                 }
                 BuildDirection::Inbound => {
-                    self.inbound_local_receive = TunnelId::new(LOCAL_RECEIVE).ok();
+                    // The registry keys the inbound endpoint by the gateway's
+                    // next tunnel, which is the local receive id. The lease
+                    // names the gateway's own receive tunnel.
+                    if let Some(wire) = self.inbound_wire {
+                        self.inbound_local_receive = TunnelId::new(wire.next).ok();
+                        self.inbound_gateway_tunnel = Some(wire.receive);
+                    }
                 }
             }
             if self.outbound_role.is_some() && self.inbound_local_receive.is_some() {
                 self.phase = TrialPhase::Publishing;
             }
+            return;
         }
+        self.release_uninstalled_direction(outcome.direction());
+    }
+
+    fn release_uninstalled_direction(&mut self, direction: BuildDirection) {
+        match direction {
+            BuildDirection::Outbound if self.outbound_role.is_none() => {
+                self.outbound_build_submitted = false;
+                self.outbound_wire = None;
+            }
+            BuildDirection::Inbound if self.inbound_local_receive.is_none() => {
+                self.inbound_build_submitted = false;
+                self.inbound_wire = None;
+            }
+            _ => return,
+        }
+        if self.outbound_role.is_none()
+            && self.inbound_local_receive.is_none()
+            && !self.outbound_build_submitted
+            && !self.inbound_build_submitted
+        {
+            if let Some(peer) = self.build_peer {
+                self.note_skipped_build_peer(peer);
+            }
+        }
+        self.build_retry_after_ms = wall_ms().saturating_add(2_000);
+    }
+
+    fn note_skipped_build_peer(&mut self, peer: RouterHash) {
+        if self.skipped_build_peers.contains(&peer) {
+            return;
+        }
+        if self.skipped_build_peers.len() >= MAX_SKIPPED_BUILD_PEERS {
+            self.skipped_build_peers.remove(0);
+        }
+        self.skipped_build_peers.push(peer);
+    }
+
+    fn wire_ids(&mut self, direction: BuildDirection) -> TrialWireIds {
+        let slot = match direction {
+            BuildDirection::Outbound => &mut self.outbound_wire,
+            BuildDirection::Inbound => &mut self.inbound_wire,
+        };
+        if let Some(wire) = *slot {
+            return wire;
+        }
+        let wire = allocate_trial_wire_ids(&mut self.next_wire_id);
+        *slot = Some(wire);
+        wire
     }
 
     async fn try_begin_builds(&mut self, handle: &Ssu2DaemonHandle) {
         if wall_ms() < self.build_retry_after_ms {
             return;
         }
-        let pair = {
-            let coord = self.destination_coordinator.lock().await;
-            distinct_floodfill_pair(&coord, self.destination_hash)
+        let delivery = handle.delivery().clone();
+        let can_reselect = self.outbound_role.is_none()
+            && self.inbound_local_receive.is_none()
+            && !self.outbound_build_submitted
+            && !self.inbound_build_submitted;
+        let build_peer = if can_reselect {
+            let live: Vec<RouterHash> = delivery
+                .live_ntcp2_peers()
+                .into_iter()
+                .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
+                .collect();
+            let pair = {
+                let coord = self.destination_coordinator.lock().await;
+                distinct_floodfill_pair(
+                    &coord,
+                    self.destination_hash,
+                    &live,
+                    &self.skipped_build_peers,
+                )
+            };
+            let Some((store_ff, fetch_ff)) = pair else {
+                return;
+            };
+            self.store_floodfill = Some(store_ff);
+            self.fetch_floodfill = Some(fetch_ff);
+            self.build_peer = Some(store_ff);
+            store_ff
+        } else {
+            match self.build_peer {
+                Some(peer) => peer,
+                None => return,
+            }
         };
-        let Some((store_ff, fetch_ff)) = pair else {
-            return;
-        };
-        self.store_floodfill = Some(store_ff);
-        self.fetch_floodfill = Some(fetch_ff);
-        let build_peer = store_ff;
-        self.build_peer = Some(build_peer);
         let static_key = {
             let coord = self.destination_coordinator.lock().await;
             router_encryption_key(&coord, &build_peer)
@@ -288,11 +398,11 @@ impl TrialDestinationRunner {
         let Some(static_key) = static_key else {
             return;
         };
-        let delivery = handle.delivery().clone();
         let bridge = ShortBuildI2npBridge::new();
         let cancellation = self.cancellation.clone();
-        if !self.outbound_build_submitted
-            && submit_exploratory_build(
+        if !self.outbound_build_submitted {
+            let wire = self.wire_ids(BuildDirection::Outbound);
+            match submit_trial_build(
                 &mut self.build_coordinator,
                 &delivery,
                 &bridge,
@@ -300,15 +410,18 @@ impl TrialDestinationRunner {
                 build_peer,
                 static_key,
                 self.local_router_hash,
+                wire,
                 &mut self.rng,
                 &cancellation,
-            )
-            .unwrap_or(false)
-        {
-            self.outbound_build_submitted = true;
+            ) {
+                TrialSubmit::Submitted => self.outbound_build_submitted = true,
+                TrialSubmit::NotSent => {}
+                TrialSubmit::Refused => self.outbound_wire = None,
+            }
         }
-        if !self.inbound_build_submitted
-            && submit_exploratory_build(
+        if !self.inbound_build_submitted {
+            let wire = self.wire_ids(BuildDirection::Inbound);
+            match submit_trial_build(
                 &mut self.build_coordinator,
                 &delivery,
                 &bridge,
@@ -316,12 +429,14 @@ impl TrialDestinationRunner {
                 build_peer,
                 static_key,
                 self.local_router_hash,
+                wire,
                 &mut self.rng,
                 &cancellation,
-            )
-            .unwrap_or(false)
-        {
-            self.inbound_build_submitted = true;
+            ) {
+                TrialSubmit::Submitted => self.inbound_build_submitted = true,
+                TrialSubmit::NotSent => {}
+                TrialSubmit::Refused => self.inbound_wire = None,
+            }
         }
         if self.outbound_build_submitted || self.inbound_build_submitted {
             self.phase = TrialPhase::BuildingTunnels;
@@ -350,12 +465,16 @@ impl TrialDestinationRunner {
             Some(peer) => peer,
             None => return,
         };
+        let gateway_tunnel = match self.inbound_gateway_tunnel {
+            Some(tunnel) => tunnel,
+            None => return,
+        };
         let published = u32::try_from(now_ms / 1000).unwrap_or(u32::MAX);
         let tunnel_expires = published.saturating_add(600);
         let lease_source = InboundLeaseSource::from_parts(
             TunnelSlot::from_raw(0),
             Hash::from_bytes(*build_peer.as_bytes()),
-            IBGW_RECEIVE,
+            gateway_tunnel,
             u64::from(tunnel_expires),
             u64::from(tunnel_expires.saturating_sub(60)),
         );
@@ -455,7 +574,60 @@ impl TrialDestinationRunner {
         self.outbound_role = Some(outbound_role);
         if let Err(error) = lookup {
             tracing::warn!(reason = %error, "trial destination lookup refused to start");
-            self.phase = TrialPhase::Failed;
+            self.phase = TrialPhase::LookingUp {
+                lookup_id: u64::MAX,
+            };
+            self.build_retry_after_ms = wall_ms().saturating_add(2_000);
+        }
+    }
+
+    async fn rotate_fetch_floodfill(&mut self) {
+        let Some(store) = self.store_floodfill else {
+            return;
+        };
+        let next = {
+            let coord = self.destination_coordinator.lock().await;
+            next_distinct_floodfill(&coord, self.destination_hash, store, self.fetch_floodfill)
+        };
+        if let Some(peer) = next {
+            self.fetch_floodfill = Some(peer);
+        }
+    }
+
+    async fn retry_distinct_lookup(&mut self, handle: &Ssu2DaemonHandle, now_ms: u64) {
+        if now_ms < self.build_retry_after_ms {
+            return;
+        }
+        let Some(local_receive) = self.inbound_local_receive else {
+            return;
+        };
+        let Some(outbound_role) = self.outbound_role.take() else {
+            return;
+        };
+        self.rotate_fetch_floodfill().await;
+        let lookup = self
+            .begin_distinct_lookup(handle, local_receive, &outbound_role, now_ms)
+            .await;
+        self.outbound_role = Some(outbound_role);
+        if lookup.is_ok() {
+            if let Some(fetch) = self.fetch_floodfill {
+                tracing::info!(
+                    fetch_floodfill_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                        fetch.as_bytes()
+                    ),
+                    "trial destination lookup sent again"
+                );
+            }
+        }
+        if let Err(error) = lookup {
+            tracing::warn!(
+                reason = %error,
+                "trial destination lookup was not sent again"
+            );
+            self.phase = TrialPhase::LookingUp {
+                lookup_id: u64::MAX,
+            };
+            self.build_retry_after_ms = wall_ms().saturating_add(2_000);
         }
     }
 
@@ -554,6 +726,21 @@ impl TrialDestinationRunner {
                         .await;
                 }
             }
+            InboundDispatchOutcome::DatabaseSearchReplyComplete { .. } => {
+                if let TrialPhase::LookingUp { lookup_id } = self.phase
+                    && lookup_id != u64::MAX
+                {
+                    let mut coord = self.destination_coordinator.lock().await;
+                    let _ = coord.cancel_lookup(lookup_id);
+                }
+                if matches!(self.phase, TrialPhase::LookingUp { .. }) {
+                    tracing::info!("trial destination lookup returned a search reply");
+                    self.phase = TrialPhase::LookingUp {
+                        lookup_id: u64::MAX,
+                    };
+                    self.build_retry_after_ms = 0;
+                }
+            }
             InboundDispatchOutcome::GarlicComplete { bytes }
                 if self.probe_bridge.is_some() && self.probe_garlic.len() < MAX_PROBE_GARLIC =>
             {
@@ -608,6 +795,7 @@ impl TrialDestinationRunner {
         }
         let ls2 = self.signed_lease_set2.clone()?;
         self.outbound_role.as_ref()?;
+        let local_receive = self.inbound_local_receive?;
         let now_ms = wall_ms();
         let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
         let expires_at_ms = now_ms.saturating_add(600_000);
@@ -625,7 +813,7 @@ impl TrialDestinationRunner {
             DestinationOutboundRole::from_role(outbound_role, expires_at_ms),
             ls2,
             validated,
-            vec![LOCAL_RECEIVE],
+            vec![local_receive.get()],
             expires_at_ms,
             expires_at_ms,
         );
@@ -1020,6 +1208,8 @@ fn load_or_create_identity(
 fn distinct_floodfill_pair(
     coord: &DestinationTunnelCoordinator,
     destination: DestinationHash,
+    live: &[RouterHash],
+    skipped: &[RouterHash],
 ) -> Option<(RouterHash, RouterHash)> {
     let routing_key = router_hash_from_destination(destination);
     let selection = coord.version_gated_candidate_hashes(&destination, &routing_key);
@@ -1027,7 +1217,61 @@ fn distinct_floodfill_pair(
     if targets.len() < 2 {
         return None;
     }
-    Some((targets[0], targets[1]))
+    let store = targets
+        .iter()
+        .copied()
+        .find(|peer| live.contains(peer) && !skipped.contains(peer))
+        .or_else(|| targets.iter().copied().find(|peer| !skipped.contains(peer)))
+        .or_else(|| targets.first().copied())?;
+    let fetch = targets.iter().copied().find(|peer| *peer != store)?;
+    Some((store, fetch))
+}
+
+fn next_distinct_floodfill(
+    coord: &DestinationTunnelCoordinator,
+    destination: DestinationHash,
+    store: RouterHash,
+    current: Option<RouterHash>,
+) -> Option<RouterHash> {
+    let routing_key = router_hash_from_destination(destination);
+    let selection = coord.version_gated_candidate_hashes(&destination, &routing_key);
+    let others: Vec<RouterHash> = selection
+        .targets()
+        .iter()
+        .copied()
+        .filter(|peer| *peer != store)
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    let Some(current) = current else {
+        return others.first().copied();
+    };
+    match others.iter().position(|peer| *peer == current) {
+        Some(index) => others
+            .get(index.saturating_add(1))
+            .copied()
+            .or_else(|| others.first().copied()),
+        None => others.first().copied(),
+    }
+}
+
+fn allocate_trial_wire_ids(next: &mut u32) -> TrialWireIds {
+    let mut take = || {
+        let id = *next;
+        *next = next.saturating_add(1);
+        if *next == 0 {
+            *next = TRIAL_WIRE_ID_START;
+        }
+        id
+    };
+    TrialWireIds {
+        receive: take(),
+        next: take(),
+        creator: take(),
+        terminal_message: take(),
+        outer_message: take(),
+    }
 }
 
 fn router_encryption_key(
@@ -1049,6 +1293,44 @@ fn router_encryption_key(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn submit_trial_build<R: RngCore + CryptoRng>(
+    coordinator: &mut ExploratoryBuildCoordinator,
+    delivery: &RouterDeliveryService,
+    bridge: &ShortBuildI2npBridge,
+    direction: BuildDirection,
+    peer: RouterHash,
+    static_encryption_key: [u8; 32],
+    local_router_hash: Hash,
+    wire: TrialWireIds,
+    rng: &mut R,
+    cancellation: &CancellationToken,
+) -> TrialSubmit {
+    match submit_exploratory_build(
+        coordinator,
+        delivery,
+        bridge,
+        direction,
+        peer,
+        static_encryption_key,
+        local_router_hash,
+        wire,
+        rng,
+        cancellation,
+    ) {
+        Ok(true) => TrialSubmit::Submitted,
+        Ok(false) => TrialSubmit::NotSent,
+        Err(error) => {
+            tracing::warn!(
+                direction = ?direction,
+                reason = %error,
+                "trial destination build was not submitted"
+            );
+            TrialSubmit::Refused
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn submit_exploratory_build<R: RngCore + CryptoRng>(
     coordinator: &mut ExploratoryBuildCoordinator,
     delivery: &RouterDeliveryService,
@@ -1057,27 +1339,19 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
     peer: RouterHash,
     static_encryption_key: [u8; 32],
     local_router_hash: Hash,
+    wire: TrialWireIds,
     rng: &mut R,
     cancellation: &CancellationToken,
 ) -> Result<bool, BuildCoordinatorError> {
-    let (role, receive, next, creator, outbound_reply, originator) = match direction {
-        BuildDirection::Outbound => (
-            HopRole::OutboundEndpoint,
-            OBEP_RECEIVE,
-            OBEP_NEXT,
-            OUTBOUND_CREATOR,
-            Some(local_router_hash),
-            None,
-        ),
-        BuildDirection::Inbound => (
-            HopRole::InboundGateway,
-            IBGW_RECEIVE,
-            IBGW_NEXT,
-            LOCAL_RECEIVE,
-            None,
-            Some(local_router_hash),
-        ),
+    let (role, outbound_reply, originator) = match direction {
+        BuildDirection::Outbound => (HopRole::OutboundEndpoint, Some(local_router_hash), None),
+        BuildDirection::Inbound => (HopRole::InboundGateway, None, Some(local_router_hash)),
     };
+    let receive = wire.receive;
+    let next = wire.next;
+    let creator = wire.creator;
+    let terminal_message = wire.terminal_message;
+    let outer_message = wire.outer_message;
     let request = BuildRequest {
         direction,
         peer: PeerBuildMaterial {
@@ -1091,7 +1365,7 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
         },
         creator_tunnel_id: TunnelId::new(creator)
             .map_err(|_| BuildCoordinatorError::Coordinator("invalid creator tunnel id"))?,
-        message_id: 0x5860_2000,
+        message_id: terminal_message,
         outbound_reply_router: outbound_reply,
         originator_hash: originator,
     };
@@ -1104,7 +1378,7 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
             delivery,
             bridge,
             BridgeHeader::ShortTransport {
-                message_id: 0x5860_2001,
+                message_id: outer_message,
                 expiration_seconds,
             },
             rng,
@@ -1143,6 +1417,33 @@ fn deliver_dispatch_with_ticket(
 mod tests {
     use crate::destination_tunnels::DestinationTunnelCoordinator;
     use i2pr_netdb::{LookupPolicy, RouterInfoStoreConfig};
+
+    #[test]
+    fn trial_wire_ids_are_fresh_for_each_attempt() {
+        let mut next = super::TRIAL_WIRE_ID_START;
+        let first = super::allocate_trial_wire_ids(&mut next);
+        let second = super::allocate_trial_wire_ids(&mut next);
+        let ids = [
+            first.receive,
+            first.next,
+            first.creator,
+            first.terminal_message,
+            first.outer_message,
+            second.receive,
+            second.next,
+            second.creator,
+            second.terminal_message,
+            second.outer_message,
+        ];
+        assert!(ids.iter().all(|id| *id != 0));
+        assert!(ids.iter().all(|id| *id != super::PROBE_LOOKUP_MESSAGE));
+        let mut unique = ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len());
+        assert_ne!(first.terminal_message, first.outer_message);
+        assert_ne!(second.terminal_message, second.outer_message);
+    }
 
     #[test]
     fn a_generated_service_destination_reloads_as_the_same_identity() {
