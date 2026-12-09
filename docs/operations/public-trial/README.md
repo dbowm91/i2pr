@@ -115,3 +115,11 @@ address, so `ntcp2_only_routers` stayed 0; one further record had no
 dialable host and was not attempted. The sanitized record is
 `ntcp2-first-2026-12-09.txt`. A peer that publishes both transports is a
 normal pass. An NTCP2-only peer is not required.
+
+A later run the same day, 05:47Z, stored an in-process destination
+LeaseSet through an NTCP2 tunnel whose first hop was peer `a525c37a` and
+fetched it from floodfill `b95aca60`. The destination prefix was
+`a2133502`. Floodfill participation stayed off, and SAM and I2CP were
+not public listeners. The sanitized record is
+`ntcp2-leaseset-2026-12-09.txt`. The destination is created inside this
+process. The run does not advertise NTCP2.
