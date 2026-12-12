@@ -1,4 +1,4 @@
-//! Plan 287 secure base I2PControl JSON-RPC, authentication, and TLS server.
+//! Secure base I2PControl JSON-RPC, authentication, and TLS server.
 //!
 //! The daemon owns the listener, accepted sockets, TLS identity/loading,
 //! token generation/storage/expiry, source-IP authentication throttling,
@@ -11,7 +11,7 @@
 //! is no plaintext fallback and no fallback from bad explicit TLS material
 //! to managed TLS. Tokens live in memory only and die with the service.
 //!
-//! Wire contract (frozen by Plan 286):
+//! Wire contract (frozen):
 //! - JSON-RPC exactly 2.0 over HTTPS `POST`; named-object params only.
 //! - `Authenticate` is the single public method; `RouterInfo`,
 //!   `AddressBook`, `TunnelManager`, and `ClientServicesInfo` require a
@@ -316,7 +316,7 @@ pub struct I2pControlServiceSnapshot {
     pub inflight_available: usize,
 }
 
-/// One decoded Plan 294 `AddressBook` request: exactly one mode.
+/// One decoded `AddressBook` request: exactly one mode.
 enum AddressBookRequest {
     /// Entry operation (`Type` + `Hostname` + optional `Destination` /
     /// `Delete`, where `Delete` presence selects deletion).
@@ -435,7 +435,7 @@ fn decode_addressbook_request(
     })
 }
 
-/// Supervised Plan 287 I2PControl service state (daemon-owned).
+/// Supervised I2PControl service state (daemon-owned).
 pub struct I2pControlServiceState {
     /// Validated service configuration.
     config: I2pControlConfig,
@@ -463,16 +463,16 @@ pub struct I2pControlServiceState {
     auth_failures: AtomicU64,
     /// Connection-id allocator (observability only).
     next_connection_id: AtomicU64,
-    /// Plan 288 narrow inspection handles (static config truth plus
+    /// Narrow inspection handles (static config truth plus
     /// publish-gated live snapshots from owning services).
     inspection: Arc<InspectionHandles>,
     /// Canonical Proposal-170 dispatch, shared with the built-in console
     /// so there is exactly one implementation of the read-only methods.
     dispatcher: ControlDispatcher,
-    /// Plan 289 TunnelManager control state (None for standalone
+    /// TunnelManager control state (None for standalone
     /// construction; production composition always installs it).
     control: Mutex<Option<Arc<TunnelControlState>>>,
-    /// Plan 294 AddressBook manager (None for standalone
+    /// AddressBook manager (None for standalone
     /// construction; production composition installs it when the
     /// subsystem is configured).
     addressbook: Mutex<Option<Arc<crate::addressbook::AddressBookManager>>>,
@@ -603,7 +603,7 @@ impl I2pControlServiceState {
         &self.inspection
     }
 
-    /// Installs the Plan 289 TunnelManager control state. Production
+    /// Installs the TunnelManager control state. Production
     /// composition calls this once before serving; standalone
     /// construction leaves control unavailable by design.
     pub fn set_control_manager(&self, control: Arc<TunnelControlState>) {
@@ -612,10 +612,10 @@ impl I2pControlServiceState {
         }
     }
 
-    /// Installs the Plan 294 AddressBook manager. Production
+    /// Installs the AddressBook manager. Production
     /// composition calls this once after subsystem activation;
     /// standalone construction leaves AddressBook unavailable with
-    /// an explicit Plan 294 marker.
+    /// an explicit address-book marker.
     pub fn set_addressbook_manager(&self, manager: Arc<crate::addressbook::AddressBookManager>) {
         if let Ok(mut slot) = self.addressbook.lock() {
             *slot = Some(manager);
@@ -629,7 +629,7 @@ impl I2pControlServiceState {
         children: ChildScope,
         cancellation: CancellationToken,
     ) -> Result<(), I2pControlServiceError> {
-        // Plan 289 control startup runs before the listener binds so
+        // Control startup runs before the listener binds so
         // restored tunnels are serving when the control plane answers.
         // Per-definition failures isolate; they never fail the service.
         // (The lock scope ends before the await: no guard crosses it.)
@@ -643,7 +643,7 @@ impl I2pControlServiceState {
             for (name, reason) in failures {
                 warn!(tunnel = %name, reason = %reason, "control tunnel failed at startup");
             }
-            // Plan 292: the daemon-owned idle sweeper ticks over
+            // The daemon-owned idle sweeper ticks over
             // control-owned runtimes for the whole service lifetime.
             control.spawn_idle_sweeper(&children, &cancellation);
         }
@@ -941,7 +941,7 @@ impl I2pControlServiceState {
     /// fields, and malformed values are invalid params; the whole
     /// request validates before any mutation. Without an installed
     /// manager (standalone construction) every request fails
-    /// explicitly with the Plan 294 marker.
+    /// explicitly with the marker.
     fn process_addressbook(
         &self,
         id: Option<&JsonRpcRequestId>,
@@ -1097,7 +1097,7 @@ impl I2pControlServiceState {
     /// 289 envelope. Envelope rejections are invalid params; control
     /// errors carry their own wire code. Without installed control
     /// state (standalone construction) every request fails explicitly
-    /// with the Plan 289 marker.
+    /// with the marker.
     async fn process_tunnel_manager(
         &self,
         id: Option<&JsonRpcRequestId>,
@@ -1145,7 +1145,7 @@ impl I2pControlServiceState {
         };
         match control.dispatch(&request).await {
             Ok(value) => {
-                // Plan 334: resolve the published address for this name so
+                // Resolve the published address for this name so
                 // the wire view can report it. Absent for a service that
                 // publishes an ordinary LeaseSet, and the field is then
                 // omitted rather than null.
@@ -1182,7 +1182,7 @@ impl I2pControlServiceState {
     ///
     /// The body lives in [`crate::i2pcontrol_dispatch::ControlDispatcher`]
     /// so the external listener and the built-in console share one
-    /// implementation (Plan 358).
+    /// implementation.
     fn process_router_info(
         &self,
         id: Option<&JsonRpcRequestId>,
@@ -1495,7 +1495,7 @@ fn proposal_tunnel_manager_result(
             }
             if let Some(options) = options.and_then(serde_json::Value::as_object) {
                 for (key, value) in options {
-                    // Plan 334: the two Proposal 170 LeaseSet secrets are
+                    // The two Proposal 170 LeaseSet secrets are
                     // reported as a presence marker with their length and
                     // never their bytes, so `rawConfig` can answer "is this
                     // service protected, and by what" without becoming a
@@ -1573,7 +1573,7 @@ fn proposal_tunnel_manager_result(
                 "rawConfig".to_owned(),
                 serde_json::Value::Object(raw_config),
             );
-            // Plan 334: the resolved LeaseSet security posture and the
+            // The resolved LeaseSet security posture and the
             // published `.b32.i2p` address must reach the **wire**, not only
             // the in-process control response. Without this a client cannot
             // discover the address it needs to look the service up, and the
@@ -1643,7 +1643,7 @@ fn destination_b32_address(destination: &str) -> Option<String> {
 /// Whether an internal option name contains a secret value.
 fn is_tunnel_secret_key(key: &str) -> bool {
     i2pr_i2pcontrol::SECRET_OPTIONS.contains(&key)
-        // Plan 380: the ELS2 consumer client credential is named here rather
+        // The ELS2 consumer client credential is named here rather
         // than in `SECRET_OPTIONS` because that inventory is the frozen
         // Proposal 170 option set and this key is i2pr-local. It is still a
         // secret on every axis that matters here, so it is skipped from
@@ -1656,7 +1656,7 @@ fn is_tunnel_secret_key(key: &str) -> bool {
         )
 }
 
-/// The exact Proposal 170 field a Plan 334 LeaseSet secret slot projects to.
+/// The exact Proposal 170 field a LeaseSet secret slot projects to.
 fn proposal_wire_key_for_secret(key: &str) -> &'static str {
     match key {
         "leaseset_password" => "OptionalLookup",
@@ -1709,7 +1709,7 @@ fn proposal_tunnel_option_name(key: &str) -> Option<String> {
         "unique_local_address" => Some("UniqueLocalAddressPerClient"),
         "allow_internal_ssl" => Some("AllowInternalSSL"),
         "multihoming" => Some("MultiHoming"),
-        // Plan 342: Proposal 170 spells this `SSLProxies`, and the generic
+        // Proposal 170 spells this `SSLProxies`, and the generic
         // snake_case-to-Pascal derivation would produce `SslProxies`. That is
         // not a spelling in the frozen field inventory, so without this row
         // the value would be dropped from `rawConfig` silently rather than
@@ -2178,7 +2178,7 @@ mod tests {
         peer_ip: IpAddr,
         now_ms: u64,
     ) -> DispatchOutcome {
-        // The dispatch chain is async (Plan 289 reconcile awaits); unit
+        // The dispatch chain is async; unit
         // tests drive it through a throwaway current-thread runtime so
         // every existing sync test stays sync.
         tokio::runtime::Builder::new_current_thread()
@@ -2314,7 +2314,7 @@ mod tests {
     fn protected_known_method_reaches_typed_dispatch() {
         let state = test_state(TEST_PASSWORD);
         let token = authenticate(&state, 0);
-        // Plan 288: RouterInfo and ClientServicesInfo answer the select
+        // RouterInfo and ClientServicesInfo answer the select
         // form; an empty selection returns an empty result object.
         for method in ["RouterInfo", "ClientServicesInfo"] {
             let outcome = dispatch(
@@ -2348,9 +2348,9 @@ mod tests {
                 "missing {marker} marker"
             );
         }
-        // Plan 289: TunnelManager without an action is an envelope
+        // TunnelManager without an action is an envelope
         // rejection; a valid envelope without installed control state
-        // fails explicitly with the Plan 289 marker.
+        // fails explicitly with the marker.
         let outcome = dispatch(
             &state,
             &serde_json::json!({"jsonrpc": "2.0", "method": "TunnelManager", "params": {"Token": token}, "id": 1}),
@@ -2558,7 +2558,7 @@ mod tests {
         let elements = response.as_array().expect("batch array");
         assert_eq!(elements.len(), 4);
         assert_eq!(elements[0]["id"], serde_json::json!("a"));
-        // Plan 288: an empty RouterInfo selection succeeds with an empty
+        // An empty RouterInfo selection succeeds with an empty
         // result object instead of the old dispatch-floor error.
         assert_eq!(elements[0]["result"], serde_json::json!({}));
         assert_eq!(elements[1]["id"], serde_json::json!("b"));
@@ -2598,7 +2598,7 @@ mod tests {
             None,
             0,
         );
-        // Plan 288: the minted token authenticates an empty selection.
+        // The minted token authenticates an empty selection.
         assert_eq!(json_of(&outcome)["result"], serde_json::json!({}));
     }
 
@@ -2774,10 +2774,9 @@ mod tests {
     fn plan294_addressbook_method_drives_the_canonical_owner() {
         use crate::addressbook::{AddressBookManager, AddressBookSubsystemConfig};
         let directory = tempfile::tempdir().expect("temp directory");
-        let manager = Arc::new(AddressBookManager::activate(AddressBookSubsystemConfig {
-            enabled: true,
-            state_dir: directory.path().join("addressbook"),
-        }));
+        let manager = Arc::new(AddressBookManager::activate(
+            AddressBookSubsystemConfig::bare(true, directory.path().join("addressbook")),
+        ));
         assert!(manager.is_active());
         let state = test_state(TEST_PASSWORD);
         state.set_addressbook_manager(Arc::clone(&manager));
@@ -2956,7 +2955,7 @@ mod tests {
     fn plan294_addressbook_without_owner_fails_with_plan_marker() {
         let state = test_state(TEST_PASSWORD);
         let token = authenticate(&state, 0);
-        // Standalone construction: the Plan 294 marker from the
+        // Standalone construction: the marker from the
         // existing typed floor is preserved.
         let response = json_of(&dispatch(
             &state,
@@ -2976,10 +2975,10 @@ mod tests {
         // not-active failure, still no fabrication.
         let directory = tempfile::tempdir().expect("temp directory");
         let idle = Arc::new(crate::addressbook::AddressBookManager::activate(
-            crate::addressbook::AddressBookSubsystemConfig {
-                enabled: false,
-                state_dir: directory.path().join("addressbook"),
-            },
+            crate::addressbook::AddressBookSubsystemConfig::bare(
+                false,
+                directory.path().join("addressbook"),
+            ),
         ));
         state.set_addressbook_manager(idle);
         let response = json_of(&dispatch(

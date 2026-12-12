@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static boundary checks for the Plan 368 trusted AppManager bridge.
+"""Static boundary checks for the trusted AppManager bridge.
 
 Every rule here exists because a plausible implementation would otherwise look
 identical to the correct one. The checker fails closed: a rule that cannot find

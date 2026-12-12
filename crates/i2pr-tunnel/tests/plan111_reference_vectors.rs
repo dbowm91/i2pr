@@ -1,6 +1,6 @@
-//! Plan 112 §6.F: Rust-only reference vector provenance test.
+//! Rust-only reference vector provenance test.
 //!
-//! The frozen Plan 111 conformance vectors in
+//! The frozen conformance vectors in
 //! `crate::fixed_vectors` are committed as static Rust constants.
 //! This integration test re-derives the same bytes from a
 //! pure-Rust reference path that uses only `x25519-dalek`,
@@ -229,7 +229,7 @@ fn plan111_reference_vectors_sealed_envelope_re_encrypts_to_same_bytes() {
 }
 
 fn nonce_bytes_for_request() -> [u8; AEAD_NONCE_LEN] {
-    // Plan 111 noise protocol: the request AEAD nonce is 0.
+    // Noise protocol: the request AEAD nonce is 0.
     [0_u8; AEAD_NONCE_LEN]
 }
 

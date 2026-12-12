@@ -1,6 +1,6 @@
-//! Plan 144 per-stream raw byte bridge end-to-end product test.
+//! Per-stream raw byte bridge end-to-end product test.
 //!
-//! This is the canonical Plan 144 evidence for in-process real byte
+//! This is the canonical evidence for in-process real byte
 //! flow between two SAM destinations. Two SAM destinations wire up
 //! their `SamDestinationBridge`s in the same `SamDestinations`
 //! registry; the test:
@@ -14,10 +14,10 @@
 //!    the inbound delivered bytes on B,
 //! 6. verifies byte-for-byte equality across the bridge.
 //!
-//! The test never touches the Plan 138 captured-outbound seam, never
+//! The test never touches the captured-outbound seam, never
 //! uses an i2pr Rust test peer as an "independent client", and never
 //! relies on wall-clock sleeps. Every step uses the canonical
-//! runtime-neutral local delivery seam (Plan 129 + Plan 143).
+//! runtime-neutral local delivery seam.
 
 #![allow(clippy::too_many_lines)]
 
@@ -210,7 +210,7 @@ fn pump_outbound_to_peer(
 }
 
 /// Re-creates an `EstablishedTunnel` for repeated `bridge_to_peer`
-/// deliveries. The plan129 local seam consumes the inbound tunnel
+/// deliveries. The local-delivery test seam consumes the inbound tunnel
 /// on each delivery (it does not implement `Clone`), so the helper
 /// rebuilds the same material by replaying the inbound tunnel
 /// constructor. This is a test-only seam.
@@ -413,7 +413,7 @@ fn plan144_full_handshake_reaches_bidirectional_established() {
         // mirror that tuple exactly.
         let connection_id_opt = handle_b.with(|bridge| {
             let _ = bridge.receiver_streaming_mut().listen(0xC0FF);
-            bridge.receiver_streaming_mut().accept(0xC0FF)
+            bridge.receiver_streaming_mut().accept(0xC0FF, NOW_MS)
         });
         let connection_id = connection_id_opt.expect("B accept observation yields a connection id");
         let request = handle_b.with(|bridge| {

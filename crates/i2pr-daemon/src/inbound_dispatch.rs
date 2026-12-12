@@ -1,4 +1,4 @@
-//! Plan 117 §9 inbound exploratory `TunnelData` dispatch.
+//! Inbound exploratory `TunnelData` dispatch.
 //!
 //! The runtime adapter reads one raw `TunnelData` cell off an
 //! authenticated inbound transport link and hands it to
@@ -139,7 +139,7 @@ pub enum InboundResponseKind {
     DatabaseSearchReply,
     /// DeliveryStatus (I2NP wire code 0x0A).
     DeliveryStatus,
-    /// Garlic destination message (I2NP wire code 0x0B, Plan 187).
+    /// Garlic destination message (I2NP wire code 0x0B).
     Garlic,
 }
 
@@ -179,8 +179,8 @@ pub enum InboundDispatchOutcome {
         /// Reassembled I2NP envelope.
         bytes: Vec<u8>,
     },
-    /// The cell completed a destination `Garlic` message (Plan
-    /// 187 §7). The caller may hand the bytes to the
+    /// The cell completed a destination `Garlic` message.
+    /// The caller may hand the bytes to the
     /// destination/ECIES dispatch path; the NetDB state machines
     /// never consume this outcome.
     GarlicComplete {

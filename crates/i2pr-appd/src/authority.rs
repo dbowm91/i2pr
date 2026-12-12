@@ -1,4 +1,4 @@
-//! Plan 369 §9 — manager-created launch authority.
+//! Manager-created launch authority.
 //!
 //! This is the trusted manager-side type that bundles everything one permitted
 //! application launch needs: principal, effective capabilities, launch profile,

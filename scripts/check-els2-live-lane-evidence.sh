@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Plan 385 static evidence-integrity check for the live ELS2 external driver
-# lane.
+# Static evidence-integrity check for the live ELS2 external driver lane.
 #
 # ## What this asserts
 #
-# The lane in `crates/i2pr-daemon/tests/els2_i2pd_external.rs` is Plan 385's
+# The lane in `crates/i2pr-daemon/tests/els2_i2pd_external.rs` is the
 # *runtime* evidence: the consumer-path guard
 # (`scripts/check-encrypted-service-consumer-caller.sh`) pins the shape of the
 # code, and this pins the properties of the evidence itself, so a green lane
@@ -13,7 +12,7 @@
 #   1. the one driver test exists and is `#[ignore]`-gated for the exact
 #      pinned environment (an environment-gated external lane must skip
 #      ordinarily and fail on missing env, never silently pass);
-#   2. every evidence key the WP4 matrix rows record exists in the driver
+#   2. every evidence key the matrix rows record exists in the driver
 #      source, by name;
 #   3. the unit rows pinning lane-found defects exist and are NOT gated;
 #   4. the runner's frozen pin/version/attempt-budget literals and full row

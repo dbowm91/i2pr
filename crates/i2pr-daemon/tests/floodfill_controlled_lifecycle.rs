@@ -1,4 +1,4 @@
-//! Plan 282 controlled floodfill local acceptance over real loopback SSU2.
+//! Controlled floodfill local acceptance over real loopback SSU2.
 //!
 //! Two (or three) live daemon SSU2 services exchange real floodfill I2NP traffic:
 //!
@@ -13,10 +13,10 @@
 //!   releases all coordinator leases (row 12).
 //!
 //! Activation, health withdrawal, and RouterInfo generation rows (2, 11, 13)
-//! run against the controlled peer-test evidence driver (Plan 283): the
+//! run against the controlled peer-test evidence driver: the
 //! wire-real peer-test exchange corroborates the third reachability class,
 //! so controlled activation can install and serve `caps=fR` (the `R`
-//! rides on the Confirmed peer-test proof, Plan 306 / ADR 0030),
+//! rides on the Confirmed peer-test proof, ADR 0030),
 //! withdraw it on health loss, and rotate the installed RouterInfo
 //! across handshakes.
 //! The default-off profile (row 14) is covered by coordinator unit tests.
@@ -1102,7 +1102,7 @@ fn caps_of(info: &RouterInfo) -> String {
 /// The activated controlled floodfill record must carry the controlled
 /// declaration (`netId` and `router.version`). The pinned reference marks a
 /// record lacking either one unreachable at parse time
-/// (`libi2pd/RouterInfo.cpp:508`); that boundary is where the Plan 278 lane
+/// (`libi2pd/RouterInfo.cpp:508`); that boundary is where the lane
 /// stopped, so the declaration is pinned here at the activation boundary.
 #[tokio::test]
 async fn activated_controlled_record_declares_net_id_and_router_version() {
@@ -1794,7 +1794,7 @@ fn router_hash_of(info: &RouterInfo) -> Hash {
         .as_hash()
 }
 
-/// Plan 302 work package 5, case 1: a fresh publisher key inserts over a direct
+/// Work package 5, case 1: a fresh publisher key inserts over a direct
 /// peer, is acknowledged, and offers a replication candidate that the planner
 /// turns into at least one zero-token direct flood to a seeded peer.
 #[test]
@@ -1849,7 +1849,7 @@ fn fresh_publisher_store_inserts_and_plans_direct_replication() {
     assert!(floods >= 1, "planner turns the candidate into floods");
 }
 
-/// Plan 302 work package 5, case 2: the Plan 278 lane shape. The publisher key
+/// Work package 5, case 2: the lane shape. The publisher key
 /// is already seeded as a flood replica (the lane seeds the reference client),
 /// then the byte-identical publisher store arrives over a direct peer with a
 /// nonzero reply token. The insert is idempotent, the ack is still owed, and no

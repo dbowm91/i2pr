@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # M12 floodfill boundary guard.
 #
-# The type-5 rule here was written under Plan 281, which deferred EncryptedLeaseSet
-# (DatabaseStore type 5) for want of a vetted Red25519 provider. Plan 281's own closure
-# records that the rule "rejects `DatabaseStoreData::EncryptedLeaseSet`, `ValidatedEncryptedLeaseSet`,
+# The type-5 rule here was written when EncryptedLeaseSet (DatabaseStore type 5)
+# was deferred for want of a vetted Red25519 provider. The closure record of the
+# time says the rule "rejects `DatabaseStoreData::EncryptedLeaseSet`, `ValidatedEncryptedLeaseSet`,
 # and `ServerEncryptedLeaseSet` inside `crates/i2pr-netdb/src`", and it was a correct
 # description of the tree at that time.
 #
-# It is no longer. Plan 332 implemented type 5 as a first-class protocol structure, Plan 333
-# added PSK/DH client authorization, Plan 334 mapped it onto the Proposal 170 control surface,
-# and Plan 346 / ADR 0032 corrected the type-11 transcript. The script therefore began exiting
+# It is no longer. Type 5 is now a first-class protocol structure, PSK/DH client
+# authorization exists, the type maps onto the Proposal 170 control surface,
+# and ADR 0032 corrected the type-11 transcript. The script therefore began exiting
 # 1 on the legitimate tree, while sitting in neither the routine floor nor `ci.yml`, so it failed
 # silently. A guard that always fails is worse than an absent guard: it converts "this boundary
 # is enforced" into "this boundary reports something is wrong".
 #
-# Erasing the rule to reach exit 0 is the failure mode Plan 364 exists to prevent. So the word
+# Erasing the rule to reach exit 0 is the failure mode a repair must not repeat. So the word
 # ban is replaced by the rule the closure records actually establish. Each assertion below
 # carries the record that establishes it. `--self-test` negative-tests every one of them.
 set -euo pipefail

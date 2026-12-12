@@ -3,7 +3,7 @@
 //! The fixture values were produced by an external driver (kept outside this repository) that
 //! links `eggstack/emissary@6885a945d25a5ae61bc68191d27c5816bc3df4c9` as an unmodified path
 //! dependency and calls only the public `emissary_core::crypto::red25519` API. No Emissary
-//! source is vendored, copied, or transliterated here, and the driver ran after the Plan 330
+//! source is vendored, copied, or transliterated here, and the driver ran after the
 //! implementation commit was frozen, so the comparison could not have influenced i2pr's code.
 //!
 //! This is the strongest interoperability evidence the branch has: for the same key, day,

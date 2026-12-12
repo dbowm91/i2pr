@@ -1,4 +1,4 @@
-//! Plan 160 real-UDP NAT-like acceptance suite.
+//! Real-UDP NAT-like acceptance suite.
 //!
 //! Deterministic multi-endpoint topology over real loopback UDP:
 //!
@@ -14,11 +14,11 @@
 //! datagram (often via the mapper, so receivers observe the mapped
 //! source, not the originator). No direct calls move wire bytes between
 //! parties: harness helpers only forward whole received datagrams. The
-//! successful relay path transitions into the normal Plan 158
+//! successful relay path transitions into the normal
 //! handshake/session machinery (live `Ssu2RuntimeService` dial +
 //! bidirectional I2NP), never a relay-specific fake session.
 //!
-//! Coverage maps to the plan §§8–11: direct/firewalled/mismatch/
+//! Coverage: direct/firewalled/mismatch/
 //! inconclusive PeerTest over real UDP, concurrent isolation with
 //! crossing schedules, exact-capacity/max+1 quotas, flood
 //! cheap-drops, relay request/intro/hole-punch with distinct-tag
@@ -199,6 +199,7 @@ fn paired_sessions(seed_base: u64) -> (Ssu2Session, Ssu2Session) {
             initial_send_packet_number: 0,
             max_payload_bytes: SessionConfig::max_payload_for_mtu(1280, false),
             idle_timeout_ms: 300_000,
+            keepalive_interval_ms: None,
         },
         alice_keys,
     )
@@ -212,6 +213,7 @@ fn paired_sessions(seed_base: u64) -> (Ssu2Session, Ssu2Session) {
             initial_send_packet_number: 0,
             max_payload_bytes: SessionConfig::max_payload_for_mtu(1280, false),
             idle_timeout_ms: 300_000,
+            keepalive_interval_ms: None,
         },
         bob_keys,
     )
@@ -736,9 +738,9 @@ async fn peer_test_flood_is_cheap_dropped_over_real_udp() {
 
 #[tokio::test]
 async fn relay_product_path_over_real_udp_then_normal_handshake() {
-    // Full Plan 160 §10 product trajectory: firewalled Alice uses valid
+    // Full product trajectory: firewalled Alice uses valid
     // introducer Bob to reach Target through introduction/hole-punch,
-    // then completes the normal Plan 158 handshake (live services) and
+    // then completes the normal handshake (live services) and
     // exchanges authenticated I2NP. Distinct second tag/request never
     // cross-contaminates the first.
     let alice_relay = relay_service(false);
@@ -925,16 +927,16 @@ async fn relay_product_path_over_real_udp_then_normal_handshake() {
     // isolation): unknown-nonce HolePunch for 5001 does not complete 5002.
     let mut hole5002 = hole.clone();
     assert!(parse_hole_punch(&mut hole5002, &alice_intro).is_ok());
-    // Relay success never proves direct reachability: Alice's tracker
-    // holds a firewalled-class signal, not Reachable.
-    alice_relay.note_relay_firewalled(AddressFamily::Ipv4);
-    assert_ne!(
-        alice_relay.reachability_state(),
-        i2pr_transport::ReachabilityState::Reachable
-    );
+    // Relay success is the **requester's** firewalled fact, and
+    // the **runtime** records it. The peer-relay service no longer keeps a
+    // reachability tracker of its own: the tracker it kept held every
+    // contradicting signal the router could produce, and the product read
+    // a different one, so the router's reachability could never be
+    // contradicted. The runtime's recorder and the contradiction it
+    // produces are covered by the own lane.
     // The product path transitions into the NORMAL handshake: live
     // Alice and Target services establish over real UDP and exchange
-    // authenticated I2NP (Plan 158 machinery, no relay fake session).
+    // authenticated I2NP.
     let alice_live = make_live_router();
     let target_live = make_live_router();
     let (alice_service, alice_scope, alice_handle, alice_keys) = start_live(alice_live).await;
@@ -1220,8 +1222,11 @@ async fn publication_integration_and_privacy_over_real_udp() {
     // direct snapshot; here prove the firewalled branch over real UDP:
     // relay success with validated introducers publishes introducer-only
     // material, never a fabricated direct address.
-    service.note_validated_path(AddressFamily::Ipv4);
-    service.note_relay_firewalled(AddressFamily::Ipv4);
+    //
+    // The peer-relay service keeps no reachability tracker, so
+    // the firewalled fact is the **runtime's** to record. The snapshot
+    // below is built from the transport's own request and never consulted
+    // a tracker, so nothing is lost here.
     service
         .insert_introducer(
             IntroducerRecord::new(
@@ -1247,6 +1252,7 @@ async fn publication_integration_and_privacy_over_real_udp() {
         reachability: i2pr_transport::ReachabilitySnapshot {
             state: i2pr_transport::ReachabilityState::Firewalled,
             corroboration: 2,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0011),
             expires_at: Duration::from_secs(now + 600),
             family: AddressFamily::Ipv4,
         },
@@ -1257,10 +1263,25 @@ async fn publication_integration_and_privacy_over_real_udp() {
         evidence_expires_secs: now + 600,
     })
     .expect("publication");
-    assert!(matches!(
-        outcome,
-        i2pr_transport_ssu2::PublicationOutcome::Firewalled(_)
-    ));
+    // An address that publishes introducers omits host/port and
+    // takes the specification's introducer-only form. A firewalled peer
+    // with a validated introducer never renders a fabricated direct
+    // address, and it never drops the introducer it proved either.
+    let i2pr_transport_ssu2::PublicationOutcome::IntroducerOnly(published) = outcome else {
+        panic!("a firewalled address with introducers must publish the introducer-only form");
+    };
+    let keys: Vec<&str> = published
+        .option_entries()
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert!(!keys.contains(&"host"));
+    assert!(!keys.contains(&"port"));
+    // The SSU2 introducer group is the specification's: the introducer's
+    // router hash, its expiry and its relay tag.
+    assert!(keys.contains(&"ih0"));
+    assert!(keys.contains(&"iexp0"));
+    assert!(keys.contains(&"itag0"));
     // Privacy: snapshot and service Debug expose no secrets, even after
     // real-UDP traffic moved through the mapper above.
     let socket = bind_raw().await;

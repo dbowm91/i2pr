@@ -1,4 +1,4 @@
-//! Plan 292 listener proxy authentication (runtime-neutral).
+//! Listener proxy authentication (runtime-neutral).
 //!
 //! Credential verifiers for the HTTP/CONNECT/SOCKS listeners. The
 //! scheme is deliberately narrow:

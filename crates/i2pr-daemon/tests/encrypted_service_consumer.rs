@@ -1,20 +1,20 @@
-//! Plan 349: the encrypted-LeaseSet2 consumer lifecycle, through its production owner.
+//! The encrypted-LeaseSet2 consumer lifecycle, through its production owner.
 //!
 //! # What this is for
 //!
-//! `EncryptedLeaseSet2Resolver` had **zero** production callers before this plan; every round
+//! `EncryptedLeaseSet2Resolver` had **zero** production callers: every round
 //! trip in the repository was in-process, so nothing exercised the part that actually makes a
 //! consumer a consumer: deriving the day's blinded key, looking up *that* key, refusing a
 //! reply for any other key, and releasing the in-flight lease on every exit path.
 //!
 //! These rows drive [`EncryptedServiceResolver`] — the bounded owner — rather than the resolver
-//! directly, because the owner is where the bugs Plan 349 found actually live: an unbounded
+//! directly, because the owner is where the failure modes actually live: an unbounded
 //! table, a lease leaked on failure, a credential that outlives its request, and a reply that
 //! could be attributed to the wrong lookup.
 //!
 //! Nothing here reaches a network. The owner is deliberately transport-agnostic: it hands the
 //! caller a blinded storage key and expects a `DatabaseStore` back. The live cross-router
-//! proof is Plan 347's re-attempt.
+//! proof is the re-attempt.
 
 use i2pr_client::encrypted_leaseset::{EncryptedLeaseSet2Publisher, generate_client_dh_keypair};
 use i2pr_crypto::RouterIdentityBundle;

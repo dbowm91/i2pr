@@ -1,4 +1,4 @@
-//! Explicit local zero-hop tunnel representation (Plan 172 §5).
+//! Explicit local zero-hop tunnel representation.
 //!
 //! A zero-hop tunnel is a normal I2P tunnel form where gateway and
 //! endpoint are the same router. It carries no remote peer vector
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn remote_empty_hop_list_still_rejected() {
-        // Plan 172 §5 invariant: the remote constructor is untouched.
+        // Invariant: the remote constructor is untouched.
         let err = crate::established::EstablishedTunnel::new(
             TunnelDirection::Outbound,
             TunnelId::new(1).expect("id"),

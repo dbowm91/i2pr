@@ -33,6 +33,8 @@ Research specs (dossier map: `specs/README.md`):
 Related ADRs:
 
 - `docs/adr/0013-ntcp2-data-phase-and-blocks.md`, `0017-rootless-sealed-namespace-interop-evidence.md`, `0021-minimal-java-support-topology.md`, `0022-direct-reference-router-ntcp2-interop-drivers.md`.
+- `docs/adr/0048-either-transport-participation.md` — explicit NTCP2 opt-in beside SSU2. The compiled default stays off.
+- `docs/adr/0049-ntcp2-preferred-participation.md` — that opt-in delivers on NTCP2 first. Live proof is a router already on the public network.
 
 ## 1. Purpose and ownership boundary
 
@@ -49,7 +51,7 @@ Historic plans: 030–101 (global i2pr numbers, preserved).
 
 ## 3. Non-goals
 
-- No production NTCP2 activation; the daemon stays NTCP2-disabled. No new interop lane without a new plan-of-record.
+- The compiled default stays NTCP2-disabled, and nothing is advertised. ADR 0048 narrows that historical non-goal: an explicit operator config may dial NTCP2 beside SSU2 (Plans 578–582). ADR 0049 makes that opt-in NTCP2-first (Plans 583–584). Plan 435 remains the two-family qualification. Operating a second router is not the interop method. No new interop lane without a plan-of-record.
 
 ## 4. Current state
 
@@ -57,13 +59,21 @@ Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-dae
 
 ## 5. Target architecture
 
-Retained historical subsystem: no new architecture is planned here. Changes require a new plan-of-record
-in this subsystem, following `plans/README.md`.
+Historical lanes stay as recorded. ADR 0048 is the architecture for opt-in NTCP2 beside SSU2: the compiled default stays off, a published public NTCP2 host is `ssu2.external_ipv4` or the address is withheld, and Plan 435 remains the two-family qualification. ADR 0049 is the selection rule on that opt-in: a qualified NTCP2 peer is delivered on NTCP2 first, SSU2 remains for a peer with no such address, and the live peer is a router already on the public network. Changes still require a plan-of-record in this subsystem, following `plans/README.md`.
 
 ## 6. Dependency graph
 
 ```text
 030..037 (M3 core) -> 038..066 (harness/candidate iterations) -> 067..099 (probes/correctives) -> 100/101 (exit + daemon hand-off).
+
+Either-transport participation (ADR 0048, 2026-12-08). The peer is a public I2P router. Loopback and the private LAN lab do not pass. Plan 553's closure stands for the compiled default. Plan 435 stays blocked.
+578 → 579 → 580
+578 + 579 → 581
+579 + 580 + 581 → 582
+
+NTCP2-first participation (ADR 0049, 2026-12-09). Plan 583 passed: a dual-address public peer received the lookup on NTCP2 and returned DatabaseStore. The other router is already operating. A second router we start does not pass.
+582 → 583 (passed: NTCP2 is the first transport)
+581 → 584 (passed: a public peer dialed us on NTCP2 and sent ShortTunnelBuild)
 ```
 
 ## 7. Milestones
@@ -171,6 +181,19 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 468 | passed | `passed-stock-ri-admission-healthy-private-netdb-and-publish-selection` | `plans/implementation/ntcp2-transport/468-stock-routerinfo-admission-and-private-netdb-topology.md` | `plans/closure/ntcp2-transport/468-status.md`: exact-pin candidate admitted to four healthy private inventories; source selection matched live receipts (2 candidate, 2 other). |
 | 469 | passed | `passed-stock-publish-fresh-ntcp2-product-and-correlated-reply` | `plans/implementation/ntcp2-transport/469-stock-routerinfo-publish-trigger-and-fresh-ntcp2-initiator.md` | `plans/closure/ntcp2-transport/469-status.md`: source-selected fresh NTCP2, product effect/reply, and reverse token correlation passed |
 
+| 470 | blocked | `blocked-java-stock-flood-did-not-produce-owned-ntcp2-dial` | `plans/implementation/ntcp2-transport/470-normal-java-i2p-ntcp2-two-way-product-qualification.md` | `plans/closure/ntcp2-transport/470-status.md`: exact Java selector/store/NTCP2 bid preconditions pass; stock flood dispatched, but no Java-owned dial or i2pr product effect |
+| 475 | closed | `closed-java-two-role-authenticated-product-and-reply` | `plans/implementation/ntcp2-transport/475-java-comm-system-send-and-sessioncreated-boundaries.md` | `plans/closure/ntcp2-transport/475-status.md`: pinned Java stock StoreJob → authenticated i2pr Store/DeliveryStatus and independent fresh i2pr lookup → Java handling/correlated reply passed; complete floor passed |
+| 496 | passed (source substrate) | `passed-ntcp2-private-lan-operator-profile-and-gate-aware-activation` | `plans/implementation/ntcp2-transport/496-ntcp2-private-lan-operator-profile-and-gate-aware-activation.md` | `plans/closure/ntcp2-transport/496-status.md`: the source-side activation substrate Plan 435 is waiting on — a default-off RFC1918-only NTCP2 operator profile mirroring Plan 453's SSU2 precedent, a profile-scoped `Ntcp2DialScope` dial admission, a socket-derived dual-transport RouterInfo held locally and never published, and a pure profile-aware activation gate replacing Plan 101's blanket loopback refusal with an equally strict per-reason refusal set; the shipped `i2pr` binary bound the operator's real RFC1918 endpoint on both transports in the environment-gated row. Advertises nothing; Plan 435 stays blocked on the external two-family evidence |
+| 553 | closed | `decided-ssu2-only-production-posture` | `plans/implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md` | `plans/closure/ntcp2-transport/553-status.md`: the decision audit of 099/424/446/455/456/459/460 finds no new mechanism, so the single controlled attempt was not spent; the tree records SSU2-only for production — no NTCP2 address in a published RouterInfo, nothing advertised, and the interoperability matrix states the posture instead of `pending`; guard `crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs` |
+| 558 | retained | `retained-publication-machinery-no-composed-transport` | `plans/implementation/ntcp2-transport/558-an-ntcp2-address-must-be-publishable.md` | `plans/closure/ntcp2-transport/558-status.md`: the fourth builder, the `publish_bound_address` authority and the owner's dual path are delivered and guarded; the live composition binds no NTCP2 surface, so the authority is inert and counts `withheld_no_bound_socket` |
+| 578 | passed | `passed-operator-ntcp2-may-dial-beside-ssu2` | `plans/implementation/ntcp2-transport/578-operator-ntcp2-may-dial-beside-ssu2.md` | `plans/closure/ntcp2-transport/578-status.md`: the posture guard accepts an explicit NTCP2 opt-in beside the SSU2 public keys. The default still publishes no NTCP2 address. Plan 553's closure is not rewritten. **Advertises nothing.** |
+| 579 | passed | `passed-the-ssu2-daemon-composes-the-ntcp2-service` | `plans/implementation/ntcp2-transport/579-the-ssu2-daemon-composes-the-ntcp2-service.md` | `plans/closure/ntcp2-transport/579-status.md`: the publication tick sees the NTCP2 socket and withholds the address while `publish_bound_address` is false. **Advertises nothing.** |
+| 580 | passed | `passed-public-ntcp2-peers-are-dial-candidates` | `plans/implementation/ntcp2-transport/580-public-ntcp2-peers-are-dial-candidates.md` | `plans/closure/ntcp2-transport/580-status.md`: public NTCP2 admission is separate from the SSU2 pool. `skipped_no_ssu2` stays. No live dial. **Advertises nothing.** |
+| 581 | passed | `passed-an-ntcp2-address-names-the-external-host-or-no-host` | `plans/implementation/ntcp2-transport/581-an-ntcp2-address-names-the-external-host-or-no-host.md` | `plans/closure/ntcp2-transport/581-status.md`: a public NTCP2 host is `ssu2.external_ipv4` or the address is withheld. The private-LAN bind rule stays Plan 496. **Advertises nothing.** |
+| 582 | passed | `passed-a-live-peer-answers-on-ntcp2-and-on-ssu2` | `plans/implementation/ntcp2-transport/582-a-live-peer-answers-on-ntcp2-and-on-ssu2.md` | `plans/closure/ntcp2-transport/582-status.md`: one 2026-12-09 run. NTCP2 peer `0012fc6e` returned DatabaseStore for lookup `4195516143`. SSU2 peer `7b5e95d6` ACKed lookup `1244270`. Both peers are public. NTCP2 stayed unpublished. Plan 435 stays blocked. **Advertises nothing.** |
+| 583 | passed | `passed-dual-address-ntcp2-lookup-answered-with-databasestore` | `plans/implementation/ntcp2-transport/583-ntcp2-is-the-first-transport.md` | `plans/closure/ntcp2-transport/583-status.md`: one 2026-12-09 run. Peer `0012fc6e` returned DatabaseStore for lookup `4195516143` on NTCP2. The peer also publishes SSU2. The admitted set had no dialable NTCP2-only router. Plan 584 stays open. **Advertises nothing.** |
+| 584 | passed | `passed-a-public-peer-dials-us-on-ntcp2` | `plans/implementation/ntcp2-transport/584-a-public-peer-dials-us-on-ntcp2.md` | `plans/closure/ntcp2-transport/584-status.md`: one 2026-12-09 run. Peer `258303d4` completed an inbound NTCP2 session and sent ShortTunnelBuild before shutdown. Transit stayed off. **Advertises nothing.** |
+
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
 **Critical source discovery:** `crates/i2pr-daemon/src/lib.rs::register_ntcp2_service` has **two** authenticated link receive loops that call `dispatch_router_i2np_parts(...)` and discard the returned typed outcome. `router_i2np.rs` only decodes/classifies; the live `ServiceProduct::poll_inbound` consumes SSU2 events. Successful Plan 456 NTCP2 handshake and Plan 455 **i2pr→stock** stock-decoded DatabaseStore do not close normal **stock→i2pr** NetDB/tunnel consumption.
@@ -192,6 +215,54 @@ Source-backed continuation of Plan 459 and the historical Plan 463 trigger resul
 - Resume **existing Plan 461** only after meaningful normal NTCP2 peer receipts; no duplicate dual-transport plan. Pinned Java second-family/public Plan 435 and Plan 101 default-disabled/nonadvertised behavior unchanged. i2pr SAM tunnel Plan 462 remains P2.
 
 **Procedure:** follow [the bounded causal correction policy](../README.md#bounded-execution-and-causal-corrective-policy): source preflight → one legitimate send → classify first missing owned event → fix + regression + replay in same active plan. Do not force a new plan for a log parser, reference bootstrap precondition or source-grounded rerun. Keep independent tiers and immutable closure authority.
+
+### Plan 470 — second-family normal Java NTCP2 (2026-10-12)
+
+[Plan 470](../implementation/ntcp2-transport/470-normal-java-i2p-ntcp2-two-way-product-qualification.md) is **blocked after bounded source-owned publication**; see [470 status](../closure/ntcp2-transport/470-status.md). The separate normal Java 2.13.0 NTCP2-only profile, signed-RI admission, live selector, store policy and NTCP2 bid all passed. A real stock `FloodfillNetworkDatabaseFacade.flood` was invoked, but no Java-owned dial, authenticated inbound link, I2NP effect or correlated reply followed. Stop before Noise diagnosis until the Java CommSystem/transport send transition is observed. J2/J3/J4 and the J5 product safety/lifecycle matrix remain open. Plan 444's selector/store criterion and Plan 435's public/two-family gate are unchanged.
+
+**Required evidence:** i2pr→Java authenticated I2NP and real correlated reply, **fresh Java-initiated** NTCP2→i2pr authenticated I2NP and product response, restart/safety-negative matrix and per-role link generation. **No dependency** on client SAM/tunnel products, Plan 444 Java floodfill preference, or an authorized physical LAN. A controlled second-family result can inform existing Plan 435's router protocol matrix, but cannot authorize broad public transport activation or `specs/support.toml`. Historic 455/457/434 outcomes stay preserved.
+
+### Plan 475 — normal Java two-role product qualification (closed 2026-10-13)
+
+[Plan 475](../implementation/ntcp2-transport/475-java-comm-system-send-and-sessioncreated-boundaries.md)
+closed at the pinned Java 2.13.0 controlled-loopback scope; see
+[475 status](../closure/ntcp2-transport/475-status.md). The normal stock
+`FloodfillStoreJob` sent Java's NetDB-owned RouterInfo through NTCP2, the daemon
+accepted it through the shared product owner and returned the owed
+DeliveryStatus. A separate daemon generation then initiated fresh NTCP2 and
+correlated Java's stock DatabaseSearchReply. The read-only diagnostic waits for
+Java's source-defined two-minute lookup-throttle initialization; the router
+source and pinned artifacts remain unchanged. The fixture's old empty-TCP
+listener probe was removed after pinned `EventPumper` source showed that
+inbound EOF-before-data blocks the peer IP. This result does not close Plan
+444's Java floodfill role matrix, Plan 435's broad/public qualification, or
+change Plan 101's default-off/nonadvertised policy. Plan 470's historical
+blocked record remains immutable.
+
+### Plan 553 — NTCP2 must interoperate or be explicitly out of scope (registered 2026-12-05)
+
+[Plan 553](../implementation/ntcp2-transport/553-ntcp2-must-interoperate-or-be-explicitly-out-of-scope.md)
+is registered. The 410–424 chain is stopped and 446/455/457 are blocked, so another
+diagnostic attempt on unchanged inputs is forbidden; what is decidable is the posture. The
+plan audits the closures, localizes the failure against the pinned i2pd offline, allows at
+most one controlled attempt if a **new** mechanism is identified, and otherwise records an
+explicit SSU2-only production posture with a guard that no NTCP2 address is ever published
+while the transport is unqualified.
+
+### Plan 558 — an NTCP2 address must be publishable (registered 2026-12-06)
+
+ADR 0043 supersedes ADR 0042 decision D5: NTCP2 moves from *explicitly out of scope* to *in
+scope and evidence-gated*. Plan 553's closure stands unchanged —
+`decided-ssu2-only-production-posture` is still the posture, and the interoperability matrix
+rows stay `not claimed` — but the tree no longer treats "no path to a claim" as a reason not to
+build the path. Plan 558 owns that path: the four independent refusals Plan 553 localized
+(`build_with_ssu2_address`, the single-transport generator's non-loopback refusal, the scoped
+generator's local-only contract, and the plain install form's `ntcp2_addresses.is_empty()`).
+It depends on Plan 546 (publication authority) and Plan 557 (a non-loopback scope), consumes the
+key material the private-LAN profile already persists, and leaves rotation, backup and versioned
+storage to Plan 435. It must **re-derive Plan 553's guard rule by rule** rather than delete one.
+Publication is still not interoperability evidence: an address a stock peer never accepts proves
+nothing about the stock peer.
 
 ## 8. Cross-cutting requirements
 
@@ -216,4 +287,4 @@ Closed as exit-with-localized-defect. New NTCP2 work needs a new plan-of-record;
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101.
+Full row history is §7. Current authority: Plan 099/100 exit (protocol-defect-localized at noise_authenticated); normal-daemon NTCP2 disabled per Plan 101. ADR 0048 and Plans 578–582 passed as an explicit opt-in beside SSU2. Plan 583 passed: a dual-address peer answered a lookup on NTCP2. Plan 584 passed: peer `258303d4` sent ShortTunnelBuild on an inbound session. The compiled default stays off. Plan 435 stays blocked.

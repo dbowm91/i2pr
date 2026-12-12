@@ -1,11 +1,11 @@
 //! SU3 / reseed verification and ingestion.
 //!
-//! This module owns the Plan 104 SU3/reseed pipeline. It is **pure**:
+//! This module owns the SU3/reseed pipeline. It is **pure**:
 //! it never opens sockets, never touches the filesystem, never logs.
 //! It consumes raw bytes, validates the SU3 container structure,
 //! verifies the SU3 signature against an explicitly configured signer
 //! trust set, processes the inner ZIP archive under explicit limits,
-//! validates every RouterInfo through Plan 103, and returns a typed
+//! validates every RouterInfo through the ordinary validator, and returns a typed
 //! report.
 //!
 //! Failure policy:
@@ -27,40 +27,40 @@ use thiserror::Error;
 
 use crate::router_info::{ValidatedRouterInfo, ValidationContext, router_hash};
 
-/// The Plan 104 single-file SU3 ceiling. The current reseed SU3 bundle
+/// Single-file SU3 ceiling. The current reseed SU3 bundle
 /// is comfortably below 1 MiB; 8 MiB is the largest size we will
 /// accept without explicit operator override.
 pub const MAX_SU3_BYTES: usize = 8 * 1024 * 1024;
 
-/// The Plan 104 maximum number of ZIP entries inside a single SU3
+/// Maximum number of ZIP entries inside a single SU3
 /// archive.
 pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 
-/// The Plan 104 maximum cumulative uncompressed RouterInfo bytes
+/// Maximum cumulative uncompressed RouterInfo bytes
 /// accepted from a single archive.
 pub const MAX_ARCHIVE_ROUTERINFO_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The Plan 104 maximum uncompressed bytes accepted for any single ZIP
+/// Maximum uncompressed bytes accepted for any single ZIP
 /// entry.
 pub const MAX_ENTRY_UNCOMPRESSED_BYTES: u64 = 256 * 1024;
 
-/// The Plan 104 maximum cumulative uncompressed bytes across the whole
+/// Maximum cumulative uncompressed bytes across the whole
 /// archive.
 pub const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The Plan 104 ceiling for signer identifier length (UTF-8 bytes).
+/// Ceiling for signer identifier length (UTF-8 bytes).
 pub const MAX_SIGNER_ID_LEN: usize = 255;
 
-/// The Plan 104 ceiling for the SU3 version field length.
+/// Ceiling for the SU3 version field length.
 pub const MAX_VERSION_LEN: usize = 64;
 
-/// The Plan 104 expected SU3 file type for reseed bundles.
+/// Expected SU3 file type for reseed bundles.
 pub const RESEED_FILE_TYPE: u8 = 0; // ZIP
 
-/// The Plan 104 expected SU3 content type for reseed bundles.
+/// Expected SU3 content type for reseed bundles.
 pub const RESEED_CONTENT_TYPE: u8 = 3; // RESEED
 
-/// The Plan 104 supported signature types.
+/// Supported signature types.
 ///
 /// The reseed protocol uses RSA-SHA512-4096 (signature type 6).
 /// Verification is delegated to a reviewed RSA implementation; this
@@ -88,7 +88,7 @@ impl ReseedSignatureType {
     }
 }
 
-/// The Plan 104 signer trust entry.
+/// One signer trust entry.
 ///
 /// The signer identifier is the human-readable string that appears in
 /// the SU3 header. The certificate bytes are the DER-encoded X.509
@@ -262,7 +262,7 @@ pub enum ReseedParseError {
     /// The version field could not be decoded as UTF-8.
     #[error("SU3 version field is not valid UTF-8")]
     InvalidVersion,
-    /// The signature type is not in the Plan 104 allowlist.
+    /// The signature type is not in the allowlist.
     #[error("SU3 signature type {actual} is not supported")]
     UnsupportedSignatureType {
         /// Actual signature type.
@@ -418,7 +418,7 @@ pub enum ReseedEntryState {
     RejectedFilename,
     /// The entry bytes failed to decode as a RouterInfo.
     RejectedDecode,
-    /// The decoded RouterInfo failed Plan 103 validation.
+    /// The decoded RouterInfo failed validation.
     RejectedValidation,
 }
 
@@ -799,7 +799,7 @@ pub fn trust_signer_from_certificate(
 /// Verifies the SU3 signature of `input` against the configured trust
 /// set at the supplied verification time.
 ///
-/// The function performs the full Plan 104 §5 signature verification:
+/// The function performs the full signature verification:
 /// SU3 header parsing, signer trust lookup, RSA-SHA512-4096 signature
 /// verification over the exact signed bytes region (header bytes
 /// through end of content), and an archive decode pass that returns the
@@ -942,8 +942,8 @@ fn verify_rsa_sha512_signature(
         .map_err(|_| ReseedParseError::SignatureInvalid)
 }
 
-/// Verifies the inner ZIP archive against the Plan 104 limits and
-/// validates every RouterInfo through Plan 103.
+/// Verifies the inner ZIP archive against the limits and
+/// validates every RouterInfo through the ordinary validator.
 ///
 /// The function never mutates external state: the composition owner
 /// owns the insertion into the in-memory store. Aggregate limits stop
@@ -980,7 +980,11 @@ pub fn verify_su3_archive(
         let mut file = zip
             .by_index(index)
             .map_err(|_| ReseedParseError::ZipDecode)?;
-        let raw_name = file.name().to_owned();
+        // (Zip 9): the entry name is now fallible.
+        let raw_name = file
+            .name()
+            .map_err(|_| ReseedParseError::ZipDecode)?
+            .into_owned();
         if raw_name.contains('/') || raw_name.contains('\\') || raw_name.contains(':') {
             return Err(ReseedParseError::InvalidPath { name: raw_name });
         }
@@ -988,7 +992,7 @@ pub fn verify_su3_archive(
             return Err(ReseedParseError::DuplicateEntry { name: raw_name });
         }
         if file.is_dir() {
-            // Plan 104 rejects archive directories outright.
+            // Rejects archive directories outright.
             return Err(ReseedParseError::InvalidPath { name: raw_name });
         }
         let method = file.compression();
@@ -1186,8 +1190,8 @@ mod tests {
     use super::*;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_proto::{Date, Mapping};
-    use sad_rsa::pkcs1v15::{SigningKey, VerifyingKey};
-    use sad_rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
+    use sad_rsa::pkcs1v15::SigningKey;
+    use sad_rsa::signature::{RandomizedSigner, SignatureEncoding};
     use sad_rsa::traits::PublicKeyParts;
 
     // sad-rsa 0.2 uses `rand_core` 0.10. Use a deterministic
@@ -1221,13 +1225,12 @@ mod tests {
 
     fn sign_with_rsa_4096(seed: u64, message: &[u8]) -> Vec<u8> {
         let private = rsa_4096_pair(seed);
-        let signing_key = SigningKey::<sad_rsa::sha2::Sha512>::new(private);
-        let mut rng = sad_rng(seed);
-        let sig: sad_rsa::pkcs1v15::Signature = signing_key.sign_with_rng(&mut rng, message);
-        sig.to_bytes().to_vec()
+        i2pr_su3::sign_rsa_sha512(&private, message).expect("SU3 signature")
     }
 
     fn verify_rsa_4096(seed: u64, message: &[u8], signature: &[u8]) -> Result<(), String> {
+        use sad_rsa::sha2::Digest as _;
+        use sad_rsa::traits::SignatureScheme as _;
         let (n, e) = rsa_4096_public(seed);
         let n_bits = (n.len() as u32).checked_mul(8).unwrap_or(2048);
         let e_bits = (e.len() as u32).checked_mul(8).unwrap_or(32);
@@ -1237,10 +1240,10 @@ mod tests {
             sad_rsa::BoxedUint::from_be_slice(&e, e_bits).map_err(|e| format!("exponent: {e}"))?;
         let public =
             sad_rsa::RsaPublicKey::new(n_int, e_int).map_err(|e| format!("public key: {e}"))?;
-        let vk = VerifyingKey::<sad_rsa::sha2::Sha512>::new(public);
-        let sig = sad_rsa::pkcs1v15::Signature::try_from(signature)
-            .map_err(|e| format!("signature: {e}"))?;
-        vk.verify(message, &sig).map_err(|e| format!("verify: {e}"))
+        let digest = sad_rsa::sha2::Sha512::digest(message);
+        sad_rsa::Pkcs1v15Sign::new_unprefixed()
+            .verify(&public, &digest, signature)
+            .map_err(|e| format!("verify: {e}"))
     }
 
     fn make_archive(records: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1248,7 +1251,9 @@ mod tests {
         {
             let cursor = std::io::Cursor::new(&mut buf);
             let mut zip = zip::ZipWriter::new(cursor);
-            let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+            // (Zip 9): `FileOptions` gained a second
+            // lifetime parameter (the name borrow).
+            let opts: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
             for (name, payload) in records {
                 zip.start_file(*name, opts).expect("start file");
@@ -1388,8 +1393,21 @@ mod tests {
 
     /// A deterministic "now" timestamp for all reseed tests so the
     /// RouterInfo publication dates and validation-context timestamps
-    /// stay within the Plan 103 freshness window.
+    /// stay within the freshness window.
     const TEST_NOW_MS: u64 = 1_700_000_000_000; // 2023-11-14T22:13:20Z
+
+    #[test]
+    fn digestinfo_pkcs1_is_not_an_su3_signature() {
+        let message = b"header-and-content";
+        let signer_seed = 0xD16E_5711_u64;
+        let private = rsa_4096_pair(signer_seed);
+        let signing_key = SigningKey::<sad_rsa::sha2::Sha512>::new(private);
+        let mut rng = sad_rng(signer_seed);
+        let signature = signing_key.sign_with_rng(&mut rng, message);
+        let error = verify_rsa_4096(signer_seed, message, &signature.to_bytes())
+            .expect_err("DigestInfo PKCS#1 is a different signature");
+        assert!(error.starts_with("verify:"), "{error}");
+    }
 
     #[test]
     fn su3_end_to_end_validates_and_ingests() {

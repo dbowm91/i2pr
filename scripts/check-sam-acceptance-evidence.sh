@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 151 §5.2 — static evidence-integrity check for the SAM lane.
+# Static evidence-integrity check for the SAM lane.
 #
 # Rejects known dangerous bookkeeping in tests/integration/sam/run-independent.sh:
 # required acceptance rows recorded `passed` without an executed command behind
@@ -13,16 +13,16 @@
 # row was hard-coded and fails this check. `failed` literals are fail-closed
 # and permitted.
 #
-# Guarded labels (Plan 151 §5.2 plus the §12 final-row set):
+# Guarded labels (the earlier row set plus the final-row set):
 #   multiple-stream-lifecycle, slow-reader, slow-writer, fault-data-drop,
 #   fault-ack-drop, fault-duplicate, fault-reorder, fault-corruption,
-#   fault-retransmit-ceiling, forward-lifecycle, plan127-134-regressions,
+#   fault-retransmit-ceiling, forward-lifecycle, the early-regression row,
 #   sibling-stream-isolation, close-reset-lifecycle, workspace-gates,
-#   binary-matrix, stream-forward, plan149-self-composed, silent-transcript,
+#   binary-matrix, stream-forward, the self-composed row, silent-transcript,
 #   naming-transcript, version-range, negative-matrix, private-destination-i2psam,
 #   private-destination-i2plib-substitute.
-# Plan 368 adds 3.3 profile rows and negotiates the qualified production range
-# [3.1, 3.3] after the full local/Java matrix.
+# The 3.3 profile rows are added and the qualified production range
+# [3.1, 3.3] is negotiated after the full local/Java matrix.
 #
 # Usage: bash scripts/check-sam-acceptance-evidence.sh
 

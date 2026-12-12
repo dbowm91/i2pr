@@ -1,4 +1,4 @@
-//! Plan 175 §9/§10 service-tunnel manager black-box tests.
+//! Service-tunnel manager black-box tests.
 //!
 //! The tests exercise the daemon service-tunnel manager directly and
 //! cover:
@@ -13,18 +13,22 @@
 //!   [`ClientTarget`] without external LeaseSet lookup.
 //!
 //! The full client/server byte round-trip requires the same
-//! Plan 149 cross-tunnel local-delivery path SAM uses; that integration
-//! is part of Plan 180 reconcile work, which observes the
-//! `m10_generic_tunnels` product layer through this same manager.
+//! cross-tunnel local-delivery path SAM uses. That integration is
+//! owned by the reconcile pass, which observes the `m10_generic_tunnels`
+//! product layer through this same manager.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{ephemeral_destination, temp_data_dir};
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
 use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_service_tunnels::{
     DestinationPolicy, DestinationRef, LocalListenerSpec, ServerTarget, ServiceTimeouts,
     ServiceTunnelId, ServiceTunnelKind, ServiceTunnelSet, ServiceTunnelSpec, StaticAliasTable,
@@ -41,25 +45,6 @@ fn deterministic_destination(seed: u64) -> DestinationIdentity {
     use rand_core::SeedableRng;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     DestinationIdentity::generate(&mut rng).expect("deterministic identity")
-}
-
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
 }
 
 fn build_manager(

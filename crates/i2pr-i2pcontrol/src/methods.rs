@@ -1,6 +1,6 @@
 //! Exact method inventory and protected/public classification.
 //!
-//! The frozen Plan 286 surface is exactly five methods: the base public
+//! The frozen surface is exactly five methods: the base public
 //! `Authenticate` plus the four Proposal 170 capability methods
 //! (`RouterInfo`, `AddressBook`, `TunnelManager`, `ClientServicesInfo`).
 //! No unrelated base method is added. Unknown methods remain representable

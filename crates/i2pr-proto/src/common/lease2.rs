@@ -61,11 +61,11 @@ pub const MAX_LEASE_SET2_BYTES: usize = MAX_COMMON_STRUCTURE_SIZE;
 
 /// Recognized LS2 flag bits.
 ///
-/// Only the ordinary online-signed subset is accepted in this plan.
+/// Only the ordinary online-signed subset is accepted by this codec.
 /// Reserved bits must be zero; offline and blinded-on-publication flags produce typed
-/// policy rejections. The unpublished flag (0x0002) is accepted per
-/// Plan 172 §10: `dontPublishLeaseSet=true` installs the client-signed
-/// LS2 locally without public NetDB publication. Blinded-on-publication remains deferred with
+/// policy rejections. The unpublished flag (0x0002) is accepted:
+/// `dontPublishLeaseSet=true` installs the client-signed LS2 locally
+/// without public NetDB publication. Blinded-on-publication remains deferred with
 /// EncryptedLeaseSet support.
 pub mod flags {
     /// Offline-signature section follows the fixed header.
@@ -562,7 +562,7 @@ impl LeaseSet2 {
         let header_start = cursor.offset();
         let header = LeaseSet2Header::decode_from(&mut cursor)?;
         let options = Mapping::decode_from(&mut cursor, MAX_LEASE_SET2_OPTIONS_BYTES)?;
-        // Plan 172 §5: Java I2P `LeaseSet2.readBytes` uses a single-byte
+        // Java I2P `LeaseSet2.readBytes` uses a single-byte
         // key count (`in.read()`), not u16. Match the reference so
         // exact-pinned Java/go-i2cp CreateLeaseSet2 parses.
         let key_count = cursor.read_u8()?;
@@ -1188,7 +1188,7 @@ fn encode_unsigned(
 ) -> Result<(), CodecError> {
     header.encode_into(encoder)?;
     options.encode_into(encoder)?;
-    // Plan 172 §5: single-byte key count to match Java I2P reference.
+    // Single-byte key count to match Java I2P reference.
     let key_count =
         u8::try_from(encryption_keys.len()).map_err(|_| CodecError::InvalidFieldValue {
             offset: encoder.len(),

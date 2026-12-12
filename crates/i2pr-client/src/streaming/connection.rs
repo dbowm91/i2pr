@@ -126,18 +126,18 @@ pub struct StreamingConnection {
     /// this key.
     peer_signing_key: SigningPublicKey,
     /// Peer destination hash retained for outbound addressing of
-    /// unsigned control packets such as plain ACKs (Plan 130 §7 D2).
+    /// unsigned control packets such as plain ACKs.
     peer_destination_hash: [u8; 32],
     /// Full authenticated peer destination learned from an inbound
     /// SYN. This is non-secret public metadata used by SAM ACCEPT;
     /// the hash above remains the routing key.
     peer_destination: Option<Destination>,
     /// Local I2P destination port of the established stream tuple
-    /// (Plan 130 §8 E3). Fixed by the wire handshake and validated on
+    ///. Fixed by the wire handshake and validated on
     /// every subsequent delivery.
     local_port: u16,
     /// Remote I2P source port of the established stream tuple
-    /// (Plan 130 §8 E3).
+    ///.
     remote_port: u16,
     /// Maximum payload bytes the local side advertised through its own
     /// MAX_PACKET_SIZE option.
@@ -187,7 +187,7 @@ impl StreamingConnection {
             peer_destination: None,
             local_port,
             remote_port,
-            // Plan 313 §5.3: the local advertisement is the qualified
+            // The local advertisement is the qualified
             // service profile, never the hard decode ceiling. The
             // ceiling bounds what we will decode and budget; the
             // profile bounds what we promise to send. Seeding this
@@ -238,7 +238,7 @@ impl StreamingConnection {
             peer_destination: None,
             local_port,
             remote_port,
-            // Same Plan 313 §5.3 seam as `new_outbound`: a freshly
+            // Same seam as `new_outbound`: a freshly
             // constructed connection records the service profile as
             // its own advertisement, never the hard safety ceiling.
             local_advertised_max_payload:
@@ -290,13 +290,13 @@ impl StreamingConnection {
     }
 
     /// Returns the local I2P destination port of the established
-    /// stream tuple (Plan 130 §8 E3).
+    /// stream tuple.
     pub const fn local_port(&self) -> u16 {
         self.local_port
     }
 
     /// Returns the remote I2P source port of the established stream
-    /// tuple (Plan 130 §8 E3).
+    /// tuple.
     pub const fn remote_port(&self) -> u16 {
         self.remote_port
     }
@@ -307,8 +307,17 @@ impl StreamingConnection {
         self.remote_port == source_port && self.local_port == destination_port
     }
 
+    /// Returns the streaming-clock millisecond timestamp at which
+    /// the connection was created (the backlog-entry age
+    /// basis — for inbound connections this is the SYN arrival
+    /// instant recorded by `process_inbound_packet`). Counts only;
+    /// no identities or payload material.
+    pub const fn created_at_ms(&self) -> u64 {
+        self.created_at_ms
+    }
+
     /// Returns the peer destination hash retained for outbound
-    /// addressing (Plan 130 §7 D2).
+    /// addressing.
     pub const fn peer_destination_hash(&self) -> &[u8; 32] {
         &self.peer_destination_hash
     }
@@ -520,7 +529,7 @@ impl StreamingConnection {
     }
 
     /// Processes an incoming acknowledgement with its NACK list
-    /// (Plan 130 §7 D4). The send window applies the reference
+    ///. The send window applies the reference
     /// cumulative/NACK contract; congestion registers an ack sample
     /// for newly acknowledged data and a loss signal when the peer
     /// explicitly NACKed retained packets.

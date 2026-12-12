@@ -1,4 +1,4 @@
-//! Plan 289 black-box TunnelManager tests.
+//! Black-box TunnelManager tests.
 //!
 //! Each test binds the I2PControl listener to `127.0.0.1:0` (ephemeral
 //! port) and drives the seven lifecycle actions through real TLS + TCP
@@ -13,7 +13,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-/// Plan 342: the fail-closed outbound-credential owner for a row that does not
+/// The fail-closed outbound-credential owner for a row that does not
 /// exercise a credential. No identity is loaded, so no store exists, and every
 /// credential field is refused rather than silently accepted.
 fn plan342_test_outbound_secrets()
@@ -172,7 +172,7 @@ async fn start_service(
     ChildScope,
     CancellationToken,
 ) {
-    // Plan 337: production construction builds the one shared manager
+    // Production construction builds the one shared manager
     // and injects it into the control state.
     let manager = i2pr_daemon::build_shared_service_manager(config)
         .expect("shared manager builds")
@@ -810,7 +810,7 @@ async fn tunnel(
     )
     .await;
     // This compatibility view is test-only: lifecycle tests written before
-    // Plan 320 inspect the internal adapter result. Canonical wire assertions
+    // Inspect the internal adapter result. Canonical wire assertions
     // use `tunnel_raw` below and never pass through this conversion.
     legacy_tunnel_result(response, &original)
 }
@@ -1351,7 +1351,7 @@ async fn tunnel_disabled_mode_preserves_state() {
     );
 }
 
-/// Plan 290: the four composed families are real TunnelManager
+/// The four composed families are real TunnelManager
 /// backends over the wire. Each kind completes
 /// create/get/stop/start/delete with its exact Proposal spelling,
 /// and per-kind required fields fail before any side effect.
@@ -1474,7 +1474,7 @@ async fn tunnel_plan290_family_lifecycle_over_wire() {
     assert_eq!(response["error"]["code"], serde_json::json!(-32_602));
 }
 
-/// Plan 291: both Streamr families complete the TunnelManager
+/// Both Streamr families complete the TunnelManager
 /// lifecycle with exact Proposal spellings, and their required
 /// UDP/destination fields fail before allocation.
 #[tokio::test]
@@ -1499,7 +1499,7 @@ async fn tunnel_plan291_streamr_lifecycle_over_wire() {
     }
 }
 
-/// Plan 292: shaping options travel the full control transaction.
+/// Shaping options travel the full control transaction.
 /// Create carries quantity/length intent, get echoes it, edit
 /// replaces the destination generation, and out-of-bound shaping
 /// fails before allocation.
@@ -1611,7 +1611,7 @@ async fn tunnel_plan292_shaping_lifecycle_over_wire() {
     assert_eq!(response["error"]["code"], serde_json::json!(-32_602));
 }
 
-/// Plan 292: the new option cells persist across a daemon restart
+/// The new option cells persist across a daemon restart
 /// with their effect intact, and accepted proxy plaintext never
 /// reaches the GET echo or the disk (only the marked verifier is
 /// stored).

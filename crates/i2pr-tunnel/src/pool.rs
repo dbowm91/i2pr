@@ -1,6 +1,6 @@
 //! Bounded exploratory tunnel pool.
 //!
-//! Plan 107 §3.3 owns the deterministic exploratory pool. The pool
+//! Owns the deterministic exploratory pool. The pool
 //! stores up to the configured number of inbound and outbound tunnel
 //! registrations together with their secret-bearing companion
 //! material. Each pool entry pairs the public metadata the pool
@@ -712,6 +712,15 @@ impl ExploratoryPool {
         removed.map(|entry| entry.registration)
     }
 
+    /// Clears a build pause so a later attempt can proceed.
+    ///
+    /// The pause counts a burst of rejections. The caller lifts it when
+    /// that burst has had time to pass.
+    pub fn resume_builds(&mut self) {
+        self.consecutive_failures = 0;
+        self.paused = false;
+    }
+
     /// Marks the supplied slot as established (used when a build
     /// completes after registration). Resets the failure counter.
     pub fn mark_established(&mut self, slot: TunnelSlot) -> Result<(), PoolError> {
@@ -1119,7 +1128,7 @@ mod tests {
         assert_eq!(pool.inbound_len(), 0);
     }
 
-    // ---- Plan 117 corrective closure Phase C3 regression matrix ----
+    // ---- Corrective closure Phase C3 regression matrix ----
 
     fn real_inbound_material(creator: u32, local_receive: u32) -> EstablishedMaterial {
         use crate::build_crypto::LayerKeys;

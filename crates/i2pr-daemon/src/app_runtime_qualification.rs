@@ -1,4 +1,4 @@
-//! Plan 369 WP5 — black-box qualification of the whole managed-application path.
+//! Black-box qualification of the whole managed-application path.
 //!
 //! # What is actually under test
 //!
@@ -19,7 +19,7 @@
 //!                            AppGatewaySession ──▶ SamServiceState / I2cpServiceState
 //! ```
 //!
-//! The only seam used is the *existing* Plan 369 §4 test-only composition path
+//! The only seam used is the *existing* test-only composition path
 //! for the manager executable. Nothing here reaches into manager or gateway
 //! internals to make an assertion pass; assertions read the fixture's own
 //! transcript, the manager's stderr, and the bridge's own counts.
@@ -59,7 +59,7 @@ const FIXTURE_MANAGER: &str = "i2pr-app-fixture-manager";
 const FIXTURE_APP: &str = "i2pr-app-fixture";
 /// Statically linked secured-mode fixture, produced by the Linux CI build.
 const FIXTURE_SECURED_APP: &str = "i2pr-app-fixture-secured";
-/// Optional out-of-workspace Plan-409 app binary used by the external consumer lane.
+/// Optional out-of-workspace app binary used by the external consumer lane.
 const EXTERNAL_APP_BINARY: &str = "I2PR_EXTERNAL_APP_BINARY";
 /// The apphost, resolved by `i2pr-appd`'s own unchanged sibling rule.
 const APPHOST: &str = "i2pr-apphost";
@@ -97,7 +97,7 @@ const QUIET_PERIOD: Duration = Duration::from_millis(1500);
 /// exists. So on shutdown the shipped daemon does not *ask* the manager to stop:
 /// it waits this long and then terminates the direct child. The harness
 /// reproduces that exactly rather than inventing a gentler shutdown, because
-/// "terminated and reaped within a bound" is the property Plan 369 §B states.
+/// "terminated and reaped within a bound" is the property this harness checks.
 const MANAGER_EXIT_GRACE: Duration = Duration::from_secs(5);
 
 /// How long a bridge that is about to be discarded is given to finish by itself.
@@ -413,7 +413,7 @@ mod tests {
     /// The daemon-side transport: two anonymous pipes, no listening socket.
     ///
     /// Built from the same `tokio::net::unix::pipe` primitives production uses,
-    /// in one object rather than a pair, because the Plan-368 codec splits it
+    /// in one object rather than a pair, because the codec splits it
     /// with `tokio::io::split` and needs a single duplex.
     struct DaemonTransport {
         read: Receiver,
@@ -582,7 +582,7 @@ mod tests {
             // cannot: EOF is the manager's only shutdown signal and the daemon
             // holds the write half for as long as its bridge future exists, so
             // production terminates the direct child after a bounded grace. The
-            // property Plan 369 §B states is that it is terminated and reaped,
+            // property this harness checks is that it is terminated and reaped,
             // which `manager_status` being `Some` proves.
             let _ = self.manager_exited_cleanly;
         }
@@ -1000,7 +1000,7 @@ mod tests {
 
     // -- the two required black-box end-to-end paths ------------------------
 
-    /// Plan 369 "End-to-end": fixture → managed SAM HELLO/session path through
+    /// "End-to-end": fixture → managed SAM HELLO/session path through
     /// the private daemon gateway, with no listener bound.
     #[tokio::test]
     async fn a_real_fixture_reaches_sam_over_the_private_gateway() {
@@ -1029,7 +1029,7 @@ mod tests {
         );
     }
 
-    /// Plan 369 "End-to-end": fixture → managed I2CP protocol-byte/GetDate path.
+    /// "End-to-end": fixture → managed I2CP protocol-byte/GetDate path.
     #[tokio::test]
     async fn a_real_fixture_reaches_i2cp_over_the_private_gateway() {
         let outcome = run("i2cp", Plan::new("i2cp-happy-path", "sam,i2cp")).await;
@@ -1052,7 +1052,7 @@ mod tests {
 
     // -- capability and identity refusal ------------------------------------
 
-    /// Plan 369 invariant 8: a permission request cannot change effective
+    /// Invariant: a permission request cannot change effective
     /// capabilities. It must be denied and must leave the granted set alone.
     #[tokio::test]
     async fn a_permission_request_is_denied_and_mutates_nothing() {
@@ -1099,7 +1099,7 @@ mod tests {
 
     // -- the refusals that must kill the launch -----------------------------
 
-    /// Plan 369 invariant 7: hello identity must exactly match the
+    /// Invariant: hello identity must exactly match the
     /// manager-created launch identity. A mismatch kills the launch.
     #[tokio::test]
     async fn a_hello_whose_identity_differs_from_the_authority_kills_the_launch() {
@@ -1457,7 +1457,7 @@ mod tests {
 
     // -- production manager does not name fixture tooling -------------------
 
-    /// Plan 369 §G / Plan 383: the fixture is evidence tooling. Production
+    /// The fixture is evidence tooling. Production
     /// launch authority comes only from the persistent local policy catalog;
     /// the shipped manager never names the fixture executable.
     #[test]

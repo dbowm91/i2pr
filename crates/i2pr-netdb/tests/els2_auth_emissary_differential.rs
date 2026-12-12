@@ -1,4 +1,4 @@
-//! Plan 333 post-freeze Emissary black-box differential for the encrypted
+//! Post-freeze Emissary black-box differential for the encrypted
 //! LeaseSet2 per-client authorization block.
 //!
 //! The fixture in `data/els2-auth-emissary-differential.json` records one case in

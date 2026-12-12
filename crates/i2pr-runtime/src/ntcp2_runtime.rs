@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::ntcp2_driver::{
     HandshakeDriverConfig, HandshakeDriverError, HandshakeRun, drive_initiator_handshake,
-    drive_responder_handshake,
+    drive_responder_handshake_observed,
 };
 use crate::ntcp2_link::{AuthenticatedLink, AuthenticatedLinkStartError};
 use crate::{
@@ -36,7 +36,53 @@ use i2pr_transport_ntcp2::frame::{ReceiveState, TransmitState};
 use i2pr_transport_ntcp2::handshake::ClockSkewPolicy;
 use i2pr_transport_ntcp2::state_machine::{InitiatorState, ResponderState};
 
-/// Hard maximum for one Plan 035 runtime duration.
+/// Maps a handshake failure to a closed, non-secret diagnostic stage.
+/// Protocol details, peer-controlled bytes, keys, and socket addresses stay
+/// out of logs.
+fn ntcp2_handshake_failure_stage(error: &HandshakeDriverError) -> &'static str {
+    use i2pr_transport_ntcp2::handshake::HandshakeError;
+    match error {
+        HandshakeDriverError::Io(error) => match error.kind {
+            IoErrorKind::Closed => "io_closed",
+            IoErrorKind::Deadline => "io_deadline",
+            IoErrorKind::Cancelled => "io_cancelled",
+            IoErrorKind::Failed => "io_failed",
+        },
+        HandshakeDriverError::Protocol(error) => match error {
+            HandshakeError::Truncated => "truncated",
+            HandshakeError::InvalidFixedLength => "invalid_length",
+            HandshakeError::ExcessivePadding => "excessive_padding",
+            HandshakeError::MalformedOptions => "malformed_options",
+            HandshakeError::DeobfuscationFailure => "deobfuscation",
+            HandshakeError::AuthenticationFailure => "authentication",
+            HandshakeError::TranscriptMismatch => "transcript",
+            HandshakeError::InvalidKeyAgreement => "key_agreement",
+            HandshakeError::WrongNetwork => "network_id",
+            HandshakeError::StaleTimestamp => "stale_timestamp",
+            HandshakeError::FutureTimestamp => "future_timestamp",
+            HandshakeError::ReplayDetected => "replay",
+            HandshakeError::ReplayCacheUnavailable => "replay_capacity",
+            HandshakeError::PeerIdentityMismatch => "peer_identity",
+            HandshakeError::TransportStaticKeyMismatch => "static_key",
+            HandshakeError::RouterInfoMalformed => "router_info_malformed",
+            HandshakeError::RouterInfoSignatureInvalid => "router_info_signature",
+            HandshakeError::UnsupportedPeerKey => "unsupported_key",
+            HandshakeError::StateViolation => "state_violation",
+            HandshakeError::Cancelled => "cancelled",
+            HandshakeError::DeadlineExpired => "deadline",
+            HandshakeError::Disconnected => "disconnected",
+            HandshakeError::LocalPolicyDenied => "local_policy",
+            HandshakeError::Codec(_) => "codec",
+            HandshakeError::Crypto(_) => "crypto",
+        },
+        HandshakeDriverError::InvalidAction => "invalid_action",
+        HandshakeDriverError::PaddingOutOfRange => "padding_out_of_range",
+        HandshakeDriverError::RouterInfoTooLarge => "router_info_too_large",
+        HandshakeDriverError::ResponderStage { phase_label, .. } => phase_label,
+    }
+}
+
+/// Hard maximum for one NTCP2 runtime duration.
 pub const MAX_NTCP2_RUNTIME_DURATION: Duration = Duration::from_secs(3_600);
 /// Maximum accepted inbound-stream queue retained by one listener.
 pub const MAX_NTCP2_ACCEPT_QUEUE: usize = 256;
@@ -778,23 +824,47 @@ impl AdmittedInboundStream {
         config: HandshakeDriverConfig,
         cancellation: &CancellationToken,
     ) -> Result<(AuthenticatedInboundStream, HandshakeRun), HandshakeDriverError> {
+        self.drive_responder_handshake_observed(
+            state,
+            local_router_info,
+            replay,
+            config,
+            cancellation,
+            &crate::NoopHandshakeObserver,
+        )
+        .await
+    }
+
+    /// Drives a responder handshake while reporting only bounded phase and
+    /// byte-count observations to a caller-owned observer.
+    pub async fn drive_responder_handshake_observed(
+        self,
+        state: i2pr_transport_ntcp2::state_machine::ResponderState,
+        local_router_info: &[u8],
+        replay: &ReplayCache,
+        config: HandshakeDriverConfig,
+        cancellation: &CancellationToken,
+        observer: &dyn HandshakeProgressObserver,
+    ) -> Result<(AuthenticatedInboundStream, HandshakeRun), HandshakeDriverError> {
         let (mut stream, permit, family) = self.into_parts();
-        let result = drive_responder_handshake(
+        let outcome = drive_responder_handshake_observed(
             state,
             &mut stream,
             local_router_info,
             replay,
             config,
             cancellation,
+            observer,
         )
-        .await?;
+        .await;
+        let run = outcome.result?;
         Ok((
             AuthenticatedInboundStream {
                 stream,
                 permit,
                 family,
             },
-            result,
+            run,
         ))
     }
 }
@@ -1274,6 +1344,94 @@ pub struct DialBackoffSnapshot {
     pub capacity: usize,
 }
 
+/// The address scope an outbound NTCP2 dial may reach.
+///
+/// A scope is only an address admission rule for an already authorized
+/// outbound dial. It never widens the router's reachability, never publishes
+/// an address, and never selects a peer: it decides which literal addresses
+/// an authorized dial may connect to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ntcp2DialScope {
+    /// Only loopback addresses are admissible (the controlled qualification profile).
+    Loopback,
+    /// Only RFC1918 IPv4 literals are admissible (the guarded operator profile).
+    PrivateLan,
+    /// Only globally routable unicast literals are admissible (the
+    /// operator public-dial authority).
+    Public,
+}
+
+impl Ntcp2DialScope {
+    /// Returns the stable scope name used in tracing stages and receipts.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Loopback => "loopback",
+            Self::PrivateLan => "private_lan",
+            Self::Public => "public",
+        }
+    }
+
+    /// Returns the refusal stage name for a scope that admitted no address.
+    fn no_address_stage(&self) -> &'static str {
+        match self {
+            Self::Loopback => "no_loopback_ntcp2_address",
+            Self::PrivateLan => "no_private_lan_ntcp2_address",
+            Self::Public => "no_public_ntcp2_address",
+        }
+    }
+
+    /// Returns whether one literal peer address is admissible in this scope.
+    ///
+    /// The loopback rule is exactly the runtime's historical clamp. The
+    /// private-LAN rule accepts RFC1918 IPv4 literals only: loopback, the
+    /// unspecified address, public IPv4, IPv6 (including unique-local and
+    /// IPv4-mapped forms) are all refused.
+    pub fn admits(&self, ip: IpAddr) -> bool {
+        match self {
+            Self::Loopback => ip.is_loopback(),
+            Self::PrivateLan => matches!(ip, IpAddr::V4(address) if address.is_private()),
+            Self::Public => is_globally_routable_unicast(ip),
+        }
+    }
+}
+
+/// Whether one literal is a globally routable unicast address.
+///
+/// This is the admission rule of the operator public-dial authority. It
+/// refuses every address another scope owns — loopback and RFC1918 — and
+/// every address that is never a peer: the unspecified address, multicast,
+/// broadcast, link-local, carrier-grade NAT, benchmarking, documentation and
+/// reserved space, unique-local IPv6 and IPv4-mapped forms. A public-dial
+/// scope therefore admits strictly more than the loopback and private-LAN
+/// scopes, and never an address either of them already owns.
+pub fn is_globally_routable_unicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(address) => {
+            let octets = address.octets();
+            !(address.is_loopback()
+                || address.is_private()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_link_local()
+                || address.is_broadcast()
+                || address.is_documentation()
+                || (octets[0] == 100 && (octets[1] & 0xC0) == 64)
+                || (octets[0] == 198 && (octets[1] & 0xFE) == 18)
+                || octets[0] >= 240)
+        }
+        IpAddr::V6(address) => {
+            let segments = address.segments();
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || (segments[0] & 0xFE00) == 0xFC00
+                || (segments[0] & 0xFFC0) == 0xFE80
+                || (segments[0] == 0x2001 && segments[1] == 0x0DB8)
+                || address.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
 /// Typed result of an outbound dial.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DialOutcome {
@@ -1287,6 +1445,8 @@ pub enum DialOutcome {
     Deadline,
     /// The socket operation failed.
     Failed,
+    /// No advertised address fell inside the caller's permitted scope.
+    AddressOutOfScope,
 }
 
 /// An admitted outbound TCP attempt.
@@ -1398,6 +1558,21 @@ impl HandshakeProgressObserver for TracingHandshakeObserver {
             completed_octets = observation.completed_octets,
             elapsed_millis = observation.elapsed_millis,
             "controlled NTCP2 outbound handshake stage"
+        );
+    }
+}
+
+struct TracingResponderHandshakeObserver;
+
+impl HandshakeProgressObserver for TracingResponderHandshakeObserver {
+    fn observe(&self, observation: HandshakeStageObservation) {
+        tracing::info!(
+            stage = observation.stage,
+            io_result = observation.io_result.as_str(),
+            expected_octets = observation.expected_octets,
+            completed_octets = observation.completed_octets,
+            elapsed_millis = observation.elapsed_millis,
+            "controlled NTCP2 inbound handshake stage"
         );
     }
 }
@@ -2124,12 +2299,13 @@ impl Ntcp2RuntimeService {
         };
         inbound
             .into_stream()
-            .drive_responder_handshake(
+            .drive_responder_handshake_observed(
                 responder,
                 identity.router_info,
                 &self.replay,
                 config,
                 cancellation,
+                &TracingResponderHandshakeObserver,
             )
             .await
     }
@@ -2141,10 +2317,54 @@ impl Ntcp2RuntimeService {
     /// Loopback restriction is intentional for the daemon's controlled
     /// qualification profile. Public routing policy belongs to a separately
     /// qualified profile and cannot be enabled by this helper.
+    ///
+    /// This is the [`Ntcp2DialScope::Loopback`] form of
+    /// [`Self::dial_authenticated_peer_in_scope`].
     #[allow(clippy::too_many_arguments)]
     pub async fn dial_authenticated_loopback_peer(
         &self,
         scope: &ChildScope,
+        peer_info: &RouterInfo,
+        expected_peer_hash: [u8; 32],
+        local_static: X25519PrivateKey,
+        local_router_info: &[u8],
+        network_id: u8,
+        id: u64,
+        cancellation: &CancellationToken,
+    ) -> Result<AuthenticatedLink, DialOutcome> {
+        self.dial_authenticated_peer_in_scope(
+            Ntcp2DialScope::Loopback,
+            scope,
+            peer_info,
+            expected_peer_hash,
+            local_static,
+            local_router_info,
+            network_id,
+            id,
+            cancellation,
+        )
+        .await
+    }
+
+    /// Selects and dials one literal NTCP2 address from a signature-verified
+    /// RouterInfo under the caller's address scope, authenticates the
+    /// advertised peer, and promotes the socket into the ordinary bounded link
+    /// owner.
+    ///
+    /// The scope decides which advertised addresses may be selected. Every
+    /// other check is unchanged: the peer signature, the network id, the
+    /// expected router hash, the address expiry, the admission and backoff
+    /// rules, the deadline, the cancellation, and the link promotion.
+    ///
+    /// [`Ntcp2DialScope::Loopback`] reproduces the historical loopback clamp
+    /// exactly. [`Ntcp2DialScope::PrivateLan`] admits only RFC1918 IPv4
+    /// literals, for a guarded operator qualification profile that never
+    /// publishes or advertises its endpoint.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn dial_authenticated_peer_in_scope(
+        &self,
+        scope: Ntcp2DialScope,
+        child_scope: &ChildScope,
         peer_info: &RouterInfo,
         expected_peer_hash: [u8; 32],
         local_static: X25519PrivateKey,
@@ -2199,6 +2419,7 @@ impl Ntcp2RuntimeService {
             }
         };
         let mut target = None;
+        let mut scope_refused = false;
         for address in peer_info.addresses() {
             let Ok(address) = Ntcp2RouterAddress::parse(address) else {
                 continue;
@@ -2210,7 +2431,8 @@ impl Ntcp2RuntimeService {
             let Some(endpoint) = address.endpoint() else {
                 continue;
             };
-            if !endpoint.ip().is_loopback() {
+            if !scope.admits(endpoint.ip()) {
+                scope_refused = true;
                 continue;
             }
             let Ok(target_value) = address.resolved_dial_target(endpoint.socket_addr()) else {
@@ -2223,10 +2445,15 @@ impl Ntcp2RuntimeService {
             Some(target) => target,
             None => {
                 tracing::info!(
-                    stage = "no_loopback_ntcp2_address",
+                    stage = scope.no_address_stage(),
+                    dial_scope = scope.name(),
                     "controlled NTCP2 outbound dial rejected"
                 );
-                return Err(DialOutcome::Failed);
+                return Err(if scope_refused {
+                    DialOutcome::AddressOutOfScope
+                } else {
+                    DialOutcome::Failed
+                });
             }
         };
         let attempt = match self.dial(target.socket_addr(), cancellation).await {
@@ -2285,9 +2512,10 @@ impl Ntcp2RuntimeService {
             .await
         {
             Ok(result) => result,
-            Err(_) => {
+            Err(error) => {
                 tracing::info!(
                     stage = "noise_handshake",
+                    failure_stage = ntcp2_handshake_failure_stage(&error),
                     "controlled NTCP2 outbound dial rejected"
                 );
                 return Err(DialOutcome::Failed);
@@ -2300,7 +2528,7 @@ impl Ntcp2RuntimeService {
             );
             return Err(DialOutcome::Failed);
         }
-        self.promote_authenticated_dial(scope, attempt, handshake, id)
+        self.promote_authenticated_dial(child_scope, attempt, handshake, id)
             .map_err(|_| {
                 tracing::info!(
                     stage = "link_promotion",
@@ -2762,6 +2990,253 @@ mod tests {
         let inbound = inbound;
         outbound.close();
         inbound.close();
+    }
+
+    /// The address table shared by the dial-scope tests: one literal address
+    /// with the loopback, private-LAN and public-scope decisions.
+    const DIAL_SCOPE_ADDRESS_TABLE: [(IpAddr, bool, bool, bool); 15] = [
+        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), true, false, false),
+        (IpAddr::V6(Ipv6Addr::LOCALHOST), true, false, false),
+        (
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            false,
+            true,
+            false,
+        ),
+        (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), false, true, false),
+        (IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), false, true, false),
+        (IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), false, false, false),
+        (IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), false, false, true),
+        (IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), false, false, true),
+        (IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), false, false, false),
+        (
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            false,
+            false,
+            false,
+        ),
+        (
+            IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1)),
+            false,
+            false,
+            false,
+        ),
+        (IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)), false, false, false),
+        (
+            IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1)),
+            false,
+            false,
+            false,
+        ),
+        (
+            IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0xc0a8, 0x010a)),
+            false,
+            false,
+            false,
+        ),
+        (
+            IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)),
+            false,
+            false,
+            true,
+        ),
+    ];
+
+    /// Builds a signed peer RouterInfo that advertises exactly one literal
+    /// endpoint, together with the peer's expected router hash.
+    fn peer_info_for_endpoint(
+        bundle: &i2pr_crypto::RouterIdentityBundle,
+        endpoint: SocketAddr,
+    ) -> (RouterInfo, [u8; 32]) {
+        let static_key = X25519PrivateKey::from_bytes([0x51; 32]);
+        let peer_info =
+            signed_peer_info(bundle, static_key.public_bytes(), [0x71; 16], endpoint, 2);
+        let peer_hash = bundle.identity().hash().expect("peer hash");
+        (peer_info, *peer_hash.as_bytes())
+    }
+
+    #[test]
+    fn dial_scope_admits_only_its_profile_addresses() {
+        for (ip, loopback_admits, private_lan_admits, public_admits) in DIAL_SCOPE_ADDRESS_TABLE {
+            assert_eq!(
+                Ntcp2DialScope::Loopback.admits(ip),
+                loopback_admits,
+                "loopback scope decision for {ip}"
+            );
+            assert_eq!(
+                Ntcp2DialScope::PrivateLan.admits(ip),
+                private_lan_admits,
+                "private-LAN scope decision for {ip}"
+            );
+            assert_eq!(
+                Ntcp2DialScope::Public.admits(ip),
+                public_admits,
+                "public scope decision for {ip}"
+            );
+        }
+    }
+
+    /// The inverted probe for both scope rules: the admitted set is compared
+    /// exactly, so weakening `admits` to always-true — or to any superset of
+    /// the profile's own set — fails this test instead of passing silently.
+    #[test]
+    fn dial_scope_admission_set_is_exactly_the_profile_set() {
+        let admitted_loopback: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
+            .iter()
+            .map(|(ip, _, _, _)| *ip)
+            .filter(|ip| Ntcp2DialScope::Loopback.admits(*ip))
+            .collect();
+        assert_eq!(
+            admitted_loopback,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+            ],
+            "the loopback scope must admit exactly the loopback literals"
+        );
+        let admitted_private_lan: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
+            .iter()
+            .map(|(ip, _, _, _)| *ip)
+            .filter(|ip| Ntcp2DialScope::PrivateLan.admits(*ip))
+            .collect();
+        assert_eq!(
+            admitted_private_lan,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            ],
+            "the private-LAN scope must admit exactly the RFC1918 IPv4 literals"
+        );
+        let admitted_public: Vec<IpAddr> = DIAL_SCOPE_ADDRESS_TABLE
+            .iter()
+            .map(|(ip, _, _, _)| *ip)
+            .filter(|ip| Ntcp2DialScope::Public.admits(*ip))
+            .collect();
+        assert_eq!(
+            admitted_public,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+                IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)),
+            ],
+            "the public scope must admit exactly the globally routable unicast literals"
+        );
+        // The probe must be able to observe a rejection: no scope may admit
+        // every address in the table.
+        assert!(
+            !Ntcp2DialScope::Loopback.admits(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
+            "the loopback scope must refuse a private-LAN literal"
+        );
+        assert!(
+            !Ntcp2DialScope::PrivateLan.admits(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
+            "the private-LAN scope must refuse a public literal"
+        );
+        assert!(
+            !Ntcp2DialScope::Public.admits(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
+            "the public scope must refuse a private-LAN literal"
+        );
+        assert!(
+            !Ntcp2DialScope::Public.admits(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
+            "the public scope must refuse a loopback literal"
+        );
+    }
+
+    /// The loopback scope still refuses a private-LAN address through the
+    /// scope-taking dial path. The refusal happens before any socket activity,
+    /// so no connection is attempted.
+    #[tokio::test]
+    async fn loopback_scope_refuses_a_private_lan_address() {
+        use i2pr_crypto::{OsRng, RouterIdentityBundle, X25519PrivateKey};
+
+        let bundle = RouterIdentityBundle::from_private_bytes([0x31; 32], [0x32; 32], &mut OsRng)
+            .expect("peer identity");
+        let endpoint: SocketAddr = "192.168.1.10:8448".parse().expect("private-LAN endpoint");
+        let (peer_info, peer_hash) = peer_info_for_endpoint(&bundle, endpoint);
+        let runtime = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).expect("runtime");
+        let cancellation = CancellationToken::new();
+        let scope = runtime.child_scope(&cancellation);
+        let local_bundle =
+            RouterIdentityBundle::from_private_bytes([0x41; 32], [0x42; 32], &mut OsRng)
+                .expect("local identity");
+        let local_info = signed_peer_info(
+            &local_bundle,
+            X25519PrivateKey::from_bytes([0x61; 32]).public_bytes(),
+            [0x72; 16],
+            endpoint,
+            2,
+        )
+        .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+        .expect("local RouterInfo");
+
+        assert!(matches!(
+            runtime
+                .dial_authenticated_peer_in_scope(
+                    Ntcp2DialScope::Loopback,
+                    &scope,
+                    &peer_info,
+                    peer_hash,
+                    X25519PrivateKey::from_bytes([0x62; 32]),
+                    &local_info,
+                    2,
+                    1,
+                    &cancellation,
+                )
+                .await,
+            Err(DialOutcome::AddressOutOfScope)
+        ));
+        assert_eq!(runtime.snapshot().admission.pending, 0);
+        let _ = scope.shutdown().await;
+    }
+
+    /// The private-LAN scope still refuses a public address through the
+    /// scope-taking dial path. The refusal happens before any socket activity,
+    /// so no connection is attempted.
+    #[tokio::test]
+    async fn private_lan_scope_refuses_a_public_address() {
+        use i2pr_crypto::{OsRng, RouterIdentityBundle, X25519PrivateKey};
+
+        let bundle = RouterIdentityBundle::from_private_bytes([0x31; 32], [0x32; 32], &mut OsRng)
+            .expect("peer identity");
+        // A public literal from the documentation range: it is not RFC1918, so
+        // the private-LAN scope must refuse it, and a regression cannot cause
+        // a real outbound connection to a routable host.
+        let endpoint: SocketAddr = "192.0.2.1:8448".parse().expect("public endpoint");
+        let (peer_info, peer_hash) = peer_info_for_endpoint(&bundle, endpoint);
+        let runtime = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).expect("runtime");
+        let cancellation = CancellationToken::new();
+        let scope = runtime.child_scope(&cancellation);
+        let local_bundle =
+            RouterIdentityBundle::from_private_bytes([0x41; 32], [0x42; 32], &mut OsRng)
+                .expect("local identity");
+        let local_info = signed_peer_info(
+            &local_bundle,
+            X25519PrivateKey::from_bytes([0x61; 32]).public_bytes(),
+            [0x72; 16],
+            endpoint,
+            2,
+        )
+        .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+        .expect("local RouterInfo");
+
+        assert!(matches!(
+            runtime
+                .dial_authenticated_peer_in_scope(
+                    Ntcp2DialScope::PrivateLan,
+                    &scope,
+                    &peer_info,
+                    peer_hash,
+                    X25519PrivateKey::from_bytes([0x62; 32]),
+                    &local_info,
+                    2,
+                    1,
+                    &cancellation,
+                )
+                .await,
+            Err(DialOutcome::AddressOutOfScope)
+        ));
+        assert_eq!(runtime.snapshot().admission.pending, 0);
+        let _ = scope.shutdown().await;
     }
 
     #[tokio::test]

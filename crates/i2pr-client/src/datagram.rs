@@ -1,8 +1,9 @@
-//! Runtime-neutral repliable-datagram substrate (Plan 291, extended by Plan 368).
+//! Runtime-neutral repliable-datagram substrate.
 //!
 //! Java I2PTunnel Streamr authenticates subscribers with signed
 //! repliable datagrams (Datagram1, I2CP protocol 17) and fans media
-//! out as unauthenticated raw datagrams (typically protocol 18). Plan 368 adds
+//! out as unauthenticated raw datagrams (typically protocol 18). The
+//! module also covers
 //! Proposal 163 Datagram2/Datagram3 (protocols 19/20). This module
 //! owns bounded wire framing, Ed25519 sender authentication,
 //! and the per-destination send/receive queues. It owns no I/O, no
@@ -39,7 +40,7 @@ use i2pr_proto::{
 };
 
 use crate::identity::DestinationIdentity;
-use crate::streaming::transport::TransportSendRequest;
+use crate::streaming::transport::{OutboundPacketKind, TransportSendRequest};
 
 /// I2CP protocol number selected for signed repliable datagrams.
 pub const DATAGRAM1_PROTOCOL: u8 = PROTOCOL_TYPE_DATAGRAM;
@@ -339,6 +340,7 @@ impl DatagramManager {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: OutboundPacketKind::Datagram,
         };
         self.outbound.push_back(transport.clone());
         Ok(transport)

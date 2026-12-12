@@ -1,20 +1,20 @@
 //! Typed I2CP actions emitted by the connection/session state machine.
 //!
-//! Plan 165 §8 defines the narrow action vocabulary the
+//! The narrow action vocabulary the
 //! connection/session state machine emits. The state machine owns no
 //! sockets, timers, or destination secret material; it produces
-//! actions the Plan 167 daemon projects into `i2pr-client`.
+//! actions the daemon projects into `i2pr-client`.
 //!
 //! Every action payload carries verified/typed values, not raw client
 //! strings. A `VerifiedSessionConfig` is the only typed value that may
 //! reach a `ReserveClientDestination` action; a `ProjectedPolicy` is
 //! the only typed value that may drive a destination activation.
 //!
-//! Plan 166 adds the [`I2cpAction::RequestVariableLeaseSet`] variant so
-//! the Plan 167 daemon can ship a typed lease-request to the client
+//! The [`I2cpAction::RequestVariableLeaseSet`] variant exists so
+//! the daemon can ship a typed lease-request to the client
 //! whenever the destination needs a fresh signed Standard LeaseSet2.
 //!
-//! Plan 168 re-exports the data-plane action vocabulary through
+//! The data-plane action vocabulary is re-exported through
 //! the `I2cpDataPlaneAction` enum from the `data_plane` module.
 //! The `I2cpAction` enum remains the connection/session vocabulary;
 //! the data-plane actions are deliberately separated so the
@@ -27,8 +27,8 @@ use super::config::ProjectedPolicy;
 use super::ids::SessionId;
 use super::verify::VerifiedSessionConfig;
 
-/// One typed action emitted by the Plan 165 connection/session state
-/// machine and the Plan 166 destination-runtime polling layer.
+/// One typed action emitted by the connection/session state
+/// machine and the destination-runtime polling layer.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum I2cpAction {
@@ -73,7 +73,7 @@ pub enum I2cpAction {
         key: DestinationLookupKey,
     },
     /// Ask the I2CP client to supply a fresh Standard LeaseSet2 for
-    /// a client-owned destination (Plan 166 §5 / §9). The lease
+    /// a client-owned destination. The lease
     /// material is sourced from the destination's real inbound tunnel
     /// pool; the router never synthesizes replacement leases.
     RequestVariableLeaseSet {
@@ -126,7 +126,7 @@ pub enum DestinationLookupKey {
     /// Hash lookup.
     Hash(Hash),
     /// Hostname lookup (client-supplied; resolution policy lives in
-    /// Plan 168).
+    /// the runtime, not here).
     Hostname(String),
 }
 

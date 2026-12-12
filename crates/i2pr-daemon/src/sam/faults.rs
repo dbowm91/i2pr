@@ -1,4 +1,4 @@
-//! Plan 151 §8 — deterministic pre-start delivery fault seam.
+//! Deterministic pre-start delivery fault seam.
 //!
 //! The localhost SAM product delivers Streaming packets between two
 //! in-process destination bridges through
@@ -11,7 +11,7 @@
 //! ```text
 //! SAM TCP application clients
 //!     ↓
-//! normal Plan 149 SESSION CREATE / CONNECT / ACCEPT
+//! normal SESSION CREATE / CONNECT / ACCEPT
 //!     ↓
 //! existing Streaming / destination delivery path
 //!     ↓
@@ -400,6 +400,7 @@ mod tests {
             sequence: 7,
             send_stream_id: 11,
             receive_stream_id: 13,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         }
     }
 

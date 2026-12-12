@@ -1,4 +1,4 @@
-//! Plan 177 runtime-neutral SOCKS5 `.i2p` CONNECT proxy module.
+//! Runtime-neutral SOCKS5 `.i2p` CONNECT proxy module.
 //!
 //! Strict, bounded, SOCKS5 RFC 1928 negotiation + request parser
 //! plus the deterministic typed reply generator for the M10
@@ -12,7 +12,7 @@
 //!   (Base32 / static-alias only; clearnet, IP literals,
 //!   `localhost`, mixed-suffix confusion, control/NUL/whitespace,
 //!   and BIND/UDP ASSOCIATE rejected);
-//! - Plan 290 bounded SOCKS4a CONNECT parsing (domain extension
+//! - Bounded SOCKS4a CONNECT parsing (domain extension
 //!   only; plain SOCKS4 IPv4 literals fail closed) with the
 //!   identical `.i2p`-only domain policy, for the pinned
 //!   historical SOCKS 4/4a/5 profile parity;
@@ -27,7 +27,7 @@
 //! ## Mandatory behavior
 //!
 //! - SOCKS5 version `0x05` for greeting + DOMAINNAME CONNECT, plus
-//!   Plan 290 bounded SOCKS4a (`0x04`) CONNECT in domain-extension
+//!   Bounded SOCKS4a (`0x04`) CONNECT in domain-extension
 //!   form only (plain SOCKS4 IPv4 literals rejected);
 //! - `NO AUTHENTICATION REQUIRED (0x00)` only;
 //! - `CONNECT (0x01)` command only;
@@ -40,7 +40,7 @@
 //! - never echo untrusted request bytes into replies or logs;
 //! - reply uses a neutral loopback `127.0.0.1:0` bind address.
 //!
-//! ## Reference profile (Plan 177 §2)
+//! ## Reference profile
 //!
 //! Clean-room behavior from:
 //!
@@ -80,6 +80,6 @@ pub use request::{
     ConnectDestination, PORT_FIELD_LEN, REQUEST_HEADER_LEN, RequestOutcome, RequestParser,
 };
 pub use socks4a::{
-    SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome, Socks4aRequestParser,
-    build_socks4a_reply,
+    SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome, Socks4aReplyCode,
+    Socks4aRequestParser, build_socks4a_reply,
 };

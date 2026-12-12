@@ -1,4 +1,4 @@
-//! Plan 180 §3/§5 runtime-neutral generation diff model.
+//! Runtime-neutral generation diff model.
 //!
 //! Typed diff classifications between two `ServiceTunnelSet`
 //! (`crate::config::ServiceTunnelSet`) configurations. The
@@ -7,7 +7,7 @@
 //! committed generation and a candidate one so the daemon-owned
 //! `ServiceTunnelManager` can stage, swap, or drain deterministically.
 //!
-//! Classification rules (Plan 180 §5):
+//! Classification rules:
 //!
 //! - unchanged spec -> retain listener/destination where practical;
 //! - resource-limit change that is safe to swap in place
@@ -221,16 +221,16 @@ pub fn diff_spec(prev: &ServiceTunnelSpec, next: &ServiceTunnelSpec) -> DiffClas
     {
         // Resource/deadline/profile-only differences are safe to
         // swap in place; nothing has been wired that depends on
-        // these values being immutable. Plan 292: the idle sweep
+        // these values being immutable. The idle sweep
         // reads the committed spec each tick, so idle edits take
         // effect without rebuilding the runtime. The server
         // target dial and the HTTP presentation filter likewise
         // read the committed dial/presentation behavior per
-        // connection and per request. Plan 296: multihoming target
+        // connection and per request. Multihoming target
         // selection reads the committed flag and target list per
         // connection, and the outbound sweep reads the committed
         // reply-bundling flag per sweep, so both edits take effect
-        // without rebuilding the runtime. Plan 297: the server TLS
+        // without rebuilding the runtime. The server TLS
         // dial reads the committed use_ssl flag per connection
         // against the daemon TLS policy, so those edits take effect
         // without rebuilding the runtime either.
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn shaping_change_is_replace_destination() {
-        // Plan 292: pool sizing is baked into the destination
+        // Pool sizing is baked into the destination
         // runtime at construction, so any shaping edit replaces
         // the destination (pools rebuild under the same identity).
         let prev = client_spec("alpha");
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn profile_change_is_replace_destination() {
-        // Plan 292: the streaming managers are constructed with
+        // The streaming managers are constructed with
         // their window configuration, so profile edits replace the
         // destination runtime like shaping edits do.
         let prev = client_spec("alpha");
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn idle_change_is_mutable_in_place() {
-        // Plan 292: the sweep reads the committed spec each tick,
+        // The sweep reads the committed spec each tick,
         // so idle edits take effect without rebuilding the runtime.
         let prev = client_spec("alpha");
         let mut next = prev.clone();
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn dial_and_presentation_changes_are_mutable_in_place() {
-        // Plan 292: the server target dial reads the committed
+        // The server target dial reads the committed
         // unique-local flag per connection and the HTTP filter
         // reads the committed presentation policy per request, so
         // both edits take effect without rebuilding the runtime.
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn shaping_and_delivery_flag_edits_classify() {
-        // Plan 296: backup/variance ride the shaping struct (any
+        // Backup/variance ride the shaping struct (any
         // shaping edit replaces the destination); multihoming and
         // reply bundling read the committed spec per
         // connection/sweep, so those edits are mutable in place.
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn streamr_sink_change_is_replace_destination() {
-        // Plan 292: the subscriber loop captures its UDP sink at
+        // The subscriber loop captures its UDP sink at
         // supervisor start, so sink edits rebuild the runtime.
         let prev = client_spec("alpha");
         let mut next = prev.clone();

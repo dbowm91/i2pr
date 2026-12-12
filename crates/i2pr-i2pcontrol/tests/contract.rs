@@ -1,4 +1,4 @@
-//! Plan 286 contract tests: exact inventories, deterministic parsing,
+//! Contract tests: exact inventories, deterministic parsing,
 //! typed literal failures, max/max+1 bounds, secret classification.
 
 use i2pr_i2pcontrol::{
@@ -267,7 +267,7 @@ fn tunnel_actions_and_types_parse_exactly() {
         let parsed = TunnelType::parse(name).expect("known type parses");
         assert_eq!(parsed.name(), name);
     }
-    // Six Plan 289 backends are real; the six composed/Streamr families are not yet.
+    // Six backends are real; the six composed/Streamr families are not yet.
     let backend_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -277,8 +277,8 @@ fn tunnel_actions_and_types_parse_exactly() {
         })
         .count();
     assert_eq!(backend_count, 6);
-    // Plan 290 adds the four composed families; only the two
-    // Streamr families stay without a backend until Plan 291.
+    // Adds the four composed families; only the two
+    // Streamr families stay without a backend.
     let backend290_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -288,8 +288,8 @@ fn tunnel_actions_and_types_parse_exactly() {
         })
         .count();
     assert_eq!(backend290_count, 10);
-    // Plan 291 adds the two Streamr families; all twelve Proposal
-    // types have backends and Plan 292 becomes ready.
+    // Adds the two Streamr families; all twelve Proposal
+    // types have backends and the census is ready.
     let backend291_count = TUNNEL_TYPES
         .iter()
         .filter(|name| {
@@ -765,11 +765,11 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
             service.name()
         );
     }
-    // Availability census: 27 live (5 base + 6 Plan 294 address-book
-    // + 16 Plan 295 sources) + 1 publish-gated (router.hash, in-plan
-    // 288) + 1 unavailable (router news, unsupported by Plan 295
-    // determination) + 1 permitted-neutral (clock skew, justified by
-    // Plan 295 from the Proposal's null allowance).
+    // Availability census: 27 live (5 base + 6 address-book
+    // + 16 remaining sources) + 1 publish-gated (router.hash, whose
+    // identity publication is not wired) + 1 unavailable (router news,
+    // refused by the news conflict rules) + 1 permitted-neutral (clock
+    // skew, justified by the Proposal's null allowance).
     let mut available = 0;
     let mut gated = 0;
     let mut gated_288 = 0;
@@ -784,8 +784,8 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
             SourceAvailability::PublishedGated { owner_plan, .. } => {
                 gated += 1;
                 match owner_plan {
-                    // Only router.hash gates inside Plan 288 (identity
-                    // publication wiring in this plan's scope).
+                    // Only router.hash gates (identity publication
+                    // wiring is not part of this surface).
                     "288" => {
                         assert_eq!(row.key, "router.hash");
                         gated_288 += 1;
@@ -809,7 +809,7 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
         assert!(!row.test_id.is_empty());
         assert!(row.max_bytes > 0);
     }
-    // router.hash gates on Plan 288 itself (identity publication wiring).
+    // router.hash gates on identity publication wiring.
     assert!(
         matches!(
             source_row(RouterInfoSelector::RouterHash).availability,
@@ -1503,7 +1503,7 @@ fn plan289_tunnel_request_envelope_rules() {
         )),
         "arbitrary CustomOptions are explicitly rejected without a typed allowlist"
     );
-    // Plan 380: the *typed object* form is the one exception, and it is narrow on purpose.
+    // The *typed object* form is the one exception, and it is narrow on purpose.
     // These rows sit beside the refusal above so the two are read together — the untyped blob is
     // still refused, and what is accepted in its place is a closed, namespaced allowlist.
     let credential = decode_extension_request(serde_json::json!({
@@ -1584,7 +1584,7 @@ fn plan289_tunnel_request_envelope_rules() {
         }))),
         Err(TunnelRequestError::BadValue("JumpList".to_owned()))
     );
-    // Plan 334: the LeaseSet security block is no longer unavailable. The
+    // The LeaseSet security block is no longer unavailable. The
     // envelope now accepts all nine applied modes with their own companions
     // and refuses the tenth (`encrypted (aes)`) by name.
     for (value, lookup, clients) in [
@@ -1688,7 +1688,7 @@ fn plan289_tunnel_request_envelope_rules() {
         }))),
         Err(TunnelRequestError::BadValue(_))
     ));
-    // Plan 381: the ELS2 *consumer* shape bypasses the publisher block. A
+    // The ELS2 *consumer* shape bypasses the publisher block. A
     // client naming an encrypted-service target with a lookup secret and no
     // `EncryptLeaseSet` decodes: the secret derives the lookup key, and the
     // daemon's `is_encrypted_consumer` enforces the exact shape downstream.

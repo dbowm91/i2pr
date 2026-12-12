@@ -1,4 +1,4 @@
-//! Plan 346: the bounded type-11 signature-profile boundary for encrypted LeaseSet2.
+//! The bounded type-11 signature-profile boundary for encrypted LeaseSet2.
 //!
 //! # The problem this owns
 //!
@@ -12,7 +12,8 @@
 //! and the Encrypted LeaseSet2 specification describes the randomized RedDSA form that Java I2P
 //! and i2pd have both implemented since 2019, which is what [`i2pr_crypto::red25519_deployed`]
 //! computes. A type-5 record says "signature type 11" and carries 64 bytes; it never says which
-//! transcript produced them. Plan 335 measured that the two families reject each other.
+//! transcript produced them. The two families reject each other: a signature under one
+//! transcript does not verify under the other.
 //!
 //! # What this module does about it
 //!

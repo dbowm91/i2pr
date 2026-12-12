@@ -1,15 +1,15 @@
-# Plan 351 registered this guard to hold the boundary its own work sits behind, while naming
-# Plan 352 as the owner of the pre-existing config-secret leak paths. **Plan 352 has now landed.**
+# This guard holds the boundary the encrypted-service consumer work sits behind, and it also
+# covers the pre-existing config-secret leak paths. **Those leak paths are now closed.**
 # Section 4 below was therefore inverted from "assert the hazard is still present" to "assert the
 # fixed state", exactly as this header originally specified, so that reverting the fix fails here.
 #
 # ## Why this exists, and why it is narrower than a general secret audit
 #
-# Plan 351 adds an ELS2 **consumer** lookup secret to the daemon. Its Gate 3(a) is "no inline
+# The consumer work adds an ELS2 **consumer** lookup secret to the daemon. Its Gate 3(a) is "no inline
 # secret": the value arrives borrowed from the I2PControl control definition, is held only for
 # the bounded lifetime of one resolve, and is never copied into a configuration struct.
 #
-# That rule is only meaningful because of a pre-existing hazard Plan 351's research measured.
+# That rule is only meaningful because of a pre-existing hazard measured while that work was designed.
 # A TOML parse failure prints the entire offending source line
 # (`toml-1.1.6/src/de/error.rs:140` does `writeln!(f, "{content}")`) and a type mismatch prints
 # the value (`serde-1.0.228/src/core/de/mod.rs:410` does `write!(formatter, "string {:?}", s)`).
@@ -17,10 +17,10 @@
 # `eprintln!("error: {error}")`. **Any** inline secret in the configuration file was printable to
 # stderr.
 #
-# Plan 352 closed that, and closed the matching permission gap (`Config::load` was a bare
+# The leak fix closed that, and closed the matching permission gap (`Config::load` was a bare
 # `fs::read_to_string`, the only secret-bearing daemon file with no `& 0o077` gate). It asserts:
 #
-#   1. Plan 351's own contribution stays inside Gate 3(a) -- the consumer secret is not inline
+#   1. the consumer contribution stays inside Gate 3(a) -- the consumer secret is not inline
 #      anywhere, and cannot be reached through a config struct or a `DestinationRef`;
 #   2. the container type stays safe -- `LookupSecret` keeps erase-on-drop semantics and gains no
 #      `Debug`, `Display`, `Clone`, or serde;
@@ -36,7 +36,7 @@
 #      follow-on**, not a resolved defect, and this guard says so rather than asserting it away.
 #
 # The behavioural half lives in `crates/i2pr-daemon/tests/encrypted_service_consumer_wiring.rs`
-# (Plan 351) and `crates/i2pr-daemon/tests/config_secret_hygiene.rs` (Plan 352).
+# and `crates/i2pr-daemon/tests/config_secret_hygiene.rs`.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,5 +1,5 @@
-//! Plan 199 Phase A — M6 Java I2P public-client second-family closure lane.
-//! Plan 200 — Java public-client publication observability and verified
+//! Phase A — M6 Java I2P public-client second-family closure lane.
+//! Java public-client publication observability and verified
 //! bootstrap.
 //!
 //! Fail-closed driver against exact-pinned Java I2P 2.13.0 on loopback.
@@ -9,7 +9,7 @@
 //!   parser/signature/freshness path into the authoritative store;
 //! - effective floodfill capability verified before dispatch;
 //! - authenticated SSU2 session establishes via the daemon-owned runtime;
-//! - Plan 200 §B: post-bootstrap positive proof that the Java main
+//! - Post-bootstrap positive proof that the Java main
 //!   NetDB can serve the peer RouterInfo through an ordinary
 //!   `DatabaseLookup`/`DatabaseStore` round-trip (in both
 //!   directions). The bootstrap submission alone is no longer
@@ -17,7 +17,7 @@
 //! - one reference public client destination created through Java's
 //!   public I2PClient/I2PSession surface (transient; only public
 //!   Destination facts recorded, never keys);
-//! - Plan 200 §A: helper `READY` is decoupled from any
+//! - Helper `READY` is decoupled from any
 //!   `leaseset=published` claim; publication is observed independently
 //!   through sanitized Java log facts and an ordinary i2pr
 //!   `DatabaseLookup` against the publication router;
@@ -41,7 +41,7 @@
 //! - direct transport explicitly rejected as a counted path;
 //! - creator-side liveness first test green.
 //!
-//! Plan 199 §A.5 — the Streaming surface reuses the same wire: a
+//! The Streaming surface reuses the same wire: a
 //! second driver `streaming_through_java` runs Direction A
 //! (`StreamingManager::connect` i2pr -> Java) + Direction B
 //! (Java `STREAM CONNECT` -> i2pr listener/accept). Same
@@ -49,22 +49,23 @@
 //! first-family driver; only the reference identifier + diagnostic SAM
 //! port differ.
 //!
-//! Plan 199 failure policy: if Java fails where i2pd passes, the
-//! driver stops at the first failing protocol boundary and records
-//! `plan199-java-stop` so the harness can mark every install-dependent
+//! Failure policy: if Java fails where i2pd passes, the
+//! driver stops at the first failing protocol boundary and records a
+//! named stop marker so the harness can mark every install-dependent
 //! row `blocked` (never `passed`, never silently skipped).
 //!
-//! Plan 200 — one terminal `P200-*` classification is emitted per
+//! One terminal `P200-*` classification is emitted per
 //! run (see `record_p200_classification`). The classification is the
 //! earliest protocol/lifecycle boundary at which the public-client
-//! publication chain stopped. Plan 201 will own the corrective.
+//! publication chain stopped; the two-way closure that would follow it
+//! belongs to a later lane.
 
 #![forbid(unsafe_code)]
-// Plan 247 — the test fixtures exercise the corrected parser,
+// The test fixtures exercise the corrected parser,
 // tri-state observer-readiness, parallel polling state, classifier,
-// and evidence recorder. The Plan 247 unit tests intentionally use
+// and evidence recorder. The classifier unit tests intentionally use
 // `Default::default()` + per-field assignment to construct fixtures
-// (matches the existing Plan-237/245/246 pattern) and copy small
+// (matches the existing pattern) and copy small
 // stats structs rather than refactoring every call site.
 #![allow(clippy::field_reassign_with_default)]
 #![allow(clippy::clone_on_copy)]
@@ -170,20 +171,20 @@ fn read_java_source_lock(relative_path: &str) -> String {
     std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read Java source-lock input {}: {error}", path.display()))
 }
-// Plan 247 §11 — the documented bounded console-buffer capacity. The
+// The documented bounded console-buffer capacity. The
 // helper-side `P237_CONSOLE_BUFFER_SIZE = 1024` constant is the
 // canonical capacity; we mirror it in the driver so the static
 // checker can verify the field shape even when the helper has not yet
-// responded. Plan 247 §11 forbids increasing the buffer preemptively.
+// responded. The buffer is never increased preemptively.
 const P246_CONSOLE_BUFFER_CAPACITY: u64 = 1024;
 
-// Plan 217 §6.D — destination and Streaming drivers run against the
+// Destination and Streaming drivers run against the
 // same long-lived Java RouterContexts inside a single `run-java.sh`
 // invocation. Stock Java retains tunnel/build state for the normal
 // tunnel lifetime and rejects duplicate build/tunnel-id
 // registrations. To prevent the streaming driver from inheriting
 // tunnel/build identifiers the destination driver already submitted
-// (which is the Plan 194 §11 streaming-side stop), the streaming
+// (which is a hard stop on the streaming side), the streaming
 // driver declares its own disjoint namespace inside its function
 // scope. The destination driver keeps the file-level `OUTBOUND_…` /
 // `OBEP_…` / `IBGW_…` constants; the streaming driver uses the
@@ -215,7 +216,7 @@ fn env_path(name: &str) -> PathBuf {
     PathBuf::from(env_value(name))
 }
 
-/// Plan 226 — Java's pinned `MaskedIPSet` uses the first three IPv4 bytes
+/// Java's pinned `MaskedIPSet` uses the first three IPv4 bytes
 /// for `IP_CLOSE_BYTES=3`. Keep this harness-side proof independent from
 /// production routing code and reject IPv6/non-loopback inputs explicitly.
 fn p226_mask3_prefix(host: IpAddr) -> Option<[u8; 3]> {
@@ -265,11 +266,11 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Plan 199 helper control channel. The Java helper owns all I2P client and
+/// Helper control channel. The Java helper owns all I2P client and
 /// Streaming operations; this channel carries only sanitized coordination
 /// commands and hex-encoded test bytes over loopback.
 ///
-/// Plan 247 §7 — `Clone` is needed so a parallel polling task can own
+/// `Clone` is needed so a parallel polling task can own
 /// a second `ReferenceControl` to the same loopback endpoint while
 /// the main thread continues driving the existing 45-second response
 /// lane. Each `command()` opens a fresh TCP connection, so cloning is
@@ -330,7 +331,7 @@ impl ReferenceControl {
         response.starts_with("SENT ")
     }
 
-    /// Plan 222 WP D — tracked helper send using the public
+    /// Tracked helper send using the public
     /// listener-enabled `I2PSession.sendMessage(..., SendMessageStatusListener)`
     /// path. Returns the helper-side nonce, payload length, and SHA-256
     /// digest on success. Strict parsing: missing nonce, malformed
@@ -352,7 +353,7 @@ impl ReferenceControl {
         p222_parse_tracked_sent(&response)
     }
 
-    /// Plan 222 WP D — polls the bounded helper-local nonce event map.
+    /// Polls the bounded helper-local nonce event map.
     /// Returns the ordered status events, or `None` for unknown nonce /
     /// parse failure (Unknown diagnostic evidence). Never synthesizes a
     /// status. Rejects more than 16 events.
@@ -361,7 +362,7 @@ impl ReferenceControl {
         p222_parse_tracked_status(&response, nonce)
     }
 
-    /// Plan 223 WP B — read-only exact Destination observation via the
+    /// Read-only exact Destination observation via the
     /// helper `INSPECT_DEST` surface. Returns the raw `DEST_INFO` line, or
     /// `None` when unreachable (Unknown, never a protocol fact).
     async fn inspect_dest(&mut self, destination_b64: &str) -> Option<String> {
@@ -396,42 +397,42 @@ impl ReferenceControl {
         self.command(&format!("EOF {id}")).await == "EOF"
     }
 
-    /// Plan 235 §B — the same bounded control response, parsed as the
+    /// The same bounded control response, parsed as the
     /// helper-side public socket surface state. It never claims wire delivery.
     async fn report_stream_response_state(&mut self) -> Option<P235JavaResponseState> {
         p235_parse_java_response_state(&self.command("REPORT_STREAM_STATE").await)
     }
 
-    /// Plan 236 §6–§8 — the source-lock facts and bounded response-stage
-    /// observations are separate from the Plan 235 public-socket state.
+    /// The source-lock facts and bounded response-stage
+    /// observations are separate from the public-socket state.
     async fn report_plan236_response_state(&mut self) -> Option<P236JavaResponseState> {
         p236_parse_java_response_state(&self.command("REPORT_STREAM_STATE").await)
     }
 
-    /// Plan 237 §5–§6 — real stock helper-JVM observations for the
+    /// Real stock helper-JVM observations for the
     /// isolated SYN epoch. Returns the bounded `RESPONSE_STATS` line;
     /// the caller snapshots before the SYN and at the end of the frozen
     /// response window, then classifies from deltas (never absolutes).
-    /// Retained for the Plan-237 unit-test parser surface; the live
-    /// streaming driver consumes the widened 17-field Plan-245 line
-    /// via `report_plan245_response_stats` and extracts the Plan-237
-    /// eight-field shape with `p237_stats_from_p245_stats`.
+    /// Retained for the unit-test parser surface; the live
+    /// streaming driver consumes the widened 17-field line via
+    /// `report_plan245_response_stats` and extracts the eight-field
+    /// shape with `p237_stats_from_p245_stats`.
     #[allow(dead_code)]
     async fn report_plan237_response_stats(&mut self) -> Option<P237ResponseStats> {
         p237_parse_response_stats(&self.command("REPORT_RESPONSE_STATS").await)
     }
 
-    /// Plan 245 §5 — same helper response snapshot, parsed into the
-    /// extended 17-field shape (Plan-237 eight fields plus the seven
+    /// Same helper response snapshot, parsed into the
+    /// extended 17-field shape (the eight base fields plus the seven
     /// new direct-attribution needles and two logger-enabled flags).
-    /// The helper produces the same `RESPONSE_STATS` line; Plan 245
-    /// only widens the parser.
+    /// The helper produces the same `RESPONSE_STATS` line; only the
+    /// parser widens.
     async fn report_plan245_response_stats(&mut self) -> Option<P245ResponseStats> {
         p245_parse_response_stats(&self.command("REPORT_RESPONSE_STATS").await)
     }
 
-    /// Plan 246 §7 — bounded SimpleTimer2 / SchedulerReceived
-    /// second-event snapshot, parsed into the 17-key Plan-246 shape
+    /// Bounded SimpleTimer2 / SchedulerReceived
+    /// second-event snapshot, parsed into the 17-key timer shape
     /// (peer correlation, simple-timer logger enabled, four lifecycle
     /// counters, first/latest/min/max schedule timeout, four
     /// reschedule-delta stats, first run elapsed, clock skew, and
@@ -442,7 +443,7 @@ impl ReferenceControl {
     }
 }
 
-// ---- Plan 234 — Streaming SYN epoch attribution --------------------------
+// ---- Streaming SYN epoch attribution --------------------------
 
 /// Sanitized helper-side facts returned by `REPORT_STREAM_STATE`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -481,8 +482,8 @@ fn p234_parse_java_accept_state(line: &str) -> Option<P234JavaAcceptState> {
             "socket_surface_entered" => state.socket_surface_entered = value.parse().ok()?,
             "socket_surface_ready" => state.socket_surface_ready = value.parse().ok()?,
             "socket_surface_errors" => state.socket_surface_errors = value.parse().ok()?,
-            // Plan 236 adds source-lock and response-stage fields to the same
-            // bounded line. Plan 234/235 intentionally retain their strict
+            // Adds source-lock and response-stage fields to the same
+            // bounded line. intentionally retain their strict
             // eleven-field shape and ignore only these namespaced additions.
             key if key.starts_with("java_") => continue,
             _ => return None,
@@ -803,7 +804,7 @@ fn record_p235_syn_epoch(
     append_evidence(evidence_dir, "p235-classification", terminal.token());
 }
 
-// ---- Plan 236 §11/§16 unit and external attribution surface --------------
+// ---- unit and external attribution surface -------------------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P236JavaResponseState {
@@ -845,9 +846,10 @@ fn p236_parse_java_response_state(line: &str) -> Option<P236JavaResponseState> {
     for field in fields {
         let (key, value) = field.split_once('=')?;
         match key {
-            // The Plan 235 helper state remains on the line for backwards
-            // compatibility; Plan 236 classifies only its own namespaced
-            // facts and does not count these fields toward completeness.
+            // The earlier helper state remains on the line for backwards
+            // compatibility; the streaming classifier uses only its own
+            // namespaced facts and does not count these fields toward
+            // completeness.
             "accept_requested"
             | "accept_entered"
             | "accept_returned"
@@ -1118,11 +1120,11 @@ fn record_p236_response_epoch(
     append_evidence(evidence_dir, "p236-classification", terminal.token());
 }
 
-// ---- Plan 237 §5–§12 stock-response observability corrective --------------
-// Replaces the Plan-236 literal placeholders with real bounded stock-Java
+// ---- stock-response observability corrective -------------------
+// Replaces the literal placeholders with real bounded stock-Java
 // observations from the helper JVM (`REPORT_RESPONSE_STATS`). The Rust
 // driver snapshots before the Direction-A SYN and at the end of the frozen
-// response window, then classifies from deltas (never absolutes). Plan-236
+// response window, then classifies from deltas (never absolutes). The
 // `REPORT_STREAM_STATE` booleans are never consumed here.
 //
 // Corrective (counted attempt 1 on 7506d06): pinned-source review proved
@@ -1130,7 +1132,7 @@ fn record_p236_response_epoch(
 // touching Java source or production Rust:
 // (a) `SchedulerReceived.eventOccurred()` logs via the superclass
 //     `SchedulerImpl` logger, so DEBUG is enabled for `SchedulerImpl`
-//     (actual) alongside the plan-named `SchedulerReceived`;
+//     (actual) alongside the namespaced `SchedulerReceived`;
 // (b) `Connection.ackImmediately()` ("sending new ack") fires only on
 //     duplicate/fast-ack/close paths, never on the fresh SYN -> SYN-ACK
 //     response path (SchedulerReceived -> sendAvailable -> sendPacket).
@@ -1226,8 +1228,8 @@ fn p237_deltas(pre: &P237ResponseStats, post: &P237ResponseStats) -> P237Deltas 
     }
 }
 
-/// Router-A / transit / target stages after sendMessage is proven. Plan 237
-/// reuses the existing Plan-231/232 router-side observations; the live
+/// Router-A / transit / target stages after sendMessage is proven. The
+/// classifier reuses the existing router-side observations; the live
 /// streaming driver has no Router-A/C/B probe yet, so it passes all-false
 /// (Unknown) and a proven sendMessage stops at `RouterI2cpNotObserved`
 /// with a narrow successor registered. Unit tests cover the full ordering
@@ -1298,7 +1300,7 @@ impl P237Terminal {
     }
 }
 
-/// Plan 237 §7 classifier over real stock deltas. `P237-C-SENDMESSAGE-
+/// Classifier over real stock deltas. `P237-C-SENDMESSAGE-
 /// RETURNED` is a continuation state, not an emitted row: once the
 /// sendMessage lifetime-event delta is proven (with no failure delta),
 /// classification continues into the D/E/F stages. `accept_returned`
@@ -1378,7 +1380,7 @@ fn p237_classify_response(
     if epoch.i2pr_garlic_decode_failures > 0 && epoch.i2pr_garlic_payload_count == 0 {
         return P237Terminal::I2prGarlicDecodeFailed;
     }
-    // Plan 237 folds P236's no-payload and dispatched-not-established
+    // Folds P236's no-payload and dispatched-not-established
     // nuances into the adapter terminal: any adapter path that does not
     // end Established is adapter-owned. A successor may re-split these
     // if the folded case appears live.
@@ -1469,7 +1471,7 @@ fn p237_production_change_allowed_before_owned_defect(
     !production_changed || expected_tunneldata_seen
 }
 
-// ---- Plan 238 §5–§7 Router-A admission observer ---------------------------
+// ---- Router-A admission observer ------------------------------
 // Read-only Router-A observation for the streaming response epoch. The
 // streaming helper's `REPORT_RESPONSE_STATS` proves scheduler action,
 // response-packet construction, and `I2PSession.sendMessage` return;
@@ -1480,9 +1482,9 @@ fn p237_production_change_allowed_before_owned_defect(
 // `client.dispatchSendTime` as the immediate dispatch-admission
 // corroboration. `tunnel.dispatchOutboundTunnel` is recorded as
 // tunnel-handoff context but never satisfies a stage alone in this
-// plan (claiming it would skip the lease/tunnel selection stages).
+// lane (claiming it would skip the lease/tunnel selection stages).
 // Later D/E-transit/IBGW stages stay false (Unknown) until a successor
-// observes them; the Plan-237 B/C ordering and the
+// observes them; the B/C ordering and the
 // no-later-terminal-while-earlier-Unknown rule are retained unchanged.
 
 /// Bounded Router-A admission snapshot from `P238-ADMISSION`.
@@ -1567,8 +1569,8 @@ fn p238_deltas(pre: &P238Admission, post: &P238Admission) -> P238Deltas {
     }
 }
 
-/// Maps real Router-A admission observations onto the Plan-237 D-stage
-/// input. Only the first two D stages are attributable in this plan:
+/// Maps real Router-A admission observations onto the D-stage
+/// input. Only the first two D stages are attributable in this lane:
 /// `router_i2cp_observed` from a positive `client.distributeTime`
 /// delta, `client_message_admitted` from a positive
 /// `client.dispatchTime` or `client.dispatchSendTime` delta. Every
@@ -1652,15 +1654,15 @@ fn record_p238_admission_epoch(
     );
 }
 
-// ---- Plan 239 §5–§8 Router-A pre-dispatch / OCMOSJ attribution ---------
-// Attribution-only observer for the Plan-238 proven I2CP admission epoch.
-// Plan 238 proved `client.distributeTime` admission; Plan 239 attributes
+// ---- Router-A pre-dispatch / OCMOSJ attribution ------------
+// Attribution-only observer for the proven I2CP admission epoch.
+// Proved `client.distributeTime` admission; the classifier attributes
 // the first post-admission OCMOSJ stages in order: local target-LS vs
 // remote lookup (D1), outbound-tunnel / garlic preparation with
 // branch-specific `dispatchNoTunnels` discrimination (D2), then
 // `dispatchOutbound` return via `dispatchTime` / `dispatchSendTime`
-// (D3), with continuation into the retained Plan-231/232 tunnel stages
-// only after dispatch is proven (§8). No production Rust change, no Java
+// (D3), with continuation into the retained tunnel stages
+// only after dispatch is proven. No production Rust change, no Java
 // source patch, no topology/profile/timing/pin change, no raw-log
 // promotion. Unknown (`-1`) is never zero-as-fact; a zero remote-lookup
 // delta never proves no target LS (constructor local path bypasses the
@@ -1817,7 +1819,7 @@ fn p239_deltas(pre: &P239Dispatch, post: &P239Dispatch) -> P239Deltas {
     }
 }
 
-/// Plan 238 admission is a prerequisite for any P239 D/E/F claim.
+/// Admission is a prerequisite for any P239 D/E/F claim.
 /// A positive `client.distributeTime` delta proves Router-A I2CP
 /// admission of the response; without it the epoch cannot advance
 /// past the retained P237 boundary.
@@ -1888,12 +1890,12 @@ impl P239Terminal {
     }
 }
 
-/// Plan 239 §7–§8 ordered classifier. Admission (`admission_proven`)
+/// Ordered classifier. Admission (`admission_proven`)
 /// is a prerequisite; without it the caller must stay at the retained
 /// P237 boundary (this function returns `EpochNotIsolatable` so no D
 /// stage is ever claimed). D1 distinguishes local-LS vs remote lookup;
 /// D2 requires a branch discriminator for any `dispatchNoTunnels`
-/// event; D3 requires both dispatch deltas; §8 continuation requires
+/// event; D3 requires both dispatch deltas; continuation requires
 /// proven dispatch before any E/F stage and requires expected
 /// TunnelData before any i2pr-owned terminal.
 fn p239_classify_dispatch(
@@ -1946,7 +1948,7 @@ fn p239_classify_dispatch(
     if !p239_dispatch_proven(&deltas) {
         return P239Terminal::PreDispatchObservabilityGap;
     }
-    // §8 continuation — only after dispatch is proven. The live
+    // Continuation only after dispatch is proven. The live
     // streaming driver has no post-dispatch gateway/transit/IBGW probe
     // yet, so the first E stage is the honest stop until a successor
     // observes it; unit tests cover the full ordering synthetically.
@@ -2061,7 +2063,7 @@ fn p239_production_change_allowed_before_owned_defect(
     !production_changed || expected_tunneldata_seen
 }
 
-// ---- Plan 240 §5–§11 unit -----------------------------------------------
+// ---- Router-B lookup-candidate unit --------------------------
 // Bounded Router-B lookup-candidate readiness snapshot from
 // `P240-ROUTER-B`. All readiness facts are booleans/buckets/tier only;
 // `None` is Unknown (diagnostic unreachable), never zero-as-fact.
@@ -2175,11 +2177,11 @@ fn record_p240_router_b(evidence_dir: &Path, label: &str, snapshot: Option<&P240
     }
 }
 
-/// Plan 240 terminal taxonomy (Plan 240 §7/§8/§9/§10/§11). Exactly one
+/// Terminal taxonomy. Exactly one
 /// terminal per streaming epoch, in earliest-proven-missing-stage order:
-/// job correlation (§11) precedes negative cache (§10), which precedes
-/// candidate selection (§7), which precedes pre-query guards (§8, pinned
-/// source order), which precede the retained post-query chain (§9).
+/// job correlation precedes negative cache, which precedes
+/// candidate selection, which precedes pre-query guards (pinned
+/// source order), which precede the retained post-query chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P240Terminal {
     StreamingLookupJobNotCorrelated,
@@ -2235,7 +2237,7 @@ impl P240Terminal {
     }
 }
 
-/// Ordered Plan 240 classifier inputs. Every boolean below is an exact
+/// Ordered classifier inputs. Every boolean below is an exact
 /// streaming-target job-correlated fact (or a read-only Router-B fact);
 /// generic search-wide counts without B correlation must enter as false.
 #[derive(Clone, Debug, Default)]
@@ -2274,13 +2276,13 @@ fn p240_b_eligible(inputs: &P240Inputs) -> bool {
         && inputs.b_banlisted_forever == Some(false)
 }
 
-/// Plan 240 §7/§8/§9/§10/§11 ordered classifier. Correlation (§11)
-/// precedes negative cache (§10), which precedes candidate selection
-/// (§7, readiness-gated), which precedes pre-query guards (§8, pinned
+/// Ordered classifier. Correlation
+/// precedes negative cache, which precedes candidate selection
+/// (readiness-gated), which precedes pre-query guards (pinned
 /// source order: IP-close in `retry()`, then old-router, outbound,
 /// inbound-client, reply-crypto, zero-hop-self, zero-hop-unknown,
 /// encrypted-prep, then dispatch), which precede the retained post-query
-/// chain (§9, P225 semantic order). A generic search failure without
+/// chain (P225 semantic order). A generic search failure without
 /// B-specific correlation never satisfies a B-specific terminal; an
 /// absent `toTry` without readiness facts is a pre-query gap, never a
 /// B-specific selection claim.
@@ -2418,7 +2420,7 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Decodes a Java/I2P destination token through the Plan 142 wire
+/// Decodes a Java/I2P destination token through the wire
 /// codec (I2P alphabet `-~` with `=` padding, frozen against Java I2P
 /// `SAM` source, i2pd `Base.cpp`, and i2plib vectors). The
 /// filename-oriented `i2pr_netdb::base64` codec uses a different
@@ -2431,23 +2433,23 @@ fn record_stop(dir: &Path, detail: &str) {
     append_evidence(dir, "plan199-java-stop", detail);
 }
 
-/// Plan 201 §A — inbound I2NP message decoder that tries the standard
+/// Inbound I2NP message decoder that tries the standard
 /// 16-byte header first, then falls back to the 9-byte short-transport
 /// header. The first-family i2pd external driver only had to handle
-/// the short-transport form because Plan 161 i2pd sends reply bodies
-/// in that form. Java I2P 2.13.0 sends `DatabaseStore` responses to
+/// the short-transport form because i2pd sends reply bodies in that
+/// form. Java I2P 2.13.0 sends `DatabaseStore` responses to
 /// `DatabaseLookup` in the standard 16-byte form regardless of the
 /// inbound payload size, so a probe that only tries
 /// `decode_short_transport` misinterprets Java's reply header as the
 /// first 9 bytes of the body and shifts every subsequent field, which
 /// in turn produces the
 /// `Truncated { offset: 387, needed: 49858, remaining: 59 }` shape the
-/// first counted Plan 200 §B run surfaced.
+/// first counted run surfaced.
 ///
 /// This helper mirrors the production inbound decoder at
 /// `crates/i2pr-daemon/src/router_i2np.rs::dispatch_router_i2np`
 /// (standard first, short-transport fallback) and is the single
-/// place the Plan 201 Branch A corrective repairs the inbound decode
+/// place the Branch A corrective repairs the inbound decode
 /// gap for the second-family lane.
 fn decode_inbound_i2np(bytes: &[u8]) -> Result<I2npMessage, i2pr_proto::CodecError> {
     match I2npMessage::decode_standard(bytes, MAX_I2NP_PAYLOAD_SIZE) {
@@ -2487,7 +2489,7 @@ fn database_store_router_info_wire(key: Hash, router_info: &[u8], message_id: u3
     .expect("encode RouterInfo store message")
 }
 
-/// Plan 200 §B — build a short-transport DatabaseLookup for a RouterInfo
+/// Build a short-transport DatabaseLookup for a RouterInfo
 /// hash. Direct delivery (`reply_tunnel_id = None`, no tunnel
 /// gateway) so Java replies on the same authenticated session that
 /// received the lookup. The `from` field is the i2pr-side RouterHash so
@@ -2513,7 +2515,7 @@ fn database_lookup_router_info_wire(key: Hash, from: Hash, message_id: u32) -> V
     .expect("encode RouterInfo lookup message")
 }
 
-/// Plan 200 §B.2 — probe the peer's main NetDB through an ordinary
+/// Probe the peer's main NetDB through an ordinary
 /// `DatabaseLookup` and pump inbound until a RouterInfo-bearing
 /// `DatabaseStore` arrives whose key/identity match the expected
 /// peer. Returns `true` only when the full round-trip evidence is
@@ -2597,12 +2599,12 @@ async fn probe_routerinfo_lookup(
             }
         };
         let payload_bytes = compressed.as_bytes();
-        // Plan 201 §A — Java I2P 2.13.0 stores the RouterInfo in the
+        // Java I2P 2.13.0 stores the RouterInfo in the
         // gzipped `RouterInfoCompressed` form exactly the same way i2pd
         // 2.61.0 does. `RouterInfo::decode` expects uncompressed bytes,
         // so the probe must gunzip the payload before parsing. The
         // i2pd first-family driver worked because it went through the
-        // Plan 184 inbound dispatcher, which decompresses on the way in;
+        // Inbound dispatcher, which decompresses on the way in;
         // this probe is a lower-level black-box read that has to do the
         // decompression itself.
         let mut decoder = flate2::read::GzDecoder::new(payload_bytes);
@@ -2656,7 +2658,7 @@ async fn probe_routerinfo_lookup(
     observed
 }
 
-/// Plan 200 §11 — emit exactly one terminal classification
+/// Emit exactly one terminal classification
 /// `P200-{A..H}` per run. The earliest observed boundary wins. The
 /// caller passes a `phase_results` slice of `(boundary_label,
 /// observed_passed)` pairs in the order they were tested; the first
@@ -2693,8 +2695,8 @@ fn record_p200_classification(evidence_dir: &Path, phase_results: &[(&str, bool)
     classification
 }
 
-// ---- Plan 220 — corrected diagnostic attribution ---------------------------
-// Plan 219's J219-{A..J} attribution is superseded (D220-1..D220-9):
+// ---- Corrected diagnostic attribution ---------------------------
+// The J219-{A..J} attribution is superseded (D220-1..D220-9):
 // pre-bootstrap facts fed the classifier, the Router B hash came
 // from a raw `[16:386]` RouterInfo slice plus standard Base64, the
 // stored-B-`f` fact checked presence only, selector output was
@@ -2702,7 +2704,7 @@ fn record_p200_classification(evidence_dir: &Path, phase_results: &[(&str, bool)
 // facts were hard-coded defaults, and forward `reference-received`
 // was misused as reverse dispatch evidence.
 //
-// Plan 220 replaces that path with tri-state facts observed by the
+// Replaces that path with tri-state facts observed by the
 // driver itself at its authoritative epoch
 // (`post-driver-bootstrap/pre-reverse-send` for Java state,
 // `post-reverse-send` for dispatch), protocol-correct hex
@@ -2713,16 +2715,16 @@ fn record_p200_classification(evidence_dir: &Path, phase_results: &[(&str, bool)
 // Unknown state stays Unknown; it is never converted to false,
 // zero, or a root-cause classification.
 
-/// Plan 220 authoritative Java-state observation epoch: after the
+/// Authoritative Java-state observation epoch: after the
 /// driver's own A/B RouterInfo DatabaseStore bootstrap (which
-/// includes the B→A submission Plan 219 claimed was unexercised)
+/// includes a B→A submission never exercised before)
 /// and before the helper reverse SEND begins.
 const P220_EPOCH_AUTHORITATIVE: &str = "post-driver-bootstrap/pre-reverse-send";
-/// Plan 220 dispatch observation epoch: after the reverse-send wait
+/// Dispatch observation epoch: after the reverse-send wait
 /// window expires.
 const P220_EPOCH_DISPATCH: &str = "post-reverse-send";
 
-/// Plan 220 tri-state observation. `Known` carries a value observed
+/// Tri-state observation. `Known` carries a value observed
 /// at the authoritative epoch; `Unknown` carries the static reason
 /// it could not be observed. Unknown MUST NEVER be converted to
 /// false, zero, or a root-cause classification.
@@ -2835,7 +2837,7 @@ async fn p220_query_diagnostic(port: u16, command: &str) -> Option<String> {
         .map(|s| s.trim_end().to_owned())
 }
 
-/// Plan 220 authoritative facts. Java-state fields are observed at
+/// Authoritative facts. Java-state fields are observed at
 /// [`P220_EPOCH_AUTHORITATIVE`]; dispatch fields at
 /// [`P220_EPOCH_DISPATCH`]. Client-NetDB / OCMOSJ per-message
 /// fields have no read-only observation path within the test
@@ -2875,7 +2877,7 @@ struct P220Facts {
     reverse_i2pr_payload_recovered: P220Observed<bool>,
 }
 
-/// Plan 220 terminal outcome: either a correctly observed
+/// Terminal outcome: either a correctly observed
 /// root-cause boundary, a typed observability gap at the first
 /// stage that cannot be observed within the test constraints, or
 /// the qualified reverse-delivery pass.
@@ -2902,7 +2904,7 @@ impl P220Facts {
     /// Derives exactly one terminal outcome. A root-cause boundary
     /// fires only when every earlier boundary is `Known(pass)` and
     /// the current boundary is `Known(fail)`; the first `Unknown`
-    /// stage emits its observability gap instead (Plan 220 §11).
+    /// stage emits its observability gap instead.
     fn derive(&self) -> P220Terminal {
         // Stage HASH — protocol-correct identity cross-check. A
         // mismatch is a diagnostic failure, never "A lacks B".
@@ -3277,7 +3279,7 @@ async fn p220_collect_authoritative(
 }
 
 /// Emits exactly one `p220-classification` row plus the supporting
-/// Plan 220 §23 evidence rows (hash cross-check, epoch timeline,
+/// Evidence rows (hash cross-check, epoch timeline,
 /// exact A-stored-B evidence, PeerManager-vs-selector evidence,
 /// directional dispatch evidence). Returns the terminal token.
 fn record_p220_classification(evidence_dir: &Path, facts: &P220Facts) -> String {
@@ -3352,18 +3354,18 @@ fn record_p220_classification(evidence_dir: &Path, facts: &P220Facts) -> String 
     terminal.token()
 }
 
-// Plan 219 historical note: the superseded terminal
+// Historical note: the superseded terminal
 // attribution and its typed-fact classifier (backed by the
-// removed production surface) are replaced by the Plan 220 P220
+// removed production surface) are replaced by the P220
 // module above (D220-1..D220-9). The old attribution is retained
 // history only and MUST NOT feed any classifier.
 
-/// Plan 199 §A.2 bootstrap-only probe. It runs before either public Java
+/// Bootstrap-only probe. It runs before either public Java
 /// helper is started, breaking the otherwise circular dependency where a
 /// one-hop public client waits for the publication router while the router
 /// waits for that client to become ready.
 ///
-/// Plan 200 §B extends this probe with **positive post-bootstrap proof**
+/// Extends this probe with **positive post-bootstrap proof**
 /// that the receiving Java main NetDB can serve the peer RouterInfo
 /// through an ordinary `DatabaseLookup` round-trip in both
 /// directions. The bootstrap submission alone is no longer considered
@@ -3375,7 +3377,7 @@ async fn bootstrap_java_router_peers() {
         .expect("read publication RouterInfo");
     let service_ri =
         std::fs::read(env_path("JAVA_SERVICE_ROUTER_INFO")).expect("read service RouterInfo");
-    // Plan 201 Branch C/D corrective — Router C is the tunnel participant
+    // Branch C/D corrective — Router C is the tunnel participant
     // that stock Java needs to build 1-hop client tunnels.
     let tunnel_participant_ri = std::fs::read(env_path("JAVA_TUNNEL_PARTICIPANT_ROUTER_INFO"))
         .expect("read tunnel-participant RouterInfo");
@@ -3491,7 +3493,7 @@ async fn bootstrap_java_router_peers() {
         .dial(service_target, DIAL_TIMEOUT, &CancellationToken::new())
         .await
         .expect("bootstrap service session");
-    // Plan 201 Branch C/D corrective — also dial Router C.
+    // Branch C/D corrective — also dial Router C.
     handle
         .dial(
             tunnel_participant_target,
@@ -3510,7 +3512,7 @@ async fn bootstrap_java_router_peers() {
         &publication_ri,
         0x51A7_1202,
     );
-    // Plan 201 Branch C/D corrective — send A's and B's RouterInfo to C,
+    // Branch C/D corrective — send A's and B's RouterInfo to C,
     // and C's RouterInfo to A and B. Router C is a tunnel participant
     // (not floodfill) but still needs to know A and B for tunnel builds.
     let c_to_a_wire = database_store_router_info_wire(
@@ -3556,8 +3558,7 @@ async fn bootstrap_java_router_peers() {
         "ordinary-authenticated-i2np-databasestore-three-routers",
     );
 
-    // Plan 200 §B + Plan 201 Branch C/D — post-bootstrap positive lookup
-    // proof in all directions. We use the i2pr-side RouterHash as the
+    // + post-bootstrap positive lookup proof in all directions. We use the i2pr-side RouterHash as the
     // lookup requester (`from`) so the responder knows where to send
     // the reply. Direct delivery (`reply_tunnel_id = None`) keeps the
     // probe on the existing authenticated session.
@@ -3607,9 +3608,9 @@ async fn bootstrap_java_router_peers() {
     )
     .await;
 
-    // Plan 200 §11 — terminal classification. The bootstrap probe
+    // Terminal classification. The bootstrap probe
     // itself only reaches the A/B/C main-NetDB bootstrap boundary; the
-    // C..H phases are recorded as blocked until Plan 201 (or this
+    // C..H phases are recorded as blocked until a later lane (or this
     // run's destination/Streaming driver) proves them.
     record_p200_classification(
         &evidence_dir,
@@ -3871,7 +3872,7 @@ async fn accept_inbound_syn_response(
     if streaming.listener_backlog(0) < 1 {
         return None;
     }
-    let inbound_id = streaming.accept(0).expect("accept inbound SYN");
+    let inbound_id = streaming.accept(0, wall_ms()).expect("accept inbound SYN");
     let (peer_bytes, peer_key, inbound_local, inbound_remote) = {
         let inbound = streaming
             .get_connection(inbound_id)
@@ -4036,7 +4037,7 @@ async fn pump_until_streaming_with_state<F>(
     }
 }
 
-/// Plan 199 §A.3-A.4 — full destination message plane against the
+/// A.4 — full destination message plane against the
 /// exact-pinned Java reference. The same wire as the i2pd driver,
 /// only the reference identifier + the SAM PRIV/PUB distinction differ.
 #[tokio::test]
@@ -4078,7 +4079,7 @@ async fn destination_message_plane_against_java() {
     assert!(!config.ssu2.advertise);
     append_evidence(&evidence_dir, "daemon-strict-profile", "true");
 
-    // ---- Plan 194 §5.1 authenticated transport ----------------------------
+    // ---- Authenticated transport ----------------------------
     let java_ri_bytes = std::fs::read(&java_ri_path).expect("read java router.info");
     let (java_hash, java_ssu2) =
         verify_reference_router_info(&java_ri_bytes).expect("verify java RouterInfo");
@@ -4207,7 +4208,7 @@ async fn destination_message_plane_against_java() {
         &handle.snapshot().sessions_established.to_string(),
     );
 
-    // Plan 199 §A.2 — give the two stock Java RouterContexts each other's
+    // Give the two stock Java RouterContexts each other's
     // signed RouterInfo through ordinary authenticated I2NP. This is the
     // only bootstrap bridge: no Java NetDB insertion, VMComm, reflection,
     // fabricated files, or public reseed is involved.
@@ -4258,7 +4259,7 @@ async fn destination_message_plane_against_java() {
     // diagnostic compatibility surface only and is not used for these rows.
     let mut reference_control = ReferenceControl::connect(reference_control_endpoint).await;
     assert_eq!(reference_control.command("PING").await, "PONG");
-    // Plan 200 §A.2 — `REPORT_STATUS` is the explicit bounded helper
+    // `REPORT_STATUS` is the explicit bounded helper
     // status command. Asserts ONLY helper-local facts.
     let status_line = reference_control.command("REPORT_STATUS").await;
     assert!(
@@ -4439,7 +4440,7 @@ async fn destination_message_plane_against_java() {
     let outbound_slot = match outbound_slot {
         Some(slot) => slot,
         None => {
-            // Plan 194 §11 stop: Java accepted both builds (transit
+            // Stop: Java accepted both builds (transit
             // log evidence) but emitted no consumable
             // ShortTunnelBuildReply within the bounded window. Mark
             // every install-dependent row with stop provenance; the
@@ -4464,7 +4465,7 @@ async fn destination_message_plane_against_java() {
                     "Plan 194 §11 stop: java outbound build never installed (installed_ob={pump_installed_ob} kind_reply={pump_kind_reply})"
                 ),
             );
-            // Plan 220 — even on the install-stalled stop path,
+            // Even on the install-stalled stop path,
             // emit exactly one `p220-classification` row. The
             // authoritative epoch was never reached, so it is
             // honestly a HASH-stage observability gap, never a
@@ -4474,13 +4475,13 @@ async fn destination_message_plane_against_java() {
                 &p220_bytes_to_hex(java_hash.as_bytes()),
                 "authoritative-epoch-never-reached-install-stalled",
             );
-            // Plan 222 — every run emits exactly one P222 terminal. A
+            // Every run emits exactly one P222 terminal. A
             // pre-epoch stop cannot prove selector equivalence.
             record_p222_early_stop_gap(
                 &evidence_dir,
                 "authoritative-epoch-never-reached-install-stalled",
             );
-            // Plan 224 — every run emits exactly one P224 terminal. A
+            // Every run emits exactly one P224 terminal. A
             // pre-epoch stop has no P224 snapshot, so the terminal is
             // honestly the lookup-path observability gap.
             record_p224_early_stop_gap(
@@ -4546,7 +4547,7 @@ async fn destination_message_plane_against_java() {
     let destination_outbound =
         DestinationOutboundRole::from_role(gateway_role, wall_ms() + 600_000);
 
-    // ---- Plan 194 §5.3 remote Standard LeaseSet2 lookup ------------------
+    // ---- Remote Standard LeaseSet2 lookup ------------------
     let routing_key = i2pr_netdb::router_hash_from_destination(reference_hash);
     let local_receive_for_lookup = receive_ids[0];
     let reply_path = reply_path_for_inbound_route(coord.registry(), local_receive_for_lookup)
@@ -4571,7 +4572,7 @@ async fn destination_message_plane_against_java() {
     let (lookup_id, action) = dest
         .begin_lease_lookup(reference_hash, &routing_key, reply_path)
         .expect("lease lookup send");
-    // Plan 201 §G — emit the Branch G observation snapshot the
+    // Emit the Branch G observation snapshot the
     // daemon-owned destination coordinator just advanced during
     // `begin_lease_lookup`. The recorded counter snapshot lets the
     // harness attribute any later lookup failure to a specific
@@ -4673,7 +4674,7 @@ async fn destination_message_plane_against_java() {
         {
             LeaseStoreIngestOutcome::Completed { summary, .. } => {
                 lease_summary = Some(summary);
-                // Plan 201 §G — the LS2 lookup completed cleanly. Emit
+                // The LS2 lookup completed cleanly. Emit
                 // the post-ingest Branch G counter snapshot so a
                 // subsequent diagnostic row can prove the lookup
                 // traversed every documented boundary.
@@ -4744,7 +4745,7 @@ async fn destination_message_plane_against_java() {
                     ),
                 );
             }
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -4758,13 +4759,13 @@ async fn destination_message_plane_against_java() {
     let summary = if let Some(s) = lease_summary {
         s
     } else {
-        // Plan 194 §11 stop: Java accepted the build, the outbound
+        // Stop: Java accepted the build, the outbound
         // tunnel sent the DatabaseLookup, but the reference LS2
         // never resolved on the inbound tunnel. The public Java client
         // session is ready and its client-specific LS2 is locally present,
         // but the exact-pinned Java router did not make that LS2 visible in
         // the distinct publication router's main NetDB. This is the first
-        // Plan 199 publication boundary; the harness records every
+        // Publication boundary; the harness records every
         // install-dependent + delivery-dependent row as `blocked` with
         // this stop provenance.
         assert!(dest.note_direct_transport_attempt().is_err());
@@ -4788,7 +4789,7 @@ async fn destination_message_plane_against_java() {
                 DATAGRAM_WAIT.as_secs()
             ),
         );
-        // Plan 220 — emit the `p220-classification`
+        // Emit the `p220-classification`
         // observability gap even on the lease-store-stalled stop
         // path. The authoritative epoch was never reached, so no
         // Java-state observation exists to attribute (`java_hash`
@@ -4798,13 +4799,13 @@ async fn destination_message_plane_against_java() {
             &p220_bytes_to_hex(java_hash.as_bytes()),
             "authoritative-epoch-never-reached-lease-stalled",
         );
-        // Plan 222 — every run emits exactly one P222 terminal. A
+        // Every run emits exactly one P222 terminal. A
         // pre-epoch stop yields the pre-epoch observability gap.
         record_p222_early_stop_gap(
             &evidence_dir,
             "authoritative-epoch-never-reached-lease-stalled",
         );
-        // Plan 224 — every run emits exactly one P224 terminal. A
+        // Every run emits exactly one P224 terminal. A
         // pre-epoch stop has no P224 snapshot, so the terminal is
         // honestly the lookup-path observability gap.
         record_p224_early_stop_gap(
@@ -4831,13 +4832,13 @@ async fn destination_message_plane_against_java() {
         let _ = scope.shutdown().await;
         return;
     };
-    // Plan 217 §6.A — once an installed outbound role has been
+    // Once an installed outbound role has been
     // transferred out of `coord.registry_mut()` (the
     // `DestinationOutboundRole::from_role` move above), the registry
     // must report `outbound_len() == 0` for that slot. The previous
     // duplicate block asserted the registry still owned it and ran a
     // second `remove_outbound` against the same slot; that regression
-    // was the source of the Plan 216 panic.
+    // was the source of the panic.
     assert_eq!(
         coord.registry().outbound_len(),
         0,
@@ -4866,12 +4867,12 @@ async fn destination_message_plane_against_java() {
         ),
     );
 
-    // ---- Plan 194 §5.4(b) local Standard LeaseSet2 publication ------------
+    // ---- (B) local Standard LeaseSet2 publication ------------
     let mut identity_rng = OsRng;
     let local_identity =
         DestinationIdentity::generate(&mut identity_rng).expect("destination identity");
     let tunnel_expires = wall_secs() + 600;
-    // Plan 232 WP A/B1 — route-derived lease: gateway + gateway tunnel come
+    // Route-derived lease: gateway + gateway tunnel come
     // from the installed inbound route, never from the publication target.
     // Router B (`java_hash`) stays the NetDB publication target; Router A
     // (`service_hash`) is the inbound tunnel gateway proven in-registry.
@@ -4976,7 +4977,7 @@ async fn destination_message_plane_against_java() {
         &format!("cells={}", pub_proof.cell_count),
     );
 
-    // ---- Plan 194 §5.4(c) outbound ECIES/Garlic + tunnel delivery ---------
+    // ---- (C) outbound ECIES/Garlic + tunnel delivery ---------
     let mut routing = DestinationRouting::new(DestinationRoutingConfig::balanced());
     let cached = dest
         .lease_store()
@@ -5038,7 +5039,7 @@ async fn destination_message_plane_against_java() {
     );
 
     let received = reference_control.wait_raw(DATAGRAM_WAIT).await;
-    // Plan 220 WP G — directionally correct dispatch evidence. The
+    // Directionally correct dispatch evidence. The
     // forward i2pr→Java receipt below MUST NOT satisfy any reverse
     // observation; it only fills the forward fact.
     let mut p220_forward_received = false;
@@ -5072,7 +5073,7 @@ async fn destination_message_plane_against_java() {
         );
     }
 
-    // ---- Plan 220 §7 authoritative observation ---------------------------
+    // ---- Authoritative observation ---------------------------
     // Fresh A-view-of-B / PeerManager / selector queries at the
     // post-driver-bootstrap / pre-reverse-send epoch, taken by the
     // driver itself after its own A/B RouterInfo bootstrap (which
@@ -5103,7 +5104,7 @@ async fn destination_message_plane_against_java() {
     .await;
     p220_facts.forward_i2pr_to_java_received = P220Observed::Known(p220_forward_received);
 
-    // ---- Plan 222 WP B — exact client-lookup preflight --------------------
+    // ---- Exact client-lookup preflight --------------------
     // Helper source Destination hash is the client DBID (`fromLocalDest`
     // / client DBID used by OCMOSJ). The target is the i2pr destination
     // hash the reverse lookup must resolve. Both travel as exact 32-byte
@@ -5135,7 +5136,7 @@ async fn destination_message_plane_against_java() {
         ),
     };
 
-    // ---- Plan 224 WP B/C — pre-send lookup-path snapshots ------------------
+    // ---- Pre-send lookup-path snapshots ------------------
     // Router-B main-NetDB state first (the mandatory gate before any
     // search-path attribution), then the Router-A helper client-subDB
     // state, both at the exact tracked-send target hash. Read-only
@@ -5169,7 +5170,7 @@ async fn destination_message_plane_against_java() {
     let p224_target_b64 = p224_collect_hash_b64(diag_a_port, &reverse_lookup_target_hex).await;
     let p224_router_b_b64 = p224_collect_hash_b64(diag_a_port, &rust_b_hex).await;
     let p224_helper_b64 = p224_collect_hash_b64(diag_a_port, &helper_client_dbid_hex).await;
-    // Plan 225 — InboundMessageDistributor logs the helper as its b32.i2p
+    // InboundMessageDistributor logs the helper as its b32.i2p
     // hostname, not as Hash.toBase64(). Ask the same read-only Java control
     // surface for the exact Base32 rendering; never guess it in Rust.
     let p225_helper_b32 = p225_collect_hash_b32(diag_a_port, &helper_client_dbid_hex).await;
@@ -5188,7 +5189,7 @@ async fn destination_message_plane_against_java() {
         ),
     );
 
-    // Plan 225 — prove the exact lookup logger levels are effective in both
+    // Prove the exact lookup logger levels are effective in both
     // running Java LogManagers before the tracked send. A config file on
     // disk alone is not sufficient to make log absence authoritative.
     let p225_logger_a = p225_collect_logger_config(diag_a_port).await;
@@ -5204,8 +5205,8 @@ async fn destination_message_plane_against_java() {
         p225_logger_b.as_ref(),
     );
 
-    // ---- Plan 194 §5.4(c) inbound reply via real inbound tunnel ----------
-    // Plan 222 WP C/E — tracked helper send using the public
+    // ---- (C) inbound reply via real inbound tunnel ----------
+    // Tracked helper send using the public
     // listener-enabled long `sendMessage`. Legacy `send_raw()` remains
     // for historical tests; the P222 reverse path uses `SEND_TRACKED`.
     let local_b64 = i2pr_api::sam::base64::encode(
@@ -5214,7 +5215,7 @@ async fn destination_message_plane_against_java() {
             .encode_to_vec(65535)
             .expect("encode dest"),
     );
-    // Plan 223 WP B — exact Rust Destination facts for the same bytes
+    // Exact Rust Destination facts for the same bytes
     // the reverse send will use. No inference from source alone; the
     // helper + router Java parses below must match these exactly.
     let p223_rust_dest = {
@@ -5247,7 +5248,7 @@ async fn destination_message_plane_against_java() {
         &helper_client_dbid_hex,
     )
     .await;
-    // ---- Plan 231 WP A — reverse-epoch contract + pre-send snapshots ---
+    // ---- Reverse-epoch contract + pre-send snapshots ---
     // The single tracked reverse payload correlates from Java A's
     // outbound client tunnel through C to the selected lease gateway
     // and i2pr's exact inbound tunnel. All pre-send observations are
@@ -5296,8 +5297,8 @@ async fn destination_message_plane_against_java() {
     let p231_a_client_ob_pre =
         p231_collect_client_outbound(diag_a_port, &helper_client_dbid_hex).await;
     // Prove the exact one-hop outbound client tunnel through C is
-    // still installed at the reverse epoch (Plan 230 P227 gate
-    // re-queried at the pre-send instant, not reused from setup).
+    // still installed at the reverse epoch (the gate is re-queried at
+    // the pre-send instant, not reused from setup).
     let p231_a_tunnels_pre =
         if p227_is_hex64(&helper_client_dbid_hex) && p227_is_hex64(&p231_router_c_hex) {
             p227_collect_tunnels(diag_a_port, &helper_client_dbid_hex, &p231_router_c_hex).await
@@ -5379,7 +5380,7 @@ async fn destination_message_plane_against_java() {
     let p231_no_ibgw_corr_pre = p231_target_log_dir_pre.as_ref().and_then(|dir| {
         p231_count_marker_with_id_in_log_dir(dir, "no matching IBGW for id", &p231_lease_id_text)
     });
-    // Plan 232 §9 — corrected-route preflight before SEND_TRACKED: the
+    // Corrected-route preflight before SEND_TRACKED: the
     // published local LS2 gateway/tunnel must equal the installed inbound
     // route, and the router identified by the actual advertised lease
     // (never a hard-coded role) must expose the exact IBGW.
@@ -5412,7 +5413,7 @@ async fn destination_message_plane_against_java() {
         );
     }
     p220_facts.reverse_java_send_admitted = P220Observed::Known(reverse_admitted);
-    // Plan 231 WP B: the isolated target-send epoch closes the moment
+    // The isolated target-send epoch closes the moment
     // the tracked send returns (ACCEPTED was emitted after the inline
     // dispatch call returned). A post-send-immediate gateway snapshot
     // bounds any enqueue attribution to this micro-epoch.
@@ -5443,11 +5444,11 @@ async fn destination_message_plane_against_java() {
         .bind_destination_hash(local_identity.id(), local_dest_hash)
         .expect("bind destination hash");
     let mut inbound_payload: Option<Vec<u8>> = None;
-    // Plan 220 WP G — reverse-direction TunnelData observation is
+    // Reverse-direction TunnelData observation is
     // tracked independently of the forward receipt above.
     let mut p220_tunneldata_observed = false;
     let mut reply_pump_error = 0u64;
-    // Plan 222 WP E — preserve the 45-second delivery window exactly.
+    // Preserve the 45-second delivery window exactly.
     // The reverse-send flow runs the existing i2pr inbound pump for
     // exactly the existing `DATAGRAM_WAIT` duration, polls
     // `SEND_STATUS nonce` during the window without delaying the pump
@@ -5460,7 +5461,7 @@ async fn destination_message_plane_against_java() {
     let mut last_status_poll = tokio::time::Instant::now()
         .checked_sub(Duration::from_secs(10))
         .unwrap_or_else(tokio::time::Instant::now);
-    // Plan 231 WP E — bounded per-stage counters for the reverse
+    // Bounded per-stage counters for the reverse
     // epoch. Every TunnelData cell is attributed by tunnel id against
     // the exact owned inbound tunnel receive id; unrelated cells are
     // context only and never satisfy target progress. Silent
@@ -5602,7 +5603,7 @@ async fn destination_message_plane_against_java() {
         );
         if let Some(queued) = dispatcher.pop_payload(local_identity.id()) {
             p231_queue_hits_expected += 1;
-            // Plan 192: parse both the 9-byte short-transport Data
+            // Parse both the 9-byte short-transport Data
             // envelope and the I2CP-style Data body Java writes
             // inside its Garlic clove. Undecodable queue hits are
             // counted, never panicked: only a digest match passes.
@@ -5629,8 +5630,8 @@ async fn destination_message_plane_against_java() {
     }
     if let Some(reply) = inbound_payload.clone() {
         // The pass still requires byte-exact equality; a decodable
-        // mismatch is recorded (never panicked) so Plan 231 can
-        // classify PAYLOAD-MISMATCH instead of aborting the run.
+        // mismatch is recorded (never panicked) so the classifier can
+        // report PAYLOAD-MISMATCH instead of aborting the run.
         if reply == app_back {
             append_evidence(
                 &evidence_dir,
@@ -5667,7 +5668,7 @@ async fn destination_message_plane_against_java() {
         .as_ref()
         .is_some_and(|reply| reply == app_back);
 
-    // Plan 222 WP E — status-only polling extension. If no decisive
+    // Status-only polling extension. If no decisive
     // status has arrived, continue status-only polling until 70 seconds
     // from the tracked-send start. Do not resume or extend the i2pr
     // payload acceptance window after 45 seconds.
@@ -5751,7 +5752,7 @@ async fn destination_message_plane_against_java() {
     assert_eq!(final_snapshot.pending_inbound, 0);
     assert_eq!(final_snapshot.active_sessions, 0);
     append_evidence(&evidence_dir, "shutdown-baseline", "true");
-    // Plan 220 §11 — fill the dispatch-epoch facts and emit exactly
+    // Fill the dispatch-epoch facts and emit exactly
     // one `p220-classification` row. The reverse payload outcome is
     // keyed ONLY on the reverse pump above: forward
     // `reference-received` MUST NOT satisfy it (D220-7).
@@ -5762,7 +5763,7 @@ async fn destination_message_plane_against_java() {
             .is_some_and(|reply| reply == app_back),
     );
     let _ = record_p220_classification(&evidence_dir, &p220_facts);
-    // Plan 222 WP F/H — status-to-fact mapping and exactly one P222
+    // Status-to-fact mapping and exactly one P222
     // terminal per run. ACCEPTED alone does not pass client-NetDB; no
     // listener status is synthesized; missing callbacks stay Unknown;
     // the 70-second diagnostic deadline cannot alter the frozen
@@ -5804,7 +5805,7 @@ async fn destination_message_plane_against_java() {
         tracked.as_ref(),
         &reverse_sha256,
     );
-    // Plan 223 WP B/C/G — exact Destination + branch discriminator and
+    // Exact Destination + branch discriminator and
     // exactly one P223 final terminal. Pre-send Java observations were
     // taken above; refresh the branch post-send only when status 17
     // persists so the C1–C3 intersection reflects the failure epoch.
@@ -5867,7 +5868,7 @@ async fn destination_message_plane_against_java() {
         p223_branch_presend.as_ref()
     };
     record_p223_branch(&evidence_dir, p223_branch_ref);
-    // Decision table (§13 G1–G7).
+    // Decision table (G1–G7).
     let p223_terminal = if frozen_payload_45s {
         P223Terminal::ReverseDeliveryPassed
     } else if status_17 {
@@ -5893,7 +5894,7 @@ async fn destination_message_plane_against_java() {
             Some(_) => P223Terminal::Status17PersistsUnknown,
         }
     } else if !p222_status_events.is_empty() {
-        // Status 17 disappeared but another terminal appears (§13 G6).
+        // Status 17 disappeared but another terminal appears (G6).
         // Contradiction check: Java reports type-0 + selected X25519 yet
         // status 17 would have been G7; here status is non-17, so record
         // the next boundary honestly without a second corrective.
@@ -5940,13 +5941,13 @@ async fn destination_message_plane_against_java() {
         )
     };
     let _ = record_p223_classification(&evidence_dir, p223_terminal, &p223_detail);
-    // Plan 224 WP C/D — post-send lookup trace, post snapshots, terminal.
+    // Post-send lookup trace, post snapshots, terminal.
     // The frozen 45-second results above are inputs now, never
     // recomputed: trace collection MUST NOT retroactively change the
-    // payload row (Plan 224 §15 item 22). Scratch Java logs are read
+    // payload row. Scratch Java logs are read
     // with fixed-substring matching only; only typed booleans reach
-    // evidence (Plan 224 §8.1: raw lines may carry reply key/tag
-    // material and stay scratch-only).
+    // evidence (raw lines may carry reply key/tag material and stay
+    // scratch-only).
     let p224_a_log_dir: Option<PathBuf> = std::env::var("JAVA_A_LOG_DIR").ok().map(PathBuf::from);
     let p224_b_log_dir: Option<PathBuf> = std::env::var("JAVA_B_LOG_DIR").ok().map(PathBuf::from);
     if p224_a_log_dir.is_none() || p224_b_log_dir.is_none() {
@@ -6076,7 +6077,7 @@ async fn destination_message_plane_against_java() {
         p224_trace.reply_encryption_error_seen,
         p224_trace.observable,
     );
-    // Plan 226 — exact target-job attribution is a separate corrective
+    // Exact target-job attribution is a separate corrective
     // surface. The baseline run is allowed to prove only the historical
     // shared-/24 skip; the distinct run consumes that proof and then
     // classifies the next independently observed boundary.
@@ -6124,7 +6125,7 @@ async fn destination_message_plane_against_java() {
         )
     };
     record_p226_classification(&evidence_dir, &p226_terminal, &p226_trace);
-    // Plan 227 — explicit one-hop corrective terminal. The shell has already
+    // Explicit one-hop corrective terminal. The shell has already
     // proven Router-C eligibility and installed one-hop pools before the
     // counted driver; the driver re-queries the same read-only diagnostics
     // at its post-bootstrap epoch and emits exactly one authoritative
@@ -6199,7 +6200,7 @@ async fn destination_message_plane_against_java() {
         frozen_payload_45s,
     );
     record_p227_classification(&evidence_dir, &p227_terminal);
-    // ---- Plan 231 WP B/C/D/E/F — post-window attribution ----------------
+    // ---- Post-window attribution ----------------
     // Post-`ACCEPTED` tunnel-dispatch attribution across the exact
     // stage chain: Java A outbound gateway / enqueue (isolated
     // pre-vs-post-immediate epoch) -> Router C one-hop outbound
@@ -6606,12 +6607,12 @@ async fn destination_message_plane_against_java() {
                 .collect::<Vec<_>>(),
         ),
     );
-    // Plan 232 §9 — corrected-route reverse outcome on the same epoch.
+    // Corrected-route reverse outcome on the same epoch.
     // Parity is proven by construction above (the lease came from the
     // installed route and the preflight asserted it); the classifier
     // input reuses the frozen 45-second digest plus the tunnel-id
     // attributed pump counters so a new boundary is directly comparable
-    // to Plan 231.
+    // to the retained attribution epoch.
     let p232_parity_ok = p232_published_gateway_match && p232_published_tunnel_match;
     let p232_terminal = p232_classify_reverse(&P232ReverseInputs {
         parity_ok: p232_parity_ok,
@@ -6643,7 +6644,7 @@ async fn destination_message_plane_against_java() {
     let _ = PeerId::from_hash(java_hash);
 }
 
-/// Plan 220 — early-stop gap: the driver stopped before the
+/// Early-stop gap: the driver stopped before the
 /// authoritative epoch (install-stalled or lease-stalled), so no
 /// Java-state observation exists. Exactly one
 /// `p220-classification` row is still emitted so every run closes
@@ -6688,11 +6689,11 @@ fn record_p220_early_stop_gap(evidence_dir: &Path, rust_b_hash_hex: &str, reason
     let _ = record_p220_classification(evidence_dir, &facts);
 }
 
-// ---- Plan 222 — corrected client-NetDB/OCMOSJ narrowing --------------------
-// Plan 220's `SELECTOR Known(pass)` row used the raw target hash and
+// ---- Corrected client-NetDB/OCMOSJ narrowing --------------------
+// The `SELECTOR Known(pass)` row used the raw target hash and
 // hard-coded N=3 through the main facade; it is retained as historical
-// evidence only. Plan 222 reproduces the exact client lookup (helper
-// client DBID + Java-derived routing key + effective
+// evidence only. The corrected lane reproduces the exact client lookup
+// (helper client DBID + Java-derived routing key + effective
 // `netdb.searchLimit` + EXTRA_PEERS width through the
 // production-equivalent selector overload) and correlates one reverse
 // helper send through the public nonce-bearing
@@ -6702,7 +6703,7 @@ fn record_p220_early_stop_gap(evidence_dir: &Path, rust_b_hash_hex: &str, reason
 // from the tracked-send start and MUST NOT retroactively change the
 // 45-second payload row.
 
-/// Plan 222 status-only observation deadline: 70 seconds from the
+/// Status-only observation deadline: 70 seconds from the
 /// tracked-send start. Rationale: Java default OCMOSJ overall timeout
 /// is 60 seconds; the 10-second margin is diagnostic scheduling
 /// tolerance; no Java timeout property is changed. The diagnostic
@@ -6714,7 +6715,7 @@ const P222_STATUS_OBSERVATION_DEADLINE: Duration = Duration::from_secs(70);
 /// Maximum tracked status events per nonce (helper + driver bound).
 const P222_MAX_TRACKED_EVENTS: usize = 16;
 
-/// Plan 222 tracked-send admission record from `TRACKED_SENT`.
+/// Tracked-send admission record from `TRACKED_SENT`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedSend {
     nonce: u64,
@@ -6722,7 +6723,7 @@ struct TrackedSend {
     digest: String,
 }
 
-/// Plan 222 ordered per-message status event.
+/// Ordered per-message status event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedStatusEvent {
     status: i32,
@@ -6841,7 +6842,7 @@ fn p222_parse_tracked_status(line: &str, expected_nonce: u64) -> Option<Vec<Trac
     Some(events)
 }
 
-/// Plan 222 exact client-lookup preflight observation from one
+/// Exact client-lookup preflight observation from one
 /// `P222-CLIENT-LOOKUP-PREFLIGHT` response.
 #[derive(Clone, Debug)]
 struct P222Preflight {
@@ -6911,7 +6912,7 @@ async fn p222_collect_preflight(
     p222_parse_preflight(&line)
 }
 
-/// Plan 222 terminal taxonomy. Exactly one terminal per run; no
+/// Terminal taxonomy. Exactly one terminal per run; no
 /// additional terminal strings may be invented during execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum P222Terminal {
@@ -6966,7 +6967,7 @@ impl P222Terminal {
     }
 }
 
-/// Plan 222 facts separate from frozen P220 facts.
+/// Facts separate from frozen P220 facts.
 #[derive(Clone, Debug)]
 struct P222Facts {
     selector_equivalent: P220Observed<bool>,
@@ -7267,7 +7268,7 @@ fn record_p222_classification(
     terminal.token().to_owned()
 }
 
-/// Plan 222 — early-stop gap before the authoritative epoch. A
+/// Early-stop gap before the authoritative epoch. A
 /// pre-epoch stop (install-stalled or lease-stalled) cannot prove
 /// selector equivalence; the terminal is the pre-epoch observability
 /// gap, never a root-cause attribution.
@@ -7292,7 +7293,7 @@ fn record_p222_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     );
 }
 
-/// Plan 223 WP B — exact Destination observation (Rust + Java).
+/// Exact Destination observation (Rust + Java).
 #[derive(Clone, Debug)]
 struct P223Dest {
     hash_hex: String,
@@ -7357,7 +7358,7 @@ fn p223_parse_router_dest_inspect(line: &str) -> Option<P223Dest> {
     p223_parse_dest_info(&with_prefix)
 }
 
-/// Plan 223 WP C — bounded status-17 branch discriminator.
+/// Bounded status-17 branch discriminator.
 #[derive(Clone, Debug)]
 struct P223Branch {
     observable: bool,
@@ -7436,7 +7437,7 @@ async fn p223_collect_branch(
     p223_parse_branch(&line)
 }
 
-/// Plan 223 pre-fix classifier (gate, not final terminal).
+/// Pre-fix classifier (gate, not final terminal).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P223Preflight {
     Confirmed,
@@ -7477,7 +7478,7 @@ fn p223_classify_preflight(
     }
 }
 
-/// Plan 223 final terminals (§5 post-corrective).
+/// Final terminals of the corrected lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P223Terminal {
     ReverseDeliveryPassed,
@@ -7625,7 +7626,7 @@ fn record_p223_classification(evidence_dir: &Path, terminal: P223Terminal, detai
     terminal.token().to_owned()
 }
 
-// ---- Plan 224 — NO_LEASESET lookup-path attribution ------------------------
+// ---- NO_LEASESET lookup-path attribution ------------------------
 // Pinned Java I2P 2.13.0 (`9134f808337b401e8e53c73734c81fab04280c9d`)
 // source authority:
 //
@@ -7633,23 +7634,23 @@ fn record_p223_classification(evidence_dir: &Path, terminal: P223Terminal, detai
 //   lookup failure to `STATUS_SEND_FAILURE_NO_LEASESET (21)` after a
 //   15-second `LS_LOOKUP_TIMEOUT`; status 21 proves only that no
 //   usable target LeaseSet reached the send path, not which stage
-//   failed (Plan 224 §3.1);
+//   failed;
 // - a client LS lookup runs `IterativeSearchJob` with the helper's
 //   outbound/inbound client tunnels and fails fast with
 //   `failed, no IB client tunnel to receive reply` or
 //   `skipped, no ratchet/elg support` when the reply path cannot
-//   form (Plan 224 §3.2);
+//   form;
 // - `HandleDatabaseLookupMessageJob` answers an LS DLM only from a
 //   main-NetDB LeaseSet with `getReceivedAsPublished() == true`,
 //   logging `We have the published LS <target>, answering query`
-//   (Plan 224 §3.3);
+//;
 // - an LS DSM arriving down a client tunnel is tagged
 //   `receivedBy=<client>` and routed into that exact client sub-DB,
 //   logging `Storing garlic LS down tunnel for: <target> sent to:
-//   <client>` (Plan 224 §3.4);
+//   <client>`;
 // - `InNetMessagePool` stores a matching DSM inline before the
 //   lookup-success reply job runs, so a store-vs-success scheduling
-//   race is NOT an authorized hypothesis (Plan 224 §3.5).
+//   race is NOT an authorized hypothesis.
 //
 // Attribution only: no production i2pr wire change, no Java
 // mutation, no topology/tunnel/selector/SAM change, no second
@@ -7662,7 +7663,7 @@ fn record_p223_classification(evidence_dir: &Path, terminal: P223Terminal, detai
 // emits bounded typed booleans/counts plus hashes — never raw log
 // lines, never session keys/tags, never payloads.
 
-/// Plan 224 Router-B main-NetDB LS snapshot from `P224-MAIN-LS`.
+/// Router-B main-NetDB LS snapshot from `P224-MAIN-LS`.
 #[derive(Clone, Debug)]
 struct P224MainLs {
     target_hash_hex: String,
@@ -7680,7 +7681,7 @@ struct P224MainLs {
     current: Option<bool>,
 }
 
-/// Plan 224 Router-A helper client-subDB LS snapshot from
+/// Router-A helper client-subDB LS snapshot from
 /// `P224-CLIENT-LS`.
 #[derive(Clone, Debug)]
 struct P224ClientLs {
@@ -7770,8 +7771,7 @@ fn p224_parse_main_ls(line: &str) -> Option<P224MainLs> {
 
 /// Parses `P224-EV kind=client-ls ...`. A main-DB fallback
 /// (`observable=false`) yields `None`: fallback snapshots are
-/// Unknown/invalid for Plan-224 client authority, never usable LS
-/// facts.
+/// Unknown/invalid for client authority, never usable LS facts.
 fn p224_parse_client_ls(line: &str) -> Option<P224ClientLs> {
     if !line.starts_with("P224-EV ") || !line.contains("kind=client-ls") {
         return None;
@@ -7878,7 +7878,7 @@ async fn p224_collect_hash_b64(diag_port: u16, hash_hex: &str) -> Option<String>
     p224_parse_hash_b64(&line, hash_hex)
 }
 
-/// Plan 225 — effective logger activation reported by the running pinned
+/// Effective logger activation reported by the running pinned
 /// Java LogManager. The file-level `logger.config` check remains useful as a
 /// provenance fact, but it is not sufficient to make a missing log line
 /// authoritative unless these exact class levels are also active in-process.
@@ -7970,7 +7970,7 @@ fn record_p225_logger_config(evidence_dir: &Path, label: &str, config: Option<&P
     }
 }
 
-/// Plan 224 sanitized lookup-trace facts (Plan 224 §9). Only
+/// Sanitized lookup-trace facts. Only
 /// exact-target-correlated booleans may be authoritative, except
 /// `reply_encryption_error_seen`, which is explicitly supporting-only
 /// (the pinned log token carries no target key).
@@ -8025,7 +8025,7 @@ struct P224LogScan {
     b_reply_enc_err: u64,
     a_isj_any: u64,
     b_dlm_any: u64,
-    // Plan 226 exact target-job facts. These are kept as bounded typed
+    // Exact target-job facts. These are kept as bounded typed
     // counters only; no log line or job identifier is exported verbatim.
     p226_target_job_ids: Vec<u64>,
     p226_target_job_id_overflow: bool,
@@ -8038,7 +8038,7 @@ struct P224LogScan {
     p226_peer_try_count: u64,
     p226_query_to_b: u64,
     p226_search_failed: u64,
-    // Plan 240 exact streaming-epoch facts. Bounded typed counters only;
+    // Exact streaming-epoch facts. Bounded typed counters only;
     // no log line or job identifier is exported verbatim.
     p240_target_new_isj_with_b_in_totry: u64,
     p240_negative_cached: u64,
@@ -8110,7 +8110,7 @@ fn p226_target_and_peer(line: &str, marker: &str, target_b64: &str, peer_b64: &s
 /// never regex); only bounded counts leave this function. Raw lines
 /// are never retained, never logged, never written to evidence: a
 /// `HandleDatabaseLookupMessageJob` INFO line can carry ephemeral
-/// reply key/tag material (Plan 224 §8.1), so even matched lines stay
+/// reply key/tag material, so even matched lines stay
 /// inside this function.
 fn p224_scan_log_dir(
     dir: &Path,
@@ -8182,7 +8182,7 @@ fn p224_scan_log_dir_with_b32(
         // ASCII (Base64 + English log scaffolding), so a non-UTF8
         // byte can never hide or forge a match.
         let text = String::from_utf8_lossy(&bytes);
-        // Plan 226 §A — identify the exact target ISJ job first. The
+        // Identify the exact target ISJ job first. The
         // second pass only attributes facts whose numeric getJobId()
         // prefix belongs to this bounded target set.
         for line in text.lines() {
@@ -8242,7 +8242,7 @@ fn p224_scan_log_dir_with_b32(
             if target_job(": ISJ for ") && line.contains(target_b64) && line.contains(" failed") {
                 scan.p226_search_failed += 1;
             }
-            // Plan 240 §7/§10/§8 — exact streaming-epoch facts bound to
+            // Exact streaming-epoch facts bound to
             // the target job set. `toTry` membership is proven only when
             // the exact-target `New ISJ` line carries the `toTry:` peer
             // list with Router B in it (B appears on that line only via
@@ -8358,7 +8358,7 @@ fn p224_build_trace(
     )
 }
 
-/// Plan 225 production wrapper. A successful client-tunnel attribution must
+/// Production wrapper. A successful client-tunnel attribution must
 /// have the exact JVM Base32 client label; when that diagnostic is unavailable,
 /// keep the complete lookup trace Unknown instead of falling back to a guessed
 /// or differently encoded client identifier.
@@ -8438,7 +8438,7 @@ fn p224_build_trace_common(
     // `ISJ try` records a candidate attempt. The pinned Java source emits
     // `Encrypted DLM for <target> to <peer>` immediately before handing the
     // encrypted query to the tunnel dispatcher; only that stronger line is a
-    // query-dispatch fact for Plan 225.
+    // query-dispatch fact.
     trace.query_to_b = scan_a.isj_encrypted_to_b > 0;
     trace.query_via_client_reply_tunnel = scan_a.isj_try_client_tunnel > 0;
     trace.no_ib_client_tunnel = scan_a.isj_no_ib > 0;
@@ -8453,7 +8453,7 @@ fn p224_build_trace_common(
     trace
 }
 
-/// Plan 226 exact target-job facts. `observable` is false unless the target
+/// Exact target-job facts. `observable` is false unless the target
 /// `New ISJ` line identifies exactly one bounded numeric job and both log
 /// scans remain within their existing caps.
 #[derive(Clone, Debug, Default)]
@@ -8690,7 +8690,7 @@ fn record_p226_classification(evidence_dir: &Path, terminal: &P226Terminal, trac
     );
 }
 
-// ---- Plan 227 — explicit one-hop client-tunnel corrective -----------------
+// ---- Explicit one-hop client-tunnel corrective -----------------
 // Reference-harness corrective only. No production protocol change. The raw
 // helper requests a genuine stock-Java one-hop inbound/outbound client tunnel
 // through controlled Router C via ordinary I2CP SessionConfig
@@ -9067,7 +9067,7 @@ fn record_p227_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     );
 }
 
-/// Verifies the targeted Plan-224 `logger.config` the harness writes
+/// Verifies the targeted `logger.config` the harness writes
 /// into each scratch router datadir before startup. The log dir is
 /// `<datadir>/logs`, so the config is its sibling. Requires the
 /// exact default level plus the three exact class scopes; any
@@ -9088,7 +9088,7 @@ fn p224_logger_config_installed(log_dir: &Path) -> bool {
         && text.contains("logger.record.net.i2p.router.tunnel.InboundMessageDistributor=INFO")
 }
 
-/// Plan 224 terminal taxonomy (Plan 224 §13). Exactly one terminal
+/// Terminal taxonomy. Exactly one terminal
 /// per authoritative attempt, in earliest-proven-failing-stage
 /// priority order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9146,10 +9146,10 @@ impl P224Terminal {
     }
 }
 
-/// Plan 225 terminal taxonomy. It mirrors the already-tested earliest-stage
-/// ordering from Plan 224, but has its own terminal namespace so the
-/// corrective's effective-observability result cannot be mistaken for the
-/// predecessor plan's closure row.
+/// Terminal taxonomy. It mirrors the already-tested earliest-stage
+/// ordering of the earlier lane, but has its own terminal namespace so
+/// the corrective's effective-observability result cannot be mistaken for
+/// the earlier lane's closure row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P225Terminal {
     AttributionBMainLsAbsent,
@@ -9254,7 +9254,7 @@ fn p224_b_answerable(snap: &P224MainLs) -> bool {
     snap.validated_present && snap.current == Some(true) && snap.received_as_published == Some(true)
 }
 
-/// Plan 224 terminal classifier (Plan 224 §13 D1–D11). Inputs are the
+/// Terminal classifier. Inputs are the
 /// pre/post Router-B main snapshots, the pre/post Router-A helper
 /// client snapshots, the sanitized exact-target trace, the
 /// nonce-correlated ordered status sequence, and the frozen 45-second
@@ -9415,7 +9415,7 @@ fn p224_classify(
         return P224Terminal::EvidenceContradictionNoLeasesetWithUsableClientLs;
     }
     // D9. Status 21 disappeared and another terminal status appears:
-    // a new boundary owned by a successor plan. ACCEPTED (1) alone
+    // a new boundary owned by a successor. ACCEPTED (1) alone
     // is admission, not a terminal; an empty sequence is Unknown.
     if !status_no_leaseset_21
         && ordered_statuses.iter().any(|s| *s != 1)
@@ -9637,7 +9637,7 @@ fn record_p225_classification(
     terminal.token().to_owned()
 }
 
-/// Plan 224 — pre-epoch stop before the authoritative epoch. No
+/// Pre-epoch stop before the authoritative epoch. No
 /// P224 snapshot exists, so the terminal is honestly the lookup-path
 /// observability gap, never a root-cause attribution.
 fn record_p224_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
@@ -9666,9 +9666,9 @@ fn record_p224_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     );
 }
 
-/// Plan 225 pre-epoch stop: no effective lookup-path observation exists, so
+/// Pre-epoch stop: no effective lookup-path observation exists, so
 /// the corrective emits its own honest gap terminal rather than inheriting a
-/// predecessor-plan row.
+/// predecessor's row.
 fn record_p225_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     append_evidence(
         evidence_dir,
@@ -9685,7 +9685,7 @@ fn record_p225_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     );
 }
 
-/// Plan 226 pre-epoch stop: the exact target-job topology correction
+/// Pre-epoch stop: the exact target-job topology correction
 /// cannot be attributed before the authoritative epoch exists. Emit the
 /// required trace and one honest terminal rather than allowing a partial
 /// run to masquerade as a baseline or corrected result.
@@ -9699,7 +9699,7 @@ fn record_p226_early_stop_gap(evidence_dir: &Path, reason: &'static str) {
     );
 }
 
-/// Plan 199 §A.5 — full Streaming matrix (Direction A + B) against
+/// Full Streaming matrix (Direction A + B) against
 /// the exact-pinned Java I2P 2.13.0 reference. Same wire as the i2pd
 /// first-family driver.
 #[tokio::test]
@@ -9731,7 +9731,7 @@ async fn streaming_through_java() {
     let evidence_dir = env_path("EVIDENCE_DIR");
     std::fs::create_dir_all(&evidence_dir).expect("evidence dir");
 
-    // Plan 217 §6.D — disjoint streaming namespace. These identifiers
+    // Disjoint streaming namespace. These identifiers
     // MUST NOT collide with the destination driver's namespace
     // (file-level OUTBOUND_/OBEP_/IBGW_ and message_ids 0x51A7_5xxx /
     // 0x51A7_6xxx). Stock Java rejects duplicate build/tunnel-id
@@ -9928,7 +9928,7 @@ async fn streaming_through_java() {
     // The SAM STREAM result remains diagnostic-only and is not used here.
     let mut stream_control = ReferenceControl::connect(reference_control_endpoint).await;
     assert_eq!(stream_control.command("PING").await, "PONG");
-    // Plan 200 §A.2 — explicit bounded helper status command.
+    // Explicit bounded helper status command.
     let status_line = stream_control.command("REPORT_STATUS").await;
     assert!(
         status_line.starts_with("STATUS "),
@@ -10175,7 +10175,7 @@ async fn streaming_through_java() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -10209,7 +10209,7 @@ async fn streaming_through_java() {
         DestinationIdentity::generate(&mut identity_rng).expect("destination identity");
     let registrations_in = coord.registrations(TunnelDirection::Inbound);
     let tunnel_expires = wall_secs() + 600;
-    // Plan 232 WP A/B2 — initial Streaming lease from the installed route.
+    // Initial Streaming lease from the installed route.
     let p232_stream_local = local_receive_for_lookup;
     let p232_stream_route = coord
         .registry()
@@ -10261,7 +10261,7 @@ async fn streaming_through_java() {
         &p232_stream_route,
         &lease_source,
     );
-    // Plan 235 §A — the route-derived Plan-232 prerequisites are already
+    // The route-derived prerequisites are already
     // asserted above. This bounded fact records the exact prerequisites that
     // the new response-boundary classifier is allowed to rely on; the shell
     // harness remains responsible for retaining the independent raw-
@@ -10347,30 +10347,29 @@ async fn streaming_through_java() {
     let mut streaming = StreamingManager::new(StreamingConfig::balanced());
     let accept_start = stream_control.command("START_ACCEPT").await;
     let java_accept_thread_started = accept_start == "STARTED";
-    // Plan 245 §5 — the helper now emits the 17-field
-    // `RESPONSE_STATS` line (Plan-237 eight fields plus seven new
+    // The helper now emits the 17-field
+    // `RESPONSE_STATS` line (the eight base fields plus seven new
     // bounded direct-attribution needles plus two logger-enabled
-    // flags). The Plan-245 parser widens the Plan-237 eight-field
-    // shape and feeds both Plan 237 and Plan 245 from the same
-    // snapshot. The Plan-237 standalone parser is kept for the
-    // eight-field legacy helper only; when the helper is the
-    // Plan-245 shape, `p237_parse_response_stats` returns `None`
-    // and the Plan-237 stats row shows the strict default
-    // (zero deltas, loggers disabled), which the Plan-237
-    // classifier reports as `P237-A-RESPONSE-OBSERVATION-NOT-
-    // ISOLATABLE` — exactly the contradiction guard Plan 237 §7
-    // requires.
+    // flags). The widened parser reads the eight-field shape and
+    // feeds both classifiers from the same snapshot. The
+    // eight-field standalone parser is kept for the legacy helper
+    // only; when the helper is the 17-field shape,
+    // `p237_parse_response_stats` returns `None` and the stats row
+    // shows the strict default (zero deltas, loggers disabled),
+    // which the streaming classifier reports as
+    // `P237-A-RESPONSE-OBSERVATION-NOT-ISOLATABLE` — exactly the
+    // contradiction guard the earlier rule requires.
     let p245_pre = stream_control.report_plan245_response_stats().await;
     let p237_pre = p245_pre.map(p237_stats_from_p245_stats);
-    // Plan 245 §5 — same RESPONSE_STATS snapshot, parsed into the
+    // Same RESPONSE_STATS snapshot, parsed into the
     // extended 17-field shape. The pre snapshot is taken before the
     // SYN; the post snapshot is taken after the frozen response
     // window (below). Both must be Option<…> so the classifier can
     // distinguish Unknown (parse failed / helper unreachable) from a
     // proven zero delta.
-    // Plan 238 §7 — baseline Router-A admission snapshot immediately
+    // Baseline Router-A admission snapshot immediately
     // before the Direction-A SYN. Router A is long-lived across the
-    // destination + streaming sub-runs (Plan 217 §6.D), so only the
+    // destination + streaming sub-runs, so only the
     // isolated-epoch delta attributes the SYN epoch; absolutes never
     // do. A missing/unreachable diagnostic port yields `None`
     // (Unknown), never a protocol fact.
@@ -10379,7 +10378,7 @@ async fn streaming_through_java() {
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
     let p238_pre = p238_collect_admission(p238_diag_port).await;
-    // Plan 239 §6 — baseline Router-A pre-dispatch snapshot immediately
+    // Baseline Router-A pre-dispatch snapshot immediately
     // before the Direction-A SYN. The helper process is fresh per counted
     // attempt and the lane is quiet for other client sends during the
     // epoch, so cumulative-counter deltas isolate the SYN epoch;
@@ -10388,7 +10387,7 @@ async fn streaming_through_java() {
     let p239_client_hex = p220_bytes_to_hex(reference_hash.as_bytes());
     let p239_target_hex = p220_bytes_to_hex(local_dest_hash.as_bytes());
     let p239_pre = p239_collect_dispatch(p238_diag_port, &p239_client_hex, &p239_target_hex).await;
-    // Plan 240 §5/§6 — pre-SYN Router-B readiness + streaming lookup
+    // Pre-SYN Router-B readiness + streaming lookup
     // context. Read-only; the class-scoped lookup loggers were installed
     // by the harness before router startup, so these snapshots prove the
     // exact pre-epoch state. A missing/unreachable diagnostic port
@@ -10401,7 +10400,7 @@ async fn streaming_through_java() {
     let p240_b_pre = p240_collect_router_b(p238_diag_port, &p240_router_b_hex).await;
     let p240_logger_a_pre = p225_collect_logger_config(p238_diag_port).await;
     let p240_logger_b_pre = p225_collect_logger_config(p240_diag_b_port).await;
-    // Plan 241 §5/§7/§8 — one-hop lane context. The shell starts the
+    // One-hop lane context. The shell starts the
     // corrected helper with explicit Router C only after the P241-A/B
     // gates pass and hard-fails on a non-one-hop helper profile, so
     // driver-reached plus valid env is the gate claim. The driver
@@ -10696,22 +10695,22 @@ async fn streaming_through_java() {
         p236_state,
     );
     record_p236_response_epoch(&evidence_dir, p236_state, p236_terminal);
-    // Plan 237 §6–§7 — second stock snapshot at the end of the frozen
+    // Second stock snapshot at the end of the frozen
     // response window; classify the earliest response stage from deltas.
     // The P235 response boundary (accept + surface + outbound admission)
     // is the retained prerequisite; P237 never classifies a response
-    // stage from the Plan-236 literal placeholders, `accept_returned`,
+    // stage from the literal placeholders, `accept_returned`,
     // or `socket_surface_ready` alone.
-    // Plan 245 §5 — the helper emits the 17-field shape; the
-    // Plan-245 parser feeds both the Plan-237 eight-field extract
-    // (via `p237_stats_from_p245_stats`) and the Plan-245 fields.
+    // The helper emits the 17-field shape; the
+    // Parser feeds both the eight-field extract
+    // (via `p237_stats_from_p245_stats`) and the fields.
     let p245_post = stream_control.report_plan245_response_stats().await;
     let p237_post = p245_post.map(p237_stats_from_p245_stats);
-    // Plan 238 §7 — second Router-A admission snapshot at the end of
+    // Second Router-A admission snapshot at the end of
     // the frozen response window; the earliest D stage is classified
     // from the isolated-epoch delta (never absolutes).
     let p238_post = p238_collect_admission(p238_diag_port).await;
-    // Plan 239 §6 — second Router-A pre-dispatch snapshot at the end of
+    // Second Router-A pre-dispatch snapshot at the end of
     // the frozen 45 s response window. Deltas isolate the response
     // epoch; the helper stays fresh and the lane stays quiet.
     let p239_post = p239_collect_dispatch(p238_diag_port, &p239_client_hex, &p239_target_hex).await;
@@ -10724,7 +10723,7 @@ async fn streaming_through_java() {
                 | P235Terminal::JavaSocketSurfaceNotReady
                 | P235Terminal::I2prOutboundAdmissionFailed
         );
-    // Plan 238 §7 — Router-A D stages from real stock observations.
+    // Router-A D stages from real stock observations.
     // The P237 B/C ordering and the no-later-terminal-while-earlier-
     // Unknown rule are retained: a proven sendMessage with no Router-A
     // delta still stops at `P237-D-ROUTER-I2CP-NOT-OBSERVED`; a
@@ -10748,11 +10747,11 @@ async fn streaming_through_java() {
         &p237_router,
         p237_terminal,
     );
-    // Plan 239 §7–§8 — Router-A pre-dispatch attribution from the
-    // isolated-epoch P239 deltas. Admission (Plan 238 distribute delta)
+    // Router-A pre-dispatch attribution from the
+    // isolated-epoch P239 deltas. Admission
     // is a prerequisite; without it no D/E/F stage is claimed and the
     // epoch stays at the retained P237 boundary. The retained
-    // Plan-234/235/236/237/238 baselines and frozen windows stay intact;
+    // baselines and frozen windows stay intact;
     // this row is additive diagnostic attribution only.
     let p239_admission_proven = match (p238_pre, p238_post) {
         (Some(pre), Some(post)) => {
@@ -10773,7 +10772,7 @@ async fn streaming_through_java() {
         p239_post.clone(),
         p239_terminal,
     );
-    // Plan 240 §6–§11 — streaming-epoch target-LeaseSet lookup-failure
+    // Streaming-epoch target-LeaseSet lookup-failure
     // attribution. Reuses the retained P224/P225/P226 surfaces bound to
     // the exact streaming target job (helper DBID + target hash + ISJ job
     // ID). Stale destination-lane jobs carry a different target hash and
@@ -11006,7 +11005,7 @@ async fn streaming_through_java() {
     );
     let p240_terminal = p240_classify(&p240_inputs);
     record_p240_classification(&evidence_dir, p240_terminal, &p240_inputs, &p239_target_hex);
-    // Plan 241 §7/§8/§9 — one-hop lookup continuation. Re-record B-RI
+    // One-hop lookup continuation. Re-record B-RI
     // visibility at the post-epoch, re-query the authoritative client
     // pool at the lookup epoch (installed state may have churned since
     // the shell gate), then run the ordered P241 classifier. Exactly
@@ -11094,18 +11093,18 @@ async fn streaming_through_java() {
         &p241_inputs,
         &p239_target_hex,
     );
-    // Plan 244 §17 — continuous response attribution (read-only
-    // correlation of the retained Plan-237/238/239/240 observers in this
+    // Continuous response attribution (read-only
+    // correlation of the retained observers in this
     // same response epoch). No new probes, no timing/topology change:
     // every fact below was already collected above. The historical P236
     // token is never read here; the earliest missing same-epoch stage
     // governs. Recorded before the retained P236/P235/P234 lane stops
     // so the attribution survives whichever stop fires.
-    // Plan 245 §6/§8 — Stage A.0 construction-signal attribution runs
-    // BEFORE the retained Plan-244 chain. When direct construction is
-    // proven, the live driver resumes the Plan-244 chain (the same
+    // Stage A.0 construction-signal attribution runs BEFORE the
+    // retained chain. When direct construction is
+    // proven, the live driver resumes the chain (the same
     // `p244_stages` builder below); when direct construction is
-    // absent, the classifier emits a Plan-245-specific terminal
+    // absent, the classifier emits a Stage A.0-specific terminal
     // (e.g. `P245-B-WRITEDATA-SUPPRESSED` or
     // `P245-C-BUILDPACKET-OBSERVABILITY-GAP`) without claiming a Java
     // defect or authorizing a production i2pr change.
@@ -11119,7 +11118,7 @@ async fn streaming_through_java() {
         &p245_stage_a0,
         p245_terminal,
     );
-    // Plan 246 §5 — short polling cadence over the 2 s attribution
+    // Short polling cadence over the 2 s attribution
     // horizon. The polling window is observational only; it MUST NOT
     // shorten or replace the existing 45 s outer response window.
     // Cadence: 50 ms × 40 polls maximum; bounded sleep between polls.
@@ -11165,7 +11164,7 @@ async fn streaming_through_java() {
     // The polling loop runs at most 40 iterations × 50 ms = 2 s. The
     // outer response window stays unchanged; this loop is observation
     // only and exits as soon as the rolling classification reaches a
-    // Plan 246 terminal or the horizon ends.
+    // Terminal or the horizon ends.
     for _ in 0..p246_poll_max {
         tokio::time::sleep(std::time::Duration::from_millis(p246_poll_interval_ms)).await;
         polling_horizon_ms = polling_horizon_ms.saturating_add(p246_poll_interval_ms);
@@ -11178,9 +11177,9 @@ async fn streaming_through_java() {
             last_timer_snapshot = Some(snapshot);
         }
         // Track the second SchedulerReceived reschedule signal by
-        // watching the Plan-245 scheduler reschedule branch counter
-        // increment across the polling horizon. Plan-245 attribution
-        // owns the FIRST event; Plan-246 owns the second.
+        // watching the scheduler reschedule branch counter
+        // increment across the polling horizon. The earlier
+        // attribution owns the FIRST event; this one owns the second.
         let p245_reschedule_post = p245_post
             .map(|p| p.scheduler_reschedule_branch_log_count)
             .unwrap_or(0);
@@ -11239,7 +11238,7 @@ async fn streaming_through_java() {
         p246_terminal,
         observer_evicted,
     );
-    // Plan 244 §17 live correlation (begin).
+    // Live correlation (begin).
     let p244_direction_a = p234_terminal == P234Terminal::DirectionAEstablished
         && p235_terminal == P235Terminal::JavaStreamingPassed;
     let p244_binding = P244EpochBinding {
@@ -11260,16 +11259,15 @@ async fn streaming_through_java() {
     let p244_stage_a = P244StageA {
         isolatable: p244_a_isolatable,
         scheduler_delta: p244_a_deltas.scheduler_delta,
-        // Plan 245 §8 — when the direct construction signal
+        // When the direct construction signal
         // (`receiver_packet_built_delta > 0`) is proven, the
-        // retained Plan-244 retransmit-timer proxy `ack_delta`
-        // (which is conditional for ACK-only sequence-0 non-SYN
-        // packets) is overridden. The Plan-244 chain resumes
-        // downstream because direct construction is proven
-        // regardless of `Resend in`. Plan-244 §15 keeps the
-        // proxy interpretation as the documented one; the
-        // override is Plan-245-specific and the helper evidence
-        // key `p245-classification` carries the audit trail.
+        // retained retransmit-timer proxy `ack_delta` (which is
+        // conditional for ACK-only sequence-0 non-SYN packets) is
+        // overridden. The retained chain resumes downstream because
+        // direct construction is proven regardless of `Resend in`.
+        // The proxy interpretation stays the documented one; the
+        // override is specific to this observation and the helper
+        // evidence key `p245-classification` carries the audit trail.
         ack_delta: if let (Some(pre), Some(post)) = (p245_pre, p245_post) {
             let d = p245_deltas(&pre, &post);
             if d.receiver_packet_built_delta > 0 {
@@ -11356,7 +11354,7 @@ async fn streaming_through_java() {
         dispatch_outbound_observed: p244_dispatch_ok,
         // No live probe observes the Router-A outbound gateway, transit
         // processing, or the route-derived target IBGW for the reverse
-        // path in this lane; a successor owns those stages (§20). False
+        // path in this lane; a successor owns those stages. False
         // is Unknown here, and the classifier stops at the earliest
         // such stage only if lookup succeeds first (never live).
         outbound_gateway_enqueued: false,
@@ -11367,7 +11365,7 @@ async fn streaming_through_java() {
     // No live probe observes i2pr inbound for the reverse direction in
     // this lane (the P234 epoch counters measure Direction A). Stage F
     // is therefore unit-locked; reaching it live would stop at the
-    // first G terminal, and production change stays forbidden (§12).
+    // first G terminal, and production change stays forbidden.
     let p244_stage_f = P244StageF {
         expected_reverse_tunneldata: false,
         reverse_recovery_ok: false,
@@ -11391,7 +11389,7 @@ async fn streaming_through_java() {
         p244_terminal,
         &p241_client_hex,
     );
-    // Plan 244 §17 live correlation (end).
+    // Live correlation (end).
     if p236_terminal != P236Terminal::DirectionAEstablished {
         record_stop(
             &evidence_dir,
@@ -11919,7 +11917,7 @@ async fn streaming_through_java() {
     let fresh_expires = wall_secs() + 1800;
     let fresh_published = u32::try_from(wall_secs()).unwrap_or(u32::MAX);
     let fresh_registrations = coord.registrations(TunnelDirection::Inbound);
-    // Plan 232 WP A/B3 — refreshed Streaming lease revalidates the live
+    // Refreshed Streaming lease revalidates the live
     // installed route before rebuilding the LS2; never copy the previously
     // derived gateway across the long-running test.
     let p232_refresh_receive_ids = coord.registry().inbound_receive_ids();
@@ -12424,7 +12422,7 @@ async fn streaming_through_java() {
     assert_eq!(final_snapshot.pending_inbound, 0);
     assert_eq!(final_snapshot.active_sessions, 0);
     append_evidence(&evidence_dir, "shutdown-baseline", "true");
-    // Plan 232 §10 — the Streaming lane reached its end with
+    // The Streaming lane reached its end with
     // route-derived initial + refresh leases (both recorded above), so
     // the retained Streaming qualification rows are interpretable on
     // the corrected fixture. Second-family closure itself is a
@@ -12438,7 +12436,7 @@ async fn streaming_through_java() {
     let _ = PeerId::from_hash(java_hash);
 }
 
-/// Plan 197 — CI-fast regression proving the daemon-owned
+/// CI-fast regression proving the daemon-owned
 /// `verify_reference_router_info` path surfaces the typed
 /// `pq_capabilities()` for a Java I2P 2.13.0 SSU2 address that
 /// carries `pq=4,3`. The in-tree fixture is built from the
@@ -12527,7 +12525,7 @@ fn i2p_b64_encode(bytes: &[u8]) -> String {
     output
 }
 
-// ---- Plan 220 §19 unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the corrected diagnostic semantics. They
 // run in the ordinary workspace floor (no external environment).
 
@@ -12738,7 +12736,7 @@ fn p220_kv_parser_handles_quoted_capabilities() {
     assert!(p220_parse_kv("J219-EV kind=snapshot").is_empty());
 }
 
-// ---- Plan 222 WP J unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the corrected client-NetDB/OCMOSJ semantics.
 // They run in the ordinary workspace floor (no external environment).
 
@@ -12784,7 +12782,7 @@ fn p222_preflight_full() -> P222Preflight {
     }
 }
 
-/// Plan 222 §7 A2 — feeding only the old P220 selector observation into
+/// Feeding only the old P220 selector observation into
 /// the P222 classifier yields the selector-equivalence gap. The frozen
 /// P220 row (`selector_contains_b=true` from raw hash + N=3) directly
 /// satisfies no P222 terminal.
@@ -13125,7 +13123,7 @@ fn p222_status_deadline_cannot_alter_payload_outcome() {
     assert_ne!(facts.derive(), P222Terminal::ReverseDeliveryPassed);
 }
 
-/// Plan 222 terminal tokens are canonical and no extra terminal may be
+/// Terminal tokens are canonical and no extra terminal may be
 /// invented during execution.
 #[test]
 fn p222_terminal_tokens_are_canonical() {
@@ -13143,7 +13141,7 @@ fn p222_terminal_tokens_are_canonical() {
     );
 }
 
-// ---- Plan 224 unit rows (WP-F) --------------------------------------------
+// ---- Unit rows (WP-F) --------------------------------------------
 // Attribution-only classifier, snapshot parsers, and whitelist-only
 // log sanitizer. Every terminal below derives from an exact
 // fixed-string observation; no network, no Java, no timing.
@@ -13235,7 +13233,7 @@ fn p224_write_log_tree(
     logs_dir
 }
 
-/// Plan 224 §15.1 — the main-LS snapshot distinguishes raw absent
+/// The main-LS snapshot distinguishes raw absent
 /// from validated absent (raw store without a validated LeaseSet is
 /// not answerable, but it is a different stage than absence).
 #[test]
@@ -13281,7 +13279,7 @@ fn p224_main_snapshot_distinguishes_raw_absent_from_validated_absent() {
     );
 }
 
-/// Plan 224 §15.2 — the main-LS snapshot records
+/// The main-LS snapshot records
 /// received-as-published exactly (the pinned answerability flag).
 #[test]
 fn p224_main_snapshot_records_received_as_published() {
@@ -13302,7 +13300,7 @@ fn p224_main_snapshot_records_received_as_published() {
     assert!(!p224_b_answerable(&not_rap));
 }
 
-/// Plan 224 §15.3 — the client-LS snapshot rejects a main-DB
+/// The client-LS snapshot rejects a main-DB
 /// fallback: `observable=false` or a non-client facade never parses
 /// to usable client facts.
 #[test]
@@ -13323,7 +13321,7 @@ fn p224_client_snapshot_rejects_main_db_fallback() {
     assert!(present.client_db_resolved && present.client_db_is_client);
 }
 
-/// Plan 224 §15.4 — the LS2 snapshot exposes type/counts only, never
+/// The LS2 snapshot exposes type/counts only, never
 /// key bytes: every key-related field is a short numeric code.
 #[test]
 fn p224_ls2_snapshot_exposes_type_counts_only_not_key_bytes() {
@@ -13344,7 +13342,7 @@ fn p224_ls2_snapshot_exposes_type_counts_only_not_key_bytes() {
     assert!(snap.received_by_hex == "none" || p224_is_hex64(&snap.received_by_hex));
 }
 
-/// Plan 224 §15.5 — B absent maps to `B-MAIN-LS-ABSENT`.
+/// B absent maps to `B-MAIN-LS-ABSENT`.
 #[test]
 fn p224_b_absent_maps_to_absent_terminal() {
     let target = p224_test_target_hex();
@@ -13367,7 +13365,7 @@ fn p224_b_absent_maps_to_absent_terminal() {
     );
 }
 
-/// Plan 224 §15.6 — B invalid/stale maps correctly (validated
+/// B invalid/stale maps correctly (validated
 /// absent, current false, or current unknown while raw present).
 #[test]
 fn p224_b_invalid_or_stale_mapping() {
@@ -13419,7 +13417,7 @@ fn p224_b_invalid_or_stale_mapping() {
     );
 }
 
-/// Plan 224 §15.7 — B present but not received-as-published maps to
+/// B present but not received-as-published maps to
 /// not-query-answerable (pinned Java never answers from it).
 #[test]
 fn p224_b_present_but_not_published_maps_correctly() {
@@ -13455,7 +13453,7 @@ fn p224_b_present_but_not_published_maps_correctly() {
     }
 }
 
-/// Plan 224 §15.8 — B answerable + no inbound client tunnel maps
+/// B answerable + no inbound client tunnel maps
 /// correctly (and wins over the crypto terminal: earliest stage).
 #[test]
 fn p224_answerable_plus_no_inbound_tunnel_maps_correctly() {
@@ -13482,7 +13480,7 @@ fn p224_answerable_plus_no_inbound_tunnel_maps_correctly() {
     );
 }
 
-/// Plan 224 §15.9 — B answerable + no reply crypto maps correctly.
+/// B answerable + no reply crypto maps correctly.
 #[test]
 fn p224_answerable_plus_no_reply_crypto_maps_correctly() {
     let target = p224_test_target_hex();
@@ -13507,7 +13505,7 @@ fn p224_answerable_plus_no_reply_crypto_maps_correctly() {
     );
 }
 
-/// Plan 224 §15.10 — selector-contains-B alone never satisfies
+/// Selector-contains-B alone never satisfies
 /// `query_to_b`: only an exact-target ISJ try line carrying Router
 /// B's hash does. End-to-end through the fixed-substring sanitizer.
 #[test]
@@ -13575,7 +13573,7 @@ fn p224_selector_membership_alone_does_not_satisfy_query_to_b() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.11 — query-to-B true + B receive false maps to
+/// Query-to-B true + B receive false maps to
 /// lookup-not-received (B-side DLM logging proven live by an
 /// unrelated lookup, so the absence is delivery failure, not
 /// logging-off).
@@ -13656,7 +13654,7 @@ fn p224_query_to_b_without_b_receipt_maps_correctly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.12 — B answer true + A inbound false maps to
+/// B answer true + A inbound false maps to
 /// reply-not-observed (the non-target-specific encryption-error bit
 /// is supporting evidence only and never changes the terminal).
 #[test]
@@ -13719,7 +13717,7 @@ fn p224_b_answer_without_a_inbound_maps_to_reply_not_observed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.13 — A inbound true + client DB absent maps to the
+/// A inbound true + client DB absent maps to the
 /// store-path contradiction (never an assumed scheduling race: the
 /// pinned source stores the DSM inline before the reply job runs).
 #[test]
@@ -13783,7 +13781,7 @@ fn p224_a_inbound_but_client_db_absent_is_contradiction() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.14 — client DB present + status 21 maps to the
+/// Client DB present + status 21 maps to the
 /// usable-LS contradiction.
 #[test]
 fn p224_client_db_present_with_status21_is_contradiction() {
@@ -13809,8 +13807,8 @@ fn p224_client_db_present_with_status21_is_contradiction() {
     );
 }
 
-/// Plan 224 §15.15 — a status change away from 21 maps to
-/// NEXT-BOUNDARY (a successor plan owns the new boundary).
+/// A status change away from 21 maps to
+/// NEXT-BOUNDARY (a successor owns the new boundary).
 #[test]
 fn p224_status_change_maps_to_next_boundary() {
     let target = p224_test_target_hex();
@@ -13865,7 +13863,7 @@ fn p224_status_change_maps_to_next_boundary() {
     );
 }
 
-/// Plan 224 §15.16 — digest-matched reverse payload inside the
+/// Digest-matched reverse payload inside the
 /// frozen window maps to REVERSE-DELIVERY-PASSED first, regardless
 /// of snapshot/trace shape.
 #[test]
@@ -13890,7 +13888,7 @@ fn p224_payload_delivery_maps_to_passed() {
     );
 }
 
-/// Plan 224 §15.17 — a missing/unreadable log file yields the
+/// A missing/unreadable log file yields the
 /// observability gap, never false protocol facts.
 #[test]
 fn p224_missing_log_file_yields_gap_not_false_facts() {
@@ -13944,7 +13942,7 @@ fn p224_missing_log_file_yields_gap_not_false_facts() {
     assert!(!trace.observable);
 }
 
-/// Plan 224 §15.18 — the sanitizer never emits session key/tag
+/// The sanitizer never emits session key/tag
 /// material: a hostile reply-key line changes no fact, and the
 /// recorded evidence row carries only the whitelisted booleans.
 #[test]
@@ -13953,8 +13951,8 @@ fn p224_sanitizer_censors_session_key_material() {
     let target_b64 = p224_test_target_b64();
     let b_b64 = p224_test_b_b64();
     // Pinned `HandleDatabaseLookupMessageJob` INFO shape carries the
-    // ephemeral reply key and ratchet tag on one line (Plan 224
-    // §8.1). It must match no target fact and never reach evidence.
+    // ephemeral reply key and ratchet tag on one line. It must match no
+    // target fact and never reach evidence.
     let hostile_key = "deadbeefcafef00d0123456789abcdef0123456789abcdef0123456789abcdef";
     let hostile_tag = "session-tag-9f8e7d6c5b4a39281706f5e4d3c2b1a";
     let dir = p224_test_tmpdir("sanitizer-censors-keys");
@@ -14014,7 +14012,7 @@ fn p224_sanitizer_censors_session_key_material() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §9.3 — a target-only garlic-store line is not enough to
+/// A target-only garlic-store line is not enough to
 /// prove delivery to the helper client. The sanitizer requires the
 /// exact `sent to: <helper>` hash, preventing another client tunnel's
 /// DSM from being attributed to this lookup.
@@ -14058,7 +14056,7 @@ fn p224_client_tunnel_receipt_requires_exact_helper_hash() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.19 — the sanitizer emits only bounded typed facts:
+/// The sanitizer emits only bounded typed facts:
 /// the per-router file cap holds and every count is a plain integer.
 #[test]
 fn p224_sanitizer_emits_only_bounded_typed_facts() {
@@ -14087,7 +14085,7 @@ fn p224_sanitizer_emits_only_bounded_typed_facts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plan 224 §15.22 — the frozen 45-second result is an input to the
+/// The frozen 45-second result is an input to the
 /// classifier, never derived from the trace: later trace collection
 /// cannot flip it either way.
 #[test]
@@ -14324,7 +14322,7 @@ fn p224_hash_b64_parser_accepts_valid_and_rejects_mismatch() {
     assert!(p224_parse_hash_b64("P224-ERROR invalid-hex-hash", &hex).is_none());
 }
 
-/// Plan 224 terminal tokens are canonical (§13 D1–D11): exactly one
+/// Terminal tokens are canonical (D1–D11): exactly one
 /// terminal per attempt, no invented strings.
 #[test]
 fn p224_terminal_tokens_are_canonical() {
@@ -14421,7 +14419,7 @@ fn p224_record_emits_exactly_one_classification() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- Plan 225 corrective unit rows ----------------------------------------
+// ---- Corrective unit rows ----------------------------------------
 
 #[test]
 fn p225_logger_parser_requires_effective_pinned_levels() {
@@ -14511,7 +14509,7 @@ fn p225_record_emits_one_terminal_for_pre_epoch_gap() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- Plan 226 corrective unit rows ----------------------------------------
+// ---- Corrective unit rows ----------------------------------------
 
 #[test]
 fn p226_loopback_mask3_semantics_are_pairwise_exact() {
@@ -14775,7 +14773,7 @@ fn p226_classification_is_single_and_frozen_payload_wins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- Plan 227 corrective unit rows ----------------------------------------
+// ---- Corrective unit rows ----------------------------------------
 
 fn p227_test_c_hex() -> String {
     "ab".repeat(32)
@@ -15108,7 +15106,7 @@ fn p227_classification_is_single_and_frozen_payload_wins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ---- Plan 228 build-path attribution ---------------------------------------
+// ---- Build-path attribution ---------------------------------------
 // Attribution-only. No production behavior change, no Java patch, no profile
 // mutation, no NetDB store, no tunnel install, no timeout change. The
 // whitelist below matches only exact-pinned English log scaffolding; full
@@ -15745,7 +15743,7 @@ fn record_p228_classification(evidence_dir: &std::path::Path, terminal: &P228Ter
     append_evidence(evidence_dir, "p228-classification", &terminal.token());
 }
 
-/// Plan 228 attribution driver. Runs when the destination sub-run executed,
+/// Attribution driver. Runs when the destination sub-run executed,
 /// regardless of helper connect outcome. Collects the authoritative
 /// tunnel-infra snapshot, the whitelist-only log trace correlated to
 /// Router C, the installed-tunnel install proof (when the client DBID
@@ -15872,7 +15870,7 @@ async fn p228_build_path_attribution() {
     record_p228_classification(&evidence_dir, &terminal);
 }
 
-// ---- Plan 228 focused unit rows --------------------------------------------
+// ---- Focused unit rows --------------------------------------------
 
 fn p228_test_infra(free: u64, outbound: u64) -> P228Infra {
     P228Infra {
@@ -16316,16 +16314,16 @@ fn p228_earliest_stage_precedence_is_deterministic() {
     );
 }
 
-// ---- Plan 229 non-zero exploratory paired-tunnel bootstrap corrective ----
+// ---- Non-zero exploratory paired-tunnel bootstrap corrective ----
 // Reference-topology corrective only: role-aware launcher proof, stock
 // small-router exploratory profile on Router A, ordinary-profile transit
 // gate for Router C, genuine non-zero exploratory gate in both directions,
-// then the unchanged Plan-227 client profile through the reused Plan-228
+// then the unchanged client profile through the reused
 // build-path attribution. No production behavior, no Java source patch,
 // no profile/NetDB/tunnel mutation, no VMComm, no alwaysQuery, no public
 // topology, no timeout change, no lookup/reverse-delivery qualification.
 
-/// Plan 229 counted launcher roles. Unknown values fail closed (`None`).
+/// Counted launcher roles. Unknown values fail closed (`None`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P229Role {
     Service,
@@ -16342,7 +16340,7 @@ fn p229_parse_role(value: &str) -> Option<P229Role> {
     }
 }
 
-/// Plan 229 WP A: service and publication retain floodfill; the transit
+/// Service and publication retain floodfill; the transit
 /// tunnel participant must be non-floodfill.
 fn p229_role_floodfill(role: P229Role) -> bool {
     match role {
@@ -16351,7 +16349,7 @@ fn p229_role_floodfill(role: P229Role) -> bool {
     }
 }
 
-/// Plan 229 WP B: only the service role receives Java's stock small-router
+/// Only the service role receives Java's stock small-router
 /// exploratory profile.
 fn p229_role_applies_small_exploratory(role: P229Role) -> bool {
     matches!(role, P229Role::Service)
@@ -16423,7 +16421,7 @@ async fn p229_collect_transit_peer(diag_port: u16, router_c_hex: &str) -> Option
     p229_parse_transit_peer(&line, router_c_hex)
 }
 
-/// Plan 229 WP C gate: ordinary authenticated-bootstrap profile that is
+/// Gate: ordinary authenticated-bootstrap profile that is
 /// present, selectable, non-banned, reachable, and non-floodfill.
 fn p229_transit_gate(peer: &P229TransitPeer) -> bool {
     peer.observable
@@ -16509,7 +16507,7 @@ async fn p229_collect_exploratory_settings(diag_port: u16) -> Option<P229Explora
     p229_parse_exploratory_settings(&line)
 }
 
-/// Plan 229 WP B gate: exactly Java's stock small-router exploratory
+/// Gate: exactly Java's stock small-router exploratory
 /// profile on Router A. Quantities are diagnostic only and never gated.
 fn p229_settings_match(settings: &P229ExploratorySettings) -> bool {
     settings.observable
@@ -16595,11 +16593,11 @@ async fn p229_collect_exploratory(diag_port: u16, router_c_hex: &str) -> Option<
     p229_parse_exploratory(&line, router_c_hex)
 }
 
-/// Plan 229 WP D authoritative gate: genuine non-zero exploratory tunnels
+/// Authoritative gate: genuine non-zero exploratory tunnels
 /// in both directions. C presence is recorded but not required; only the
 /// non-zero paired-tunnel property gates helper start. The returned
 /// direction names the missing scope (`both` when neither direction has a
-/// non-zero tunnel), mirroring the Plan-228 direction convention.
+/// non-zero tunnel), mirroring the direction convention.
 fn p229_nonzero_gate(exploratory: &P229Exploratory) -> P228Direction {
     match (
         exploratory.observable && exploratory.inbound_nonzero >= 1,
@@ -16708,11 +16706,11 @@ impl P229Terminal {
     }
 }
 
-/// Plan 229 earliest-proven-missing-stage order. The role/profile/settings
+/// Earliest-proven-missing-stage order. The role/profile/settings
 /// and non-zero exploratory gates precede the reused build-path
-/// attribution; once both non-zero directions are proven, the Plan-228
-/// `NO-PAIRED-TUNNEL` terminal becomes an explicit contradiction and every
-/// later build stage maps to its §11 next-boundary terminal. Installed
+/// attribution; once both non-zero directions are proven, the
+/// `NO-PAIRED-TUNNEL` terminal becomes an explicit contradiction and
+/// every later build stage maps to its next-boundary terminal. Installed
 /// one-hop client tunnels through C retire every assumed boundary.
 #[allow(clippy::too_many_arguments)]
 fn p229_classify(
@@ -16736,7 +16734,7 @@ fn p229_classify(
     };
     if !p229_transit_gate(transit) {
         // A transit Router C that still advertises floodfill is the
-        // Plan-229 role mismatch, not a profile-eligibility stop.
+        // Role mismatch, not a profile-eligibility stop.
         if transit.observable && transit.caps_has_f {
             return P229Terminal::RoleMismatch;
         }
@@ -16778,17 +16776,17 @@ fn record_p229_classification(evidence_dir: &std::path::Path, terminal: &P229Ter
     append_evidence(evidence_dir, "p229-classification", &terminal.token());
 }
 
-/// Plan 229 invariant 20 / §15: no Plan-226 lookup or reverse-delivery
-/// evidence is permitted after the Plan-229 terminal. The frozen 45-second
+/// No lookup or reverse-delivery evidence is permitted after the
+/// terminal. The frozen 45-second
 /// window is untouched and never entered here.
 fn p229_terminal_permits_lookup(_terminal: &P229Terminal) -> bool {
     false
 }
 
-/// Plan 229 WP E driver. Runs only after the shell proved the role,
+/// Driver. Runs only after the shell proved the role,
 /// settings, transit-peer, and non-zero exploratory gates and started the
-/// unchanged Plan-227 raw helper. Re-verifies every gate at the
-/// attribution epoch, reuses the Plan-228 whitelist-only build-path trace
+/// unchanged raw helper. Re-verifies every gate at the
+/// attribution epoch, reuses the whitelist-only build-path trace
 /// correlated to Router C, and emits exactly one terminal.
 #[tokio::test]
 #[ignore = "Plan 229: requires the exact-pinned triple Java router environment"]
@@ -16814,7 +16812,7 @@ async fn p229_nonzero_exploratory_bootstrap() {
     let c_hex_known = p227_is_hex64(&router_c_hex);
     let client_known = p227_is_hex64(&client_hex);
 
-    // Re-verify every Plan-229 gate at the attribution epoch.
+    // Re-verify every gate at the attribution epoch.
     let settings = if diag_a != 0 {
         p229_collect_exploratory_settings(diag_a).await
     } else {
@@ -16836,7 +16834,7 @@ async fn p229_nonzero_exploratory_bootstrap() {
     };
     record_p229_exploratory(&evidence_dir, exploratory.as_ref(), &router_c_hex);
 
-    // Reused Plan-228 attribution inputs at the same epoch.
+    // Reused attribution inputs at the same epoch.
     let infra = if diag_a != 0 {
         p228_collect_infra(diag_a).await
     } else {
@@ -16927,7 +16925,7 @@ async fn p229_nonzero_exploratory_bootstrap() {
     record_p229_classification(&evidence_dir, &terminal);
 }
 
-// ---- Plan 229 focused unit rows (Plan 229 §14) ----------------------------
+// ---- Focused unit rows ----------------------------
 
 fn p229_test_settings() -> P229ExploratorySettings {
     P229ExploratorySettings {
@@ -17198,7 +17196,7 @@ fn p229_both_nonzero_admits_helper_start() {
 
 #[test]
 fn p229_nonzero_plus_no_paired_maps_to_contradiction() {
-    // Plan 228's terminal must disappear once both non-zero exploratory
+    // The terminal must disappear once both non-zero exploratory
     // directions are proven; its persistence is an explicit contradiction.
     let terminal = p229_classify(
         true,
@@ -17366,7 +17364,7 @@ fn p229_both_client_tunnels_install_maps_only_to_built() {
 
 #[test]
 fn p229_no_lookup_or_reverse_send_after_terminal() {
-    // No Plan-229 terminal may admit the Plan-226 lookup or the frozen
+    // No terminal in this family may admit the lookup or the frozen
     // reverse-delivery lane.
     for terminal in [
         P229Terminal::RoleMismatch,
@@ -17480,7 +17478,7 @@ fn p229_secret_raw_log_lines_rejected() {
     assert!(p229_parse_transit_peer(&malformed, &c_hex).is_none());
 }
 
-// ---- Plan 230 reachability-capability/profile-bootstrap corrective ----
+// ---- Reachability-capability/profile-bootstrap corrective ----
 // Observation-contract corrective only: capability/predicate evidence,
 // conditional stock controlled-topology correction, natural profile
 // bootstrap, then direct continuation through the retained P229/P228/P201
@@ -17616,12 +17614,12 @@ fn p230_parse_capability(line: &str, expected_c_hex: &str) -> Option<P230Capabil
     if !p230_strict_shape(line) {
         return None;
     }
-    // Plan 230 §4.11: the historical P229 `unreachable` / `isFailing`
-    // signal is non-authoritative and must not appear in Plan 230 rows.
+    // The historical P229 `unreachable` / `isFailing`
+    // signal is non-authoritative and must not appear in this family's rows.
     if line.contains("unreachable") || line.contains("isFailing") {
         return None;
     }
-    // Plan 230 §13: probe-side profile creation calls are forbidden;
+    // Probe-side profile creation calls are forbidden;
     // a row carrying their markers is corrupt evidence, never a fact.
     if line.contains("addProfile")
         || line.contains("getOrCreateProfile")
@@ -17698,7 +17696,7 @@ fn p230_parse_self_view(line: &str) -> Option<P230SelfView> {
 
 /// The probe's derived `heard_about_creation_eligible` fact must agree
 /// with the exact predicate recomputed from the independently durable
-/// inputs (Plan 230 §5). Disagreement is an observability gap, never a
+/// inputs. Disagreement is an observability gap, never a
 /// silent pass.
 fn p230_predicate_agrees(cap: &P230Capability) -> bool {
     p230_heard_about_eligible(
@@ -17799,7 +17797,7 @@ impl P230Baseline {
     }
 }
 
-/// Plan 230 WP B gate: one baseline predicate outcome. Eligibility never
+/// Gate: one baseline predicate outcome. Eligibility never
 /// implies the profile exists; it only authorizes WP D without the
 /// configuration corrective.
 fn p230_classify_baseline(cap: Option<&P230Capability>) -> P230Baseline {
@@ -17828,9 +17826,9 @@ enum P230Correction {
     StopUnexpectedExclusion,
 }
 
-/// Plan 230 WP C authorization: only the correction matching the proven
+/// Authorization: only the correction matching the proven
 /// baseline blocker(s). `E`/`G` stop the correction only when they are
-/// the sole remaining blockers (Plan 230 §7 C3); alongside a proven
+/// the sole remaining blockers; alongside a proven
 /// reachability or bandwidth blocker the matching C1/C2 correction
 /// applies first. No tuning knob is added in the same implementation
 /// SHA.
@@ -17878,7 +17876,7 @@ fn p230_reachability_override_permitted(
 /// Exact stock properties the controlled fixture may apply, mirrored by
 /// `ControlledRouter`. Reachability applies to every controlled role;
 /// the bandwidth class correction applies to the transit Router C only.
-/// `router.forceBandwidthClass` is never authorized (Plan 230 §7).
+/// `router.forceBandwidthClass` is never authorized.
 fn p230_authorized_launcher_props(
     correction: P230Correction,
     role: P229Role,
@@ -17905,7 +17903,7 @@ fn p230_authorized_launcher_props(
     props
 }
 
-/// Plan 230 WP D staleness discriminator: a pre-correction RouterInfo
+/// Staleness discriminator: a pre-correction RouterInfo
 /// observed before a capability change may not satisfy a post-correction
 /// gate. Both identities must be concrete 64-hex SHAs and byte-equal.
 fn p230_ri_fresh(observed_sha: &str, self_sha: &str) -> bool {
@@ -17955,7 +17953,7 @@ impl P230Terminal {
     }
 }
 
-/// Plan 230 WP D gate: natural profile bootstrap through the ordinary
+/// Gate: natural profile bootstrap through the ordinary
 /// authenticated DatabaseStore path. Requires the exact creation
 /// predicate, a post-correction RI identity match, natural organizer
 /// membership (`selectAllPeers` + non-null `getProfileNonblocking`,
@@ -17991,11 +17989,12 @@ fn p230_classify_profile(
     P230Terminal::DEligibleButNoProfile
 }
 
-/// Plan 230 WP E gate: genuine non-zero exploratory tunnels in both
+/// Gate: genuine non-zero exploratory tunnels in both
 /// directions, genuine one-hop client tunnels through C in both
-/// directions, then the retained Plan-228 paired-tunnel disposition.
+/// directions, then the retained paired-tunnel disposition.
 /// Returns the E-stage terminal; `ETunnelContinuationPassed` is the only
-/// terminal that permits entering the frozen destination lane (WP F).
+/// terminal that permits entering the frozen destination lane, which is
+/// gated separately.
 #[allow(clippy::too_many_arguments)]
 fn p230_classify_tunnel_continuation(
     exploratory: Option<&P229Exploratory>,
@@ -18023,7 +18022,7 @@ fn p230_classify_tunnel_continuation(
     P230Terminal::EClientNotBuilt(missing)
 }
 
-/// Plan 230 §10 / §15: the frozen destination/Streaming lane is entered
+/// The frozen destination/Streaming lane is entered
 /// only through the tunnel-continuation pass. No other terminal admits
 /// lookup or reverse-delivery qualification.
 fn p230_terminal_permits_destination(terminal: &P230Terminal) -> bool {
@@ -18139,7 +18138,7 @@ fn record_p230_profile(
     }
 }
 
-// ---- Plan 230 focused unit rows (Plan 230 §12) ---------------------------
+// ---- Focused unit rows ---------------------------
 
 fn p230_test_cap() -> P230Capability {
     P230Capability {
@@ -18290,7 +18289,7 @@ fn p230_u_without_r_is_ineligible() {
 
 #[test]
 fn p230_nonff_l_peer_on_floodfill_observer_is_ineligible() {
-    // The exact Plan-230 fixture shape: non-floodfill transit C
+    // The exact fixture shape: non-floodfill transit C
     // advertises the default low-bandwidth class while floodfill
     // Router A observes. The predicate rejects it; only the C
     // bandwidth correction is authorized.
@@ -18480,7 +18479,7 @@ fn p230_baseline_ineligible_authorizes_only_matching_fixture_correction() {
     assert_eq!(p230_authorized_correction(Some(&cap)), P230Correction::Both);
     // E/G alongside a proven reachability/bandwidth blocker does not
     // stop the matching correction; the exclusion stop fires only when
-    // E/G is the sole remaining blocker (Plan 230 §7 C3).
+    // E/G is the sole remaining blocker.
     cap.caps_has_e = true;
     assert_eq!(p230_authorized_correction(Some(&cap)), P230Correction::Both);
     let mut sole = p230_test_cap();
@@ -18903,9 +18902,9 @@ fn p230_secret_or_unrelated_rows_rejected() {
     );
 }
 
-// ---- Plan 231 — M6 Java reverse-delivery tunnel-dispatch attribution -----
+// ---- M6 Java reverse-delivery tunnel-dispatch attribution -----
 // Exact-pinned Java I2P 2.13.0 source-order lock (stronger than the
-// retained Plan-218 wording):
+// retained wording):
 //
 // ```text
 // ACCEPTED => distributeMessage returned
@@ -18924,8 +18923,8 @@ fn p230_secret_or_unrelated_rows_rejected() {
 // `ackSendMessage(...)`, which emits `STATUS_SEND_ACCEPTED`.
 //
 // Therefore a nonce-correlated `ACCEPTED` is downstream of the OCMOSJ
-// `dispatchOutbound()` call returning. Plan 231 MUST NOT classify the
-// failure as OCMOSJ-not-entered. The lock proves only call
+// `dispatchOutbound()` call returning, so the classifier MUST NOT
+// report the failure as OCMOSJ-not-entered. The lock proves only call
 // ordering — never queue acceptance, pumper progress, transit, or
 // delivery. The earliest Java-side distinctions are: gateway not found,
 // enqueue-then-drop/expire, or enqueue without downstream progress.
@@ -18954,7 +18953,7 @@ fn p230_secret_or_unrelated_rows_rejected() {
 // `HopConfig` filtered by the exact receive tunnel id). Raw Java logs
 // remain scratch-only: only bounded booleans/counts reach evidence.
 
-/// Plan 231 source-order lock: on the exact-pinned source a
+/// Source-order lock: on the exact-pinned source a
 /// nonce-correlated `ACCEPTED` is emitted only after the inline OCMOSJ
 /// `DispatchJob` has called `TunnelDispatcher.dispatchOutbound(...)`
 /// and returned. The boolean passes straight through so the classifier
@@ -19164,7 +19163,7 @@ async fn p231_collect_participating(diag_port: u16, receive_id: u64) -> Option<P
     p231_parse_participating(&line, receive_id)
 }
 
-/// Plan 231 isolated-epoch delta: both endpoints must be known
+/// Isolated-epoch delta: both endpoints must be known
 /// (non-negative) lifetime counts from the same router. Either
 /// endpoint unknown (-1) yields `None` — a global delta alone can
 /// never satisfy a target-specific stage without the exact tunnel
@@ -19176,7 +19175,7 @@ fn p231_delta(post: i64, pre: i64) -> Option<i64> {
     Some(post.saturating_sub(pre))
 }
 
-/// Plan 231 WP D: the target lease gateway hash resolves to the
+/// The target lease gateway hash resolves to the
 /// controlled Java router role. The role comes from the exact
 /// selected lease — never from historical topology comments, never
 /// assumed to be Router B.
@@ -19287,12 +19286,12 @@ fn p231_count_marker_with_id_in_log_dir(dir: &Path, marker: &str, id_text: &str)
     if files_seen { Some(count) } else { None }
 }
 
-/// Plan 231 WP F: exactly one earliest-stage terminal per counted
+/// Exactly one earliest-stage terminal per counted
 /// attempt. Pass-through stage outcomes (`ENQUEUED`, `FORWARD-PASSED`,
 /// `TUNNELDATA-EMITTED`) are recorded in supporting `p231-stage-*`
 /// rows; the single `p231-classification` row carries the first
 /// failing stage in A -> B -> C -> D order, or the digest-matched
-/// reverse-delivery pass. Vocabulary is limited to the §6–9 tokens
+/// reverse-delivery pass. Vocabulary is limited to the local tokens
 /// plus `P231-REVERSE-DELIVERY-PASSED`; no root-cause label is ever
 /// emitted from free-form logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19552,7 +19551,7 @@ fn record_p231_classification(evidence_dir: &Path, terminal: P231Terminal, detai
     );
 }
 
-/// Plan 231 early-stop gap: the driver stopped before the reverse
+/// Early-stop gap: the driver stopped before the reverse
 /// epoch (install-stalled or lease-stalled), so no post-`ACCEPTED`
 /// attribution exists. Exactly one `p231-classification` row is still
 /// emitted so every counted run closes the loop, honestly staged at
@@ -20109,7 +20108,7 @@ fn p231_exactly_one_terminal_per_counted_run() {
 fn p231_secret_bearing_log_rows_rejected() {
     // Secret-bearing diagnostic rows never parse: keys, seeds, tags,
     // payloads, and raw log paths are rejected before they can satisfy
-    // any Plan-231 fact.
+    // any fact in this family.
     let gateway = "P231-EV kind=gateway observable=true dispatch_time=3 dispatch_send_time=1 dispatch_outbound_tunnel=2 drop_gateway_overflow=0 dispatch_inbound=0 inbound_lookup_success=0 dispatch_endpoint=1 dispatch_participant=0";
     assert!(p231_parse_gateway(gateway).is_some());
     for secret in [
@@ -20141,17 +20140,18 @@ fn p231_secret_bearing_log_rows_rejected() {
     assert!(p231_parse_participating(&format!("{part} payload=x"), 38401).is_none());
 }
 
-// ---- Plan 232 — route-derived lease-gateway fixture corrective --------------
-// Plan 231 proved the published local Standard LS2 advertises the wrong
+// ---- Route-derived lease-gateway fixture corrective --------------
+// Proved the published local Standard LS2 advertises the wrong
 // inbound gateway: the Java external driver builds the real inbound tunnel
 // through the Java service router (Router A) but constructs the local lease
-// with the publication router (Router B / `java_hash`). Plan 232 derives
-// every local LS2 lease gateway and gateway tunnel directly from the
+// with the publication router (Router B / `java_hash`). The corrected
+// driver derives every local LS2 lease gateway and gateway tunnel
+// directly from the
 // installed inbound route in the tunnel registry. The route object is the
 // source of truth; controlled-topology identities remain regression
 // assertions only, never the lease source. No production `src/` change.
 
-/// Plan 232 lease-derivation failure: the caller must fail closed before
+/// Lease-derivation failure: the caller must fail closed before
 /// publication (never publish a lease whose gateway/tunnel did not come
 /// from the installed inbound route).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20175,7 +20175,7 @@ impl std::fmt::Display for P232LeaseError {
 
 impl std::error::Error for P232LeaseError {}
 
-/// Plan 232 route-parity facts for one local LS2 construction. Hashes and
+/// Route-parity facts for one local LS2 construction. Hashes and
 /// tunnel ids are bounded public evidence; no keys, tags, private
 /// Destination material, or payload plaintext ever reach this surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20188,7 +20188,7 @@ struct P232LeaseParity {
     local_receive: u32,
 }
 
-/// Plan 232 work package A — the single route-derived lease contract all
+/// The single route-derived lease contract all
 /// three Java-driver local lease sites must use.
 ///
 /// The lease gateway and gateway tunnel come ONLY from `route` (the
@@ -20224,7 +20224,7 @@ fn p232_route_derived_lease_source(
     ))
 }
 
-/// Plan 232 work package F — durable parity facts binding one constructed
+/// Durable parity facts binding one constructed
 /// lease to the installed route it must have come from, plus the
 /// independently derived publication target it must NOT have come from.
 fn p232_lease_parity(
@@ -20246,7 +20246,7 @@ fn p232_lease_parity(
     }
 }
 
-/// Plan 232 work packages B/F — record the route/lease/publication-target
+/// Record the route/lease/publication-target
 /// parity row for one local LS2 construction and fail closed before
 /// publication when gateway+tunnel parity does not hold. `lane` is
 /// `destination` or `streaming`; `stage` is `initial` or `refresh`.
@@ -20308,7 +20308,7 @@ fn p232_record_lease_route(evidence_dir: &Path, record: &P232LeaseRecord<'_>) ->
     parity
 }
 
-/// Plan 232 work package C — prove correcting the lease gateway does not
+/// Prove correcting the lease gateway does not
 /// redirect NetDB publication: the publication target stays the retained
 /// Java floodfill router while the lease gateway is the installed inbound
 /// tunnel gateway. The two roles must never become aliases.
@@ -20340,7 +20340,7 @@ fn p232_record_publication_separation(
     );
 }
 
-/// Plan 232 work package D — corrected-route preflight gate before
+/// Corrected-route preflight gate before
 /// `SEND_TRACKED`: the exact advertised target IBGW must be installed on
 /// the router identified by the actual advertised lease.
 fn p232_target_ibgw_gate(ibgw_present_exact: bool) -> bool {
@@ -20372,7 +20372,7 @@ fn p232_record_target_ibgw_preflight(
     );
 }
 
-/// Plan 232 work packages D/E — post-correction reverse + closure
+/// Post-correction reverse + closure
 /// vocabulary. D-stage tokens mirror the first new exact boundary; the
 /// fixture token is a harness defect (never production work); the
 /// second-family token closes the Java branch only when raw reverse and
@@ -20414,7 +20414,7 @@ impl P232Terminal {
     }
 }
 
-/// Plan 232 §9 — classify the corrected-route reverse epoch. Parity must
+/// Classify the corrected-route reverse epoch. Parity must
 /// hold first (otherwise the run is a fixture defect, never a protocol
 /// boundary). With parity proven, the frozen 45-second digest match
 /// passes; otherwise the earliest new exact D-stage boundary applies.
@@ -20484,13 +20484,13 @@ fn record_p232_classification(evidence_dir: &Path, terminal: P232Terminal, detai
     );
 }
 
-/// Plan 232 §9 — raw reverse pass must continue directly into Streaming
-/// on the same corrected implementation (no intermediate plan).
+/// Raw reverse pass must continue directly into Streaming
+/// on the same corrected implementation (no intermediate stage).
 fn p232_raw_reverse_permits_streaming(reverse_passed: bool) -> bool {
     reverse_passed
 }
 
-/// Plan 232 §10/§17 — the Java second family closes only when corrected
+/// The Java second family closes only when corrected
 /// raw reverse AND every retained Streaming row pass.
 fn p232_streaming_permits_closure(raw_passed: bool, streaming_complete: bool) -> bool {
     raw_passed && streaming_complete
@@ -20732,7 +20732,7 @@ fn p232_route_derived_helper_rejects_slot_route_mismatch() {
 
 #[test]
 fn p232_java_hash_cannot_be_hardcoded_as_local_lease_gateway() {
-    // Simulates the Plan 231 defect: gateway hardcoded to the publication
+    // Simulates the defect: gateway hardcoded to the publication
     // target instead of the installed route. The helper-derived lease must
     // differ from the publication target and match the route; a hardcoded
     // publication-target gateway is definitionally unequal to the route
@@ -20792,7 +20792,7 @@ fn p232_all_java_local_lease_sites_use_route_derived_contract() {
 
 #[test]
 fn p232_corrected_target_router_must_have_exact_ibgw_before_send() {
-    // The §9 preflight gate passes only when the router identified by the
+    // The preflight gate passes only when the router identified by the
     // advertised lease exposes the exact IBGW. A corrected route that
     // still addresses a router without the gateway must not send.
     assert!(p232_target_ibgw_gate(true));
@@ -20874,7 +20874,7 @@ fn p232_streaming_pass_can_close_java_second_family() {
 
 #[test]
 fn p232_timeout_windows_remain_frozen() {
-    // Plan 232 §5.6: no timeout inflation. The 30-second install poll,
+    // No timeout inflation. The 30-second install poll,
     // the 45-second reverse payload window, and the 70-second
     // status-only window stay frozen.
     assert_eq!(ACCEPT_TIMEOUT, Duration::from_secs(30));
@@ -20915,7 +20915,7 @@ fn p232_no_production_surface_change() {
     }
 }
 
-// ---- Plan 234 §14 unit rows -----------------------------------------------
+// ---- Unit rows -----------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P234RowResolution {
@@ -21194,7 +21194,7 @@ fn p234_no_production_surface_change_before_owned_defect() {
     }
 }
 
-// ---- Plan 235 §D unit rows -----------------------------------------------
+// ---- Unit rows -----------------------------------------------
 
 #[test]
 fn p235_baseline_regression_wins_before_response_attribution() {
@@ -21583,7 +21583,7 @@ fn p236_terminal_tokens_are_bounded_and_scoped() {
     }
 }
 
-// ---- Plan 237 §12 unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the stock-response observability corrective.
 // They run in the ordinary workspace floor (no external environment).
 
@@ -21635,7 +21635,7 @@ fn p237_complete_epoch() -> P234SynEpoch {
 
 #[test]
 fn p237_placeholder_false_is_unknown_not_negative_evidence() {
-    // The Plan-236 `REPORT_STREAM_STATE` line carries literal `false`
+    // The `REPORT_STREAM_STATE` line carries literal `false`
     // placeholders, not measurements. It must never parse as a P237
     // `RESPONSE_STATS` observation.
     let placeholder = "STREAM_STATUS accept_requested=1 accept_entered=1 accept_returned=1 socket_stored=1 accept_errors=0 socket_surface_entered=1 socket_surface_ready=1 socket_surface_errors=0 accepting=false accepted_count=1 connected_count=0 java_source_pin=9134f808337b401e8e53c73734c81fab04280c9d java_response_scheduler_class=net.i2p.client.streaming.impl.SchedulerReceived java_response_scheduler_method=eventOccurred java_response_packet_kind=ACK_OR_SYN_ACK java_response_send_method=Connection.sendPacket(PacketLocal) java_packetqueue_method=PacketQueue.enqueue(PacketLocal) java_i2psession_send_method=boolean_sendMessage_SendMessageOptions java_response_observation_complete=false java_response_scheduler_observed=false java_response_packet_constructed=false java_sendpacket_observed=false java_packetqueue_observed=false java_packetqueue_send_failed=false java_i2psession_send_observed=false java_i2psession_send_failed=false java_router_i2cp_observed=false java_client_message_admitted=false java_target_leaseset_selected=false java_outbound_tunnel_selected=false java_dispatch_outbound_called=false java_outbound_gateway_enqueued=false java_transit_processed=false java_target_ibgw_present=false java_target_ibgw_dispatched=false";
@@ -21865,7 +21865,7 @@ fn p237_no_production_change() {
     ));
 }
 
-// ---- Plan 238 §9 unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the Router-A admission observer. They run
 // in the ordinary workspace floor (no external environment).
 
@@ -21991,7 +21991,7 @@ fn p238_distribute_delta_proves_router_i2cp() {
 fn p238_dispatch_delta_proves_client_admission() {
     // Distribute + dispatch deltas: first two D stages observed, stops
     // at the first unobserved D stage (no target LeaseSet in this
-    // plan) — never a later E/F terminal.
+    // lane) — never a later E/F terminal.
     let (pre, post) = p238_proven_stats();
     let router = p238_router_stages_from_admission(
         Some(p238_admission(12, 9, 9, 7)),
@@ -22076,7 +22076,7 @@ fn p238_send_failure_precedes_router_admission() {
 #[test]
 fn p238_outbound_tunnel_context_never_satisfies_stage_alone() {
     // Tunnel-handoff context without admission/dispatch deltas never
-    // satisfies a D stage alone in this plan.
+    // satisfies a D stage alone in this lane.
     let (pre, post) = p238_proven_stats();
     let router = p238_router_stages_from_admission(
         Some(p238_admission(12, 9, 9, 7)),
@@ -22123,7 +22123,7 @@ fn p238_accept_socket_surface_satisfy_nothing() {
 
 #[test]
 fn p238_no_production_change() {
-    // Same fail-closed production gate as Plan 237: no production
+    // Same fail-closed production gate as the earlier families: no production
     // change without exact expected TunnelData at an i2pr-owned stage.
     assert!(p237_production_change_allowed_before_owned_defect(
         false, false
@@ -22136,7 +22136,7 @@ fn p238_no_production_change() {
     ));
 }
 
-// ---- Plan 239 §10 unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the Router-A pre-dispatch / OCMOSJ
 // attribution. They run in the ordinary workspace floor (no external
 // environment). Full `p236_`, `p237_`, and `p238_` suites remain green.
@@ -22428,7 +22428,7 @@ fn p239_post_dispatch_stages_require_dispatch_outbound() {
 
 #[test]
 fn p239_no_production_change() {
-    // Same fail-closed production gate as Plans 237/238: no production
+    // Same fail-closed production gate as the earlier families: no production
     // change without exact expected TunnelData at an i2pr-owned stage.
     assert!(p239_production_change_allowed_before_owned_defect(
         false, false
@@ -22443,7 +22443,7 @@ fn p239_no_production_change() {
 
 #[test]
 fn p239_terminal_tokens_are_canonical() {
-    // Locks the exact P239 §7–§8 terminal vocabulary. Post-dispatch
+    // Locks the exact P239 terminal vocabulary. Post-dispatch
     // E/F stages beyond the live gateway stop are unit-locked here so
     // the enum stays honest about the full ordered continuation a
     // successor will observe live; the live classifier stops at the
@@ -22522,7 +22522,7 @@ fn p239_terminal_tokens_are_canonical() {
     );
 }
 
-// ---- Plan 240 §15 unit rows ------------------------------------------------
+// ---- Unit rows ------------------------------------------------
 // Focused local rows locking the streaming-epoch target-LeaseSet
 // lookup-failure attribution. They run in the ordinary workspace floor
 // (no external environment). Full `p225_`, `p226_`, `p237_`, `p238_`,
@@ -22622,7 +22622,7 @@ fn p240_b_absent_from_totry_requires_candidate_readiness_facts() {
         P240Terminal::BPrequeryObservabilityGap
     );
     // Partial readiness (indexed but banlist unknown) is still
-    // insufficient for either B-specific §7 terminal.
+    // insufficient for either B-specific terminal.
     let mut partial = p240_correlated_inputs();
     partial.b_floodfill_indexed = Some(true);
     partial.b_banlisted_forever = None;
@@ -22644,7 +22644,7 @@ fn p240_b_eligible_not_selected_is_distinct_from_not_floodfill() {
         P240Terminal::BBEligibleNotInInitialSelection
     );
     // Not floodfill-indexed wins over eligibility: the candidate gate
-    // (§7.1) precedes the selection gate (§7.2).
+    // precedes the selection gate.
     let mut not_candidate = p240_correlated_inputs();
     not_candidate.b_floodfill_indexed = Some(false);
     not_candidate.b_in_totry = Some(false);
@@ -22822,7 +22822,7 @@ fn p240_a_dsm_required_before_client_subdb_install() {
 #[test]
 fn p240_stale_destination_lookup_job_does_not_classify_streaming() {
     // A generic search failure (e.g. a stale destination-lane timeout
-    // job firing inside the streaming window, the Plan-239 4-vs-3
+    // job firing inside the streaming window, the 4-vs-3
     // mismatch) without exact streaming-job correlation never leaves
     // the A boundary — it cannot satisfy any B/C/D stage.
     let stale = P240Inputs {
@@ -22848,8 +22848,8 @@ fn p240_stale_destination_lookup_job_does_not_classify_streaming() {
 
 #[test]
 fn p240_no_production_change() {
-    // Same fail-closed production gate as Plans 237/238/239: Plan 240
-    // is diagnostic-only and authorizes no production i2pr change on
+    // Same fail-closed production gate as the earlier families: this
+    // lane is diagnostic-only and authorizes no production i2pr change on
     // its own; only exact expected TunnelData at an i2pr-owned stage
     // (proven by a successor) could ever authorize one.
     assert!(p239_production_change_allowed_before_owned_defect(
@@ -22865,7 +22865,7 @@ fn p240_no_production_change() {
 
 #[test]
 fn p240_terminal_tokens_are_canonical() {
-    // Locks the exact Plan 240 §7/§8/§9/§10/§11 terminal vocabulary.
+    // Locks the exact terminal vocabulary.
     // Selector membership alone is insufficient for any query claim;
     // a status-style observation alone is insufficient for any
     // lookup-path stage claim.
@@ -22955,18 +22955,18 @@ fn p240_terminal_tokens_are_canonical() {
     );
 }
 
-// ---- Plan 241 §5–§11 unit -----------------------------------------------
+// ---- lookup-continuation unit --------------------------------
 // One-hop Streaming client-tunnel fixture corrective + exact lookup
-// continuation. The Plan-240 zero-hop fixture (hard-coded
+// continuation. The earlier zero-hop fixture (hard-coded
 // `inbound.length=0` / `outbound.length=0` / `allowZeroHop=true` in
 // `ReferenceStreamingService`) is replaced on the counted lane by the
 // already-proven raw-helper one-hop SessionConfig (`length=1`,
 // `allowZeroHop=false`, `explicitPeers=<Router-C>`). The shell proves
-// the Plan-230 transit bootstrap (P241-A) and the installed one-hop
+// the transit bootstrap (P241-A) and the installed one-hop
 // client pair (P241-B) before the driver runs; the driver re-proves the
-// helper profile pre-SYN, records main-vs-client B-RI visibility (§8),
+// helper profile pre-SYN, records main-vs-client B-RI visibility,
 // re-queries the authoritative pool at the lookup epoch, then continues
-// the exact Plan-240 lookup chain with P241 tokens (§9/§10/§11).
+// the exact retained lookup chain with P241 tokens.
 // Diagnostic-only: no production change, no Java patching, no topology,
 // profile, publication, or timing change is authorized here.
 
@@ -22974,7 +22974,7 @@ fn p240_terminal_tokens_are_canonical() {
 /// raw/valid presence plus helper-client raw/valid presence with
 /// explicit client-facade resolution state. `None` is Unknown
 /// (diagnostic unreachable), never zero-as-fact. Main-vs-client facts
-/// are independent by construction (Plan 241 §4/§8): the pinned
+/// are independent by construction: the pinned
 /// `sendQuery()` reads main-NetDB RI for send preparation but guards
 /// on the client-facade lookup, so main-present + client-absent is the
 /// allowed/expected shape, never a contradiction.
@@ -23125,7 +23125,7 @@ fn p241_parse_tunnel_profile(line: &str) -> Option<P241TunnelProfile> {
     })
 }
 
-/// Plan 241 §5/§7 — the counted lane requires the corrected one-hop
+/// The counted lane requires the corrected one-hop
 /// profile: length 1, allowZeroHop false, explicit peer set, both
 /// directions. The legacy zero-hop shape is the retained raw-helper
 /// default for non-explicit runs; on the Streaming lane it is
@@ -23139,7 +23139,7 @@ fn p241_tunnel_profile_is_one_hop(profile: &P241TunnelProfile) -> bool {
         && profile.explicit_peers_set == Some(true)
 }
 
-/// Plan 241 §13 legacy-zero-hop shape detector: the exact profile the
+/// Legacy-zero-hop shape detector: the exact profile the
 /// unchanged raw helper still emits for non-explicit runs. Used only
 /// to forbid that shape on the Streaming lane; never to change the
 /// raw helper.
@@ -23151,7 +23151,7 @@ fn p241_tunnel_profile_is_legacy_zero_hop(profile: &P241TunnelProfile) -> bool {
         && profile.explicit_peers_set == Some(false)
 }
 
-/// Plan 241 §5 — the Streaming explicit peer must be exactly Router C:
+/// The Streaming explicit peer must be exactly Router C:
 /// byte-identical I2P Base64 (43–44 chars, I2P alphabet), never another
 /// peer, never empty.
 fn p241_explicit_peer_matches_router_c(explicit_b64: &str, router_c_b64: &str) -> bool {
@@ -23166,7 +23166,7 @@ fn p241_explicit_peer_matches_router_c(explicit_b64: &str, router_c_b64: &str) -
         .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'~' || c == b'=')
 }
 
-/// Plan 241 §6/§7 shell-gate provenance the driver consumes: valid
+/// Shell-gate provenance the driver consumes: valid
 /// Router-C hex plus valid helper client DBID hex. The shell runs the
 /// driver only after both gates pass, so driver-reached plus valid env
 /// is the gate claim; anything else stops at P241-A.
@@ -23190,7 +23190,7 @@ fn p241_missing_direction(inbound_exact: bool, outbound_exact: bool) -> P241Dire
     }
 }
 
-/// Plan 241 terminal taxonomy (§6/§7/§9/§10/§11). A/B own the fixture
+/// Terminal taxonomy. A/B own the fixture
 /// gates (shell-emitted on the counted lane; the driver re-emits them
 /// only when its own re-proof fails). C owns the lookup continuation:
 /// the two new contradiction/pool terminals plus `P241-C-B-QUERY-DISPATCHED`;
@@ -23243,9 +23243,9 @@ impl P241Terminal {
     }
 }
 
-/// Ordered Plan 241 classifier inputs. Gate facts first (§6/§7), then
-/// the authoritative-pool zero-hop fact at the lookup epoch (§9),
-/// then the exact Plan-240 lookup inputs (§9/§10/§11) by value.
+/// Ordered classifier inputs. Gate facts first, then the
+/// authoritative-pool zero-hop fact at the lookup epoch, then the exact
+/// retained lookup inputs by value.
 #[derive(Clone, Debug)]
 struct P241Inputs {
     bootstrap_gate_passed: bool,
@@ -23255,13 +23255,13 @@ struct P241Inputs {
     lookup: P240Inputs,
 }
 
-/// Plan 241 §9 ordered classifier. Bootstrap (§6) precedes pair (§7),
+/// Ordered classifier. Bootstrap precedes pair,
 /// which precedes the authoritative-pool zero-hop check, which
-/// precedes the retained Plan-240 exact ordering. The old
+/// precedes the retained exact ordering. The earlier
 /// zero-hop-unknown guard splits on proven pool state: with a proven
 /// non-zero outbound pool it is a contradiction; with an unproven
 /// pool the retained P240 terminal is reused verbatim. The dispatched
-/// milestone maps onto the retained D chain with P241 tokens (§10).
+/// milestone maps onto the retained D chain with P241 tokens.
 fn p241_classify(inputs: &P241Inputs) -> P241Terminal {
     if !inputs.bootstrap_gate_passed {
         return P241Terminal::ATransitBootstrapNotReady;
@@ -23313,21 +23313,21 @@ fn record_p241_classification(
     );
 }
 
-/// Plan 241 §11 — OCMOSJ/resume ordering may continue only after
+/// OCMOSJ/resume ordering may continue only after
 /// `P241-D-LOOKUP-SUCCEEDED`. Any earlier terminal (including the
 /// dispatched milestone) keeps the epoch at the lookup boundary.
 fn p241_ocmosj_resume_allowed(terminal: &P241Terminal) -> bool {
     matches!(terminal, P241Terminal::DLookupSucceeded)
 }
 
-/// Plan 241 §12 — no P241 terminal closes M6. Direction-A success,
+/// No P241 terminal closes M6. Direction-A success,
 /// lookup success, and every earlier boundary all leave final
-/// bidirectional/publication closure with Plan 201.
+/// bidirectional/publication closure to a later lane.
 fn p241_m6_closure_claimable(_terminal: &P241Terminal) -> bool {
     false
 }
 
-/// Plan 241 §14 — no P241 terminal authorizes a production `src/`
+/// No P241 terminal authorizes a production `src/`
 /// change. Only exact expected TunnelData at an i2pr-owned stage
 /// (proven by a successor) could ever authorize one.
 fn p241_authorizes_production_change(_terminal: &P241Terminal) -> bool {
@@ -23406,11 +23406,11 @@ fn p241_streaming_helper_zero_hop_is_forbidden() {
 #[test]
 fn p241_raw_helper_is_unchanged() {
     // The corrective is scoped to the Streaming helper. The raw helper
-    // keeps its Plan-227 optional explicit-peer contract, so its legacy
+    // keeps its optional explicit-peer contract, so its legacy
     // zero-hop default shape must still parse as legacy (not one-hop),
     // and the Streaming lane gate must reject it. The static counterpart
     // (checker) asserts `ReferenceRawDestination.java` carries no P241
-    // surface and retains its Plan-227 contract.
+    // surface and retains its contract.
     let legacy = p241_parse_tunnel_profile(
         "TUNNEL_PROFILE inbound_length=0 outbound_length=0 inbound_allow_zero_hop=true outbound_allow_zero_hop=true explicit_peers_set=false",
     )
@@ -23456,7 +23456,7 @@ fn p241_explicit_peer_must_match_router_c() {
 
 #[test]
 fn p241_bootstrap_gate_precedes_helper_start() {
-    // §6 ordering: without the transit bootstrap gate nothing later
+    // Ordering: without the transit bootstrap gate nothing later
     // matters — even a fully dispatched lookup cannot pass. The shell
     // never starts the corrected helper on this path.
     let mut inputs = p241_passing_inputs();
@@ -23473,7 +23473,7 @@ fn p241_bootstrap_gate_precedes_helper_start() {
 
 #[test]
 fn p241_client_pair_requires_nonzero_both_directions() {
-    // §7 ordering: the pair gate precedes the lookup. The missing
+    // Ordering: the pair gate precedes the lookup. The missing
     // direction names the exact build-stage terminal.
     let mut inbound_missing = p241_passing_inputs();
     inbound_missing.client_pair_built = false;
@@ -23516,7 +23516,7 @@ fn p241_client_pair_requires_nonzero_both_directions() {
 
 #[test]
 fn p241_zero_hop_pool_cannot_continue() {
-    // §9 ordering: any zero-hop outbound remaining in the authoritative
+    // Ordering: any zero-hop outbound remaining in the authoritative
     // pool stops the run before the lookup chain is evaluated — even a
     // dispatched query cannot pass through a poisoned pool.
     let mut inputs = p241_passing_inputs();
@@ -23532,7 +23532,7 @@ fn p241_zero_hop_pool_cannot_continue() {
 
 #[test]
 fn p241_main_ri_and_client_ri_are_distinct_facts() {
-    // §8: main-NetDB B-RI and helper-client B-RI parse independently.
+    // Main-NetDB B-RI and helper-client B-RI parse independently.
     // The allowed/expected shape is main present + client absent.
     let expected_b = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let expected_client = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
@@ -23585,7 +23585,7 @@ fn p241_main_ri_and_client_ri_are_distinct_facts() {
 
 #[test]
 fn p241_client_ri_absence_does_not_fail_nonzero_lookup() {
-    // §8 diagnostic note: helper-client B-RI absence is expected with a
+    // Diagnostic note: helper-client B-RI absence is expected with a
     // non-zero-hop client tunnel (the guard only fires for selected
     // zero-hop tunnels). Client-RI absence is not a classifier input,
     // so it can never fail a non-zero lookup: the passing epoch below
@@ -23604,7 +23604,7 @@ fn p241_client_ri_absence_does_not_fail_nonzero_lookup() {
 
 #[test]
 fn p241_zero_hop_guard_requires_selected_zero_hop() {
-    // §9 split: the old zero-hop-unknown guard with a proven non-zero
+    // Split: the earlier zero-hop-unknown guard with a proven non-zero
     // outbound pool is a contradiction. With an unproven pool the
     // retained P240 terminal is reused verbatim (never inferred).
     let mut contradiction = p241_passing_inputs();
@@ -23635,7 +23635,7 @@ fn p241_zero_hop_guard_requires_selected_zero_hop() {
 
 #[test]
 fn p241_b_query_requires_exact_streaming_job() {
-    // §9: dispatch without exact streaming-job correlation is not a
+    // Dispatch without exact streaming-job correlation is not a
     // query — stale destination-lane jobs can never satisfy it.
     let mut inputs = p241_passing_inputs();
     inputs.lookup.streaming_job_correlated = false;
@@ -23658,7 +23658,7 @@ fn p241_b_query_requires_exact_streaming_job() {
 
 #[test]
 fn p241_b_receipt_requires_query() {
-    // §10 order: dispatched but never received stops at the first D
+    // Order: dispatched but never received stops at the first D
     // stage; later stages are never inferred from dispatch alone.
     let mut inputs = p241_passing_inputs();
     inputs.lookup.b_lookup_received = false;
@@ -23671,7 +23671,7 @@ fn p241_b_receipt_requires_query() {
 
 #[test]
 fn p241_client_subdb_install_requires_a_dsm() {
-    // §10 order: a client-subDB presence claim without an inbound
+    // Order: a client-subDB presence claim without an inbound
     // client-tunnel DSM is rejected at the DSM stage; a DSM without
     // installation stops at the subDB stage.
     let mut no_dsm = p241_passing_inputs();
@@ -23700,7 +23700,7 @@ fn p241_client_subdb_install_requires_a_dsm() {
 
 #[test]
 fn p241_ocmosj_resume_requires_lookup_success() {
-    // §11: only P241-D-LOOKUP-SUCCEEDED resumes the Plan-239 ordering.
+    // Only P241-D-LOOKUP-SUCCEEDED resumes the ordering.
     // The dispatched milestone, every D boundary, and every earlier
     // terminal all keep the epoch at the lookup boundary.
     assert!(p241_ocmosj_resume_allowed(&P241Terminal::DLookupSucceeded));
@@ -23739,7 +23739,7 @@ fn p241_ocmosj_resume_requires_lookup_success() {
 
 #[test]
 fn p241_i2pr_terminal_requires_expected_tunneldata() {
-    // §11/§14: no production-i2pr defect is authorized before exact
+    // No production-i2pr defect is authorized before exact
     // expected TunnelData arrives at i2pr. The shared fail-closed gate
     // stays green for diagnostics, red for production change without
     // owned-defect proof.
@@ -23777,10 +23777,10 @@ fn p241_i2pr_terminal_requires_expected_tunneldata() {
 
 #[test]
 fn p241_direction_a_pass_does_not_close_m6() {
-    // §12: even full lookup success (the prerequisite for any
+    // Even full lookup success (the prerequisite for any
     // Direction-A continuation) never closes M6. Final
-    // bidirectional/publication closure stays with Plan 201, and the
-    // Plan-200/201 client-LS2 lifecycle rows are untouched by P241.
+    // bidirectional/publication closure stays with a later lane, and the
+    // client-LS2 lifecycle rows are untouched by P241.
     for terminal in [
         P241Terminal::ATransitBootstrapNotReady,
         P241Terminal::BOneHopClientTunnelNotBuilt(P241Direction::Both),
@@ -23806,8 +23806,8 @@ fn p241_direction_a_pass_does_not_close_m6() {
 
 #[test]
 fn p241_no_production_change() {
-    // Same fail-closed production gate as Plans 237/238/239/240: Plan
-    // 241 is diagnostic-only (test-only helpers, probes, shell, and
+    // Same fail-closed production gate as the earlier families: this
+    // lane is diagnostic-only (test-only helpers, probes, shell, and
     // driver evidence). Only exact expected TunnelData at an i2pr-owned
     // stage, proven by a successor, could ever authorize production
     // change.
@@ -23824,9 +23824,9 @@ fn p241_no_production_change() {
 
 #[test]
 fn p241_terminal_tokens_are_canonical() {
-    // Locks the exact Plan 241 §6/§7/§9/§10/§11 terminal vocabulary.
+    // Locks the exact terminal vocabulary.
     // Pre-query guards other than the zero-hop split reuse the exact
-    // Plan-240 tokens verbatim (delegation, not duplication).
+    // Tokens verbatim (delegation, not duplication).
     assert_eq!(
         P241Terminal::ATransitBootstrapNotReady.token(),
         "P241-A-TRANSIT-BOOTSTRAP-NOT-READY"
@@ -23877,28 +23877,27 @@ fn p241_terminal_tokens_are_canonical() {
     );
 }
 
-// ---- Plan 242 §3/§5/§6/§7/§8/§9/§10 unit -------------------------------
+// ---- stock one-hop selector unit -----------------------------
 // Stock one-hop selector semantics corrective + lookup continuation. The
 // exact-pinned `TunnelPeerSelector.shouldSelectExplicit` proves the
 // `explicitPeers` branch is sampled one build out of four
-// (`ctx.random().nextInt(4) == 0`); Plan 241 therefore over-constrained
-// the harness by requiring every count to be exact-via-C. Plan 242
-// removes that hard gate, accepts any genuine non-zero-hop client pair,
+// (`ctx.random().nextInt(4) == 0`), so requiring every count to be
+// exact-via-C over-constrains the harness. This corrected gate removes
+// that hard requirement, accepts any genuine non-zero-hop client pair,
 // records actual stock installed paths with bounded role/length facts,
-// reuses the Plan-240 lookup correlation key verbatim, and only resumes
+// reuses the lookup correlation key verbatim, and only resumes
 // OCMOSJ/i2pr after a proven lookup success. Diagnostic-only: no
 // production change, no Java patching, no topology, profile, publication,
 // or timing change is authorized here.
 //
-// The shell proves the Plan-242 bootstrap correction (P242-A) and the
+// The shell proves the bootstrap correction (P242-A) and the
 // corrected non-zero-hop client-pair gate (P242-B) before the driver
 // runs; the driver re-proves the helper profile pre-SYN, snapshots the
-// Plan-242 extended client pool at the lookup epoch, and emits exactly
-// one `p242-classification` row. Live §§8–11 lookup chain is reused from
-// Plan 240/241 unchanged.
+// Extended client pool at the lookup epoch, and emits exactly
+// one `p242-classification` row. The lookup chain is reused unchanged.
 
-/// Plan 242 §6 — extended installed client-tunnel snapshot parsed from
-/// the `P242-CLIENT-TUNNELS` row. Carries the basic Plan-227 fields plus
+/// Extended installed client-tunnel snapshot parsed from
+/// the `P242-CLIENT-TUNNELS` row. Carries the basic client fields plus
 /// bounded role/path facts only (no peer hashes, no keys). `None` on the
 /// optional role labels means `unknown` was not observable — the harness
 /// reports `unknown` (literally the string) when present.
@@ -24165,7 +24164,7 @@ fn record_p242_extended_tunnels(
     }
 }
 
-/// Plan 242 §5 — bootstrap gate. The corrected prerequisite set for the
+/// Bootstrap gate. The corrected prerequisite set for the
 /// Streaming one-hop lane: controlled topology valid, non-zero exploratory
 /// infrastructure present in both directions, helper requests the
 /// corrected profile (length=1, variance=0, quantity=1, backups=0,
@@ -24183,7 +24182,7 @@ struct P242BootstrapInputs {
     stock_candidate_population_nonempty: bool,
 }
 
-/// Plan 242 §5 — pre-helper bootstrap gate result. A *passing* gate means
+/// Pre-helper bootstrap gate result. A *passing* gate means
 /// the corrected helper can start; a *failing* gate emits exactly one of
 /// the typed P242-A terminals and stops without starting the helper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24211,8 +24210,8 @@ fn p242_bootstrap_gate(inputs: &P242BootstrapInputs) -> P242BootstrapOutcome {
     P242BootstrapOutcome::Pass
 }
 
-/// Plan 242 §7 — corrected continuation gate. Replaces Plan-241's
-/// exact-via-C hard requirement: a genuine non-zero-hop inbound AND
+/// Corrected continuation gate. Replaces the exact-via-C hard
+/// requirement: a genuine non-zero-hop inbound AND
 /// outbound pair is sufficient. Zero-hop in either direction is
 /// forbidden (the helper profile mandates allowZeroHop=false; a
 /// contradicting zero-hop tunnel stops the run). `contains_c` is
@@ -24256,7 +24255,7 @@ fn p242_continuation_gate(inputs: &P242ContinuationInputs) -> P242ContinuationOu
     P242ContinuationOutcome::Pass
 }
 
-/// Plan 242 §6 — unexpected-peer detection. A peer in the helper client
+/// Unexpected-peer detection. A peer in the helper client
 /// tunnel pool that is neither A, B, nor C is a fail-closed signal
 /// (testable, never auto-corrected). The terminal token names the
 /// direction that first observes an unknown peer.
@@ -24279,10 +24278,10 @@ fn p242_unexpected_peer_direction(
     }
 }
 
-/// Plan 242 §9 — lookup-epoch zero-hop guard. The Plan-240
-/// zero-hop-unknown guard requires the *selected* outbound client
-/// tunnel to be zero-hop. Plan 242 keeps that as an authoritative-pool
-/// check on the actual non-zero client tunnel; a lookup selecting a
+/// Lookup-epoch zero-hop guard. The earlier zero-hop-unknown guard
+/// requires the *selected* outbound client tunnel to be zero-hop. The
+/// corrected gate keeps that as an authoritative-pool check on the actual
+/// non-zero client tunnel; a lookup selecting a
 /// zero-hop outbound despite an authoritative non-zero-only pool is a
 /// contradiction terminal.
 #[derive(Clone, Debug, Default)]
@@ -24291,11 +24290,11 @@ struct P242LookupSelectedPathInputs {
     lookup_selected_zero_hop: bool,
 }
 
-/// Plan 242 terminal taxonomy (§5/§6/§7/§8/§9/§10/§11). `A` owns the
+/// Terminal taxonomy. `A` owns the
 /// bootstrap gate, `B` owns the client-pair gate and the
 /// unexpected-peer fail-closed gate, `C` owns the lookup-selection
 /// contradiction (only when reached) and `B-QUERY-DISPATCHED`, `D` owns
-/// the retained Plan-240 post-query chain with P242 tokens.
+/// the retained post-query chain with P242 tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum P242Terminal {
     ANonZeroExploratoryNotReady,
@@ -24361,7 +24360,7 @@ impl P242Terminal {
     }
 }
 
-/// Plan 242 ordered classifier inputs (§5 through §11).
+/// Ordered classifier inputs.
 #[derive(Clone, Debug)]
 struct P242Inputs {
     bootstrap: P242BootstrapInputs,
@@ -24926,11 +24925,11 @@ fn p242_extended_tunnels_row_parses_with_bounded_roles() {
 }
 
 // =============================================================================
-// Plan 243 — M6 Java Streaming hosted stock-client-build qualification
+// M6 Java Streaming hosted stock-client-build qualification
 //
-// Plan 243 owns the host qualification gate + three same-SHA counted
-// executions of the frozen Plan-242 Streaming lane. These unit tests
-// lock the Plan 243 §13 invariants: host failure reasons, exact
+// Owns the host qualification gate + three same-SHA counted
+// executions of the frozen Streaming lane. These unit tests lock the
+// invariants: host failure reasons, exact
 // workspace-SHA requirement, no retry-until-C, exact-via-C diagnostic
 // only, direction-A does not close M6, no production i2pr change.
 // =============================================================================
@@ -25079,7 +25078,7 @@ fn p243_counted_attempt_requires_host_qualified() {
 
 #[test]
 fn p243_counted_attempt_reuses_plan242_nonzero_pair_gate() {
-    // Plan 243 §6: counted attempts reuse Plan-242 §7 corrected gate.
+    // Counted attempts reuse the corrected gate.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -25105,7 +25104,7 @@ fn p243_counted_attempt_reuses_plan242_nonzero_pair_gate() {
 
 #[test]
 fn p243_exact_via_c_not_required() {
-    // Plan 243 §6: exact-via-C remains diagnostic only; the §7 non-zero
+    // Exact-via-C remains diagnostic only; the non-zero
     // pair gate is the only authoritative prerequisite.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -25120,7 +25119,7 @@ fn p243_exact_via_c_not_required() {
         harness.contains("P242_IN_EXACT_C") && harness.contains("P242_OUT_EXACT_C"),
         "Plan 243 §6: exact-via-C diagnostic fields retained"
     );
-    // The Plan 243 §6 non-zero pair gate logic does NOT branch on
+    // The non-zero pair gate logic does NOT branch on
     // P242_IN_EXACT_C/P242_OUT_EXACT_C (diagnostic only).
     assert!(
         !harness.contains("P242_IN_EXACT_C == \"true\""),
@@ -25134,7 +25133,7 @@ fn p243_exact_via_c_not_required() {
 
 #[test]
 fn p243_explicit_branch_not_required() {
-    // Plan 243 §6: explicit branch is one-in-four; counted attempts
+    // Explicit branch is one-in-four; counted attempts
     // must not retry until the explicit branch fires.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -25251,8 +25250,8 @@ fn p243_direction_a_does_not_close_m6() {
 
 #[test]
 fn p243_no_production_change() {
-    // Plan 243 §13: production Rust stays free of P243 surface.
-    // The script-level guard is added by Plan 243 in the checker.
+    // Production Rust stays free of P243 surface.
+    // The script-level guard lives in the checker.
     let prod_dirs = [
         "crates/i2pr-daemon/src",
         "crates/i2pr-client/src",
@@ -25326,11 +25325,11 @@ fn p243_no_publication_corrective() {
         plan.contains("inject profiles/RouterInfos/LeaseSets/tunnels"),
         "Plan 243 §5: forbids RI/LS/profile/tunnel injection"
     );
-    // The plan must mention the forbidden always-query escape.
+    // The lane document must mention the forbidden always-query escape.
     // The static checker rejects the contiguous token in the driver
     // source, so this test assembles the substring from two parts to
     // keep the driver file free of the contiguous forbidden token. The
-    // assembled form below is what the plan actually contains.
+    // assembled form below is what that document actually contains.
     let token = ["netDb", ".alwaysQuery"].concat();
     let msg: String = [
         "Plan 243 \u{00a75}: forbids ",
@@ -25342,15 +25341,15 @@ fn p243_no_publication_corrective() {
 }
 
 // ============================================================================
-// Plan 244 — M6 Java Streaming reverse-direction continuous response attribution
+// M6 Java Streaming reverse-direction continuous response attribution
 //
-// Plan 244 correlates the retained Plan-237/238/239/240 observers in one
+// Correlates the retained observers in one
 // continuous hosted response epoch and stops at the first real Java → i2pr
 // boundary. The historical P236 response-emission gap token is historical
 // classifier output only: no function below reads it, and the checker
 // rejects any future reference to the P236 classifier inputs in this
 // section. The authoritative rule is the earliest missing stage among the
-// deepest trustworthy same-epoch observers (Plan 244 §3).
+// deepest trustworthy same-epoch observers.
 //
 // Orchestration/correlation only: no new probes, no Java change, no
 // topology/profile/publication/timing change, no production Rust change.
@@ -25358,12 +25357,12 @@ fn p243_no_publication_corrective() {
 // destination-lane jobs, and toTry membership never do. The tunnel-handoff
 // counter is context only and never satisfies dispatch. Stage E
 // gateway/transit/IBGW facts and Stage F reverse-direction i2pr facts have
-// no live probe in this lane, so those arms are unit-locked for the §20
+// no live probe in this lane, so those arms are unit-locked for the
 // successor; the live driver wires them as Unknown (false).
 // ============================================================================
-// Plan 244 continuous response attribution (begin).
+// Continuous response attribution (begin).
 
-/// Plan 244 §5 lane entry. Attempts that never reach the hosted streaming
+/// Lane entry. Attempts that never reach the hosted streaming
 /// lane cannot attribute the reverse direction; they stop here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P244LaneEntry {
@@ -25372,7 +25371,7 @@ enum P244LaneEntry {
     ResponseEpoch,
 }
 
-/// Plan 244 §6 response-epoch binding. Every retained observer must own the
+/// Response-epoch binding. Every retained observer must own the
 /// same epoch: helper DBID + target hash + epoch id. Only same-epoch
 /// deltas and correlated IDs may satisfy a stage.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25394,8 +25393,8 @@ fn p244_epoch_bound(binding: &P244EpochBinding) -> bool {
         && !binding.epoch_id.is_empty()
 }
 
-/// Plan 244 §7 stock-Java response-emission facts (same-epoch deltas from
-/// the retained Plan-237 observer).
+/// Stock-Java response-emission facts (same-epoch deltas from
+/// the retained response observer).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244StageA {
     isolatable: bool,
@@ -25406,8 +25405,8 @@ struct P244StageA {
     exception_delta: u64,
 }
 
-/// Plan 244 §8 Router-A admission/lookup facts (same-epoch deltas from the
-/// retained Plan-238/239 observers). Unknown (`None`) is never admission
+/// Router-A admission/lookup facts (same-epoch deltas from the
+/// retained observers). Unknown (`None`) is never admission
 /// or lookup activity as fact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244StageB {
@@ -25419,8 +25418,8 @@ struct P244StageB {
     failed_remote_delta: Option<u64>,
 }
 
-/// Plan 244 §9 exact Streaming job / Router-B query facts (retained
-/// Plan-240 correlation plus the Plan-242 non-zero pool authority at the
+/// Exact Streaming job / Router-B query facts (retained
+/// Correlation plus the non-zero pool authority at the
 /// lookup epoch).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244StageC {
@@ -25439,8 +25438,8 @@ struct P244StageC {
     b_query_dispatched: bool,
 }
 
-/// Plan 244 §10 lookup-reply / client-subDB facts (retained Plan-240
-/// post-query trace, evaluated strictly in order).
+/// Lookup-reply / client-subDB facts (retained post-query trace,
+/// evaluated strictly in order).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244StageD {
     b_lookup_received: bool,
@@ -25450,8 +25449,8 @@ struct P244StageD {
     a_subdb_installed: Option<bool>,
 }
 
-/// Plan 244 §11 OCMOSJ dispatch-to-reverse-tunnel facts (retained
-/// Plan-239/231 ordering; gateway/transit/IBGW have no live probe yet).
+/// OCMOSJ dispatch-to-reverse-tunnel facts (retained
+/// ordering; gateway/transit/IBGW have no live probe yet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244StageE {
     usable_target_lease: bool,
@@ -25464,7 +25463,7 @@ struct P244StageE {
     target_ibgw_dispatched: bool,
 }
 
-/// Plan 244 §12 exact i2pr reverse-delivery facts. No live probe observes
+/// Exact i2pr reverse-delivery facts. No live probe observes
 /// i2pr inbound for the reverse direction in this lane, so live stages
 /// stay Unknown (false); only exact expected reverse TunnelData may ever
 /// authorize a production corrective.
@@ -25477,7 +25476,7 @@ struct P244StageF {
     reverse_payload_match: bool,
 }
 
-/// All Plan 244 stages bundled so the ordered classifier takes one value.
+/// All lookup stages bundled so the ordered classifier takes one value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P244Stages {
     a: P244StageA,
@@ -25573,7 +25572,7 @@ impl P244Terminal {
     }
 }
 
-/// Plan 244 §9: the Plan-242 §7 non-zero pair gate re-evaluated at the
+/// The non-zero pair gate re-evaluated at the
 /// lookup epoch. Only a genuinely installed non-zero-only client pool is
 /// authoritative; the exact-via-C diagnostic never feeds this predicate.
 fn p244_pool_nonzero_authoritative(pool: &P227Tunnels) -> bool {
@@ -25610,7 +25609,7 @@ fn p244_not_correlated_reason(stage_b: &P244StageB, stage_c: &P244StageC) -> &'s
     "reason=query-not-dispatched"
 }
 
-/// Plan 244 §5–§12 ordered classifier. Stages evaluate strictly in order
+/// Ordered classifier. Stages evaluate strictly in order
 /// and the first missing stage governs; no later stage is evaluated after
 /// an earlier missing stage. The historical gap token is not an input.
 fn p244_classify(
@@ -25628,7 +25627,7 @@ fn p244_classify(
     if !binding.direction_a_established || !p244_epoch_bound(binding) {
         return P244Terminal::DirectionANotEstablished;
     }
-    // Stage A — stock-Java response emission (§7). Construction precedes
+    // Stage A — stock-Java response emission. Construction precedes
     // sendMessage: a lifetime-event delta without construction never
     // advances the epoch, and failures precede any router attribution.
     let stage_a = &stages.a;
@@ -25644,7 +25643,7 @@ fn p244_classify(
     if stage_a.sendmessage_delta == 0 {
         return P244Terminal::SendmessageNotReturned;
     }
-    // Stage B — Router-A admission and lookup start (§8). Unknown
+    // Stage B — Router-A admission and lookup start. Unknown
     // admission is fail-closed (never admitted-as-fact). Dispatch
     // failure is never inferred here; the exact lookup stage decides.
     let stage_b = &stages.b;
@@ -25659,7 +25658,7 @@ fn p244_classify(
     if !(dispatch_active || stage_b.local_target_ls_path || remote_active) {
         return P244Terminal::TargetLookupNotCorrelated;
     }
-    // Stage C — exact Streaming job and Router-B query (§9). Only the
+    // Stage C — exact Streaming job and Router-B query. Only the
     // exact streaming-target ISJ correlation satisfies this stage;
     // destination-lane jobs carry a different target and can never do
     // so. toTry membership never proves query dispatch.
@@ -25702,7 +25701,7 @@ fn p244_classify(
     if !stage_c.b_query_dispatched {
         return P244Terminal::TargetLookupNotCorrelated;
     }
-    // Stage D — lookup reply and client-subDB install (§10), strictly in
+    // Stage D — lookup reply and client-subDB install, strictly in
     // order. A dispatched query with no B receipt never advances; an
     // answer never precedes answerability; lookup success requires the
     // client-subDB target LS presence.
@@ -25722,7 +25721,7 @@ fn p244_classify(
     if stage_d.a_subdb_installed != Some(true) {
         return P244Terminal::AClientSubdbNotInstalled;
     }
-    // Stage E — OCMOSJ dispatch to the reverse tunnel (§11), strictly in
+    // Stage E — OCMOSJ dispatch to the reverse tunnel, strictly in
     // order. Only after exact lookup success.
     let stage_e = &stages.e;
     if !stage_e.usable_target_lease {
@@ -25749,7 +25748,7 @@ fn p244_classify(
     if !stage_e.target_ibgw_dispatched {
         return P244Terminal::TargetIbgwNoDispatch;
     }
-    // Stage F — exact i2pr reverse delivery (§12). Only exact expected
+    // Stage F — exact i2pr reverse delivery. Only exact expected
     // reverse TunnelData may authorize a production corrective.
     let stage_f = &stages.f;
     if !stage_f.expected_reverse_tunneldata {
@@ -25816,7 +25815,7 @@ fn p244_lookup_succeeded(terminal: P244Terminal) -> bool {
     )
 }
 
-/// Plan 244 §12 production-change gate. A production i2pr corrective is
+/// Production-change gate. A production i2pr corrective is
 /// authorized only when exact expected reverse TunnelData reaches i2pr
 /// and a specific i2pr-owned stage then fails.
 fn p244_production_change_allowed(
@@ -25913,8 +25912,8 @@ fn record_p244_classification(
     }
 }
 
-// ---- Plan 244 §16 focused tests -------------------------------------------
-// Each test pins one precedence or binding rule from the plan. Together
+// ---- Focused tests -------------------------------------------
+// Each test pins one precedence or binding rule. Together
 // with the retained P237–P243 floors they lock the full ordering.
 
 fn p244_test_binding(direction_a: bool, same_epoch: bool) -> P244EpochBinding {
@@ -26362,7 +26361,7 @@ fn p244_dispatch_precedes_i2pr_reverse_tunneldata() {
 
 #[test]
 fn p244_i2pr_defect_requires_exact_reverse_tunneldata() {
-    // The production gate mirrors the retained Plan-237 rule: a change
+    // The production gate mirrors the retained rule: a change
     // is allowed only with exact expected reverse TunnelData in hand.
     assert!(!p244_production_change_allowed(true, false));
     assert!(p244_production_change_allowed(true, true));
@@ -26382,9 +26381,9 @@ fn p244_i2pr_defect_requires_exact_reverse_tunneldata() {
 
 #[test]
 fn p244_reverse_pass_does_not_close_publication_axis() {
-    // A reverse-direction pass returns authority to Plan 201 for the
+    // A reverse-direction pass returns authority to a later lane for the
     // remaining publication/final-closure rows; no publication
-    // correction is folded into Plan 244.
+    // correction is folded into this observation.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -26414,7 +26413,7 @@ fn p244_reverse_pass_does_not_close_publication_axis() {
 
 #[test]
 fn p244_no_production_change_without_owned_boundary() {
-    // Plan 244 §12 authorizes a production corrective only when exact
+    // Authorizes a production corrective only when exact
     // expected reverse TunnelData reaches i2pr and a specific
     // i2pr-owned stage then fails.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -26434,7 +26433,7 @@ fn p244_no_production_change_without_owned_boundary() {
         plan.contains("production change remains") && plan.contains("forbidden"),
         "Plan 244 §12: production change forbidden without reverse TunnelData"
     );
-    // Production Rust carries no Plan 244 surface.
+    // Production Rust carries no classifier surface.
     let prod_dirs = [
         "crates/i2pr-daemon/src",
         "crates/i2pr-client/src",
@@ -26475,7 +26474,7 @@ fn p244_stage_arm_coverage() {
     // Every remaining terminal is reachable: lane stops, exact
     // pre-query guards, Stage-E arms, and Stage-G arms. This keeps the
     // ordered classifier total and honest about which arms are live
-    // versus unit-locked for the §20 successor.
+    // versus unit-locked for the successor.
     let binding = p244_test_binding(true, true);
     for (entry, expected) in [
         (
@@ -26623,31 +26622,31 @@ fn p244_stage_arm_coverage() {
         P244Terminal::AClientSubdbNotInstalled
     ));
 }
-// Plan 244 continuous response attribution (end).
+// Continuous response attribution (end).
 
 // ============================================================================
-// Plan 245 — M6 Java Streaming stock-response construction-signal attribution
+// M6 Java Streaming stock-response construction-signal attribution
 // corrective
 //
-// Plan 244 attributed `ack_constructed_delta=0` to a stock-Java response-
+// Attributed `ack_constructed_delta=0` to a stock-Java response-
 // construction defect on three consecutive same-SHA attempts. Exact-pinned
-// source review after Plan 244 proved that the `Resend in ...` retransmit-
+// source review proved that the `Resend in ...` retransmit-
 // timer log is conditional: `Connection.sendPacket(PacketLocal)` takes the
 // ACK-only branch for sequence-0 non-SYN packets and never schedules the
 // timer. The authoritative construction signal is
 // `ConnectionDataReceiver.buildPacket()`'s `New OB pkt (acks not yet
 // filled in): ...` DEBUG log, which fires for every constructed PacketLocal.
 //
-// Plan 245 is a read-only observation/attribution corrective:
+// Is a read-only observation/attribution corrective:
 //   (a) extend the bounded helper-JVM `REPORT_RESPONSE_STATS` snapshot with
 //       seven direct-attribution needles (scheduler send / reschedule / no-
 //       unacked, MessageOutputStream `flushAvailable()`, ConnectionDataReceiver
 //       doSend-false / buildPacket, Connection retransmit-timer);
 //   (b) classify the response-construction sub-stage from same-epoch deltas
-//       in Plan 245 Stage A.0 order (scheduler -> writeData -> buildPacket);
-//   (c) when direct construction is proven, supersede only Plan 244's
+//       in Stage A.0 order (scheduler -> writeData -> buildPacket);
+//   (c) when direct construction is proven, supersede only the earlier
 //       `Resend in`-based construction-proxy interpretation and resume the
-//       retained Plan-237/238/239/240/244 downstream chain;
+//       retained downstream chain;
 //   (d) when direct construction is absent, attribute the exact predicate
 //       that suppressed construction (writeData doSend-false, scheduler
 //       reschedule-only, scheduler no-unacked) without claiming a Java
@@ -26656,9 +26655,9 @@ fn p244_stage_arm_coverage() {
 // No Java source patch, no helper behavior change, no topology /
 // publication / timing change, no production Rust change.
 // ============================================================================
-// Plan 245 stock-response construction-signal attribution (begin).
+// Stock-response construction-signal attribution (begin).
 
-/// Bounded Plan-245 helper-JVM facts. Extends the Plan-237 eight-field
+/// Bounded helper-JVM facts for this corrected parser. Extends the eight-field
 /// snapshot with seven direct-attribution needles plus two logger-
 /// enabled flags. Field names must stay byte-identical to the helper's
 /// `RESPONSE_STATS` line (split on ` `, then `=`); the static checker
@@ -26685,7 +26684,7 @@ struct P245ResponseStats {
 }
 
 /// Parse the bounded `REPORT_RESPONSE_STATS` line into the 17-field
-/// Plan-245 snapshot. Strict: any unknown key or unparsable value
+/// Snapshot. Strict: any unknown key or unparsable value
 /// yields `None` (Unknown diagnostic). The 17-field shape is
 /// enforced (the helper never adds a new key without updating both
 /// the static checker and this parser).
@@ -26741,7 +26740,7 @@ fn p245_parse_response_stats(line: &str) -> Option<P245ResponseStats> {
     (seen == 17).then_some(stats)
 }
 
-/// Plan-245 same-epoch response-construction deltas. Each delta is
+/// Same-epoch response-construction deltas. Each delta is
 /// `post.saturating_sub(pre)`; the console buffer may evict under load
 /// so every counter is saturating. The lifetime-event counters
 /// (`send_message_size_lifetime_events`) are strictly monotonic.
@@ -26802,7 +26801,7 @@ fn p245_deltas(pre: &P245ResponseStats, post: &P245ResponseStats) -> P245Deltas 
     }
 }
 
-/// Plan 245 §6 sub-stage input. The boolean logger-enabled flags are
+/// Sub-stage input. The boolean logger-enabled flags are
 /// required to reject contradiction: a positive log delta without its
 /// proven logger is untrusted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26813,13 +26812,13 @@ struct P245StageA0 {
     message_output_enabled: bool,
 }
 
-/// Plan 245 §6 ordered Stage A.0 classifier. Stops at the earliest
+/// Ordered Stage A.0 classifier. Stops at the earliest
 /// proven missing sub-stage. Construction proven via the direct
-/// `receiver_packet_built_delta > 0` signal resumes the Plan-244
+/// `receiver_packet_built_delta > 0` signal resumes the retained
 /// chain. The classifier returns either
 /// `Plan244ConstructionProxyFalseNegative` (when the retransmit-timer
 /// proxy was a false negative) or `DirectConstructionWithRetransmitTimer`
-/// (when both signals agree). The downstream Plan-237/238/239/240/244
+/// (when both signals agree). The downstream
 /// chain then takes over via the overridden `P244StageA::ack_delta`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P245Terminal {
@@ -26854,12 +26853,12 @@ impl P245Terminal {
     }
 }
 
-/// Plan 245 §6 ordered Stage A.0 classifier. The early arms
-/// (Plan-244-baseline / scheduler / writeData) match the §A and §B
-/// sub-stages; the direct construction arms follow §C/§D/§E in
-/// the same order. `SendmessageNotReturned` / `SendmessageFailed`
+/// Ordered Stage A.0 classifier. The early arms match the
+/// scheduler and writeData sub-stages; the direct construction arms
+/// follow the construction, false-negative, and gap arms in the same
+/// order. `SendmessageNotReturned` / `SendmessageFailed`
 /// stop the Stage A.0 chain once construction is proven; the
-/// retained Plan-237/238/239/240/244 classifier continues from
+/// retained classifier continues from
 /// there.
 fn p245_classify(
     p244_baseline_ok: bool,
@@ -26904,7 +26903,7 @@ fn p245_classify(
     if deltas.scheduler_no_unacked_delta > 0 && !stage_a0.scheduler_log_isolatable {
         return P245Terminal::ResponseObservationNotIsolatable;
     }
-    // §A — scheduler state.
+    // Scheduler state.
     if deltas.scheduler_delta == 0 {
         return P245Terminal::SchedulerNotObserved;
     }
@@ -26929,46 +26928,46 @@ fn p245_classify(
         // earliest missing arm rather than guessing.
         return P245Terminal::SchedulerNotObserved;
     }
-    // §B — writeData decision. The doSend=false log proves
+    // writeData decision. The doSend=false log proves
     // ConnectionDataReceiver.writeData() suppressed send; the
     // exact upstream messageOutputFlushNonempty delta is recorded
     // for cross-check but never alone satisfies a terminal.
     if deltas.receiver_do_send_false_delta > 0 {
         return P245Terminal::WriteDataSuppressed;
     }
-    // §C — direct construction. The `New OB pkt (acks not yet
+    // Direct construction. The `New OB pkt (acks not yet
     // filled in):` signal is authoritative for every PacketLocal
     // the JVM constructs.
     if deltas.receiver_packet_built_delta > 0 {
-        // §D — observer false-negative vs. real proxy.
+        // Observer false-negative vs. real proxy.
         if deltas.connection_resend_timer_delta == 0 {
             return P245Terminal::Plan244ConstructionProxyFalseNegative;
         }
         return P245Terminal::DirectConstructionWithRetransmitTimer;
     }
     // Direct construction is zero while the scheduler send branch
-    // is proven and the doSend-false log is absent. Plan 245 §6.C
-    // names this `P245-C-BUILDPACKET-OBSERVABILITY-GAP` and stops:
+    // is proven and the doSend-false log is absent. The classifier names
+    // this `P245-C-BUILDPACKET-OBSERVABILITY-GAP` and stops:
     // the rule is observation, not a Java construction defect.
     P245Terminal::BuildPacketObservabilityGap
 }
 
-/// Map the Plan-237 prerequisites onto the Plan-245 baseline gate.
-/// A proven Plan-237/244 direction-A prerequisite (`P235-JAVA-
-/// STREAMING-PASSED` and a live Plan-244 epoch) gates Plan 245;
-/// otherwise Plan 245 must not infer response construction.
+/// Map the prerequisites onto the baseline gate.
+/// A proven direction-A prerequisite (`P235-JAVA-
+/// STREAMING-PASSED` and a live attribution epoch) gates the
+/// construction claim; otherwise response construction must not be
+/// inferred.
 fn p245_p244_baseline_ok(p235_baseline_ok: bool) -> bool {
     p235_baseline_ok
 }
 
-/// Extract the Plan-237 eight-field snapshot from the Plan-245
-/// seventeen-field snapshot. Plan 245 widens the helper's
-/// `RESPONSE_STATS` line but keeps every Plan-237 field verbatim
-/// (same key, same value, same order), so the Plan-237 stats
-/// row keeps its documented shape and the Plan-237/244 chain
+/// Extract the eight-field snapshot from the seventeen-field
+/// snapshot. The widened `RESPONSE_STATS` line keeps every base field
+/// verbatim (same key, same value, same order), so the stats
+/// row keeps its documented shape and the chain
 /// continues to consume the same deltas it consumed before the
-/// Plan-245 widening. Logger flags stay `true` only when the
-/// Plan-245 post snapshot also proves them enabled (Unknown
+/// widening. Logger flags stay `true` only when the
+/// post snapshot also proves them enabled (Unknown
 /// remains Unknown).
 fn p237_stats_from_p245_stats(stats: P245ResponseStats) -> P237ResponseStats {
     P237ResponseStats {
@@ -26998,9 +26997,9 @@ fn p245_stage_a0_from_stats(post: Option<P245ResponseStats>) -> P245StageA0 {
     }
 }
 
-/// Record the Plan-245 Stage A.0 evidence: pre/post snapshot,
+/// Record the Stage A.0 evidence: pre/post snapshot,
 /// delta row, logger-enabled row, and one terminal. The retained
-/// Plan-237/238/239/240/244 rows stay frozen; this row is
+/// rows stay frozen; this row is
 /// additive. Counters only, never packet dumps, keys, tags, or
 /// payloads.
 fn record_p245_classification(
@@ -27094,9 +27093,9 @@ fn record_p245_classification(
     append_evidence(evidence_dir, "p245-classification", terminal.token());
 }
 
-// ---- Plan 245 §12 focused tests --------------------------------------------
-// Each test pins one precedence or attribution rule from the plan.
-// Together with the retained Plan-237–244 floors they lock the full
+// ---- Focused tests --------------------------------------------
+// Each test pins one precedence or attribution rule.
+// Together with the retained floors they lock the full
 // Stage A.0 ordering.
 
 fn p245_test_stats() -> P245ResponseStats {
@@ -27158,7 +27157,7 @@ fn p245_resend_timer_is_not_universal_construction_signal() {
 
 #[test]
 fn p245_direct_build_log_is_authoritative_construction_signal() {
-    // The Plan-244 retransmit-timer proxy and the new direct build log
+    // The retained retransmit-timer proxy and the new direct build log
     // agree on construction when both deltas are positive. The
     // classifier returns `DirectConstructionWithRetransmitTimer`.
     let pre = P245ResponseStats::default();
@@ -27255,7 +27254,7 @@ fn p245_do_send_false_precedes_build_absence_terminal() {
 
 #[test]
 fn p245_build_log_proves_construction_without_timer() {
-    // The Plan-245 authoritative construction signal is
+    // The authoritative construction signal is
     // `receiver_packet_built_delta > 0`, regardless of the
     // retransmit-timer delta.
     let pre = P245ResponseStats::default();
@@ -27270,8 +27269,8 @@ fn p245_build_log_proves_construction_without_timer() {
 
 #[test]
 fn p245_plan244_proxy_false_negative_does_not_rewrite_history() {
-    // Plan 245 supersedes only Plan 244's interpretation of the
-    // zero timer-log delta; Plan 244's `P244-B-RESPONSE-PACKET-NOT-
+    // Supersedes only the interpretation of the
+    // zero timer-log delta; the `P244-B-RESPONSE-PACKET-NOT-
     // CONSTRUCTED` execution evidence stays in its closure record.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -27301,7 +27300,7 @@ fn p245_direct_construction_resumes_plan244_chain() {
     // When direct construction is proven, the classifier returns a
     // construction-positive terminal (`DirectConstructionWithRetransmitTimer`
     // or `Plan244ConstructionProxyFalseNegative`) and the live driver
-    // resumes the retained Plan-244 chain.
+    // resumes the retained chain.
     let pre = P245ResponseStats::default();
     let stage_a0 = p245_stage_a0_full();
     let both = p245_test_stats_with(1, 1);
@@ -27325,7 +27324,7 @@ fn p245_direct_construction_resumes_plan244_chain() {
 
 #[test]
 fn p245_sendmessage_requires_direct_construction() {
-    // The Plan-237 `send_message_size_lifetime_events` delta is a
+    // The `send_message_size_lifetime_events` delta is a
     // post-construction signal. The classifier never advances
     // past the build-absence gap to claim a `sendmessage_delta`
     // without a proven direct construction.
@@ -27343,10 +27342,11 @@ fn p245_sendmessage_requires_direct_construction() {
 
 #[test]
 fn p245_router_admission_requires_response_sendmessage() {
-    // Plan 237/238/244 admit Router-A I2CP only after a proven
-    // sendMessage return. Plan 245 does not change the gate: when
-    // direct construction is proven the live driver resumes the
-    // Plan-244 chain (not P245), which checks the sendMessage delta.
+    // admit Router-A I2CP only after a proven
+    // sendMessage return. This attribution does not change the gate:
+    // when direct construction is proven the live driver resumes the
+    // retained chain (not the construction classifier), which checks the
+    // sendMessage delta.
     let pre = P245ResponseStats::default();
     let mut post = p245_test_stats();
     post.scheduler_send_branch_log_count = 1;
@@ -27363,10 +27363,10 @@ fn p245_router_admission_requires_response_sendmessage() {
 
 #[test]
 fn p245_lookup_requires_exact_streaming_job() {
-    // Plan 244's exact-streaming-ISJ rule is preserved by the live
-    // driver; Plan 245 does not relax it. The classifier stops at
+    // The exact-streaming-ISJ rule is preserved by the live
+    // driver; this attribution does not relax it. The classifier stops at
     // a construction-positive terminal and the live driver resumes
-    // the Plan-244 chain, which gates the exact-streaming-job
+    // the chain, which gates the exact-streaming-job
     // correlation.
     let pre = P245ResponseStats::default();
     let mut post = p245_test_stats();
@@ -27382,7 +27382,7 @@ fn p245_lookup_requires_exact_streaming_job() {
 
 #[test]
 fn p245_i2pr_defect_requires_expected_reverse_tunneldata() {
-    // The Plan-245 production-change rule mirrors Plan-244 §12:
+    // The production-change rule mirrors the earlier gate:
     // no production i2pr corrective is authorized before exact
     // expected reverse TunnelData reaches i2pr.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -27407,10 +27407,9 @@ fn p245_i2pr_defect_requires_expected_reverse_tunneldata() {
 
 #[test]
 fn p245_no_java_source_patch() {
-    // The Plan-245 implementation must not patch the pinned Java
-    // source. The static checker enforces this in production Rust
-    // (33d analog); the test asserts the plan text and the file
-    // surface.
+    // This attribution must not patch the pinned Java source. The
+    // static checker enforces this in production Rust; the test asserts
+    // the rule text and the file surface.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -27442,7 +27441,7 @@ fn p245_no_java_source_patch() {
 
 #[test]
 fn p245_no_production_change() {
-    // Plan 245 §9: production Rust stays free of P245 surface.
+    // Production Rust stays free of P245 surface.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -27489,7 +27488,7 @@ fn p245_no_production_change() {
 
 #[test]
 fn p245_no_response_behavior_change() {
-    // Plan 245 §4 — helper behavior (socket reads/writes, acceptance,
+    // Helper behavior (socket reads/writes, acceptance,
     // SessionConfig, response emission) is unchanged. The helper file
     // must not introduce any behavioral surface: only the
     // `REPORT_RESPONSE_STATS` extension and logger enablement.
@@ -27511,7 +27510,7 @@ fn p245_no_response_behavior_change() {
         helper.contains("receiver_debug_enabled"),
         "Plan 245: helper exposes the receiver logger-enabled fact"
     );
-    // Plan 245 §4 — the helper must not introduce new behavioral
+    // The helper must not introduce new behavioral
     // method calls inside `main` or the case bodies. Scan every
     // non-comment line for the forbidden literal invocation form
     // (`xxx(` followed by an argument list ending with `)`), and
@@ -27549,20 +27548,20 @@ fn p245_no_response_behavior_change() {
     );
 }
 
-// Plan 245 stock-response construction-signal attribution (end).
+// Stock-response construction-signal attribution (end).
 
 // ============================================================================
-// Plan 246 — M6 Java Streaming delayed-ACK timer enqueue/fire and
+// M6 Java Streaming delayed-ACK timer enqueue/fire and
 // second-scheduler attribution
 //
-// Plan 245 proved on three counted same-SHA attempts that the stock
+// Proved on three counted same-SHA attempts that the stock
 // `SchedulerReceived` reschedule branch fires but the send branch does
 // not, with `getNextSendTime() - _context.clock().now() > 0` holding for
 // the entire frozen 45 s response window. Exact-pinned source review
-// after Plan 245 proved that the fresh-wrapper `SimpleTimer2.addEvent`
+// after source review proved that the fresh-wrapper `SimpleTimer2.addEvent`
 // path schedules a one-shot `ConEvent` whose `timeReached()` re-enters
-// `Connection.eventOccurred()` and therefore `SchedulerChooser`. Plan
-// 246 attributes the numeric delayed-ACK deadline, the timer enqueue,
+// `Connection.eventOccurred()` and therefore `SchedulerChooser`. The
+// classifier attributes the numeric delayed-ACK deadline, the timer enqueue,
 // the timer execution, and the second-scheduler outcome through bounded
 // read-only observation only: short polling (50 ms × 40 polls over a
 // 2 s horizon) of the helper-JVM `REPORT_TIMER_STATS` command, exact-
@@ -27577,9 +27576,9 @@ fn p245_no_response_behavior_change() {
 // outer lane stays frozen; the polling window is observation-only and
 // must NEVER shorten or replace it.
 // ============================================================================
-// Plan 246 delayed-ACK timer attribution (begin).
+// Delayed-ACK timer attribution (begin).
 
-/// Bounded Plan-246 helper-JVM SimpleTimer2 / SchedulerReceived
+/// Bounded helper-JVM SimpleTimer2 / SchedulerReceived
 /// second-event facts. Each field is a sanitized numeric / boolean /
 /// peer-correlation marker; the peer string itself is never emitted
 /// here (only `peer_correlation_present` says whether the helper has
@@ -27591,7 +27590,7 @@ fn p245_no_response_behavior_change() {
 /// `TIMER_STATS` line (split on ` `, then `=`); the static checker
 /// enforces this against the helper source.
 ///
-/// Plan 247 §11 — three new fields track public console-buffer
+/// Three new fields track public console-buffer
 /// pressure. The helper exposes the bounded buffer-entry count, the
 /// configured capacity (`P237_CONSOLE_BUFFER_SIZE = 1024`), and
 /// `at_capacity` (the bounded helper-side predicate `entries >=
@@ -27621,29 +27620,29 @@ struct P246ResponseStats {
     // First `Execution finished in <n>` elapsed value across the
     // exact-socket-filtered lifecycle markers.
     connection_timer_first_run_elapsed_ms: i64,
-    // Plan 246 §14 — bounded clock-skew observation. Diagnostic only;
+    // Bounded clock-skew observation. Diagnostic only;
     // the helper never adjusts clocks and the classifier never
     // authorizes a Java patch or production i2pr change from this.
     context_clock_minus_system_ms: i64,
-    // Plan 247 §11 — public console-buffer pressure fields. The
+    // Public console-buffer pressure fields. The
     // `console_buffer_capacity` is the configured
     // `P237_CONSOLE_BUFFER_SIZE` constant (1024); the helper emits
     // `at_capacity=true` when the bounded entry count meets or
     // exceeds it. The driver uses these to distinguish "no
     // observed signal because nothing was logged" from "no observed
-    // signal because the bounded buffer evicted the line". Plan
-    // 247 §11 makes this gate a precondition for absence inference.
+    // signal because the bounded buffer evicted the line". The gate
+    // is a precondition for absence inference.
     console_buffer_entries: u64,
     console_buffer_capacity: u64,
     console_buffer_at_capacity: bool,
 }
 
-/// Parse the bounded `REPORT_TIMER_STATS` line into the Plan-246
+/// Parse the bounded `REPORT_TIMER_STATS` line into the timer
 /// snapshot. Strict: any unknown key or unparsable value returns
 /// `None` so the classifier can distinguish Unknown (helper
 /// unreachable / parse failed) from a proven zero.
 ///
-/// Plan 247 §4 corrects the original magic-count `seen == 17`
+/// Corrects the original magic-count `seen == 17`
 /// accounting. The exact helper shape is **16 data fields** plus **1
 /// source-pin field**; both must be present and the source pin must
 /// equal the exact-pinned Java I2P commit SHA. The parser now uses
@@ -27653,7 +27652,7 @@ struct P246ResponseStats {
 /// because the source pin was accepted-and-ignored (the original
 /// `continue` arm skipped the `seen` increment).
 ///
-/// Plan 247 §11 adds three console-buffer-pressure fields
+/// Adds three console-buffer-pressure fields
 /// (`console_buffer_entries`, `console_buffer_capacity`,
 /// `console_buffer_at_capacity`). They are recognized by name but
 /// are NOT counted toward `seen_data` (they are observational,
@@ -27736,9 +27735,9 @@ fn p246_parse_timer_stats(line: &str) -> Option<P246ResponseStats> {
                 stats.context_clock_minus_system_ms = p246_parse_i64(value)?;
                 seen_data = seen_data.saturating_add(1);
             }
-            // Plan 247 §4 — the trailing `java_source_pin=…` is a
+            // The trailing `java_source_pin=…` is a
             // required field; the value must equal the exact-pinned
-            // Java I2P commit SHA. The Plan 246 helper always emits
+            // Java I2P commit SHA. The helper always emits
             // it. If the value disagrees with the pinned SHA the
             // line is rejected (it is no longer the exact-pinned
             // response).
@@ -27748,7 +27747,7 @@ fn p246_parse_timer_stats(line: &str) -> Option<P246ResponseStats> {
                 }
                 seen_source_pin = true;
             }
-            // Plan 247 §11 — buffer-pressure fields. They are
+            // Buffer-pressure fields. They are
             // observational, not part of the strict 16-data-field
             // schema, so they do NOT increment `seen_data`.
             "console_buffer_entries" => {
@@ -27766,7 +27765,7 @@ fn p246_parse_timer_stats(line: &str) -> Option<P246ResponseStats> {
     (seen_data == 16 && seen_source_pin).then_some(stats)
 }
 
-/// Strict signed 64-bit parser used by the Plan-246 keys. The helper
+/// Strict signed 64-bit parser used by the keys. The helper
 /// emits `-1` for missing/never-observed values; the parser must
 /// accept the negative form so the classifier can distinguish
 /// observed-but-absent from parse failure.
@@ -27777,7 +27776,7 @@ fn p246_parse_i64(value: &str) -> Option<i64> {
     value.parse::<i64>().ok()
 }
 
-/// Plan-246 same-epoch SimpleTimer2 deltas. Each counter is
+/// Same-epoch SimpleTimer2 deltas. Each counter is
 /// `post.saturating_sub(pre)` because the bounded public LogManager
 /// console buffer may evict under load. Negative-key fields are
 /// `latest.post - latest.pre` (a tracking-newest view).
@@ -27830,11 +27829,11 @@ fn p246_deltas(pre: &P246ResponseStats, post: &P246ResponseStats) -> P246Deltas 
     }
 }
 
-/// Plan-246 logger-enabled snapshot. `simple_timer_debug_enabled`
+/// Logger-enabled snapshot. `simple_timer_debug_enabled`
 /// must be true before any positive lifecycle delta is trusted
-/// (Plan 246 §17 contradiction guard); `peer_correlation_present`
+///; `peer_correlation_present`
 /// must be true before any exact-socket-filtered lifecycle delta is
-/// trusted (Plan 246 §6). Unknown state (`None` helper response)
+/// trusted. Unknown state (`None` helper response)
 /// collapses to the conservative `false`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct P246StageA1 {
@@ -27852,7 +27851,7 @@ fn p246_stage_a1_from_stats(post: Option<P246ResponseStats>) -> P246StageA1 {
     }
 }
 
-/// Plan 246 §4 / §8–11 — typed terminals the Stage A.1 classifier
+/// Typed terminals the Stage A.1 classifier
 /// returns. The H1..H7 hypotheses are projected onto bounded terminal
 /// tokens so the durable evidence is exhaustive. The classifier
 /// stops at the earliest proven arm; nothing downstream is claimed
@@ -27890,9 +27889,9 @@ enum P246Terminal {
     /// narrow clock/nextSendTime successor.
     RepeatedRescheduleWithoutSend,
     /// H6 — second SchedulerReceived reaches the send branch.
-    /// Resume the retained Plan-245 downstream chain.
+    /// Resume the retained downstream chain.
     SchedulerSendBranchReached,
-    /// H6/§11.2 - the second SchedulerReceived event reaches the
+    /// H6 - the second SchedulerReceived event reaches the
     /// exact `hmm, state is received, but no unacked packets
     /// received?` warning. Authorizes a narrow inbound ACK-state
     /// successor.
@@ -27917,10 +27916,9 @@ impl P246Terminal {
     }
 }
 
-/// Plan 246 §8–11 ordered Stage A.1 classifier. Stops at the
-/// earliest proven arm. The baseline gate requires a Plan-245
-/// Stage A.0 scheduler reschedule (no production change authorized
-/// otherwise). The classifier is observation-only: it never
+/// Ordered Stage A.1 classifier. Stops at the earliest proven arm.
+/// The baseline gate requires a Stage A.0 scheduler reschedule (no
+/// production change authorized otherwise). The classifier is observation-only: it never
 /// patches Java or production i2pr.
 #[allow(clippy::too_many_arguments)]
 fn p246_classify(
@@ -27963,11 +27961,11 @@ fn p246_classify(
     if !p246_stage_a1.peer_correlation_present {
         return P246Terminal::ObservabilityGap;
     }
-    // The baseline gate: a Plan-245 Stage A.0 reschedule observation
-    // is required before Plan-246 attributes a delayed-ACK timer
-    // deadline. The original P245-A-SCHEDULER-RESCHEDULED-NO-SEND-BRANCH
-    // is the pre-condition; if Plan-245 didn't see a reschedule there
-    // is no Plan-246 attribution to make.
+    // The baseline gate: a Stage A.0 reschedule observation
+    // is required before the delayed-ACK timer deadline can be
+    // attributed. The original P245-A-SCHEDULER-RESCHEDULED-NO-SEND-BRANCH
+    // is the pre-condition; without a reschedule there is no
+    // attribution to make.
     if !p245_baseline_ok
         || p245_scheduler_reschedule_branch_delta == 0
         || !p245_stage_a0.scheduler_log_isolatable
@@ -27975,7 +27973,7 @@ fn p246_classify(
         return P246Terminal::ObservabilityGap;
     }
     let deltas = p246_deltas(&pre, &post);
-    // §8 — deadline validation. The frozen helper does not set
+    // deadline validation. The frozen helper does not set
     // `initialAckDelay` so the documented default is 500 ms. The
     // observed latest schedule timeout must lie within (0, 500] ms;
     // a value outside the bound (including `0` and `>500`) proves a
@@ -27985,13 +27983,13 @@ fn p246_classify(
     if latest > 500 || latest <= 0 {
         return P246Terminal::NextSendDeadlineOutOfBounds;
     }
-    // §9 — timer enqueue attribution. A positive
+    // Timer enqueue attribution. A positive
     // scheduler_count_delta proves the Connection event was scheduled
     // on SimpleTimer2; a zero proves it was not.
     if deltas.scheduler_count_delta == 0 && polling_observations >= 1 {
         return P246Terminal::ConnectionEventNotScheduled;
     }
-    // §10 — timer execution attribution. A positive
+    // Timer execution attribution. A positive
     // running_count_delta OR a positive finished_count_delta proves
     // the timer ran; both zero (and no early-execution signal) means
     // the event was scheduled but never executed within the bounded
@@ -28005,15 +28003,15 @@ fn p246_classify(
         // and let the driver continue polling.
         return P246Terminal::ObservabilityGap;
     }
-    // §11 — second scheduler attribution. After a matching timer
+    // Second scheduler attribution. After a matching timer
     // run, the second SchedulerReceived event should fire one of:
     //   * the send branch (`received con... send a packet` +
-    //     `con.sendAvailable()`), resumed by Plan-245 Stage A.0;
+    //     `con.sendAvailable()`), resumed by Stage A.0;
     //   * the reschedule branch (positive second timeTillSend);
     //   * the no-unacked guard warning
     //     (`hmm, state is received, but no unacked packets received?`).
-    // The Plan-245 Stage A.0 already attributes the FIRST
-    // SchedulerReceived event; Plan-246 attributes the SECOND one
+    // Stage A.0 of the earlier attribution already covers the FIRST
+    // SchedulerReceived event; this observation covers the SECOND one
     // by watching the same scheduler debug counters across the
     // polling window.
     if p245_scheduler_send_branch_delta > 1 {
@@ -28031,25 +28029,25 @@ fn p246_classify(
     // The timer ran, but the second SchedulerReceived event did not
     // reappear within the polling horizon. This means the chooser
     // selected another scheduler (or an observability gap remains).
-    // Plan 246 §11.4 stops at this arm; a successor owns the narrow
+    // Stops at this arm; a successor owns the narrow
     // scheduler-choice attribution.
     P246Terminal::ConnectionEventRanSchedulerChanged
 }
 
-/// Plan 246 §12 — observer-window eviction classification. If any
+/// Observer-window eviction classification. If any
 /// short-poll signal is observed but its final 45-second snapshot
 /// counter later returns to a lower value because the bounded log
 /// line aged out, return true so the driver can record the
 /// `P246-O-END-OF-WINDOW-SNAPSHOT-EVICTION` key alongside the deeper
-/// terminal. Plan 246 §12 is an observer correction only.
+/// terminal. This classification is an observer correction only.
 fn p246_observer_evicted(rolling_max: u64, final_snapshot: u64) -> bool {
     rolling_max > final_snapshot
 }
 
-/// Record the Plan-246 Stage A.1 evidence: pre/post snapshot,
+/// Record the Stage A.1 evidence: pre/post snapshot,
 /// delta row, polling-cadence summary, observer-eviction flag,
 /// logger-enabled isolation flag, and one terminal. The retained
-/// Plan-237/238/239/240/244/245 rows stay frozen; this row is
+/// rows stay frozen; this row is
 /// additive. Counters only, never packet dumps, keys, tags, peer
 /// strings, or payloads.
 #[allow(clippy::too_many_arguments)]
@@ -28177,10 +28175,9 @@ fn record_p246_classification(
     }
 }
 
-// ---- Plan 246 §18 focused tests --------------------------------------------
-// Each test pins one precedence, attribution, or contradiction rule
-// from the plan. Together with the retained Plan-237–245 floors they
-// lock the Stage A.1 ordering.
+// ---- Focused tests --------------------------------------------
+// Each test pins one precedence, attribution, or contradiction rule.
+// Together with the retained floors they lock the Stage A.1 ordering.
 
 fn p246_test_stats() -> P246ResponseStats {
     P246ResponseStats {
@@ -28225,7 +28222,7 @@ fn p245_stage_a0_for_p246() -> P245StageA0 {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_default_ack_delay_is_500_on_frozen_helper() {
-    // Plan 246 §3.1 — frozen helper does not set
+    // Frozen helper does not set
     // `i2p.streaming.initialAckDelay`; the documented default is 500
     // ms and `Connection.setNextSendTime()` clamps future deadlines
     // to `now + getSendAckDelay()`. The 500 ms upper bound is the
@@ -28241,7 +28238,7 @@ fn p246_default_ack_delay_is_500_on_frozen_helper() {
 
 #[test]
 fn p246_next_send_time_is_clamped_by_ack_delay() {
-    // Plan 246 §3.2 — `Connection.setNextSendTime()` clamps future
+    // `Connection.setNextSendTime()` clamps future
     // deadlines to no later than `now + getSendAckDelay()`. The
     // classifier treats any latest-schedule-timeout outside
     // `(0, 500]` as `NextSendDeadlineOutOfBounds`.
@@ -28269,7 +28266,7 @@ fn p246_next_send_time_is_clamped_by_ack_delay() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_packet_handler_sets_deadline_before_event() {
-    // Plan 246 §3.3 — ConnectionPacketHandler ordering on a new
+    // ConnectionPacketHandler ordering on a new
     // inbound packet: `incrementUnackedPacketsReceived`,
     // `setNextSendTime(delay + context.clock().now())`,
     // `con.eventOccurred()`. The deadline exists BEFORE the first
@@ -28293,11 +28290,11 @@ fn p246_packet_handler_sets_deadline_before_event() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_received_reschedule_calls_connection_timer() {
-    // Plan 246 §3.4 — SchedulerReceived.reschedule() branch
+    // SchedulerReceived.reschedule() branch
     // (`timeTillSend > 0`) calls `reschedule(timeTillSend, con)`;
     // the SchedulerImpl wrapper delegates through
     // `Connection.scheduleConnectionEvent()`. The classifier treats
-    // a Plan-245 Stage A.0 scheduler reschedule as the baseline
+    // a Stage A.0 scheduler reschedule as the baseline
     // gate.
     let scheduler_src = read_java_source_lock(
         "apps/streaming/java/src/net/i2p/client/streaming/impl/SchedulerImpl.java",
@@ -28308,7 +28305,7 @@ fn p246_received_reschedule_calls_connection_timer() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_transition_add_event_uses_fresh_wrapper() {
-    // Plan 246 §3.6 — `SimpleTimer2.addEvent(SimpleTimer.TimedEvent,
+    // `SimpleTimer2.addEvent(SimpleTimer.TimedEvent,
     // timeoutMs)` constructs a fresh anonymous `SimpleTimer2.TimedEvent`
     // wrapper for every call. The transition wrapper schedules itself
     // during construction and never reuses the same wrapper object for
@@ -28334,7 +28331,7 @@ fn p246_transition_add_event_uses_fresh_wrapper() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_timer_wrapper_delegates_to_connection_event() {
-    // Plan 246 §3.6 — the wrapper `timeReached()` delegates to the
+    // The wrapper `timeReached()` delegates to the
     // inner `event.timeReached()` which is `ConEvent.timeReached` and
     // re-enters `Connection.eventOccurred()`. The classifier must
     // never assume a transition wrapper deduplicates ConEvent
@@ -28358,7 +28355,7 @@ fn p246_timer_wrapper_delegates_to_connection_event() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_connection_event_reenters_scheduler_chooser() {
-    // Plan 246 §3.8 — `Connection.eventOccurred()` calls
+    // `Connection.eventOccurred()` calls
     // `_chooser.getScheduler(this)` and the chooser iterates the
     // exact 8-entry scheduler list (plus NullScheduler). The
     // classifier never assumes SchedulerReceived remains the
@@ -28373,7 +28370,7 @@ fn p246_connection_event_reenters_scheduler_chooser() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p246_scheduler_precedence_is_source_locked() {
-    // Plan 246 §3.8 — exact scheduler precedence:
+    // Exact scheduler precedence:
     // HardDisconnected, Preconnect, Connecting, Received,
     // ConnectedBulk, Closing, Closed, Dead, NullScheduler.
     let chooser_src = read_java_source_lock(
@@ -28405,7 +28402,7 @@ fn p246_scheduler_precedence_is_source_locked() {
 
 #[test]
 fn p246_polling_preserves_transient_signal() {
-    // Plan 246 §5.3 — the driver tracks rolling maxima across the
+    // The driver tracks rolling maxima across the
     // polling horizon. A transient lifecycle signal observed at any
     // poll remains proven even if the bounded log line later ages
     // out of the public LogManager console buffer.
@@ -28436,10 +28433,10 @@ fn p246_polling_preserves_transient_signal() {
 
 #[test]
 fn p246_final_snapshot_cannot_erase_rolling_max() {
-    // Plan 246 §5.3 — the rolling maximum becomes authoritative for
-    // the Plan-246 timer/scheduler lifecycle facts; the retained
+    // The rolling maximum becomes authoritative for
+    // the timer/scheduler lifecycle facts; the retained
     // final snapshot remains historical / compatibility evidence.
-    // The Plan-246 §12 `P246-O-END-OF-WINDOW-SNAPSHOT-EVICTION` key
+    // The `P246-O-END-OF-WINDOW-SNAPSHOT-EVICTION` key
     // is appended only when the rolling max exceeds the final
     // snapshot.
     assert!(p246_observer_evicted(2, 0));
@@ -28449,7 +28446,7 @@ fn p246_final_snapshot_cannot_erase_rolling_max() {
 
 #[test]
 fn p246_timer_logs_require_exact_socket_correlation() {
-    // Plan 246 §6 — the helper derives the expected peer b32 from
+    // The helper derives the expected peer b32 from
     // `I2PSocket.getPeerDestination().toBase32()` and filters the
     // bounded public LogManager console buffer down to lines
     // containing both the lifecycle needle and the exact-socket
@@ -28483,7 +28480,7 @@ fn p246_timer_logs_require_exact_socket_correlation() {
 
 #[test]
 fn p246_peer_identity_not_persisted() {
-    // Plan 246 §6 — the helper never persists the peer Destination
+    // The helper never persists the peer Destination
     // / b32 in durable evidence. Only the boolean
     // `peer_correlation_present` and the sanitized numeric timer
     // facts reach the response line.
@@ -28519,7 +28516,7 @@ fn p246_peer_identity_not_persisted() {
 
 #[test]
 fn p246_deadline_out_of_bounds_precedes_timer_terminal() {
-    // Plan 246 §8 — when the latest observed schedule timeout is
+    // When the latest observed schedule timeout is
     // outside (0, 500] the classifier stops at
     // `NextSendDeadlineOutOfBounds` and never reaches the timer
     // attribution arms.
@@ -28546,7 +28543,7 @@ fn p246_deadline_out_of_bounds_precedes_timer_terminal() {
 
 #[test]
 fn p246_schedule_precedes_run() {
-    // Plan 246 §9 / §10 — the classifier stops at
+    // The classifier stops at
     // `ConnectionEventNotScheduled` when no schedule is observed,
     // even if the polling horizon is exhausted. The schedule arm
     // precedes the run arm.
@@ -28575,7 +28572,7 @@ fn p246_schedule_precedes_run() {
 
 #[test]
 fn p246_timer_run_precedes_second_scheduler_terminal() {
-    // Plan 246 §11 — when a matching timer run is observed but no
+    // When a matching timer run is observed but no
     // second SchedulerReceived branch fires, the classifier returns
     // `ConnectionEventRanSchedulerChanged`. The timer-run gate
     // precedes the second-scheduler arms.
@@ -28604,7 +28601,7 @@ fn p246_timer_run_precedes_second_scheduler_terminal() {
 
 #[test]
 fn p246_second_reschedule_records_second_delay() {
-    // Plan 246 §11.2 — the second scheduler arm fires only when the
+    // The second scheduler arm fires only when the
     // P245 scheduler reschedule branch counter increases across the
     // polling horizon. The classifier returns
     // `SchedulerRescheduledAgain` (one extra reschedule) or
@@ -28635,7 +28632,7 @@ fn p246_second_reschedule_records_second_delay() {
 
 #[test]
 fn p246_no_unacked_second_event_is_typed() {
-    // Plan 246 §11.3 — the second SchedulerReceived event reaching
+    // The second SchedulerReceived event reaching
     // the no-unacked guard warning is its own terminal so a
     // successor owns a narrow inbound ACK-state attribution.
     let pre = P246ResponseStats::default();
@@ -28663,7 +28660,7 @@ fn p246_no_unacked_second_event_is_typed() {
 
 #[test]
 fn p246_scheduler_changed_is_not_java_defect() {
-    // Plan 246 §11.4 — when the timer ran but the second
+    // When the timer ran but the second
     // SchedulerReceived did not reappear the classifier returns
     // `ConnectionEventRanSchedulerChanged`. This terminal means the
     // chooser selected another state (or an observability gap
@@ -28689,8 +28686,8 @@ fn p246_scheduler_changed_is_not_java_defect() {
 
 #[test]
 fn p246_send_branch_resumes_plan245_chain() {
-    // Plan 246 §13 — once the second SchedulerReceived event
-    // reaches the send branch the Plan-245 downstream chain resumes
+    // Once the second SchedulerReceived event
+    // reaches the send branch the downstream chain resumes
     // unchanged. The classifier returns `SchedulerSendBranchReached`
     // and the live driver does NOT classify further.
     let pre = P246ResponseStats::default();
@@ -28718,7 +28715,7 @@ fn p246_send_branch_resumes_plan245_chain() {
 
 #[test]
 fn p246_i2pr_defect_requires_exact_reverse_tunneldata() {
-    // Plan 246 §9 — production i2pr correction becomes eligible only
+    // Production i2pr correction becomes eligible only
     // when exact expected reverse TunnelData reaches i2pr. A missing
     // timer log or a `connection_event_not_scheduled` terminal never
     // authorizes an i2pr corrective on its own.
@@ -28745,7 +28742,7 @@ fn p246_i2pr_defect_requires_exact_reverse_tunneldata() {
 
 #[test]
 fn p246_no_timing_change() {
-    // Plan 246 §5.1 — the lane must NOT change the outer 45-second
+    // The lane must NOT change the outer 45-second
     // timeout, the initialAckDelay, the RTT, the topology, or the
     // response-window protocol. The polling horizon is observation
     // only and is bounded to 50 ms × 40 = 2 s.
@@ -28766,7 +28763,7 @@ fn p246_no_timing_change() {
 
 #[test]
 fn p246_no_java_patch() {
-    // Plan 246 §15 — no Java source/jar patch. The helper file must
+    // No Java source/jar patch. The helper file must
     // not carry any patch marker, and the helper-side diff stays
     // observation-only.
     let helper_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -28789,7 +28786,7 @@ fn p246_no_java_patch() {
 
 #[test]
 fn p246_no_production_change() {
-    // Plan 246 §9 / §15 — production Rust stays free of P246 surface.
+    // Production Rust stays free of the timer-attribution surface.
     let prod_dirs = [
         "crates/i2pr-daemon/src",
         "crates/i2pr-client/src",
@@ -28823,10 +28820,10 @@ fn p246_no_production_change() {
 
 #[test]
 fn p246_baseline_gate_requires_p245_reschedule() {
-    // Plan 246 §6 / §8 — the Stage A.1 classifier requires a
-    // Plan-245 Stage A.0 scheduler reschedule observation as its
+    // The Stage A.1 classifier requires a
+    // Stage A.0 scheduler reschedule observation as its
     // baseline gate. Without the gate the classifier returns
-    // `ObservabilityGap` and never reaches the Plan-246 §8 deadline
+    // `ObservabilityGap` and never reaches the deadline
     // validation arm.
     let pre = P246ResponseStats::default();
     let post = p246_test_stats();
@@ -28850,7 +28847,7 @@ fn p246_baseline_gate_requires_p245_reschedule() {
 
 #[test]
 fn p246_contradiction_guard_requires_logger_enabled() {
-    // Plan 246 §17 — any positive lifecycle delta without its
+    // Any positive lifecycle delta without its
     // proven logger is untrusted; the classifier returns
     // `ObservabilityGap` rather than claiming a fact the helper did
     // not actually log.
@@ -28880,7 +28877,7 @@ fn p246_contradiction_guard_requires_logger_enabled() {
 
 #[test]
 fn p246_timer_run_but_not_exhausted_returns_observability_gap() {
-    // Plan 246 §10 — the polling horizon is 50 ms × 40 polls = 2 s.
+    // The polling horizon is 50 ms × 40 polls = 2 s.
     // Until the horizon is exhausted the classifier does NOT
     // classify a `ConnectionEventScheduledNotRun`; it returns
     // `ObservabilityGap` so the driver keeps polling.
@@ -28907,92 +28904,92 @@ fn p246_timer_run_but_not_exhausted_returns_observability_gap() {
     assert_eq!(terminal, P246Terminal::ObservabilityGap);
 }
 
-// Plan 246 delayed-ACK timer attribution (end).
+// Delayed-ACK timer attribution (end).
 
-// Plan 247 — observation-window/parser corrective (begin).
+// Observation-window/parser corrective (begin).
 //
-// Plan 247 keeps the corrected parser, the pre-SYN + live dual
+// Keeps the corrected parser, the pre-SYN + live dual
 // polling state, the tri-state observer-readiness, the classifier,
 // and the evidence-recording helper as the documented API surface
 // for the streaming driver. The streaming_through_java integration
-// consumes them; for the focused Plan-247 test suite they stay
+// consumes them; for the focused unit suite they stay
 // available but not all are wired into the integration in this pass.
 // The integration scaffolding is intentionally read-only and
 // observation-only (no production change authorized).
 //
-// Plan 247 §4 — correct the Plan-246 TIMER_STATS parser schema accounting
+// Correct the TIMER_STATS parser schema accounting
 // (16 data fields + 1 source-pin field, both required and the source pin
 // validated against the exact-pinned Java I2P commit SHA).
 //
-// Plan 247 §5 — preserve Unknown vs Observed(false)/Observed(true) for
+// Preserve Unknown vs Observed(false)/Observed(true) for
 // observer readiness; a parse failure is a typed observer terminal,
 // not silently-defaulted false readiness.
 //
-// Plan 247 §6 — move the timer/response observation window into the
+// Move the timer/response observation window into the
 // response epoch. Pre-SYN RESPONSE_STATS + TIMER_STATS snapshots are
 // taken immediately before the SYN; rolling RESPONSE_STATS + TIMER_STATS
 // polling begins immediately after the SYN; the existing 45-second outer
 // response lane continues unchanged.
 //
-// Plan 247 §7 — live dual polling refreshes both RESPONSE_STATS and
+// Live dual polling refreshes both RESPONSE_STATS and
 // TIMER_STATS on every iteration and derives SchedulerReceived deltas
-// from the live rolling baseline, not from a frozen Plan-245 post
+// from the live rolling baseline, not from a frozen post-SYN
 // snapshot.
 //
-// Plan 247 §8 — early high-resolution phase (50 ms × 40 polls = 2 s
+// Early high-resolution phase (50 ms × 40 polls = 2 s
 // after SYN) followed by a bounded low-rate tail (100 ms × 30 polls
 // = 3 s) only while timer schedule/run or second-scheduler outcome
 // remains unresolved. The total attribution horizon is at most 5 s
 // and lives entirely inside the existing 45-second outer lane.
 //
-// Plan 247 §11 — bound and observe console-buffer pressure; the
+// Bound and observe console-buffer pressure; the
 // absence of an exact-socket-filtered signal must be qualified against
 // the buffer-entry count and `at_capacity` predicate before the
 // classifier concludes "no SimpleTimer2 lifecycle event happened".
 //
-// Plan 247 supersedes only the interpretation of the Plan-246 helper
+// Supersedes only the interpretation of the helper
 // readiness booleans and timing window. Direction A 3/3 and the
-// no-production-change facts remain valid. The retained Plan 246
-// surface stays green as historical authority.
+// no-production-change facts remain valid. The earlier surface stays
+// green as historical authority.
 
-// ---- Plan 247 — observation-window/parser corrective -----------------------
+// ---- Observation-window/parser corrective -----------------------
 //
-// Plan 247 §4 — correct the Plan-246 TIMER_STATS parser schema accounting
+// Correct the TIMER_STATS parser schema accounting
 // (16 data fields + 1 source-pin field, both required and the source pin
 // validated against the exact-pinned Java I2P commit SHA).
 //
-// Plan 247 §5 — preserve Unknown vs Observed(false)/Observed(true) for
+// Preserve Unknown vs Observed(false)/Observed(true) for
 // observer readiness; a parse failure is a typed observer terminal,
 // not silently-defaulted false readiness.
 //
-// Plan 247 §6 — move the timer/response observation window into the
+// Move the timer/response observation window into the
 // response epoch. Pre-SYN RESPONSE_STATS + TIMER_STATS snapshots are
 // taken immediately before the SYN; rolling RESPONSE_STATS + TIMER_STATS
 // polling begins immediately after the SYN; the existing 45-second outer
 // response lane continues unchanged.
 //
-// Plan 247 §7 — live dual polling refreshes both RESPONSE_STATS and
+// Live dual polling refreshes both RESPONSE_STATS and
 // TIMER_STATS on every iteration and derives SchedulerReceived deltas
-// from the live rolling baseline, not from a frozen Plan-245 post
+// from the live rolling baseline, not from a frozen post-SYN
 // snapshot.
 //
-// Plan 247 §8 — early high-resolution phase (50 ms × 40 polls = 2 s
+// Early high-resolution phase (50 ms × 40 polls = 2 s
 // after SYN) followed by a bounded low-rate tail (100 ms × 30 polls
 // = 3 s) only while timer schedule/run or second-scheduler outcome
 // remains unresolved. The total attribution horizon is at most 5 s
 // and lives entirely inside the existing 45-second outer lane.
 //
-// Plan 247 §11 — bound and observe console-buffer pressure; the
+// Bound and observe console-buffer pressure; the
 // absence of an exact-socket-filtered signal must be qualified against
 // the buffer-entry count and `at_capacity` predicate before the
 // classifier concludes "no SimpleTimer2 lifecycle event happened".
 //
-// Plan 247 supersedes only the interpretation of the Plan-246 helper
+// Supersedes only the interpretation of the helper
 // readiness booleans and timing window. Direction A 3/3 and the
-// no-production-change facts remain valid. The retained Plan 246
-// surface stays green as historical authority.
+// no-production-change facts remain valid. The earlier surface stays
+// green as historical authority.
 
-/// Plan 247 §5 — tri-state observer-readiness type. Distinguishes:
+/// Tri-state observer-readiness type. Distinguishes:
 /// - `Unknown`: parse failed or helper unreachable (a typed observer
 ///   terminal, never silently-defaulted to false);
 /// - `Observed(false)`: the helper responded with a structurally
@@ -29018,7 +29015,7 @@ impl P247ObserverReadiness {
     }
 }
 
-/// Plan 247 §7 — shared polling state. The parallel polling task
+/// Shared polling state. The parallel polling task
 /// updates these fields on every iteration; the main thread reads
 /// them after the polling task joins (or the 5-second deadline
 /// expires). All fields are bounded by the polling horizon (≤ 5 s,
@@ -29053,61 +29050,61 @@ struct P247PollingState {
     peer_correlation_first_observed_at_ms: Option<u64>,
 }
 
-/// Plan 247 §13 — terminals for the Plan-247 attribution chain. The
+/// Terminals for the attribution chain. The
 /// `P247-O-*` arms are observer-only (no scheduler attribution); the
 /// `P247-A` arm is a requested-deadline contradiction; the
 /// `P247-B-*` arms cover reschedule-observed-no-timer and
 /// timer-scheduled-not-run-within-tail; the `P247-C-*` arms cover
 /// timer-ran-scheduler-changed, repeated reschedules, and the
 /// no-unacked guard; the `P247-D` arm resumes the existing
-/// Plan-245 downstream chain.
+/// Downstream chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum P247Terminal {
-    /// Plan 247 §5/§9 — TIMER_STATS parse failed (helper unreachable
+    /// TIMER_STATS parse failed (helper unreachable
     /// or schema invalid). Never silently-defaulted to false readiness.
     TimerStatsParseFailed,
-    /// Plan 247 §9 — pre-SYN observer readiness was not satisfied
+    /// Pre-SYN observer readiness was not satisfied
     /// (parse failed or required loggers disabled). The run does NOT
     /// consume a counted protocol attempt.
     ObserverReadinessNotProven,
-    /// Plan 247 §10 — exact-socket correlation never became
+    /// Exact-socket correlation never became
     /// available before the post-accept window.
     PeerCorrelationNotAvailable,
-    /// Plan 247 §11 — console buffer reached capacity before exact
+    /// Console buffer reached capacity before exact
     /// correlation was available; absence of a SimpleTimer2 lifecycle
     /// signal cannot be attributed.
     ConsoleBufferSaturated,
-    /// Plan 247 §12 — live rolling evidence proves the first
+    /// Live rolling evidence proves the first
     /// SchedulerReceived reschedule but the 45-second final snapshot
     /// did not preserve the line.
     #[allow(dead_code)]
     Plan245FinalSnapshotEviction,
-    /// Plan 247 §13.A — exact `timeTillSend` is ≤ 0 before the
+    /// Exact `timeTillSend` is ≤ 0 before the
     /// reschedule branch or > 500 ms under the frozen helper default.
     NextSendDeadlineOutOfBounds,
-    /// Plan 247 §13.B1 — first live SchedulerReceived reschedule is
+    /// First live SchedulerReceived reschedule is
     /// observed but no matching Connection timer schedule is
     /// observed inside the 5-second tail.
     ConnectionEventNotScheduled,
-    /// Plan 247 §13.C — matching timer schedule is observed but no
+    /// Matching timer schedule is observed but no
     /// matching run appears by the 5-second tail.
     ConnectionEventScheduledNotRunWithinAttributionWindow,
-    /// Plan 247 §13.D — matching timer run is observed but the next
+    /// Matching timer run is observed but the next
     /// SchedulerReceived event did not reappear; chooser changed.
     ConnectionEventRanSchedulerChanged,
-    /// Plan 247 §13.E — second SchedulerReceived fires the reschedule
+    /// Second SchedulerReceived fires the reschedule
     /// branch again.
     SchedulerRescheduledAgain,
-    /// Plan 247 §13.E-2 — repeated bounded reschedules consume the
+    /// 2 — repeated bounded reschedules consume the
     /// 5-second tail without send.
     RepeatedRescheduleWithoutSend,
-    /// Plan 247 §13.F — second SchedulerReceived reaches the
+    /// Second SchedulerReceived reaches the
     /// no-unacked guard.
     SchedulerNoUnackedOnSecondEvent,
-    /// Plan 247 §13.G — second SchedulerReceived reaches the send
-    /// branch; resume the existing Plan-245 downstream chain.
+    /// Second SchedulerReceived reaches the send
+    /// branch; resume the existing downstream chain.
     SchedulerSendBranchReached,
-    /// Plan 247 §5/§9 — readiness not proven before the SYN, or any
+    /// readiness not proven before the SYN, or any
     /// other Unknown state.
     ObservabilityGap,
 }
@@ -29138,7 +29135,7 @@ impl P247Terminal {
     }
 }
 
-/// Plan 247 §12 — Plan-245-compatible reschedule boundary exists when
+/// A reschedule boundary exists when
 /// the live rolling delta proves the scheduler reschedule branch
 /// (no-unacked + send-branch remain at zero).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29266,9 +29263,8 @@ fn merge_readiness(a: P247ObserverReadiness, b: P247ObserverReadiness) -> P247Ob
     }
 }
 
-/// Plan 247 §12/§13 — Plan-247 ordered classifier. The function takes
-/// the pre-SYN snapshots, the live rolling maxima, the Plan-245
-/// rolling baseline, and the polling horizon; it stops at the
+/// Ordered classifier. The function takes the pre-SYN snapshots, the
+/// live rolling maxima, the rolling baseline, and the polling horizon; it stops at the
 /// earliest proven arm. The classifier never authorizes a Java patch
 /// or production i2pr change; every arm is observation-only and
 /// every deeper arm requires the prerequisite arms to be
@@ -29282,13 +29278,13 @@ fn p247_classify(
     polling_horizon_ms: u64,
     p247_repeated_reschedule_count: u32,
 ) -> P247Terminal {
-    // §9 — pre-SYN readiness gate. A run that fails observer readiness
+    // Pre-SYN readiness gate. A run that fails observer readiness
     // before SYN is not a counted protocol attempt; the driver records
     // a typed observer terminal and the run aborts to readiness-fix.
     if !pre_syn_readiness.is_pre_syn_proven() {
         return P247Terminal::ObserverReadinessNotProven;
     }
-    // §5 — parse-failure is its own typed terminal. If the final
+    // Parse failure is its own typed terminal. If the final
     // TIMER_STATS response failed to parse (helper unreachable or
     // schema invalid) we report the parse failure, never silently
     // collapse to false readiness.
@@ -29302,7 +29298,7 @@ fn p247_classify(
     let Some(timer_post) = timer_post else {
         return P247Terminal::TimerStatsParseFailed;
     };
-    // §11 — console-buffer pressure gate. If the bounded public
+    // Console-buffer pressure gate. If the bounded public
     // LogManager console buffer reached capacity before exact-socket
     // correlation was available, absence of a SimpleTimer2 lifecycle
     // signal cannot be attributed.
@@ -29311,7 +29307,7 @@ fn p247_classify(
     {
         return P247Terminal::ConsoleBufferSaturated;
     }
-    // §10 — peer-correlation must become available after accept/socket
+    // Peer correlation must become available after accept/socket
     // establishment before any exact-socket timer terminal.
     if rolling.peer_correlation_first_observed_at_ms.is_none() {
         // The polling horizon is bounded to 5 s. If peer correlation
@@ -29324,23 +29320,23 @@ fn p247_classify(
         // The polling window has not completed yet; signal Unknown.
         return P247Terminal::ObservabilityGap;
     }
-    // §13.A — deadline validation. The frozen helper does not set
+    // Deadline validation. The frozen helper does not set
     // `initialAckDelay` so the documented default is 500 ms.
     let latest = timer_post.connection_timer_latest_schedule_timeout_ms;
     if latest > 500 || latest <= 0 {
         return P247Terminal::NextSendDeadlineOutOfBounds;
     }
-    // §13.D — second SchedulerReceived attribution. The send / no-unacked
+    // Second SchedulerReceived attribution. The send / no-unacked
     // / reschedule branches are mutually exclusive outcomes of the
     // second event; whichever arm fires first wins. The send branch
-    // arm takes precedence so the Plan-245 downstream chain resumes
+    // arm takes precedence so the downstream chain resumes
     // immediately.
     if p245_rolling.scheduler_send_branch_delta >= 2 {
         return P247Terminal::SchedulerSendBranchReached;
     }
-    // §13.B — timer enqueue attribution. The first observed scheduler
+    // Timer enqueue attribution. The first observed scheduler
     // reschedule must be paired with a matching SimpleTimer2 schedule.
-    // The Plan-245-compatible baseline (`p245_baseline_ok &&
+    // The compatible baseline (`p245_baseline_ok &&
     // scheduler_reschedule_branch_delta >= 1`) is the prerequisite;
     // a missing baseline returns Unknown.
     if !p245_rolling.is_reschedule_only() {
@@ -29355,7 +29351,7 @@ fn p247_classify(
         }
         return P247Terminal::ObservabilityGap;
     }
-    // §13.C — timer execution attribution.
+    // Timer execution attribution.
     let ran = rolling.rolling_max_running > 0 || rolling.rolling_max_finished > 0;
     if !ran {
         if polling_horizon_ms >= P247_POLLING_HORIZON_MAX_MS {
@@ -29363,11 +29359,11 @@ fn p247_classify(
         }
         return P247Terminal::ObservabilityGap;
     }
-    // §13.F — no-unacked guard for the second SchedulerReceived event.
+    // No-unacked guard for the second SchedulerReceived event.
     if p245_rolling.scheduler_no_unacked_delta >= 2 {
         return P247Terminal::SchedulerNoUnackedOnSecondEvent;
     }
-    // §13.E — second SchedulerReceived fires the reschedule branch again.
+    // Second SchedulerReceived fires the reschedule branch again.
     if p245_rolling.scheduler_reschedule_branch_delta >= 2 {
         if p247_repeated_reschedule_count >= 2 && polling_horizon_ms >= P247_POLLING_HORIZON_MAX_MS
         {
@@ -29382,7 +29378,7 @@ fn p247_classify(
 
 const P247_POLLING_HORIZON_MAX_MS: u64 = 5_000;
 
-/// Plan 247 §12 — observer-eviction classifier. If any live-rolling
+/// Observer-eviction classifier. If any live-rolling
 /// signal is observed but its final 45-second snapshot counter later
 /// returns to a lower value because the bounded log line aged out,
 /// return true so the driver can record the
@@ -29391,9 +29387,9 @@ fn p247_observer_evicted(rolling_max: u64, final_snapshot: u64) -> bool {
     rolling_max > final_snapshot
 }
 
-/// Plan 247 §7 — derive the Plan-245-compatible rolling baseline from
+/// Derive the compatible rolling baseline from
 /// the live rolling maxima observed across the polling horizon.
-/// The Plan-247 surface does NOT reuse the frozen `p245_post`
+/// This classifier does NOT reuse the frozen `p245_post`
 /// snapshot; the live rolling counts are the authoritative view.
 fn p247_plan245_rolling_baseline(
     pre_syn_response: Option<P245ResponseStats>,
@@ -29420,7 +29416,7 @@ fn p247_plan245_rolling_baseline(
     }
 }
 
-/// Plan 247 §7 — record the live polling state for the streaming
+/// Record the live polling state for the streaming
 /// driver. Updates the rolling maxima and stores the first-seen
 /// scheduler signal timestamps.
 #[allow(clippy::too_many_arguments)]
@@ -29468,9 +29464,9 @@ fn p247_record_poll(
             .rolling_max_send_message_lifetime
             .max(r.send_message_size_lifetime_events);
         // First-seen timestamps: capture only the very first
-        // observation of each scheduler signal. Plan 247 §12 keeps
-        // these authoritative even if the bounded log line later ages
-        // out of the public LogManager console buffer.
+        // observation of each scheduler signal. These stay
+        // authoritative even if the bounded log line later ages out of
+        // the public LogManager console buffer.
         if state.first_scheduler_count == 0 && r.scheduler_log_count > 0 {
             state.first_scheduler_count = r.scheduler_log_count;
             state.first_observed_at_ms = Some(now_ms);
@@ -29490,10 +29486,10 @@ fn p247_record_poll(
     }
 }
 
-/// Record the Plan-247 evidence: pre-SYN snapshots, rolling maxima,
+/// Record the evidence: pre-SYN snapshots, rolling maxima,
 /// polling cadence, observer-readiness facts, final-snapshot
-/// eviction flag, and one terminal. The retained Plan-237–246 rows
-/// stay frozen; this row is additive.
+/// eviction flag, and one terminal. The retained rows stay frozen; this
+/// row is additive.
 #[allow(clippy::too_many_arguments, dead_code)]
 fn record_p247_classification(
     evidence_dir: &Path,
@@ -29640,7 +29636,7 @@ fn record_p247_classification(
     }
 }
 
-/// Plan 247 §7 — run the live dual polling task. Refreshes both
+/// Run the live dual polling task. Refreshes both
 /// RESPONSE_STATS and TIMER_STATS on every iteration; updates the
 /// shared rolling state; exits after the bounded polling horizon
 /// (phase 1: 50 ms × 40 polls = 2 s; phase 2: 100 ms × 30 polls = 3 s).
@@ -29723,14 +29719,14 @@ const P247_PHASE2_INTERVAL_MS: u64 = 100;
 #[allow(dead_code)]
 const P247_PHASE2_MAX_POLLS: u32 = 30;
 
-// Plan 247 — observation-window/parser corrective (end).
+// Observation-window/parser corrective (end).
 
-// ---- Plan 247 §19 focused tests -------------------------------------------
-// Each test pins one Plan 247 invariant from the §§4-18 acceptance
-// criteria. Together with the retained Plan-237–246 floors they lock
-// the Plan-247 surface and prove no production change was authorized.
+// ---- Focused tests -------------------------------------------
+// Each test pins one invariant from the acceptance criteria. Together
+// with the retained floors they lock the surface and prove no production
+// change was authorized.
 
-// Plan 247 §4 — TIMER_STATS parser schema accounting.
+// TIMER_STATS parser schema accounting.
 fn p247_full_timer_stats_line() -> String {
     let mut line = String::from("TIMER_STATS peer_correlation_present=true");
     line.push_str(" simple_timer_debug_enabled=true");
@@ -29762,7 +29758,7 @@ fn p247_full_timer_stats_with_buffer() -> String {
 
 #[test]
 fn p247_timer_stats_exact_helper_shape_parses() {
-    // Plan 247 §4 — the parser round-trips the exact helper shape
+    // The parser round-trips the exact helper shape
     // (16 data fields + 1 source-pin field with the exact-pinned
     // Java I2P commit SHA).
     let line = p247_full_timer_stats_line();
@@ -29775,7 +29771,7 @@ fn p247_timer_stats_exact_helper_shape_parses() {
 
 #[test]
 fn p247_timer_stats_requires_all_data_fields() {
-    // Plan 247 §4 — the explicit `seen_data == 16` schema accounting
+    // The explicit `seen_data == 16` schema accounting
     // rejects a response missing any data field. Remove the
     // `timer_running_count=...` field and verify the parser returns
     // `None`.
@@ -29802,7 +29798,7 @@ fn p247_timer_stats_requires_all_data_fields() {
 
 #[test]
 fn p247_timer_stats_requires_matching_source_pin() {
-    // Plan 247 §4 — the parser requires the exact-pinned Java I2P
+    // The parser requires the exact-pinned Java I2P
     // commit SHA. Any other value (including an empty source pin)
     // causes the parser to return `None`.
     let line = "TIMER_STATS peer_correlation_present=true \
@@ -29830,7 +29826,7 @@ fn p247_timer_stats_requires_matching_source_pin() {
 
 #[test]
 fn p247_parse_failure_is_unknown_not_false() {
-    // Plan 247 §5 — a parse failure remains `Unknown`, never silently
+    // A parse failure remains `Unknown`, never silently
     // collapses to `false` readiness. The P247ObserverReadiness enum
     // uses `Unknown` for parse failures and `Observed(false)` for an
     // explicit false observation.
@@ -29850,7 +29846,7 @@ fn p247_parse_failure_is_unknown_not_false() {
 
 #[test]
 fn p247_observer_readiness_precedes_syn() {
-    // Plan 247 §9 — the readiness gate runs before the SYN is sent.
+    // The readiness gate runs before the SYN is sent.
     // A run that fails readiness before SYN is not a counted protocol
     // attempt; the classifier returns `ObserverReadinessNotProven`
     // rather than `ObservabilityGap`.
@@ -29867,7 +29863,7 @@ fn p247_observer_readiness_precedes_syn() {
 
 #[test]
 fn p247_peer_correlation_not_required_pre_syn() {
-    // Plan 247 §9 — peer correlation is naturally unavailable before
+    // Peer correlation is naturally unavailable before
     // an inbound socket exists and must NOT fail pre-SYN readiness.
     // A pre-SYN snapshot with `peer_correlation_present=false` still
     // satisfies the readiness gate as long as the response/timer
@@ -29895,7 +29891,7 @@ fn p247_peer_correlation_not_required_pre_syn() {
 
 #[test]
 fn p247_peer_correlation_required_before_exact_timer_terminal() {
-    // Plan 247 §10 — peer correlation must become available after
+    // Peer correlation must become available after
     // accept/socket establishment before any exact-socket timer
     // terminal. The classifier returns `PeerCorrelationNotAvailable`
     // when the polling horizon is exhausted without peer correlation.
@@ -29912,7 +29908,7 @@ fn p247_peer_correlation_required_before_exact_timer_terminal() {
 
 #[test]
 fn p247_polling_starts_inside_response_epoch() {
-    // Plan 247 §6 — the pre-SYN TIMER_STATS snapshot is taken before
+    // The pre-SYN TIMER_STATS snapshot is taken before
     // the SYN is sent. The pre-SYN snapshot fields must be present in
     // the rolling state when the polling task starts.
     let pre_syn = p247_full_readiness();
@@ -29932,7 +29928,7 @@ fn p247_polling_starts_inside_response_epoch() {
 
 #[test]
 fn p247_polling_refreshes_response_stats_each_iteration() {
-    // Plan 247 §7 — the rolling evidence rows record
+    // The rolling evidence rows record
     // `rolling_max_scheduler_reschedule_branch` so a second
     // SchedulerReceived event observed during polling is captured.
     let mut rolling = P247PollingState::default();
@@ -29956,13 +29952,13 @@ fn p247_polling_refreshes_response_stats_each_iteration() {
     assert_eq!(rolling.rolling_max_scheduler_reschedule_branch, 2);
     // The first-seen timestamp is also captured.
     assert!(rolling.first_observed_at_ms.is_some());
-    // Pre-SYN + post yields a Plan-245-compatible reschedule delta of 1.
+    // Pre-SYN + post yields a compatible reschedule delta of 1.
     let _ = pre;
 }
 
 #[test]
 fn p247_polling_refreshes_timer_stats_each_iteration() {
-    // Plan 247 §7 — the rolling evidence rows record
+    // The rolling evidence rows record
     // `rolling_max_scheduler` (SimpleTimer2 schedule count).
     let mut rolling = P247PollingState::default();
     p247_record_poll(&mut rolling, Some(p246_test_stats()), None, 200);
@@ -29971,7 +29967,7 @@ fn p247_polling_refreshes_timer_stats_each_iteration() {
 
 #[test]
 fn p247_live_scheduler_delta_not_derived_from_frozen_post() {
-    // Plan 247 §7 — the Plan-245-compatible rolling baseline is
+    // The compatible rolling baseline is
     // derived from the live rolling maxima, not from the frozen
     // `p245_post` snapshot. A `p247_plan245_rolling_baseline` call
     // that only sees `p245_post` (without the rolling maxima)
@@ -29999,7 +29995,7 @@ fn p247_live_scheduler_delta_not_derived_from_frozen_post() {
 
 #[test]
 fn p247_rolling_scheduler_evidence_survives_final_snapshot_eviction() {
-    // Plan 247 §12 — if the live rolling maxima exceed the final
+    // If the live rolling maxima exceed the final
     // snapshot counter, the companion flag `P247-O-PLAN245-FINAL-
     // SNAPSHOT-EVICTION` is recorded.
     assert!(p247_observer_evicted(2, 1));
@@ -30009,7 +30005,7 @@ fn p247_rolling_scheduler_evidence_survives_final_snapshot_eviction() {
 
 #[test]
 fn p247_buffer_pressure_is_recorded() {
-    // Plan 247 §11 — the parser exposes console-buffer pressure
+    // The parser exposes console-buffer pressure
     // fields. A helper response with non-zero entries and capacity is
     // recorded as such.
     let line = p247_full_timer_stats_with_buffer();
@@ -30021,7 +30017,7 @@ fn p247_buffer_pressure_is_recorded() {
 
 #[test]
 fn p247_buffer_saturation_blocks_absence_inference() {
-    // Plan 247 §11 — when the bounded console buffer reaches capacity
+    // When the bounded console buffer reaches capacity
     // before exact-socket correlation was available, absence of a
     // SimpleTimer2 lifecycle signal cannot be attributed; the
     // classifier returns `ConsoleBufferSaturated`.
@@ -30039,7 +30035,7 @@ fn p247_buffer_saturation_blocks_absence_inference() {
 
 #[test]
 fn p247_requested_delay_bound_distinct_from_execution_latency() {
-    // Plan 247 §13.A — the 500 ms value is the maximum requested
+    // The 500 ms value is the maximum requested
     // delayed-ACK deadline, not a real-time execution guarantee. A
     // matching timer run that occurs after 500 ms is not a Java
     // defect on its own. The classifier only fails the deadline arm
@@ -30066,7 +30062,7 @@ fn p247_requested_delay_bound_distinct_from_execution_latency() {
 
 #[test]
 fn p247_timer_schedule_requires_first_reschedule() {
-    // Plan 247 §13.B — the Plan-245-compatible reschedule baseline
+    // The compatible reschedule baseline
     // must be proven before any timer-schedule attribution. The
     // classifier returns `ObservabilityGap` until then.
     let pre_syn = p247_full_readiness();
@@ -30080,7 +30076,7 @@ fn p247_timer_schedule_requires_first_reschedule() {
 
 #[test]
 fn p247_timer_run_requires_schedule() {
-    // Plan 247 §13.C — matching timer schedule must be observed
+    // Matching timer schedule must be observed
     // before any timer-run attribution. With the polling horizon
     // exhausted and no schedule yet, the classifier returns
     // `ConnectionEventNotScheduled`.
@@ -30099,7 +30095,7 @@ fn p247_timer_run_requires_schedule() {
 
 #[test]
 fn p247_second_scheduler_requires_timer_run() {
-    // Plan 247 §13.D — the second SchedulerReceived attribution is
+    // The second SchedulerReceived attribution is
     // gated on a matching timer run inside the polling horizon.
     let pre_syn = p247_full_readiness();
     let timer_post = Some(p246_test_stats());
@@ -30120,8 +30116,8 @@ fn p247_second_scheduler_requires_timer_run() {
 
 #[test]
 fn p247_send_branch_resumes_plan245_chain() {
-    // Plan 247 §13.G — when the second SchedulerReceived reaches the
-    // send branch the Plan-245 downstream chain resumes; the
+    // When the second SchedulerReceived reaches the
+    // send branch the downstream chain resumes; the
     // classifier returns `SchedulerSendBranchReached` and the live
     // driver does NOT classify further.
     let pre_syn = p247_full_readiness();
@@ -30142,7 +30138,7 @@ fn p247_send_branch_resumes_plan245_chain() {
 
 #[test]
 fn p247_no_java_patch() {
-    // Plan 247 §15 — no Java source/jar patch. The helper file must
+    // No Java source/jar patch. The helper file must
     // not carry any patch marker, and the helper-side diff stays
     // observation-only.
     let helper_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30166,7 +30162,7 @@ fn p247_no_java_patch() {
 #[test]
 #[ignore = "requires exact-pinned Java I2P 2.13.0 source tree"]
 fn p247_no_ack_delay_override() {
-    // Plan 247 §16 — `i2p.streaming.initialAckDelay` is not set on the
+    // `I2p.streaming.initialAckDelay` is not set on the
     // frozen helper; the canonical value remains `(0, 500]` (default
     // `500`).
     let conn_options_src = read_java_source_lock(
@@ -30180,8 +30176,8 @@ fn p247_no_ack_delay_override() {
 
 #[test]
 fn p247_no_outer_window_change() {
-    // Plan 247 §16 — the 45-second outer response lane remains
-    // frozen; Plan-247 polling is observational only.
+    // The 45-second outer response lane remains
+    // frozen; the polling is observational only.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -30200,7 +30196,7 @@ fn p247_no_outer_window_change() {
 
 #[test]
 fn p247_no_production_change() {
-    // Plan 247 §16 — production Rust stays free of P247 surface.
+    // Production Rust stays free of P247 surface.
     let prod_dirs = [
         "crates/i2pr-daemon/src",
         "crates/i2pr-client/src",
@@ -30234,9 +30230,9 @@ fn p247_no_production_change() {
 
 #[test]
 fn p247_full_workspace_floor_is_distinct_from_focused_floor() {
-    // Plan 247 §16 — the focused `java_tunnel_external` floor is
+    // The focused `java_tunnel_external` floor is
     // distinct from the full serial workspace floor. This test pins
-    // the distinction by asserting the plan text forbids replacing
+    // the distinction by asserting the lane document forbids replacing
     // the full workspace command with the focused count.
     let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")

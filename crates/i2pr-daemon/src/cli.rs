@@ -30,6 +30,77 @@ pub enum Command {
     },
     /// Validate configuration and optionally perform the future daemon startup path.
     Run(RunArgs),
+    /// Inspect the configured reseed anchors without touching the network.
+    ReseedAnchors {
+        /// Nested anchor command.
+        #[command(subcommand)]
+        command: ReseedAnchorsCommand,
+    },
+    /// Verify the advertisement evidence record without touching the network.
+    ///
+    /// This is the operator's pre-flight for a capability claim. It
+    /// applies exactly the rule the daemon's capability seam applies, reports
+    /// counts and stable refusal labels only, and never issues a permit on the
+    /// strength of configuration.
+    Advertisement {
+        /// Nested advertisement command.
+        #[command(subcommand)]
+        command: AdvertisementCommand,
+    },
+    /// Report the router's own health from its data directory, offline.
+    ///
+    /// This is the operator's surface. It opens no listener, makes
+    /// no network call and reports counts and stable labels only, so it can be
+    /// run against a stopped router, a router on a host with no console, and a
+    /// data directory copied off a dead machine.
+    Health(HealthArgs),
+}
+
+/// Offline reseed-anchor operations.
+#[derive(Debug, Subcommand)]
+pub enum ReseedAnchorsCommand {
+    /// Verify every configured anchor against the router's own trust rules.
+    ///
+    /// This is the pre-flight an operator runs **before** `i2pr run`: it
+    /// applies exactly the rule start-up uses and reports one line per
+    /// stable refusal reason. It makes no network call and writes nothing.
+    Verify(ReseedAnchorsVerifyArgs),
+}
+
+/// Arguments for `reseed-anchors verify`.
+#[derive(Debug, Args)]
+pub struct ReseedAnchorsVerifyArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
+}
+
+/// Offline advertisement-evidence operations.
+#[derive(Debug, Subcommand)]
+pub enum AdvertisementCommand {
+    /// Verify the router's evidence record against the advertisement rule.
+    ///
+    /// This is the pre-flight an operator runs **before** `i2pr run`: it
+    /// applies the same single rule the daemon applies at its capability
+    /// seam, and reports one stable label for the first unmet predicate. It
+    /// makes no network call and writes nothing.
+    Verify(AdvertisementVerifyArgs),
+}
+
+/// Arguments for `advertisement verify`.
+#[derive(Debug, Args)]
+pub struct AdvertisementVerifyArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
+}
+
+/// Arguments for `health`.
+#[derive(Debug, Args)]
+pub struct HealthArgs {
+    /// Configuration TOML path.
+    #[arg(long)]
+    pub config: PathBuf,
 }
 
 /// Explicit router identity lifecycle operations.

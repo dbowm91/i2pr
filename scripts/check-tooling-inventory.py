@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 372 -- tooling-inventory drift guard.
+"""Tooling-inventory drift guard.
 
 This repository publishes absolute counts of its own tooling: how many
 boundary checkers exist, how many the routine floor runs, how many ``ci.yml``
@@ -8,11 +8,11 @@ many fuzz targets there are. Those figures are load-bearing -- they are how a
 reader knows whether a guard is missing from the floor, and how a reviewer
 sizes the harness.
 
-Plan 367 recomputed them and stated a repeatable method. Plan 369 then landed
-and they rotted again, while a *third* surface Plan 367 never recomputed was
+They were recomputed once and stated with a repeatable method. They then rotted
+again, while a *third* surface that method never covered was
 already stale: `tooling.md` still claimed 20 workspace members against a real
-26, and still named the MSRV job as running 1.88.0 after Plan 357 raised the
-floor to 1.89.
+26, and still named the MSRV job as running 1.88.0 after the
+floor was raised to 1.89.
 
 **A hand recount is the mechanism that produced the defect.** Every published
 figure here was correct when written. So this guard does not ask a human to

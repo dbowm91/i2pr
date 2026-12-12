@@ -363,7 +363,7 @@ that makes each one non-obvious.
 ## Coverage gaps
 
 `check-dependency-direction.sh` now has one `expected` key per workspace
-member: 25 keys for 25 members (24 crates under `crates/` plus
+member: 31 keys for 31 members (30 crates under `crates/` plus
 `tools/i2pr-interop`). There is no longer a crate whose production edges
 escape comparison.
 
@@ -412,7 +412,7 @@ these two manifests may name the crate".
   fi
   ```
 
-  The glob `"$root/crates"/*/Cargo.toml` covers all 21 crate manifests,
+  The glob `"$root/crates"/*/Cargo.toml` covers all 30 crate manifests,
   and `grep -En` scans whole files without regard to TOML section, so the
   rule catches the string in `[dependencies]`, `[dev-dependencies]`, and
   `[build-dependencies]` alike. It is a text-level check, so a renamed
@@ -438,10 +438,10 @@ these two manifests may name the crate".
   `i2pr-transport-ntcp2` — i.e. it deliberately reaches the runtime and
   transport crates from outside `crates/`. External production deps are
   `clap`, `rand_chacha`, `rand_core`, `serde`, `tokio`, and `toml`.
-- **Practical consequence:** this crate is now compared against a real
-  allowlist, but `check-runtime-boundaries.sh` still does not inspect
-  `tools/`, so its Tokio usage remains outside the runtime-boundary
-  policy.
+- **Practical consequence:** this crate is compared against a real allowlist,
+  and its Tokio dependency is listed in `check-runtime-boundaries.sh`'s
+  `TOKIO_HOLDERS` table: the manifest rule enumerates members from
+  `cargo metadata`, so `tools/` is inside the runtime-boundary policy.
 
 ### `i2pr-app-fixture` (Plan 369 WP5)
 

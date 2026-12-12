@@ -29,9 +29,9 @@ const MAX_TRACKED_KEYS: usize = 2048;
 /// This is the authoritative set: it is exactly the set of `record_type` arms that
 /// `ServerNetDb::database_store_for_answer` implements. A type in this set that is missing
 /// from every lookup list is a record the floodfill will accept and then never serve — the
-/// failure mode Plan 350 found for type 5, which silently made every reference consumer's
-/// blinded-key lookup miss. Plan 350 added type 5 to the normal and LeaseSet lists and
-/// introduced this constant so the correspondence is checkable rather than conventional.
+/// failure mode type 5 hit, which silently made every reference consumer's blinded-key
+/// lookup miss. Type 5 belongs to both the normal and the LeaseSet lists, and this
+/// constant makes the correspondence checkable rather than conventional.
 ///
 /// `SERVABLE_NORMAL_LOOKUP` and `SERVABLE_LEASE_LOOKUP` are the per-lookup-type lists; their
 /// union must equal this set. `scripts/check-floodfill-type5-serve.sh` enforces that, and fails
@@ -371,7 +371,7 @@ impl FloodfillStoreService {
             0 => SERVABLE_NORMAL_LOOKUP,
             // LeaseSet lookup. This is the type a reference client issues when resolving an
             // encrypted service, because the record is filed under its blinded storage key
-            // rather than the destination hash. Plan 350 added 5 here; without it every
+            // rather than the destination hash. Type 5 must appear here; without it every
             // blinded-key LeaseSet lookup returned a miss.
             1 => SERVABLE_LEASE_LOOKUP,
             // RouterInfo and exploration answers are unchanged.
@@ -528,7 +528,7 @@ impl FloodfillStoreService {
             self.stats.invalid = self.stats.invalid.saturating_add(1);
             return FloodfillStoreEffect::Invalid;
         }
-        // Record type 5 (encrypted LeaseSet2) is admitted, Plan 350. It used to be refused
+        // Record type 5 (encrypted LeaseSet2) is admitted. It used to be refused
         // here with `Unsupported`; the hold-back existed because a controlled floodfill could
         // not usefully store a *reference-published* type-5 record while i2pr's type-11
         // verification disagreed with Java's and i2pd's deployed transcript. ADR 0032 closed
@@ -1070,6 +1070,103 @@ mod tests {
         };
         assert_eq!(outcome, ServerInsertOutcome::Idempotent);
         assert!(replication.is_none());
+    }
+
+    /// Replication candidacy (dissemination) is caps-agnostic.
+    /// A controlled tiered-`fN` record is offered for direct replication
+    /// exactly like classless `f`; role advertisement is a separate
+    /// decision owned by the candidate scan, not the store path.
+    #[test]
+    fn tiered_floodfill_record_is_offered_for_replication_like_classless_f() {
+        let (message, peer) = router_store_with_caps(0x275, 7, Some("fN"));
+        let mut service = FloodfillStoreService::default();
+        let mut db = ServerNetDb::default();
+        let effect = service.handle(
+            &mut db,
+            &message,
+            FloodfillRole::Serving,
+            FloodfillIngress::DirectPeer(peer),
+            0x1234,
+            FloodfillTime {
+                wall_ms: 1,
+                monotonic_ms: 1,
+            },
+        );
+        let FloodfillStoreEffect::Stored {
+            outcome,
+            acknowledgement,
+            replication,
+            ..
+        } = effect
+        else {
+            panic!("tiered publisher store must reach validated storage")
+        };
+        assert_eq!(outcome, ServerInsertOutcome::Inserted);
+        assert_eq!(
+            acknowledgement
+                .expect("nonzero token requests an ack")
+                .reply_token,
+            7
+        );
+        assert!(replication.is_some());
+    }
+
+    /// The tiered-addressed (`L`, non-`f`) record still reaches
+    /// the network through replication, but never as a floodfill referral:
+    /// the candidate scan admits it only to the non-floodfill set, while
+    /// the tiered-`fN` record is admitted only to the floodfill set. This
+    /// pins the 479 handoff 438 inherits: dissemination without role.
+    #[test]
+    fn tiered_addressed_record_is_disseminated_but_never_a_floodfill_referral() {
+        let (lowtier_message, lowtier_peer) = router_store_with_caps(0x276, 7, Some("L"));
+        let (eligible_message, eligible_peer) = router_store_with_caps(0x277, 7, Some("fN"));
+        let mut service = FloodfillStoreService::default();
+        let mut db = ServerNetDb::default();
+        for (message, peer, label) in [
+            (&lowtier_message, lowtier_peer, "tiered addressed"),
+            (&eligible_message, eligible_peer, "tiered floodfill"),
+        ] {
+            let effect = service.handle(
+                &mut db,
+                message,
+                FloodfillRole::Serving,
+                FloodfillIngress::DirectPeer(peer),
+                0x1234,
+                FloodfillTime {
+                    wall_ms: 1,
+                    monotonic_ms: 1,
+                },
+            );
+            let FloodfillStoreEffect::Stored {
+                outcome,
+                replication,
+                ..
+            } = effect
+            else {
+                panic!("{label} store must reach validated storage")
+            };
+            assert_eq!(outcome, ServerInsertOutcome::Inserted);
+            assert!(
+                replication.is_some(),
+                "{label} store must be dissemination-offered"
+            );
+        }
+        let excluded = BTreeSet::new();
+        let age = FloodfillStorePolicy::default().max_provenance_age_ms;
+        let floodfill_set = db.router_info_candidates(1, age, true, &excluded, 8192);
+        let floodfill_keys: Vec<Hash> = floodfill_set.iter().map(|peer| *peer.as_hash()).collect();
+        assert!(floodfill_keys.contains(&eligible_message.key));
+        assert!(
+            !floodfill_keys.contains(&lowtier_message.key),
+            "non-f tiered record must never enter the floodfill referral set"
+        );
+        let addressed_set = db.router_info_candidates(1, age, false, &excluded, 8192);
+        let addressed_keys: Vec<Hash> = addressed_set.iter().map(|peer| *peer.as_hash()).collect();
+        assert!(addressed_keys.contains(&lowtier_message.key));
+        assert!(
+            !addressed_keys.contains(&eligible_message.key),
+            "floodfill record must never enter the non-floodfill set"
+        );
     }
 
     #[test]

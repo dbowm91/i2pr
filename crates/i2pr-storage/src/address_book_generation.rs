@@ -1,4 +1,4 @@
-//! Plan 294 versioned address-book generation persistence adapter.
+//! Versioned address-book generation persistence adapter.
 //!
 //! The adapter stores opaque generation bytes only: it never parses
 //! JSON, hostnames, or destinations. `i2pr-addressbook` owns

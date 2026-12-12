@@ -1,4 +1,4 @@
-//! Plan 176 request-target parsing and validation.
+//! Request-target parsing and validation.
 //!
 //! Accepts the three forms permitted by the M10 HTTP proxy:
 //!
@@ -96,7 +96,7 @@ pub fn parse_absolute_form(input: &str) -> Result<RequestTarget, TargetParseErro
 
 /// Parses one absolute-form request-target under an explicit target policy.
 ///
-/// Plan 342: this is the entry point the `httpclient` forward request path
+/// This is the entry point the `httpclient` forward request path
 /// uses. Under [`TargetPolicy::AllowsClearnet`] a well-formed clearnet
 /// authority parses, and the caller then classifies it — the parser never
 /// decides a route.
@@ -153,10 +153,10 @@ pub fn parse_authority_form(
 /// Parses one authority-form `host:port` for `CONNECT` under an explicit
 /// target policy.
 ///
-/// Plan 342: the `CONNECT` request path calls this with the tunnel's policy
+/// The `CONNECT` request path calls this with the tunnel's policy
 /// *before* it classifies, so a clearnet authority survives parsing and is
 /// handed to `classify_client_target`. Under [`TargetPolicy::I2pOnly`] the
-/// behaviour is byte-for-byte the pre-Plan-342 behaviour.
+/// behaviour is byte-for-byte the previous behaviour.
 pub fn parse_authority_form_with_policy(
     input: &str,
     limits_connect_authority: usize,
@@ -220,7 +220,7 @@ pub fn parse_request_target(input: &str) -> Result<RequestTarget, TargetParseErr
 
 /// Parses a request-target string under an explicit target policy.
 ///
-/// Plan 342: the `httpclient` forward request path uses this so a clearnet
+/// The `httpclient` forward request path uses this so a clearnet
 /// absolute-form target parses and then reaches `classify_client_target`,
 /// instead of being refused here.
 pub fn parse_request_target_with_policy(
@@ -343,7 +343,7 @@ pub fn validate_host(host: &str) -> Result<(), TargetParseError> {
 
 /// Validates a request host under an explicit target policy.
 ///
-/// Plan 342. Only the suffix requirement is policy-dependent. Everything the
+/// Only the suffix requirement is policy-dependent. Everything the
 /// strict policy refused for a *structural* reason is still refused under
 /// [`TargetPolicy::AllowsClearnet`], and deliberately so:
 ///
@@ -378,7 +378,7 @@ pub fn validate_host_with_policy(host: &str, policy: TargetPolicy) -> Result<(),
         ));
     }
     if policy.admits_clearnet() {
-        // Plan 342: a clearnet name is structurally fine. The caller
+        // A clearnet name is structurally fine. The caller
         // classifies it next; this function never decides a route, so there is
         // no arm here that could treat a clearnet host as reachable directly.
         return Ok(());

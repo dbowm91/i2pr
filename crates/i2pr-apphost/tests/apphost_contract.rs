@@ -1,4 +1,4 @@
-//! Plan 369 WP3 — executable apphost contract.
+//! Executable apphost contract.
 //!
 //! These tests drive `i2pr_apphost::serve` over an in-process duplex transport
 //! and a real generated application, so every assertion is about behaviour a

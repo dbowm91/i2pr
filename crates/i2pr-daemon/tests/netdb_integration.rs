@@ -1,6 +1,6 @@
-//! Plan 106 daemon NetDB/bootstrap integration tests.
+//! Daemon NetDB/bootstrap integration tests.
 //!
-//! These tests cover the Plan 106 work packages 10 (integration tests)
+//! These tests cover the work packages 10 (integration tests)
 //! and 11 (Milestone 4A closure state) on the local host. They use
 //! only local fixtures and deterministic time. No root, namespaces,
 //! Java I2P, i2pd, or public I2P connection is required.
@@ -69,6 +69,9 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
                 qualification_profile: i2pr_daemon::config::Ntcp2QualificationProfile::Disabled,
                 bind_address: "127.0.0.1".parse().unwrap(),
                 listen_port: 0,
+                public_bind: false,
+                public_dial: false,
+                publish_bound_address: false,
                 connect_timeout: std::time::Duration::from_millis(1000),
                 handshake_timeout: std::time::Duration::from_millis(1000),
                 read_idle_timeout: std::time::Duration::from_millis(1000),
@@ -87,6 +90,15 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             max_encoded_bytes: 1024 * 1024,
             min_router_infos: 5,
             min_floodfill_advertisers: 2,
+            routing_table_enabled: false,
+            routing_table_max_entries: 1_024,
+            routing_table_max_bucket_size: 8,
+            exploration_enabled: false,
+            exploration_max_peers: 8,
+            exploration_deadline_ms: 30_000,
+            participation_maintenance_period_ms: 60_000,
+            trial_local_destination: None,
+            stream_probe_target: None,
         },
         reseed: ReseedConfig {
             enabled: false,
@@ -103,14 +115,24 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
         },
         sam_product_mode: i2pr_daemon::config::SamProductMode::RouterNetwork,
         ssu2: i2pr_daemon::config::Ssu2Config {
+            publish_bound_address: false,
             enabled: false,
             bind_ipv4: Some("127.0.0.1".parse().unwrap()),
             bind_ipv6: None,
             port: 0,
             advertise: false,
+            peer_test: false,
+            peer_pool: false,
+            introducer_request: false,
             introducer_service: false,
+            relay_requester: false,
+            relay_target: false,
+            public_bind: false,
+            public_dial: false,
+            external_ipv4: None,
             qualification_profile:
                 i2pr_daemon::config::Ssu2QualificationProfile::ControlledLoopback,
+            qualification_receipt_path: None,
             max_pending_handshakes: 64,
             max_active_sessions: 64,
             max_pending_per_ip: 4,
@@ -170,10 +192,10 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             request_deadline: std::time::Duration::from_millis(5_000),
             shutdown_timeout: std::time::Duration::from_millis(2_000),
         },
-        addressbook: i2pr_daemon::addressbook::AddressBookSubsystemConfig {
-            enabled: false,
-            state_dir: data_dir.join("addressbook"),
-        },
+        addressbook: i2pr_daemon::addressbook::AddressBookSubsystemConfig::bare(
+            false,
+            data_dir.join("addressbook"),
+        ),
         news: i2pr_daemon::config::NewsConfig {
             enabled: false,
             source_url: None,
@@ -185,6 +207,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             refresh_interval: std::time::Duration::from_secs(6 * 60 * 60),
         },
         floodfill: i2pr_daemon::config::FloodfillConfig {
+            lab_peers: Vec::new(),
             enabled: false,
             qualification_profile: i2pr_daemon::config::FloodfillQualificationProfile::Normal,
             send_reply_token_probe: false,
@@ -200,6 +223,13 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             max_pending_requests: 1024,
             max_pending_per_peer: 1,
         },
+        transit: i2pr_daemon::config::TransitConfig {
+            participation: false,
+            share_limit: i2pr_daemon::config::DEFAULT_TRANSIT_SHARE_LIMIT,
+            participating_tunnels: i2pr_daemon::config::DEFAULT_TRANSIT_PARTICIPATING_TUNNELS,
+            peer_participation_cap: i2pr_daemon::config::DEFAULT_TRANSIT_PEER_PARTICIPATION_CAP,
+        },
+        exploratory: i2pr_daemon::config::ExploratoryConfig { builds: false },
         source_path: None,
     }
 }
@@ -326,7 +356,7 @@ fn valid_cache_above_threshold_becomes_ready() {
     // Insert 8 validated RouterInfos via the loader. Use the
     // sign_router_info helper directly so the cache files can carry
     // the `f` floodfill capability (the local builder refuses the
-    // capability under Plan 101).
+    // capability on that build path).
     let loader = CacheLoader::new(i2pr_storage::cache_seam::ByteCache::in_data_dir(&data_dir));
     for seed in 0..8u64 {
         let peer_bundle = make_bundle(0x1000 + seed);
@@ -691,7 +721,7 @@ fn composition_outcome_reflects_outbound_role_availability() {
         seam.composition_outcome(),
         netdb_seam::CompositionOutcome::LookupReadyForTunnelDispatch
     );
-    // The Plan 117 contract: even with the legacy sticky
+    // The composition contract: even with the legacy sticky
     // boolean, composition_outcome_with_registry must require a
     // real outbound role before reporting dispatch-ready.
     let registry = i2pr_tunnel::data_plane_registry::DataPlaneRegistry::new(
@@ -991,7 +1021,7 @@ fn loaded_cache_state_invalid_carries_error() {
 
 #[cfg(test)]
 mod plan117_phase_e {
-    //! Plan 117 §9 inbound exploratory `TunnelData` dispatch tests.
+    //! Inbound exploratory `TunnelData` dispatch tests.
 
     use i2pr_daemon::inbound_dispatch::{
         InboundDispatchError, InboundDispatchOutcome, dispatch_inbound_tunnel_data,
@@ -1153,11 +1183,13 @@ mod plan117_phase_e {
 
     fn seed_lookup(lookup_id: i2pr_netdb::LookupId) -> RouterInfoLookup {
         let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
         lookup
     }
 
@@ -1325,7 +1357,7 @@ mod plan117_phase_e {
 
 #[cfg(test)]
 mod plan117_phase_f {
-    //! Plan 117 §10 outbound `DatabaseStore` publication composition.
+    //! Outbound `DatabaseStore` publication composition.
 
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_daemon::outbound_lookup::{
@@ -1491,7 +1523,7 @@ mod plan117_phase_f {
 
 #[cfg(test)]
 mod plan117_phase_g {
-    //! Plan 117 Phase G — mandatory all-i2pr production-seam terminal
+    //! Phase G — mandatory all-i2pr production-seam terminal
     //! trajectory test. Every tunnel and role originates from real
     //! short-build state machines; no placeholder `EstablishedMaterial`
     //! or direct `EstablishedTunnel::new()` is used for creator-side
@@ -2217,11 +2249,13 @@ mod plan117_phase_g {
 
         let lookup_id = LookupId::new(7, LookupKind::RouterInfo, target_hash);
         let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
         let envelope =
             I2npMessage::decode_standard(&envelope_bytes, MAX_I2NP_PAYLOAD_SIZE).expect("decode");
         let response = route_database_search_reply(
@@ -2290,11 +2324,13 @@ mod plan117_phase_g {
             LookupKind::RouterInfo,
             RouterHash::from_bytes([0xFF; 32]),
         );
-        lookup.seed_active_with_reply_path_for_test(
-            lookup_id,
-            RouterHash::from_bytes([0x77u8; 32]),
-            5,
-        );
+        lookup
+            .seed_active_with_reply_path_for_test(
+                lookup_id,
+                RouterHash::from_bytes([0x77u8; 32]),
+                5,
+            )
+            .expect("non-zero tunnel id");
 
         let local_bundle = make_bundle(0xB01);
         let local = i2pr_netdb::LocalRouterInfoBuilder::new(&local_bundle)

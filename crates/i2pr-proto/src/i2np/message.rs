@@ -238,7 +238,7 @@ impl I2npMessage {
 
     /// Decodes a complete NTCP2/SSU2 nine-byte short-header message.
     ///
-    /// Plan 193: opaque `Data` bodies travel **raw** in this form (no
+    /// Opaque `Data` bodies travel **raw** in this form (no
     /// `u32` length framing). Exact-pinned i2pd 2.61.0 parses the
     /// 9-byte header inside ECIES cloves and then hands the remaining
     /// bytes directly to the content parser (`Garlic.cpp:1016-1028`
@@ -247,7 +247,7 @@ impl I2npMessage {
     /// low byte as the protocol and drops the message with
     /// `Destination: Data: Unexpected protocol`.
     ///
-    /// Plan 213 corrective: `Garlic` bodies keep the `u32` length
+    /// Corrective: `Garlic` bodies keep the `u32` length
     /// framing in **both** transport forms. Exact-pinned i2pd 2.61.0
     /// always frames a direct ECIES garlic as `[u32 BE length][ECIES
     /// message]` (`ECIESX25519AEADRatchetSession::WrapSingleMessage`
@@ -357,7 +357,7 @@ impl I2npMessage {
 
     /// Encodes this message using the NTCP2/SSU2 short header.
     ///
-    /// Plan 193: opaque `Data` / `Garlic` bodies are emitted **raw**
+    /// Opaque `Data` / `Garlic` bodies are emitted **raw**
     /// (no `u32` length framing) in this form; see
     /// [`Self::decode_short_transport`] for the i2pd interop
     /// requirement. All typed bodies encode exactly as they do under
@@ -1225,7 +1225,7 @@ mod tests {
 
     #[test]
     fn short_transport_garlic_strips_u32_length_framing() {
-        // Plan 213 corrective: exact-pinned i2pd 2.61.0 frames a
+        // Corrective: exact-pinned i2pd 2.61.0 frames a
         // direct ECIES garlic as `[u32 BE length][ECIES message]` in
         // both I2NP header forms
         // (`ECIESX25519AEADRatchetSession::WrapSingleMessage` ends
@@ -1245,7 +1245,7 @@ mod tests {
             other => panic!("short garlic must strip u32 framing, got {other:?}"),
         }
         // `Data` bodies stay raw in the short form (no `u32`
-        // framing in either form; see the Plan 193 comment above).
+        // framing in either form; see the comment above).
         let mut data_wire = vec![MessageType::Data.code()];
         data_wire.extend_from_slice(&7u32.to_be_bytes());
         data_wire.extend_from_slice(&0x0506_0708u32.to_be_bytes());

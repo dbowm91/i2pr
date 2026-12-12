@@ -1,14 +1,14 @@
-//! Plan 130 — Milestone 6 final wire/runtime corrective closure:
+//! Milestone 6 final wire/runtime corrective closure:
 //! authoritative full-stack trajectories.
 //!
-//! Every trajectory crosses the complete Plan 129 destination stack
+//! Every trajectory crosses the complete destination stack
 //! (gzip ClientPayload -> I2NP Data -> bound ECIES NS/NSR/ES ->
 //! I2NP Garlic -> outbound tunnel roles -> post-OBEP seam -> inbound
 //! tunnel roles -> dispatcher -> inbound adapter -> Streaming) with
 //! no direct client-to-client transfer and no protocol state rebuilt
 //! merely to make the next packet acceptable.
 //!
-//! Corrective semantics proven here (Plan 130 §10):
+//! Corrective semantics proven here:
 //!
 //! - G1 fresh handshake sequence transition: SYN seq 0, SYN response
 //!   seq 0, first application data seq 1, second seq 2;
@@ -69,7 +69,7 @@ const PORT_B2: u16 = 0x13B1;
 /// Initial retransmission timeout from the streaming config.
 const INITIAL_RTO_MS: u64 = 5_000;
 
-// ---- Deterministic fixture helpers (Plan 129 topology retained) ----
+// ---- Deterministic fixture helpers ----
 
 fn peer(value: Hash) -> TunnelPeer {
     TunnelPeer::from_hash(value)
@@ -159,7 +159,7 @@ fn inbound_tunnel_direct(seed: u64) -> EstablishedTunnel {
     .expect("inbound established")
 }
 
-/// One live inbound chain per side. Plan 130 §9 F1: created exactly
+/// One live inbound chain per side. Created exactly
 /// once so the tunnel duplicate windows persist across ordinary
 /// deliveries; only an explicit rebuild models tunnel replacement.
 struct InboundChain {
@@ -332,7 +332,7 @@ impl Side {
     }
 
     /// Inbound adapter boundary. The adapter decodes the wire ports
-    /// itself (Plan 130 §8); there is deliberately no caller-supplied
+    /// itself; there is deliberately no caller-supplied
     /// listener port parameter to misuse.
     fn receive_next_payload(
         &mut self,
@@ -528,7 +528,10 @@ fn establish_stream(
     let _ = plan_ns;
 
     assert_eq!(b.streaming.listener_backlog(PORT_B), 1);
-    let b_conn = b.streaming.accept(PORT_B).expect("pending inbound stream");
+    let b_conn = b
+        .streaming
+        .accept(PORT_B, *clock)
+        .expect("pending inbound stream");
 
     // Reverse-routing handoff: install the validated sender LS2.
     let validated_a = b
@@ -586,7 +589,7 @@ fn decoded_packet(request: &TransportSendRequest) -> i2pr_proto::streaming::Stre
 
 // ---- §4 Phase A2: independent frozen semantic fixtures ----
 
-/// Frozen spec-derived simple-ACK fixture (Plan 130 Phase A2).
+/// Frozen spec-derived simple-ACK fixture.
 ///
 /// The 22-byte header is written literally from the current I2P
 /// Streaming specification field table — not produced by i2pr's
@@ -642,7 +645,7 @@ fn plan130_frozen_spec_simple_ack_fixture_classifies_and_carries_ack_through_two
     );
 }
 
-/// Frozen reference ACK/NACK expectation table (Plan 130 Phase A2).
+/// Frozen reference ACK/NACK expectation table.
 ///
 /// Derived by hand from the Java I2P `MessageInputStream.updateAcks`
 /// algorithm pinned in `specs/references/streaming-packet-wire.md`:
@@ -752,7 +755,10 @@ fn plan130_fresh_handshake_sequence_transition_over_full_stack() {
         0x1301_0100,
         clock,
     );
-    let b_conn = side_b.streaming.accept(PORT_B).expect("pending stream");
+    let b_conn = side_b
+        .streaming
+        .accept(PORT_B, clock)
+        .expect("pending stream");
 
     // Reverse-routing handoff for the reply.
     let validated_a = side_b
@@ -1540,6 +1546,7 @@ fn plan130_plain_ack_is_never_application_data_and_never_schedules_an_ack() {
         sequence: 0,
         send_stream_id: 0x0102_0304,
         receive_stream_id: 0x0506_0708,
+        kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
     };
     let (_, hostile_outcome) = pipe(
         &mut side_a,
@@ -1599,7 +1606,7 @@ fn plan130_establishment_uses_the_production_randomized_elligator_generator() {
     // Every fresh handshake above seals its bound New Session through
     // `EciesSessionManager`, which generates ephemerals with
     // `EciesEphemeralKeypair::generate` — the production randomized-
-    // representation constructor (Plan 130 §5/§10 G7). Two fresh
+    // representation constructor. Two fresh
     // handshakes between independent destinations therefore exercise
     // randomized representatives end-to-end; neither depends on a
     // specific representative byte string.

@@ -14,14 +14,14 @@
 //! ```
 //!
 //! encoded as **I2P Base64** (`A-Z a-z 0-9 - ~`, with standard `=`
-//! padding). Plan 142 corrects the RFC 4648 alphabet defect in
+//! padding). The RFC 4648 alphabet defect is corrected in
 //! `crate::sam::base64`; see
 //! `specs/references/sam31-private-destination.md` for the normative
 //! provenance and the independent corroborating references
 //! (i2pd `libi2pd/Base.cpp`, Java I2P `PrivateKeyFile.java`,
 //! `i2plib/sam.py`).
 //!
-//! ## Reference-compatibility invariant (Plan 146)
+//! ## Reference-compatibility invariant
 //!
 //! i2pr's SAM `PRIV` is the **standard Java I2P `PrivateKeyFile`
 //! concatenation**: the destination's encryption public field (the
@@ -45,9 +45,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::sam::base64;
 
 /// The exact `PUB` byte length for SIGNATURE_TYPE=7 with either
-/// CRYPTO_TYPE=4 (pre-Plan-223 X25519) or CRYPTO_TYPE=0 (Plan-223 legacy
-/// ElGamal). Both shapes encode to 391 bytes (`384` key area + `7`
-/// key-certificate).
+/// CRYPTO_TYPE=4 (X25519) or CRYPTO_TYPE=0 (legacy ElGamal). Both
+/// shapes encode to 391 bytes (`384` key area + `7` key-certificate).
 pub const PUB_LENGTH: usize = 391;
 
 /// The exact binary `PRIV` length for SIGNATURE_TYPE=7 (either Destination
@@ -171,7 +170,7 @@ impl SamPrivateDestination {
         static_secret.copy_from_slice(&bytes[PUB_LENGTH..PUB_LENGTH + 32]);
         // Reuse the destination verbatim; do not force the destination's
         // encryption public field to equal X25519(static_secret).
-        // Plan 146 documents this tolerance for the standard Java I2P
+        // This tolerance covers the standard Java I2P
         // `PrivateKeyFile` and i2pd `IdentityEx` destination layout.
         // The reconstructed identity is not stored alongside the raw
         // bytes; callers that need the [`DestinationIdentity`] obtain
@@ -228,8 +227,8 @@ impl SamPrivateDestination {
         static_secret.copy_from_slice(&bytes[PUB_LENGTH..PUB_LENGTH + 32]);
         // Use the relaxed import path: preserve the destination's
         // embedded encryption public key bytes verbatim instead of
-        // re-deriving them from `static_secret`. Plan 146 documents
-        // this tolerance for Java I2P `PrivateKeyFile` and i2pd
+        // re-deriving them from `static_secret`. The same tolerance
+        // covers Java I2P `PrivateKeyFile` and i2pd
         // `IdentityEx` destinations, where the encryption public
         // field is independent of the encryption private key.
         Ok(DestinationIdentity::from_imported(

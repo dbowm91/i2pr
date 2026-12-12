@@ -1,4 +1,4 @@
-//! Plan 181 — external-harness Milestone 10 service-tunnels listener.
+//! External-harness Milestone 10 service-tunnels listener.
 //!
 //! This example boots the i2pr M10 service-tunnel manager with a
 //! pre-configured set of enabled client/server tunnels, prints the
@@ -12,8 +12,8 @@
 //!
 //! The example is **not** a production daemon path; it deliberately
 //! skips the SAM/I2CP listener bootstrap pipeline and uses the
-//! existing Plan 174 runtime-neutral shared Streaming pump + Plan
-//! 180 reconcile surface with a single committed generation. The
+//! existing runtime-neutral shared Streaming pump and reconcile
+//! surface with a single committed generation. The
 //! byte round-trip is local-only by construction (the manager's
 //! `run_client_loop`/`run_server_loop` pair share the local SAM
 //! destination bridge so the harness can prove the application-
@@ -30,7 +30,7 @@
 //! 1. **Phase A**: build a transient manager with only the server
 //!    tunnels, prepare, capture the server destination base64, drop
 //!    the transient manager (so the server identities persist into
-//!    the durable data dir, matching Plan 175's restart-stable
+//!    the durable data dir, matching the restart-stable
 //!    invariant);
 //! 2. **Phase B**: build the durable manager with the full set of
 //!    server + client tunnels, where the client tunnels reference

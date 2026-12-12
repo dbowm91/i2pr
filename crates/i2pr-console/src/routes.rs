@@ -96,7 +96,7 @@ fn with_cookie(response: &mut Response<Body>, value: String) {
 
 /// Runs the ordered browser guard stack.
 ///
-/// Order (Plan 357): authority validation, then cross-origin policy for
+/// Order: authority validation, then cross-origin policy for
 /// unsafe methods, then session authentication, then CSRF. A refusal is
 /// produced here and never reaches a handler, so no handler can forget a
 /// check.
@@ -568,8 +568,8 @@ pub fn session_cookie_name() -> HeaderName {
 
 /// Renders the console shell document.
 ///
-/// Plan 356/357 renders a structurally complete shell with clearly marked
-/// placeholder content and no router state. Plan 358 replaces the
+/// This renders a structurally complete shell with clearly marked
+/// placeholder content and no router state. A later view replaces the
 /// placeholder rows with Proposal-170-sourced values.
 pub fn render_shell(
     theme: &ThemePalette,

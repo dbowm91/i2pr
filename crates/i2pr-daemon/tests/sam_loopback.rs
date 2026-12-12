@@ -1,4 +1,4 @@
-//! Real-loopback integration tests for the Plan 137 SAM v3.1 service.
+//! Real-loopback integration tests for the SAM v3.1 service.
 //!
 //! Every test in this module binds the SAM listener to `127.0.0.1:0`
 //! (ephemeral port) and exercises a real TCP client over

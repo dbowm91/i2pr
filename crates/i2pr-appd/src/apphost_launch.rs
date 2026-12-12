@@ -1,4 +1,4 @@
-//! Plan 369 §D — the manager side of the apphost bootstrap.
+//! The manager side of the apphost bootstrap.
 //!
 //! # What this module does
 //!
@@ -8,16 +8,16 @@
 //!
 //! # Why it has no production caller yet
 //!
-//! Plan 369 WP2 made `i2pr-appd` **refuse every manager request** with a typed
+//! `i2pr-appd` **refuses every manager request** with a typed
 //! `UnsupportedOperation`, because there is no package or grant owner in this
 //! plan, and therefore no source of a trusted [`LaunchRequest`]. This module is
 //! the other half of that decision: it is fully implemented and exercised, but
-//! `Appd::serve` cannot reach it until WP4 supplies a request source.
+//! `Appd::serve` cannot reach it until a request source exists.
 //!
 //! That is a deliberate, recorded intermediate state rather than a silent
-//! abstraction layer. Plan 369 §4 forbids silent layers, not this: the function
+//! abstraction layer. Silent layers are forbidden, not this: the function
 //! is public, named for what it does, documented here, and covered by tests that
-//! run a real `i2pr-apphost` binary. WP5 is what closes the loop.
+//! run a real `i2pr-apphost` binary. The qualification closes the loop.
 //!
 //! # Authority
 //!

@@ -69,7 +69,7 @@ pub const MAX_MESSAGE_STATUS_CODE: u8 = 23;
 
 /// SessionConfig creation-time skew window in milliseconds (±30 s).
 ///
-/// Recorded here; enforcement belongs to the Plan 165 session state
+/// Recorded here; enforcement belongs to the session state
 /// machine, not to this structural layer.
 pub const SESSION_CONFIG_MAX_SKEW_MS: u64 = 30_000;
 
@@ -476,7 +476,7 @@ impl SetDate {
 /// A signed session configuration (CreateSession/ReconfigureSession).
 ///
 /// The `signed_region` retains the exact received
-/// Destination || Mapping || Date bytes so Plan 165/166 verify the
+/// Destination || Mapping || Date bytes so the verifier checks the
 /// signature over wire bytes rather than a reserialization.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionConfig {
@@ -760,7 +760,7 @@ impl SessionStatus {
 /// hash, 4-byte big-endian tunnel ID, 8-byte big-endian millisecond
 /// end date) so exact-pinned Java I2P (`Lease.readBytes`) and go-i2cp
 /// (`NewLeaseFromStream`) parse our `RequestVariableLeaseSet` without
-/// modification. Plan 172 §5 requires this compatibility for the
+/// modification. This compatibility is required for the
 /// counted `I2PSession.connect()` lifecycle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestedLease {
@@ -920,7 +920,7 @@ impl Eq for SessionDecryptionKey {}
 pub struct CreateLeaseSet2 {
     /// Owning session.
     pub session: SessionId,
-    /// The signed Standard LeaseSet2 (semantic validation is Plan 166).
+    /// The signed Standard LeaseSet2 (semantic validation happens elsewhere).
     pub lease_set: LeaseSet2,
     /// One private key per LeaseSet2 encryption key, in order.
     pub private_keys: Vec<SessionDecryptionKey>,

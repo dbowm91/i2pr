@@ -1,7 +1,7 @@
-//! Plan 169 §5 adversarial I2CP protocol matrix.
+//! Adversarial I2CP protocol matrix.
 //!
 //! Each test in this module exercises one documented adversarial
-//! case against the Plan 167 loopback listener over real localhost
+//! case against the loopback listener over real localhost
 //! TCP. The matrix is the bounded acceptance evidence for the
 //! M9 I2CP product's resilience: every case has a bounded deadline
 //! and the test asserts a typed outcome (rejection, error code, or
@@ -225,7 +225,7 @@ async fn write_create_session(
         SessionStatusCode::Created as u8,
         "expected Created, got {status}"
     );
-    // Plan 170 §5: drain the follow-up RequestVariableLeaseSet.
+    // Drain the follow-up RequestVariableLeaseSet.
     let followup = read_exact_frame(stream).await;
     assert_eq!(
         followup[4], 37,
@@ -285,7 +285,7 @@ fn build_payload(source_port: u16, destination_port: u16, protocol: u8, body: &[
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn wrong_protocol_byte_is_closed() {
-    // Plan 171: an invalid I2CP preamble must result in an observable
+    // An invalid I2CP preamble must result in an observable
     // peer close/reset. Silence with a still-open socket is failure.
     //
     // The wait below deliberately avoids `tokio::time::timeout`:
@@ -368,7 +368,7 @@ async fn wrong_protocol_byte_is_closed() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn wrong_protocol_byte_is_closed_real_time() {
-    // Plan 171: non-paused product-close evidence for the invalid
+    // Non-paused product-close evidence for the invalid
     // preamble row, separated from `start_paused` timer behavior.
     // The same strict contract holds under a real wall-clock
     // deadline: wrong first byte, no reply frame, observable
@@ -902,7 +902,7 @@ async fn connection_count_overflow_drops_extra_sockets() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn bandwidth_reply_baseline_is_config_derived() {
-    // The Plan 168 bandwidth reply uses the config-derived ceiling
+    // The bandwidth reply uses the config-derived ceiling
     // for client limits and documented zero values for router
     // limits.
     let (state, address, scope, parent) = start_listener(i2cp_config()).await;

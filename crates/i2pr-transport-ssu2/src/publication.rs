@@ -1,4 +1,4 @@
-//! Deterministic SSU2 RouterInfo address-publication snapshots (Plan 159).
+//! Deterministic SSU2 RouterInfo address-publication snapshots.
 //!
 //! This module builds validated SSU2 address-publication material from
 //! a reachability snapshot — never from mutable packet/session state.
@@ -11,7 +11,7 @@
 //! validated local/configured endpoint
 //! reachability state
 //! MTU/caps
-//! introducer list (empty until Plan 160 owns validated introducers)
+//! introducer list (empty until validated introducers exist)
 //! ```
 //!
 //! Rules enforced here:
@@ -23,18 +23,20 @@
 //! - the firewalled form never fabricates a direct address (it emits
 //!   the unpublished static-only form while introducers are absent);
 //! - introducers are included only when the policy explicitly allows
-//!   validated introducers (Plan 160 owns that evidence; the default
-//!   denies non-empty lists rather than silently dropping them);
+//!   validated introducers (the policy denies non-empty lists by
+//!   default rather than silently dropping them);
+//! - an address that publishes introducers omits host/port and carries
+//!   the family capability the specification demands alongside them
+//!;
 //! - output option entries are canonical (sorted by key) and
 //!   deterministic for identical inputs;
 //! - the snapshot carries the evidence expiry: publication must
 //!   withdraw once the underlying reachability evidence expires;
 //! - building a snapshot never publishes anything: actual network
 //!   publication stays disabled in production (the daemon `[ssu2]`
-//!   surface rejects advertisement; Plan 160+ owns activation).
+//!   surface rejects advertisement; activation is a separate step).
 //!
-//! Normative traceability: `plans/implementation/ssu2/159-m8-ssu2-path-validation-publication-and-transport-selection.md` §7. No sockets, no Tokio,
-//! no NetDB mutation, no async.
+//! No sockets, no Tokio, no NetDB mutation, no async.
 
 use std::fmt;
 
@@ -57,10 +59,10 @@ pub struct PublicationPolicy {
 impl PublicationPolicy {
     /// Builds an explicit publication policy.
     ///
-    /// `allow_direct` opts into direct host/port publication (default
-    /// denial keeps this plan free of advertisement); `allow_introducers`
-    /// opts into publishing validated introducer groups (Plan 160 owns
-    /// that evidence; this plan denies non-empty lists by default).
+    /// `allow_direct` opts into direct host/port publication (the
+    /// default denial keeps advertisement off); `allow_introducers` opts
+    /// into publishing validated introducer groups (the policy denies
+    /// non-empty lists by default).
     pub const fn new(allow_direct: bool, allow_introducers: bool) -> Self {
         Self {
             allow_direct,
@@ -89,12 +91,15 @@ pub enum PublicationError {
     #[error("SSU2 publication MTU is out of range")]
     InvalidMtu,
     /// Non-empty introducers were supplied without validated
-    /// introducer evidence (Plan 160 owns that surface).
+    /// introducer evidence.
     #[error("SSU2 publication introducers are not validated")]
     IntroducersUnvalidated,
     /// The supplied introducers exceed the protocol bound.
     #[error("SSU2 publication carries too many introducers")]
     TooManyIntroducers,
+    /// The capability string cannot carry the required family flag.
+    #[error("SSU2 publication capabilities are invalid")]
+    InvalidCapabilities,
 }
 
 /// Why a snapshot build withheld publication.
@@ -120,6 +125,10 @@ impl fmt::Display for WithholdReason {
 pub enum PublicationOutcome {
     /// Publish a direct SSU2 address (host/port present).
     Direct(Ssu2PublicationSnapshot),
+    /// Publish the introducer-only form: no host/port, the introducer
+    /// groups, and the family capability the specification demands
+    /// alongside them.
+    IntroducerOnly(Ssu2PublicationSnapshot),
     /// Publish the firewalled form (no fabricated direct address).
     Firewalled(Ssu2PublicationSnapshot),
     /// Publish nothing for the supplied inputs.
@@ -161,10 +170,7 @@ impl Ssu2PublicationSnapshot {
 
     /// Returns whether a direct endpoint is present.
     pub const fn has_direct_endpoint(&self) -> bool {
-        matches!(
-            self.class,
-            Ssu2AddressClass::Direct | Ssu2AddressClass::DirectWithIntroducers
-        )
+        matches!(self.class, Ssu2AddressClass::Direct)
     }
 }
 
@@ -188,7 +194,7 @@ pub struct PublicationRequest<'a> {
     pub mtu: u16,
     /// Capability flags to publish.
     pub caps: &'a Ssu2Capabilities,
-    /// Validated introducer groups (empty until Plan 160).
+    /// Validated introducer groups (empty until validated material exists).
     pub introducers: &'a [Ssu2Introducer],
     /// Wall-clock second of the build.
     pub now_secs: u64,
@@ -198,8 +204,8 @@ pub struct PublicationRequest<'a> {
 
 /// Builds the deterministic publication decision for one request.
 ///
-/// `introducers` must be empty until Plan 160 produces validated live
-/// introducer records, unless `policy.allow_introducers` explicitly
+/// `introducers` must be empty until validated live introducer records
+/// exist, unless `policy.allow_introducers` explicitly
 /// opts in with validated material. `now_secs`/`evidence_expires_secs`
 /// use the wall-clock seconds domain of the reachability snapshot.
 pub fn build_publication_snapshot(
@@ -237,6 +243,22 @@ pub fn build_publication_snapshot(
     let direct_allowed = policy.allow_direct()
         && reachability.state == ReachabilityState::Reachable
         && endpoint.is_some();
+    // An address that publishes introducers omits host/port and
+    // carries the `4`/`6` family capability the specification demands
+    // alongside them. The rule follows the published introducer set, not
+    // a caller boolean; the reachability state still gates the direct
+    // form and the evidence expiry above.
+    if !introducers.is_empty() {
+        let family_caps = caps_with_family(caps, reachability.family)?;
+        return Ok(PublicationOutcome::IntroducerOnly(introducer_snapshot(
+            static_key,
+            intro_public,
+            mtu,
+            &family_caps,
+            introducers,
+            evidence_expires_secs,
+        )));
+    }
     if direct_allowed {
         let endpoint = endpoint.expect("checked");
         return Ok(PublicationOutcome::Direct(direct_snapshot(
@@ -245,7 +267,6 @@ pub fn build_publication_snapshot(
             endpoint,
             mtu,
             caps,
-            introducers,
             evidence_expires_secs,
         )));
     }
@@ -269,7 +290,6 @@ fn direct_snapshot(
     endpoint: Ssu2Endpoint,
     mtu: u16,
     caps: &Ssu2Capabilities,
-    introducers: &[Ssu2Introducer],
     evidence_expires_secs: u64,
 ) -> Ssu2PublicationSnapshot {
     let mut options = Vec::new();
@@ -278,30 +298,91 @@ fn direct_snapshot(
     }
     options.push(("host".to_owned(), endpoint.ip().to_string()));
     options.push(("i".to_owned(), encode_i2p_base64(&intro_public)));
-    for (index, introducer) in introducers.iter().enumerate() {
-        options.push((format!("ihost{index}"), introducer.ip().to_string()));
-        options.push((
-            format!("ikey{index}"),
-            encode_i2p_base64(introducer.intro_key().as_bytes()),
-        ));
-        options.push((format!("iport{index}"), introducer.port().to_string()));
-        options.push((format!("itag{index}"), introducer.relay_tag().to_string()));
-    }
     options.push(("mtu".to_owned(), mtu.to_string()));
     options.push(("port".to_owned(), endpoint.port().to_string()));
     options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
     options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
     options.sort_by(|left, right| left.0.cmp(&right.0));
-    let class = if introducers.is_empty() {
-        Ssu2AddressClass::Direct
-    } else {
-        Ssu2AddressClass::DirectWithIntroducers
-    };
     Ssu2PublicationSnapshot {
-        class,
+        class: Ssu2AddressClass::Direct,
         options,
         evidence_expires_secs,
     }
+}
+
+/// Builds the specification's introducer-only address form.
+///
+/// The form omits `host`/`port` entirely, publishes the introducer
+/// groups the specification defines **for SSU2** (`ihN`/`iexpN`/`itagN`)
+/// together with the local intro and static keys, and carries the
+/// family capability the specification demands alongside introducers.
+/// The introducer order is the caller's validated order and is
+/// therefore deterministic.
+///
+/// The SSU 1 introducer groups (`ihostN`/`iportN`/`ikeyN`) are not used
+/// for SSU2: the introducer is identified by its router hash and
+/// resolved through the network database.
+fn introducer_snapshot(
+    static_key: StaticPublicKey,
+    intro_public: [u8; 32],
+    mtu: u16,
+    caps: &Ssu2Capabilities,
+    introducers: &[Ssu2Introducer],
+    evidence_expires_secs: u64,
+) -> Ssu2PublicationSnapshot {
+    let mut options = Vec::new();
+    if !caps.as_str().is_empty() {
+        options.push(("caps".to_owned(), caps.as_str().to_owned()));
+    }
+    options.push(("i".to_owned(), encode_i2p_base64(&intro_public)));
+    for (index, introducer) in introducers.iter().enumerate() {
+        options.push((
+            format!("ih{index}"),
+            encode_i2p_base64(introducer.peer_hash()),
+        ));
+        // The expiry is optional in the specification's address table. A
+        // zero expiry means "not published" and is omitted rather than
+        // written as the epoch, which would read as already expired.
+        if introducer.expires_secs() != 0 {
+            options.push((
+                format!("iexp{index}"),
+                introducer.expires_secs().to_string(),
+            ));
+        }
+        options.push((format!("itag{index}"), introducer.relay_tag().to_string()));
+    }
+    options.push(("mtu".to_owned(), mtu.to_string()));
+    options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
+    options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
+    options.sort_by(|left, right| left.0.cmp(&right.0));
+    Ssu2PublicationSnapshot {
+        class: Ssu2AddressClass::IntroducerOnly,
+        options,
+        evidence_expires_secs,
+    }
+}
+
+/// Returns the caller's capabilities with the reachability family's
+/// capability flag guaranteed present.
+///
+/// The builder adds only the family flag the specification requires
+/// alongside introducers; it never invents a role capability (`B`, `C`)
+/// and never drops a flag the caller asked for.
+fn caps_with_family(
+    caps: &Ssu2Capabilities,
+    family: i2pr_transport::AddressFamily,
+) -> Result<Ssu2Capabilities, PublicationError> {
+    let required = match family {
+        i2pr_transport::AddressFamily::Ipv4 | i2pr_transport::AddressFamily::Unknown => '4',
+        i2pr_transport::AddressFamily::Ipv6 => '6',
+    };
+    if caps.as_str().contains(required) {
+        return Ok(caps.clone());
+    }
+    let mut value = String::with_capacity(caps.as_str().len() + 1);
+    value.push(required);
+    value.push_str(caps.as_str());
+    Ssu2Capabilities::parse(&value).map_err(|_| PublicationError::InvalidCapabilities)
 }
 
 fn firewalled_snapshot(
@@ -319,6 +400,50 @@ fn firewalled_snapshot(
         options,
         evidence_expires_secs,
     }
+}
+
+/// The MTU a published direct address omits.
+///
+/// A direct address whose MTU is the ordinary 1500-byte Ethernet MTU
+/// leaves `mtu` out, which is how a published i2pd direct address looks.
+/// Any other MTU in the transport's accepted range is written.
+pub const ORDINARY_DIRECT_MTU: u16 = 1500;
+
+/// Option entries for a peer-test-confirmed observed address.
+///
+/// This is not the bound-address builder. The host is the address a peer
+/// reported and a peer test confirmed. Reachability state is not consulted:
+/// the caller has already decided the address may be published. `mtu` is
+/// omitted when it is [`ORDINARY_DIRECT_MTU`].
+pub fn observed_direct_option_entries(
+    static_public: [u8; 32],
+    intro_public: [u8; 32],
+    endpoint: Ssu2Endpoint,
+    mtu: u16,
+    caps: &Ssu2Capabilities,
+) -> Result<Vec<(String, String)>, PublicationError> {
+    let static_key =
+        StaticPublicKey::new(static_public).map_err(|_| PublicationError::InvalidKey)?;
+    let _intro = AddressIntroKey::new(intro_public).map_err(|_| PublicationError::InvalidKey)?;
+    if mtu != ORDINARY_DIRECT_MTU
+        && !(constants::SSU2_MIN_MTU..=constants::SSU2_MAX_MTU).contains(&mtu)
+    {
+        return Err(PublicationError::InvalidMtu);
+    }
+    let mut options = Vec::new();
+    if !caps.as_str().is_empty() {
+        options.push(("caps".to_owned(), caps.as_str().to_owned()));
+    }
+    options.push(("host".to_owned(), endpoint.ip().to_string()));
+    options.push(("i".to_owned(), encode_i2p_base64(&intro_public)));
+    if mtu != ORDINARY_DIRECT_MTU {
+        options.push(("mtu".to_owned(), mtu.to_string()));
+    }
+    options.push(("port".to_owned(), endpoint.port().to_string()));
+    options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
+    options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
+    options.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(options)
 }
 
 /// Parses a snapshot back through the strict production parser.
@@ -356,6 +481,7 @@ mod tests {
         ReachabilitySnapshot {
             state: ReachabilityState::Reachable,
             corroboration: 3,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0111),
             expires_at: Duration::from_secs(3600),
             family: AddressFamily::Ipv4,
         }
@@ -365,6 +491,7 @@ mod tests {
         ReachabilitySnapshot {
             state: ReachabilityState::ObservedUnconfirmed,
             corroboration: 1,
+            supporting_classes: i2pr_transport::ReachabilityClassMask::from_bits(0b0_0001),
             expires_at: Duration::from_secs(3600),
             family: AddressFamily::Ipv4,
         }
@@ -488,9 +615,7 @@ mod tests {
 
     #[test]
     fn unvalidated_introducers_are_rejected_not_dropped() {
-        let introducer =
-            Ssu2Introducer::new(endpoint(), AddressIntroKey::new(INTRO).expect("intro"), 7)
-                .expect("introducer");
+        let introducer = Ssu2Introducer::new([0x5A; 32], 1_800_000_000, 7).expect("introducer");
         let outcome = build_publication_snapshot(PublicationRequest {
             policy: PublicationPolicy::new(true, false),
             static_public: STATIC,
@@ -555,7 +680,7 @@ mod tests {
         assert!(!rendered.contains("secret"));
     }
 
-    /// Plan 197 — the i2pr publication path must never emit a `pq`
+    /// The i2pr publication path must never emit a `pq`
     /// option. ML-KEM key exchange is not implemented and not
     /// silently enabled by this corrective. i2pd 2.61.0 does not
     /// publish `pq`; Java I2P 2.13.0 does, but i2pr is the policy
@@ -589,5 +714,197 @@ mod tests {
         for (key, _value) in firewalled_snapshot.option_entries() {
             assert_ne!(key, "pq", "i2pr must never publish pq");
         }
+    }
+
+    // -------------------------------------------------------------------
+    // The specification's introducer-only address form.
+    // -------------------------------------------------------------------
+
+    /// One SSU2 introducer: the introducer's router hash, its expiry and
+    /// its relay tag. The SSU 1 tuple has no place in an SSU2 address.
+    fn introducer(index: u8, tag: u32) -> Ssu2Introducer {
+        Ssu2Introducer::new([0x30 + index; 32], 1_800_000_000 + u64::from(index), tag)
+            .expect("introducer")
+    }
+
+    fn build_with_introducers(
+        policy: PublicationPolicy,
+        state: ReachabilitySnapshot,
+        caps: &Ssu2Capabilities,
+        introducers: &[Ssu2Introducer],
+    ) -> Result<PublicationOutcome, PublicationError> {
+        build_publication_snapshot(PublicationRequest {
+            policy,
+            static_public: STATIC,
+            intro_public: INTRO,
+            endpoint: Some(endpoint()),
+            reachability: state,
+            mtu: 1280,
+            caps,
+            introducers,
+            now_secs: 100,
+            evidence_expires_secs: 3600,
+        })
+    }
+
+    #[test]
+    fn the_introducer_only_form_omits_host_and_port() {
+        let introducers = [introducer(1, 11), introducer(2, 12)];
+        let outcome = build_with_introducers(
+            PublicationPolicy::new(true, true),
+            unconfirmed_snapshot(),
+            &Ssu2Capabilities::empty(),
+            &introducers,
+        )
+        .expect("build");
+        let PublicationOutcome::IntroducerOnly(snapshot) = outcome else {
+            panic!("expected the introducer-only form");
+        };
+        assert_eq!(snapshot.address_class(), Ssu2AddressClass::IntroducerOnly);
+        assert!(!snapshot.has_direct_endpoint());
+        let keys: Vec<&str> = snapshot
+            .option_entries()
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect();
+        assert!(!keys.contains(&"host"), "an introducer address omits host");
+        assert!(!keys.contains(&"port"), "an introducer address omits port");
+        assert!(keys.contains(&"caps"));
+        assert!(keys.contains(&"i"));
+        assert!(keys.contains(&"s"));
+        assert!(keys.contains(&"v"));
+        for index in 0..introducers.len() {
+            assert!(keys.contains(&format!("ih{index}").as_str()));
+            assert!(keys.contains(&format!("iexp{index}").as_str()));
+            assert!(keys.contains(&format!("itag{index}").as_str()));
+        }
+        // The SSU 1 introducer options are not part of an SSU2 address.
+        for key in keys {
+            assert!(
+                !key.starts_with("ihost") && !key.starts_with("iport") && !key.starts_with("ikey"),
+                "an SSU2 address carries no SSU 1 introducer option: {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_introducer_only_form_carries_the_family_capability() {
+        let introducers = [introducer(1, 11)];
+        let outcome = build_with_introducers(
+            PublicationPolicy::new(true, true),
+            unconfirmed_snapshot(),
+            &Ssu2Capabilities::empty(),
+            &introducers,
+        )
+        .expect("build");
+        let PublicationOutcome::IntroducerOnly(snapshot) = outcome else {
+            panic!("expected the introducer-only form");
+        };
+        let caps = snapshot
+            .option_entries()
+            .iter()
+            .find(|(key, _)| key == "caps")
+            .map(|(_, value)| value.clone())
+            .expect("caps option");
+        assert!(caps.contains('4'), "the IPv4 posture publishes `4`");
+        assert!(!caps.contains('6'));
+        let parsed = parse_snapshot(&snapshot).expect("parse");
+        assert!(parsed.capabilities().supports_ipv4());
+        assert!(!parsed.capabilities().supports_ipv6());
+    }
+
+    #[test]
+    fn the_introducer_only_form_round_trips_through_the_strict_parser() {
+        let introducers = [introducer(1, 11), introducer(2, 12), introducer(3, 13)];
+        let outcome = build_with_introducers(
+            PublicationPolicy::new(true, true),
+            unconfirmed_snapshot(),
+            &Ssu2Capabilities::empty(),
+            &introducers,
+        )
+        .expect("build");
+        let PublicationOutcome::IntroducerOnly(snapshot) = outcome else {
+            panic!("expected the introducer-only form");
+        };
+        let parsed = parse_snapshot(&snapshot).expect("parse");
+        assert_eq!(parsed.address_class(), Ssu2AddressClass::IntroducerOnly);
+        assert_eq!(parsed.endpoint(), None);
+        assert_eq!(parsed.introducers().len(), 3);
+        // The deterministic order is the validated order.
+        for (index, introducer) in parsed.introducers().iter().enumerate() {
+            assert_eq!(introducer.relay_tag(), introducers[index].relay_tag());
+            assert_eq!(introducer.peer_hash(), introducers[index].peer_hash());
+            assert_eq!(introducer.expires_secs(), introducers[index].expires_secs());
+        }
+    }
+
+    #[test]
+    fn the_introducer_only_form_refuses_more_than_three_introducers() {
+        let introducers = [
+            introducer(1, 11),
+            introducer(2, 12),
+            introducer(3, 13),
+            introducer(4, 14),
+        ];
+        let outcome = build_with_introducers(
+            PublicationPolicy::new(true, true),
+            unconfirmed_snapshot(),
+            &Ssu2Capabilities::empty(),
+            &introducers,
+        );
+        assert_eq!(outcome, Err(PublicationError::TooManyIntroducers));
+    }
+
+    #[test]
+    fn the_introducer_only_form_is_deterministic() {
+        let introducers = [introducer(1, 11), introducer(2, 12)];
+        let policy = PublicationPolicy::new(true, true);
+        let caps = Ssu2Capabilities::empty();
+        let first = build_with_introducers(policy, unconfirmed_snapshot(), &caps, &introducers)
+            .expect("build");
+        let second = build_with_introducers(policy, unconfirmed_snapshot(), &caps, &introducers)
+            .expect("build");
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_introducer_only_form_never_publishes_a_floodfill_capability() {
+        let introducers = [introducer(1, 11)];
+        let outcome = build_with_introducers(
+            PublicationPolicy::new(true, true),
+            unconfirmed_snapshot(),
+            &Ssu2Capabilities::empty(),
+            &introducers,
+        )
+        .expect("build");
+        let PublicationOutcome::IntroducerOnly(snapshot) = outcome else {
+            panic!("expected the introducer-only form");
+        };
+        for (key, value) in snapshot.option_entries() {
+            assert_ne!(key, "pq");
+            if key == "caps" {
+                assert!(!value.contains('f'), "i2pr never publishes caps=f");
+            }
+        }
+    }
+
+    #[test]
+    fn an_ordinary_mtu_is_omitted_from_an_observed_direct_address() {
+        let caps = Ssu2Capabilities::parse("B").expect("caps");
+        let ordinary = observed_direct_option_entries(STATIC, INTRO, endpoint(), 1500, &caps)
+            .expect("ordinary");
+        assert!(ordinary.iter().all(|(key, _)| key != "mtu"));
+        assert!(
+            ordinary
+                .iter()
+                .any(|(key, value)| key == "v" && value == "2")
+        );
+        let explicit = observed_direct_option_entries(STATIC, INTRO, endpoint(), 1280, &caps)
+            .expect("explicit");
+        assert!(
+            explicit
+                .iter()
+                .any(|(key, value)| key == "mtu" && value == "1280")
+        );
     }
 }

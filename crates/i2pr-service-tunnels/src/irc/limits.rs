@@ -1,7 +1,7 @@
-//! Plan 178 IRC hard ceilings.
+//! IRC hard ceilings.
 //!
 //! All parser/storage ceilings live in one place so every other
-//! module can import them by name. The Plan 178 ceilings are tight
+//! module can import them by name. The IRC ceilings are tight
 //! but conservative against ordinary IRCv3-capable clients.
 //!
 //! The ceiling constants are defined in [`crate::irc::config`] and

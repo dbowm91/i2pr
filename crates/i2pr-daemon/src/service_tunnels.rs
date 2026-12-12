@@ -1,6 +1,6 @@
-//! Plan 175 Milestone 10 generic client/server service tunnels.
+//! Milestone 10 generic client/server service tunnels.
 //!
-//! The service tunnel manager is the Plan 175 daemon composition root
+//! The service tunnel manager is the daemon composition root
 //! for the bounded, disabled-by-default, loopback-only
 //! `generic-client` and `generic-server` tunnels defined by the
 //! runtime-neutral `i2pr-service-tunnels` configuration surface.
@@ -15,10 +15,10 @@
 //!
 //! No HTTP, SOCKS, IRC, or other protocol parser exists here. Generic
 //! tunnels forward bytes unchanged; higher profiles (HTTP/SOCKS/IRC)
-//! belong to Plans 176-179.
+//! belong to their own protocol profiles.
 //!
-//! Plan 175 composes over the existing Plan 149 local destination
-//! product path (`SamLocalProductFabric`) plus the Plan 174 shared
+//! Composes over the local destination
+//! product path (`SamLocalProductFabric`) plus the shared
 //! socket <-> Streaming pump (`run_stream_pump`). Every service
 //! destination is a router-owned destination runtime; server tunnels
 //! persist their identity through `i2pr-storage`'s
@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
@@ -44,8 +45,9 @@ use i2pr_client::streaming::manager::{
     StreamingManagerError,
 };
 use i2pr_client::{
-    DestinationConfig, DestinationId, DestinationIdentity, DestinationOutboundRole,
-    DestinationRegistry, DestinationRuntime, DestinationShutdown, RegistryConfig,
+    DestinationConfig, DestinationConfigError, DestinationId, DestinationIdentity,
+    DestinationOutboundRole, DestinationRegistry, DestinationRuntime, DestinationShutdown,
+    RegistryConfig,
 };
 use i2pr_crypto::{OsRng, X25519_KEY_LENGTH};
 use i2pr_netdb::{DestinationHash, LeaseSet2ValidationContext, ValidatedLeaseSet2};
@@ -207,44 +209,42 @@ pub struct ServiceRuntime {
     is_irc: bool,
     /// Whether this is an IRC server tunnel.
     is_irc_server: bool,
-    /// Whether this is a strict CONNECT-only client tunnel
-    /// (Plan 290).
+    /// Whether this is a strict CONNECT-only client tunnel.
     is_connect_client: bool,
-    /// Whether this is a SOCKS+IRC filter composition tunnel
-    /// (Plan 290).
+    /// Whether this is a SOCKS+IRC filter composition tunnel.
     is_socks_irc: bool,
-    /// Whether this is a filtered HTTP server tunnel (Plan 290).
+    /// Whether this is a filtered HTTP server tunnel.
     is_http_server: bool,
     /// Whether this is a bidirectional HTTP server tunnel carrying
     /// both a client listener and a server target under one
-    /// generation and one persistent identity (Plan 290).
+    /// generation and one persistent identity.
     is_http_bidir: bool,
-    /// Whether this is a Streamr media subscriber tunnel
-    /// (Plan 291). No TCP listener or target; UDP endpoints live
+    /// Whether this is a Streamr media subscriber tunnel.
+    /// No TCP listener or target; UDP endpoints live
     /// in the spec options.
     is_streamr_client: bool,
-    /// Whether this is a Streamr media publisher tunnel
-    /// (Plan 291). No TCP listener or target; UDP endpoints live
+    /// Whether this is a Streamr media publisher tunnel.
+    /// No TCP listener or target; UDP endpoints live
     /// in the spec options.
     is_streamr_server: bool,
     /// Last observed activity in process-monotonic milliseconds
-    /// (Plan 292 idle sweep; connection ends and Streamr events
+    /// (idle sweep; connection ends and Streamr events
     /// advance it; construction seeds it).
     pub(crate) last_activity_ms: AtomicU64,
-    /// Current Streamr subscriber count (Plan 292 idle sweep;
+    /// Current Streamr subscriber count (idle sweep;
     /// maintained by the publisher loop, zero elsewhere).
     pub(crate) streamr_subscribers: AtomicUsize,
     /// Effective pool shaping this runtime was built with (the
     /// stored shaping unless a sweep reduction overrode it).
     pub(crate) effective_shaping: i2pr_service_tunnels::TunnelShaping,
-    /// Inbound peer allow/deny policy (Plan 292; cached at build so
+    /// Inbound peer allow/deny policy (cached at build so
     /// accept paths never lock for policy).
     pub(crate) access: i2pr_service_tunnels::ServerAccessPolicy,
     /// Bounded authenticated-peer and aggregate server connection-rate owner.
     pub(crate) connection_rate_limiter: Mutex<i2pr_service_tunnels::ServerConnectionRateLimiter>,
     /// Bounded HTTP POST window and ban state for this HTTP server generation.
     pub(crate) post_limiter: Mutex<i2pr_service_tunnels::HttpPostLimiter>,
-    /// Policy-denied inbound connections (Plan 292 evidence;
+    /// Policy-denied inbound connections (counted as evidence;
     /// handshake failures keep using `failed_connects`).
     pub(crate) access_denied: AtomicUsize,
     /// Authenticated inbound peers rejected by configured connection-rate limits.
@@ -253,16 +253,16 @@ pub struct ServiceRuntime {
     /// because the platform has no derived alias assigned (Plan
     /// 292 evidence; the connection still succeeds).
     pub(crate) unique_local_fallbacks: AtomicUsize,
-    /// Monotonic multihoming connection sequence (Plan 296): the
+    /// Monotonic multihoming connection sequence: the
     /// per-connection dial start for round-robin target selection.
     /// Advanced only for multihomed specs; legacy specs never touch
     /// it, so their dial order cannot change.
     pub(crate) multihoming_next: AtomicUsize,
-    /// Server TLS handshakes that verified and completed (Plan 297
+    /// Server TLS handshakes that verified and completed (counted as
     /// evidence; plaintext dials never touch these).
     pub(crate) tls_handshakes_ok: AtomicUsize,
     /// Server TLS handshakes that failed verification or
-    /// negotiation (Plan 297 evidence; no plaintext fallback on
+    /// negotiation (counted as evidence; no plaintext fallback on
     /// any failure).
     pub(crate) tls_handshakes_failed: AtomicUsize,
 }
@@ -279,7 +279,7 @@ impl ServiceRuntime {
     }
 
     /// Marks one connection finished and records the moment it became
-    /// quieter (Plan 292 idle sweep input).
+    /// quieter.
     pub(crate) fn connection_finished(&self, now_ms: u64) {
         self.active_connections
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
@@ -365,7 +365,7 @@ impl std::fmt::Debug for ServiceRuntime {
     }
 }
 
-/// One Plan 292 idle-sweep decision bound to a service id.
+/// One idle-sweep decision bound to a service id.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IdleSweepDecision {
     /// Service id the decision applies to.
@@ -387,34 +387,41 @@ pub struct ServiceTunnelManager {
     /// product. These are deliberately separate from configured service
     /// runtimes and survive service-generation replacement.
     sam_network_destinations: Mutex<HashMap<DestinationId, RouterNetworkSamDestination>>,
+    /// Optional SAM stream-socket registry installed by
+    /// the composition root when the SAM service shares this
+    /// manager. The router-inbound dispatch seam queries it for
+    /// parked STREAM ACCEPT waiters (destination-keyed,
+    /// fail-closed); `None` for pure service-tunnel managers, where
+    /// every inbound packet keeps profile routing.
+    sam_stream_registry: Mutex<Option<Arc<i2pr_api::sam::streams::SamStreamRegistry>>>,
     /// Destination configuration (shared, balanced profile).
     destination_config: DestinationConfig,
-    /// Plan 292 sweep reduction overrides by service id. A present
+    /// Sweep reduction overrides by service id. A present
     /// entry replaces the stored shaping at runtime build; absent
     /// means the stored shaping applies.
     reduced_shaping: Mutex<HashMap<String, i2pr_service_tunnels::TunnelShaping>>,
     /// Aggregate connection permit semaphore.
     aggregate_permit: Arc<Semaphore>,
-    /// Plan 180 §3 committed generation. `Some` after at least one
+    /// Committed generation. `Some` after at least one
     /// [`Self::prepare`] or [`Self::reconcile`] call.
     committed_generation: Mutex<Option<ServiceTunnelGeneration>>,
-    /// Plan 180 §8 draining generations, ordered oldest first.
+    /// Draining generations, ordered oldest first.
     draining_generations: Mutex<Vec<DrainingGeneration>>,
-    /// Plan 180 §3 monotonic generation id allocator.
+    /// Monotonic generation id allocator.
     generation_ids: GenerationIdAllocator,
-    /// Plan 182 per-destination outbound wake signals for the
+    /// Per-destination outbound wake signals for the
     /// local-delivery driver. `send_data` admission and SYN/SYN-response
     /// queueing notify the owning destination's entry so the driver
     /// routes without waiting for its fallback tick.
     outbound_signals: Mutex<HashMap<DestinationId, Arc<Notify>>>,
-    /// Plan 182 cumulative typed delivery-sweep counters per
+    /// Cumulative typed delivery-sweep counters per
     /// destination. Sweeps accumulate with saturating arithmetic;
     /// payloads and peer identities are never retained.
     delivery_counters: Mutex<HashMap<DestinationId, DeliverySweepCounters>>,
-    /// Plan 182 per-destination delivery-driver cancellation tokens.
+    /// Per-destination delivery-driver cancellation tokens.
     /// One entry per live driver; removed when the driver exits.
     destination_drivers: Mutex<HashMap<DestinationId, CancellationToken>>,
-    /// Plan 202 M10 remote Destination/Streaming delivery backend.
+    /// Remote Destination/Streaming delivery backend.
     /// `Some` when the daemon-owned router stack is wired into the
     /// manager; `None` for the default local-only configuration
     /// (every non-co-owned destination resolves as
@@ -423,21 +430,21 @@ pub struct ServiceTunnelManager {
     /// bridge). The capability is shared across every service the
     /// manager owns; no per-service router/SSU2 stack is created.
     router_delivery: Mutex<Option<crate::service_delivery::ServiceDestinationDelivery>>,
-    /// Plan 297 — explicit local TLS identity/trust policy shared
+    /// Explicit local TLS identity/trust policy shared
     /// across every service the manager owns. Installed once by the
     /// composition root from daemon configuration (or by tests);
     /// `use_ssl` dials without an installed policy fail before
     /// connecting.
     service_tls_policy: Mutex<Option<Arc<crate::service_tunnels_tls::ServiceTlsPolicy>>>,
-    /// Plan 206 §9 — destination hash → owning service runtime
+    /// Destination hash → owning service runtime
     /// mapping for inbound dispatch. The manager retains one entry
     /// per inbound-owning runtime; the daemon composition root
     /// installs the mapping when the destination is committed and
-    /// removes it during the Plan 180 draining-generation policy so
+    /// removes it during the draining-generation policy so
     /// inbound traffic flows to the replacement identity once the
     /// new generation is committed.
     inbound_owners: Mutex<HashMap<[u8; 32], Arc<ServiceRuntime>>>,
-    /// Plan 210 §F — receive tunnel id → owning service runtime
+    /// Receive tunnel id → owning service runtime
     /// reverse index. The inbound tunnel pipeline sees the local
     /// receive tunnel id before ECIES decryption, so the manager
     /// resolves the owner from the receive tunnel id first and
@@ -448,13 +455,64 @@ pub struct ServiceTunnelManager {
     /// active and removed on expiry / failure / replacement /
     /// generation drain.
     inbound_tunnel_owners: Mutex<HashMap<u32, Arc<ServiceRuntime>>>,
-    /// Plan 210 §G — diagnostic counter for inbound `TunnelData`
+    /// Remote-peer LeaseSet2 fetch requests filed by
+    /// the outbound delivery sweep when a remote-routed request
+    /// finds no cached peer record (`NotCached`). Keyed by peer
+    /// destination hash; the value names the requesting sender
+    /// destination and the first-request millisecond clock. The
+    /// product's advance loop drains the table and runs one
+    /// bounded lookup per entry, so SYN retransmits converge once
+    /// the record lands instead of timing out on an empty cache.
+    /// Bounded (cap + per-peer cooldown) so a missing peer cannot
+    /// spam floodfills.
+    peer_lease_requests: Mutex<HashMap<[u8; 32], (DestinationId, u64)>>,
+    /// Diagnostic counter for inbound `TunnelData`
     /// cells whose receive tunnel id is unknown to the manager.
-    /// Plan 210 §F requires stale / orphan receives to fail
+    /// Requires stale / orphan receives to fail
     /// closed and advance a bounded rejection counter; the
     /// counter is plaintext so the static checker can inspect it.
     inbound_orphan_receives: AtomicUsize,
-    /// Plan 294 canonical address-book resolver cell. Empty unless the
+    /// Below-bridge arrival counters for the router
+    /// inbound path. The product folds the same events into its
+    /// `InboundTrafficSnapshot`, which SAM cannot reach (it holds
+    /// only this manager, never the product). These lock-free
+    /// mirrors let a STREAM CONNECT timeout report how far a
+    /// SYN-ACK return travelled: TunnelData received, cells
+    /// accepted, owner match/miss. Counts only; no ids or payloads.
+    inbound_tunnel_data_received: AtomicUsize,
+    inbound_tunnel_data_cells_accepted: AtomicUsize,
+    inbound_garlic_owner_matches: AtomicUsize,
+    inbound_garlic_owner_misses: AtomicUsize,
+    /// **ACK-egress** stage: acknowledgement requests that
+    /// reached the transport send path and were accepted for delivery.
+    ack_egress_sent: AtomicUsize,
+    /// **ACK-egress** stage: acknowledgement requests that
+    /// were dropped before the transport send path (a failed or
+    /// unresolvable delivery).
+    ack_egress_dropped: AtomicUsize,
+    /// Owner-miss taxonomy: one counter per
+    /// [`InboundOwnerMissClass`] arm, so a CONNECT timeout can tell
+    /// service-but-unowned divergence, own-exploratory traffic,
+    /// retired service generations, and never-known ids apart.
+    /// Counts only; no ids or payloads.
+    inbound_owner_miss_service_unowned: AtomicUsize,
+    inbound_owner_miss_exploratory: AtomicUsize,
+    inbound_owner_miss_retired: AtomicUsize,
+    inbound_owner_miss_unknown: AtomicUsize,
+    /// Retired service receive ids, most-recent last,
+    /// capped at [`MAX_RETIRED_RECEIVE_IDS`]. Populated on owner
+    /// unregister (expiry / failure / replacement / generation
+    /// drain) so a later miss can be classified as a stale lease
+    /// rather than never-known addressing. Ephemeral local tunnel
+    /// ids only — never peer identities — and never logged or
+    /// exported; only the class counts leave the manager.
+    retired_receive_ids: Mutex<VecDeque<u32>>,
+    /// Direct (non-tunneled) Garlic receipts. Gw-self
+    /// peers send Garlic replies directly when their own outbound
+    /// pool is not ready; without this mirror a direct-only return
+    /// would read as all-zero below-bridge arrival.
+    inbound_direct_garlic_received: AtomicUsize,
+    /// Canonical address-book resolver cell. Empty unless the
     /// composition root installs the active subsystem's shared handle;
     /// static aliases always win over address-book entries.
     addressbook: Mutex<crate::addressbook::SharedAddressBook>,
@@ -463,7 +521,7 @@ pub struct ServiceTunnelManager {
     deferred_activation_tx: mpsc::Sender<DeferredActivationRequest>,
     deferred_activation_rx: Mutex<Option<mpsc::Receiver<DeferredActivationRequest>>>,
     deferred_activation_enabled: AtomicBool,
-    /// Plan 337 — per-spec-id encrypted-LeaseSet2 publication material,
+    /// Per-spec-id encrypted-LeaseSet2 publication material,
     /// installed by the I2PControl control state for a definition whose
     /// resolved mode publishes a type-5 record, and consumed by the
     /// product layer's publication path.
@@ -476,7 +534,7 @@ pub struct ServiceTunnelManager {
     /// service and an `Arc` clone is another handle to *that* identity,
     /// never a second copy of it.
     els2_materials: Mutex<HashMap<String, Arc<crate::service_els2::ServiceEls2Material>>>,
-    /// Plan 351: per-spec ELS2 **consumer** lookup secrets, installed from
+    /// Per-spec ELS2 **consumer** lookup secrets, installed from
     /// the I2PControl definition options by the same reconciliation that
     /// installs the publisher-side material.
     ///
@@ -486,7 +544,7 @@ pub struct ServiceTunnelManager {
     /// independent copy, and the only way for the product layer to reach
     /// the value is to borrow the one installed here.
     encrypted_target_secrets: Mutex<HashMap<String, Arc<i2pr_crypto::red25519::LookupSecret>>>,
-    /// Plan 380: per-spec ELS2 **consumer client credential**, in sealed
+    /// Per-spec ELS2 **consumer client credential**, in sealed
     /// stored form.
     ///
     /// A separate registry from `encrypted_target_secrets` because the two are
@@ -497,12 +555,12 @@ pub struct ServiceTunnelManager {
     /// the resolve path.
     ///
     /// The map holds ciphertext plus the `Arc` that can open it, exactly like
-    /// Plan 342's outproxy provider registry, so a value installed for a spec
+    /// 'S outproxy provider registry, so a value installed for a spec
     /// is usable after a restart without this map ever holding plaintext.
     encrypted_target_credentials: Mutex<
         HashMap<String, Arc<crate::encrypted_target_credential::SealedEncryptedTargetCredential>>,
     >,
-    /// Plan 351: per-spec outcome of the last encrypted-target
+    /// Per-spec outcome of the last encrypted-target
     /// provisioning attempt.
     ///
     /// Bounded by the number of committed specs, holds a `&'static str`
@@ -510,7 +568,7 @@ pub struct ServiceTunnelManager {
     /// [`EncryptedTargetStatus`], and never carries a secret, a derived
     /// storage key, or fetched payload bytes.
     encrypted_target_status: Mutex<HashMap<String, EncryptedTargetStatus>>,
-    /// Plan 381: per-spec unblinded destination hash of the last
+    /// Per-spec unblinded destination hash of the last
     /// successfully provisioned encrypted target, installed alongside
     /// [`EncryptedTargetStatus::Resolved`].
     ///
@@ -522,7 +580,7 @@ pub struct ServiceTunnelManager {
     /// bytes. Bounded by the number of committed specs like the
     /// status map beside it.
     encrypted_target_inner_hash: Mutex<HashMap<String, [u8; 32]>>,
-    /// Plan 342: per-spec I2P-routed outproxy providers, installed by the
+    /// Per-spec I2P-routed outproxy providers, installed by the
     /// control plane once a definition's outproxy block normalizes.
     ///
     /// One registry rather than a separate credential map: the provider owns
@@ -533,9 +591,9 @@ pub struct ServiceTunnelManager {
     ///
     /// `Arc`, not a copy: the store is the composition root's single instance
     /// and re-deriving a second one per spec would be exactly the "second key"
-    /// Plan 341 forbids.
+    /// Forbids.
     outproxy_providers: Mutex<HashMap<String, Arc<crate::outproxy_route::RouterOutproxyProvider>>>,
-    /// Plan 342: one aggregate counter block for every outproxy request this
+    /// One aggregate counter block for every outproxy request this
     /// router has served.
     ///
     /// A single block rather than per-spec counters: the set of fields is
@@ -547,15 +605,15 @@ pub struct ServiceTunnelManager {
     outproxy_counters: Mutex<crate::outproxy_route::OutproxyCounters>,
 }
 
-/// Plan 351: the outcome of one encrypted-target (`.b33`) provisioning
+/// The outcome of one encrypted-target (`.b33`) provisioning
 /// attempt, as reported on the manager's per-service status surface.
 ///
 /// Every `reason` is a closed-set literal, chosen so the value is safe to
 /// log, safe to project into an I2PControl `GetStatus` reply, and safe to
 /// compare in a test. In particular **no** variant carries the lookup
 /// secret, the derived blinded storage key, the fetched record's bytes, or
-/// a foreign error string — those are exactly the values that Plan 352's
-/// secret-hygiene work shows must never reach a user-visible string.
+/// a foreign error string — those are exactly the values secret hygiene
+/// forbids from reaching a user-visible string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EncryptedTargetStatus {
     /// The record was fetched, unwrapped, bound to the b33 signing key,
@@ -589,7 +647,7 @@ pub enum EncryptedTargetStatus {
     DispatchFailed,
     /// The lookup completed without producing a record.
     LookupExhausted,
-    /// Plan 380: the `.b33` declares `B32_FLAG_REQUIRES_CLIENT_KEY` and no
+    /// The `.b33` declares `B32_FLAG_REQUIRES_CLIENT_KEY` and no
     /// consumer credential is configured for this spec.
     ///
     /// A distinct arm rather than a generic unwrap failure, and the reason is
@@ -599,7 +657,7 @@ pub enum EncryptedTargetStatus {
     /// collapsing this into `UnwrapFailed` would report a network or crypto
     /// problem for a configuration omission.
     ClientCredentialRequired,
-    /// Plan 380: a consumer credential was configured, presented, and the
+    /// A consumer credential was configured, presented, and the
     /// record refused it.
     ///
     /// Kept separate from `UnwrapFailed` because the two have opposite causes
@@ -609,7 +667,7 @@ pub enum EncryptedTargetStatus {
     /// client: reporting that difference would turn the status surface into a
     /// oracle for probing which credential a service accepts.
     ClientCredentialRejected,
-    /// Plan 380: a credential is installed but the secret owner could not
+    /// A credential is installed but the secret owner could not
     /// open it.
     ///
     /// Kept distinct from both neighbours because the operator's next action
@@ -643,6 +701,15 @@ impl EncryptedTargetStatus {
 }
 
 const MAX_DEFERRED_ACTIVATION_REQUESTS: usize = 64;
+
+/// Peer lease fetch table bound: at most this many
+/// distinct remote peers await a bounded lookup at once.
+const MAX_PEER_LEASE_REQUESTS: usize = 16;
+
+/// Per-peer lookup request cooldown: a failed fetch
+/// is not re-filed until this long after the previous filing, so
+/// SYN retransmits against a missing peer cannot spam floodfills.
+const PEER_LEASE_REQUEST_COOLDOWN_MS: u64 = 60_000;
 
 /// One bounded request to activate a deferred Destination group.
 pub(crate) struct DeferredActivationRequest {
@@ -740,7 +807,7 @@ impl std::fmt::Debug for ServiceTunnelManager {
 }
 
 /// Groups consecutive same-remote requests into `(start, len)`
-/// runs (Plan 296): the outbound sweep bundles one reply per
+/// runs: the outbound sweep bundles one reply per
 /// multi-request run when the destination's reply-bundling policy
 /// enables it. Grouping preserves global order; every request
 /// belongs to exactly one group.
@@ -763,9 +830,9 @@ fn group_consecutive_same_remote(
 }
 
 /// How one configured service-tunnel reference projects onto the
-/// ordinary remote resolution path (Plan 351).
+/// ordinary remote resolution path.
 ///
-/// Replaces the `Option<[u8; 32]>` that Plan 212 §8 returned. The
+/// Replaces the former `Option<[u8; 32]>` projection. The
 /// additional variant exists because a
 /// [`DestinationRef::EncryptedService`] has no destination hash: it must
 /// be routed to the encrypted-storage-key path, and collapsing it into
@@ -807,6 +874,64 @@ impl RemoteTargetProjection {
     }
 }
 
+/// Owner-miss taxonomy: where a recovered Garlic envelope's
+/// receive tunnel id pointed when no service runtime owned it.
+/// Decided from already-held registries (never a new lookup or
+/// network read); only the class counts leave the manager.
+///
+/// The arms test disjoint sets: the retired memory (previously
+/// owned), the destination-role slot namespace in the shared
+/// data-plane registry (live service tunnel, owner missing), and
+/// the exploratory pool's own inbound endpoints (genuine
+/// background). The exploratory arm deliberately does NOT test the
+/// shared registry: every dispatch-accepted cell is registry-known
+/// by construction, so a registry test would read every accepted
+/// miss as exploratory and mask the divergence arm.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InboundOwnerMissClass {
+    /// The id is bound to a live destination role slot in the
+    /// data-plane registry but has no live service owner:
+    /// owner-table divergence (a service return the daemon dropped
+    /// itself). Alarm arm, never expected nonzero.
+    ServiceUnowned,
+    /// The id is a live inbound endpoint of our own exploratory
+    /// pool: own exploratory garlic, not a service return.
+    ExploratoryKnown,
+    /// The id belonged to a retired service generation: a stale
+    /// lease the peer has not rotated past yet.
+    RetiredService,
+    /// Neither live nor retired: never-known addressing (or another
+    /// router's traffic we endpoint).
+    Unknown,
+}
+
+/// Cap for the retired service receive-id memory. Bounded and tiny:
+/// taxonomy only, never a decision input.
+pub const MAX_RETIRED_RECEIVE_IDS: usize = 64;
+
+impl InboundOwnerMissClass {
+    /// Pure miss classifier shared by the product miss arm:
+    /// retired memory is authoritative for previously-owned ids,
+    /// then a live destination-role binding without an owner is
+    /// the divergence alarm, then the exploratory pool, then
+    /// unknown. Unit-tested with arm-swap inversion probes.
+    pub const fn classify(
+        destination_role_bound: bool,
+        exploratory_pool_known: bool,
+        retired_service: bool,
+    ) -> Self {
+        if retired_service {
+            Self::RetiredService
+        } else if destination_role_bound {
+            Self::ServiceUnowned
+        } else if exploratory_pool_known {
+            Self::ExploratoryKnown
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 impl ServiceTunnelManager {
     /// Creates a new manager from a validated configuration.
     pub fn new(config: ServiceTunnelManagerConfig) -> Result<Self, ServiceTunnelError> {
@@ -834,6 +959,7 @@ impl ServiceTunnelManager {
                 })?,
             )),
             sam_network_destinations: Mutex::new(HashMap::new()),
+            sam_stream_registry: Mutex::new(None),
             destination_config: DestinationConfig::service_compatibility_profile(),
             reduced_shaping: Mutex::new(HashMap::new()),
             aggregate_permit: Arc::new(Semaphore::new(aggregate_ceiling)),
@@ -847,7 +973,20 @@ impl ServiceTunnelManager {
             service_tls_policy: Mutex::new(None),
             inbound_owners: Mutex::new(HashMap::new()),
             inbound_tunnel_owners: Mutex::new(HashMap::new()),
+            peer_lease_requests: Mutex::new(HashMap::new()),
             inbound_orphan_receives: AtomicUsize::new(0),
+            inbound_tunnel_data_received: AtomicUsize::new(0),
+            inbound_tunnel_data_cells_accepted: AtomicUsize::new(0),
+            inbound_garlic_owner_matches: AtomicUsize::new(0),
+            inbound_garlic_owner_misses: AtomicUsize::new(0),
+            ack_egress_sent: AtomicUsize::new(0),
+            ack_egress_dropped: AtomicUsize::new(0),
+            inbound_owner_miss_service_unowned: AtomicUsize::new(0),
+            inbound_owner_miss_exploratory: AtomicUsize::new(0),
+            inbound_owner_miss_retired: AtomicUsize::new(0),
+            inbound_owner_miss_unknown: AtomicUsize::new(0),
+            retired_receive_ids: Mutex::new(VecDeque::new()),
+            inbound_direct_garlic_received: AtomicUsize::new(0),
             addressbook: Mutex::new(crate::addressbook::SharedAddressBook::new()),
             deferred_activation_tx,
             deferred_activation_rx: Mutex::new(Some(deferred_activation_rx)),
@@ -979,7 +1118,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Installs the canonical address-book resolver cell (Plan 294).
+    /// Installs the canonical address-book resolver cell.
     /// The composition root calls this once after subsystem
     /// activation; clones share one `Arc`, so later commits
     /// propagate without re-installation.
@@ -1060,6 +1199,24 @@ impl ServiceTunnelManager {
             tls_handshakes_ok: AtomicUsize::new(0),
             tls_handshakes_failed: AtomicUsize::new(0),
         }))
+    }
+
+    /// Installs the SAM stream-socket registry handle
+    /// the router-inbound dispatch seam queries for parked STREAM
+    /// ACCEPT waiters. Called once by the composition root when the
+    /// SAM service shares this manager; idempotent (last install
+    /// wins). Lock discipline: the handle is cloned under this
+    /// lock and queried later without holding any manager or bridge
+    /// lock, so the registry lock stays a leaf and no lock cycle
+    /// can form with the dispatch path (which holds the bridge
+    /// lock while querying).
+    pub(crate) fn attach_sam_stream_registry(
+        &self,
+        registry: Arc<i2pr_api::sam::streams::SamStreamRegistry>,
+    ) {
+        if let Ok(mut slot) = self.sam_stream_registry.lock() {
+            *slot = Some(registry);
+        }
     }
 
     /// Registers an ephemeral SAM identity with the shared router product.
@@ -1165,10 +1322,20 @@ impl ServiceTunnelManager {
         let receive_ids = session
             .bridge
             .with(|bridge| bridge.router_inbound_receive_ids());
+        // Retired memory uses the same lock order as the
+        // single-id unregister path (owners released before the
+        // retired lock is taken): collect under the owners lock,
+        // record after it drops.
+        let mut retired_ids = Vec::new();
         if let Ok(mut owners) = self.inbound_tunnel_owners.lock() {
             for receive_id in receive_ids {
-                owners.remove(&receive_id);
+                if owners.remove(&receive_id).is_some() {
+                    retired_ids.push(receive_id);
+                }
             }
+        }
+        for receive_id in retired_ids {
+            self.record_retired_receive_id(receive_id);
         }
         // Drop the retained identity and bridge only after all registry
         // references have been removed.
@@ -1301,7 +1468,7 @@ impl ServiceTunnelManager {
     /// Returns the router data directory, which is also where each
     /// service's persisted identity record lives.
     ///
-    /// Plan 337 derives encrypted-LeaseSet2 publication material from that
+    /// Derives encrypted-LeaseSet2 publication material from that
     /// record, so the manager — not the control store path — is the single
     /// authority for where a service's identity lives.
     pub fn data_dir(&self) -> &std::path::Path {
@@ -1376,7 +1543,7 @@ impl ServiceTunnelManager {
     /// after construction to begin accepting traffic.
     ///
     /// The first [`Self::prepare`] call seeds the manager's
-    /// authoritative committed generation (Plan 180 §3). Subsequent
+    /// authoritative committed generation. Subsequent
     /// calls without an intervening [`Self::reconcile`] return the
     /// already-prepared generation and never rotate it.
     pub async fn prepare(self: &Arc<Self>) -> Result<Vec<Arc<ServiceRuntime>>, ServiceTunnelError> {
@@ -1506,7 +1673,7 @@ impl ServiceTunnelManager {
         Ok(ordered)
     }
 
-    /// Plan 180 §4 transactional reconcile.
+    /// Transactional reconcile.
     ///
     /// Stages every candidate spec, validates the full diff against
     /// the committed generation, then atomically publishes the new
@@ -1609,7 +1776,7 @@ impl ServiceTunnelManager {
         // listener is in the diff as Removed).
         let mut candidate_listeners: HashMap<SocketAddr, String> = HashMap::new();
         for spec in &candidate_specs {
-            // Plan 381: ephemeral listeners are exempt, matching
+            // Ephemeral listeners are exempt, matching
             // `ServiceTunnelSet::validate` — each port-0 bind gets a
             // distinct OS port, so no static collision is possible.
             if let Some(listener) = spec.listener
@@ -1754,7 +1921,7 @@ impl ServiceTunnelManager {
         // `DestinationRuntime` is not `Clone` and we already moved
         // the staged instances into the per-generation registry.
         self.replace_manager_handles(&new_runtimes)?;
-        // Plan 182: cancel delivery drivers whose destination is no
+        // Cancel delivery drivers whose destination is no
         // longer committed. Their sweep would idle forever against
         // a map that no longer contains their id; the owning child
         // scope still bounds the task lifetime. Counter entries are
@@ -1983,7 +2150,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns a snapshot of the per-generation counters the
-    /// manager holds for the Plan 180 §9 unified resource
+    /// manager holds for the unified resource
     /// accounting matrix.
     pub fn generation_snapshot(&self) -> GenerationSnapshot {
         let committed = self
@@ -2031,7 +2198,7 @@ impl ServiceTunnelManager {
     ) -> Result<usize, ServiceTunnelError> {
         let mut started = 0_usize;
         for runtime in runtimes {
-            // Plan 182: every service destination owns one supervised
+            // Every service destination owns one supervised
             // local-delivery driver so queued Streaming packets reach
             // co-owned peer bridges. Without the driver the SYN
             // never leaves the client bridge and establishment
@@ -2057,7 +2224,7 @@ impl ServiceTunnelManager {
             let manager_for_task = Arc::clone(self);
             let runtime_for_task = Arc::clone(&runtime);
             let spec_id = runtime.spec_id.clone();
-            // Plan 289: resolve the spec from the committed generation
+            // Resolve the spec from the committed generation
             // first, then the construction-time config. `reconcile`
             // publishes new generations without rewriting the
             // construction config, so a config-only lookup goes stale
@@ -2125,7 +2292,7 @@ impl ServiceTunnelManager {
                 .cancel(i2pr_core::CancellationReason::ParentScope);
         }
         drop(runtimes);
-        // Plan 182: delivery drivers are owned by the same
+        // Delivery drivers are owned by the same
         // supervisor scope, but cancel them explicitly so an
         // idle driver cannot outlive the runtimes it serves.
         // Counter entries are retained for post-shutdown evidence.
@@ -2198,7 +2365,7 @@ impl ServiceTunnelManager {
         runtimes.get(service_id).map(|r| r.destination_id)
     }
 
-    /// Plan 213 — direct-Garlic attribution candidates: every
+    /// Direct-Garlic attribution candidates: every
     /// prepared service runtime with its server profile flag.
     /// Bounded by the committed spec set; per-service dispatch
     /// fails closed without router state, and ECIES authentication
@@ -2222,7 +2389,7 @@ impl ServiceTunnelManager {
             .collect()
     }
 
-    /// Plan 202 §5 — installs the shared router-owned remote
+    /// Installs the shared router-owned remote
     /// delivery capability. The capability is wired once per
     /// daemon-wide owner (never per service) so every service the
     /// manager owns reuses the same `DestinationTunnelCoordinator`,
@@ -2232,7 +2399,7 @@ impl ServiceTunnelManager {
     /// without restarting the manager. Returns the previous
     /// capability (if any) so the caller can drain its counters.
     ///
-    /// Plan 206 §5 — the capability must carry a real
+    /// The capability must carry a real
     /// [`crate::service_delivery::RemoteDestinationBackend`] (the
     /// `with_backend` constructor). A legacy marker capability
     /// (constructed through `ServiceDestinationDelivery::new`) keeps
@@ -2256,7 +2423,7 @@ impl ServiceTunnelManager {
     ///
     /// Without one, every non-co-owned destination resolves as
     /// `RemoteUnresolved`, so this manager's service runtimes cannot deliver
-    /// over the network and cannot publish a service LeaseSet. Plan 289's
+    /// over the network and cannot publish a service LeaseSet. The
     /// control-owned manager is built without one, which is why the
     /// `i2pcontrol_tunnels` documentation's "the one existing M10
     /// `ServiceTunnelManager`" claim does not match the source: see
@@ -2269,7 +2436,7 @@ impl ServiceTunnelManager {
             .is_some_and(crate::service_delivery::ServiceDestinationDelivery::has_backend)
     }
 
-    /// Plan 202 §5 — drops the router-owned delivery capability.    /// After this call every non-co-owned destination resolves as
+    /// Drops the router-owned delivery capability.    /// After this call every non-co-owned destination resolves as
     /// `RemoteUnresolved` and the connect attempt terminates with a
     /// typed failure rather than silently falling back to the local
     /// bridge. The method is a no-op when no capability was
@@ -2286,8 +2453,8 @@ impl ServiceTunnelManager {
     }
 
     /// Returns `true` when a router-owned remote delivery capability
-    /// is currently installed. Used by the resolve path (Plan 202
-    /// §6) and the external test driver.
+    /// is currently installed. Used by the resolve path and the
+    /// external test driver.
     pub fn has_router_delivery(&self) -> bool {
         self.router_delivery
             .lock()
@@ -2309,14 +2476,14 @@ impl ServiceTunnelManager {
             .and_then(|guard| guard.clone())
     }
 
-    /// Plan 202 §10 — classifies the supplied destination hash
+    /// Classifies the supplied destination hash
     /// against the manager's authoritative runtime. The function
     /// is intentionally pure and synchronous: it never reads the
     /// remote router backend, never reaches into the coordinator,
     /// and never retains the hash beyond the return. External
     /// drivers consume the decision through the public API.
     ///
-    /// Plan 206 §5 — the decision requires the installed capability
+    /// The decision requires the installed capability
     /// to carry an executable backend; a legacy marker capability
     /// (constructed through `ServiceDestinationDelivery::new`)
     /// keeps `RoutingDecision::RemoteUnresolved` so a silent local
@@ -2449,7 +2616,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns (or lazily creates) the outbound-signal [`Notify`]
-    /// for one service destination. Plan 182: the per-destination
+    /// for one service destination. The per-destination
     /// local-delivery driver awaits this handle; SYN queueing,
     /// SYN-response queueing, and pump admission notify it.
     pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<Notify> {
@@ -2469,7 +2636,7 @@ impl ServiceTunnelManager {
         notify.notify_one();
     }
 
-    /// Plan 203 §5/§6/§11 — bounded typed observation surface the
+    /// Bounded typed observation surface the
     /// positive remote application driver uses to record the
     /// documented HTTP/IRC sub-evidence keys. The helper lives on
     /// the manager so callers do not need direct access to the
@@ -2505,7 +2672,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Plan 203 §11 — typed observation handle returned by
+    /// Typed observation handle returned by
     /// [`Self::record_remote_application_observation`]. Used by
     /// tests to verify the documented observation set fires only
     /// through the supported HTTP/IRC label subset.
@@ -2554,10 +2721,10 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Spawns the Plan 182 per-destination local-delivery driver for
+    /// Spawns the per-destination local-delivery driver for
     /// `destination_id` under `children`. The driver drains the
     /// destination's queued `TransportSendRequest`s through the
-    /// Plan 129 local seam into co-owned peer bridges (the same
+    /// Local seam into co-owned peer bridges (the same
     /// seam SAM uses), so client/server tunnels owned by one
     /// manager can establish Streaming and move bytes without any
     /// external router. Idempotent per destination; a spawn failure
@@ -2613,19 +2780,19 @@ impl ServiceTunnelManager {
 
     /// Drains every queued `TransportSendRequest` from both the
     /// canonical and the receiver-mirror `StreamingManager`s of one
-    /// service destination, delivers each through the Plan 129
-    /// local seam to the co-owned peer bridge (looked up by
+    /// service destination, delivers each through the local
+    /// seam to the co-owned peer bridge (looked up by
     /// destination hash in the manager-level mirror), and returns
     /// typed per-sweep counters. Mirrors the SAM `deliver_outbound`
     /// seam; the deterministic fault-profile hook stays a SAM-test
     /// seam and is intentionally absent here.
     ///
-    /// Plan 208 — non-co-owned queued requests must NOT terminate at
+    /// Non-co-owned queued requests must NOT terminate at
     /// the local `lookup_by_peer_hash() -> None -> unknown_peer`
     /// branch whenever an executable remote backend is installed.
     /// The production sweep first tries the local co-owned bridge;
     /// on a miss the typed remote route is invoked, the actual
-    /// remote send happens through the Plan 206 backend, and only
+    /// remote send happens through the backend, and only
     /// a true fail-closed (`RemoteUnresolved` / `Err`) outcome
     /// increments `unknown_peer` / `delivery_failed`. The remote
     /// route never silently falls back to the local bridge.
@@ -2643,20 +2810,20 @@ impl ServiceTunnelManager {
             let destinations = destinations_arc.lock().expect("sam destinations poisoned");
             match destinations.get(destination_id) {
                 Some(bridge) => bridge,
-                None => return DeliverySweepCounters::default(),
+                None => return DeliverySweepCounters::one_sweep(),
             }
         };
         let requests: Vec<i2pr_client::streaming::transport::TransportSendRequest> =
             sender.with(|bridge| {
                 let mut all = bridge.streaming_mut().drain_outbound();
                 all.extend(bridge.receiver_streaming_mut().drain_outbound());
-                // Plan 291: connectionless datagram requests ride
+                // Connectionless datagram requests ride
                 // the same sweep; the manager self-queues on send.
                 all.extend(bridge.datagrams_mut().drain_outbound());
                 all
             });
         if requests.is_empty() {
-            return DeliverySweepCounters::default();
+            return DeliverySweepCounters::one_sweep();
         }
         let mut counters = DeliverySweepCounters {
             delivered: 0,
@@ -2664,6 +2831,14 @@ impl ServiceTunnelManager {
             factory_exhausted: 0,
             unknown_peer: 0,
             delivery_failed: 0,
+            // Split causes are SAM-path only; the product
+            // sweep keeps the aggregate and leaves the split at
+            // zero (sum invariant holds trivially).
+            delivery_failed_ls2_missing: 0,
+            delivery_failed_ls2_invalid: 0,
+            delivery_failed_ls2_install: 0,
+            delivery_failed_bridge: 0,
+            sweeps: 1,
         };
         let outbound_hop0_hash = i2pr_proto::Hash::from_bytes([0xA1; 32]);
         let outbound_hop1_hash = i2pr_proto::Hash::from_bytes([0xA2; 32]);
@@ -2673,7 +2848,7 @@ impl ServiceTunnelManager {
         };
         let mut os_rng = OsRng;
         let mut rng = rand_core::UnwrapMut(&mut os_rng);
-        // Plan 296: attempt bundled reply delivery for consecutive
+        // Attempt bundled reply delivery for consecutive
         // same-remote runs when the destination's reply-bundling
         // policy enables it. Handled indices skip the single loop
         // below; Singles fallbacks and disabled policies run the
@@ -2711,10 +2886,10 @@ impl ServiceTunnelManager {
             let peer = match peer {
                 Some(peer) => peer,
                 None => {
-                    // Plan 208 — local lookup missed; before declaring
+                    // Local lookup missed; before declaring
                     // `unknown_peer`, invoke the typed remote route
                     // so a reachable remote peer no longer dies at
-                    // the pre-Plan-208 terminal branch. The remote
+                    // the legacy terminal branch. The remote
                     // route returns `Ok(false)` when the destination
                     // is not a remote-routable peer (`LocalCoOwned`
                     // or `RemoteUnresolved`); that case is the only
@@ -2727,12 +2902,41 @@ impl ServiceTunnelManager {
                     {
                         Ok(true) => {
                             counters.delivered = counters.delivered.saturating_add(1);
+                            self.note_ack_egress_sent(request);
                         }
                         Ok(false) => {
                             counters.unknown_peer = counters.unknown_peer.saturating_add(1);
                             self.terminate_failed_delivery(destination_id, request);
                         }
                         Err(error) => {
+                            // A cache miss with a fresh
+                            // peer-lease fetch in flight requeues
+                            // instead of terminating: SYN retransmits
+                            // (and this sweep's next tick) retry once
+                            // the record lands. Any other failure, or
+                            // a miss with no fresh fetch, terminates
+                            // as before so hopeless peers cannot spin.
+                            let retryable = matches!(
+                                error,
+                                crate::service_delivery::RemoteDeliveryError::NotCached
+                            ) && self.peer_lease_request_fresh(
+                                &request.destination_hash,
+                                service_streaming_now_ms(),
+                            );
+                            if retryable {
+                                if let Some(sender) = destinations_arc
+                                    .lock()
+                                    .expect("sam destinations poisoned")
+                                    .get(destination_id)
+                                {
+                                    sender.with(|bridge| {
+                                        bridge
+                                            .streaming_mut()
+                                            .queue_outbound_packet(request.clone());
+                                    });
+                                }
+                                continue;
+                            }
                             debug!(
                                 error = %error,
                                 "service remote route failed; terminating request"
@@ -2815,6 +3019,7 @@ impl ServiceTunnelManager {
             );
             if delivery.is_ok() {
                 counters.delivered = counters.delivered.saturating_add(1);
+                self.note_ack_egress_sent(request);
             } else {
                 counters.delivery_failed = counters.delivery_failed.saturating_add(1);
                 self.terminate_failed_delivery(destination_id, request);
@@ -2824,7 +3029,7 @@ impl ServiceTunnelManager {
     }
 
     /// Attempts one bundled reply delivery for a consecutive
-    /// same-remote request group (Plan 296).    ///
+    /// same-remote request group.    ///
     /// Marks every group index handled (delivered or
     /// terminated-failed) with sweep counters applied. Singles
     /// fallbacks leave decodable indices unhandled for the single
@@ -2933,6 +3138,7 @@ impl ServiceTunnelManager {
             BatchedAttempt::Bundled(report) => {
                 for index in &report.delivered {
                     counters.delivered = counters.delivered.saturating_add(1);
+                    self.note_ack_egress_sent(&group[*index]);
                     handled[group_start + index] = true;
                 }
                 for index in &report.failed {
@@ -2959,6 +3165,9 @@ impl ServiceTunnelManager {
         destination_id: DestinationId,
         request: &i2pr_client::streaming::transport::TransportSendRequest,
     ) {
+        // Every drop-before-send funnels through this
+        // seam, so the ACK-egress dropped count is exact.
+        self.note_ack_egress_dropped(request);
         let destinations = self
             .sam_destinations
             .lock()
@@ -2984,13 +3193,13 @@ impl ServiceTunnelManager {
         });
     }
 
-    /// Plan 206 §7 — looks up a remote LeaseSet2 in the installed
+    /// Looks up a remote LeaseSet2 in the installed
     /// router backend's authoritative LeaseSet2 cache. Returns the
     /// cached record summary when one is present (the typed
     /// `remote_lookup_cache_hit` counter advances once per cache
     /// hit) and `None` when no backend is installed or the cache
     /// is empty. The helper is the only sanctioned producer of the
-    /// Plan 206 cache-hit observation; the static checker rejects
+    /// Cache-hit observation; the static checker rejects
     /// external code that fabricates the same counter through
     /// `record_observation`.
     pub async fn resolve_remote_lease_set2(
@@ -3011,7 +3220,7 @@ impl ServiceTunnelManager {
         Some(summary)
     }
 
-    /// Plan 214 — resolves a non-local destination hash into a
+    /// Resolves a non-local destination hash into a
     /// [`ClientTarget`] through the requesting service runtime's
     /// installed router-backed remote LeaseSet2 mirror.
     ///
@@ -3054,7 +3263,7 @@ impl ServiceTunnelManager {
         })
     }
 
-    /// Plan 206 §9 — registers a destination hash as owned by a
+    /// Registers a destination hash as owned by a
     /// service runtime so inbound `TunnelData` cells routed through
     /// the router gateway can be dispatched to the owning
     /// destination runtime. The mapping is atomic per call; the
@@ -3077,7 +3286,7 @@ impl ServiceTunnelManager {
         Ok(())
     }
 
-    /// Plan 206 §9 — removes a previously registered inbound
+    /// Removes a previously registered inbound
     /// destination owner. The draining-generation policy calls this
     /// when a runtime is replaced so inbound traffic flows to the
     /// replacement identity once the new generation is committed.
@@ -3089,7 +3298,7 @@ impl ServiceTunnelManager {
         owners.remove(destination_hash)
     }
 
-    /// Plan 206 §9 — resolves the inbound destination owner for the
+    /// Resolves the inbound destination owner for the
     /// supplied destination hash. Returns `None` when no service
     /// runtime currently owns the hash.
     pub fn inbound_destination_owner(
@@ -3102,7 +3311,7 @@ impl ServiceTunnelManager {
             .and_then(|owners| owners.get(destination_hash).cloned())
     }
 
-    /// Plan 210 §F — registers a receive tunnel id as belonging to
+    /// Registers a receive tunnel id as belonging to
     /// the supplied service runtime. The manager retains the entry
     /// for the active lifetime of the inbound service tunnel and
     /// uses it to look up the owner before ECIES decryption (the
@@ -3135,10 +3344,16 @@ impl ServiceTunnelManager {
             )));
         }
         owners.insert(receive_tunnel_id, runtime_holder);
+        drop(owners);
+        // A re-registered id is live again, not retired:
+        // drop any stale memory so a later miss cannot misread it.
+        if let Ok(mut retired) = self.retired_receive_ids.lock() {
+            retired.retain(|id| *id != receive_tunnel_id);
+        }
         Ok(())
     }
 
-    /// Plan 210 §F — removes a previously registered inbound tunnel
+    /// Removes a previously registered inbound tunnel
     /// owner. The draining-generation policy or tunnel expiry calls
     /// this so the orphan-receive counter can advance when a stale
     /// receive id arrives after the owner has been removed.
@@ -3150,10 +3365,18 @@ impl ServiceTunnelManager {
             .inbound_tunnel_owners
             .lock()
             .expect("inbound tunnel owners poisoned");
-        owners.remove(&receive_tunnel_id)
+        let removed = owners.remove(&receive_tunnel_id);
+        drop(owners);
+        if removed.is_some() {
+            // A removed id becomes taxonomy memory so a
+            // later miss on it reads as a stale lease, not
+            // never-known addressing.
+            self.record_retired_receive_id(receive_tunnel_id);
+        }
+        removed
     }
 
-    /// Plan 210 §F — resolves the owning service runtime for the
+    /// Resolves the owning service runtime for the
     /// supplied receive tunnel id. The manager consumes this
     /// accessor from the inbound `TunnelData` path so a recovered
     /// Garlic envelope is dispatched only to the canonical service
@@ -3166,10 +3389,10 @@ impl ServiceTunnelManager {
             .and_then(|owners| owners.get(&receive_tunnel_id).cloned())
     }
 
-    /// Plan 210 §F — diagnostic helper that returns every
+    /// Diagnostic helper that returns every
     /// `(receive_tunnel_id, destination_id)` pair currently
     /// registered in the inbound tunnel owner table. Used by the
-    /// Plan 210 §14 unit tests to assert generation drain semantics
+    /// Unit tests to assert generation drain semantics
     /// and by the static checker to confirm the reverse index is
     /// populated before a tunnel-cell fan-in.
     pub fn inbound_tunnel_owner_pairs(&self) -> Vec<(u32, DestinationId)> {
@@ -3184,7 +3407,86 @@ impl ServiceTunnelManager {
             .unwrap_or_default()
     }
 
-    /// Plan 210 §F — records a single inbound orphan receive
+    /// Files a remote-peer LeaseSet2 fetch request for
+    /// the product advance loop. Returns true when the request is
+    /// newly filed (the caller should expect a bounded lookup to
+    /// start); false when an identical request is already pending
+    /// within cooldown or the table is full. Never logs peer
+    /// identities; counts only.
+    pub(crate) fn request_peer_lease_lookup(
+        &self,
+        sender: DestinationId,
+        peer: [u8; 32],
+        now_ms: u64,
+    ) -> bool {
+        let Ok(mut table) = self.peer_lease_requests.lock() else {
+            return false;
+        };
+        match table.get(&peer) {
+            Some((_, last_ms))
+                if now_ms.saturating_sub(*last_ms) < PEER_LEASE_REQUEST_COOLDOWN_MS =>
+            {
+                false
+            }
+            _ => {
+                if table.len() >= MAX_PEER_LEASE_REQUESTS && !table.contains_key(&peer) {
+                    return false;
+                }
+                table.insert(peer, (sender, now_ms));
+                true
+            }
+        }
+    }
+
+    /// Atomically drains filed requests and refreshes
+    /// their timestamps to now. The sweep's freshness check must not
+    /// observe an empty table while a lookup is already running;
+    /// separate take-then-insert leaves exactly that window and the
+    /// sweep terminates instead of requeueing. Success clears via
+    /// [`Self::clear_peer_lease_request`]; failure leaves the
+    /// refreshed stamp so the filing cooldown paces retries.
+    pub(crate) fn take_and_refresh_peer_lease_requests(
+        &self,
+        now_ms: u64,
+    ) -> Vec<(DestinationId, [u8; 32])> {
+        let Ok(mut table) = self.peer_lease_requests.lock() else {
+            return Vec::new();
+        };
+        let drained: Vec<(DestinationId, [u8; 32])> = table
+            .drain()
+            .map(|(peer, (sender, _))| (sender, peer))
+            .collect();
+        for (sender, peer) in &drained {
+            table.insert(*peer, (*sender, now_ms));
+        }
+        drained
+    }
+
+    /// Reports whether a peer-lease fetch filing is
+    /// fresh (filed within cooldown). The delivery sweep requeues
+    /// cache-miss requests only while their fetch is fresh, so a
+    /// hopeless peer still terminates instead of spinning.
+    pub(crate) fn peer_lease_request_fresh(&self, peer: &[u8; 32], now_ms: u64) -> bool {
+        self.peer_lease_requests
+            .lock()
+            .ok()
+            .and_then(|table| table.get(peer).map(|(_, filed_ms)| *filed_ms))
+            .is_some_and(|filed_ms| {
+                now_ms.saturating_sub(filed_ms) < PEER_LEASE_REQUEST_COOLDOWN_MS
+            })
+    }
+
+    /// Removes a fulfilled peer-lease fetch filing so
+    /// a later miss files fresh. Failures keep their filing (the
+    /// cooldown paces retries); success clears it because the cache
+    /// now answers.
+    pub(crate) fn clear_peer_lease_request(&self, peer: &[u8; 32]) {
+        if let Ok(mut table) = self.peer_lease_requests.lock() {
+            table.remove(peer);
+        }
+    }
+
+    /// Records a single inbound orphan receive
     /// (receive tunnel id with no registered owner). Returns the
     /// total observation count since manager construction. The
     /// counter is bounded through `AtomicUsize::saturating_add` so
@@ -3194,13 +3496,207 @@ impl ServiceTunnelManager {
         previous.saturating_add(1)
     }
 
-    /// Plan 210 §F — diagnostic snapshot of the bounded orphan
+    /// Diagnostic snapshot of the bounded orphan
     /// receive counter.
     pub fn inbound_orphan_receives(&self) -> usize {
         self.inbound_orphan_receives.load(Ordering::Acquire)
     }
 
-    /// Plan 212 §6 — installs router-backed network state onto the
+    /// Records one inbound `TunnelData` cell observed
+    /// on the router path, before dispatch. Called by the product
+    /// alongside its snapshot fold; the manager mirror is what SAM
+    /// can read. Returns the total since manager construction.
+    pub fn note_inbound_tunnel_data_received(&self) -> usize {
+        let previous = self
+            .inbound_tunnel_data_received
+            .fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// Records one inbound `TunnelData` cell accepted
+    /// by the data-plane dispatcher. Returns the total since
+    /// manager construction.
+    pub fn note_inbound_tunnel_data_cell_accepted(&self) -> usize {
+        let previous = self
+            .inbound_tunnel_data_cells_accepted
+            .fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// **ACK-egress** stage — records one acknowledgement
+    /// request that reached the transport send path and was accepted
+    /// for delivery. Only requests the producer marked as
+    /// acknowledgements are counted; the kind is producer-owned, never
+    /// re-derived from the wire bytes. Returns the total since manager
+    /// construction.
+    pub fn note_ack_egress_sent(
+        &self,
+        request: &i2pr_client::streaming::transport::TransportSendRequest,
+    ) -> usize {
+        if request.kind != i2pr_client::streaming::transport::OutboundPacketKind::Ack {
+            return 0;
+        }
+        let previous = self.ack_egress_sent.fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// **ACK-egress** stage — records one acknowledgement
+    /// request that was dropped before the transport send path.
+    /// Returns the total since manager construction.
+    pub fn note_ack_egress_dropped(
+        &self,
+        request: &i2pr_client::streaming::transport::TransportSendRequest,
+    ) -> usize {
+        if request.kind != i2pr_client::streaming::transport::OutboundPacketKind::Ack {
+            return 0;
+        }
+        let previous = self.ack_egress_dropped.fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// **ACK-egress** stage — returns
+    /// `(sent, dropped)` acknowledgement egress totals.
+    pub fn ack_egress_totals(&self) -> (u64, u64) {
+        (
+            self.ack_egress_sent.load(Ordering::Acquire) as u64,
+            self.ack_egress_dropped.load(Ordering::Acquire) as u64,
+        )
+    }
+
+    /// Emits the live four-stage DATA-phase stall
+    /// attribution for one router-network destination.
+    ///
+    /// The SAM-side emitter reads the destination bridge from the
+    /// local-only map and only runs in local-only mode. In
+    /// router-network mode this manager owns the destination, so the
+    /// attribution has to be emitted here: an instrument that only
+    /// one mode can produce is dead in the other mode, and a dead
+    /// attribution cannot classify a stall.
+    ///
+    /// The receipt separates the candidate causes of a reverse DATA
+    /// stall — arrival loss, routing loss, a missing
+    /// acknowledgement, and a dropped acknowledgement egress — by
+    /// reading each stage from the counter that owns it.
+    ///
+    /// Counts only; no identities, keys, ports, stream ids, or payload
+    /// material.
+    pub fn emit_data_phase_stall_attribution(&self, destination_id: DestinationId, now_ms: u64) {
+        let ack_egress = self.ack_egress_totals();
+        let Some(snapshot) = self
+            .with_destination_bridge(destination_id, |bridge| {
+                bridge.data_phase_stall_snapshot(now_ms, ack_egress)
+            })
+            .flatten()
+        else {
+            return;
+        };
+        crate::sam::streams::log_data_phase_stall_attribution(&snapshot, false);
+    }
+
+    /// Records one recovered Garlic envelope whose
+    /// receive tunnel id resolved to a registered service runtime.
+    /// Returns the total since manager construction.
+    pub fn note_inbound_garlic_owner_match(&self) -> usize {
+        let previous = self
+            .inbound_garlic_owner_matches
+            .fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// Records one recovered Garlic envelope whose
+    /// receive tunnel id had no registered owner (stale/orphaned,
+    /// failed closed). Returns the total since manager construction.
+    pub fn note_inbound_garlic_owner_miss(&self) -> usize {
+        let previous = self
+            .inbound_garlic_owner_misses
+            .fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// Records one owner miss under its taxonomy class.
+    /// Exactly one class counter moves per call, alongside the
+    /// aggregate miss counter, so the class counts always sum to
+    /// the aggregate. Returns the class total since construction.
+    pub fn note_inbound_garlic_owner_miss_class(&self, class: InboundOwnerMissClass) -> usize {
+        let _ = self.note_inbound_garlic_owner_miss();
+        let previous = match class {
+            InboundOwnerMissClass::ServiceUnowned => self
+                .inbound_owner_miss_service_unowned
+                .fetch_add(1, Ordering::AcqRel),
+            InboundOwnerMissClass::ExploratoryKnown => self
+                .inbound_owner_miss_exploratory
+                .fetch_add(1, Ordering::AcqRel),
+            InboundOwnerMissClass::RetiredService => self
+                .inbound_owner_miss_retired
+                .fetch_add(1, Ordering::AcqRel),
+            InboundOwnerMissClass::Unknown => self
+                .inbound_owner_miss_unknown
+                .fetch_add(1, Ordering::AcqRel),
+        };
+        previous.saturating_add(1)
+    }
+
+    /// Owner-miss taxonomy snapshot as
+    /// `(service_unowned, exploratory_known, retired_service,
+    /// unknown)`. Counts only; SAM reads this through its attached
+    /// manager handle on STREAM CONNECT timeout.
+    pub fn inbound_owner_miss_taxonomy_totals(&self) -> (u64, u64, u64, u64) {
+        (
+            self.inbound_owner_miss_service_unowned
+                .load(Ordering::Acquire) as u64,
+            self.inbound_owner_miss_exploratory.load(Ordering::Acquire) as u64,
+            self.inbound_owner_miss_retired.load(Ordering::Acquire) as u64,
+            self.inbound_owner_miss_unknown.load(Ordering::Acquire) as u64,
+        )
+    }
+
+    /// Remembers one unregistered service receive id for
+    /// miss taxonomy. Bounded at [`MAX_RETIRED_RECEIVE_IDS`]
+    /// (oldest evicted); ephemeral local ids only, never logged or
+    /// exported, never a decision input.
+    pub fn record_retired_receive_id(&self, receive_tunnel_id: u32) {
+        if let Ok(mut retired) = self.retired_receive_ids.lock() {
+            retired.push_back(receive_tunnel_id);
+            while retired.len() > MAX_RETIRED_RECEIVE_IDS {
+                retired.pop_front();
+            }
+        }
+    }
+
+    /// Reports whether the id sits in the retired memory.
+    /// Fail-closed to false when the lock is unavailable.
+    pub fn is_retired_receive_id(&self, receive_tunnel_id: u32) -> bool {
+        self.retired_receive_ids
+            .lock()
+            .map(|retired| retired.contains(&receive_tunnel_id))
+            .unwrap_or(false)
+    }
+
+    /// Records one direct (non-tunneled) Garlic
+    /// receipt. Returns the total since manager construction.
+    pub fn note_inbound_direct_garlic_received(&self) -> usize {
+        let previous = self
+            .inbound_direct_garlic_received
+            .fetch_add(1, Ordering::AcqRel);
+        previous.saturating_add(1)
+    }
+
+    /// Below-bridge arrival snapshot as
+    /// `(tunnel_data_received, cells_accepted, owner_matches,
+    /// owner_misses, direct_garlic_received)`. Counts only; SAM reads this through its
+    /// attached manager handle on STREAM CONNECT timeout.
+    pub fn inbound_arrival_totals(&self) -> (u64, u64, u64, u64, u64) {
+        (
+            self.inbound_tunnel_data_received.load(Ordering::Acquire) as u64,
+            self.inbound_tunnel_data_cells_accepted
+                .load(Ordering::Acquire) as u64,
+            self.inbound_garlic_owner_matches.load(Ordering::Acquire) as u64,
+            self.inbound_garlic_owner_misses.load(Ordering::Acquire) as u64,
+            self.inbound_direct_garlic_received.load(Ordering::Acquire) as u64,
+        )
+    }
+
+    /// Installs router-backed network state onto the
     /// service runtime that owns `service_destination`.
     ///
     /// Fail-closed rules (enforced by the bridge):
@@ -3232,7 +3728,160 @@ impl ServiceTunnelManager {
         .map_err(ServiceTunnelError::InvalidConfig)
     }
 
-    /// Plan 212 §6 — removes router-backed state from the service
+    /// Installs one complete router-backed generation while holding the
+    /// inbound-owner registry across both bridge publication and owner
+    /// registration. Readers that take the same registry lock therefore see
+    /// either the previous generation or the complete new owner projection,
+    /// never a bridge snapshot whose inbound ids are not yet registered.
+    pub(crate) fn install_service_router_material_with_inbound_owners(
+        &self,
+        service_destination: DestinationId,
+        material: RouterDestinationNetworkState,
+        runtime: Arc<ServiceRuntime>,
+        inbound_receive_ids: &[u32],
+        now_ms: u64,
+    ) -> Result<(), ServiceTunnelError> {
+        if runtime.destination_id != service_destination
+            || inbound_receive_ids.is_empty()
+            || inbound_receive_ids.contains(&0)
+            || material.inbound_receive_ids() != inbound_receive_ids
+        {
+            return Err(ServiceTunnelError::InvalidConfig(
+                "router-backed owner generation is incomplete".to_owned(),
+            ));
+        }
+        let mut unique = std::collections::HashSet::with_capacity(inbound_receive_ids.len());
+        if inbound_receive_ids.iter().any(|id| !unique.insert(*id)) {
+            return Err(ServiceTunnelError::InvalidConfig(
+                "router-backed owner generation contains duplicate receive ids".to_owned(),
+            ));
+        }
+        let mut owners = self.inbound_tunnel_owners.lock().map_err(|_| {
+            ServiceTunnelError::InvalidConfig("inbound tunnel owners poisoned".to_owned())
+        })?;
+        if inbound_receive_ids.iter().any(|id| owners.contains_key(id)) {
+            return Err(ServiceTunnelError::InvalidConfig(
+                "router-backed owner generation conflicts with a live receive id".to_owned(),
+            ));
+        }
+        self.with_destination_bridge(service_destination, |bridge| {
+            bridge
+                .install_router_network_state(material, now_ms)
+                .map_err(ServiceTunnelError::InvalidConfig)?;
+            for receive_id in inbound_receive_ids {
+                owners.insert(*receive_id, Arc::clone(&runtime));
+            }
+            Ok(())
+        })
+        .ok_or_else(|| {
+            ServiceTunnelError::InvalidConfig("service destination not installed".to_owned())
+        })?
+    }
+
+    /// Refreshes the installed pool snapshot (signed LS2 plus receive
+    /// projection) after the canonical pool advances, keeping the
+    /// inbound-owner table coherent with the bridge. The bridge-only
+    /// refresh drops replaced receive ids from the projection while
+    /// the owner table still maps them, so a later summary counts
+    /// zero owners for a live destination (observed live: bridge and
+    /// owner table held disjoint id sets for the same destination).
+    /// This method holds the owner registry across the bridge swap —
+    /// the same lock order as the transactional install — unregisters
+    /// ids the new snapshot drops, and registers ids it adds under
+    /// the existing same-destination runtime. Added ids conflicting
+    /// with a live registration fail closed before any mutation.
+    pub(crate) fn refresh_service_router_pool_snapshot_with_owners(
+        &self,
+        service_destination: DestinationId,
+        lease_snapshot: Option<(LeaseSet2, ValidatedLeaseSet2)>,
+        inbound_receive_ids: &[u32],
+        inbound_expires_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<(), ServiceTunnelError> {
+        if inbound_receive_ids.contains(&0) {
+            return Err(ServiceTunnelError::InvalidConfig(
+                "router-backed refresh carries zero receive tunnel id".to_owned(),
+            ));
+        }
+        let mut unique = std::collections::HashSet::with_capacity(inbound_receive_ids.len());
+        if inbound_receive_ids.iter().any(|id| !unique.insert(*id)) {
+            return Err(ServiceTunnelError::InvalidConfig(
+                "router-backed refresh contains duplicate receive ids".to_owned(),
+            ));
+        }
+        let mut owners = self.inbound_tunnel_owners.lock().map_err(|_| {
+            ServiceTunnelError::InvalidConfig("inbound tunnel owners poisoned".to_owned())
+        })?;
+        let previous_ids = self
+            .with_destination_bridge(service_destination, |bridge| {
+                bridge.router_inbound_receive_ids()
+            })
+            .ok_or_else(|| {
+                ServiceTunnelError::InvalidConfig("service destination not installed".to_owned())
+            })?;
+        let runtime = owners
+            .values()
+            .find(|owner| owner.destination_id == service_destination)
+            .cloned();
+        let added: Vec<u32> = inbound_receive_ids
+            .iter()
+            .copied()
+            .filter(|id| !previous_ids.contains(id))
+            .collect();
+        // Resolve the owning runtime before mutating: added ids join
+        // the existing same-destination generation, never a fresh
+        // authority.
+        let runtime = if added.is_empty() {
+            None
+        } else {
+            if added.iter().any(|id| owners.contains_key(id)) {
+                return Err(ServiceTunnelError::InvalidConfig(
+                    "router-backed refresh conflicts with a live receive id".to_owned(),
+                ));
+            }
+            Some(runtime.ok_or_else(|| {
+                ServiceTunnelError::InvalidConfig(
+                    "router-backed refresh adds receive ids with no registered owner runtime"
+                        .to_owned(),
+                )
+            })?)
+        };
+        let removed: Vec<u32> = previous_ids
+            .iter()
+            .copied()
+            .filter(|id| !inbound_receive_ids.contains(id))
+            .collect();
+        self.with_destination_bridge(service_destination, |bridge| {
+            bridge.refresh_router_pool_snapshot(
+                lease_snapshot,
+                inbound_receive_ids.to_vec(),
+                inbound_expires_at_ms,
+                now_ms,
+            )
+        })
+        .ok_or_else(|| {
+            ServiceTunnelError::InvalidConfig("service destination not installed".to_owned())
+        })?
+        .map_err(ServiceTunnelError::InvalidConfig)?;
+        for receive_id in removed {
+            if owners.remove(&receive_id).is_some() {
+                // A dropped id becomes taxonomy memory
+                // so a later arrival on it reads as a stale lease,
+                // not never-known addressing. Lock order matches
+                // `unregister_inbound_tunnel_owner` (owners, then
+                // retired); the retired lock is a separate mutex.
+                self.record_retired_receive_id(receive_id);
+            }
+        }
+        if let Some(runtime) = runtime {
+            for receive_id in added {
+                owners.insert(receive_id, Arc::clone(&runtime));
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes router-backed state from the service
     /// runtime that owns `service_destination`. Local/co-owned
     /// material is untouched. The caller must also remove the
     /// corresponding `inbound_tunnel_owners` /
@@ -3249,7 +3898,7 @@ impl ServiceTunnelManager {
         .flatten()
     }
 
-    /// Plan 212 §6 — returns true when router-backed state is
+    /// Returns true when router-backed state is
     /// installed and unexpired for `service_destination`.
     pub fn has_service_router_material(
         &self,
@@ -3262,11 +3911,11 @@ impl ServiceTunnelManager {
         .unwrap_or(false)
     }
 
-    /// Plan 212 §6 — read-only diagnostic summary (destination
+    /// Read-only diagnostic summary (destination
     /// hash, receive ids, expiry, counts). Never exposes secret
     /// material.
     ///
-    /// Plan 213 §E2 — the manager additionally fills
+    /// The manager additionally fills
     /// `inbound_owner_registered` from the inbound tunnel owner
     /// registry (receive TunnelId -> owning service runtime), which
     /// the bridge cannot observe. The flag is true only when at
@@ -3276,24 +3925,50 @@ impl ServiceTunnelManager {
         &self,
         service_destination: DestinationId,
     ) -> Option<RouterNetworkSummary> {
-        let mut summary = self
-            .with_destination_bridge(service_destination, |bridge| {
-                bridge.router_network_summary()
+        // Match the writer's owner-registry -> bridge lock order. A completed
+        // generation is published under this registry lock, so this snapshot
+        // cannot combine its newly installed bridge ids with an older owner
+        // map (or vice versa).
+        let owners = self.inbound_tunnel_owners.lock().ok()?;
+        let (mut summary, receive_ids) =
+            self.with_destination_bridge(service_destination, |bridge| {
+                (
+                    bridge.router_network_summary(),
+                    bridge.router_inbound_receive_ids(),
+                )
+            })?;
+        let mut summary = summary.take()?;
+        // Redacted owner-table attribution (counts and booleans
+        // only): distinguishes an emptied owner table from
+        // key/destination mismatch when a live destination reports
+        // zero owners.
+        let owners_table_len = owners.len();
+        let any_key_present = receive_ids.iter().any(|id| owners.contains_key(id));
+        let any_destination_match = owners
+            .values()
+            .any(|owner| owner.destination_id == service_destination);
+        tracing::info!(
+            owners_table_len,
+            any_key_present,
+            any_destination_match,
+            bridge_receive_count = receive_ids.len(),
+            transition = "router_network_summary_attribution",
+            "router-network SAM summary owner attribution"
+        );
+        summary.inbound_owner_count = receive_ids
+            .iter()
+            .filter(|id| {
+                owners
+                    .get(id)
+                    .is_some_and(|owner| owner.destination_id == service_destination)
             })
-            .flatten()?;
-        let receive_ids = self
-            .with_destination_bridge(service_destination, |bridge| {
-                bridge.router_inbound_receive_ids()
-            })
-            .unwrap_or_default();
-        summary.inbound_owner_registered = !receive_ids.is_empty()
-            && receive_ids
-                .iter()
-                .all(|id| self.inbound_tunnel_owner(*id).is_some());
+            .count();
+        summary.inbound_owner_registered =
+            !receive_ids.is_empty() && summary.inbound_owner_count == receive_ids.len();
         Some(summary)
     }
 
-    /// Plan 212 §14 — drives one recovered Garlic envelope through
+    /// Drives one recovered Garlic envelope through
     /// the router-backed path into the SAME canonical service
     /// `StreamingManager` the application pump reads.
     ///
@@ -3315,6 +3990,23 @@ impl ServiceTunnelManager {
         now_ms: u64,
         is_server: bool,
     ) -> Result<RouterInboundDispatchReport, ServiceTunnelError> {
+        // Waiter-scoped mirror routing: an inbound SYN
+        // for a client-profile destination feeds the receiver
+        // mirror (which STREAM ACCEPT drains) only while an ACCEPT
+        // waiter is parked for that destination. The registry query
+        // runs without holding any manager or bridge lock; the
+        // bridge lock is taken inside the closure below, so the
+        // registry lock stays a leaf. Fail-closed `false` without a
+        // registry or on lock failure (profile routing preserved).
+        let mirror_accept_parked = self
+            .sam_stream_registry
+            .lock()
+            .ok()
+            .and_then(|slot| {
+                slot.as_ref()
+                    .map(|registry| registry.has_parked_accept_for_destination(service_destination))
+            })
+            .unwrap_or(false);
         let report = self
             .with_destination_bridge(service_destination, |bridge| {
                 bridge.dispatch_router_garlic_to_canonical_streaming(
@@ -3322,6 +4014,7 @@ impl ServiceTunnelManager {
                     now_seconds,
                     now_ms,
                     is_server,
+                    mirror_accept_parked,
                 )
             })
             .ok_or_else(|| {
@@ -3334,10 +4027,10 @@ impl ServiceTunnelManager {
         Ok(report)
     }
 
-    /// Plan 212 §8 — projects one client reference onto the remote path.
+    /// Projects one client reference onto the remote path.
     ///
     /// The return type is a projection rather than an `Option<[u8; 32]>`
-    /// for one measured reason: **Plan 351 added a reference kind with no
+    /// for one measured reason: **one reference kind added here has no
     /// destination hash at all.** An encrypted-service address carries the
     /// unblinded signing public key, not a hash, so it cannot be projected
     /// onto `[u8; 32]`. With an `Option`, that case has only two spellings
@@ -3375,7 +4068,7 @@ impl ServiceTunnelManager {
                 };
                 self.project_remote_target(resolved)
             }
-            // Plan 351: no hash exists at this point in the caller's life.
+            // No hash exists at this point in the caller's life.
             // The address is handed back by value; the caller owns the lookup
             // secret and the daily storage-key derivation.
             DestinationRef::EncryptedService { address, .. } => {
@@ -3397,7 +4090,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Plan 351 — installs the ELS2 **consumer** lookup secret for one
+    /// Installs the ELS2 **consumer** lookup secret for one
     /// spec, or drops it when the spec no longer names an encrypted target.
     ///
     /// Gate 2 says this value arrives from the I2PControl definition
@@ -3416,7 +4109,7 @@ impl ServiceTunnelManager {
             .insert(spec_id.to_owned(), secret);
     }
 
-    /// Plan 351 — drops the consumer lookup secret for one spec.
+    /// Drops the consumer lookup secret for one spec.
     ///
     /// Called whenever a definition stops naming an encrypted target, is
     /// deleted, or its options change. Leaving a stale secret installed
@@ -3430,7 +4123,7 @@ impl ServiceTunnelManager {
             .remove(spec_id);
     }
 
-    /// Plan 351 — returns the consumer lookup secret for one spec.
+    /// Returns the consumer lookup secret for one spec.
     ///
     /// `Arc`, not `LookupSecret`: the installed value is not `Clone`, and
     /// the product layer needs a handle, not an independent copy.
@@ -3445,7 +4138,7 @@ impl ServiceTunnelManager {
             .cloned()
     }
 
-    /// Plan 380 — installs the sealed ELS2 consumer client credential for one
+    /// Installs the sealed ELS2 consumer client credential for one
     /// spec, or drops it when the spec no longer names an encrypted target.
     ///
     /// The argument is the **sealed** form, never a plaintext credential. That
@@ -3464,7 +4157,7 @@ impl ServiceTunnelManager {
             .insert(spec_id.to_owned(), credential);
     }
 
-    /// Plan 380 — drops the sealed consumer credential for one spec.
+    /// Drops the sealed consumer credential for one spec.
     ///
     /// Mandatory on every path that invalidates the value, for the reason
     /// [`Self::remove_encrypted_target_secret`] gives: a stale sealed form is
@@ -3476,7 +4169,7 @@ impl ServiceTunnelManager {
             .remove(spec_id);
     }
 
-    /// Plan 380 — returns the sealed consumer credential for one spec.
+    /// Returns the sealed consumer credential for one spec.
     ///
     /// `Arc`, and sealed: the caller reaches the key material only by calling
     /// `open` on the returned value, which happens inside the resolve path and
@@ -3492,7 +4185,7 @@ impl ServiceTunnelManager {
             .cloned()
     }
 
-    /// Plan 380 — the spec ids that currently hold a sealed consumer
+    /// The spec ids that currently hold a sealed consumer
     /// credential.
     ///
     /// Names only. Exists so the control plane can drop credentials for
@@ -3505,7 +4198,7 @@ impl ServiceTunnelManager {
             .unwrap_or_default()
     }
 
-    /// Plan 380 — drops every sealed consumer credential. Used by shutdown and
+    /// Drops every sealed consumer credential. Used by shutdown and
     /// by tests so a credential cannot outlive the manager that owns it.
     pub fn clear_encrypted_target_credentials(&self) {
         self.encrypted_target_credentials
@@ -3514,7 +4207,7 @@ impl ServiceTunnelManager {
             .clear();
     }
 
-    /// Plan 351 — records the outcome of one encrypted-target
+    /// Records the outcome of one encrypted-target
     /// provisioning attempt, replacing any previous outcome.
     pub fn record_encrypted_target_status(&self, spec_id: &str, status: EncryptedTargetStatus) {
         self.encrypted_target_status
@@ -3523,7 +4216,7 @@ impl ServiceTunnelManager {
             .insert(spec_id.to_owned(), status);
     }
 
-    /// Plan 351 — returns the last recorded outcome for one spec.
+    /// Returns the last recorded outcome for one spec.
     pub fn encrypted_target_status(&self, spec_id: &str) -> Option<EncryptedTargetStatus> {
         self.encrypted_target_status
             .lock()
@@ -3541,7 +4234,7 @@ impl ServiceTunnelManager {
             .clear();
     }
 
-    /// Plan 381 — records the unblinded destination hash installed by
+    /// Records the unblinded destination hash installed by
     /// a successful encrypted-target provisioning, replacing any
     /// previous hash. Read by the delay-open encrypted client loop
     /// after deferred activation; a 32-byte hash only.
@@ -3552,7 +4245,7 @@ impl ServiceTunnelManager {
             .insert(spec_id.to_owned(), hash);
     }
 
-    /// Plan 381 — returns the installed inner destination hash for one
+    /// Returns the installed inner destination hash for one
     /// spec, if its last encrypted-target provisioning succeeded.
     pub fn encrypted_target_inner_hash(&self, spec_id: &str) -> Option<[u8; 32]> {
         self.encrypted_target_inner_hash
@@ -3574,7 +4267,7 @@ impl ServiceTunnelManager {
             .clear();
     }
 
-    /// Plan 342 — installs one spec's outproxy provider.
+    /// Installs one spec's outproxy provider.
     ///
     /// The provider carries the sealed stored form and the store that can
     /// open it, so installing it is the last thing the control plane does for
@@ -3591,7 +4284,7 @@ impl ServiceTunnelManager {
             .insert(spec_id.to_owned(), provider);
     }
 
-    /// Plan 342 — drops one spec's outproxy provider.
+    /// Drops one spec's outproxy provider.
     ///
     /// Mandatory on every path that invalidates it, for the same reason
     /// `remove_encrypted_target_secret` is: a provider installed for a spec
@@ -3604,7 +4297,7 @@ impl ServiceTunnelManager {
             .remove(spec_id);
     }
 
-    /// Plan 342 — returns one spec's outproxy provider.
+    /// Returns one spec's outproxy provider.
     ///
     /// `Arc`, not a copy: the provider owns the store handle, and handing out
     /// an independent copy would be a second way to reach the same key.
@@ -3615,7 +4308,7 @@ impl ServiceTunnelManager {
         self.outproxy_providers.lock().ok()?.get(spec_id).cloned()
     }
 
-    /// Plan 342 — the spec ids that currently have an outproxy provider
+    /// The spec ids that currently have an outproxy provider
     /// installed.
     ///
     /// Used by the control plane's reconciliation to drop providers whose
@@ -3632,7 +4325,7 @@ impl ServiceTunnelManager {
         ids
     }
 
-    /// Plan 342 — the aggregate outproxy counters.
+    /// The aggregate outproxy counters.
     ///
     /// The `Mutex` itself, not a guard: a request path needs to take the lock
     /// for the duration of one increment and release it, and a guard held
@@ -3642,7 +4335,7 @@ impl ServiceTunnelManager {
         &self.outproxy_counters
     }
 
-    /// Plan 342 — zeroes the aggregate outproxy counters.
+    /// Zeroes the aggregate outproxy counters.
     pub fn reset_outproxy_counters(&self) {
         let mut counters = self
             .outproxy_counters
@@ -3651,7 +4344,7 @@ impl ServiceTunnelManager {
         *counters = Default::default();
     }
 
-    /// Plan 342 — drops every installed outproxy provider.
+    /// Drops every installed outproxy provider.
     pub fn clear_outproxy_providers(&self) {
         self.outproxy_providers
             .lock()
@@ -3659,16 +4352,16 @@ impl ServiceTunnelManager {
             .clear();
     }
 
-    /// Plan 342 — the request-target policy one spec's request paths parse
+    /// The request-target policy one spec's request paths parse
     /// under.
     ///
     /// # This is the single decision point, and it is the manager's
     ///
     /// The HTTP forward path, the HTTP `CONNECT` path, and the SOCKS path all
     /// call this rather than deriving a policy themselves. That is not tidiness
-    /// — it is the fix for a defect found while building Plan 342's wire lane:
+    /// — it is the fix for a defect found while building the wire lane:
     ///
-    /// > The three request-target grammars (Plan 176 HTTP, Plan 290 SOCKS5/4a)
+    /// > The three request-target grammars
     /// > each hard-required a `.i2p` suffix, and rejected a clearnet authority
     /// > *before* `classify_client_target` was reached. `CONNECT example.com:443`
     /// > was answered `403` by the parser; a SOCKS5 `CONNECT example.com:80` was
@@ -3706,7 +4399,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Plan 212 §10 — returns the live service runtime for one
+    /// Returns the live service runtime for one
     /// spec id, if the manager currently owns it.
     pub fn service_runtime_for_spec(&self, spec_id: &str) -> Option<Arc<ServiceRuntime>> {
         self.runtimes
@@ -3715,7 +4408,7 @@ impl ServiceTunnelManager {
             .and_then(|guard| guard.get(spec_id).cloned())
     }
 
-    /// Plan 212 §10 — returns every live service runtime the
+    /// Returns every live service runtime the
     /// manager currently owns.
     pub fn all_service_runtimes(&self) -> Vec<Arc<ServiceRuntime>> {
         self.runtimes
@@ -3724,7 +4417,7 @@ impl ServiceTunnelManager {
             .unwrap_or_default()
     }
 
-    /// Plan 212 §7 — returns the configured destination reference
+    /// Returns the configured destination reference
     /// for one service spec id, if the spec exists and carries a
     /// destination. Used by production provisioning to resolve
     /// per-service remote target hashes without assuming the first
@@ -3741,13 +4434,13 @@ impl ServiceTunnelManager {
         // consults this accessor and `continue`s on `None`, which leaves no
         // status behind and looks exactly like "the lookup never ran".
         //
-        // Found by Plan 381 §WP3: the driver observed
+        // Observed in qualification: the driver reported
         // `spec-reference-present=false` with every remote counter at zero.
         self.committed_spec_for(spec_id)
             .and_then(|spec| spec.destination)
     }
 
-    /// Plan 212 §7 — returns true when the named service spec is a
+    /// Returns true when the named service spec is a
     /// server profile (`GenericServer` / `IrcServer` / `HttpServer` /
     /// `HttpBidirServer`) that requires ordinary LS2 publication for
     /// independent routers to initiate toward it. Client-only
@@ -3768,24 +4461,24 @@ impl ServiceTunnelManager {
         })
     }
 
-    /// Plan 206 §8 / Plan 208 §6 — drives one remote Streaming
+    /// Drives one remote Streaming
     /// delivery for the supplied `service_destination` and
     /// `TransportSendRequest`. The method is the only sanctioned
     /// outbound path the manager exposes for non-local peers; the
-    /// local Plan 182 bridge stays untouched. The typed
+    /// local bridge stays untouched. The typed
     /// operation-boundary counters (`remote_outbound_composed`,
     /// `remote_outbound_requests`) advance through the backend's
     /// typed seams.
     ///
-    /// Plan 208 widens the implementation: after the cached
+    /// Widens the implementation: after the cached
     /// LeaseSet2 install the method actually composes the queued
     /// request through the existing `StreamingDestinationAdapter`
-    /// (the same adapter the local Plan 129 / Plan 182 / Plan 193
-    /// lanes use), encodes the resulting `OBGWRouterDelivery` cells
+    /// (the same adapter the local delivery lanes use), encodes the
+    /// resulting `OBGWRouterDelivery` cells
     /// through the existing `deliver_outbound_cells` helper, and
     /// delivers them to the established SSU2 peer session through
     /// the daemon-owned `RouterDeliveryService`. A reachable remote
-    /// peer therefore never dies at the pre-Plan-208
+    /// peer therefore never dies at the legacy
     /// `unknown_peer` terminal branch — the production sweep calls
     /// this method and the actual cells traverse the router.
     ///
@@ -3815,9 +4508,9 @@ impl ServiceTunnelManager {
                 let backend = capability
                     .backend()
                     .ok_or(crate::service_delivery::RemoteDeliveryError::NotInstalled)?;
-                // Plan 206 §8 — verify the LS2 is cached in the
+                // Verify the LS2 is cached in the
                 // authoritative store; refuse the request otherwise.
-                // Plan 213 — when the backend coordinator cache
+                // When the backend coordinator cache
                 // misses, fall back to the bridge-level mirror the
                 // authenticated inbound handshake installs
                 // (`install_remote_lease_set2_into_router_state`
@@ -3845,9 +4538,25 @@ impl ServiceTunnelManager {
                             .flatten()
                         })
                 };
-                let cached_ls2 =
-                    cached_ls2.ok_or(crate::service_delivery::RemoteDeliveryError::NotCached)?;
-                // Plan 208 §B — the queued `TransportSendRequest`
+                // Cache miss: file a bounded peer-lease
+                // fetch for the product advance loop instead of
+                // dropping the SYN silently. SYN retransmits will
+                // retry once the record lands; the table cap and
+                // per-peer cooldown bound floodfill load.
+                let Some(cached_ls2) = cached_ls2 else {
+                    if self.request_peer_lease_lookup(
+                        service_destination,
+                        destination_hash,
+                        service_streaming_now_ms(),
+                    ) {
+                        tracing::info!(
+                            transition = "peer_lease_filed",
+                            "peer LeaseSet2 fetch filed for advance-loop fulfillment",
+                        );
+                    }
+                    return Err(crate::service_delivery::RemoteDeliveryError::NotCached);
+                };
+                // The queued `TransportSendRequest`
                 // is the same request the service-owned
                 // `StreamingManager` drained from its real outbound
                 // queue; the manager routes it through the
@@ -3858,7 +4567,7 @@ impl ServiceTunnelManager {
                 // `compose_outbound_delivery` can select a lease;
                 // then extract the bridge state through a
                 // swap-and-restore cycle (matches the
-                // `bridge_to_peer` Plan 129 pattern), compose the
+                // `bridge_to_peer` pattern), compose the
                 // cells via `StreamingDestinationAdapter`, encode
                 // them via `deliver_outbound_cells`, and dispatch
                 // them through the router delivery service. No
@@ -3866,7 +4575,7 @@ impl ServiceTunnelManager {
                 // exposes the pre-allocated `Arc<DestinationIdentity>`
                 // for the static secret.
                 let lease_set2 = cached_ls2.lease_set2().clone();
-                // Plan 381: this re-validation must not be stricter
+                // This re-validation must not be stricter
                 // than the admission that stored the record. The
                 // cached value is already a `ValidatedLeaseSet2`
                 // from an authenticated path (ordinary lookup or
@@ -3880,7 +4589,7 @@ impl ServiceTunnelManager {
                 // carries the flag. Strict records validate exactly
                 // as before; nothing new is admitted anywhere.
                 let admitted_blinded = lease_set2.header().flags().is_blinded_on_publication();
-                // Plan 212 §11 — install the validated remote LS2
+                // Install the validated remote LS2
                 // into the router-backed routing state (never the
                 // local fabric routing). Remote compose fails
                 // closed when router-backed state is missing or
@@ -3916,7 +4625,7 @@ impl ServiceTunnelManager {
                     })
                     .ok_or(crate::service_delivery::RemoteDeliveryError::NotInstalled)?;
                 install_outcome?;
-                // Plan 208 §B — compose the cells through the
+                // Compose the cells through the
                 // existing canonical adapter and dispatch them
                 // through the existing router delivery service.
                 let composition = self.compose_remote_cells(
@@ -3925,6 +4634,24 @@ impl ServiceTunnelManager {
                     now_seconds,
                     &backend.router_delivery(),
                 )?;
+                // Redacted send accounting mirroring the build
+                // submit receipts: cell counts and wire lengths so a
+                // remote send that never arrives can be checked
+                // against stock-side counters.
+                {
+                    let mut remote_wire_lens: Vec<usize> = Vec::new();
+                    if let Some(dispatch) = composition.dispatch.as_ref() {
+                        for cell in dispatch.deliveries.iter().take(8) {
+                            remote_wire_lens.push(cell.message_bytes().len());
+                        }
+                    }
+                    tracing::info!(
+                        remote_cell_count = composition.cells.len(),
+                        remote_wire_lens = ?remote_wire_lens,
+                        transition = "remote_route_composed",
+                        "outbound remote send composed",
+                    );
+                }
                 let cell_count = composition.cells.len();
                 let plan_result = match composition.dispatch {
                     Some(dispatch) => dispatch,
@@ -3933,7 +4660,7 @@ impl ServiceTunnelManager {
                 let delivered = plan_result.cell_count;
                 let _ = cell_count;
                 let _ = delivered;
-                // Plan 206 §10 — outbound composed counter advances
+                // Outbound composed counter advances
                 // through the typed backend seam; the external
                 // `record_observation` helper ignores this label so
                 // a positive observation cannot be manufactured
@@ -3947,7 +4674,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Plan 208 §B / Plan 210 §E / Plan 212 §11 — internal helper
+    /// Internal helper
     /// that runs the canonical `StreamingDestinationAdapter::send`
     /// explicitly against router-backed state (never
     /// `SamLocalProductFabric` fields), encodes the resulting cells
@@ -3955,8 +4682,8 @@ impl ServiceTunnelManager {
     /// dispatches them to the established SSU2 peer session through
     /// the daemon-owned `RouterDeliveryService`.
     ///
-    /// Plan 210 §E removed the pre-Plan-210 `dummy_outbound_tunnel()`
-    /// placeholder swap. Plan 212 §11 completes the split: counted
+    /// No `dummy_outbound_tunnel()` placeholder swap remains. The split
+    /// is complete: counted
     /// remote paths now call
     /// [`SamDestinationBridge::compose_router_send`], which fails
     /// closed when router-backed state is missing or expired. The
@@ -3971,7 +4698,7 @@ impl ServiceTunnelManager {
         router_delivery: &RouterDeliveryService,
     ) -> Result<RemoteCompositionOutcome, crate::service_delivery::RemoteDeliveryError> {
         let now_ms = service_streaming_now_ms();
-        // Plan 212 §11 — router-backed compose only. Missing or
+        // Router-backed compose only. Missing or
         // expired router-backed state fails closed
         // (`NotInstalled` / `NoTunnelMaterial`); never fall back
         // to `SamLocalProductFabric` material.
@@ -3990,7 +4717,7 @@ impl ServiceTunnelManager {
         }
         let mut os_rng = OsRng;
         let mut rng = rand_core::UnwrapMut(&mut os_rng);
-        // Plan 213 corrective: the I2NP cell expiration is a wall-clock
+        // Corrective: the I2NP cell expiration is a wall-clock
         // Date the reference checks (`SSU2Session::HandleI2NPMsg`
         // drops expired messages). `now_ms` is the process-local
         // monotonic streaming clock and must never feed the wire
@@ -4039,7 +4766,7 @@ impl ServiceTunnelManager {
         })
     }
 
-    /// Plan 206 §9 — drives inbound dispatch for one destination
+    /// Drives inbound dispatch for one destination
     /// hash that the daemon-owned router gateway has identified as
     /// belonging to a service runtime. The helper consults the
     /// per-service inbound-owner table, advances the typed
@@ -4048,7 +4775,7 @@ impl ServiceTunnelManager {
     /// can drive the per-destination Garlic/ECIES recovery through
     /// the bridge's `DestinationDispatcher` /
     /// `StreamingDestinationAdapter` (the actual decode is owned
-    /// by the test driver / Plan 207 application layer; Plan 206
+    /// by the test driver / application layer; this bridge
     /// only owns the typed mapping).
     ///
     /// The dispatcher advances the typed inbound-dispatched counter
@@ -4077,7 +4804,7 @@ impl ServiceTunnelManager {
         Ok(runtime)
     }
 
-    /// Plan 206 §9 — returns the set of destination hashes that
+    /// Returns the set of destination hashes that
     /// currently own inbound traffic through the manager. Used by
     /// the static checker to confirm a draining-generation policy
     /// removes the registered owner before the new generation
@@ -4100,20 +4827,26 @@ impl ServiceTunnelManager {
     }
 
     /// Projects one spec's shaping into its live destination config
-    /// (Plan 292). Unshaped specs reproduce
-    /// [`DestinationConfig::balanced`] exactly, so pre-292 behavior
-    /// is unchanged. Plan 296 carries backup, variance, and the
-    /// reply-bundling delivery flag alongside.
+    /// Unshaped specs reproduce
+    /// [`DestinationConfig::balanced`] exactly, so unshaped behavior
+    /// is unchanged. Backup, variance, and the reply-bundling
+    /// delivery flag are carried alongside.
     pub fn destination_config_for(
         spec: &i2pr_service_tunnels::ServiceTunnelSpec,
-    ) -> DestinationConfig {
-        Self::destination_config_for_shaping(&spec.shaping).with_reply_bundling(spec.reply_bundling)
+    ) -> Result<DestinationConfig, DestinationConfigError> {
+        Ok(Self::destination_config_for_shaping(&spec.shaping)?
+            .with_reply_bundling(spec.reply_bundling))
     }
 
     /// Projects explicit shaping into a destination config.
+    ///
+    /// # Errors
+    ///
+    /// Returns the destination-config error when the shaping values sit
+    /// outside the destination ceilings.
     pub fn destination_config_for_shaping(
         shaping: &i2pr_service_tunnels::TunnelShaping,
-    ) -> DestinationConfig {
+    ) -> Result<DestinationConfig, DestinationConfigError> {
         DestinationConfig::from_service_shaping(
             shaping.inbound_quantity,
             shaping.outbound_quantity,
@@ -4225,8 +4958,8 @@ impl ServiceTunnelManager {
     }
 
     /// Whether server-to-target dials for one service use the
-    /// per-peer loopback source bind (Plan 292
-    /// `unique_local_address`; missing spec means legacy dial).
+    /// per-peer loopback source bind
+    /// (`unique_local_address`; missing spec means legacy dial).
     pub fn unique_local_for(&self, spec_id: &str) -> bool {
         self.committed_spec_for(spec_id)
             .map(|spec| spec.unique_local_address)
@@ -4234,7 +4967,7 @@ impl ServiceTunnelManager {
     }
 
     /// Whether one service selects across its target list per
-    /// connection (Plan 296 `multihoming`; missing spec means
+    /// connection (`multihoming`; missing spec means
     /// legacy first-target dial).
     pub fn multihoming_for(&self, spec_id: &str) -> bool {
         self.committed_spec_for(spec_id)
@@ -4242,8 +4975,8 @@ impl ServiceTunnelManager {
             .unwrap_or(false)
     }
 
-    /// Whether one service negotiates TLS to its loopback target
-    /// (Plan 297 `use_ssl`; missing spec means plaintext). Reads
+    /// Whether one service negotiates TLS to its loopback target.
+    /// Reads
     /// the committed spec per connection so flag edits (mutable in
     /// place) take effect without rebuilding the runtime.
     pub fn use_ssl_for(&self, spec_id: &str) -> bool {
@@ -4252,7 +4985,7 @@ impl ServiceTunnelManager {
             .unwrap_or(false)
     }
 
-    /// Server TLS handshake counters for one live runtime (Plan 297
+    /// Server TLS handshake counters for one live runtime (reported as
     /// evidence; missing runtime reports zero).
     pub fn tls_handshakes_for(&self, spec_id: &str) -> (usize, usize) {
         let runtimes = self.runtimes.lock().expect("runtimes poisoned");
@@ -4267,7 +5000,7 @@ impl ServiceTunnelManager {
             .unwrap_or((0, 0))
     }
 
-    /// Installs the explicit TLS identity/trust policy (Plan 297).
+    /// Installs the explicit TLS identity/trust policy.
     /// The composition root calls this once from daemon
     /// configuration before preparing services; tests install
     /// directly.
@@ -4281,7 +5014,7 @@ impl ServiceTunnelManager {
             .expect("service TLS policy poisoned") = Some(policy);
     }
 
-    /// Returns the installed TLS policy, if any (Plan 297).
+    /// Returns the installed TLS policy, if any.
     pub fn service_tls_policy(&self) -> Option<Arc<crate::service_tunnels_tls::ServiceTlsPolicy>> {
         self.service_tls_policy
             .lock()
@@ -4290,7 +5023,7 @@ impl ServiceTunnelManager {
     }
 
     /// Installs (or replaces) the encrypted-LeaseSet2 publication material
-    /// for one control-owned service (Plan 337).
+    /// for one control-owned service.
     ///
     /// Called by the control state after a transaction commits, because the
     /// material is derived from the service's persisted identity record,
@@ -4309,7 +5042,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns the encrypted-LeaseSet2 publication material for one spec,
-    /// if it publishes a type-5 record (Plan 337).
+    /// if it publishes a type-5 record.
     pub fn els2_material_for_spec(
         &self,
         spec_id: &str,
@@ -4322,7 +5055,7 @@ impl ServiceTunnelManager {
     }
 
     /// Returns the encrypted-LeaseSet2 material for the first committed
-    /// runtime belonging to `destination` (Plan 337).
+    /// runtime belonging to `destination`.
     ///
     /// The publication path is driven per *destination*, while the material
     /// is installed per *spec*: a destination group can hold several server
@@ -4340,8 +5073,7 @@ impl ServiceTunnelManager {
     }
 
     /// Drops the encrypted-LeaseSet2 material for one spec, returning it so
-    /// the caller can keep consuming it if a transition is still in flight
-    /// (Plan 337).
+    /// the caller can keep consuming it if a transition is still in flight.
     pub fn remove_els2_material(
         &self,
         spec_id: &str,
@@ -4353,7 +5085,7 @@ impl ServiceTunnelManager {
     }
 
     /// Whether one destination's outbound sweep may bundle
-    /// same-remote replies into one garlic message (Plan 296
+    /// same-remote replies into one garlic message
     /// `reply_bundling`; missing spec means one payload per
     /// message). Reads the committed spec per sweep so flag edits
     /// (mutable in place) take effect without rebuilding the
@@ -4373,7 +5105,7 @@ impl ServiceTunnelManager {
     }
 
     /// Ordered loopback-TCP dial targets for one inbound server
-    /// connection (Plan 296): the committed target list rotated to
+    /// connection: the committed target list rotated to
     /// the connection's round-robin start when multihoming is
     /// enabled, else the staged single target. The rotation counter
     /// advances only for multihomed specs, so legacy dial order
@@ -4404,7 +5136,7 @@ impl ServiceTunnelManager {
         runtime.server_target.into_iter().collect()
     }
 
-    /// HTTP server presentation policy for one service (Plan 292
+    /// HTTP server presentation policy for one service
     /// `address_helper` / `jump_list`; missing spec keeps both
     /// gates open, matching the spec default).
     pub fn http_policy_for(&self, spec_id: &str) -> i2pr_service_tunnels::HttpServerPolicy {
@@ -4415,7 +5147,7 @@ impl ServiceTunnelManager {
 
     /// One idle-sweep decision bound to a service id.
     ///
-    /// Plan 292: the daemon control layer applies these through the
+    /// The daemon control layer applies these through the
     /// existing stop/restart transactions; this computation only
     /// selects. Reduction overrides install before the decision is
     /// returned so the subsequent restart rebuilds with them, and
@@ -4484,7 +5216,7 @@ impl ServiceTunnelManager {
     }
 
     /// Projects one spec's streaming profile into its bridge
-    /// configuration (Plan 292). Non-interactive specs reproduce the
+    /// configuration. Non-interactive specs reproduce the
     /// balanced streaming defaults exactly.
     pub fn streaming_config_for(
         spec: &i2pr_service_tunnels::ServiceTunnelSpec,
@@ -4537,7 +5269,7 @@ impl ServiceTunnelManager {
         group_states: &mut HashMap<DestinationGroupKey, StagedDestinationGroup>,
     ) -> Result<StagedRuntime, ServiceTunnelError> {
         let id_owned = spec.id.as_str().to_owned();
-        // Plan 297: server TLS needs the daemon's explicit
+        // Server TLS needs the daemon's explicit
         // identity/trust policy installed; without one the tunnel
         // fails before any destination allocates or listener binds.
         if spec.use_ssl && self.service_tls_policy().is_none() {
@@ -4590,12 +5322,12 @@ impl ServiceTunnelManager {
                 | ServiceTunnelKind::HttpServer
                 | ServiceTunnelKind::StreamrServer
         ) || is_http_bidir;
-        // Plan 290: the bidirectional profile carries both halves.
-        // Plan 291: Streamr halves carry UDP endpoints, never TCP
+        // The bidirectional profile carries both halves.
+        // Streamr halves carry UDP endpoints, never TCP
         // listeners or targets.
         let is_streamr_client = matches!(spec.kind, ServiceTunnelKind::StreamrClient);
         let is_streamr_server = matches!(spec.kind, ServiceTunnelKind::StreamrServer);
-        // Plan 182: server tunnels listen on the wildcard Streaming
+        // Server tunnels listen on the wildcard Streaming
         // port 0, matching the proven SAM convention (connect with
         // local/remote port 0 on every client path). The previous
         // hardcoded port 1 matched no client SYN (wire
@@ -4604,7 +5336,7 @@ impl ServiceTunnelManager {
         // non-zero port without a passing round-trip test behind
         // the revert.
         //
-        // Plan 213: the listen binds the receiver mirror, which is
+        // The listen binds the receiver mirror, which is
         // also the manager the router-backed server inbound path
         // feeds (server SYNs dispatch into `receiver_streaming`
         // so the polled server loop below observes them through
@@ -4679,7 +5411,7 @@ impl ServiceTunnelManager {
         let is_connect_client = matches!(spec.kind, ServiceTunnelKind::ConnectClient);
         let is_socks_irc = matches!(spec.kind, ServiceTunnelKind::SocksIrc);
         let is_http_server = matches!(spec.kind, ServiceTunnelKind::HttpServer);
-        // Plan 292: the live pool sizing comes from the effective
+        // The live pool sizing comes from the effective
         // shaping (stored shaping unless a sweep reduction
         // overrode it), never the shared manager default.
         let shaping = self.reduced_shaping_for(spec);
@@ -4779,7 +5511,7 @@ impl ServiceTunnelManager {
     }
 
     /// Resolves the **persisted** identity for one service, or `None` when
-    /// its ownership policy is ephemeral (Plan 338).
+    /// its ownership policy is ephemeral.
     ///
     /// This is the single owner of "where does this service's identity live".
     /// `create_bridge_for_group` calls it to build the runtime, and
@@ -4894,7 +5626,7 @@ impl ServiceTunnelManager {
         group_spec: &DestinationGroupSpec,
     ) -> Result<BridgeData, ServiceTunnelError> {
         let now_seconds = service_now_seconds();
-        // Plan 338: the store resolution has exactly one owner, so the
+        // The store resolution has exactly one owner, so the
         // ELS2 material built later for this same spec reads the record
         // the runtime actually used rather than re-deriving a path that
         // could drift from it.
@@ -4968,7 +5700,7 @@ impl ServiceTunnelManager {
         }
     }
 
-    /// Plan 202 §6/§10 — resolves the supplied client tunnel spec
+    /// Resolves the supplied client tunnel spec
     /// and returns the [`crate::service_delivery::RoutingDecision`]
     /// alongside the [`ClientTarget`] when a target was found. The
     /// decision captures the routing dispatch (`LocalCoOwned`,
@@ -5008,7 +5740,7 @@ impl ServiceTunnelManager {
                             })
                     }
                     DestinationRef::StaticAlias(_) => None,
-                    // Plan 351: an encrypted-service address carries no
+                    // An encrypted-service address carries no
                     // destination hash, so there is no hash to classify a
                     // routing decision against. `RemoteUnresolved` is the
                     // correct answer, not a guess.
@@ -5048,7 +5780,7 @@ impl ServiceTunnelManager {
                 if let Some(target) = self.config.aliases.get(alias) {
                     return self.resolve_reference(target);
                 }
-                // Plan 294: static aliases win; on a miss the canonical
+                // Static aliases win; on a miss the canonical
                 // address book is the next naming authority. A hit
                 // decodes to a destination hash that flows through the
                 // existing local/remote machinery below.
@@ -5081,7 +5813,7 @@ impl ServiceTunnelManager {
                     },
                 })
             }
-            // Plan 351: unreachable from a correctly written caller. The
+            // Unreachable from a correctly written caller. The
             // provisioning loop takes the encrypted branch from
             // `project_remote_target` before it reaches `resolve_reference`.
             // This arm fails closed rather than fabricating a
@@ -5180,7 +5912,7 @@ fn identity_from_record(
     record: &ServiceDestinationRecord,
     service_id: &str,
 ) -> Result<DestinationIdentity, ServiceTunnelError> {
-    // Plan 223 §15: v1 records reconstruct byte-identical X25519
+    // V1 records reconstruct byte-identical X25519
     // Destinations; v2 records reconstruct ElGamal/type-0 Destinations from
     // explicit filler + 96-byte padding. No silent hash change on load.
     if let Some(filler) = record.legacy_filler() {
@@ -5242,7 +5974,7 @@ pub enum DestinationFailure {
     /// Destination decode.
     #[error("configured destination structural decode failed: {0}")]
     InvalidMaterialDecode(String),
-    /// Plan 351: an encrypted-service address cannot be projected onto
+    /// An encrypted-service address cannot be projected onto
     /// a `ClientTarget` here, because that type needs a decoded
     /// `Destination` and a `RemoteDestination` keyed by destination
     /// hash, and an encrypted-service address carries the unblinded
@@ -5307,7 +6039,7 @@ impl ServiceTunnelSnapshot {
 
 type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
-/// Plan 180 §4 outcome of one [`ServiceTunnelManager::reconcile`]
+/// Outcome of one [`ServiceTunnelManager::reconcile`]
 /// call. The `generation_id` is the committed generation id, `diff`
 /// is the typed classification applied, `draining_ids` is the list
 /// of services that were replaced/removed and are now draining
@@ -5325,7 +6057,7 @@ pub struct ReconcileOutcome {
     pub drain_deadline: Instant,
 }
 
-/// Plan 180 §8 reap report returned by
+/// Reap report returned by
 /// [`ServiceTunnelManager::reap_expired_drains`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ReapReport {
@@ -5336,7 +6068,7 @@ pub struct ReapReport {
     pub forced_closes_total: usize,
 }
 
-/// Plan 180 §9 unified resource accounting snapshot.
+/// Unified resource accounting snapshot.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GenerationSnapshot {
     /// Committed generation id (None before any prepare/reconcile).
@@ -5361,9 +6093,9 @@ pub struct GenerationSnapshot {
 /// Helper carrying the staged bridge so the reconcile commit path
 /// can install it into the manager's shared handles and the new
 /// generation's per-generation directory. Destination runtimes live
-/// in their own staged map (Plan 180 §4 step 4) so this struct
+/// in their own staged map so this struct
 /// does not need to carry them.
-/// Plan 208 §B — typed composition outcome for one remote send.
+/// Typed composition outcome for one remote send.
 /// `cells` retains the raw `OBGWRouterDelivery` set the adapter
 /// produced (useful for diagnostics); `dispatch` is the bounded
 /// outbound-lookup dispatch the runtime scheduler can hand to the
@@ -5374,7 +6106,7 @@ struct RemoteCompositionOutcome {
     dispatch: Option<crate::outbound_lookup::OutboundLookupDispatch>,
 }
 
-/// Plan 180 §4 per-service staging wrapper. Destination state is owned
+/// Per-service staging wrapper. Destination state is owned
 /// by the shared group runtime and registered once per group.
 pub struct StagedRuntime {
     /// The staged service runtime handle.
@@ -5382,7 +6114,7 @@ pub struct StagedRuntime {
 }
 
 /// Runs one per-service supervisor loop.
-/// Plan 182 per-destination local-delivery driver task. Mirrors
+/// Per-destination local-delivery driver task. Mirrors
 /// the SAM `run_destination_driver`: wake on the outbound signal
 /// or a 50 ms fallback tick, double-sweep with a timer poll
 /// between (so a just-delivered SYN response is routed back in
@@ -5410,12 +6142,46 @@ async fn run_service_delivery_driver(
         }
         let now_ms = service_streaming_now_ms();
         let mut sweep = manager.deliver_outbound(destination_id).await;
-        manager.with_destination_bridge(destination_id, |bridge| {
-            bridge.poll_streaming_timers(now_ms);
-        });
+        // This driver owns the destination's streaming
+        // state in router-network mode, so it also owns the
+        // established marker that bounds the live stall window. The
+        // SAM-side driver records the same marker in local-only mode;
+        // a mode that owns the destination but never records the
+        // marker leaves the four-stage attribution dead, and a dead
+        // attribution cannot classify a stall.
+        let established_now = manager
+            .with_destination_bridge(destination_id, |bridge| {
+                bridge.poll_streaming_timers(now_ms);
+                bridge.has_established_connection()
+            })
+            .unwrap_or(false);
+        if established_now {
+            manager.with_destination_bridge(destination_id, |bridge| {
+                bridge.note_established_at(now_ms);
+            });
+        }
         let second_sweep = manager.deliver_outbound(destination_id).await;
         sweep.saturating_add_assign(second_sweep);
         manager.record_delivery_counters(destination_id, sweep);
+        // Redacted sweep activity (counts only, no identities):
+        // quiet ticks stay silent; any delivery work is visible
+        // for lane attribution of stuck streams.
+        if sweep.delivered > 0
+            || sweep.unknown_peer > 0
+            || sweep.delivery_failed > 0
+            || sweep.missing_factory > 0
+            || sweep.factory_exhausted > 0
+        {
+            tracing::info!(
+                delivered = sweep.delivered,
+                unknown_peer = sweep.unknown_peer,
+                delivery_failed = sweep.delivery_failed,
+                missing_factory = sweep.missing_factory,
+                factory_exhausted = sweep.factory_exhausted,
+                transition = "delivery_sweep_activity",
+                "service delivery driver sweep completed work",
+            );
+        }
         if let Some(reason) = degrade_to_reason(sweep) {
             debug!(
                 destination = ?destination_id,
@@ -5428,6 +6194,12 @@ async fn run_service_delivery_driver(
                 "service delivery driver observed typed local-delivery degradation"
             );
         }
+        // The live four-stage DATA-phase stall
+        // attribution, in the mode that owns the destination. The
+        // SAM-side emitter only runs in local-only mode, so without
+        // this call the attribution is dead in router-network mode —
+        // the mode the production lane exercises.
+        manager.emit_data_phase_stall_attribution(destination_id, now_ms);
         tokio::task::yield_now().await;
     }
     if let Ok(mut drivers) = manager.destination_drivers.lock() {
@@ -5543,7 +6315,7 @@ async fn run_client_loop(
         Err(DestinationFailure::EncryptedServiceRequiresKeyedLookup { .. })
             if runtime.delay_open =>
         {
-            // Plan 381: a delay-open `.b33` client carries no destination
+            // A delay-open `.b33` client carries no destination
             // hash, so no up-front `ClientTarget` exists. Park-forever
             // would bind a listener that never accepts; instead accept
             // per connection and deferred-activate through the
@@ -5558,7 +6330,7 @@ async fn run_client_loop(
                 error = %error,
                 "client tunnel destination resolve failed; service will not accept connections"
             );
-            // Plan 289: park on both tokens. A drained runtime must
+            // Park on both tokens. A drained runtime must
             // unpark here too, or the parked task would hold its
             // listener past removal.
             let drain_cancel = runtime.admission_cancellation_token();
@@ -5574,7 +6346,7 @@ async fn run_client_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly. The
+            // Drained runtimes stop accepting promptly. The
             // manager cancels `runtime.cancellation` when a runtime
             // leaves the committed generation; without this branch the
             // supervisor task (which owns a runtime clone) would hold
@@ -5610,7 +6382,7 @@ async fn run_client_loop(
         let target_for_task = client_target.clone();
         let cancellation_for_task = cancellation.clone();
         let spec_id_for_log = runtime.spec_id.clone();
-        // Plan 182: the permit moves into the task so the aggregate
+        // The permit moves into the task so the aggregate
         // ceiling covers the whole connection lifetime. Binding it
         // outside the task (the previous shape) released the slot
         // at spawn time and the ceiling never engaged.
@@ -5627,7 +6399,7 @@ async fn run_client_loop(
             {
                 warn!(service = %spec_id_for_log, error = %error, "client connection failed");
             }
-            // Plan 182: release the active slot on every exit path.
+            // Release the active slot on every exit path.
             // run_client_connection returns without touching it so
             // failed handshakes cannot pin phantom slots (the HTTP /
             // SOCKS / IRC loops already follow this shape).
@@ -5731,7 +6503,7 @@ async fn run_delay_open_ordinary_client_loop(
     Ok(())
 }
 
-/// Plan 381: accept loop for a delay-open encrypted-service (`.b33`)
+/// Accept loop for a delay-open encrypted-service (`.b33`)
 /// generic client.
 ///
 /// The eager resolve in [`run_client_loop`] fails closed for a `.b33`
@@ -5742,7 +6514,7 @@ async fn run_delay_open_ordinary_client_loop(
 /// which fetches, unwraps, binds and installs the inner LeaseSet2 —
 /// then connects through the ordinary remote target built from the
 /// installed inner hash. Non-`delay_open` encrypted specs never reach
-/// here (Plan 351 Gate 1 rejects them at validate time).
+/// here.
 async fn run_delay_open_encrypted_client_loop(
     manager: &Arc<ServiceTunnelManager>,
     runtime: &Arc<ServiceRuntime>,
@@ -5820,7 +6592,7 @@ async fn run_delay_open_encrypted_client_loop(
     Ok(())
 }
 
-/// Plan 381: one accepted local connection on a delay-open `.b33`
+/// One accepted local connection on a delay-open `.b33`
 /// client. Deferred-activates (idempotent after the first success),
 /// reads the installed inner hash, resolves the ordinary remote
 /// target from the installed inner LeaseSet2, and connects through
@@ -5893,7 +6665,7 @@ async fn run_server_loop(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: see the client accept loop above; drained
+            // See the client accept loop above; drained
             // server runtimes stop polling promptly.
             _ = runtime.admission_cancellation.cancelled() => break,
             _ = ticker.tick() => {}
@@ -5907,7 +6679,7 @@ async fn run_server_loop(
     Ok(())
 }
 
-/// Plan 290: polls one Streaming accept queue for newly arrived
+/// Polls one Streaming accept queue for newly arrived
 /// inbound SYNs. Shared by the generic server loop and the
 /// filtered HTTP server loop so both observe the same tested
 /// accept path.
@@ -5917,8 +6689,9 @@ pub(crate) fn poll_streaming_accept(
     port: u16,
 ) -> Vec<ConnectionId> {
     let mut accepted_ids = Vec::new();
+    let now_ms = service_streaming_now_ms();
     manager.with_destination_bridge(runtime.destination_id, |bridge| {
-        while let Some(connection_id) = bridge.receiver_streaming_mut().accept(port) {
+        while let Some(connection_id) = bridge.receiver_streaming_mut().accept(port, now_ms) {
             accepted_ids.push(connection_id);
             let _ = runtime.server_syns_observed.fetch_update(
                 Ordering::Relaxed,
@@ -5930,7 +6703,7 @@ pub(crate) fn poll_streaming_accept(
     accepted_ids
 }
 
-/// Plan 290: answers one inbound SYN with the connection's real
+/// Answers one inbound SYN with the connection's real
 /// authenticated peer metadata, acquires the aggregate permit, and
 /// returns the peer plus the permit for the per-connection task.
 /// Shared by the generic server path and the HTTP server path so
@@ -5942,7 +6715,7 @@ pub(crate) async fn accept_server_syn(
     connection_id: ConnectionId,
 ) -> Option<(RemoteDestination, OwnedSemaphorePermit)> {
     let now_ms = service_streaming_now_ms();
-    // Plan 292: resolve the authenticated peer hash first so the
+    // Resolve the authenticated peer hash first so the
     // access policy denies before any handshake bytes are admitted
     // (no SYN response is queued for denied peers). Shared by the
     // generic and HTTP server paths.
@@ -5961,7 +6734,7 @@ pub(crate) async fn accept_server_syn(
     if !admit_server_peer(runtime, peer_hash) {
         return None;
     }
-    // Plan 182: answer the SYN with the connection's real
+    // Answer the SYN with the connection's real
     // authenticated peer metadata and real port tuple (SAM parity
     // with `sam.rs` accept). The previous code passed a zeroed peer
     // carrying the server's own signing key and dropped the SYN
@@ -6064,10 +6837,10 @@ async fn handle_server_syn(
     else {
         return;
     };
-    // Plan 296: resolve the ordered dial targets per connection so
+    // Resolve the ordered dial targets per connection so
     // multihoming rotation advances once per accepted SYN.
     let dial_targets = manager.server_dial_targets_for(runtime);
-    // Plan 182: hold the aggregate slot for the connection
+    // Hold the aggregate slot for the connection
     // lifetime (see the client-loop note above).
     let manager_for_task = Arc::clone(manager);
     let runtime_for_task = Arc::clone(runtime);
@@ -6086,7 +6859,7 @@ async fn handle_server_syn(
         {
             warn!(service = %spec_id_for_log, error = %error, "server connection failed");
         }
-        // Plan 182: release the active slot on every exit path (see
+        // Release the active slot on every exit path (see
         // the client-loop note above).
         runtime_for_task
             .active_connections
@@ -6099,7 +6872,7 @@ async fn handle_server_syn(
 }
 
 /// Server-to-target byte stream: plaintext TCP or a verified TLS
-/// session over it (Plan 297 `use_ssl`). The pump and the HTTP
+/// session over it. The pump and the HTTP
 /// relay are generic over `AsyncRead + AsyncWrite + Unpin`, so both
 /// variants flow through the identical data path after the
 /// handshake.
@@ -6158,7 +6931,7 @@ impl tokio::io::AsyncWrite for ServerTargetStream {
 }
 
 /// Upgrades an established server-target TCP stream to TLS under
-/// the manager's explicit policy (Plan 297). The policy must be
+/// the manager's explicit policy. The policy must be
 /// installed (tunnel staging rejects `use_ssl` without one);
 /// verification failure fails typed with no plaintext fallback.
 pub(crate) async fn upgrade_server_target_tls(
@@ -6183,8 +6956,8 @@ pub(crate) async fn upgrade_server_target_tls(
         })
 }
 
-/// Dials the first reachable target in selection order (Plan 296
-/// multihoming failover). Single-target lists behave exactly like
+/// Dials the first reachable target in selection order (multihoming
+/// failover). Single-target lists behave exactly like
 /// [`dial_server_target`]. Returns the connected stream, the target
 /// it reached, and the unique-local fallback flag.
 ///
@@ -6214,7 +6987,7 @@ pub(crate) async fn dial_server_targets(
 }
 /// Dials a server-side TCP target. With `unique_local` set, the
 /// socket binds a deterministic 127/8 source derived from the peer
-/// hash (Plan 292 `unique_local_address`) so the local target can
+/// hash so the local target can
 /// distinguish callers by source address; otherwise the default
 /// wildcard source is used. The bind stays inside 127/8, so the
 /// loopback-only invariant holds either way.
@@ -6278,7 +7051,7 @@ async fn run_server_connection(
                     .unique_local_fallbacks
                     .fetch_add(1, Ordering::Relaxed);
             }
-            // Plan 297: negotiate TLS to the loopback target under
+            // Negotiate TLS to the loopback target under
             // the daemon's explicit policy before proxying
             // application bytes. Verification failure fails the
             // connection (typed, counted) and never falls back to
@@ -6323,7 +7096,7 @@ async fn run_server_connection(
     let config = PumpConfig::defaults(32 * 1024);
     let pump = run_stream_pump(target_stream, Vec::new(), endpoint, config, cancellation);
     let result = pump.await;
-    // Plan 182: the active slot is released by the spawn wrapper
+    // The active slot is released by the spawn wrapper
     // on every exit path (see handle_server_syn), never here, so
     // early returns cannot pin phantom slots.
     if let Err(error) = result {
@@ -6495,7 +7268,7 @@ async fn run_client_connection_with_initial_payload(
             ))));
         }
     };
-    // Plan 182: kick the delivery driver so the queued SYN is
+    // Kick the delivery driver so the queued SYN is
     // routed immediately instead of waiting for the fallback tick.
     manager.notify_outbound_signal(runtime.destination_id);
     if let Err(error) = wait_for_established(
@@ -6524,7 +7297,7 @@ async fn run_client_connection_with_initial_payload(
     let config = PumpConfig::defaults(32 * 1024);
     let pump = run_stream_pump(stream, Vec::new(), endpoint, config, cancellation);
     let result = pump.await;
-    // Plan 182: the active slot is released by the spawn wrapper
+    // The active slot is released by the spawn wrapper
     // on every exit path (see run_client_loop), never here, so
     // failed handshakes cannot pin phantom slots.
     if let Err(error) = result {
@@ -6593,7 +7366,7 @@ pub struct ServicePumpEndpoint {
     connection_id: ConnectionId,
     remote: Option<RemoteDestination>,
     direction: ServiceDirection,
-    /// Plan 342: bytes the far end already delivered before the pump's first
+    /// Bytes the far end already delivered before the pump's first
     /// read, for a route opened through an outproxy.
     ///
     /// An outproxy is allowed to answer its handshake *and* start pushing the
@@ -6634,7 +7407,7 @@ impl ServicePumpEndpoint {
     /// A client endpoint whose Streaming → local direction starts with
     /// `tunnel_prefix`.
     ///
-    /// Plan 342. The prefix is emitted once, ahead of whatever the first
+    /// The prefix is emitted once, ahead of whatever the first
     /// `drain_delivered` returns, and is dropped afterwards so a second
     /// call cannot replay it.
     pub fn new_client_with_prefix(
@@ -6690,7 +7463,7 @@ impl StreamPumpEndpoint for ServicePumpEndpoint {
     }
 
     fn try_send(&self, segment: &[u8]) -> Result<PumpSendDisposition, PumpEndpointError> {
-        // Plan 182: server-direction connections live on the
+        // Server-direction connections live on the
         // receiver-mirror manager, so sends must go through
         // `receiver_streaming_mut` (mirroring the SAM raw-stream
         // direction branch). The previous code always used the
@@ -6742,7 +7515,7 @@ impl StreamPumpEndpoint for ServicePumpEndpoint {
                         now_ms,
                     ),
                 };
-                // Plan 182: match the typed error variants, never
+                // Match the typed error variants, never
                 // their Display strings. The Displays read
                 // "streaming send window full" /
                 // "streaming congestion control rejection" /
@@ -6769,7 +7542,7 @@ impl StreamPumpEndpoint for ServicePumpEndpoint {
     }
 
     fn drain_delivered(&self) -> Vec<Vec<u8>> {
-        // Plan 342: the outproxy handshake prefix goes out first, and only
+        // The outproxy handshake prefix goes out first, and only
         // once. A poisoned mutex is treated as "no prefix" rather than
         // panicking a pump task: the prefix is a recovery detail and losing
         // it cannot make the route worse than not starting.
@@ -6843,14 +7616,14 @@ impl StreamPumpEndpoint for ServicePumpEndpoint {
                 bridge.poll_streaming_timers(service_streaming_now_ms());
             });
         }
-        // Plan 182: wake the per-destination delivery driver so the
+        // Wake the per-destination delivery driver so the
         // just-admitted segment is routed without waiting for the
         // fallback tick. Timer polling alone never moves bytes.
         self.manager.notify_outbound_signal(self.destination_id);
     }
 
     fn shutdown_write(&self) -> bool {
-        // Plan 182: orderly half-close. Emit Streaming CLOSE for the
+        // Orderly half-close. Emit Streaming CLOSE for the
         // owning connection through the direction-correct manager
         // and queue it for the delivery driver, so the peer
         // observes EOF and in-flight responses still drain during
@@ -6921,10 +7694,10 @@ impl StreamPumpEndpoint for ServicePumpEndpoint {
     }
 }
 
-/// Plan 202 §5 — installs a shared router-owned delivery
+/// Installs a shared router-owned delivery
 /// capability into the supplied manager. The function is the
 /// single entry point the daemon's composition root uses to wire
-/// the router stack (Plan 184–193) into a normal
+/// the router stack into a normal
 /// `ServiceTunnelManager` so its services can route non-local
 /// destinations through the existing tunnel/NetDB/Streaming
 /// machinery.
@@ -7554,7 +8327,7 @@ mod plan202_routing_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn unique_local_dial_binds_deterministic_source() {
-        // Plan 292: the dial source is 127.<hash[0:3]> when the
+        // The dial source is 127.<hash[0:3]> when the
         // flag is set and the wildcard source otherwise. Whether
         // the platform has the derived alias assigned is probed
         // first: Linux binds the whole 127/8, while macOS only
@@ -7612,7 +8385,7 @@ mod plan202_routing_tests {
         })
         .expect("manager builds");
         // Without a router backend, every non-co-owned destination
-        // must resolve as `RemoteUnresolved` (Plan 202 §10). The
+        // must resolve as `RemoteUnresolved`. The
         // test fails closed if the manager silently routes through
         // the local bridge or returns an untyped error.
         let decision = manager.routing_decision_for(&peer_hash(0xAA));
@@ -7637,9 +8410,9 @@ mod plan202_routing_tests {
             aliases: Arc::new(StaticAliasTable::new()),
         })
         .expect("manager builds");
-        // Plan 206 §5 — install an executable backend so the typed
-        // capability carries the Plan 184 router delivery service.
-        // The legacy Plan 202 marker-shape test exercised the same
+        // Install an executable backend so the typed
+        // capability carries the router delivery service.
+        // The legacy marker-shape test exercised the same
         // surface through a different constructor; the executable
         // backend shape supersedes that path and keeps the same
         // RemoteRouter assertion for the non-co-owned destination.
@@ -7667,7 +8440,7 @@ mod plan202_routing_tests {
         assert!(manager.has_router_delivery());
 
         // The non-co-owned destination now classifies as `RemoteRouter`.
-        // Plan 202 §10: `unknown_peer` must no longer be the expected
+        // `Unknown_peer` must no longer be the expected
         // success condition for a valid reachable independent destination.
         let decision = manager.routing_decision_for(&peer_hash(0xAA));
         assert_eq!(
@@ -7868,8 +8641,8 @@ mod plan202_routing_tests {
             .expect("manager builds"),
         );
         // Before `prepare`, the manager owns no committed runtimes,
-        // so the co-owned hash set must be empty (Plan 202 §10:
-        // nothing is co-owned until the manager commits a runtime).
+        // so the co-owned hash set must be empty:
+        // nothing is co-owned until the manager commits a runtime.
         assert!(manager.co_owned_destination_hashes().is_empty());
 
         let _runtimes = manager.prepare().await.expect("prepare");
@@ -7984,10 +8757,7 @@ mod plan294_addressbook_resolution_tests {
 
     fn active_handle(dir: &Path) -> crate::addressbook::SharedAddressBook {
         let manager = crate::addressbook::AddressBookManager::activate(
-            crate::addressbook::AddressBookSubsystemConfig {
-                enabled: true,
-                state_dir: dir.join("addressbook"),
-            },
+            crate::addressbook::AddressBookSubsystemConfig::bare(true, dir.join("addressbook")),
         );
         assert!(manager.is_active());
         manager
@@ -8235,6 +9005,7 @@ mod plan206_remote_composition_tests {
             sequence: 0,
             send_stream_id: 2,
             receive_stream_id: 1,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         let outcome = manager
             .route_outbound_remote_request(
@@ -8259,7 +9030,7 @@ mod plan206_remote_composition_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn plan206_inbound_owner_registration_is_atomic_and_fails_closed_on_duplicate() {
-        // Plan 206 §9 — the inbound-owner table is atomic per
+        // The inbound-owner table is atomic per
         // destination hash. Without a prepared server runtime, the
         // test verifies the bounded hash-set surface through the
         // typed accessor: registering then unregistering with an
@@ -8358,11 +9129,11 @@ mod plan208_remote_route_integration_tests {
         Arc::new(RemoteDestinationBackend::new(coordinator, router_delivery))
     }
 
-    /// Phase G §1 — the production `deliver_outbound` path must NOT
+    /// The production `deliver_outbound` path must NOT
     /// terminate a non-co-owned queued request at the legacy
     /// `unknown_peer` branch when an executable remote backend is
     /// installed. With a real backend, the queue still holds the
-    /// request after `deliver_outbound` returns (Plan 206 §8 — the
+    /// request after `deliver_outbound` returns (the
     /// backend recorded the cache miss) but the sweep itself does
     /// not increment the legacy `unknown_peer` counter; the typed
     /// remote-route helper is invoked first.
@@ -8434,13 +9205,13 @@ mod plan208_remote_route_integration_tests {
         // With no queued requests, the sweep is zero.
         assert_eq!(sweep.delivered, 0);
         assert_eq!(sweep.unknown_peer, 0);
-        // Plan 208 §A — `unknown_peer` must remain zero for a queue
+        // `Unknown_peer` must remain zero for a queue
         // miss; the typed remote route fired first.
         assert_eq!(sweep.delivery_failed, 0);
     }
 
-    /// Phase G §2 — the production `deliver_outbound` path keeps
-    /// the existing Plan 182 local bridge untouched. With no router
+    /// The production `deliver_outbound` path keeps
+    /// the existing local bridge untouched. With no router
     /// backend installed, the sweep returns the zero counters and
     /// never advances the typed remote-route observations.
     #[tokio::test(flavor = "current_thread")]
@@ -8500,13 +9271,13 @@ mod plan208_remote_route_integration_tests {
         assert_eq!(sweep.factory_exhausted, 0);
     }
 
-    /// Phase G §3 — the typed `route_outbound_remote_request`
+    /// The typed `route_outbound_remote_request`
     /// surfaces a typed `RemoteDeliveryError::NotCached` when the
     /// authoritative store does not yet have an LS2 cached for the
     /// request's destination hash. The caller (`deliver_outbound`)
     /// promotes this to the `delivery_failed` counter, not to
     /// `unknown_peer`, so a reachable remote peer never dies at the
-    /// pre-Plan-208 terminal branch.
+    /// legacy terminal branch.
     #[tokio::test(flavor = "current_thread")]
     async fn plan208_route_outbound_remote_request_returns_typed_not_cached() {
         let directory = temp_data_dir("plan208-not-cached");
@@ -8524,6 +9295,7 @@ mod plan208_remote_route_integration_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         // Use a dummy destination id; the helper refuses on the
         // first typed gate (`NotInstalled` for missing bridge) so
@@ -8556,7 +9328,7 @@ mod plan208_remote_route_integration_tests {
         );
     }
 
-    /// Phase G §4 — the production sweep with a queued
+    /// The production sweep with a queued
     /// `TransportSendRequest` and an installed backend must
     /// increment the typed `remote_outbound_requests` /
     /// `remote_outbound_composed` observations only after the
@@ -8629,6 +9401,7 @@ mod plan208_remote_route_integration_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         let _ = manager
             .route_outbound_remote_request(server_dest, &request, 0)
@@ -8649,9 +9422,9 @@ mod plan208_remote_route_integration_tests {
         );
     }
 
-    /// Phase G §5 — `register_inbound_destination_owner` advances
-    /// the inbound-owner table atomically. Plan 208 §E requires the
-    /// owner entry to be retained for the duration of the service
+    /// `register_inbound_destination_owner` advances
+    /// the inbound-owner table atomically. The owner entry must be
+    /// retained for the duration of the service
     /// runtime and to clear when the runtime is replaced / drained.
     #[tokio::test(flavor = "current_thread")]
     async fn plan208_inbound_owner_registration_round_trips() {
@@ -8723,7 +9496,7 @@ mod plan208_remote_route_integration_tests {
         assert!(manager.inbound_destination_owner(&owner_hash).is_none());
     }
 
-    /// Phase G §6 — the inbound dispatch returns the typed
+    /// The inbound dispatch returns the typed
     /// `InboundUnowned` failure for an unknown hash even when an
     /// executable backend is installed. The dispatcher still
     /// advances the typed dispatched counter so the static checker
@@ -8743,10 +9516,10 @@ mod plan208_remote_route_integration_tests {
         assert_eq!(counters.remote_inbound_dispatched, 1);
     }
 
-    /// Phase G §7 — the routing decision for a non-co-owned
+    /// The routing decision for a non-co-owned
     /// destination stays `RemoteRouter` while the executable
     /// backend is installed, and falls back to `RemoteUnresolved`
-    /// after the backend is uninstalled. Plan 208 §A — the routing
+    /// after the backend is uninstalled. The routing
     /// decision must remain the single typed gate the production
     /// sweep consults.
     #[tokio::test(flavor = "current_thread")]
@@ -8755,7 +9528,7 @@ mod plan208_remote_route_integration_tests {
         let manager = empty_manager(directory.path());
         let mut peer = [0_u8; 32];
         peer[0] = 0x33;
-        // No backend → RemoteUnresolved (Plan 202 §10 invariant).
+        // No backend → RemoteUnresolved.
         assert_eq!(
             manager.routing_decision_for(&peer),
             RoutingDecision::RemoteUnresolved
@@ -8780,31 +9553,29 @@ mod plan208_remote_route_integration_tests {
 
 #[cfg(test)]
 mod plan210_real_service_destination_material_tests {
-    //! Plan 210 — M10 real service-destination tunnel material and
+    //! M10 real service-destination tunnel material and
     //! inbound Streaming corrective.
     //!
-    //! The 24 Plan 210 §14 conditions are locked through the
+    //! The 24 conditions are locked through the
     //! following typed manager-level invariants:
     //!
     //! 1. inbound tunnel owner reverse map keyed by receive
-    //!    `TunnelId` (Phase F);
+    //!    `TunnelId`;
     //! 2. duplicate registration fails closed without a
-    //!    replacement subscription (Phase F);
+    //!    replacement subscription;
     //! 3. `unregister_inbound_tunnel_owner` clears the entry
-    //!    atomically (Phase F);
-    //! 4. zero receive tunnel id is rejected (Phase F;
-    //!    Plan 187 invariant);
+    //!    atomically;
+    //! 4. zero receive tunnel id is rejected;
     //! 5. unknown receive tunnel id fails closed and advances the
-    //!    typed `note_inbound_orphan_receive` counter
-    //!    (Phase F §3);
+    //!    typed `note_inbound_orphan_receive` counter;
     //! 6. counted remote compose does not construct a
-    //!    `dummy_outbound_tunnel()` placeholder (Phase E);
+    //!    `dummy_outbound_tunnel()` placeholder;
     //! 7. service LeaseSet lookup is keyed on the explicit
     //!    `reference.destination_hash`, not on a router-identity
-    //!    derivation (Phase C);
+    //!    derivation;
     //! 8. recovered Garlic envelopes dispatch through the
     //!    canonical destination dispatcher + ECIES session
-    //!    manager instead of being silently dropped (Phase G).
+    //!    manager instead of being silently dropped.
 
     use super::*;
     use crate::destination_tunnels::DestinationTunnelCoordinator;
@@ -8925,7 +9696,7 @@ mod plan210_real_service_destination_material_tests {
         Arc::new(RemoteDestinationBackend::new(coordinator, router_delivery))
     }
 
-    /// Plan 210 §14 condition 1 — inbound tunnel owner registration
+    /// Condition 1 — inbound tunnel owner registration
     /// round-trips the typed `TunnelId` ↔ `DestinationId` mapping.
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_tunnel_owner_round_trips() {
@@ -8948,7 +9719,7 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 2 — duplicate registration for the
+    /// Condition 2 — duplicate registration for the
     /// same receive tunnel id fails closed.
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_tunnel_owner_rejects_duplicate() {
@@ -8967,7 +9738,7 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 3 — `unregister_inbound_tunnel_owner`
+    /// Condition 3 — `unregister_inbound_tunnel_owner`
     /// clears the entry atomically.
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_tunnel_owner_unregister_clears() {
@@ -8990,8 +9761,8 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 4 — zero receive tunnel id is
-    /// rejected up-front (Plan 187 forbids zero tunnel ids in
+    /// Condition 4 — zero receive tunnel id is
+    /// rejected up-front (zero tunnel ids are forbidden in
     /// counted rows).
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_tunnel_owner_rejects_zero() {
@@ -9006,7 +9777,7 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 5 — unknown receive tunnel id fails
+    /// Condition 5 — unknown receive tunnel id fails
     /// closed and the helper advances the typed
     /// `note_inbound_orphan_receive` counter so a future
     /// regression never silently swallows stale inbound traffic.
@@ -9028,7 +9799,7 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 6 — the composition helper exposes
+    /// Condition 6 — the composition helper exposes
     /// the real (not placeholder) outbound role. The helper is
     /// implemented in `sam/streams.rs` as
     /// `compose_adapter_send_owned_fields`; the daemon-side
@@ -9062,6 +9833,7 @@ mod plan210_real_service_destination_material_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         let _ = manager
             .route_outbound_remote_request(
@@ -9073,7 +9845,7 @@ mod plan210_real_service_destination_material_tests {
             )
             .await;
         let snapshot_after = capability.counters().await;
-        // Plan 210 §E: with a missing LS2 cache and an empty
+        // With a missing LS2 cache and an empty
         // application payload, the typed helper refuses before any
         // composition runs, so `remote_outbound_composed` must
         // stay at zero. The dummy_outbound_tunnel swap is gone.
@@ -9083,7 +9855,7 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 7 — service LeaseSet lookup is keyed
+    /// Condition 7 — service LeaseSet lookup is keyed
     /// by the explicit `ReferencePeer.destination_hash`, not by a
     /// router-identity derivation. The helper fails closed when the
     /// explicit value is absent; this test asserts the structural
@@ -9111,6 +9883,7 @@ mod plan210_real_service_destination_material_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         let outcome = manager
             .route_outbound_remote_request(
@@ -9135,11 +9908,11 @@ mod plan210_real_service_destination_material_tests {
         );
     }
 
-    /// Plan 210 §14 condition 8 — the inbound tunnel owner
+    /// Condition 8 — the inbound tunnel owner
     /// registry gains no duplicate owner mappings and the typed
     /// `inbound_tunnel_owner_pairs` accessor reflects a draining
     /// generation correctly. This is the structural foundation for
-    /// Phase G inbound Garlic dispatch without a silent drop.
+    /// Inbound Garlic dispatch without a silent drop.
     #[tokio::test(flavor = "current_thread")]
     async fn plan210_inbound_owner_pairs_reflect_drain() {
         let directory = temp_data_dir("plan210-inbound-owner-pairs");
@@ -9171,10 +9944,10 @@ mod plan210_real_service_destination_material_tests {
 
 #[cfg(test)]
 mod plan212_router_backed_service_destination_tests {
-    //! Plan 212 — M10 router-backed service-Destination material
+    //! M10 router-backed service-Destination material
     //! and canonical inbound Streaming corrective.
     //!
-    //! Locks the Plan 212 §17 conditions 1–25 through
+    //! Locks the 25 conditions through
     //! manager-level unit rows (no network, no external peer):
     //!
     //! 1. install accepts matching Destination identity;
@@ -9200,7 +9973,7 @@ mod plan212_router_backed_service_destination_tests {
     //! 21. SYN-ACK/ACK wakes the outbound driver;
     //! 22. orphan receive id fails closed;
     //! 23. stale drained receive id fails closed;
-    //! 24. local/co-owned Plan 182 path stays green;
+    //! 24. the local/co-owned path stays green;
     //! 25. retained local M10 suites stay green (structural probe).
 
     use super::*;
@@ -9375,6 +10148,54 @@ mod plan212_router_backed_service_destination_tests {
         )
     }
 
+    fn test_router_material_with_inbound_ids(
+        manager: &ServiceTunnelManager,
+        destination_id: DestinationId,
+        creator_id: u32,
+        receive_ids: &[u32],
+        now_ms: u64,
+    ) -> RouterDestinationNetworkState {
+        let (identity, now_seconds) = manager
+            .with_destination_bridge(destination_id, |bridge| {
+                (bridge.identity(), 1_700_000_000_u32)
+            })
+            .expect("bridge must exist");
+        let tunnel_expires = u64::from(now_seconds) + 600;
+        let advertised_expires = u64::from(now_seconds) + 540;
+        let leases: Vec<_> = receive_ids
+            .iter()
+            .enumerate()
+            .map(|(index, receive_id)| {
+                InboundLeaseSource::from_parts(
+                    i2pr_tunnel::pool::TunnelSlot::from_raw(7 + index as u32),
+                    i2pr_proto::Hash::from_bytes([0xD1 + index as u8; 32]),
+                    *receive_id,
+                    tunnel_expires,
+                    advertised_expires,
+                )
+            })
+            .collect();
+        let lease_set2 = build_signed_lease_set2(&identity, &leases, now_seconds)
+            .expect("test LS2 builds from real lease sources");
+        let validated = ValidatedLeaseSet2::from_lease_set2(
+            lease_set2.clone(),
+            Some(identity.id().as_netdb_key()),
+            LeaseSet2ValidationContext::new(now_seconds),
+        )
+        .expect("test LS2 validates");
+        RouterDestinationNetworkState::new(
+            destination_id,
+            DestinationRouting::new(DestinationRoutingConfig::balanced()),
+            EciesSessionManager::new(EciesSessionConfig::balanced()),
+            test_outbound_role(creator_id, now_ms.saturating_add(600_000)),
+            lease_set2,
+            validated,
+            receive_ids.to_vec(),
+            now_ms.saturating_add(600_000),
+            tunnel_expires.saturating_mul(1000),
+        )
+    }
+
     fn test_router_material_with_group_roles(
         manager: &ServiceTunnelManager,
         destination_id: DestinationId,
@@ -9427,7 +10248,41 @@ mod plan212_router_backed_service_destination_tests {
         1_700_000_000_000_u64
     }
 
-    /// Plan 212 §17.1 — install accepts matching identity.
+    /// Install accepts matching identity.
+    /// Peer lease fetch filings are bounded and
+    /// cooled down: first filing accepted, immediate refiling
+    /// suppressed, refiling after cooldown accepted, drain returns
+    /// filed entries.
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_peer_lease_requests_bound_and_cool_down() {
+        let directory = temp_data_dir("plan478-lease-requests");
+        let manager = make_manager_with_one_server(directory.path(), "plan478-lease");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let peer = [0x77u8; 32];
+        assert!(manager.request_peer_lease_lookup(destination_id, peer, 1_000));
+        // Immediate refiling is suppressed (cooldown).
+        assert!(!manager.request_peer_lease_lookup(destination_id, peer, 1_001));
+        // Refiling after cooldown is accepted.
+        assert!(manager.request_peer_lease_lookup(
+            destination_id,
+            peer,
+            1_000 + PEER_LEASE_REQUEST_COOLDOWN_MS + 1
+        ));
+        let drained = manager.take_and_refresh_peer_lease_requests(2_000);
+        assert_eq!(drained, vec![(destination_id, peer)]);
+        // Atomic take-and-refresh leaves the entry fresh, so an
+        // immediate refiling is suppressed (no drain race).
+        assert!(!manager.request_peer_lease_lookup(destination_id, peer, 2_001));
+        assert!(manager.peer_lease_request_fresh(&peer, 2_001));
+        // Refiling after cooldown is accepted.
+        assert!(manager.request_peer_lease_lookup(
+            destination_id,
+            peer,
+            2_000 + PEER_LEASE_REQUEST_COOLDOWN_MS + 1
+        ));
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_install_accepts_matching_identity() {
         let directory = temp_data_dir("plan212-install-ok");
@@ -9444,6 +10299,122 @@ mod plan212_router_backed_service_destination_tests {
             .service_router_network_summary(destination_id)
             .expect("summary exists");
         assert_eq!(summary.inbound_receive_count, 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan474_router_material_and_inbound_owner_publish_as_one_generation() {
+        let directory = temp_data_dir("plan474-owner-generation");
+        let manager = make_manager_with_one_server(directory.path(), "plan474-owner-generation");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let runtime = Arc::clone(&runtimes[0]);
+        let now_ms = test_now_ms();
+
+        let inbound_receive_ids = [0x9611, 0x9612];
+        let material = test_router_material_with_inbound_ids(
+            &manager,
+            destination_id,
+            0x6101,
+            &inbound_receive_ids,
+            now_ms,
+        );
+        manager
+            .install_service_router_material_with_inbound_owners(
+                destination_id,
+                material,
+                Arc::clone(&runtime),
+                &inbound_receive_ids,
+                now_ms,
+            )
+            .expect("material and owner generation installs");
+
+        let summary = manager
+            .service_router_network_summary(destination_id)
+            .expect("summary exists");
+        assert_eq!(summary.inbound_receive_count, 2);
+        assert_eq!(summary.inbound_owner_count, 2);
+        assert!(summary.inbound_owner_registered);
+        assert!(summary.is_complete());
+        assert!(
+            manager
+                .inbound_tunnel_owner(0x9611)
+                .is_some_and(|owner| owner.destination_id == destination_id)
+        );
+        assert!(
+            manager
+                .inbound_tunnel_owner(0x9612)
+                .is_some_and(|owner| owner.destination_id == destination_id)
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan474_mismatched_owner_generation_leaves_no_partial_bridge_or_owner() {
+        let directory = temp_data_dir("plan474-owner-generation-mismatch");
+        let manager =
+            make_manager_with_one_server(directory.path(), "plan474-owner-generation-mismatch");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let material =
+            test_router_material(&manager, destination_id, 0x6101, 0x9611, test_now_ms());
+
+        let result = manager.install_service_router_material_with_inbound_owners(
+            destination_id,
+            material,
+            Arc::clone(&runtimes[0]),
+            &[0x9612],
+            test_now_ms(),
+        );
+
+        assert!(result.is_err());
+        assert!(manager.inbound_tunnel_owner(0x9611).is_none());
+        assert!(manager.inbound_tunnel_owner(0x9612).is_none());
+        assert!(
+            manager
+                .service_router_network_summary(destination_id)
+                .is_none()
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan474_mismatched_replacement_preserves_previous_generation() {
+        let directory = temp_data_dir("plan474-owner-generation-preserved");
+        let manager =
+            make_manager_with_one_server(directory.path(), "plan474-owner-generation-preserved");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let runtime = Arc::clone(&runtimes[0]);
+        let now_ms = test_now_ms();
+        let original = test_router_material(&manager, destination_id, 0x6101, 0x9611, now_ms);
+        manager
+            .install_service_router_material_with_inbound_owners(
+                destination_id,
+                original,
+                Arc::clone(&runtime),
+                &[0x9611],
+                now_ms,
+            )
+            .expect("original generation installs");
+
+        let replacement =
+            test_router_material(&manager, destination_id, 0x6201, 0x9612, now_ms + 1);
+        let result = manager.install_service_router_material_with_inbound_owners(
+            destination_id,
+            replacement,
+            runtime,
+            &[0x9613],
+            now_ms + 1,
+        );
+
+        assert!(result.is_err());
+        let summary = manager
+            .service_router_network_summary(destination_id)
+            .expect("prior generation remains published");
+        assert_eq!(summary.inbound_receive_count, 1);
+        assert_eq!(summary.inbound_owner_count, 1);
+        assert!(summary.is_complete());
+        assert!(manager.inbound_tunnel_owner(0x9611).is_some());
+        assert!(manager.inbound_tunnel_owner(0x9612).is_none());
+        assert!(manager.inbound_tunnel_owner(0x9613).is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -9596,7 +10567,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(unavailable.1.is_empty(), "no stale inbound owner survives");
     }
 
-    /// Plan 212 §17.2 — mismatched identity fails.
+    /// Mismatched identity fails.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_install_rejects_mismatched_identity() {
         let directory = temp_data_dir("plan212-install-mismatch");
@@ -9624,7 +10595,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.3 — duplicate install fails unless replaced.
+    /// Duplicate install fails unless replaced.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_duplicate_install_fails_without_replace() {
         let directory = temp_data_dir("plan212-dup");
@@ -9650,7 +10621,160 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.4 — clear removes router-backed state.
+    /// Pool-advance refresh keeps the owner table
+    /// coherent with the bridge projection. Replacing a receive id
+    /// unregisters the dropped id and registers the added id under
+    /// the same destination runtime; the summary stays complete.
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_refresh_replaces_owner_projection_atomically() {
+        let directory = temp_data_dir("plan478-refresh");
+        let manager = make_manager_with_one_server(directory.path(), "plan478-refresh");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let now_ms = test_now_ms();
+        let material = test_router_material_with_inbound_ids(
+            &manager,
+            destination_id,
+            0x6101,
+            &[0x9611, 0x9612],
+            now_ms,
+        );
+        manager
+            .install_service_router_material_with_inbound_owners(
+                destination_id,
+                material,
+                Arc::clone(&runtimes[0]),
+                &[0x9611, 0x9612],
+                now_ms,
+            )
+            .expect("install");
+        // Pool advances: 0x9611 is replaced by 0x9613 while 0x9612
+        // stays live.
+        manager
+            .refresh_service_router_pool_snapshot_with_owners(
+                destination_id,
+                None,
+                &[0x9612, 0x9613],
+                now_ms.saturating_add(600_000),
+                now_ms,
+            )
+            .expect("refresh");
+        let summary = manager
+            .service_router_network_summary(destination_id)
+            .expect("summary");
+        assert_eq!(summary.inbound_receive_count, 2);
+        assert_eq!(summary.inbound_owner_count, 2);
+        assert!(
+            summary.inbound_owner_registered,
+            "refreshed projection stays fully owned"
+        );
+        assert!(summary.is_complete());
+        assert!(manager.inbound_tunnel_owner(0x9611).is_none());
+        assert!(manager.inbound_tunnel_owner(0x9612).is_some());
+        assert!(manager.inbound_tunnel_owner(0x9613).is_some());
+        let mut pairs = manager.inbound_tunnel_owner_pairs();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            vec![(0x9612, destination_id), (0x9613, destination_id),]
+        );
+    }
+
+    /// Refresh with the identical receive-id set is a
+    /// stable no-op for the owner table: no unregister, no retire,
+    /// bridge projection untouched. The daemon advance loop relies
+    /// on this stability every poll; feeding it creator ids
+    /// instead of local endpoint ids broke exactly this contract
+    /// and deafened all tunneled service inbound.
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_refresh_with_identical_ids_is_stable_noop() {
+        let directory = temp_data_dir("plan478-refresh-stable");
+        let manager = make_manager_with_one_server(directory.path(), "plan478-rs");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let now_ms = test_now_ms();
+        let material = test_router_material_with_inbound_ids(
+            &manager,
+            destination_id,
+            0x6102,
+            &[0x9621, 0x9622],
+            now_ms,
+        );
+        manager
+            .install_service_router_material_with_inbound_owners(
+                destination_id,
+                material,
+                Arc::clone(&runtimes[0]),
+                &[0x9621, 0x9622],
+                now_ms,
+            )
+            .expect("install");
+        manager
+            .refresh_service_router_pool_snapshot_with_owners(
+                destination_id,
+                None,
+                &[0x9621, 0x9622],
+                now_ms.saturating_add(600_000),
+                now_ms,
+            )
+            .expect("refresh");
+        assert!(manager.inbound_tunnel_owner(0x9621).is_some());
+        assert!(manager.inbound_tunnel_owner(0x9622).is_some());
+        assert!(!manager.is_retired_receive_id(0x9621));
+        assert!(!manager.is_retired_receive_id(0x9622));
+        let summary = manager
+            .service_router_network_summary(destination_id)
+            .expect("summary");
+        assert!(summary.inbound_owner_registered);
+    }
+
+    /// A refresh-dropped receive id retires into the
+    /// taxonomy memory, so a later arrival on it reads as a stale
+    /// lease rather than never-known addressing. Direct owner-table
+    /// removal without retiring masked genuine drops as unknown.
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_refresh_drop_retires_the_dropped_id() {
+        let directory = temp_data_dir("plan478-refresh-retire");
+        let manager = make_manager_with_one_server(directory.path(), "plan478-rr");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let destination_id = runtimes[0].destination_id;
+        let now_ms = test_now_ms();
+        let material = test_router_material_with_inbound_ids(
+            &manager,
+            destination_id,
+            0x6103,
+            &[0x9631, 0x9632],
+            now_ms,
+        );
+        manager
+            .install_service_router_material_with_inbound_owners(
+                destination_id,
+                material,
+                Arc::clone(&runtimes[0]),
+                &[0x9631, 0x9632],
+                now_ms,
+            )
+            .expect("install");
+        assert!(!manager.is_retired_receive_id(0x9631));
+        manager
+            .refresh_service_router_pool_snapshot_with_owners(
+                destination_id,
+                None,
+                &[0x9632],
+                now_ms.saturating_add(600_000),
+                now_ms,
+            )
+            .expect("refresh");
+        assert!(manager.inbound_tunnel_owner(0x9631).is_none());
+        assert!(
+            manager.is_retired_receive_id(0x9631),
+            "dropped id retires into taxonomy memory"
+        );
+        assert!(manager.inbound_tunnel_owner(0x9632).is_some());
+        assert!(!manager.is_retired_receive_id(0x9632));
+    }
+
+    /// Clear removes router-backed state.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_clear_removes_router_state() {
         let directory = temp_data_dir("plan212-clear");
@@ -9673,7 +10797,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.5 — expired outbound role is rejected.
+    /// Expired outbound role is rejected.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_expired_material_is_rejected() {
         let directory = temp_data_dir("plan212-expired");
@@ -9728,7 +10852,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.6 — real-material compose refuses missing state.
+    /// Real-material compose refuses missing state.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_compose_refuses_missing_router_state() {
         let directory = temp_data_dir("plan212-compose-missing");
@@ -9743,6 +10867,7 @@ mod plan212_router_backed_service_destination_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         let outcome = manager.with_destination_bridge(destination_id, |bridge| {
             bridge.compose_router_send(&request, 1_700_000_000, test_now_ms())
@@ -9753,7 +10878,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.7 — remote compose never reads fabric material.
+    /// Remote compose never reads fabric material.
     /// Structural: `compose_router_send` exists and
     /// `compose_remote_cells` delegates to it (never to
     /// `compose_adapter_send_owned_fields` for counted traffic).
@@ -9781,6 +10906,7 @@ mod plan212_router_backed_service_destination_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         };
         // No remote LS2 installed in router routing, so the adapter
         // rejects with a lease/selection error — but NOT with the
@@ -9797,7 +10923,7 @@ mod plan212_router_backed_service_destination_tests {
         }
     }
 
-    /// Plan 212 §17.8 — two services hold distinct outbound roles.
+    /// Two services hold distinct outbound roles.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_two_services_hold_distinct_outbound_roles() {
         let directory = temp_data_dir("plan212-two-ob");
@@ -9895,7 +11021,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(manager.has_service_router_material(second_id, now_ms));
     }
 
-    /// Plan 212 §17.9 — two services hold distinct receive ids.
+    /// Two services hold distinct receive ids.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_two_services_hold_distinct_receive_ids() {
         let directory = temp_data_dir("plan212-two-ib");
@@ -9992,7 +11118,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(second_ids, Some(vec![0x9632]));
     }
 
-    /// Plan 212 §17.10 — receive-id registration follows installed
+    /// Receive-id registration follows installed
     /// material.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_receive_registration_follows_material() {
@@ -10020,7 +11146,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(pairs[0].0, 0x9641);
     }
 
-    /// Plan 212 §17.11 — unregister on replacement removes stale ids.
+    /// Unregister on replacement removes stale ids.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_unregister_on_replacement_removes_stale() {
         let directory = temp_data_dir("plan212-replace-unreg");
@@ -10053,7 +11179,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(manager.inbound_tunnel_owner(0x9651).is_none());
     }
 
-    /// Plan 212 §17.12 — router bootstrap requires no application
+    /// Router bootstrap requires no application
     /// hash. Structural: `ReferencePeer` carries only router
     /// transport metadata; per-service lookup derives from specs.
     #[test]
@@ -10067,7 +11193,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(peer.endpoint.ip().is_loopback());
     }
 
-    /// Plan 212 §17.13 — HTTP + IRC resolve to two distinct hashes.
+    /// HTTP + IRC resolve to two distinct hashes.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_http_and_irc_resolve_distinct_hashes() {
         let directory = temp_data_dir("plan212-two-targets");
@@ -10097,7 +11223,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_ne!(http_hash, irc_hash);
     }
 
-    /// Plan 212 §17.14 — lookup uses the actual service target hash
+    /// Lookup uses the actual service target hash
     /// (never the router hash, never the first-service hash for all
     /// services). Structural: distinct refs resolve distinctly.
     #[tokio::test(flavor = "current_thread")]
@@ -10137,7 +11263,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_ne!(http_key, irc_key);
     }
 
-    /// Plan 212 §17.15 — server LS2 builds from real
+    /// Server LS2 builds from real
     /// `InboundLeaseSource` values.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_server_ls2_built_from_real_lease_sources() {
@@ -10158,7 +11284,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(ls2.leases().len(), 1);
     }
 
-    /// Plan 212 §17.16 — publication cannot run with fabric leases.
+    /// Publication cannot run with fabric leases.
     /// Structural: without router-backed state no publication LS2
     /// exists; the publish path fails closed.
     #[tokio::test(flavor = "current_thread")]
@@ -10175,7 +11301,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.17 — Garlic auth without payload never
+    /// Garlic auth without payload never
     /// increments dispatched. Structural: missing router state
     /// fails before any counter could advance.
     #[tokio::test(flavor = "current_thread")]
@@ -10190,6 +11316,7 @@ mod plan212_router_backed_service_destination_tests {
                 1_700_000_000,
                 test_now_ms(),
                 false,
+                false,
             )
         });
         assert!(
@@ -10198,7 +11325,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.18 — one accepted payload increments exactly
+    /// One accepted payload increments exactly
     /// once. Structural: the report type carries
     /// `streaming_packets_accepted`; the manager wrapper wakes the
     /// driver only when `> 0`. Full ECIES acceptance is proven in
@@ -10213,6 +11340,8 @@ mod plan212_router_backed_service_destination_tests {
             streaming_packets_accepted: 1,
             streaming_rejected: 0,
             datagrams_accepted: 0,
+            synack_observed: 0,
+            synack_accepted: 0,
         };
         assert!(report.streaming_packets_accepted == 1);
         assert!(report.garlic_authenticated);
@@ -10220,7 +11349,7 @@ mod plan212_router_backed_service_destination_tests {
         // `note_inbound_dispatched` on this exact condition.
     }
 
-    /// Plan 212 §17.19 — multiple cloves drain (not only first).
+    /// Multiple cloves drain (not only first).
     /// Structural: the drain loop calls `pop_payload` repeatedly;
     /// the report counts every dequeued payload.
     #[test]
@@ -10233,6 +11362,8 @@ mod plan212_router_backed_service_destination_tests {
             streaming_packets_accepted: 2,
             streaming_rejected: 1,
             datagrams_accepted: 0,
+            synack_observed: 0,
+            synack_accepted: 0,
         };
         assert_eq!(report.payloads_dequeued, 3);
         assert_eq!(
@@ -10241,7 +11372,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 212 §17.20 — receive targets the canonical service
+    /// Receive targets the canonical service
     /// manager. Structural: the bridge owns one canonical
     /// `streaming` manager used by both the application pump and
     /// the router inbound path (no mirror, no test queue).
@@ -10257,7 +11388,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(before.is_some(), "canonical manager readable");
     }
 
-    /// Plan 212 §17.21 — SYN-ACK/ACK wakes the outbound driver.
+    /// SYN-ACK/ACK wakes the outbound driver.
     /// Structural: `dispatch_router_inbound_to_canonical_streaming`
     /// notifies the outbound signal when `accepted > 0`; with no
     /// router state the wake path is unreachable (fail-closed).
@@ -10281,7 +11412,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(outcome.is_err(), "missing state fails before wake");
     }
 
-    /// Plan 212 §17.22 — orphan receive id fails closed.
+    /// Orphan receive id fails closed.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_orphan_receive_fails_closed() {
         let directory = temp_data_dir("plan212-orphan");
@@ -10292,7 +11423,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(manager.inbound_orphan_receives(), 1);
     }
 
-    /// Plan 212 §17.23 — stale drained receive id fails closed.
+    /// Stale drained receive id fails closed.
     #[tokio::test(flavor = "current_thread")]
     async fn plan212_stale_drained_receive_fails_closed() {
         let directory = temp_data_dir("plan212-stale");
@@ -10309,7 +11440,133 @@ mod plan212_router_backed_service_destination_tests {
         assert!(count >= 1);
     }
 
-    /// Plan 212 §17.24 — local/co-owned Plan 182 path stays green.
+    /// Below-bridge arrival mirrors accumulate
+    /// independently and the snapshot reads them back in order.
+    /// Structural: each note path moves exactly one counter, so a
+    /// CONNECT timeout can tell "nothing arrived" (all zero) from
+    /// "arrived but never reached a service runtime".
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_inbound_arrival_mirrors_accumulate() {
+        let directory = temp_data_dir("plan478-arrival");
+        let manager = empty_manager(directory.path());
+        assert_eq!(manager.inbound_arrival_totals(), (0, 0, 0, 0, 0));
+        // TunnelData observed but dispatch-rejected: received moves,
+        // cells accepted does not.
+        assert_eq!(manager.note_inbound_tunnel_data_received(), 1);
+        assert_eq!(manager.note_inbound_tunnel_data_received(), 2);
+        assert_eq!(manager.inbound_arrival_totals(), (2, 0, 0, 0, 0));
+        // One cell accepted, one owner match, one owner miss, one
+        // direct garlic: each moves only its own counter.
+        assert_eq!(manager.note_inbound_tunnel_data_cell_accepted(), 1);
+        assert_eq!(manager.note_inbound_garlic_owner_match(), 1);
+        assert_eq!(manager.note_inbound_garlic_owner_miss(), 1);
+        assert_eq!(manager.note_inbound_direct_garlic_received(), 1);
+        assert_eq!(manager.inbound_arrival_totals(), (2, 1, 1, 1, 1));
+        // The legacy orphan counter is untouched by the mirrors.
+        assert_eq!(manager.inbound_orphan_receives(), 0);
+    }
+
+    /// Owner-miss taxonomy: each class moves only its own
+    /// counter alongside the aggregate, so the classes always sum to
+    /// the aggregate; retired memory round-trips register →
+    /// unregister → retired, clears on re-register, and stays
+    /// bounded. Structural: no id material is logged or exported.
+    #[tokio::test(flavor = "current_thread")]
+    async fn plan478_owner_miss_taxonomy_sums_and_retired_memory_is_bounded() {
+        let directory = temp_data_dir("plan478-miss-taxonomy");
+        let manager = empty_manager(directory.path());
+        assert_eq!(manager.inbound_owner_miss_taxonomy_totals(), (0, 0, 0, 0));
+        assert_eq!(
+            manager.note_inbound_garlic_owner_miss_class(InboundOwnerMissClass::ServiceUnowned),
+            1
+        );
+        assert_eq!(
+            manager.note_inbound_garlic_owner_miss_class(InboundOwnerMissClass::ExploratoryKnown),
+            1
+        );
+        assert_eq!(
+            manager.note_inbound_garlic_owner_miss_class(InboundOwnerMissClass::RetiredService),
+            1
+        );
+        assert_eq!(
+            manager.note_inbound_garlic_owner_miss_class(InboundOwnerMissClass::RetiredService),
+            2
+        );
+        assert_eq!(manager.inbound_owner_miss_taxonomy_totals(), (1, 1, 2, 0));
+        // The legacy aggregate tracks every classed miss.
+        assert_eq!(manager.inbound_arrival_totals().3, 4);
+
+        let directory = temp_data_dir("plan478-retired");
+        let manager = make_manager_with_one_server(directory.path(), "plan478-r");
+        let runtimes = manager.prepare().await.expect("prepare");
+        let runtime = Arc::clone(&runtimes[0]);
+        assert!(!manager.is_retired_receive_id(0xA11CE));
+        manager
+            .register_inbound_tunnel_owner(0xA11CE, Arc::clone(&runtime))
+            .expect("register");
+        assert!(!manager.is_retired_receive_id(0xA11CE));
+        let _ = manager.unregister_inbound_tunnel_owner(0xA11CE);
+        assert!(manager.is_retired_receive_id(0xA11CE));
+        // Re-registration clears the memory: the id is live again.
+        manager
+            .register_inbound_tunnel_owner(0xA11CE, Arc::clone(&runtime))
+            .expect("re-register");
+        assert!(!manager.is_retired_receive_id(0xA11CE));
+        let _ = manager.unregister_inbound_tunnel_owner(0xA11CE);
+        // The memory is capped, oldest evicted first.
+        for id in 0..(super::MAX_RETIRED_RECEIVE_IDS as u32 + 10) {
+            manager.record_retired_receive_id(id);
+        }
+        assert!(!manager.is_retired_receive_id(0));
+        assert!(manager.is_retired_receive_id(super::MAX_RETIRED_RECEIVE_IDS as u32 + 9));
+    }
+
+    /// Miss classifier: retired wins, then a live
+    /// destination-role binding without an owner (divergence alarm),
+    /// then the exploratory pool, then unknown; all eight input
+    /// combinations map exactly once. Inversion probe: swapping any
+    /// two arms fails this test (probe reverted, zero markers).
+    #[test]
+    fn plan478_owner_miss_classify_covers_all_inputs() {
+        use super::InboundOwnerMissClass;
+        // Retired memory is authoritative for previously-owned ids.
+        assert_eq!(
+            InboundOwnerMissClass::classify(true, true, true),
+            InboundOwnerMissClass::RetiredService
+        );
+        assert_eq!(
+            InboundOwnerMissClass::classify(true, false, true),
+            InboundOwnerMissClass::RetiredService
+        );
+        assert_eq!(
+            InboundOwnerMissClass::classify(false, true, true),
+            InboundOwnerMissClass::RetiredService
+        );
+        assert_eq!(
+            InboundOwnerMissClass::classify(false, false, true),
+            InboundOwnerMissClass::RetiredService
+        );
+        // A live destination role without an owner is divergence.
+        assert_eq!(
+            InboundOwnerMissClass::classify(true, true, false),
+            InboundOwnerMissClass::ServiceUnowned
+        );
+        assert_eq!(
+            InboundOwnerMissClass::classify(true, false, false),
+            InboundOwnerMissClass::ServiceUnowned
+        );
+        // Otherwise the exploratory pool, otherwise unknown.
+        assert_eq!(
+            InboundOwnerMissClass::classify(false, true, false),
+            InboundOwnerMissClass::ExploratoryKnown
+        );
+        assert_eq!(
+            InboundOwnerMissClass::classify(false, false, false),
+            InboundOwnerMissClass::Unknown
+        );
+    }
+
+    /// The local/co-owned path stays green.
     /// Structural: without router state the bridge still offers
     /// the local fabric compose helper for co-owned traffic.
     #[tokio::test(flavor = "current_thread")]
@@ -10330,7 +11587,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(has_local, Some(true));
     }
 
-    /// Plan 212 §17.25 — retained local M10 suites stay green.
+    /// Retained local M10 suites stay green.
     /// Structural probe: the manager builds + prepares a server
     /// runtime without router state (local product untouched).
     #[tokio::test(flavor = "current_thread")]
@@ -10342,7 +11599,7 @@ mod plan212_router_backed_service_destination_tests {
         assert!(manager.inbound_tunnel_owner_pairs().is_empty());
     }
 
-    /// Plan 213 §C1 — the public service-Destination accessor
+    /// The public service-Destination accessor
     /// returns hash/b32/base64 of the same identity. The base64
     /// decodes to the canonical public encoding whose SHA-256 is
     /// the returned hash, and the b32 label re-parses to that same
@@ -10371,7 +11628,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(*reparsed.hash().expect("hash").as_bytes(), identity_hash);
     }
 
-    /// Plan 213 §C1 — the accessor never exposes private material.
+    /// The accessor never exposes private material.
     /// The decoded public encoding is bounded to the public
     /// identity size (a private export would carry the signing
     /// seed + static secret on top), and the stored private seed
@@ -10417,7 +11674,7 @@ mod plan212_router_backed_service_destination_tests {
             .any(|window| window == needle)
     }
 
-    /// Plan 213 §A — the qualification driver addresses the
+    /// The qualification driver addresses the
     /// GenericClient spec with full configured destination
     /// material (not a bare b32 hash): only the
     /// `ConfiguredDestination` shape resolves to a
@@ -10446,7 +11703,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 213 §C — the bridge-level sender mirror starts empty: a
+    /// The bridge-level sender mirror starts empty: a
     /// hash the authenticated inbound path never installed resolves
     /// to `None` so the production remote route still fails closed
     /// with `NotCached`.
@@ -10474,7 +11731,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 213 §C — a validated remote LeaseSet2 installed through
+    /// A validated remote LeaseSet2 installed through
     /// the router-backed inbound seam is visible through the
     /// bridge-level mirror, so the production remote route answers
     /// a just-authenticated peer without a second lookup
@@ -10532,7 +11789,7 @@ mod plan212_router_backed_service_destination_tests {
         assert_eq!(hit.key(), key, "mirror must return the installed record");
     }
 
-    /// Plan 214 §C — the typed remote-mirror resolution seam starts
+    /// The typed remote-mirror resolution seam starts
     /// empty: a hash the bridge mirror never installed resolves to
     /// `None` so the HTTP/SOCKS/IRC executors surface a typed
     /// failure instead of a local fallback.
@@ -10555,7 +11812,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 214 §C — a validated remote LeaseSet2 installed through
+    /// A validated remote LeaseSet2 installed through
     /// the router-backed inbound seam resolves through the typed
     /// seam with keys taken exclusively from the validated record
     /// (signing key from the record Destination, static key from
@@ -10644,7 +11901,7 @@ mod plan212_router_backed_service_destination_tests {
         );
     }
 
-    /// Plan 214 §C — resolving for a service destination the
+    /// Resolving for a service destination the
     /// manager never provisioned returns `None` (fail-closed: no
     /// cross-service mirror read, no local fallback).
     #[tokio::test(flavor = "current_thread")]
@@ -10682,12 +11939,13 @@ mod plan296_sweep_policy_tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
         }
     }
 
     #[test]
     fn grouping_preserves_global_order() {
-        // Plan 296: consecutive same-remote requests form runs;
+        // Consecutive same-remote requests form runs;
         // every request belongs to exactly one group.
         let a = [0xA1; 32];
         let b = [0xB2; 32];
@@ -10779,7 +12037,7 @@ mod plan296_sweep_policy_tests {
         )
     }
 
-    /// Plan 296: the sweep reads the committed reply-bundling flag
+    /// The sweep reads the committed reply-bundling flag
     /// per destination; unknown destinations default off.
     #[tokio::test(flavor = "current_thread")]
     async fn reply_bundling_flag_reads_committed_spec() {
@@ -10807,7 +12065,7 @@ mod plan296_sweep_policy_tests {
         assert!(!manager.reply_bundling_for_destination(foreign));
     }
 
-    /// Plan 296: multihomed dial targets rotate per connection while
+    /// Multihomed dial targets rotate per connection while
     /// legacy specs always resolve the staged first target.
     #[tokio::test(flavor = "current_thread")]
     async fn dial_targets_rotate_for_multihomed_specs() {

@@ -1,6 +1,6 @@
 //! Plans 369/374 — `i2pr-appd`, the trusted managed-application runtime manager.
 //!
-//! This crate is a **separate runtime trust zone** (Plan 369 §6). It may depend
+//! This crate is a **separate runtime trust zone**. It may depend
 //! on the managed-app contracts and on reviewed process/async primitives. It
 //! must not depend on `i2pr-daemon`, `i2pr-runtime`, `i2pr-client`, `i2pr-api`,
 //! `i2pr-i2pcontrol`, NetDB, tunnel, or transport crates, and it owns no router
@@ -13,7 +13,7 @@
 //!   decode one from wire bytes;
 //! - [`catalog`]: the trusted source of that authority, backed by validated
 //!   offline policy and reverified installed packages in production;
-//! - [`manager_link`]: the manager side of the Plan 368 private protocol;
+//! - [`manager_link`]: the manager side of the private protocol;
 //! - [`apphost_launch`]: process lifecycle for `i2pr-apphost` children;
 //! - [`runtime`]: the bounded instance registry and launch pipeline;
 //! - [`session`]: managed-app v1 for one application, and the mapping of its
@@ -23,7 +23,7 @@
 //! # The direction of the manager protocol
 //!
 //! The two control vocabularies are disjoint by direction, and getting it wrong
-//! is a protocol failure rather than a mis-parse. WP2 decoded inbound frames with
+//! is a protocol failure rather than a mis-parse. Decoding inbound frames with
 //! the *outbound* vocabulary while its test peer also sent outbound-vocabulary
 //! frames, so the test asserted the inverted contract and the two mistakes
 //! cancelled. [`manager_link`] decodes inbound frames as daemon-to-manager, and
@@ -131,7 +131,7 @@ pub enum AppdError {
     InvalidTransition(&'static str, &'static str),
 }
 
-/// The lifecycle states Plan 369 §C defines.
+/// The managed-app lifecycle states.
 ///
 /// The manager itself occupies `Starting`, `ConnectedToRouter`, `Idle`, and
 /// `Closed`. `Launching`, `AwaitingHello`, `Running`, and `Stopping` belong to a
@@ -166,7 +166,7 @@ impl AppdState {
     }
 }
 
-/// Plan 369 §C state machine. Invalid transitions fail closed.
+/// State machine. Invalid transitions fail closed.
 pub fn transition(from: AppdState, to: AppdState) -> Result<AppdState, AppdError> {
     let legal = matches!(
         (from, to),

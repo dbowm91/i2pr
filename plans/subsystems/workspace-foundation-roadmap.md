@@ -112,6 +112,8 @@ product-path defect that outlived them.
 | 365 | passed | invariant — CI workflow validity guard | plans/closure/workspace-foundation/365-status.md (`passed-workflow-validity-now-checked-in-the-routine-floor`) |
 | 366 | passed | invariant corrective — console rule 2 scanned 1 of 13 files | plans/closure/workspace-foundation/366-status.md (`passed-rule-2-now-scans-all-13-console-files`) |
 | 367 | passed | documentation corrective — eleven stale claims after Plans 360–366 | plans/closure/workspace-foundation/367-status.md (`passed-eleven-stale-claims-corrected-with-closure-and-audit-snapshots-untouched`) |
+| 555 | passed | infrastructure — green advisory gate, installable artifact, operator health surface | plans/closure/workspace-foundation/555-status.md (`passed-advisory-gate-green-by-real-bumps-packaging-and-offline-health-surface`) |
+| 556 | passed | decision — production posture ADR + capability snapshot re-baseline | plans/closure/workspace-foundation/556-status.md (`passed-production-posture-decided-snapshot-re-baselined-and-registry-drift-guard-landed`) |
 | 372 | passed | invariant — provision the CI guard's own dependency; make inventory drift fail closed | plans/closure/workspace-foundation/372-status.md (`passed-ci-guard-dependencies-provisioned-and-inventory-drift-now-fails-closed`) |
 
 **Plan 372 extends the same theme one level further up.** The Plan 365 guard was

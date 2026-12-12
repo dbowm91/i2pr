@@ -1,0 +1,75 @@
+# i2pr example configuration (Plan 555).
+#
+# This file is the router's **default posture written out**: every listener is
+# disabled, every bind address is loopback, and no network traffic is possible
+# until an operator opts in. `scripts/check-packaging-boundary.py` scans it on
+# every floor run, and `crates/i2pr-daemon/tests/packaging_smoke.rs` parses it
+# with the daemon's own loader.
+#
+# Install procedure: docs/operations/install-and-upgrade.md
+
+schema_version = 1
+
+[router]
+# The data directory owns the router identity and the NetDB. It must be
+# readable only by the service user: identity material lives there.
+data_dir = "/var/lib/i2pr"
+
+[netdb]
+enabled = true
+
+[reseed]
+# Reseed is opt-in. Enabling it requires at least TWO distinct HTTPS
+# authorities, each serving `.../i2pseeds.su3?netid=2`, and one pinned DER
+# signer certificate per authority (see anchors/README.md).
+#
+# enabled = true
+# max_sources = 4
+# max_su3_bytes = 8388608
+#
+# [[reseed.sources]]
+# url = "https://reseed.example.invalid/i2pseeds.su3?netid=2"
+# signer_id = "reseed.example.invalid"
+# certificate_path = "/etc/i2pr/anchors/reseed.example.invalid.der"
+enabled = false
+
+[ssu2]
+# The UDP transport is opt-in and loopback by default. Removing either bind
+# literal disables that socket.
+#
+# enabled = true
+# port = 0
+bind_ipv4 = "127.0.0.1"
+bind_ipv6 = "::1"
+enabled = false
+
+[transport.ntcp2]
+# NTCP2 is opt-in, non-advertised and experimental. The controlled profile is
+# loopback-only; the private-LAN profile requires an RFC1918 literal and is a
+# separate qualification lane. See specs/CONFORMANCE.md for the recorded
+# posture before enabling it.
+enabled = false
+bind_address = "127.0.0.1"
+
+[sam]
+# SAM is loopback-only and disabled by default. Non-loopback values are
+# rejected at parse time.
+enabled = false
+bind_address = "127.0.0.1"
+
+[i2cp]
+enabled = false
+bind_address = "127.0.0.1"
+
+[i2pcontrol]
+# A loopback listener still requires a password; it is never empty by default.
+enabled = false
+bind_address = "127.0.0.1"
+
+[console]
+# The read-only console. A non-loopback bind is rejected at parse time.
+enabled = false
+bind_address = "127.0.0.1"
+
+[service_tunnels]
+enabled = false

@@ -1,4 +1,4 @@
-//! Plan 119 Phase H integration tests: validated LeaseSet2 store
+//! Phase H integration tests: validated LeaseSet2 store
 //! round-trip, freshness, replacement, capacity, and the
 //! routerinfo/leaseset capacity-isolation invariant.
 

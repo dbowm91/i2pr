@@ -1,4 +1,4 @@
-//! Plan 178 typed IRC errors.
+//! Typed IRC errors.
 //!
 //! All errors are structural and carry no socket handles, no
 //! private application bytes, no hostnames or nicknames. They are
@@ -99,7 +99,7 @@ impl IrcError {
     }
 }
 
-/// Central hard ceilings for the Plan 178 IRC parser.
+/// Central hard ceilings for the IRC parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IrcLimits {
     /// Maximum bytes for one core (non-tag) message portion
@@ -125,7 +125,7 @@ pub struct IrcLimits {
 }
 
 impl IrcLimits {
-    /// Plan 178 conservative defaults compatible with modern
+    /// Conservative defaults compatible with modern
     /// IRC clients and IRCv3-capable servers.
     pub fn defaults() -> Self {
         Self {

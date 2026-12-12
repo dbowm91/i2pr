@@ -8,7 +8,7 @@
 //! the specification's `I2P_Red25519H(x)` domain on both hashes.
 //!
 //! These rows pin the resulting *symmetric* incompatibility with no external build, so the
-//! classification in ADR 0005 and the Plan 335 closure record cannot silently rot into a claim
+//! classification in ADR 0005 and the closure record cannot silently rot into a claim
 //! that the references merely "do not implement the domain". They implement the domain fully —
 //! blinding, alpha derivation, the storage key, and the ELS2 framing all agree. Only the
 //! transcript differs.

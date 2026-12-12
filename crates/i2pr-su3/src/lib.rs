@@ -7,9 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-use sad_rsa::pkcs1v15::{Signature, VerifyingKey};
-use sad_rsa::sha2::Sha512;
-use sad_rsa::signature::Verifier;
 use thiserror::Error;
 
 pub const DEFAULT_MAX_SU3_BYTES: usize = 8 * 1024 * 1024;
@@ -292,6 +289,22 @@ pub fn parse(input: &[u8], limits: Su3Limits) -> Result<Su3Header, Su3Error> {
     })
 }
 
+/// SU3 signature type 6 is PKCS#1 v1.5 over the raw SHA-512 digest of the
+/// header and content. The signed encoding has no DigestInfo prefix:
+/// the signer hashes that byte range and signs the digest itself.
+pub fn sign_rsa_sha512(
+    private_key: &sad_rsa::RsaPrivateKey,
+    signed_bytes: &[u8],
+) -> Result<Vec<u8>, Su3Error> {
+    use sad_rsa::sha2::Digest as _;
+    use sad_rsa::traits::SignatureScheme as _;
+    let digest = sad_rsa::sha2::Sha512::digest(signed_bytes);
+    // PKCS#1 v1.5 signing of a digest is deterministic. Blinding is unused.
+    sad_rsa::Pkcs1v15Sign::new_unprefixed()
+        .sign(None::<&mut UnusedSignatureRng>, private_key, &digest)
+        .map_err(|_| Su3Error::InvalidSignature)
+}
+
 /// Verifies the currently supported SU3 RSA-SHA512 signature type (6)
 /// over the exact header and content bytes.
 pub fn verify_rsa_sha512(
@@ -325,6 +338,7 @@ pub fn verify_rsa_sha512(
     if signature.len() != signer.modulus.len() {
         return Err(Su3Error::SignatureLength);
     }
+    let signed = header.signed_bytes(input)?;
     let modulus_bits = u32::try_from(signer.modulus.len())
         .ok()
         .and_then(|length| length.checked_mul(8))
@@ -339,11 +353,53 @@ pub fn verify_rsa_sha512(
         .map_err(|_| Su3Error::InvalidSignature)?;
     let public_key =
         sad_rsa::RsaPublicKey::new(modulus, exponent).map_err(|_| Su3Error::InvalidSignature)?;
-    let signature = Signature::try_from(signature).map_err(|_| Su3Error::InvalidSignature)?;
-    VerifyingKey::<Sha512>::new(public_key)
-        .verify(header.signed_bytes(input)?, &signature)
+    verify_unprefixed_pkcs1(&public_key, signed, signature)
+}
+
+fn verify_unprefixed_pkcs1(
+    public_key: &sad_rsa::RsaPublicKey,
+    signed_bytes: &[u8],
+    signature: &[u8],
+) -> Result<(), Su3Error> {
+    use sad_rsa::sha2::Digest as _;
+    use sad_rsa::traits::SignatureScheme as _;
+    let digest = sad_rsa::sha2::Sha512::digest(signed_bytes);
+    sad_rsa::Pkcs1v15Sign::new_unprefixed()
+        .verify(public_key, &digest, signature)
         .map_err(|_| Su3Error::InvalidSignature)
 }
+
+/// Type parameter for a deterministic PKCS#1 signature. The RNG is never drawn.
+struct UnusedSignatureRng;
+
+#[derive(Debug)]
+struct UnusedSignatureRngError;
+
+impl core::fmt::Display for UnusedSignatureRngError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("SU3 RSA signing does not draw randomness")
+    }
+}
+
+impl core::error::Error for UnusedSignatureRngError {}
+
+impl sad_rsa::rand_core::TryRng for UnusedSignatureRng {
+    type Error = UnusedSignatureRngError;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Err(UnusedSignatureRngError)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Err(UnusedSignatureRngError)
+    }
+
+    fn try_fill_bytes(&mut self, _destination: &mut [u8]) -> Result<(), Self::Error> {
+        Err(UnusedSignatureRngError)
+    }
+}
+
+impl sad_rsa::rand_core::TryCryptoRng for UnusedSignatureRng {}
 
 #[cfg(test)]
 mod tests {

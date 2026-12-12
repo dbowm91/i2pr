@@ -1,4 +1,4 @@
-//! Plan 177 typed SOCKS5 errors.
+//! Typed SOCKS5 errors.
 //!
 //! All errors are structural and carry no socket handles, no private
 //! application bytes, and no hostnames. They are emitted as typed
@@ -12,7 +12,7 @@
 
 use thiserror::Error;
 
-/// Plan 177 §6 reply-code mapping.
+/// Reply-code mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Socks5ReplyCode {
     /// 0x00 success (only emitted after a real Streaming
@@ -96,7 +96,7 @@ pub enum Socks5ErrorKind {
     /// Domain contains NUL/control/whitespace bytes.
     MalformedDomain,
     /// SOCKS4a USERID contains control bytes or exceeds the
-    /// ceiling (Plan 290).
+    /// ceiling.
     MalformedUserid,
     /// Domain fails `.i2p` policy (clearnet, IP literal, localhost,
     /// mixed-suffix, malformed alias, etc).

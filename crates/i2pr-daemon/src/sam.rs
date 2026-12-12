@@ -1,15 +1,15 @@
-//! Plan 137 supervised SAM v3.1 service with loopback and private stream origins.
+//! Supervised SAM v3.1 service with loopback and private stream origins.
 //!
 //! The service is the single composition root for the SAM protocol in
 //! `i2pr`. It owns:
 //!
 //! - the optional loopback [`TcpListener`] admission adapter;
 //! - one [`SamSessionRegistry`] for the SAM session-ID/destination-ID
-//!   map (Plan 137 §7);
+//!   map;
 //! - one router-local [`DestinationRegistry`] for the underlying
-//!   `DestinationRuntime` instances (Plan 120);
+//!   `DestinationRuntime` instances;
 //! - the per-destination [`i2pr_client::streaming::StreamingManager`]
-//!   pool used by the Plan 138 stream path and Plan 139 forward bridge;
+//!   pool used by the stream path and forward bridge;
 //! - the supervised child scope that owns per-connection tasks;
 //! - the shutdown deadline.
 //!
@@ -21,7 +21,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::OnceLock;
@@ -77,13 +77,14 @@ pub mod datagram_udp;
 pub mod fabric;
 pub mod faults;
 pub mod raw_stream;
+pub mod stream_connect;
 pub mod streams;
 pub use fabric::{
     DeliverySweepCounters, LocalDeliveryDegradation, LocalDestinationProduct,
     LocalTransportRequest, SamLocalProductFabric, degrade_to_reason,
 };
 pub use faults::{FaultPacketClass, SamDeliveryFaultCounters, SamDeliveryFaultProfile};
-pub(crate) use raw_stream::RawStreamCleanup;
+pub(crate) use raw_stream::{AcceptDataPhaseBaseline, RawStreamCleanup};
 pub use raw_stream::{
     RawDirection, RawStreamError, RawStreamHandoff, RawStreamHandoffResolved, RawStreamOutcome,
     SamAsyncStream, SamIoStream, run_raw_stream,
@@ -192,7 +193,7 @@ pub enum ForwardBridgeError {
     Cancelled,
 }
 
-struct StreamAttachmentLease {
+pub(super) struct StreamAttachmentLease {
     registry: Arc<SamStreamRegistry>,
     session_id: SamSessionId,
     stream_id: u32,
@@ -200,7 +201,7 @@ struct StreamAttachmentLease {
 }
 
 impl StreamAttachmentLease {
-    fn retain(mut self) {
+    pub(super) fn retain(mut self) {
         self.release_on_drop = false;
     }
 }
@@ -216,7 +217,7 @@ impl Drop for StreamAttachmentLease {
 }
 
 /// One per-destination [`i2pr_client::streaming::StreamingManager`].
-/// Plan 137 creates the manager; Plans 138–139 attach stream and
+/// Creates the manager; Plans 138–139 attach stream and
 /// forwarding lifecycle state to this pool.
 pub struct StreamingPools {
     managers: HashMap<DestinationId, i2pr_client::streaming::StreamingManager>,
@@ -282,6 +283,14 @@ impl Default for StreamingPools {
     }
 }
 
+/// Per-destination SAM driver wake channel: outbound queue drain vs
+/// connection-established waiters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SamDestinationSignalKind {
+    Outbound,
+    Established,
+}
+
 /// The complete state the SAM service exposes to the daemon supervisor.
 #[derive(Debug)]
 pub struct SamServiceState {
@@ -307,12 +316,12 @@ pub struct SamServiceState {
     forwardings: Arc<Mutex<HashMap<SamSessionId, ForwardRegistration>>>,
     next_forward_owner: AtomicU64,
     destination_config: DestinationConfig,
-    /// Plan 147 §8 step 5: per-destination outbound-signal notifications.
+    /// Step 5: per-destination outbound-signal notifications.
     /// `send_data_segment` and `deliver_outbound` notify the entry;
     /// the corresponding per-destination driver task wakes and drains
     /// the outbound queue, polls retransmits, and polls acks.
     outbound_notify: Arc<Mutex<HashMap<DestinationId, Arc<tokio::sync::Notify>>>>,
-    /// Plan 147 §8 step 4: per-destination established-signal
+    /// Step 4: per-destination established-signal
     /// notifications. `execute_stream_connect` and
     /// `execute_stream_accept` `await` on the entry; the per-destination
     /// driver task notifies when it observes `ConnectionState::Established`.
@@ -320,14 +329,26 @@ pub struct SamServiceState {
     /// One explicit cancellation capability per live destination driver.
     /// Session teardown cancels it before removing the bridge.
     destination_drivers: Arc<Mutex<HashMap<DestinationId, CancellationToken>>>,
+    /// Sessions with a live SAM control socket. A socket
+    /// enters the set when its connection state advances to
+    /// `SessionControl` and leaves it when the connection task ends
+    /// (close, error, or raw transition — a raw socket can never
+    /// issue control commands again). The standalone
+    /// last-stream cleanup in `finish_raw_stream` must not reap a
+    /// session whose control socket is still open: the
+    /// zero-attachment gap between sequential streams is ordinary
+    /// session idle, not session end. Leaf mutex: guarded only for
+    /// insert/remove/contains, never held across other locks.
+    /// Counts only; session ids never leave the process in logs.
+    session_control_sockets: Arc<Mutex<HashSet<SamSessionId>>>,
     /// Latest bounded delivery accounting for each live destination.
     delivery_counters: Arc<Mutex<HashMap<DestinationId, DeliverySweepCounters>>>,
-    /// Plan 151 §8 deterministic pre-start delivery fault profile.
+    /// Deterministic pre-start delivery fault profile.
     /// Inert by default; tests install an armed profile before the
     /// listener starts serving. Consulted once per drained delivery
     /// sweep. Never retains payloads, identities, or keys.
     fault_profile: Arc<Mutex<SamDeliveryFaultProfile>>,
-    /// Plan 294 canonical address-book resolver cell. Empty unless
+    /// Canonical address-book resolver cell. Empty unless
     /// the composition root installs the active subsystem's shared
     /// handle; session-registry and Base32 paths always precede it.
     addressbook: Mutex<crate::addressbook::SharedAddressBook>,
@@ -399,6 +420,7 @@ impl SamServiceState {
         let destination_drivers = Arc::new(Mutex::new(HashMap::new()));
         let delivery_counters = Arc::new(Mutex::new(HashMap::new()));
         let fault_profile = Arc::new(Mutex::new(SamDeliveryFaultProfile::disabled()));
+        let session_control_sockets = Arc::new(Mutex::new(HashSet::new()));
         let connection_permits = Arc::new(tokio::sync::Semaphore::new(usize::from(
             config.limits.max_clients,
         )));
@@ -424,11 +446,12 @@ impl SamServiceState {
             destination_drivers,
             delivery_counters,
             fault_profile,
+            session_control_sockets,
             addressbook: Mutex::new(crate::addressbook::SharedAddressBook::new()),
         })
     }
 
-    /// Installs the canonical address-book resolver cell (Plan 294).
+    /// Installs the canonical address-book resolver cell.
     /// The installed clone shares one `Arc` with the subsystem, so
     /// later commits propagate without re-installation.
     pub fn set_addressbook_handle(&self, handle: crate::addressbook::SharedAddressBook) {
@@ -510,31 +533,54 @@ impl SamServiceState {
         Arc::clone(&self.stream_registry)
     }
 
-    /// Returns (or lazily creates) the outbound-signal
-    /// [`tokio::sync::Notify`] associated with the supplied
-    /// destination. The Plan 147 per-destination driver task
-    /// `await`s on this handle; `send_data_segment` and
-    /// `deliver_outbound` call [`Self::notify_outbound_signal`].
-    pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
-        let mut map = self
-            .outbound_notify
-            .lock()
-            .expect("outbound notify map poisoned");
+    /// Returns (or lazily creates) the per-destination
+    /// [`tokio::sync::Notify`] for `kind`.
+    pub(crate) fn signal_for(
+        &self,
+        kind: SamDestinationSignalKind,
+        destination_id: DestinationId,
+    ) -> Arc<tokio::sync::Notify> {
+        let map = match kind {
+            SamDestinationSignalKind::Outbound => &self.outbound_notify,
+            SamDestinationSignalKind::Established => &self.established_notify,
+        };
+        let poisoned = match kind {
+            SamDestinationSignalKind::Outbound => "outbound notify map poisoned",
+            SamDestinationSignalKind::Established => "established notify map poisoned",
+        };
+        let mut map = map.lock().expect(poisoned);
         map.entry(destination_id)
             .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
             .clone()
     }
 
-    /// Wakes any `await`er on the supplied destination's outbound
-    /// signal. Idempotent; safe to call when no driver is registered.
-    pub fn notify_outbound_signal(&self, destination_id: DestinationId) {
-        let notify = self.outbound_signal(destination_id);
+    /// Wakes any `await`er on the supplied destination's signal for
+    /// `kind`. Idempotent; outbound also fans out to the router-network
+    /// product manager when installed.
+    pub(crate) fn notify(&self, kind: SamDestinationSignalKind, destination_id: DestinationId) {
+        let notify = self.signal_for(kind, destination_id);
         notify.notify_one();
-        if let Ok(manager) = self.router_network_manager.lock()
+        if kind == SamDestinationSignalKind::Outbound
+            && let Ok(manager) = self.router_network_manager.lock()
             && let Some(manager) = manager.as_ref()
         {
             manager.notify_outbound_signal(destination_id);
         }
+    }
+
+    /// Returns (or lazily creates) the outbound-signal
+    /// [`tokio::sync::Notify`] associated with the supplied
+    /// destination. The per-destination driver task
+    /// `await`s on this handle; `send_data_segment` and
+    /// `deliver_outbound` call [`Self::notify_outbound_signal`].
+    pub fn outbound_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
+        self.signal_for(SamDestinationSignalKind::Outbound, destination_id)
+    }
+
+    /// Wakes any `await`er on the supplied destination's outbound
+    /// signal. Idempotent; safe to call when no driver is registered.
+    pub fn notify_outbound_signal(&self, destination_id: DestinationId) {
+        self.notify(SamDestinationSignalKind::Outbound, destination_id);
     }
 
     /// Returns (or lazily creates) the established-signal
@@ -542,23 +588,16 @@ impl SamServiceState {
     /// destination. `execute_stream_connect` and
     /// `execute_stream_accept` `await` on this handle while polling
     /// for `ConnectionState::Established`; the per-destination driver
-    /// task calls [`Self::notify_established_signal`] after observing
-    /// the transition.
+    /// task notifies after observing the transition.
     pub fn established_signal(&self, destination_id: DestinationId) -> Arc<tokio::sync::Notify> {
-        let mut map = self
-            .established_notify
-            .lock()
-            .expect("established notify map poisoned");
-        map.entry(destination_id)
-            .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
-            .clone()
+        self.signal_for(SamDestinationSignalKind::Established, destination_id)
     }
 
     /// Looks up a locally-owned peer destination by hash and returns
     /// its public SAM Base64 text. Used by `execute_stream_accept` to
     /// populate the non-silent ACCEPT peer-Destination line; the value
     /// always comes from the peer's `Arc<DestinationIdentity>`
-    /// (Plan 149 §9) so the daemon never fabricates metadata from a
+    /// so the daemon never fabricates metadata from a
     /// request string or a test fixture.
     pub fn local_peer_public_destination(&self, peer_hash: &[u8; 32]) -> Option<String> {
         let handle = self
@@ -577,8 +616,7 @@ impl SamServiceState {
     /// Wakes any `await`er on the supplied destination's established
     /// signal. Idempotent.
     pub fn notify_established_signal(&self, destination_id: DestinationId) {
-        let notify = self.established_signal(destination_id);
-        notify.notify_one();
+        self.notify(SamDestinationSignalKind::Established, destination_id);
     }
 
     /// Removes the per-destination outbound / established signal
@@ -633,7 +671,7 @@ impl SamServiceState {
         }
     }
 
-    /// Installs the Plan 151 §8 deterministic delivery fault profile.
+    /// Installs the deterministic delivery fault profile.
     /// Test-only: call before the listener starts serving. After
     /// startup, behavior-driving interactions must remain SAM TCP
     /// only; tests read back [`Self::fault_counters`] to prove each
@@ -686,7 +724,7 @@ impl SamServiceState {
     /// identity or a strict-decoded imported `SamPrivateDestination`.
     /// The source is consumed so secret material is never cloned.
     ///
-    /// Plan 149 §5: a successful transaction self-composes the entire
+    /// A successful transaction self-composes the entire
     /// localhost STREAM product from protocol commands alone. By the
     /// time this returns `Ok`, the following have been installed
     /// before any caller sees the `SESSION STATUS RESULT=OK` line:
@@ -813,14 +851,22 @@ impl SamServiceState {
             Ok(mut pools) => pools.install(destination_id),
             Err(_) => {
                 drop(product);
-                self.teardown_session(&session_id, destination_id);
+                self.teardown_session(
+                    &session_id,
+                    destination_id,
+                    SessionTeardownCause::CreateRollback,
+                );
                 return Err(SessionCreateError::StreamingPoolsLocked);
             }
         };
         if pool_install.is_err() {
             drop(pool_install);
             drop(product);
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             return Err(SessionCreateError::I2pError);
         }
 
@@ -830,7 +876,11 @@ impl SamServiceState {
         {
             drop(error);
             drop(product);
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             return Err(SessionCreateError::I2pError);
         }
 
@@ -852,7 +902,11 @@ impl SamServiceState {
         let bridge_handle = match self.sam_destinations.lock() {
             Ok(mut destinations) => destinations.install(destination_id, bridge),
             Err(_) => {
-                self.teardown_session(&session_id, destination_id);
+                self.teardown_session(
+                    &session_id,
+                    destination_id,
+                    SessionTeardownCause::CreateRollback,
+                );
                 return Err(SessionCreateError::SamDestinationsLocked);
             }
         };
@@ -862,7 +916,11 @@ impl SamServiceState {
         // failure rolls the bridge and stream state back so we never
         // leave a destination with a bridge but no driver.
         if let Err(_error) = self.spawn_destination_driver(destination_id, children, cancellation) {
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             return Err(SessionCreateError::I2pError);
         }
 
@@ -874,7 +932,11 @@ impl SamServiceState {
         {
             Ok(entry) => entry,
             Err(error) => {
-                self.teardown_session(&session_id, destination_id);
+                self.teardown_session(
+                    &session_id,
+                    destination_id,
+                    SessionTeardownCause::CreateRollback,
+                );
                 return Err(map_registry_error(error));
             }
         };
@@ -987,6 +1049,7 @@ impl SamServiceState {
                 inbound_receive_count = summary.inbound_receive_count,
                 lease_count = summary.lease_count,
                 inbound_owner_registered = summary.inbound_owner_registered,
+                inbound_owner_count = summary.inbound_owner_count,
                 "router-network SAM destination summary incomplete"
             );
             let _ = manager.unregister_router_network_sam_destination(destination_id);
@@ -1042,7 +1105,11 @@ impl SamServiceState {
             })
             .is_err()
         {
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             self.session_registry.rollback_reservation(&reservation);
             return Err(SessionCreateError::I2pError);
         }
@@ -1052,19 +1119,31 @@ impl SamServiceState {
                 .register_session(session_id.clone())
                 .is_err()
         {
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             self.session_registry.rollback_reservation(&reservation);
             return Err(SessionCreateError::I2pError);
         }
         let Some(bridge_handle) = manager.router_network_sam_bridge(destination_id) else {
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             self.session_registry.rollback_reservation(&reservation);
             return Err(SessionCreateError::I2pError);
         };
         if let Ok(mut destinations) = self.sam_destinations.lock() {
             destinations.install_handle(destination_id, bridge_handle);
         } else {
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::CreateRollback,
+            );
             self.session_registry.rollback_reservation(&reservation);
             return Err(SessionCreateError::SamDestinationsLocked);
         }
@@ -1075,7 +1154,11 @@ impl SamServiceState {
         {
             Ok(entry) => entry,
             Err(error) => {
-                self.teardown_session(&session_id, destination_id);
+                self.teardown_session(
+                    &session_id,
+                    destination_id,
+                    SessionTeardownCause::CreateRollback,
+                );
                 return Err(map_registry_error(error));
             }
         };
@@ -1087,21 +1170,106 @@ impl SamServiceState {
             style,
         })
     }
+}
+
+/// Typed cause for a SAM session teardown. Counts only; the
+/// INFO line reports the numeric [`SessionTeardownCause::code`],
+/// never session ids, identities, keys, or payload material.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SessionTeardownCause {
+    /// Session provisioning failed and rolled back. Emits with
+    /// `session_live = 0` unless a live entry already existed
+    /// (e.g. a duplicate-create clobber).
+    CreateRollback,
+    /// The session control socket closed.
+    ControlSocketClosed,
+    /// The last raw stream finished on a standalone session.
+    RawStreamFinished,
+}
+
+impl SessionTeardownCause {
+    /// Stable numeric code for the attribution line: 1 =
+    /// create-rollback, 2 = control-socket-closed, 3 =
+    /// raw-stream-finished.
+    pub const fn code(self) -> u64 {
+        match self {
+            SessionTeardownCause::CreateRollback => 1,
+            SessionTeardownCause::ControlSocketClosed => 2,
+            SessionTeardownCause::RawStreamFinished => 3,
+        }
+    }
+}
+
+impl SamServiceState {
+    /// Records a live SAM control socket for its session (Plan
+    /// 485). Called when a connection state advances to
+    /// `SessionControl`; idempotent (a second SESSION CREATE on the
+    /// same socket is rejected by the state machine, so one socket
+    /// owns at most one session). Counts only; no logging.
+    pub(crate) fn note_control_socket(&self, session_id: &SamSessionId) {
+        if let Ok(mut live) = self.session_control_sockets.lock() {
+            live.insert(session_id.clone());
+        }
+    }
+
+    /// Drops control-socket tracking for a session.
+    /// Called when the owning connection task ends or the state
+    /// leaves `SessionControl`; idempotent. Counts only.
+    pub(crate) fn forget_control_socket(&self, session_id: &SamSessionId) {
+        if let Ok(mut live) = self.session_control_sockets.lock() {
+            live.remove(session_id);
+        }
+    }
+
+    /// Whether the session still owns a live SAM control socket.
+    /// Fail-closed `false` on lock failure. Read by the
+    /// standalone last-stream cleanup so sessions with an open
+    /// control socket survive zero-attachment gaps.
+    pub(crate) fn control_socket_live(&self, session_id: &SamSessionId) -> bool {
+        self.session_control_sockets
+            .lock()
+            .map(|live| live.contains(session_id))
+            .unwrap_or(false)
+    }
 
     /// Tears a session down exactly once. Called from the
     /// control-socket teardown path and from the supervisor shutdown
     /// path. Idempotent.
-    pub fn teardown_session(&self, session_id: &SamSessionId, destination_id: DestinationId) {
+    ///
+    /// Session-lifecycle attribution: every call emits one
+    /// INFO `session_teardown` line with a numeric cause code and
+    /// two 0/1 flags (`session_live` proves a live registry entry
+    /// was removed; `driver_live` proves a driver entry was still
+    /// installed in EITHER the SAM or the service map — the sweep
+    /// driver lives in exactly one per product mode). Unconditional by design — like the torn-down
+    /// close rows, the flags tell a real death (`session_live =
+    /// 1`) apart from a redundant call or a never-live rollback
+    /// (`session_live = 0`). Counts only; no session ids,
+    /// identities, keys, or payload material.
+    ///
+    /// Returns whether a live session entry was removed.
+    pub fn teardown_session(
+        &self,
+        session_id: &SamSessionId,
+        destination_id: DestinationId,
+        cause: SessionTeardownCause,
+    ) -> bool {
         for child_id in self.session_registry.subsession_ids(session_id) {
             self.remove_subsession(session_id, &child_id);
         }
-        if let Ok(mut drivers) = self.destination_drivers.lock()
+        let sam_driver_live = if let Ok(mut drivers) = self.destination_drivers.lock()
             && let Some(driver) = drivers.remove(&destination_id)
         {
             let _ = driver.cancel(i2pr_core::CancellationReason::ParentScope);
-        }
+            1u64
+        } else {
+            0u64
+        };
         self.teardown_forwards_for_session(session_id);
-        let _ = self.session_registry.remove_by_session(session_id);
+        let session_live = match self.session_registry.remove_by_session(session_id) {
+            Ok(Some(_)) => 1u64,
+            _ => 0u64,
+        };
         self.teardown_subsession_streams(session_id, destination_id);
         if let Ok(mut destinations) = self.destination_registry.lock() {
             destinations.remove(&destination_id);
@@ -1109,18 +1277,44 @@ impl SamServiceState {
         if let Ok(mut pools) = self.streaming_pools.lock() {
             pools.remove(&destination_id);
         }
+        // Classify the data phase that just ended,
+        // BEFORE the destination bridge is removed. Once the bridge is
+        // gone every stage counter reads zero by construction, so the
+        // four-stage attribution would be vacuous. The window-based
+        // live receipt cannot cover this case: a stalled data phase
+        // usually ends before the window elapses, and the teardown is
+        // exactly what removes the bridge.
+        self.emit_terminal_data_phase_stall_attribution(destination_id);
         if let Ok(mut bridges) = self.sam_destinations.lock() {
             bridges.remove(destination_id);
         }
         self.drop_destination_signals(destination_id);
+        // Two-recorder union: the sweep driver lives in the
+        // SAM map only in local-only mode and in the service map in
+        // router-network mode, so liveness is presence in EITHER
+        // map. Reading only the SAM map vacuous-zeros the gauge in
+        // production lanes.
+        let mut service_driver_live = 0u64;
         if let Ok(manager) = self.router_network_manager.lock()
             && let Some(manager) = manager.as_ref()
         {
+            if manager.destination_driver_live(destination_id) {
+                service_driver_live = 1;
+            }
             let _ = manager.request_router_network_sam_retirement(destination_id);
         }
         if let Ok(mut counters) = self.delivery_counters.lock() {
             counters.remove(&destination_id);
         }
+        let driver_live = sam_driver_live.max(service_driver_live);
+        info!(
+            cause_code = cause.code(),
+            session_live = session_live,
+            driver_live = driver_live,
+            transition = "session_teardown",
+            "SAM session torn down (counts only)",
+        );
+        session_live == 1
     }
 
     /// Registers a child session on a live PRIMARY without creating another
@@ -1600,10 +1794,10 @@ impl SamServiceState {
         Ok(socket)
     }
 
-    /// Spawns the Plan 147 per-destination runtime driver task for
+    /// Spawns the per-destination runtime driver task for
     /// `destination_id`. The driver wakes on the destination's
     /// outbound-signal [`tokio::sync::Notify`] and drains queued
-    /// `TransportSendRequest`s through the Plan 129 local seam into
+    /// `TransportSendRequest`s through the local seam into
     /// the registered peer bridge (looked up by destination hash via
     /// [`streams::SamDestinations::lookup_by_peer_hash`]). It also
     /// polls the canonical + receiver-mirror `StreamingManager`s for
@@ -1749,7 +1943,7 @@ impl SamServiceState {
     /// Drives one private SAM connection without binding or connecting a
     /// host socket. The caller owns task supervision; admission uses the
     /// same bounded connection ceiling as the loopback listener.
-    #[allow(dead_code)] // The registered Plan 355 gateway is the production caller.
+    #[allow(dead_code)] // The registered gateway is the production caller.
     pub(crate) async fn drive_private_connection(
         self: Arc<Self>,
         stream: SamIoStream,
@@ -1901,14 +2095,14 @@ async fn write_managed_datagram_reply(stream: &mut SamIoStream, payload: &[u8]) 
 }
 
 /// Admission failure for the narrow private SAM connection seam.
-#[allow(dead_code)] // Consumed by the registered Plan 355 gateway.
+#[allow(dead_code)] // Consumed by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PrivateConnectionAdmissionError {
     /// The configured per-service concurrent connection ceiling is full.
     AtCapacity,
 }
 
-#[allow(dead_code)] // ManagedAppPrivate is activated by the registered Plan 355 gateway.
+#[allow(dead_code)] // ManagedAppPrivate is activated by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SamConnectionOrigin {
     Loopback { peer_ip: IpAddr },
@@ -2116,7 +2310,7 @@ impl SessionCreateError {
     }
 }
 
-/// Plan 147 §8: the per-connection transition state produced by
+/// The per-connection transition state produced by
 /// `dispatch_command`. The connection loop reads this and either
 /// continues parsing commands, closes the socket, or hands the socket
 /// off to the raw-mode driver task.
@@ -2131,7 +2325,7 @@ pub enum ConnectionDisposition {
     /// Close the connection without transitioning to raw mode. Any
     /// reply has already been written.
     Close,
-    /// Plan 147 §8: the runtime reports a successful STREAM CONNECT or
+    /// The runtime reports a successful STREAM CONNECT or
     /// STREAM ACCEPT that must transition to raw byte mode. The
     /// connection loop constructs the [`RawStreamHandoff`] from this
     /// payload plus the line reader's buffered bytes, transfers the
@@ -2139,7 +2333,7 @@ pub enum ConnectionDisposition {
     RawTransition(RawTransitionPayload),
 }
 
-/// Plan 147 §8: data the connection loop needs to construct the
+/// Data the connection loop needs to construct the
 /// [`RawStreamHandoff`] when `dispatch_command` reports
 /// `ConnectionDisposition::RawTransition`. The `TcpStream` is not
 /// inside this struct because `dispatch_command` still owns the
@@ -2187,7 +2381,7 @@ async fn handle_connection(
 
     let mut reader = LineReader::new();
     let mut connection_state = ServerConnectionState::AwaitHello;
-    // Plan 147 §8: when `dispatch_command` reports a raw-mode
+    // When `dispatch_command` reports a raw-mode
     // transition the connection loop hands the `TcpStream` over to
     // `run_raw_stream` and exits. The `Vec<u8>` here captures any
     // bytes the `LineReader` buffered past the final command
@@ -2222,6 +2416,7 @@ async fn handle_connection(
                 )
                 .await?;
                 apply_disposition(
+                    &state,
                     disposition,
                     &mut connection_state,
                     &mut pending_raw,
@@ -2260,6 +2455,7 @@ async fn handle_connection(
                     )
                     .await?;
                     apply_disposition(
+                        &state,
                         disposition,
                         &mut connection_state,
                         &mut pending_raw,
@@ -2280,7 +2476,7 @@ async fn handle_connection(
     }
     state.teardown_forward_owner(connection_owner);
 
-    // Plan 147 §8: when this handle_connection loop exits because
+    // When this handle_connection loop exits because
     // the connection transitioned to raw mode, the bridge must
     // stay installed — the dedicated raw-stream driver
     // (`run_raw_stream`) takes ownership of the socket and keeps
@@ -2288,6 +2484,13 @@ async fn handle_connection(
     // Calling `teardown_session` here would `bridges.remove(...)`
     // and orphan the runtime driver, dropping every queued SYN
     // response before it ever reaches the peer.
+    // The owning control socket is gone here in every
+    // case (close, error, or raw transition — a raw socket can
+    // never issue control commands again), so release tracking
+    // before the teardown guard below reads session state.
+    if let ServerConnectionState::SessionControl { session_id, .. } = &connection_state {
+        state.forget_control_socket(session_id);
+    }
     if let ServerConnectionState::SessionControl {
         session_id,
         destination_id,
@@ -2295,13 +2498,17 @@ async fn handle_connection(
     } = &connection_state
         && pending_raw.is_none()
     {
-        state.teardown_session(session_id, *destination_id);
+        state.teardown_session(
+            session_id,
+            *destination_id,
+            SessionTeardownCause::ControlSocketClosed,
+        );
     }
 
-    // Plan 147 §8: on `ConnectionDisposition::RawTransition` the
+    // On `ConnectionDisposition::RawTransition` the
     // connection task transfers the `TcpStream` ownership to
     // `run_raw_stream`. We drain the line reader's buffered bytes
-    // (Plan 147 §6) before the handoff so no byte can ever be
+    // before the handoff so no byte can ever be
     // mis-parsed as a SAM command after the socket enters raw mode.
     if let Some(payload) = pending_raw.take() {
         let initial_raw_bytes = reader.take_buffered();
@@ -2324,8 +2531,16 @@ async fn handle_connection(
             connection_id: handoff.connection_id,
             peer_destination: handoff.peer_destination.clone(),
             direction: handoff.direction,
+            // Inbound streams carry the data-phase
+            // baseline so the close attributes the ACCEPT data
+            // phase; outbound streams close unattributed.
+            data_phase_baseline: if handoff.direction == RawDirection::Inbound {
+                Some(accept_data_phase_baseline(&state, handoff.destination_id))
+            } else {
+                None
+            },
         };
-        // Plan 151: when the scope rejects the raw driver (live task
+        // When the scope rejects the raw driver (live task
         // ceiling), unwind the just-allocated attachment through the
         // normal finish path instead of leaking it. The peer observes
         // a prompt CLOSE/EOF rather than a hung stream, and the last
@@ -2362,14 +2577,22 @@ async fn handle_connection(
     let _ = stream.shutdown().await;
 }
 
-/// Plan 147 §8: applies one `ConnectionDisposition` produced by
-/// `dispatch_command` to the per-connection loop state.
+/// Applies one `ConnectionDisposition` produced by
+/// `dispatch_command` to the per-connection loop state. This state
+/// also tracks live SAM control sockets per session: entering
+/// `SessionControl` registers the socket, leaving it releases the
+/// registration, so a closed control socket never pins its session.
 fn apply_disposition(
+    state: &SamServiceState,
     disposition: ConnectionDisposition,
     connection_state: &mut ServerConnectionState,
     pending_raw: &mut Option<RawTransitionPayload>,
 ) -> Result<(), ConnectionFailure> {
-    match disposition {
+    let prior_control = match &*connection_state {
+        ServerConnectionState::SessionControl { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    };
+    let outcome = match disposition {
         ConnectionDisposition::Continue { next_state } => {
             *connection_state = next_state;
             Ok(())
@@ -2382,7 +2605,21 @@ fn apply_disposition(
             *pending_raw = Some(payload);
             Ok(())
         }
+    };
+    // A raw transition keeps `SessionControl` (release happens at
+    // connection exit, where a raw socket can no longer command);
+    // any other departure from it releases immediately.
+    match &*connection_state {
+        ServerConnectionState::SessionControl { session_id, .. } => {
+            state.note_control_socket(session_id);
+        }
+        _ => {
+            if let Some(prior) = prior_control {
+                state.forget_control_socket(&prior);
+            }
+        }
     }
+    outcome
 }
 
 async fn receive_command(
@@ -2635,7 +2872,7 @@ async fn dispatch_command(
         }
         DispatchOutcome::RequireStreamConnect { request } => {
             let request = *request;
-            let outcome = execute_stream_connect(state.clone(), request).await;
+            let outcome = stream_connect::execute_stream_connect(state.clone(), request).await;
             let outcome = apply_stream_connect_outcome(outcome);
             handle_stream_connect_outcome(outcome, stream, state_conn).await
         }
@@ -2704,7 +2941,7 @@ async fn dispatch_command(
     }
 }
 
-/// Plan 147 §8 step 1 / Plan 149 §9: convert the STREAM CONNECT/ACCEPT
+/// Converts the STREAM CONNECT/ACCEPT
 /// `DispatchOutcome` into a `ConnectionDisposition`. On `StreamRawMode`
 /// the dispatcher writes the SAM `STREAM STATUS RESULT=OK` reply (and
 /// the authenticated peer Destination line for non-silent ACCEPT),
@@ -2713,7 +2950,7 @@ async fn dispatch_command(
 /// connection loop MUST NOT touch the socket after it observes
 /// `ConnectionDisposition::RawTransition`.
 ///
-/// Plan 149 §9 freezes the byte-exact raw transition:
+/// Freezes the byte-exact raw transition:
 ///
 /// - `STREAM CONNECT SILENT=false`:
 ///   `STREAM STATUS RESULT=OK\n<raw bytes>`
@@ -2779,7 +3016,7 @@ async fn handle_stream_connect_outcome(
                     peer_destination_b64,
                 ),
             };
-            // Plan 149 §9: write the OK line only when the request
+            // Write the OK line only when the request
             // was not silent. Once written, the raw driver owns every
             // subsequent byte.
             if !silent {
@@ -2925,10 +3162,10 @@ fn execute_naming_lookup(
             }
         }
     } else {
-        // Plan 294: ordinary `.i2p` names consult the canonical address
+        // Ordinary `.i2p` names consult the canonical address
         // book when the subsystem is active; session-registry and Base32
         // paths above always precede it. Inactive or absent stays
-        // KeyNotFound, exactly as before Plan 294. One trailing dot is
+        // KeyNotFound. One trailing dot is
         // the canonical DNS root marker and strips before the suffix
         // check (the owner canonicalizes identically).
         let bare = name.strip_suffix('.').unwrap_or(&name);
@@ -2983,380 +3220,692 @@ fn execute_naming_lookup(
     Ok(NamingLookupApplied { value, options })
 }
 
-/// Executes a `STREAM CONNECT` request after the HELLO handshake.
-///
-/// The function validates the session id, decodes the supplied
-/// public destination, reserves a per-session stream attachment
-/// slot, opens the outbound Streaming connection via the
-/// destination bridge, and lets the supervised destination driver
-/// route queued `TransportSendRequest`s through the local product
-/// fabric and `StreamingDestinationAdapter`.
-///
-/// Plan 138 §7 forbids emitting `STREAM STATUS RESULT=OK` before
-/// the underlying Streaming connection is `Established`. The
-/// self-composed local product driver drives the SYN response
-/// inbound; this function returns only once the connection state is
-/// `Established` (or once a bounded wait expires, in which case the
-/// reply is `RESULT=TIMEOUT`).
-async fn execute_stream_connect(
-    state: Arc<SamServiceState>,
-    request: i2pr_api::sam::command::StreamConnectRequest,
-) -> Result<
-    i2pr_api::sam::server_state::StreamConnectApplied,
-    i2pr_api::sam::server_state::StreamConnectFailed,
-> {
-    use i2pr_api::sam::command::StreamConnectRequest;
-    use i2pr_api::sam::reply::ReplyResult;
-    use i2pr_api::sam::server_state::{StreamConnectApplied, StreamConnectFailed};
-
-    let StreamConnectRequest {
-        session_id,
-        destination,
-        silent,
-        from_port,
-        to_port,
-    } = request;
-
-    // Validate the session exists. STREAM CONNECT requires the
-    // session to be already created (the session control socket
-    // owns the destination lifetime).
-    let session_id = match SamSessionId::new(session_id.clone()) {
-        Some(id) => id,
-        None => {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::InvalidId,
-                message: "session id rejected".to_owned(),
-            });
-        }
+/// Handshake attribution: sums the redacted SYN-response
+/// ingress counters across the destination's canonical and receiver
+/// managers as `(observed, accepted, rejected)` counts. No stream
+/// ids, ports, hashes, or payload material cross this boundary.
+pub(super) fn syn_response_ingress_totals(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+) -> (u64, u64, u64) {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return (0, 0, 0);
     };
-    let registry = state.session_registry();
-    let entry = match registry.get(&session_id) {
-        Some(entry) => entry,
-        None => {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::InvalidId,
-                message: format!("unknown session id {session_id}"),
-            });
-        }
+    let Some(handle) = destinations.get(destination_id) else {
+        return (0, 0, 0);
     };
-    if entry.style() != i2pr_api::sam::session_create::SessionCreateStyle::Stream {
-        return Err(StreamConnectFailed {
-            result: ReplyResult::InvalidId,
-            message: "STREAM CONNECT requires a STREAM session or subsession ID".to_owned(),
-        });
-    }
-    let destination_id = entry.destination_id();
-    let default_from_port = entry.from_port();
-    let default_to_port = entry.to_port();
-
-    // Plan 223: decode the supplied Destination for both legacy shapes.
-    // ElGamal/type-0 Destinations carry filler, not the X25519 static key;
-    // the active key is resolved via the local LS2 directory below.
-    // X25519/type-4 Destinations (pre-223) still carry the static directly
-    // for backwards compatibility with non-local remotes.
-    let (target_destination_id, signing_public_key) =
-        match streams::decode_destination_id_and_signing(&destination) {
-            Ok(pair) => pair,
-            Err(_) => {
-                return Err(StreamConnectFailed {
-                    result: ReplyResult::InvalidKey,
-                    message: "could not decode DESTINATION".to_owned(),
-                });
-            }
-        };
-    let destination_hash = *target_destination_id.as_hash().as_bytes();
-
-    // Acquire the per-destination bridge handle.
-    let destinations = state.sam_destinations();
-    let bridge = {
-        let guard = destinations.lock().expect("sam destinations poisoned");
-        guard.get(destination_id)
-    };
-    let bridge = match bridge {
-        Some(b) => b,
-        None => {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::I2pError,
-                message: "no bridge installed for destination".to_owned(),
-            });
-        }
-    };
-
-    // Plan 149 §7: when the target destination is locally owned, resolve
-    // the peer's validated LeaseSet2 through the SAM service's local
-    // directory and install it into the sender's routing state. This is
-    // the production analog of the Plan 147 test's manual cross-install.
-    // We never call the private `install_remote_lease_set2` from a test
-    // here; the SAM service owns the local directory and only hands out
-    // records it has validated itself. Unknown remote destinations skip
-    // this path entirely. Plan 223: the LS2 X25519 key is also the
-    // ECIES static for ElGamal Destinations.
-    let local_resolution: Option<i2pr_netdb::ValidatedLeaseSet2> = match state
-        .sam_destinations()
-        .lock()
-        .expect("sam destinations poisoned")
-        .resolve_local_lease_set2(&destination_hash, sam_now_seconds())
-    {
-        Ok(Some((validated, _local_id))) => Some(validated),
-        Ok(None) => None,
-        Err(error) => {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::InvalidKey,
-                message: format!("local peer lease set validation failed: {error}"),
-            });
-        }
-    };
-    // Resolve the ECIES static: prefer the local LS2 X25519 key when the
-    // peer is locally owned; otherwise fall back to the Destination field
-    // for X25519 remotes. ElGamal non-local remotes fail closed (no NetDB
-    // LS2 lookup in the loopback-only SAM path).
-    let static_public: [u8; 32] = if let Some(validated) = local_resolution.as_ref() {
-        match validated.lease_set2().usable_x25519_key() {
-            Ok(key) => {
-                let bytes = key.as_bytes();
-                let mut out = [0_u8; 32];
-                out.copy_from_slice(&bytes[..32]);
-                out
-            }
-            Err(_) => {
-                return Err(StreamConnectFailed {
-                    result: ReplyResult::InvalidKey,
-                    message: "local peer lease set has no X25519 key".to_owned(),
-                });
-            }
-        }
-    } else {
-        match streams::decode_destination_triple(&destination) {
-            Ok((_, _, static_key)) => static_key,
-            Err(_) => {
-                return Err(StreamConnectFailed {
-                    result: ReplyResult::InvalidKey,
-                    message: "could not decode DESTINATION".to_owned(),
-                });
-            }
-        }
-    };
-    // Build the RemoteDestination for the StreamingManager.
-    let remote = i2pr_client::streaming::manager::RemoteDestination {
-        destination_hash,
-        signing_public_key,
-        static_public_key: static_public,
-    };
-    if let Some(validated) = local_resolution {
-        // Clone for install (local_resolution was borrowed above for the
-        // static key; re-resolve is unnecessary — move the owned value).
-        let install = bridge.with(|bridge| {
-            bridge
-                .routing_mut()
-                .install_remote_lease_set2(validated)
-                .map(|_| ())
-        });
-        if let Err(error) = install {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::I2pError,
-                message: format!("local peer lease set install failed: {error}"),
-            });
-        }
-    }
-
-    let attachment = match state.stream_registry.register_outbound(
-        &session_id,
-        destination_id,
-        Some(destination.clone()),
-    ) {
-        Ok(attachment) => StreamAttachmentLease {
-            registry: Arc::clone(&state.stream_registry),
-            session_id: session_id.clone(),
-            stream_id: attachment.stream_id,
-            release_on_drop: true,
-        },
-        Err(error) => {
-            return Err(StreamConnectFailed {
-                result: match error {
-                    SamStreamRegistryError::UnknownSession { .. } => ReplyResult::InvalidId,
-                    _ => ReplyResult::I2pError,
-                },
-                message: error.to_string(),
-            });
-        }
-    };
-
-    // Plan 143: drive StreamingManager::connect via the full Plan 129
-    // local delivery pump. The connect call returns a SYN; the
-    // per-destination driver task drains the outbound queue into
-    // the peer's bridge through `bridge_to_peer` once the SYN
-    // response arrives.
-    //
-    // Plan 147 §11: production SAM CONNECT uses the OS CSPRNG, never
-    // a deterministic seed. The streaming manager's `connect` accepts
-    // any `CryptoRng + RngCore`; we use the same `UnwrapMut(OsRng)`
-    // wrap the runtime delivery path uses.
-    let now_ms = streaming_now_ms();
-    let local_port = from_port.unwrap_or(default_from_port);
-    let remote_port = to_port.unwrap_or(default_to_port);
-    let mut connect_outcome: Result<
-        i2pr_client::streaming::manager::ConnectOutcome,
-        i2pr_client::streaming::manager::StreamingManagerError,
-    > = Ok(i2pr_client::streaming::manager::ConnectOutcome::ConnectionTableFull);
-    let mut os_rng = OsRng;
-    bridge.with(|bridge| {
-        let local_identity = bridge.identity();
-        let mut rng = rand_core::UnwrapMut(&mut os_rng);
-        connect_outcome = bridge.streaming_mut().connect(
-            local_identity.as_ref(),
-            &remote,
-            local_port,
-            remote_port,
-            i2pr_client::streaming::manager::DEFAULT_ADVERTISED_MAX_PAYLOAD,
-            now_ms,
-            &mut rng,
-        );
-    });
-
-    let outcome = match connect_outcome {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            return Err(StreamConnectFailed {
-                result: ReplyResult::I2pError,
-                message: format!("connect failed: {error}"),
-            });
-        }
-    };
-    let i2pr_client::streaming::manager::ConnectOutcome::SynSent { connection_id, .. } = outcome
-    else {
-        return Err(StreamConnectFailed {
-            result: ReplyResult::I2pError,
-            message: "connect produced no SYN".to_owned(),
-        });
-    };
-    // Plan 147 §7: kick the per-destination driver so it drains
-    // the newly queued SYN immediately instead of waiting for the
-    // driver ticker. The driver will notify the established signal
-    // once the SYN response arrives back on the same manager.
-    state.notify_outbound_signal(destination_id);
-    let stream_id = connection_id.raw();
-
-    // Plan 147 §7: STREAM CONNECT must observe the real
-    // `ConnectionState::Established` transition before it returns
-    // OK. The SYN was queued on the local outbound queue and the
-    // per-destination driver task will pick it up and deliver it
-    // through the Plan 143 `bridge_to_peer` seam. We park here on
-    // the destination's established-signal until the manager
-    // transitions to Established or the deadline expires.
-    //
-    // The deadline defaults to a bounded 30 seconds; production
-    // callers that want a tighter limit must extend the limit
-    // surface explicitly.
-    let deadline = Duration::from_secs(20);
-    let established_notify = state.established_signal(destination_id);
-    let established = wait_for_established(
-        state.clone(),
-        destination_id,
-        connection_id,
-        established_notify,
-        deadline,
-    )
-    .await;
-    if !established {
-        let _ = bridge.with(|bridge| bridge.streaming_mut().remove_connection(connection_id));
-        return Err(StreamConnectFailed {
-            result: ReplyResult::Timeout,
-            message: format!("STREAM CONNECT did not reach Established within {deadline:?}"),
-        });
-    }
-
-    let stream_id_value = attachment.stream_id;
-    if state
-        .stream_registry
-        .attach_connection(&session_id, stream_id_value, connection_id)
-        .is_err()
-    {
-        let _ = bridge.with(|bridge| bridge.streaming_mut().remove_connection(connection_id));
-        return Err(StreamConnectFailed {
-            result: ReplyResult::I2pError,
-            message: "STREAM CONNECT attachment ownership was lost".to_owned(),
-        });
-    }
-    let _ = state.stream_registry.update_state(
-        &session_id,
-        stream_id_value,
-        SamStreamState::Established,
-    );
-    attachment.retain();
-    Ok(StreamConnectApplied {
-        stream_id: u32::try_from(stream_id).unwrap_or(u32::MAX),
-        destination_id,
-        session_id: session_id.clone(),
-        connection_id,
-        peer_destination: remote,
-        silent: silent.unwrap_or(false),
+    handle.with(|bridge| {
+        let canonical = bridge.streaming().syn_response_ingress();
+        let mirror = bridge.receiver_streaming().syn_response_ingress();
+        (
+            canonical.observed.saturating_add(mirror.observed),
+            canonical.accepted.saturating_add(mirror.accepted),
+            canonical.rejected.saturating_add(mirror.rejected),
+        )
     })
 }
 
-/// Plan 147 §7: parks the caller until `manager.get_connection(id)`
-/// reports `ConnectionState::Established`, or returns `false` once
-/// `deadline` expires. The destination's runtime driver notifies
-/// this wait whenever a connection in the destination transitions to
-/// Established; the loop also polls every `tick` so the wait does
-/// not depend on a missed notify.
-async fn wait_for_established(
-    state: Arc<SamServiceState>,
+/// Per-instance ACCEPT-side SYN attribution: reads the
+/// destination's receiver-mirror (the instance STREAM ACCEPT
+/// drains) and canonical (the instance client-profile dispatch
+/// feeds) inbound-SYN ingress counters separately, each as
+/// `(observed, accepted, rejected, rejected_decode,
+/// rejected_validation, rejected_signature, rejected_no_listener,
+/// rejected_backlog_full)` counts. A summed shape
+/// concealed a total instance miss for a full turn, so it is gone:
+/// the expiry receipt carries both instances and
+/// the lane parser requires both. No stream ids, ports, hashes, or
+/// payload material cross this boundary.
+fn syn_ingress_per_instance(
+    state: &SamServiceState,
     destination_id: DestinationId,
-    connection_id: i2pr_client::streaming::connection::ConnectionId,
-    notify: Arc<tokio::sync::Notify>,
+) -> ([u64; 8], [u64; 8]) {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return ([0; 8], [0; 8]);
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return ([0; 8], [0; 8]);
+    };
+    handle.with(|bridge| {
+        (
+            syn_ingress_snapshot(&bridge.receiver_streaming().syn_ingress()),
+            syn_ingress_snapshot(&bridge.streaming().syn_ingress()),
+        )
+    })
+}
+
+/// Projects one manager's SYN-ingress accounting into the stable
+/// receipt column order.
+fn syn_ingress_snapshot(
+    accounting: &i2pr_client::streaming::events::SynIngressAccounting,
+) -> [u64; 8] {
+    [
+        accounting.observed,
+        accounting.accepted,
+        accounting.rejected,
+        accounting.rejected_decode,
+        accounting.rejected_validation,
+        accounting.rejected_signature,
+        accounting.rejected_no_listener,
+        accounting.rejected_backlog_full,
+    ]
+}
+
+/// Renders the STREAM ACCEPT SYN-wait expiry message
+/// from the per-instance ingress deltas. The 18 `key=value` pairs
+/// are the lane parser's contract
+/// (`tests/integration/core-router-recovery/run_plan458_sam_product.py`
+/// requires every one; the offline receipt tests pin the shape):
+/// `syn_*` reads the receiver mirror, `canon_syn_*` the canonical
+/// manager. Extracted pure so a unit test can pin the key set
+/// mechanically — the `warn!` attribution line above the call site
+/// must carry the same keys.
+fn accept_syn_wait_expiry_message(
     deadline: Duration,
-) -> bool {
-    let started = std::time::Instant::now();
-    loop {
-        let state_now = {
-            let destinations_arc = state.sam_destinations();
-            if let Ok(destinations) = destinations_arc.lock() {
-                let canonical = destinations.get(destination_id).and_then(|handle| {
-                    handle.with(|bridge| {
-                        bridge
-                            .streaming()
-                            .get_connection(connection_id)
-                            .map(|conn| conn.state())
-                    })
-                });
-                let receiver = if canonical.is_none() {
-                    destinations.get(destination_id).and_then(|handle| {
-                        handle.with(|bridge| {
-                            bridge
-                                .receiver_streaming()
-                                .get_connection(connection_id)
-                                .map(|conn| conn.state())
-                        })
-                    })
-                } else {
-                    None
-                };
-                canonical.or(receiver)
-            } else {
-                None
-            }
+    mirror: [u64; 8],
+    canon: [u64; 8],
+    backlog_start: u64,
+    backlog_end: u64,
+) -> String {
+    format!(
+        "STREAM ACCEPT did not observe an inbound SYN within {deadline:?} \
+         syn_observed={} \
+         syn_accepted={} \
+         syn_rejected={} \
+         syn_rejected_decode={} \
+         syn_rejected_validation={} \
+         syn_rejected_signature={} \
+         syn_rejected_no_listener={} \
+         syn_rejected_backlog_full={} \
+         canon_syn_observed={} \
+         canon_syn_accepted={} \
+         canon_syn_rejected={} \
+         canon_syn_rejected_decode={} \
+         canon_syn_rejected_validation={} \
+         canon_syn_rejected_signature={} \
+         canon_syn_rejected_no_listener={} \
+         canon_syn_rejected_backlog_full={} \
+         accept_backlog_start={backlog_start} \
+         accept_backlog_end={backlog_end}",
+        mirror[0],
+        mirror[1],
+        mirror[2],
+        mirror[3],
+        mirror[4],
+        mirror[5],
+        mirror[6],
+        mirror[7],
+        canon[0],
+        canon[1],
+        canon[2],
+        canon[3],
+        canon[4],
+        canon[5],
+        canon[6],
+        canon[7],
+    )
+}
+
+/// Sweeps the destination bridge's receiver-mirror
+/// listener backlogs for age-evicted entries. Counts only (the
+/// manager's `backlog_evicted` counter observes it); fail-closed
+/// no-op when the bridge is absent.
+fn evict_stale_accept_backlog(state: &SamServiceState, destination_id: DestinationId, now_ms: u64) {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return;
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return;
+    };
+    handle.with(|bridge| {
+        bridge
+            .receiver_streaming_mut()
+            .evict_stale_backlog_entries(now_ms);
+    });
+}
+
+/// ACCEPT-side backlog gauge: the receiver-mirror
+/// listener backlog depth for one port as a snapshot. Counts
+/// only; no identities or payload material. Fail-closed zero
+/// when the bridge is absent. Read at ACCEPT-wait start and end:
+/// SYNs accepted into the backlog with a still-empty drain at
+/// expiry means the ACCEPT poller never converted arrival into
+/// an established connection.
+fn accept_backlog_depth(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+    listen_port: u16,
+) -> u64 {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return 0;
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return 0;
+    };
+    handle.with(|bridge| {
+        u64::try_from(bridge.receiver_streaming().listener_backlog(listen_port)).unwrap_or(u64::MAX)
+    })
+}
+
+/// Garlic-arrival attribution: reads the destination bridge's
+/// cumulative garlic-dispatch outcome counters as
+/// `(authenticated, rejected, payloads_dequeued, streaming_accepted)`.
+/// Counts only; no identities, keys, payloads, or rejection detail.
+pub(super) fn bridge_garlic_totals(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+) -> (u64, u64, u64, u64) {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return (0, 0, 0, 0);
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return (0, 0, 0, 0);
+    };
+    handle.with(|bridge| {
+        let diagnostics = bridge.diagnostics_snapshot().clone();
+        (
+            diagnostics.garlic_authenticated(),
+            diagnostics.garlic_rejected(),
+            diagnostics.payloads_dequeued(),
+            diagnostics.streaming_accepted(),
+        )
+    })
+}
+/// Below-bridge arrival attribution: reads the
+/// attached router-network manager's cumulative inbound-arrival
+/// mirrors as `(tunnel_data_received, cells_accepted,
+/// owner_matches, owner_misses, direct_garlic_received)`. Counts
+/// only; no identities, tunnel ids, or payload material. Reads
+/// fail closed to zeros when no manager is attached (local-only
+/// states never report remote arrival).
+pub(super) fn product_inbound_arrival_totals(state: &SamServiceState) -> (u64, u64, u64, u64, u64) {
+    let Ok(slot) = state.router_network_manager.lock() else {
+        return (0, 0, 0, 0, 0);
+    };
+    let Some(manager) = slot.as_ref() else {
+        return (0, 0, 0, 0, 0);
+    };
+    manager.inbound_arrival_totals()
+}
+/// Owner-miss taxonomy attribution: reads the attached
+/// router-network manager's `(service_unowned, exploratory_known,
+/// retired_service, unknown)` miss-class counters. Counts only;
+/// fails closed to zeros when no manager is attached.
+pub(super) fn product_owner_miss_taxonomy_totals(state: &SamServiceState) -> (u64, u64, u64, u64) {
+    let Ok(slot) = state.router_network_manager.lock() else {
+        return (0, 0, 0, 0);
+    };
+    let Some(manager) = slot.as_ref() else {
+        return (0, 0, 0, 0);
+    };
+    manager.inbound_owner_miss_taxonomy_totals()
+}
+
+/// Send-side attribution: reads the SERVICE manager's
+/// cumulative delivery-sweep counters for one destination. Counts
+/// only; no identities, keys, or payload material. Reads fail
+/// closed to zeros when no router-network manager is attached
+/// (local-only states never report remote sends).
+fn service_delivery_counters(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+) -> DeliverySweepCounters {
+    let Ok(slot) = state.router_network_manager.lock() else {
+        return DeliverySweepCounters::default();
+    };
+    let Some(manager) = slot.as_ref() else {
+        return DeliverySweepCounters::default();
+    };
+    manager.delivery_counters(destination_id)
+}
+
+/// Two-recorder union: fieldwise saturating sum of the SAM
+/// and service delivery-sweep snapshots. Exactly one side records
+/// per product mode — the SAM driver runs only in local-only
+/// self-composition (its spawn lives in the non-router-network
+/// create path) while the service driver owns sweeps in
+/// router-network mode — so the union is complete in both modes
+/// with no double-counting. The split-subset property holds by
+/// construction: SAM splits sum to the SAM aggregate and service
+/// splits stay zero, so the union split sum never exceeds the
+/// union aggregate.
+fn union_delivery_counters(
+    sam: DeliverySweepCounters,
+    service: DeliverySweepCounters,
+) -> DeliverySweepCounters {
+    let mut union = sam;
+    union.saturating_add_assign(service);
+    union
+}
+
+/// Send-side attribution: reads the destination's
+/// cumulative delivery-sweep counters as `(delivered,
+/// unknown_peer, missing_factory, factory_exhausted,
+/// delivery_failed, failed_ls2_missing, failed_ls2_invalid,
+/// failed_ls2_install, failed_bridge, sweeps)`. The SAM and service
+/// recorders are unioned (see [`union_delivery_counters`]) so the
+/// columns stay live in both product modes. Counts only; no
+/// identities, keys, or payload material. Reads fail closed to
+/// zeros when the entry is absent (torn-down sessions never
+/// report sends).
+#[allow(clippy::type_complexity)]
+pub(super) fn delivery_send_totals(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+) -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u64) {
+    let counters = union_delivery_counters(
+        state.delivery_counters(destination_id),
+        service_delivery_counters(state, destination_id),
+    );
+    let widen = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
+    (
+        widen(counters.delivered),
+        widen(counters.unknown_peer),
+        widen(counters.missing_factory),
+        widen(counters.factory_exhausted),
+        widen(counters.delivery_failed),
+        widen(counters.delivery_failed_ls2_missing),
+        widen(counters.delivery_failed_ls2_invalid),
+        widen(counters.delivery_failed_ls2_install),
+        widen(counters.delivery_failed_bridge),
+        widen(counters.sweeps),
+    )
+}
+
+/// Never-sent split: the live outbound queue depth of one
+/// destination (canonical + receiver-mirror streaming queues plus
+/// the datagram queue) as a gauge snapshot. Counts only; no
+/// identities, keys, or payload material. Fail-closed zero when
+/// the bridge is absent. Read at wait start and wait end: a
+/// nonzero depth with zero delivered/failed deltas is "queued but
+/// undrained"; zero depth with `sweeps > 0` is "nothing ever
+/// queued".
+pub(super) fn delivery_queue_depth(state: &SamServiceState, destination_id: DestinationId) -> u64 {
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return 0;
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return 0;
+    };
+    handle.with(|bridge| {
+        let depth = bridge
+            .streaming()
+            .outbound_queue_len()
+            .saturating_add(bridge.receiver_streaming().outbound_queue_len())
+            .saturating_add(bridge.datagrams().outbound_queue_len());
+        u64::try_from(depth).unwrap_or(u64::MAX)
+    })
+}
+
+impl SamServiceState {
+    /// Emits the live DATA-phase stall attribution for
+    /// one destination, once, while the bridge is still installed.
+    ///
+    /// The receipt separates the three candidate causes of a reverse
+    /// DATA stall:
+    ///
+    /// - `mirror_arrived == 0` and `canonical_arrived == 0` with
+    ///   `canonical_observed == 0`: the DATA never reached any
+    ///   manager (arrival loss).
+    /// - `canonical_arrived > 0` and `mirror_arrived == 0`: the DATA
+    ///   reached a manager, but not the one that owns the connection
+    ///   (routing loss).
+    /// - `mirror_arrived > 0` and `mirror_ack_generated == 0`: the
+    ///   DATA reached the owning manager but produced no
+    ///   acknowledgement.
+    /// - `mirror_ack_generated > 0` and `ack_egress_sent == 0`: the
+    ///   acknowledgement was produced but never left the router.
+    ///
+    /// Counts only; no identities, keys, ports, stream ids, or payload
+    /// material.
+    pub(crate) fn emit_data_phase_stall_attribution(
+        &self,
+        destination_id: DestinationId,
+        now_ms: u64,
+    ) {
+        let Ok(slot) = self.router_network_manager.lock() else {
+            return;
         };
-        match state_now {
-            Some(i2pr_client::streaming::connection::ConnectionState::Established) => {
-                return true;
+        let Some(manager) = slot.as_ref() else {
+            return;
+        };
+        let ack_egress = manager.ack_egress_totals();
+        let destinations = self.sam_destinations();
+        let Ok(destinations) = destinations.lock() else {
+            return;
+        };
+        let Some(handle) = destinations.get(destination_id) else {
+            return;
+        };
+        let Some(snapshot) =
+            handle.with(|bridge| bridge.data_phase_stall_snapshot(now_ms, ack_egress))
+        else {
+            return;
+        };
+        crate::sam::streams::log_data_phase_stall_attribution(&snapshot, false);
+    }
+
+    /// Emits the terminal four-stage DATA-phase
+    /// attribution when a data phase ends with no DATA at either
+    /// manager.
+    ///
+    /// Called from the session teardown **before** the destination
+    /// bridge is removed, so the stage counters still carry the
+    /// phase that just ended. The receipt is the same shape as the
+    /// window-based live receipt and shares its one-shot latch, so a
+    /// destination emits at most one stall receipt.
+    ///
+    /// Counts only; no identities, keys, ports, stream ids, or payload
+    /// material.
+    pub(crate) fn emit_terminal_data_phase_stall_attribution(&self, destination_id: DestinationId) {
+        let ack_egress = product_ack_egress_totals(self);
+        let destinations = self.sam_destinations();
+        let Ok(destinations) = destinations.lock() else {
+            return;
+        };
+        let Some(handle) = destinations.get(destination_id) else {
+            return;
+        };
+        let now_ms = streaming_now_ms();
+        let Some(snapshot) =
+            handle.with(|bridge| bridge.terminal_data_phase_stall_snapshot(now_ms, ack_egress))
+        else {
+            return;
+        };
+        crate::sam::streams::log_data_phase_stall_attribution(&snapshot, true);
+    }
+}
+
+/// ACCEPT data-phase baseline: snapshots the destination
+/// bridge ingress counters at the moment an inbound stream enters
+/// its data phase. Fail-closed zeros when no bridge is installed
+/// (mirrors `bridge_garlic_totals`). Counts only; no identities,
+/// keys, ports, or payload material.
+fn accept_data_phase_baseline(
+    state: &SamServiceState,
+    destination_id: DestinationId,
+) -> AcceptDataPhaseBaseline {
+    let garlic = bridge_garlic_totals(state, destination_id);
+    let ack_egress = product_ack_egress_totals(state);
+    let destinations_arc = state.sam_destinations();
+    let Ok(destinations) = destinations_arc.lock() else {
+        return AcceptDataPhaseBaseline {
+            garlic,
+            mirror_data: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            canonical_data: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            mirror_ack_generation: i2pr_client::streaming::AckGenerationAccounting::default(),
+            canonical_ack_generation: i2pr_client::streaming::AckGenerationAccounting::default(),
+            ack_egress,
+        };
+    };
+    let Some(handle) = destinations.get(destination_id) else {
+        return AcceptDataPhaseBaseline {
+            garlic,
+            mirror_data: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            canonical_data: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            mirror_ack_generation: i2pr_client::streaming::AckGenerationAccounting::default(),
+            canonical_ack_generation: i2pr_client::streaming::AckGenerationAccounting::default(),
+            ack_egress,
+        };
+    };
+    handle.with(|bridge| AcceptDataPhaseBaseline {
+        garlic,
+        mirror_data: bridge.receiver_streaming().data_packet_ingress(),
+        canonical_data: bridge.streaming().data_packet_ingress(),
+        mirror_ack_generation: bridge.receiver_streaming().ack_generation(),
+        canonical_ack_generation: bridge.streaming().ack_generation(),
+        ack_egress,
+    })
+}
+
+/// **ACK-egress** stage mirror: reads the attached
+/// router-network manager's `(sent, dropped)` acknowledgement egress
+/// counters. Counts only; fails closed to zeros when no manager is
+/// attached.
+fn product_ack_egress_totals(state: &SamServiceState) -> (u64, u64) {
+    let Ok(slot) = state.router_network_manager.lock() else {
+        return (0, 0);
+    };
+    let Some(manager) = slot.as_ref() else {
+        return (0, 0);
+    };
+    manager.ack_egress_totals()
+}
+
+/// ACCEPT data-phase close receipt: the
+/// per-accepted-stream ingress attribution as owned counts.
+/// `bridge_present = false` means the destination bridge was
+/// already gone when the pump finished (teardown won the race):
+/// every delta reads zero and `connection_state_code` reads 0 by
+/// construction. The receipt still fires so the lane can tell
+/// "torn down before close" apart from "no receipt at all" (pump
+/// never finished). Counts only; no identities, keys, ports, or
+/// payload material.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) struct AcceptDataPhaseCloseReceipt {
+    pub mirror: i2pr_client::streaming::DataPacketIngressAccounting,
+    pub canonical: i2pr_client::streaming::DataPacketIngressAccounting,
+    pub garlic_authenticated: u64,
+    pub garlic_rejected: u64,
+    pub payloads_dequeued: u64,
+    pub streaming_accepted: u64,
+    pub connection_state_code: u64,
+    pub undrained_bytes: u64,
+    pub reset: bool,
+    pub bridge_present: bool,
+    // ---- Four-stage DATA-phase attribution ----
+    //
+    // Each stage is counted by its own counter. No stage is inferred
+    // from another stage's count.
+    //
+    /// Stage 1 — **manager arrival**: inbound DATA packets that
+    /// reached the owning manager's application receive window as new
+    /// data. Zero means the DATA never reached the manager
+    /// (arrival loss).
+    pub manager_arrived: u64,
+    /// Stage 2 — **ACK generated**: acknowledgements the owning
+    /// manager produced (armed) in response to received DATA.
+    pub ack_generated: u64,
+    /// Stage 2 — **ACK transmitted**: acknowledgements the owning
+    /// manager turned into packets. A non-zero `ack_generated` with a
+    /// zero `ack_transmitted` means the acknowledgement was produced
+    /// but never became a packet.
+    pub ack_transmitted: u64,
+    /// Stage 2 negative control: acknowledgements the manager
+    /// *suppressed* by emitting `FLAG_NO_ACK`. The suppression is gone,
+    /// so this must be zero; a non-zero value means
+    /// the receiver-ACK contract regressed.
+    pub ack_no_ack_emitted: u64,
+    /// Stage 3 — **ACK egress sent**: acknowledgements that reached
+    /// the transport send path and were accepted for delivery.
+    pub ack_egress_sent: u64,
+    /// Stage 3 — **ACK egress dropped**: acknowledgements dropped
+    /// before the transport send path.
+    pub ack_egress_dropped: u64,
+}
+
+impl AcceptDataPhaseCloseReceipt {
+    /// All-zero torn-down receipt: bridge absent at close.
+    fn torn_down(reset: bool) -> Self {
+        Self {
+            mirror: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            canonical: i2pr_client::streaming::DataPacketIngressAccounting::default(),
+            garlic_authenticated: 0,
+            garlic_rejected: 0,
+            payloads_dequeued: 0,
+            streaming_accepted: 0,
+            connection_state_code: 0,
+            undrained_bytes: 0,
+            reset,
+            bridge_present: false,
+            manager_arrived: 0,
+            ack_generated: 0,
+            ack_transmitted: 0,
+            ack_no_ack_emitted: 0,
+            ack_egress_sent: 0,
+            ack_egress_dropped: 0,
+        }
+    }
+}
+
+impl SamServiceState {
+    /// ACCEPT data-phase close attribution: diffs the
+    /// destination bridge ingress counters against the handoff
+    /// baseline into a per-accepted-stream receipt. Must run
+    /// before the connection is removed — the close-time state is
+    /// itself decisive evidence:
+    /// - `connection_state_code = 1` (still Established): the pump
+    ///   exited for a non-streaming reason while the peer session
+    ///   was alive.
+    /// - `2` (ClosingLocal/Remote): a CLOSE was sent or received.
+    /// - `3` (Closed/Reset): abnormal termination.
+    /// - `4`: a handshake state (never Established on this path).
+    /// - `0` (absent): the connection was removed out from under
+    ///   the pump (delivery-failure termination or driver teardown).
+    ///
+    /// No-op when the cleanup carries no baseline (outbound
+    /// CONNECT streams). Counts only; no identities, keys, ports,
+    /// or payload material.
+    /// ACCEPT data-phase close snapshot: diffs the
+    /// destination bridge ingress counters against the handoff
+    /// baseline. Returns `None` when the cleanup carries no baseline
+    /// (outbound CONNECT streams close unattributed by design).
+    /// Returns the all-zero torn-down receipt when the bridge is
+    /// already gone — teardown before close is itself evidence, and
+    /// must not read as a silent pump.
+    pub(crate) fn accept_data_phase_close_receipt(
+        &self,
+        cleanup: &RawStreamCleanup,
+        reset: bool,
+    ) -> Option<AcceptDataPhaseCloseReceipt> {
+        use i2pr_client::streaming::connection::ConnectionState;
+
+        let baseline = cleanup.data_phase_baseline.as_ref()?;
+        let garlic_now = bridge_garlic_totals(self, cleanup.destination_id);
+        let destinations_arc = self.sam_destinations();
+        let Ok(destinations) = destinations_arc.lock() else {
+            return Some(AcceptDataPhaseCloseReceipt::torn_down(reset));
+        };
+        let Some(handle) = destinations.get(cleanup.destination_id) else {
+            return Some(AcceptDataPhaseCloseReceipt::torn_down(reset));
+        };
+        Some(handle.with(|bridge| {
+            let (manager, is_mirror) = match cleanup.direction {
+                RawDirection::Inbound => (bridge.receiver_streaming(), true),
+                RawDirection::Outbound => (bridge.streaming(), false),
+            };
+            // The canonical snapshot is always the canonical
+            // manager regardless of direction; the mirror
+            // snapshot follows the stream's owning manager.
+            let (mirror_now, canonical_now) = if is_mirror {
+                (
+                    manager.data_packet_ingress(),
+                    bridge.streaming().data_packet_ingress(),
+                )
+            } else {
+                (
+                    bridge.receiver_streaming().data_packet_ingress(),
+                    manager.data_packet_ingress(),
+                )
+            };
+            let state_code = match manager
+                .get_connection(cleanup.connection_id)
+                .map(|connection| connection.state())
+            {
+                None => 0,
+                Some(ConnectionState::Established) => 1,
+                Some(ConnectionState::ClosingLocal | ConnectionState::ClosingRemote) => 2,
+                Some(ConnectionState::Closed | ConnectionState::Reset) => 3,
+                Some(ConnectionState::OutboundSynSent | ConnectionState::InboundSynReceived) => 4,
+            };
+            let undrained =
+                u64::try_from(manager.pending_bytes_for(cleanup.connection_id)).unwrap_or(u64::MAX);
+            let mirror = mirror_now.delta_since(baseline.mirror_data);
+            let canonical = canonical_now.delta_since(baseline.canonical_data);
+            // Four-stage attribution. Stage 1 (manager
+            // arrival) comes from the owning manager's ingress
+            // accounting; stage 2 (ACK generated) from its
+            // ACK-generation accounting; stage 3 (ACK egress) from
+            // the daemon's egress counters. Each is a delta against
+            // its own baseline; none is inferred from another.
+            let (mirror_ack_now, canonical_ack_now) = if is_mirror {
+                (
+                    manager.ack_generation(),
+                    bridge.streaming().ack_generation(),
+                )
+            } else {
+                (
+                    bridge.receiver_streaming().ack_generation(),
+                    manager.ack_generation(),
+                )
+            };
+            let owning_ack = if is_mirror {
+                mirror_ack_now.delta_since(baseline.mirror_ack_generation)
+            } else {
+                canonical_ack_now.delta_since(baseline.canonical_ack_generation)
+            };
+            let egress_now = product_ack_egress_totals(self);
+            AcceptDataPhaseCloseReceipt {
+                mirror,
+                canonical,
+                garlic_authenticated: garlic_now.0.saturating_sub(baseline.garlic.0),
+                garlic_rejected: garlic_now.1.saturating_sub(baseline.garlic.1),
+                payloads_dequeued: garlic_now.2.saturating_sub(baseline.garlic.2),
+                streaming_accepted: garlic_now.3.saturating_sub(baseline.garlic.3),
+                connection_state_code: state_code,
+                undrained_bytes: undrained,
+                reset,
+                bridge_present: true,
+                manager_arrived: if is_mirror {
+                    mirror.data_arrived
+                } else {
+                    canonical.data_arrived
+                },
+                ack_generated: owning_ack.generated,
+                ack_transmitted: owning_ack.transmitted,
+                ack_no_ack_emitted: owning_ack.no_ack_emitted,
+                ack_egress_sent: egress_now.0.saturating_sub(baseline.ack_egress.0),
+                ack_egress_dropped: egress_now.1.saturating_sub(baseline.ack_egress.1),
             }
-            Some(
-                i2pr_client::streaming::connection::ConnectionState::Closed
-                | i2pr_client::streaming::connection::ConnectionState::Reset,
-            )
-            | None => return false,
-            Some(_) => {}
-        }
-        let remaining = deadline.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            return false;
-        }
-        let tick = remaining.min(Duration::from_millis(20));
-        tokio::select! {
-            biased;
-            _ = notify.notified() => {}
-            _ = tokio::time::sleep(tick) => {}
-        }
+        }))
+    }
+
+    pub(crate) fn emit_accept_data_phase_close(&self, cleanup: &RawStreamCleanup, reset: bool) {
+        let Some(receipt) = self.accept_data_phase_close_receipt(cleanup, reset) else {
+            return;
+        };
+        warn!(
+            data_observed = receipt.mirror.observed,
+            data_accepted = receipt.mirror.accepted,
+            data_rejected = receipt.mirror.rejected,
+            data_payload_bytes = receipt.mirror.payload_bytes_admitted,
+            canon_data_observed = receipt.canonical.observed,
+            canon_data_accepted = receipt.canonical.accepted,
+            canon_data_rejected = receipt.canonical.rejected,
+            canon_data_payload_bytes = receipt.canonical.payload_bytes_admitted,
+            garlic_authenticated = receipt.garlic_authenticated,
+            garlic_rejected = receipt.garlic_rejected,
+            payloads_dequeued = receipt.payloads_dequeued,
+            streaming_accepted = receipt.streaming_accepted,
+            connection_state_code = receipt.connection_state_code,
+            undrained_bytes = receipt.undrained_bytes,
+            reset = u64::from(receipt.reset),
+            bridge_present = u64::from(receipt.bridge_present),
+            manager_arrived = receipt.manager_arrived,
+            ack_generated = receipt.ack_generated,
+            ack_transmitted = receipt.ack_transmitted,
+            ack_no_ack_emitted = receipt.ack_no_ack_emitted,
+            ack_egress_sent = receipt.ack_egress_sent,
+            ack_egress_dropped = receipt.ack_egress_dropped,
+            transition = "stream_accept_data_phase_closed",
+            "STREAM ACCEPT data phase closed; per-accepted-stream ingress attribution (counts only)",
+        );
     }
 }
 
@@ -3433,7 +3982,7 @@ async fn execute_stream_accept(
         release_on_drop: true,
     };
 
-    // Plan 147 §7: bind the listener on the BRIDGE's receiver-mirror
+    // Bind the listener on the BRIDGE's receiver-mirror
     // `StreamingManager` (the manager that actually receives the
     // inbound SYN through the local seam), not on the SESSION CREATE
     // `streaming_pools` manager — those are two separate instances.
@@ -3464,14 +4013,23 @@ async fn execute_stream_accept(
         }
     }
 
-    // Plan 147 §7: STREAM ACCEPT must observe an inbound SYN, drive
+    // STREAM ACCEPT must observe an inbound SYN, drive
     // the SYN response through `accept_inbound_syn`, and observe the
     // local connection transition to `Established` before returning
     // OK. Park here on the destination's established-signal until the
     // receiver mirror reaches Established or the deadline expires.
     let deadline = Duration::from_secs(20);
-    let established_notify = state.established_signal(destination_id);
-    state.notify_outbound_signal(destination_id);
+    let established_notify =
+        state.signal_for(SamDestinationSignalKind::Established, destination_id);
+    state.notify(SamDestinationSignalKind::Outbound, destination_id);
+    // ACCEPT-side SYN attribution: baseline the
+    // acceptor ingress counters and the listener backlog so an
+    // expiry can split "no SYN ever arrived" (all zero) from
+    // "SYNs arrived but never reached a backlog" (observed >
+    // accepted) and "backlogged but never drained" (backlog still
+    // held at expiry).
+    let syn_before = syn_ingress_per_instance(&state, destination_id);
+    let backlog_start = accept_backlog_depth(&state, destination_id, listen_port);
     let (inbound_connection_id, peer_destination, peer_destination_b64) =
         match wait_for_accept_established(
             state.clone(),
@@ -3484,10 +4042,78 @@ async fn execute_stream_accept(
         {
             Some(value) => value,
             None => {
+                // Sweep backlog entries orphaned by this
+                // wait before snapshotting, so `accept_backlog_end`
+                // reports live entries and no later waiter inherits
+                // a stale handshake.
+                evict_stale_accept_backlog(&state, destination_id, streaming_now_ms());
+                let (mirror_after, canon_after) = syn_ingress_per_instance(&state, destination_id);
+                let (mirror_before, canon_before) = syn_before;
+                let delta = |after: [u64; 8], before: [u64; 8]| -> [u64; 8] {
+                    [
+                        after[0].saturating_sub(before[0]),
+                        after[1].saturating_sub(before[1]),
+                        after[2].saturating_sub(before[2]),
+                        after[3].saturating_sub(before[3]),
+                        after[4].saturating_sub(before[4]),
+                        after[5].saturating_sub(before[5]),
+                        after[6].saturating_sub(before[6]),
+                        after[7].saturating_sub(before[7]),
+                    ]
+                };
+                let mirror = delta(mirror_after, mirror_before);
+                let canon = delta(canon_after, canon_before);
+                // Named bindings for the `warn!` attribution line;
+                // the TIMEOUT message renders from the same arrays
+                // via `accept_syn_wait_expiry_message` (key sets must
+                // stay identical).
+                let syn_observed = mirror[0];
+                let syn_accepted = mirror[1];
+                let syn_rejected = mirror[2];
+                let syn_rejected_decode = mirror[3];
+                let syn_rejected_validation = mirror[4];
+                let syn_rejected_signature = mirror[5];
+                let syn_rejected_no_listener = mirror[6];
+                let syn_rejected_backlog_full = mirror[7];
+                let canon_syn_observed = canon[0];
+                let canon_syn_accepted = canon[1];
+                let canon_syn_rejected = canon[2];
+                let canon_syn_rejected_decode = canon[3];
+                let canon_syn_rejected_validation = canon[4];
+                let canon_syn_rejected_signature = canon[5];
+                let canon_syn_rejected_no_listener = canon[6];
+                let canon_syn_rejected_backlog_full = canon[7];
+                let backlog_end = accept_backlog_depth(&state, destination_id, listen_port);
+                warn!(
+                    syn_observed = syn_observed,
+                    syn_accepted = syn_accepted,
+                    syn_rejected = syn_rejected,
+                    syn_rejected_decode = syn_rejected_decode,
+                    syn_rejected_validation = syn_rejected_validation,
+                    syn_rejected_signature = syn_rejected_signature,
+                    syn_rejected_no_listener = syn_rejected_no_listener,
+                    syn_rejected_backlog_full = syn_rejected_backlog_full,
+                    canon_syn_observed = canon_syn_observed,
+                    canon_syn_accepted = canon_syn_accepted,
+                    canon_syn_rejected = canon_syn_rejected,
+                    canon_syn_rejected_decode = canon_syn_rejected_decode,
+                    canon_syn_rejected_validation = canon_syn_rejected_validation,
+                    canon_syn_rejected_signature = canon_syn_rejected_signature,
+                    canon_syn_rejected_no_listener = canon_syn_rejected_no_listener,
+                    canon_syn_rejected_backlog_full = canon_syn_rejected_backlog_full,
+                    accept_backlog_start = backlog_start,
+                    accept_backlog_end = backlog_end,
+                    transition = "stream_accept_syn_wait_expired",
+                    "STREAM ACCEPT wait ended without Established; inbound-SYN ingress attribution per instance (counts only)",
+                );
                 return Err(StreamAcceptFailed {
                     result: ReplyResult::Timeout,
-                    message: format!(
-                        "STREAM ACCEPT did not observe an inbound SYN within {deadline:?}"
+                    message: accept_syn_wait_expiry_message(
+                        deadline,
+                        mirror,
+                        canon,
+                        backlog_start,
+                        backlog_end,
                     ),
                 });
             }
@@ -3544,7 +4170,7 @@ async fn execute_stream_accept(
     })
 }
 
-/// Plan 147 §7: parks the caller until the receiver mirror's
+/// Parks the caller until the receiver mirror's
 /// listener backlog on port 0 produces an inbound connection that
 /// transitions to `ConnectionState::Established`. Returns the
 /// connection id and the authenticated peer destination (extracted
@@ -3572,7 +4198,7 @@ async fn wait_for_accept_established(
             i2pr_client::streaming::manager::RemoteDestination,
             Option<String>,
         )> = {
-            // Plan 147: poll the BRIDGE's receiver-mirror
+            // Poll the BRIDGE's receiver-mirror
             // StreamingManager (installed in `sam_destinations`),
             // not the `streaming_pools` manager — those are two
             // separate instances.
@@ -3601,7 +4227,7 @@ async fn wait_for_accept_established(
                 if manager.listener_backlog(listen_port) == 0 {
                     return None;
                 }
-                let cid = match manager.accept(listen_port) {
+                let cid = match manager.accept(listen_port, streaming_now_ms()) {
                     Some(cid) => cid,
                     None => return None,
                 };
@@ -3646,11 +4272,11 @@ async fn wait_for_accept_established(
                     .as_ref()
                     .and_then(encode_destination_public);
                 accepted = Some((cid, peer.clone(), peer_destination_b64.clone()));
-                // Plan 147 §7: wake the per-destination driver so it
+                // Wake the per-destination driver so it
                 // routes the just-queued SYN response back to the
                 // peer through the local seam. Without this, the
                 // ticker is only a fallback wake source.
-                state.notify_outbound_signal(destination_id);
+                state.notify(SamDestinationSignalKind::Outbound, destination_id);
                 Some((cid, peer, peer_destination_b64))
             })
         };
@@ -3670,6 +4296,20 @@ async fn wait_for_accept_established(
                 final_state,
                 Some(i2pr_client::streaming::connection::ConnectionState::Established)
             ) {
+                // The accept is the moment the inbound
+                // connection reaches the established state, so it is
+                // the moment the DATA-phase stall window opens.
+                // Recording the marker here — where the transition
+                // happens — keeps the four-stage attribution alive in
+                // every mode: a driver poll can only observe a
+                // transition it is still watching, and the
+                // router-network mode's own driver does not watch
+                // the accept path.
+                if let Some(handle) = destinations.get(destination_id) {
+                    handle.with(|bridge| {
+                        bridge.note_established_at(streaming_now_ms());
+                    });
+                }
                 return Some((cid, peer, peer_destination_b64));
             }
         }
@@ -3757,7 +4397,7 @@ async fn wait_for_forward_established(
                 if manager.listener_backlog(0) == 0 {
                     return None;
                 }
-                let connection_id = manager.accept(0)?;
+                let connection_id = manager.accept(0, streaming_now_ms())?;
                 let connection = manager.get_connection(connection_id)?;
                 let remote_port = connection.remote_port();
                 let local_port = connection.local_port();
@@ -3790,7 +4430,7 @@ async fn wait_for_forward_established(
                     .as_ref()
                     .and_then(encode_destination_public);
                 accepted = Some((connection_id, peer.clone(), peer_destination_b64.clone()));
-                state.notify_outbound_signal(destination_id);
+                state.notify(SamDestinationSignalKind::Outbound, destination_id);
                 Some((connection_id, peer, peer_destination_b64))
             })
         };
@@ -3922,6 +4562,7 @@ async fn run_forward_worker(
                     connection_id,
                     peer_destination: peer_destination.clone(),
                     direction: RawDirection::Inbound,
+                    data_phase_baseline: Some(accept_data_phase_baseline(&state, destination_id)),
                 };
                 state.finish_raw_stream(cleanup, true);
                 break;
@@ -3945,6 +4586,7 @@ async fn run_forward_worker(
             connection_id: handoff.connection_id,
             peer_destination: handoff.peer_destination.clone(),
             direction: handoff.direction,
+            data_phase_baseline: Some(accept_data_phase_baseline(&state, destination_id)),
         };
         let stream_cancellation = task_cancellation.child_token();
         let raw_future = run_raw_stream(Arc::clone(&state), handoff, stream_cancellation.clone());
@@ -3988,12 +4630,12 @@ async fn run_forward_worker(
     }
 }
 
-/// Plan 147 §8 step 5/6: per-destination runtime driver loop.
+/// Step 5/6: per-destination runtime driver loop.
 ///
 /// Wakes on the destination's outbound-signal `Notify`. Drains
 /// `TransportSendRequest`s from both the canonical and
 /// receiver-mirror `StreamingManager`s and routes each through the
-/// Plan 129 local seam (`bridge_to_peer`) into the registered peer
+/// Local seam (`bridge_to_peer`) into the registered peer
 /// bridge. Polls retransmits and acks on a fixed cadence. Wakes any
 /// `await`er on the established-signal whenever a connection in this
 /// destination has transitioned to
@@ -4005,8 +4647,9 @@ async fn run_destination_driver(
     task_cancellation: CancellationToken,
 ) {
     debug!(destination = ?destination_id, "destination driver starting");
-    let outbound_notify = state.outbound_signal(destination_id);
-    let established_notify = state.established_signal(destination_id);
+    let outbound_notify = state.signal_for(SamDestinationSignalKind::Outbound, destination_id);
+    let established_notify =
+        state.signal_for(SamDestinationSignalKind::Established, destination_id);
     // Initial wake so the driver immediately drains anything that
     // was queued before the task was spawned.
     outbound_notify.notify_one();
@@ -4060,13 +4703,32 @@ async fn run_destination_driver(
                 factory_exhausted = sweep.factory_exhausted,
                 unknown_peer = sweep.unknown_peer,
                 delivery_failed = sweep.delivery_failed,
+                delivery_failed_ls2_missing = sweep.delivery_failed_ls2_missing,
+                delivery_failed_ls2_invalid = sweep.delivery_failed_ls2_invalid,
+                delivery_failed_ls2_install = sweep.delivery_failed_ls2_install,
+                delivery_failed_bridge = sweep.delivery_failed_bridge,
                 reason = %reason,
                 "destination driver observed typed local-delivery degradation"
             );
         }
         if bridge_established_now {
             established_notify.notify_one();
+            // Bound the live stall window from the moment
+            // the connection reached the established state.
+            let destinations = state.sam_destinations();
+            if let Ok(destinations) = destinations.lock()
+                && let Some(handle) = destinations.get(destination_id)
+            {
+                handle.with(|bridge| bridge.note_established_at(now_ms));
+            }
         }
+        // The live DATA-phase stall attribution. The
+        // close receipt cannot serve this purpose — by the time the
+        // pump finishes, the session teardown has already removed the
+        // destination bridge, so every delta reads zero by
+        // construction. This receipt is emitted while the state is
+        // still readable, at most once per destination.
+        state.emit_data_phase_stall_attribution(destination_id, now_ms);
         // Yield to the runtime so other tasks (raw stream drivers,
         // outbound notifications, established waits) get a fair
         // share of the single-threaded scheduler.
@@ -4216,6 +4878,7 @@ mod tests {
                         inbound_expires_at_ms: 1,
                         lease_count,
                         inbound_owner_registered,
+                        inbound_owner_count: usize::from(inbound_owner_registered),
                     };
                     assert_eq!(
                         summary.is_complete(),
@@ -4225,6 +4888,291 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn accept_data_phase_close_is_silent_without_baseline_or_bridge() {
+        use i2pr_client::streaming::connection::ConnectionId;
+
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let mut rng = OsRng;
+        let peer = DestinationIdentity::generate(&mut rng).expect("peer identity");
+        let cleanup = RawStreamCleanup {
+            session_id: SamSessionId::new("accept-close-probe").unwrap(),
+            destination_id: DestinationId::from_hash(i2pr_proto::Hash::from_bytes([9_u8; 32])),
+            attachment_id: 1,
+            connection_id: ConnectionId::new(7),
+            peer_destination: i2pr_client::streaming::manager::RemoteDestination {
+                destination_hash: *peer.id().as_hash().as_bytes(),
+                signing_public_key: peer.destination().signing_key().clone(),
+                static_public_key: peer.static_public_bytes(),
+            },
+            direction: RawDirection::Inbound,
+            data_phase_baseline: None,
+        };
+        // No baseline (outbound shape): no receipt — the close stays
+        // unattributed by design, and emit is a silent no-op.
+        assert_eq!(state.accept_data_phase_close_receipt(&cleanup, false), None);
+        state.emit_accept_data_phase_close(&cleanup, false);
+        // Unknown destination: the baseline captures fail-closed
+        // zeros, but the close still fires — teardown before close
+        // must read as an explicit torn-down receipt (all zeros,
+        // state 0, bridge absent), never as a silent pump.
+        let baseline = accept_data_phase_baseline(&state, cleanup.destination_id);
+        assert_eq!(baseline.garlic, (0, 0, 0, 0));
+        assert_eq!(
+            baseline.mirror_data,
+            i2pr_client::streaming::DataPacketIngressAccounting::default()
+        );
+        assert_eq!(
+            baseline.canonical_data,
+            i2pr_client::streaming::DataPacketIngressAccounting::default()
+        );
+        let cleanup = RawStreamCleanup {
+            data_phase_baseline: Some(baseline),
+            ..cleanup
+        };
+        let receipt = state
+            .accept_data_phase_close_receipt(&cleanup, true)
+            .expect("torn-down close must still fire");
+        assert_eq!(receipt, AcceptDataPhaseCloseReceipt::torn_down(true));
+        assert!(!receipt.bridge_present);
+        assert_eq!(receipt.connection_state_code, 0);
+        assert_eq!(receipt.mirror.observed, 0);
+        assert_eq!(receipt.canonical.observed, 0);
+        assert_eq!(receipt.garlic_authenticated, 0);
+        // Emit path shares the snapshot: no panic, no bridge state.
+        state.emit_accept_data_phase_close(&cleanup, true);
+    }
+
+    #[test]
+    fn delivery_send_totals_reports_seeded_split_causes() {
+        use crate::sam::fabric::{DeliverySweepCounters, SendFailureCause};
+
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let destination_id = DestinationId::from_hash(i2pr_proto::Hash::from_bytes([11_u8; 32]));
+        // Unknown destination fails closed to all zeros.
+        assert_eq!(
+            delivery_send_totals(&state, destination_id),
+            (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            "absent delivery entry must read zero"
+        );
+        assert_eq!(
+            delivery_queue_depth(&state, destination_id),
+            0,
+            "absent bridge must read zero queue depth"
+        );
+        let mut seeded = DeliverySweepCounters {
+            delivered: 8,
+            unknown_peer: 1,
+            missing_factory: 2,
+            factory_exhausted: 3,
+            sweeps: 7,
+            ..DeliverySweepCounters::default()
+        };
+        seeded.note_split_failure(SendFailureCause::Ls2Missing);
+        seeded.note_split_failure(SendFailureCause::Ls2Invalid);
+        seeded.note_split_failure(SendFailureCause::Ls2Install);
+        seeded.note_split_failure(SendFailureCause::Bridge);
+        seeded.note_split_failure(SendFailureCause::Bridge);
+        state.record_delivery_counters(destination_id, seeded);
+        assert_eq!(
+            delivery_send_totals(&state, destination_id),
+            (8, 1, 2, 3, 5, 1, 1, 1, 2, 7),
+            "send totals must map each counter field in order"
+        );
+    }
+
+    #[test]
+    fn combined_delivery_totals_union_both_recorders() {
+        use crate::sam::fabric::{DeliverySweepCounters, SendFailureCause};
+
+        // SAM side: split-classified failures plus sweeps.
+        let mut sam = DeliverySweepCounters {
+            delivered: 8,
+            sweeps: 100,
+            ..DeliverySweepCounters::default()
+        };
+        sam.note_split_failure(SendFailureCause::Bridge);
+        // Service side: aggregate-only outcomes plus sweeps (its
+        // split fields stay zero by seam design).
+        let service = DeliverySweepCounters {
+            delivered: 4,
+            delivery_failed: 3,
+            unknown_peer: 1,
+            sweeps: 50,
+            ..DeliverySweepCounters::default()
+        };
+        let union = union_delivery_counters(sam, service);
+        assert_eq!(union.delivered, 12);
+        assert_eq!(union.delivery_failed, 4);
+        assert_eq!(union.unknown_peer, 1);
+        assert_eq!(union.delivery_failed_bridge, 1);
+        assert_eq!(union.sweeps, 150);
+        assert_eq!(union.split_failure_sum(), 1);
+        assert!(
+            union.split_failure_sum() <= union.delivery_failed,
+            "union split sum must never exceed the union aggregate"
+        );
+    }
+
+    #[test]
+    fn service_delivery_counters_absent_manager_reads_zero() {
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let destination_id = DestinationId::from_hash(i2pr_proto::Hash::from_bytes([14_u8; 32]));
+        assert_eq!(
+            service_delivery_counters(&state, destination_id),
+            DeliverySweepCounters::default(),
+            "absent router manager must read zero service counters"
+        );
+    }
+
+    #[test]
+    fn accept_side_attribution_reads_zero_without_bridge() {
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let destination_id = DestinationId::from_hash(i2pr_proto::Hash::from_bytes([12_u8; 32]));
+        // Unknown destination fails closed to all zeros on both the
+        // per-instance SYN-ingress split and the backlog gauge.
+        assert_eq!(
+            syn_ingress_per_instance(&state, destination_id),
+            ([0; 8], [0; 8]),
+            "absent bridge must read zero SYN ingress on both instances"
+        );
+        assert_eq!(
+            accept_backlog_depth(&state, destination_id, 0),
+            0,
+            "absent bridge must read zero backlog depth"
+        );
+    }
+
+    #[test]
+    fn accept_syn_wait_expiry_message_carries_all_parser_keys() {
+        // Daemon↔parser contract: the TIMEOUT message must
+        // carry exactly the 18 keys the lane parser requires (mirror
+        // `syn_*` + canonical `canon_syn_*` + backlog pair), with
+        // values rendered in column order. The offline receipt tests
+        // pin the parser side; this pins the daemon side.
+        let message = accept_syn_wait_expiry_message(
+            Duration::from_secs(20),
+            [1, 1, 0, 0, 0, 0, 0, 0],
+            [2, 0, 2, 0, 0, 0, 2, 0],
+            0,
+            1,
+        );
+        for key in [
+            "syn_observed=1",
+            "syn_accepted=1",
+            "syn_rejected=0",
+            "syn_rejected_decode=0",
+            "syn_rejected_validation=0",
+            "syn_rejected_signature=0",
+            "syn_rejected_no_listener=0",
+            "syn_rejected_backlog_full=0",
+            "canon_syn_observed=2",
+            "canon_syn_accepted=0",
+            "canon_syn_rejected=2",
+            "canon_syn_rejected_decode=0",
+            "canon_syn_rejected_validation=0",
+            "canon_syn_rejected_signature=0",
+            "canon_syn_rejected_no_listener=2",
+            "canon_syn_rejected_backlog_full=0",
+            "accept_backlog_start=0",
+            "accept_backlog_end=1",
+        ] {
+            assert!(message.contains(key), "expiry message must carry {key}");
+        }
+    }
+
+    #[test]
+    fn control_socket_tracking_is_idempotent_and_fail_closed() {
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let session_id = SamSessionId::new("control-track-probe").expect("session id");
+        // Unknown session has no control socket (fail-closed false).
+        assert!(!state.control_socket_live(&session_id));
+        // Noting is idempotent; forgetting an absent id is a no-op.
+        state.note_control_socket(&session_id);
+        state.note_control_socket(&session_id);
+        assert!(state.control_socket_live(&session_id));
+        state.forget_control_socket(&session_id);
+        assert!(!state.control_socket_live(&session_id));
+        state.forget_control_socket(&session_id);
+        assert!(!state.control_socket_live(&session_id));
+    }
+
+    #[test]
+    fn session_teardown_cause_codes_are_stable() {
+        // The lane matches cause codes numerically; the mapping
+        // must not shift silently.
+        assert_eq!(SessionTeardownCause::CreateRollback.code(), 1);
+        assert_eq!(SessionTeardownCause::ControlSocketClosed.code(), 2);
+        assert_eq!(SessionTeardownCause::RawStreamFinished.code(), 3);
+    }
+
+    #[test]
+    fn teardown_unknown_session_reports_not_live() {
+        let state = SamServiceState::new_local_only(SamConfig {
+            enabled: false,
+            bind_address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            udp_port: 0,
+            limits: SamLimits::loopback_test_profile(),
+        })
+        .expect("state");
+        let session_id = SamSessionId::new("teardown-probe").expect("session id");
+        let destination_id = DestinationId::from_hash(i2pr_proto::Hash::from_bytes([13_u8; 32]));
+        // No live entry exists: teardown reports not-live and leaves
+        // every registry empty (idempotent, no half-state).
+        assert!(
+            !state.teardown_session(
+                &session_id,
+                destination_id,
+                SessionTeardownCause::ControlSocketClosed,
+            ),
+            "unknown session must report not-live"
+        );
+        assert!(!state.session_registry.contains(&session_id));
+        assert!(
+            state
+                .destination_drivers
+                .lock()
+                .map(|drivers| drivers.is_empty())
+                .unwrap_or(false)
+        );
     }
 
     async fn read_sam_line(stream: &mut tokio::net::TcpStream) -> String {
@@ -4966,7 +5914,11 @@ mod tests {
             SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)), 7655),
         );
         assert_eq!(rejected, Err("non-loopback UDP source"));
-        state.teardown_session(&primary, applied.destination_id);
+        state.teardown_session(
+            &primary,
+            applied.destination_id,
+            SessionTeardownCause::ControlSocketClosed,
+        );
         parent.cancel(i2pr_core::CancellationReason::OperatorRequest);
         let _ = children.shutdown().await;
     }
@@ -5353,7 +6305,11 @@ mod tests {
         drop(private_client);
         private_driver.await.expect("private datagram driver join");
 
-        state.teardown_session(&primary_id, primary.destination_id);
+        state.teardown_session(
+            &primary_id,
+            primary.destination_id,
+            SessionTeardownCause::ControlSocketClosed,
+        );
         assert!(state.session_registry.session_count() == 0);
         assert!(state.destination_registry.lock().unwrap().is_empty());
         owner.cancel(i2pr_core::CancellationReason::OperatorRequest);
@@ -5994,10 +6950,10 @@ mod tests {
         // Active subsystem: committed entries resolve through the same
         // owner the control plane mutates.
         let directory = tempfile::tempdir().expect("temp directory");
-        let manager = AddressBookManager::activate(AddressBookSubsystemConfig {
-            enabled: true,
-            state_dir: directory.path().join("addressbook"),
-        });
+        let manager = AddressBookManager::activate(AddressBookSubsystemConfig::bare(
+            true,
+            directory.path().join("addressbook"),
+        ));
         assert!(manager.is_active());
         let mut bytes = vec![0u8; 384];
         bytes.extend_from_slice(&[5u8, 0, 4, 0, 7, 0, 4]);

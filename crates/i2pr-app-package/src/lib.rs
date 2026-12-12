@@ -527,7 +527,11 @@ fn verify_archive<R: Read + io::Seek>(
         let file = archive
             .by_index(index)
             .map_err(|_| PackageError::InvalidArchive)?;
-        let name = file.name().to_owned();
+        // Zip 9 made the entry name fallible.
+        let name = file
+            .name()
+            .map_err(|_| PackageError::InvalidArchive)?
+            .into_owned();
         if !names.insert(name.clone())
             || file.is_dir()
             || file.compression() != CompressionMethod::Stored

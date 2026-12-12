@@ -1,4 +1,4 @@
-//! Plan 105 §7-9: iterative `RouterInfo` lookup state machine.
+//! 9: iterative `RouterInfo` lookup state machine.
 //!
 //! The state machine consumes the validated in-memory store plus the
 //! injected [`ReplyPathSink`] and emits typed
@@ -9,7 +9,7 @@
 //! Two paths are exposed:
 //!
 //! - [`RouterInfoLookup`] — a synchronous, step-wise driver the
-//!   runtime adapter (Plan 106) drives one tick at a time.
+//!   runtime adapter drives one tick at a time.
 //! - [`handle_response`] / [`handle_delivery_outcome`] — typed
 //!   response ingestion helpers the runtime invokes when an I2NP
 //!   message arrives.
@@ -29,7 +29,7 @@ use crate::lease_set2::{
 use crate::lookup_action::{
     LookupAction, LookupFinalState, MAX_DECOMPRESSED_ROUTER_INFO_BYTES, decompress_router_info,
 };
-use crate::lookup_id::{LookupId, LookupKind, ReplyPath, WaiterSet};
+use crate::lookup_id::{LookupId, LookupKind, ReplyPath, ReplyPathError, WaiterSet};
 use crate::lookup_policy::LookupPolicy;
 use crate::router_info::{RouterHash, ValidatedRouterInfo, ValidationContext, router_hash};
 use crate::store::RouterInfoStore;
@@ -74,8 +74,8 @@ pub enum LookupResult {
         router_info: Box<ValidatedRouterInfo>,
     },
     /// The lookup completed successfully with a validated
-    /// Standard `LeaseSet2`. Plan 122 §A extends the typed result
-    /// surface so destination lookups can resolve remote LS2s
+    /// Standard `LeaseSet2`. The typed result surface is extended so
+    /// destination lookups can resolve remote LS2s
     /// through the existing state machine.
     LeaseSet2Success {
         /// Lookup identity.
@@ -83,7 +83,7 @@ pub enum LookupResult {
         /// Validated target `LeaseSet2`.
         lease_set2: Box<ValidatedLeaseSet2>,
     },
-    /// Plan 351: a `LeaseSet2`-kind lookup completed with a **type-5**
+    /// A `LeaseSet2`-kind lookup completed with a **type-5**
     /// `EncryptedLeaseSet2` record filed under the day's blinded storage
     /// key.
     ///
@@ -154,6 +154,18 @@ pub struct ActiveLookup {
     suggestions: Vec<RouterHash>,
     attempts: usize,
     suggestions_merged: usize,
+    /// The ordered candidate list the caller supplied for
+    /// this lookup. When present, the state machine draws its
+    /// candidates from this list instead of re-selecting against the
+    /// flat store.
+    pinned: Option<Vec<RouterHash>>,
+    /// The routing table's preferred peers for this lookup.
+    ///
+    /// Unlike `pinned`, this is a **priority prefix**, not a closed
+    /// set. The flat store's current selection still follows it, so a
+    /// peer ingested while the lookup runs is still queried and no
+    /// candidate the flat store could serve is ever lost.
+    preferred: Option<Vec<RouterHash>>,
 }
 
 impl ActiveLookup {
@@ -161,6 +173,17 @@ impl ActiveLookup {
     #[doc(hidden)]
     pub fn suggestions(&self) -> &[RouterHash] {
         &self.suggestions
+    }
+
+    /// Returns the frozen candidate list of the active lookup
+    /// (test-only).
+    ///
+    /// 'S list is the caller's list; the accessor lets a test
+    /// prove that the peer budget narrows the **attempts** and leaves
+    /// the candidate list itself alone.
+    #[doc(hidden)]
+    pub fn pinned_candidates(&self) -> Option<&[RouterHash]> {
+        self.pinned.as_deref()
     }
 
     fn new(lookup_id: LookupId, policy_max_suggested_hashes: usize) -> Self {
@@ -173,32 +196,38 @@ impl ActiveLookup {
             suggestions: Vec::with_capacity(policy_max_suggested_hashes),
             attempts: 0,
             suggestions_merged: 0,
+            pinned: None,
+            preferred: None,
         }
     }
 
     /// Test-only constructor that pre-seeds the reply path so
     /// composition tests in adjacent crates can drive the
     /// ingestion paths without racing `accept_reply_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplyPathError::ZeroTunnelId`] when `reply_tunnel_id` is zero.
     #[doc(hidden)]
     pub fn new_with_reply_path(
         lookup_id: LookupId,
         policy_max_suggested_hashes: usize,
         reply_gateway: RouterHash,
         reply_tunnel_id: u32,
-    ) -> Self {
-        use crate::lookup_id::ReplyPath;
-        Self {
+    ) -> Result<Self, ReplyPathError> {
+        let reply_path = ReplyPath::new(reply_gateway, reply_tunnel_id)?;
+        Ok(Self {
             kind: lookup_id.kind(),
             target: lookup_id.target(),
-            reply_path: Some(
-                ReplyPath::new(reply_gateway, reply_tunnel_id).expect("non-zero tunnel id"),
-            ),
+            reply_path: Some(reply_path),
             excluded: vec![lookup_id.target()],
             queried: Vec::new(),
             suggestions: Vec::with_capacity(policy_max_suggested_hashes),
             attempts: 0,
             suggestions_merged: 0,
-        }
+            pinned: None,
+            preferred: None,
+        })
     }
 
     fn diagnostics(&self) -> LookupDiagnostics {
@@ -208,6 +237,11 @@ impl ActiveLookup {
         }
     }
 }
+
+/// The maximum number of pinned candidates a lookup may
+/// carry. The list is a bounded view of the routing table, never an
+/// unbounded channel.
+pub const MAX_PINNED_CANDIDATES: usize = 64;
 
 /// Outcome emitted by [`RouterInfoLookup::start`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,8 +281,8 @@ impl RouterInfoLookup {
     }
 
     fn active_request_id(&self) -> u64 {
-        // The internal request identifier lives on the lookup state;
-        // we derive it from the lookup identity stored outside.
+        // Category A: every caller reaches here only while `self.active`
+        // is `Some`, and start/advance always set `active_request_id` with it.
         self.active_request_id
             .expect("active lookup identity must be set")
     }
@@ -279,7 +313,122 @@ impl RouterInfoLookup {
             &state.excluded,
             &self.policy,
         );
-        let result = self.advance_attempt(state, selection);
+        let result = self.advance_attempt(state, &selection.hashes());
+        self.handle_start_outcome(result, lookup_id)
+    }
+
+    /// Starts a lookup whose candidates come from an
+    /// explicit, ordered list rather than from the flat store.
+    ///
+    /// The optimized routing table supplies the list: the peers it
+    /// knows, closest to the requested routing key first. The list is
+    /// truncated to [`MAX_PINNED_CANDIDATES`], so a caller cannot turn
+    /// the lookup into an unbounded fan-out.
+    ///
+    /// The routing key is deliberately not a parameter: the pinned
+    /// list already encodes the distance order the routing table
+    /// computed, and the state machine never re-sorts it.
+    ///
+    /// Everything else about the lookup is unchanged: the deadline,
+    /// the peer budget, the duplicate coalescing, the suggestion
+    /// merging and the fail-closed terminal states all behave exactly
+    /// as they do for [`Self::start`]. A lookup that used to fail
+    /// closed still fails closed.
+    pub fn start_with_candidates(
+        &mut self,
+        lookup_id: LookupId,
+        candidates: &[RouterHash],
+    ) -> StartOutcome {
+        if self.active.is_some() {
+            return StartOutcome::Terminal(Box::new(LookupResult::Failure {
+                lookup_id,
+                final_state: LookupFinalState::Cancelled,
+                diagnostics: LookupDiagnostics::default(),
+            }));
+        }
+        self.active_request_id = Some(lookup_id.request_id());
+        let mut state = ActiveLookup::new(lookup_id, self.policy.max_suggested_hashes());
+        let pinned: Vec<RouterHash> = candidates
+            .iter()
+            .copied()
+            .take(MAX_PINNED_CANDIDATES)
+            .collect();
+        state.pinned = Some(pinned.clone());
+        let result = self.advance_attempt(state, &pinned);
+        self.handle_start_outcome(result, lookup_id)
+    }
+
+    /// Starts a lookup whose **preferred** peers are tried
+    /// first, without freezing the candidate set.
+    ///
+    /// The caller supplies the routing table's closest-first answer.
+    /// The state machine selects the candidates exactly as
+    /// [`Self::start`] does — the same flat-store selection, the same
+    /// policy, the same exclusions — and then **reorders** that
+    /// selection so the preferred peers lead. The candidate *set* is
+    /// therefore never reduced: a peer the flat store could serve is
+    /// still served, and the target is still excluded.
+    ///
+    /// A preferred peer the flat store would not have served is
+    /// ignored. The table is a cache of derived state and the flat
+    /// store is the authority, so the table may improve the choice but
+    /// never widen it.
+    ///
+    /// Unlike [`Self::start_with_candidates`], the preference is not a
+    /// closed list. On every later advance the state machine re-selects
+    /// against the authoritative store and puts the preferred peers
+    /// first, so a peer ingested while the lookup runs is still queried.
+    /// 'S exploratory path keeps its closed-list behaviour.
+    ///
+    /// The deadline, the peer budget, the duplicate coalescing, the
+    /// suggestion merging and the fail-closed terminal states are
+    /// unchanged.
+    pub fn start_with_preferred(
+        &mut self,
+        store: &RouterInfoStore,
+        lookup_id: LookupId,
+        routing_key: &RouterHash,
+        preferred: &[RouterHash],
+    ) -> StartOutcome {
+        if self.active.is_some() {
+            return StartOutcome::Terminal(Box::new(LookupResult::Failure {
+                lookup_id,
+                final_state: LookupFinalState::Cancelled,
+                diagnostics: LookupDiagnostics::default(),
+            }));
+        }
+        self.active_request_id = Some(lookup_id.request_id());
+        let mut state = ActiveLookup::new(lookup_id, self.policy.max_suggested_hashes());
+        // The authoritative selection, computed exactly as `start`
+        // computes it.
+        let selected = crate::lookup_policy::select_floodfill_candidates(
+            store,
+            &state.target,
+            routing_key,
+            &state.excluded,
+            &self.policy,
+        )
+        .hashes();
+        // Reorder, never shrink: the preferred peers that the flat
+        // store's own selection would serve lead, and the rest of the
+        // selection follows in the flat store's own nearest-first
+        // order. The resulting list holds exactly the selected peers.
+        let mut preferred_peers: Vec<RouterHash> = Vec::new();
+        for key in preferred.iter().copied() {
+            if !selected.contains(&key) || preferred_peers.contains(&key) {
+                continue;
+            }
+            preferred_peers.push(key);
+        }
+        let mut ordered: Vec<RouterHash> = preferred_peers.clone();
+        for key in selected.iter().copied() {
+            if ordered.contains(&key) {
+                continue;
+            }
+            ordered.push(key);
+        }
+        state.preferred = Some(preferred_peers);
+        let result = self.advance_attempt(state, &ordered);
         self.handle_start_outcome(result, lookup_id)
     }
 
@@ -301,6 +450,7 @@ impl RouterInfoLookup {
             }
             AdvanceOutcome::Terminal(reason) => {
                 let final_state = reason;
+                // Category A: `advance` is only invoked with an active lookup.
                 let lookup = self.active.take().expect("terminal implies active lookup");
                 self.active_request_id = None;
                 StartOutcome::Terminal(Box::new(LookupResult::Failure {
@@ -332,7 +482,7 @@ impl RouterInfoLookup {
     /// Returns `false` when no lookup is active, the supplied
     /// identity does not match, or the reply path is invalid.
     ///
-    /// Plan 107 §3.6 exposes this method so the runtime adapter
+    /// Exposes this method so the runtime adapter
     /// can convert a `NeedExploratoryReplyPath` action into a real
     /// `SendDatabaselookup` action when the exploratory pool can
     /// supply a `ReplyPath` token.
@@ -353,12 +503,57 @@ impl RouterInfoLookup {
     }
 
     /// Advance the active lookup to the next action after the reply
-    /// path has been supplied. Plan 117 §7 requires the lookup
+    /// path has been supplied. The lookup
     /// state machine to immediately emit the next
     /// `SendDatabaselookup` action when the reply path is
     /// available so the daemon seam can drive the active lookup
     /// without reaching into private fields.
     pub fn handle_pending_after_path(
+        &mut self,
+        store: &RouterInfoStore,
+        routing_key: &RouterHash,
+    ) -> StartOutcome {
+        self.advance_active(store, routing_key)
+    }
+
+    /// Advances the active lookup after one emitted attempt went
+    /// unanswered within its window. Peers already queried for this
+    /// lookup are skipped by the shared advance path, so a retry
+    /// rotates to the next eligible floodfill instead of re-asking
+    /// the silent one; exhaustion terminates honestly. Fails closed
+    /// with no active lookup. Bounded by the same queried/excluded
+    /// bookkeeping as every other advance: no new allocations
+    /// beyond the existing per-lookup vectors.
+    pub fn advance_after_attempt_timeout(
+        &mut self,
+        store: &RouterInfoStore,
+        routing_key: &RouterHash,
+    ) -> StartOutcome {
+        self.advance_active(store, routing_key)
+    }
+
+    /// Advances the active lookup after one attempt was
+    /// **answered**.
+    ///
+    /// An answered attempt is not a failure, but the lookup still has
+    /// to move on: the next candidate is the one the state machine has
+    /// not queried yet. The behaviour is identical to
+    /// [`Self::advance_after_attempt_timeout`] — same budget, same
+    /// duplicate coalescing, same fail-closed terminal states — and
+    /// exists so the caller can name the transition honestly.
+    pub fn advance_after_reply(
+        &mut self,
+        store: &RouterInfoStore,
+        routing_key: &RouterHash,
+    ) -> StartOutcome {
+        self.advance_active(store, routing_key)
+    }
+
+    /// Shared body of [`Self::handle_pending_after_path`] and
+    /// [`Self::advance_after_attempt_timeout`]: re-selects against
+    /// the authoritative store and emits the next unqueried
+    /// candidate for the same active lookup.
+    fn advance_active(
         &mut self,
         store: &RouterInfoStore,
         routing_key: &RouterHash,
@@ -393,14 +588,65 @@ impl RouterInfoLookup {
                 lookup_id: active_id,
             });
         }
-        let selection = crate::lookup_policy::select_floodfill_candidates(
-            store,
-            &state.target,
-            routing_key,
-            &state.excluded,
-            &self.policy,
-        );
-        let outcome = self.advance_attempt(state, selection);
+        // A lookup that was started with an explicit
+        // candidate list keeps drawing from that list. The list is
+        // already ordered closest-first by the routing table, so the
+        // state machine never re-sorts it and never consults the flat
+        // store behind the caller's back.
+        //
+        // The routing table's preferred peers are a
+        // *priority prefix*, not a closed set. The flat store's current
+        // selection still follows them, so a peer ingested while the
+        // lookup runs is still queried and no candidate the flat store
+        // could serve is lost.
+        let candidates: Vec<RouterHash> = match (&state.pinned, &state.preferred) {
+            (Some(pinned), _) => pinned.clone(),
+            (None, preferred) => {
+                let selection = crate::lookup_policy::select_floodfill_candidates(
+                    store,
+                    &state.target,
+                    routing_key,
+                    &state.excluded,
+                    &self.policy,
+                );
+                match preferred {
+                    Some(preferred) => {
+                        let mut ordered: Vec<RouterHash> =
+                            Vec::with_capacity(preferred.len() + selection.len());
+                        for key in preferred.iter().copied() {
+                            // The flat store stays the authority: only a peer
+                            // the store still holds as a floodfill advertiser may
+                            // lead the list.
+                            if !store
+                                .get(&key)
+                                .is_some_and(|record| record.advertises_floodfill())
+                            {
+                                continue;
+                            }
+                            if ordered.contains(&key) {
+                                continue;
+                            }
+                            ordered.push(key);
+                        }
+                        for key in selection.hashes() {
+                            if ordered.contains(&key) {
+                                continue;
+                            }
+                            ordered.push(key);
+                        }
+                        ordered
+                    }
+                    None => selection.hashes(),
+                }
+            }
+        };
+        // A search reply names closer peers. Those hashes lead the next
+        // attempt so the peer budget follows the walk. A suggestion is a
+        // hash to query, not a stored record: the flat store remains the
+        // authority for which advertiser a preference may promote. The
+        // per-lookup peer budget still caps how many of either kind are asked.
+        let candidates = with_suggestion_prefix(&state, candidates);
+        let outcome = self.advance_attempt(state, &candidates);
         self.handle_start_outcome(outcome, active_id)
     }
 
@@ -415,20 +661,26 @@ impl RouterInfoLookup {
     /// start. Production callers must continue to drive the state
     /// machine through `start` / `accept_reply_path` /
     /// `handle_pending_after_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplyPathError::ZeroTunnelId`] when `reply_tunnel_id` is zero.
     #[doc(hidden)]
     pub fn seed_active_with_reply_path_for_test(
         &mut self,
         lookup_id: LookupId,
         reply_gateway: RouterHash,
         reply_tunnel_id: u32,
-    ) {
-        self.active_request_id = Some(lookup_id.request_id());
-        self.active = Some(ActiveLookup::new_with_reply_path(
+    ) -> Result<(), ReplyPathError> {
+        let active = ActiveLookup::new_with_reply_path(
             lookup_id,
             self.policy.max_suggested_hashes(),
             reply_gateway,
             reply_tunnel_id,
-        ));
+        )?;
+        self.active_request_id = Some(lookup_id.request_id());
+        self.active = Some(active);
+        Ok(())
     }
 
     /// Test-only accessor that returns the active lookup state.
@@ -440,6 +692,29 @@ impl RouterInfoLookup {
 
 // Internal helpers --------------------------------------------------
 
+/// Puts unqueried search-reply suggestions ahead of the store selection.
+///
+/// An empty suggestion list returns `selected` unchanged, so a lookup
+/// that has not yet heard a reply keeps the store's order.
+fn with_suggestion_prefix(state: &ActiveLookup, selected: Vec<RouterHash>) -> Vec<RouterHash> {
+    if state.suggestions.is_empty() {
+        return selected;
+    }
+    let mut ordered = Vec::with_capacity(state.suggestions.len().saturating_add(selected.len()));
+    for key in state.suggestions.iter().copied() {
+        if state.queried.contains(&key) || state.excluded.contains(&key) || ordered.contains(&key) {
+            continue;
+        }
+        ordered.push(key);
+    }
+    for key in selected {
+        if !ordered.contains(&key) {
+            ordered.push(key);
+        }
+    }
+    ordered
+}
+
 enum AdvanceOutcome {
     Attempt(RouterHash, DatabaseLookupMessage),
     NeedsPath,
@@ -450,15 +725,14 @@ impl RouterInfoLookup {
     fn advance_attempt(
         &mut self,
         mut state: ActiveLookup,
-        selection: crate::lookup_policy::FloodfillSelection,
+        candidates: &[RouterHash],
     ) -> AdvanceOutcome {
         // Pick the next candidate that has not yet been queried or
         // excluded. The state machine does not record `queried`
         // bookkeeping until we actually emit an attempt; if the
         // reply path is missing, we preserve the active state and
         // return without consuming a candidate.
-        for entry in selection.entries() {
-            let key = entry.key;
+        for &key in candidates {
             if state.queried.contains(&key) || state.excluded.contains(&key) {
                 continue;
             }
@@ -471,6 +745,28 @@ impl RouterInfoLookup {
                     return AdvanceOutcome::NeedsPath;
                 }
             };
+            // The policy's per-lookup peer budget is a hard
+            // ceiling on the number of attempts. The check sits *before*
+            // the peer is pushed onto `queried` and *before* the attempt
+            // counter moves, so the budget narrows **attempts** and
+            // never **candidates**: a candidate the budget prevented
+            // querying stays unqueried, and the candidate list itself is
+            // untouched.
+            //
+            // `state.attempts` and `state.queried` move together — the
+            // peer is pushed onto `queried` in the same breath that the
+            // counter is incremented, and nothing else touches either —
+            // so the counter is the authoritative figure for the
+            // attempts already made.
+            debug_assert_eq!(
+                state.attempts,
+                state.queried.len(),
+                "the attempt counter and the queried peers must stay in step"
+            );
+            if state.attempts >= self.policy.max_peers_per_lookup() {
+                self.active = Some(state);
+                return AdvanceOutcome::Terminal(LookupFinalState::PeerBudgetExhausted);
+            }
             state.queried.push(key);
             state.attempts += 1;
             let excluded: Vec<RouterHash> = state
@@ -521,7 +817,7 @@ pub enum ResponseOutcome {
 }
 
 /// Ingest a `DatabaseStore` response. The state machine validates
-/// the payload against the lookup identity and the plan 103
+/// the payload against the lookup identity and the
 /// validator.
 pub fn handle_database_store(
     lookup: &mut RouterInfoLookup,
@@ -546,6 +842,15 @@ pub fn handle_database_store(
             actual: lookup_id,
             expected: active_id,
         });
+    }
+    if active.kind == LookupKind::Exploratory {
+        // An exploratory lookup is answered by a
+        // `DatabaseSearchReply`, never by a stored record. A
+        // `DatabaseStore` that happens to name the random search key
+        // must not complete the lookup: the exploration's answer is
+        // the peer list, and the peer list is the only thing the
+        // exploration job consumes.
+        return Ok(ResponseOutcome::Continue);
     }
     let target = active.target;
     let key = RouterHash::from_hash(store_message.key);
@@ -603,9 +908,9 @@ pub fn handle_database_store(
     Ok(ResponseOutcome::Completed(Box::new(result)))
 }
 
-/// Ingest a `DatabaseStore` carrying a Standard `LeaseSet2`. Plan
-/// 122 §A extends the lookup state machine so destination lookups
-/// produce a `LeaseSet2Success` outcome.
+/// Ingest a `DatabaseStore` carrying a Standard `LeaseSet2`. The lookup
+/// state machine produces a `LeaseSet2Success` outcome for destination
+/// lookups.
 pub fn handle_database_store_lease_set2(
     lookup: &mut RouterInfoLookup,
     store: &mut LeaseSet2Store,
@@ -631,7 +936,7 @@ pub fn handle_database_store_lease_set2(
         });
     }
     if active.kind != LookupKind::LeaseSet2 {
-        // Plan 122 §A: only LeaseSet2 lookups accept LS2 responses.
+        // Only LeaseSet2 lookups accept LS2 responses.
         return Ok(ResponseOutcome::Continue);
     }
     // The DatabaseStore key for an LS2 lookup is the SHA-256 of the
@@ -647,7 +952,7 @@ pub fn handle_database_store_lease_set2(
     let expected = DestinationHash::from_hash(i2pr_proto::Hash::from_bytes(*target_bytes));
     let ls2 = match &store_message.data {
         DatabaseStoreData::LeaseSet2(boxed) => boxed,
-        // Plan 351: a type-5 record for a `LeaseSet2`-kind lookup whose key
+        // A type-5 record for a `LeaseSet2`-kind lookup whose key
         // is today's blinded storage key. The key already matched at line
         // 606, which is the only thing this layer can meaningfully check —
         // `ValidatedEncryptedLeaseSet2::validate` needs the blinded key
@@ -837,7 +1142,7 @@ pub fn handle_searchreply_message(
     )
 }
 
-/// Pending reader for a coalesced lookup. The Plan 105 design
+/// Pending reader for a coalesced lookup. The design
 /// coalesces multiple local requests onto one active network lookup;
 /// this helper maintains the per-target waiter list.
 #[derive(Default, Debug)]
@@ -906,6 +1211,18 @@ mod tests {
     use i2pr_proto::{Date, Mapping};
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
+
+    #[test]
+    fn new_with_reply_path_rejects_zero_tunnel_id() {
+        let error = ActiveLookup::new_with_reply_path(
+            LookupId::new(1, LookupKind::RouterInfo, RouterHash::from_bytes([1; 32])),
+            4,
+            RouterHash::from_bytes([2; 32]),
+            0,
+        )
+        .expect_err("zero tunnel id");
+        assert_eq!(error, ReplyPathError::ZeroTunnelId);
+    }
 
     fn bundle(seed: u64) -> RouterIdentityBundle {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -1428,5 +1745,202 @@ mod tests {
         assert_eq!(coalesced.waiter_count(&target), 1);
         assert!(coalesced.remove_waiter(&target, 1));
         assert_eq!(coalesced.target_count(), 0);
+    }
+
+    // The preferred-order path --------------------------
+
+    /// Drives a lookup to its first attempt and returns the peer it
+    /// asks.
+    fn first_attempt_peer(
+        lookup: &mut RouterInfoLookup,
+        store: &RouterInfoStore,
+        lookup_id: LookupId,
+        routing_key: &RouterHash,
+    ) -> RouterHash {
+        let path = ReplyPath::new(RouterHash::from_bytes([0x77u8; 32]), 0xCAFE).expect("path");
+        assert!(lookup.accept_reply_path(lookup_id, path));
+        let action = match lookup.handle_pending_after_path(store, routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { peer, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        peer
+    }
+
+    #[test]
+    fn a_preferred_peer_is_asked_first() {
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x701);
+        let second = bundle(0x702);
+        store.insert(floodfill(&first, 1));
+        store.insert(floodfill(&second, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x71, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start_with_preferred(&store, lookup_id, &routing_key, &[first_key]);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert_eq!(
+            peer, first_key,
+            "the preferred peer must be asked before the flat store's order"
+        );
+    }
+
+    #[test]
+    fn a_preferred_peer_the_flat_store_would_not_serve_is_ignored() {
+        // The flat store is the authority: the preference may reorder
+        // the selection but never widen it.
+        let mut store = RouterInfoStore::default();
+        let known = bundle(0x703);
+        store.insert(floodfill(&known, 1));
+        let known_key = router_hash(known.identity()).expect("hash");
+        let unknown = bundle(0x704);
+        let unknown_key = router_hash(unknown.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x72, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start_with_preferred(&store, lookup_id, &routing_key, &[unknown_key]);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert_eq!(
+            peer, known_key,
+            "a peer the flat store does not hold must never be asked"
+        );
+    }
+
+    #[test]
+    fn the_preferred_path_never_asks_the_target() {
+        let mut store = RouterInfoStore::default();
+        let target_signer = bundle(0x705);
+        let other = bundle(0x706);
+        store.insert(floodfill(&target_signer, 1));
+        store.insert(floodfill(&other, 1));
+        let target = router_hash(target_signer.identity()).expect("hash");
+        let other_key = router_hash(other.identity()).expect("hash");
+        let lookup_id = LookupId::new(0x73, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start_with_preferred(&store, lookup_id, &routing_key, &[target]);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert_eq!(
+            peer, other_key,
+            "the lookup target must stay excluded even when preferred"
+        );
+    }
+
+    #[test]
+    fn the_preferred_path_still_reaches_a_peer_ingested_mid_lookup() {
+        // 'S no-regression row: the preferred order is a
+        // priority prefix, not a closed set, so a peer learned while
+        // the lookup runs is still queried.
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x707);
+        store.insert(floodfill(&first, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x74, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start_with_preferred(&store, lookup_id, &routing_key, &[first_key]);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert_eq!(peer, first_key);
+
+        // A second floodfill arrives in the store while the lookup runs.
+        let second = bundle(0x708);
+        let second_key = router_hash(second.identity()).expect("hash");
+        store.insert(floodfill(&second, 1));
+
+        let action = match lookup.advance_after_reply(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { peer, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_eq!(
+            peer, second_key,
+            "a peer ingested during the lookup must still be queried"
+        );
+    }
+
+    #[test]
+    fn a_search_reply_suggestion_is_asked_before_the_remaining_store() {
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x70B);
+        let second = bundle(0x70C);
+        store.insert(floodfill(&first, 1));
+        store.insert(floodfill(&second, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let second_key = router_hash(second.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x76, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start(&store, lookup_id, &routing_key);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert!(peer == first_key || peer == second_key);
+
+        let suggestion = RouterHash::from_bytes([0xABu8; 32]);
+        let reply = DatabaseSearchReplyMessage {
+            key: i2pr_proto::Hash::from_bytes(*target.as_bytes()),
+            peer_hashes: vec![i2pr_proto::Hash::from_bytes(*suggestion.as_bytes())],
+            from: i2pr_proto::Hash::from_bytes(*peer.as_bytes()),
+        };
+        let policy = LookupPolicy::default();
+        handle_search_reply(
+            &mut lookup,
+            lookup_id,
+            &reply,
+            policy.max_suggested_hashes(),
+            policy.suggested_hash_limit(),
+        )
+        .expect("search reply");
+
+        let action = match lookup.advance_after_reply(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { peer, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_eq!(
+            peer, suggestion,
+            "the peer a search reply named must be asked before the rest of the store"
+        );
+    }
+
+    #[test]
+    fn the_closed_candidate_list_does_not_reach_a_peer_ingested_mid_lookup() {
+        // The control for the row above: the closed list keeps
+        // its documented behaviour, which is why the newer path needs its own
+        // entry point rather than reusing this one.
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x709);
+        store.insert(floodfill(&first, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let target = RouterHash::from_bytes([0xC0u8; 32]);
+        let lookup_id = LookupId::new(0x75, LookupKind::RouterInfo, target);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let outcome = lookup.start_with_candidates(lookup_id, &[first_key]);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        let peer = first_attempt_peer(&mut lookup, &store, lookup_id, &routing_key);
+        assert_eq!(peer, first_key);
+
+        let second = bundle(0x70A);
+        store.insert(floodfill(&second, 1));
+        let outcome = lookup.advance_after_reply(&store, &routing_key);
+        assert!(
+            matches!(outcome, StartOutcome::Terminal(_)),
+            "the closed list must not consult the store behind the caller's back"
+        );
     }
 }
