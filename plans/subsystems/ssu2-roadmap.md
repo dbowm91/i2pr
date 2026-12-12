@@ -41,7 +41,7 @@ Historic plans: 154–162 (global i2pr numbers, preserved).
 
 ## 3. Non-goals
 
-- Classical X25519 only; Java `pq` option is parser-tolerance (`MAX_SSU2_PQ_SCHEMES = 8`), no ML-KEM. No public-network transport claim.
+- The closed M8 line is classical X25519. Java `pq` is parser-tolerance (`MAX_SSU2_PQ_SCHEMES = 8`) until Plan 595. That plan owns hybrid ML-KEM-512/768 and does not reopen Plans 161/162. No public-network transport claim.
 
 ## 4. Current state
 
@@ -56,6 +56,7 @@ in this subsystem, following `plans/README.md`.
 
 ```text
 154 -> 155 -> 156 -> 157 -> 158 -> 159 -> 160 -> 161 -> 162 (linear).
+593 (hybrid ratchet KEM wrapper) -> 595 (SSU2 hybrid; blocked until 593).
 ```
 
 ## 7. Milestones
@@ -74,6 +75,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 160 | closed | passed-m8-ssu2-v2-peer-test-and-relay-reachability | `plans/implementation/ssu2/160-m8-ssu2-peer-test-and-relay-reachability.md` | `plans/closure/ssu2/160-status.md` |
 | 161 | closed | passed-m8-ssu2-independent-ipv4-interop-and-final-closure | — | `plans/closure/ssu2/161-m8-ssu2-independent-ipv4-interop-and-final-closure.md`; `plans/closure/ssu2/161-status.md` |
 | 162 | closed | passed-m8-ssu2-external-test-lane-isolation-and-ci-restoration | `plans/implementation/ssu2/162-m8-ssu2-external-test-lane-isolation-and-ci-restoration.md` | `plans/closure/ssu2/162-status.md` |
+| 595 | blocked | blocked-on-plan593-kem-wrapper | `plans/implementation/ssu2/595-ssu2-hybrid-mlkem-512-and-768.md` | — |
 
 ### Operator-authorized independently addressed SSU2 qualification — Plan 472 (2026-10-12)
 
@@ -130,4 +132,4 @@ Closed: both session directions against exact-pinned i2pd 2.61.0 (Plan 161); lan
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 161 (independent IPv4 interop + final closure) + Plan 162 (external-test lane isolation).
+Full row history is §7. Current authority: Plan 161 (independent IPv4 interop + final closure) + Plan 162 (external-test lane isolation). Plan 595 is blocked on Plan 593 and does not reopen 161/162.

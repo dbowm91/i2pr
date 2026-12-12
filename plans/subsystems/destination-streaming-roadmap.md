@@ -77,6 +77,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 132 | superseded | implementation-landed-evidence-superseded-by-plan133 | — | `plans/closure/destination-streaming/132-m6-final-evidence-and-transactional-closure.md`; `plans/closure/destination-streaming/132-status.md` |
 | 133 | closed | passed-milestone6-final-evidence-authority-closure. | — | `plans/closure/destination-streaming/133-m6-final-evidence-authority-closure.md`; `plans/closure/destination-streaming/133-status.md` |
 | 134 | closed | passed | — | `plans/closure/destination-streaming/134-m6-recv-window-ack-ceiling-closure.md`; `plans/closure/destination-streaming/134-status.md` |
+| 593 | ready | registered-hybrid-mlkem768-ratchet | `plans/implementation/destination-streaming/593-hybrid-mlkem768-ratchet-and-leaseset.md` | — |
 
 ## 8. Cross-cutting requirements
 
@@ -101,4 +102,4 @@ Closed locally via Plan 134 (+152). Mixed-router interop stays in `mixed-router-
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 134 (`passed-milestone6-recv-window-ack-ceiling-closure`) — Milestone 6 local closure authority.
+Full row history is §7. Current authority: Plan 134 (`passed-milestone6-recv-window-ack-ceiling-closure`) — Milestone 6 local closure authority. Plan 593 is ready and does not reopen Plan 134: it adds hybrid ML-KEM-768 ratchet beside type-4 X25519.

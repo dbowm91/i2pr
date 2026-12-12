@@ -166,8 +166,10 @@ refactor" rule).
 - **No clearnet path.** The outproxy boundary (Proposal 170) is unchanged;
   no phase may add a direct socket, resolver, TLS client, plugin load, or
   process spawn.
-- **No SSU1** and **no ML-KEM** in the transport posture. SSU2
-  (classical X25519) stays. On the public opt-in, NTCP2 is the preferred
+- **No SSU1**, and **no ML-KEM in this roadmap's transport posture**.
+  SSU2 on this line stays classical X25519. Hybrid ML-KEM is not a
+  correction of Plans 574–592; Plans 593–595 own it and do not run inside
+  a public-join window. On the public opt-in, NTCP2 is the preferred
   transport under ADR 0049: a peer that publishes it is delivered there
   first. Full two-family NTCP2 qualification stays Plan 435. Opt-in
   either-transport participation is ADR 0048 and Plans 578–582.
