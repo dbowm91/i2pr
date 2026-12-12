@@ -171,7 +171,10 @@ refactor" rule).
   transport under ADR 0049: a peer that publishes it is delivered there
   first. Full two-family NTCP2 qualification stays Plan 435. Opt-in
   either-transport participation is ADR 0048 and Plans 578–582.
-  NTCP2-first live participation is Plans 583–592. A live indexer
+  NTCP2-first live participation is Plans 583–592, with corrective
+  Plans 593–594 ready: 593 makes the closed records and the 589 evidence
+  agree, and 594 takes the line's tree to a green workspace clippy floor
+  without widening a contract. A live indexer
   or transit window waits until the router has integrated, and an idle
   exploration stops the process. Operating a second
   router is not how those plans prove interoperability.
@@ -420,9 +423,11 @@ already on the public network. Operating a second router does not pass.
 591 (passed; a stream resends on a replacement lease, at most 3 times)
 589 + 591 → 587
 584 + 589 + 590 → 592 (ready; 60 minutes after the integration gate)
+589 + 590 + 591 → 593 (ready; corrective: the records and the evidence agree)
+583–592         → 594 (ready; corrective: the handoff floor, no widened contract)
 ```
 
-Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–592. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–592. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is ready. Plan 592 is ready and does not repeat Plan 588.
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–594. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–594. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is ready. Plan 592 is ready and does not repeat Plan 588. The 2026-12-12 audit of `197f59e4` registered two correctives: Plan 593 makes the 588–591 records and the 589 evidence agree, with one log-only shutdown field and a committed two-process driver, and closes `retained-` rather than `passed` if the replay cannot run; Plan 594 takes the line's tree to a green workspace clippy floor and closes the `O` hole in the published `caps` authority without widening a builder contract. Neither replaces 587 or 592, and neither changes a status token.
 
 
 ## 7. Milestones
@@ -513,6 +518,8 @@ Filenames keep global i2pr numbers.
 | 590 | closed | `passed-public-record-carries-the-bandwidth-letter` | `plans/implementation/network-participation/590-the-public-record-carries-the-bandwidth-letter.md` | `plans/closure/network-participation/590-status.md` | Infrastructure, closed. No socket. The publication tick installs the derived bandwidth letter on `ssu2.external_ipv4`. No `caps=f`. Loopback builders stay loopback-only. `router.version` stays `0.9.62`. **Advertises nothing.** |
 | 591 | closed | `passed-stream-retries-when-its-tunnel-drops` | `plans/implementation/network-participation/591-a-stream-retries-when-its-tunnel-drops.md` | `plans/closure/network-participation/591-status.md` | Infrastructure, closed. No socket. A lost tunnel resends the unacknowledged range on another lease of the same LeaseSet, at most 3 times. **Advertises nothing.** |
 | 592 | ready | `ready-unsolicited-transit-after-integration` | `plans/implementation/network-participation/592-an-unsolicited-transit-tunnel-after-the-router-has-integrated.md` | | Capability, ready. Plans 584, 589, and 590 passed. Sixty minutes after the integration gate, on a record that carries the bandwidth letter, with exploration on. Plan 588's closure is not this window. **Advertises nothing.** |
+| 593 | ready | `ready-closure-records-and-evidence-agree` | `plans/implementation/network-participation/593-the-closure-records-and-their-evidence-must-agree.md` | | Infrastructure, ready. Corrective to 588–591: the 589 evidence proves the reload against the first process's count at shutdown, `new_floodfills` equals the distinct stored prefixes, the driver is tracked, and the records state what the closing commit established. One log-only field. No status token changes. **Advertises nothing.** |
+| 594 | ready | `ready-handoff-floor-without-widening-a-contract` | `plans/implementation/network-participation/594-the-line-meets-the-handoff-floor-without-widening-a-contract.md` | | Infrastructure, ready. Corrective to the line's tree: workspace `clippy -D warnings` exits 0 with no crate-level allow, `caps=O` is refused, and the routing pin's documentation states the sticky behavior the 591 closure relies on. One production behavior change, and it narrows. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 
@@ -666,6 +673,16 @@ peer-eligibility receipt a live product); **Plan 504 is closed** (`passed-live-t
 participation qualification) remains registered blocked** on the authorized
 two-host topology, and Plan 494 is blocked on 493. The prior axis — Plans 477–480 and
 485–487 — is closed and is not reopened here.
+
+The 2026-12-12 audit of `197f59e4` registered two correctives on this line.
+Plan 593 makes the closed 588–591 records and the 589 evidence agree with the
+tree and the commands that produced them, and adds one log-only field so the
+reload proof can be measured; Plan 594 takes the line's tree to a green
+workspace clippy floor and closes the `O` hole in the published `caps`
+authority, with one production behavior change that narrows rather than
+widens. Plans 587 and 592 remain the registered ready windows, Plan 588 remains
+blocked at `no-unsolicited-build`, and no status token changes because of
+either corrective.
 
 **The qualification gate is itself a plan-of-record.** Plan 495
 (`plans/closure/core-router-recovery/495-status.md`, `passed-peer-eligibility-gate-and-first-failure-owner`;
