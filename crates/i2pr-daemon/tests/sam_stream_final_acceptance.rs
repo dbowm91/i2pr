@@ -1,9 +1,9 @@
-//! Plan 151 §§6–9 + §13 — SAM 3.1 final acceptance black-box suite.
+//! SAM 3.1 final acceptance black-box suite.
 //!
 //! This is the focused final-acceptance evidence for sibling-stream
 //! isolation, slow-peer boundedness, the deterministic fault matrix,
 //! CLOSE/RESET lifecycle, and default-log hygiene. Like the canonical
-//! Plan 149 suite, every test drives behavior through SAM TCP and raw
+//! Suite, every test drives behavior through SAM TCP and raw
 //! bytes only after listener startup:
 //!
 //! - helpers open `tokio::net::TcpStream`s and speak SAM commands;
@@ -20,7 +20,7 @@
 //! The suite never calls private bridge, LeaseSet2, tunnel-factory,
 //! driver, delivery, or byte-moving setup APIs after startup.
 //!
-//! Row mapping (see `plans/closure/sam/151-status.md` for the ledger):
+//! Row mapping:
 //!
 //! - `sibling-stream-isolation` — two simultaneous streams, distinct
 //!   Streaming connection IDs, close one, prove the other usable.
@@ -250,7 +250,7 @@ async fn accept_stream(address: SocketAddr, session_id: &str) -> (TcpStream, Str
 
 /// Establishes one bidirectional stream pair. SESSION CREATE and
 /// STREAM CONNECT/ACCEPT share one socket per session (the proven
-/// Plan 149 path), so no separate control socket exists: dropping a
+/// Path), so no separate control socket exists: dropping a
 /// returned socket closes its stream, and the last close tears the
 /// session down through the normal attachment-release path.
 async fn establish_pair(address: SocketAddr) -> (TcpStream, TcpStream) {
@@ -506,7 +506,7 @@ async fn plan151_sibling_streams_isolate_close_one() {
     let pub_b = session_create(&mut client_b, "beta", &priv_b).await;
 
     // Stream one uses the session sockets themselves (the proven
-    // Plan 149 same-socket path); stream two uses fresh sockets
+    // Same-socket path); stream two uses fresh sockets
     // against the same live sessions. The pairs are established
     // SEQUENTIALLY: ACCEPT/CONNECT completion order is
     // scheduler-dependent, so racing both pairs at once could bind
@@ -619,6 +619,98 @@ async fn plan151_sibling_streams_isolate_close_one() {
         })
         .await,
         "sibling lifecycle did not return to baseline"
+    );
+    shutdown_and_assert_baselines(&state, scope, parent).await;
+}
+
+/// Sequential streams reuse one live session across a
+/// zero-attachment gap. Unlike the sibling tests above (the
+/// same-socket path), the session control sockets stay open in
+/// control mode on dedicated sockets while streams run on fresh
+/// sockets (the lane shape). Finishing the first pair must NOT tear
+/// the sessions down; the second pair on the same session IDs must
+/// still establish. Before the fix the first finish emitted a
+/// cause-3 teardown and the second ACCEPT/CONNECT failed
+/// `InvalidId`.
+#[tokio::test(flavor = "current_thread")]
+async fn plan485_sequential_streams_reuse_live_session() {
+    let (state, address, scope, parent) = start_listener(sam_config(), None).await;
+
+    // Dedicated control sockets: SESSION CREATE, then park open.
+    // These never enter raw mode, so they own their sessions until
+    // explicitly closed.
+    let priv_a = transient_destination(address).await;
+    let priv_b = transient_destination(address).await;
+    let mut control_a = TcpStream::connect(address).await.expect("control a");
+    let mut control_b = TcpStream::connect(address).await.expect("control b");
+    hello_3_1(&mut control_a).await;
+    hello_3_1(&mut control_b).await;
+    let _pub_a = session_create(&mut control_a, "alpha", &priv_a).await;
+    let pub_b = session_create(&mut control_b, "beta", &priv_b).await;
+    assert_eq!(state.session_registry().session_count(), 2);
+
+    // First pair on fresh sockets (concurrent ACCEPT/CONNECT so the
+    // SYN meets a parked waiter); exchange; close both streams.
+    let pub_b_one = pub_b.clone();
+    let accept_one = tokio::spawn(async move { accept_stream(address, "beta").await });
+    let connect_one =
+        tokio::spawn(async move { connect_stream(address, "alpha", &pub_b_one).await });
+    let (mut b_one, _) = accept_one.await.expect("accept one");
+    let mut a_one = connect_one.await.expect("connect one");
+    let payload_one_a = test_pattern(1024, 0xE1);
+    let payload_one_b = test_pattern(1024, 0xE2);
+    exchange_exact(&mut a_one, &mut b_one, &payload_one_a, &payload_one_b).await;
+    drop(a_one);
+    drop(b_one);
+    assert!(
+        wait_for_condition(LIFECYCLE_POLL_TIMEOUT, || {
+            state.stream_registry().attachment_count() == 0
+        })
+        .await,
+        "first-pair attachments did not release"
+    );
+    // The assertion that matters here: zero-attachment gap, sessions live.
+    assert_eq!(
+        state.session_registry().session_count(),
+        2,
+        "sessions must survive the gap between sequential streams"
+    );
+
+    // Second pair SEQUENTIALLY after the gap, same session IDs.
+    let pub_b_two = pub_b.clone();
+    let accept_two = tokio::spawn(async move { accept_stream(address, "beta").await });
+    let connect_two =
+        tokio::spawn(async move { connect_stream(address, "alpha", &pub_b_two).await });
+    let (mut b_two, _) = accept_two.await.expect("accept two");
+    let mut a_two = connect_two.await.expect("connect two");
+    let payload_two_a = test_pattern(1024, 0xE3);
+    let payload_two_b = test_pattern(1024, 0xE4);
+    exchange_exact(&mut a_two, &mut b_two, &payload_two_a, &payload_two_b).await;
+    drop(a_two);
+    drop(b_two);
+    assert!(
+        wait_for_condition(LIFECYCLE_POLL_TIMEOUT, || {
+            state.stream_registry().attachment_count() == 0
+        })
+        .await,
+        "second-pair attachments did not release"
+    );
+    // Sessions still live: control sockets remain open.
+    assert_eq!(
+        state.session_registry().session_count(),
+        2,
+        "sessions must survive the second zero-attachment gap"
+    );
+
+    // Explicit control-socket close ends the sessions (cause-2 path).
+    drop(control_a);
+    drop(control_b);
+    assert!(
+        wait_for_condition(LIFECYCLE_POLL_TIMEOUT, || {
+            state.session_registry().session_count() == 0
+        })
+        .await,
+        "control-socket close did not tear the sessions down"
     );
     shutdown_and_assert_baselines(&state, scope, parent).await;
 }
@@ -927,7 +1019,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
     // receivers: far above the combined Streaming windows
     // (6 x 64 x 1730 B) and kernel TCP buffers, so Streaming-layer
     // retention (not socket buffering) dominates the gauges within
-    // seconds. Plan 151 §7 is not a throughput benchmark, so the
+    // seconds. This is not a throughput benchmark, so the
     // profile stays deliberately small enough to drain exactly on a
     // debug single-threaded runtime.
     const STREAMS: usize = 6;
@@ -967,7 +1059,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
 
     // Resume every reader concurrently: the full 12 MiB must arrive
     // exactly, in order, on every stream. The budget covers slow
-    // shared CI runners (Plan 151 §7 sets no time bound; the purpose
+    // shared CI runners (the lane sets no time bound; the purpose
     // is boundedness, not throughput).
     drain_all_concurrent(
         "slow-reader",
@@ -1008,7 +1100,7 @@ async fn plan151_slow_reader_stays_bounded_and_recovers() {
 async fn plan151_slow_writer_reverse_pressure_recovers() {
     // Mirror image: beta offers bulk while alpha stops reading, so
     // the reverse raw-bridge half is exercised under pressure. Same
-    // deliberately small profile as the slow reader (Plan 151 §7 is
+    // deliberately small profile as the slow reader (this is
     // not a throughput benchmark).
     const STREAMS: usize = 6;
     const BYTES_PER_STREAM: usize = 2 * 1024 * 1024;

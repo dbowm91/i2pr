@@ -1,4 +1,0 @@
-interface:
-  display_name: "I2PR Rootless Sandbox (historical)"
-  short_description: "Closed Plan 046 rootless lane — archaeology only"
-  default_prompt: "Use $i2pr-rootless-sandbox to explain the closed Plan 046 rootless lane's typed blocker taxonomy and topology contract. Do not create namespaces, enter the sandbox, or dispatch scenarios: root/sudo/namespaces are forbidden for routine acceptance and the lane is closed."

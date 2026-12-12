@@ -1,0 +1,461 @@
+//! The three-party peer test over real loopback UDP.
+//!
+//! Three runtime services, three bound sockets, three separate NetDB stores,
+//! and three ThreePartyPeerTest drivers. Every byte of the exchange crosses a
+//! real UDP socket through the real runtime session layer: Alice, Bob and
+//! Charlie are three distinct routers, and the only thing the test supplies is
+//! the pump the daemon tick performs.
+//!
+//! What it proves:
+//!
+//! * Alice starts a test, Bob relays, Charlie answers, and the exchange
+//!   completes with Alice observing **her own bound endpoint** -- because the
+//!   corroboration count is only reachable when Charlie reported the datagram
+//!   source it actually saw and that source matched Alice bound socket. A
+//!   disagreement would record the firewalled fact instead.
+//! * The two facts are the two existing recorder classes, so the state is
+//!   CandidateReachable at exactly two supporting classes: this lane does not
+//!   invent a third class and does not relax the publication gate.
+//! * Each helper signs exactly what the specification says it signs, with Bob
+//!   forwarding the signature it received rather than producing one.
+//!
+//! Assertions are counts, states and endpoint equality only: no key, nonce,
+//! hash, signature or payload is ever printed.
+
+#![forbid(unsafe_code)]
+
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use i2pr_crypto::{RouterIdentityBundle, X25519PrivateKey};
+use i2pr_daemon::bootstrap::Bootstrap;
+use i2pr_daemon::config::ReseedConfig;
+use i2pr_daemon::peer_test_three_party::ThreePartyPeerTest;
+use i2pr_netdb::{RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
+use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
+use i2pr_runtime::{
+    CancellationToken, ChildFailurePolicy, ChildScope, IntroKey, PeerTestIngressKind,
+    Ssu2DialTarget, Ssu2IdentityMaterial, Ssu2PublicKey, Ssu2RuntimeConfig, Ssu2RuntimeService,
+    Ssu2SocketConfig, constants,
+};
+use i2pr_transport::{PeerId, ReachabilityState};
+use rand_core::{OsRng, TryRngCore};
+
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+fn wall_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(1_700_000_000)
+}
+
+fn wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(1_700_000_000_000)
+}
+
+fn i2p_b64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let mut n: u32 = 0;
+        for byte in chunk {
+            n = (n << 8) | u32::from(*byte);
+        }
+        n <<= 8 * (3 - chunk.len());
+        let digits = match chunk.len() {
+            1 => 2,
+            2 => 3,
+            _ => 4,
+        };
+        for index in 0..digits {
+            output.push(ALPHABET[((n >> (18 - 6 * index)) & 0x3f) as usize] as char);
+        }
+        for _ in digits..4 {
+            output.push('=');
+        }
+    }
+    output
+}
+
+/// Reserves one loopback UDP port by binding and immediately releasing it.
+///
+/// The peer test needs the advertised endpoint to be the real bound endpoint:
+/// Charlie sends Msgs 5 and 7 to the address Alice published, so a mismatch
+/// would make the lane pass for the wrong reason. Binding a fixed reserved port
+/// is how the runtime own live lanes make the advertised endpoint exact.
+fn reserve_port() -> u16 {
+    let socket = UdpSocket::bind("127.0.0.1:0").expect("reserve");
+    let port = socket.local_addr().expect("reserved addr").port();
+    drop(socket);
+    port
+}
+
+/// One router identity and the material both its record and its service need.
+struct RouterKeys {
+    bundle: Arc<RouterIdentityBundle>,
+    peer: PeerId,
+    hash: Hash,
+    static_bytes: [u8; 32],
+    static_public: Ssu2PublicKey,
+    static_public_bytes: [u8; 32],
+    intro: IntroKey,
+    intro_bytes: [u8; 32],
+}
+
+impl RouterKeys {
+    fn new() -> Self {
+        let bundle = Arc::new(RouterIdentityBundle::generate(&mut OsRng).expect("identity"));
+        let hash = bundle.identity().hash().expect("hash");
+        let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static");
+        let static_bytes = *static_key.secret_bytes();
+        let static_public_bytes = static_key.public_bytes();
+        let static_public = Ssu2PublicKey::new(static_public_bytes).expect("static public");
+        let mut intro_bytes = [0_u8; 32];
+        loop {
+            OsRng.try_fill_bytes(&mut intro_bytes).expect("rng");
+            if intro_bytes.iter().any(|byte| *byte != 0) {
+                break;
+            }
+        }
+        let intro = IntroKey::new(intro_bytes);
+        Self {
+            peer: PeerId::from_hash(hash),
+            bundle,
+            hash,
+            static_bytes,
+            static_public,
+            static_public_bytes,
+            intro,
+            intro_bytes,
+        }
+    }
+
+    /// The published SSU2 address, naming the real bound endpoint.
+    fn direct_address(&self, bound: SocketAddr) -> RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("host".to_string(), bound.ip().to_string()),
+            ("port".to_string(), bound.port().to_string()),
+            ("v".to_string(), "2".to_string()),
+            ("s".to_string(), i2p_b64_encode(&self.static_public_bytes)),
+            ("i".to_string(), i2p_b64_encode(&self.intro_bytes)),
+        ])
+        .expect("options");
+        RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "SSU2".to_string(),
+            options,
+        )
+        .expect("address")
+    }
+}
+
+/// Signs one router record and validates it the way the NetDB does on ingest.
+fn validated_record(keys: &RouterKeys, address: RouterAddress) -> ValidatedRouterInfo {
+    let info = keys
+        .bundle
+        .sign_router_info(
+            Date::from_millis(wall_ms()),
+            vec![address],
+            Vec::new(),
+            Mapping::empty(),
+        )
+        .expect("sign");
+    ValidatedRouterInfo::from_router_info(
+        info,
+        None,
+        ValidationContext::new(Date::from_millis(wall_ms())),
+    )
+    .expect("validate")
+}
+
+/// One running router: its service, its own NetDB, and its own driver.
+struct Router {
+    service: Ssu2RuntimeService,
+    scope: ChildScope,
+    token: CancellationToken,
+    keys: RouterKeys,
+    bootstrap: Arc<StdMutex<Bootstrap>>,
+    driver: ThreePartyPeerTest,
+}
+
+impl Router {
+    async fn start(keys: RouterKeys) -> Self {
+        let bound: SocketAddr = format!("127.0.0.1:{}", reserve_port())
+            .parse()
+            .expect("bind addr");
+        let router_info = keys
+            .bundle
+            .sign_router_info(
+                Date::from_millis(wall_ms()),
+                vec![keys.direct_address(bound)],
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode");
+        let service = Ssu2RuntimeService::new(
+            Ssu2RuntimeConfig {
+                peer_test: true,
+                ..Ssu2RuntimeConfig::default()
+            },
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info,
+            },
+        )
+        .expect("service");
+        let token = CancellationToken::new();
+        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+        let handle = service
+            .start(
+                &scope,
+                Ssu2SocketConfig {
+                    ipv4: Some(bound),
+                    ipv6: None,
+                },
+            )
+            .await
+            .expect("bind");
+        // The reserved port must have survived: every later send is addressed
+        // by the published record, never by a remembered value.
+        assert_eq!(
+            handle.local_v4(),
+            Some(bound),
+            "the reserved loopback port is the bound port"
+        );
+        let bootstrap = Arc::new(StdMutex::new(Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            ReseedConfig {
+                enabled: false,
+                max_sources: 0,
+                max_su3_bytes: 0,
+                sources: Vec::new(),
+            },
+        )));
+        Self {
+            service,
+            scope,
+            token,
+            keys,
+            bootstrap,
+            driver: ThreePartyPeerTest::new(true),
+        }
+    }
+
+    fn bound(&self) -> SocketAddr {
+        format!("127.0.0.1:{}", self.port()).parse().expect("bound")
+    }
+
+    fn port(&self) -> u16 {
+        self.service
+            .bound_peer_test_endpoint(i2pr_transport::AddressFamily::Ipv4)
+            .expect("bound endpoint")
+            .port()
+    }
+
+    fn sees(&self, peer: &Hash) -> bool {
+        self.service
+            .active_peer_hashes()
+            .iter()
+            .any(|hash| hash == peer)
+    }
+
+    async fn shutdown(self) {
+        self.service.shutdown();
+        let _ = self.scope.shutdown().await;
+    }
+}
+
+/// Drains one router authenticated peer-test inbox into its driver, exactly as
+/// the daemon group tick does. Returns the number of blocks taken.
+fn pump(router: &mut Router, now_secs: u64) -> usize {
+    let batch = router.service.take_inbound_peer_tests();
+    let taken = batch.len();
+    for ingress in batch {
+        match ingress.ingress {
+            PeerTestIngressKind::InSession { peer, .. } => router.driver.on_in_session_block(
+                &router.keys.bundle,
+                &router.service,
+                Some(&router.bootstrap),
+                *peer.hash().as_bytes(),
+                ingress.source,
+                &ingress.block,
+                now_secs,
+            ),
+            PeerTestIngressKind::OutOfSession => router.driver.on_out_of_session_block(
+                &router.keys.bundle,
+                &router.service,
+                Some(&router.bootstrap),
+                ingress.source,
+                &ingress.block,
+                now_secs,
+            ),
+        }
+    }
+    taken
+}
+
+async fn dial(from: &Router, to: &Router) {
+    let target = Ssu2DialTarget::new(
+        to.keys.peer,
+        to.keys.hash,
+        to.bound(),
+        to.keys.static_public,
+        to.keys.intro,
+    )
+    .expect("dial target");
+    from.service
+        .dial_ssu2(target, DIAL_TIMEOUT, &from.token)
+        .await
+        .expect("the peer dials");
+}
+
+async fn wait_until_linked(from: &Router, to: &Router) {
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while !(from.sees(&to.keys.hash) && to.sees(&from.keys.hash)) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the sessions never became live on both sides"
+        );
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+#[tokio::test]
+async fn three_routers_complete_one_exchange_over_udp() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    // Each router own NetDB holds the other two, exactly as the production
+    // store does after validation. The record names the real bound endpoint.
+    let records: Vec<ValidatedRouterInfo> = routers
+        .iter()
+        .map(|router| validated_record(&router.keys, router.keys.direct_address(router.bound())))
+        .collect();
+    for (index, router) in routers.iter_mut().enumerate() {
+        for (other, record) in records.iter().enumerate() {
+            if index == other {
+                continue;
+            }
+            router
+                .bootstrap
+                .lock()
+                .expect("bootstrap")
+                .store_mut()
+                .insert(record.clone());
+        }
+    }
+    // Exactly one link per peer pair: the runtime refuses to stage an
+    // in-session block on an ambiguous peer, so the mesh is a tree.
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[0], &routers[2]).await;
+    dial(&routers[1], &routers[2]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[0], &routers[2]).await;
+    wait_until_linked(&routers[1], &routers[2]).await;
+    // Alice drives; Bob and Charlie answer. Only Alice is ticked, so the lane
+    // observes exactly one exchange.
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the three-party exchange never confirmed: alice={:?} bob={:?} charlie={:?} peers={}/{}/{}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[2].driver.counters(),
+                routers[0].service.active_peer_hashes().len(),
+                routers[1].service.active_peer_hashes().len(),
+                routers[2].service.active_peer_hashes().len(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for router in routers.iter_mut() {
+            drained += pump(router, now_secs);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    assert_eq!(
+        routers[0].driver.counters().started_as_alice,
+        1,
+        "Alice started exactly one attempt"
+    );
+    assert_eq!(
+        routers[0].driver.counters().confirmed,
+        1,
+        "Alice recorded exactly one confirmation"
+    );
+    // The two helpers are chosen by the driver from the live sessions in hash
+    // order, so which one is Bob and which is Charlie is not the array order.
+    // The roles are pinned by what each one actually did.
+    let relays: Vec<u64> = routers[1..]
+        .iter()
+        .map(|router| router.driver.counters().relays)
+        .collect();
+    let answers: Vec<u64> = routers[1..]
+        .iter()
+        .map(|router| router.driver.counters().answers)
+        .collect();
+    assert!(
+        relays.iter().any(|count| *count >= 2),
+        "one helper relayed both the request and the answer: {relays:?}"
+    );
+    assert_eq!(
+        answers.iter().filter(|count| **count >= 1).count(),
+        1,
+        "exactly one helper answered: {answers:?}"
+    );
+    // The recording: two distinct classes, which is the corroboration floor.
+    // Reaching it requires address agreement -- a disagreement records the
+    // firewalled fact instead -- so this also proves Charlie reported the
+    // datagram source it really saw.
+    let snapshot = routers[0].service.reachability_evidence();
+    assert_eq!(
+        snapshot.corroboration, 2,
+        "the round trip and the observation, and nothing else"
+    );
+    assert_eq!(
+        snapshot.state,
+        ReachabilityState::CandidateReachable,
+        "two classes is the floor, not a relaxed gate"
+    );
+    // Neither router that only helped recorded a reachability of its own.
+    // A helper is a helper because its own part of the exchange is
+    // Inconclusive, which records nothing. A handshake Address block may
+    // already have given it one class of its own, so the ceiling is one: the
+    // exchange must never give a helper the second class that would let it
+    // claim a reachability it did not measure.
+    for router in &routers[1..] {
+        assert!(
+            router.service.reachability_evidence().corroboration < 2,
+            "helping must not corroborate the helper's own reachability"
+        );
+    }
+    for router in routers {
+        router.shutdown().await;
+    }
+}

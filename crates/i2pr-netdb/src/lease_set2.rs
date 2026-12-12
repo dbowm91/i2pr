@@ -1,9 +1,9 @@
-//! Plan 119 §10: LeaseSet2 validation, freshness policy, and bounded
+//! LeaseSet2 validation, freshness policy, and bounded
 //! in-memory store.
 //!
 //! `ValidatedLeaseSet2` is constructed only through
 //! `ValidatedLeaseSet2::from_lease_set2`. The constructor enforces the
-//! full Plan 119 Phase H checklist:
+//! full validation checklist:
 //!
 //! ```text
 //! signature valid
@@ -134,7 +134,7 @@ pub struct LeaseSet2ValidationPolicy {
     pub max_encoded_len: usize,
     /// Accept a `BLINDED_ON_PUBLICATION` flag word.
     ///
-    /// Plan 381: the inner record of a validated type-5 envelope
+    /// The inner record of a validated type-5 envelope
     /// carries this flag routinely (the destination genuinely
     /// publishes blinded — verified against stock i2pd 2.61.0,
     /// whose consumer imposes no such restriction). The flag stays
@@ -201,7 +201,7 @@ impl LeaseSet2ValidationContext {
     }
 }
 
-/// A `LeaseSet2` that has passed every Plan 119 validation gate.
+/// A `LeaseSet2` that has passed every validation gate.
 ///
 /// The type is constructed only through
 /// [`ValidatedLeaseSet2::from_lease_set2`] so no caller can bypass
@@ -226,8 +226,7 @@ impl ValidatedLeaseSet2 {
     /// it must equal the derived `DestinationHash` or validation fails
     /// with `LeaseSet2ValidationError::DestinationMismatch`.
     ///
-    /// Validation order is the fail-closed sequence from Plan 119
-    /// Phase H: length → key derivation → expected-key check → signature
+    /// Validation order is the fail-closed sequence: length → key derivation → expected-key check → signature
     /// verification → crypto policy → freshness policy → wrap.
     pub fn from_lease_set2(
         lease_set2: LeaseSet2,
@@ -358,7 +357,7 @@ impl ValidatedLeaseSet2 {
     }
 
     /// Returns the typed encryption keys carried by the wrapped
-    /// `LeaseSet2` (Plan 119 §7 / Plan 127 §2). The accessor stays
+    /// `LeaseSet2`. The accessor stays
     /// narrow: callers never receive the wrapped record and cannot
     /// bypass the validation gate, but they can read the public
     /// encryption-key sections the LS2 publishes.
@@ -446,8 +445,8 @@ pub enum LeaseSet2InsertOutcome {
 /// A bounded in-memory store of validated LeaseSet2 records.
 ///
 /// The store accepts only [`ValidatedLeaseSet2`] values; callers
-/// cannot insert an unchecked record. Plan 119 §10 forbids an
-/// `insert_unchecked` bypass.
+/// cannot insert an unchecked record; an `insert_unchecked` bypass is
+/// forbidden.
 #[derive(Debug)]
 pub struct LeaseSet2Store {
     records: BTreeMap<DestinationHash, ValidatedLeaseSet2>,
@@ -473,7 +472,7 @@ impl LeaseSet2Store {
 
     /// Inserts a validated record and returns the outcome.
     ///
-    /// Replacement semantics mirror Plan 119 §10.4: a newer `published`
+    /// Replacement semantics: a newer `published`
     /// replaces an older one; equal published + identical bytes is
     /// idempotent; equal published + different bytes is a conflict;
     /// older is `StaleReplacement`.
@@ -939,7 +938,7 @@ mod tests {
 
     #[test]
     fn blinded_on_publication_rejected_by_default_and_allowed_by_policy() {
-        // Plan 381: the inner record of a validated type-5 envelope
+        // The inner record of a validated type-5 envelope
         // routinely carries BLINDED_ON_PUBLICATION (verified against
         // stock i2pd 2.61.0). The unencrypted path must keep failing
         // closed; only an explicit opt-in admits it.

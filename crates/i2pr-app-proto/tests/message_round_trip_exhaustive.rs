@@ -1,12 +1,12 @@
 //! Compile-exhaustive encode/decode coverage for every managed-app v1 control
 //! message, plus the canonical-form table for `AppInstanceId`.
 //!
-//! Managed-runtime Plan 370. Plan 345 closed the v1 contract with a **sampled**
+//! The v1 contract was closed with a **sampled**
 //! round-trip test that exercised `AppToHostMessage::Close` only. Nothing else
 //! touched the codec, so `hello` — the one message that carries a 128-bit
 //! `AppInstanceId` inside serde's internally tagged enum buffer, which has no
 //! `visit_u128` — encoded cleanly and then failed to decode for *every* value,
-//! including `1`. Plan 369 became the first runtime consumer and made it
+//! including `1`. The first runtime consumer made it
 //! observable.
 //!
 //! The guard below is a `match` over every variant of all four message enums.
@@ -250,13 +250,13 @@ fn every_host_to_admin_variant_round_trips_in_both_directions() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 1 and 2: the defect itself, as a regression.
+// Acceptance criterion 1 and 2: the defect itself, as a regression.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn hello_decodes_for_every_valid_instance_id_including_the_pre_fix_failing_case() {
     // `1` is the exact case that encoded cleanly and then failed to decode with
-    // `InvalidControl` under the pre-Plan-370 numeric representation.
+    // `InvalidControl` under the earlier numeric representation.
     let boundaries: [u128; 5] = [1, 7, u64::MAX as u128, u64::MAX as u128 + 1, u128::MAX];
     for value in boundaries {
         let message = AppToHostMessage::Hello {
@@ -280,8 +280,8 @@ fn hello_decodes_for_every_valid_instance_id_including_the_pre_fix_failing_case(
 
 #[test]
 fn the_pre_fix_numeric_spelling_is_rejected_and_the_canonical_string_is_accepted() {
-    // Before Plan 370 this numeric payload encoded and then failed to decode.
-    // After Plan 370 it is a *rejected* spelling: the canonical form is a total
+    // Before the fix this numeric payload encoded and then failed to decode.
+    // After the fix it is a *rejected* spelling: the canonical form is a total
     // function, so exactly one encoding of an id is accepted.
     let numeric = hello_bytes("1");
     assert_eq!(
@@ -294,7 +294,7 @@ fn the_pre_fix_numeric_spelling_is_rejected_and_the_canonical_string_is_accepted
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 3: canonical-form rejection, each case proven.
+// Acceptance criterion 3: canonical-form rejection, each case proven.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -363,7 +363,7 @@ fn hello_still_rejects_unknown_and_duplicate_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 acceptance criterion 4 and 5: goldens and one representation.
+// Acceptance criterion 4 and 5: goldens and one representation.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -423,7 +423,7 @@ fn principal_and_owned_resource_present_exactly_one_representation() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 invariant 2: the id keeps its full range and still rejects zero.
+// Invariant 2: the id keeps its full range and still rejects zero.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -441,7 +441,7 @@ fn instance_id_keeps_the_full_128_bit_range_and_rejects_zero() {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 370 invariant 3: no byte path yields effective authority.
+// Invariant 3: no byte path yields effective authority.
 // ---------------------------------------------------------------------------
 
 #[test]

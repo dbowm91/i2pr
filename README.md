@@ -143,10 +143,10 @@ default**, and the end-to-end console behaviour is still exercised by driving
 
 ## Managed application runtime (experimental)
 
-Plans 369 and 374 provide an experimental managed-application runtime: the
-router can supervise a separate **manager** process, which starts applications
-through a direct-exec host. It is **disabled by default** and not advertised or
-supported.
+Plans 369–371, 382–383 and 407–408 provide an experimental managed-application
+runtime: the router can supervise a separate **manager** process, which starts
+applications through a direct-exec host. It is **disabled by default** and not
+advertised or supported.
 
 ```toml
 [app_runtime]
@@ -168,10 +168,15 @@ enabled = true   # default: false
   launch it. Mutations are refused while appd runs and apply after restart.
 - The private manager protocol has no manager-receivable launch request.
 - `UnsafeDirect` provides ordinary host networking without a sandbox and
-  requires explicit acknowledgement. `Secured` remains refused before exec.
-  Application exit does not trigger automatic restart.
-- `LaunchProfile::Secured` is **refused before any exec**. No qualified OS
-  sandbox backend exists, so there is no containment claim of any kind.
+  requires explicit acknowledgement.
+- `LaunchProfile::Secured` installs a sandbox **before** the in-place exec, and
+  only on qualified Linux x86_64/aarch64 hosts for static native ELF
+  executables: Landlock ABI v3 filesystem rules, `no_new_privs`, a
+  default-kill seccomp policy, and hard address-space/open-file limits. It
+  denies direct networking, process inspection, and process creation.
+  Unsupported hosts or incomplete setup fail before exec, and the profile must
+  not be extended to dynamic loaders, threads, subprocesses, or broader host
+  filesystem access without a new plan and qualification.
 - A broken manager degrades the app runtime and nothing else: the router stays
   up and reports ready.
 
@@ -195,9 +200,27 @@ readiness. See `plans/closure/workspace-foundation/360-status.md`.
 listener without writing a config.
 
 Exit codes: `0` success, `10` config unreadable, `11` bad TOML/schema, `12` config
-semantically invalid, `20` capability not in this milestone, `30` identity
-storage, `46` supervisor terminated. Full set in
+semantically invalid (including a refused reseed anchor set), `20` capability not
+in this milestone, `30` identity storage, `41` missing or invalid identity (also
+`i2pr health`), `46` supervisor terminated. Full set in
 `crates/i2pr-daemon/src/error.rs`.
+
+### Install, bootstrap and health
+
+| What you want | Where it is |
+| --- | --- |
+| Install, upgrade, uninstall a loopback-only router | [`docs/operations/install-and-upgrade.md`](docs/operations/install-and-upgrade.md) |
+| Find the first peers without hand-copied records | [`docs/operations/bootstrap-first-peers.md`](docs/operations/bootstrap-first-peers.md) |
+| Pin the reseed signer certificates | [`anchors/README.md`](anchors/README.md) |
+| Read the router's health offline | `i2pr health --config <cfg>` (no listener, no network call) |
+| Pre-flight the anchors offline | `i2pr reseed-anchors verify --config <cfg>` |
+| Report a vulnerability | [`SECURITY.md`](SECURITY.md) |
+| What fuzzing does and does not run | [`docs/operations/fuzzing.md`](docs/operations/fuzzing.md) |
+
+`packaging/` carries the service unit and the example configuration; both are
+checked on every floor run by `scripts/check-packaging-boundary.py` and
+`crates/i2pr-daemon/tests/packaging_smoke.rs`. The example is the **default
+posture written out**: every listener disabled, every bind literal loopback.
 
 ## Documentation
 
@@ -207,8 +230,10 @@ storage, `46` supervisor terminated. Full set in
 | Crate boundaries, ownership, data flow | [`docs/architecture.md`](docs/architecture.md) |
 | Per-crate deep dives | [`docs/architecture/`](docs/architecture/) |
 | Security boundaries, threat model | [`docs/security-model.md`](docs/security-model.md) |
+| Vulnerability reporting | [`SECURITY.md`](SECURITY.md) |
+| Operating the router | [`docs/operations/`](docs/operations/) |
 | Scripts, fixtures, evidence lanes, CI | [`docs/architecture/tooling.md`](docs/architecture/tooling.md) |
-| Architecture decisions (ADR 0000–0035) | [`docs/adr/`](docs/adr/) |
+| Architecture decisions (ADR 0000–0044) | [`docs/adr/`](docs/adr/) |
 | Controlled testnet boundary | [`docs/private-testnet.md`](docs/private-testnet.md) |
 | Contributing conventions | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Non-negotiable guardrails | [`GUARDRAILS.md`](GUARDRAILS.md) |
@@ -216,11 +241,16 @@ storage, `46` supervisor terminated. Full set in
 
 ## Repository layout
 
-21 crates: 20 production plus `i2pr-testkit` (deterministic fixtures, which no
-production crate may depend on), plus the non-production `tools/i2pr-interop`
-launcher. `i2pr-runtime` is the only production owner of Tokio, sockets, timers,
-and channels; `i2pr-api`, `i2pr-i2pcontrol`, `i2pr-addressbook`, `i2pr-console`,
-and `i2pr-service-tunnels` are runtime-neutral by construction — `i2pr-console`
+30 crates under `crates/` plus the non-production `tools/i2pr-interop` launcher
+— 31 workspace members, a figure derived by
+`scripts/check-tooling-inventory.py` rather than counted by hand.
+`i2pr-testkit` holds deterministic fixtures and no production crate may depend
+on it. `i2pr-runtime` is the sole runtime owner for the router's own services;
+`i2pr-daemon` is the composition root and names Tokio directly,
+`i2pr-appd`/`i2pr-apphost` own a runtime for their own process lifecycle only,
+and `i2pr-app-fixture`/`tools/i2pr-interop` are evidence tooling.
+`i2pr-api`, `i2pr-i2pcontrol`, `i2pr-addressbook`, `i2pr-console`, and
+`i2pr-service-tunnels` are runtime-neutral by construction — `i2pr-console`
 also owns no socket at all, so the daemon hosts its loopback listener. Crate
 index and enforced dependency allowlist: [`docs/architecture/`](docs/architecture/).
 

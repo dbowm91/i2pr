@@ -1,11 +1,11 @@
-//! Plan 346: the deployed type-11 ELS2 transcript profile, measured against the pinned
+//! The deployed type-11 ELS2 transcript profile, measured against the pinned
 //! Java I2P and i2pd outputs.
 //!
 //! # What changed and why these rows exist
 //!
-//! Plan 335 measured that i2pr's strict Proposal-146 transcript and the transcript stock
+//! The measurement showed that i2pr's strict Proposal-146 transcript and the
 //! Java I2P and i2pd use reject each other, and closed with the honest consequence: no
-//! type-5 record was interoperable. Plan 346 corrects the policy without touching the
+//! type-5 record was interoperable. The correction changes the policy without touching the
 //! strict primitive. This file is the measurement that the correction works, plus the
 //! inversion rows that prove the two profiles did not merge.
 //!
@@ -119,7 +119,7 @@ fn nonce(byte: u8) -> [u8; 80] {
     [byte; 80]
 }
 
-/// The Plan-346 headline row: the deployed profile reads a stock Java I2P type-11 signature.
+/// The headline row: the deployed profile reads a stock Java I2P type-11 signature.
 #[test]
 fn the_deployed_profile_verifies_the_pinned_java_signature() {
     for case in java_cases() {
@@ -185,7 +185,7 @@ fn an_i2pr_deployed_signature_verifies_under_a_plain_ed25519_verifier() {
     }
 }
 
-/// The reference control row both directions of Plan 335 already established, kept here so
+/// The reference control row in both directions, kept here so
 /// the correction cannot quietly be read as "the references were wrong".
 #[test]
 fn the_references_still_agree_with_each_other() {
@@ -205,7 +205,7 @@ fn the_references_still_agree_with_each_other() {
 ///
 /// This is the load-bearing negative. A deployed signature passing `verify_blinded` would
 /// mean the two transcripts had merged and the strict primitive had been silently
-/// redefined, which Plan 346 forbids and which would invalidate every official Red25519
+/// redefined, which would invalidate every official Red25519
 /// vector as evidence.
 #[test]
 fn the_strict_primitive_rejects_every_deployed_signature() {

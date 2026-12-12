@@ -1,0 +1,50 @@
+# Plan 551 — a pinned reseed source set.
+#
+# Copy the `[reseed]` block below into your router configuration. The
+# `schema_version` and `[router]` lines are the minimum a configuration needs
+# to parse at all; they are here so this file validates as-is.
+#
+# Nothing here is a default: `[reseed] enabled` is false unless you set it, and
+# the router makes no network call for a configuration that does not name a
+# source.
+
+schema_version = 1
+
+[router]
+data_dir = "/var/lib/i2pr"
+
+[netdb]
+# Reseed cannot be enabled while netdb is disabled. This is the default; it is
+# written out because the reseed precondition reads it.
+enabled = true
+
+[reseed]
+# Opt-in. Reseed cannot be enabled while netdb is disabled.
+enabled = true
+# Bounded by the daemon's own safety limit; a source list longer than this is
+# refused at parse time rather than truncated.
+max_sources = 4
+max_su3_bytes = 8388608
+
+# One entry per signer. `signer_id` must equal the certificate's single subject
+# CN byte for byte, and two entries may not name the same id.
+[[reseed.sources]]
+# Online reseed requires at least TWO distinct HTTPS authorities, each serving
+# `.../i2pseeds.su3?netid=2`. A single-authority configuration is refused at
+# parse time. Omit `url` entirely for an offline bundle source.
+url = "https://reseed.example.invalid/i2pseeds.su3?netid=2"
+signer_id = "reseed.example.invalid"
+certificate_path = "/etc/i2pr/anchors/reseed.example.invalid.der"
+# Optional: the TLS root that authenticates the HTTPS transport, which is a
+# different question from the SU3 signer. An empty value uses the platform
+# store.
+tls_root_path = "/etc/i2pr/anchors/reseed-ca.der"
+
+[[reseed.sources]]
+url = "https://reseed2.example.invalid/i2pseeds.su3?netid=2"
+signer_id = "reseed2.example.invalid"
+certificate_path = "/etc/i2pr/anchors/reseed2.example.invalid.der"
+
+# Before `i2pr run`, verify the anchors without touching the network:
+#
+#     i2pr reseed-anchors verify --config /etc/i2pr/i2pr.toml

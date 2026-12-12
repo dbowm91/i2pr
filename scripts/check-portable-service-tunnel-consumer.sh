@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
-# Plan 351 external-consumer proof, extended by Plan 379 to a *second* fixture.
+# External-consumer proof over two fixtures.
 #
 # There are two, and there must be two:
 #
-#   tests/portable-service-tunnel-consumer/          -> Plan 350 rev fa082497...
-#   tests/portable-service-tunnel-consumer-current/  -> Plan 379 rev f0fb74a8...
+#   tests/portable-service-tunnel-consumer/          -> earlier rev fa082497...
+#   tests/portable-service-tunnel-consumer-current/  -> current rev f0fb74a8...
 #
 # The historical one is the evidence that the portable boundary held *before* the
 # `i2pr-proto` edge existed. The current one proves the same boundary against
-# today's package, including the edge Plan 359 added. Repointing the historical
+# today's package, including the later edge. Repointing the historical
 # fixture would destroy the comparison, so both run.
 #
 # The allowed internal-dependency sets differ per fixture and that difference is
-# the point. The Plan 350 revision had no `i2pr-*` dependency at all. The current
+# the point. The older revision had no `i2pr-*` dependency at all. The current
 # revision has exactly one -- `i2pr-proto` -- and must still have no more. A
 # single shared pattern would have to be the looser one for both, and a looser
 # pattern applied to the historical fixture would let a real regression pass.
 set -euo pipefail
+
+# With nullglob an unmatched glob expands to no words, so a file list that
+# selects nothing is empty and can be asserted, instead of reaching grep as a
+# literal path that never existed.
+shopt -s nullglob
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -66,8 +71,17 @@ run_fixture() {
   # A path dependency, a private source path, or a direct reference to a
   # forbidden router crate would defeat the whole point: the fixture would be
   # testing the workspace through a side door rather than the published package.
+  #
+  # The test-source list is asserted non-empty first: with no test file the
+  # scan above would judge only the manifest, and a grep failure on a path that
+  # never existed would read as "clean".
+  local test_sources=("$root/$dir/tests"/*.rs)
+  if [ "${#test_sources[@]}" -eq 0 ]; then
+    echo "$dir has no test sources; the reference scan would pass vacuously" >&2
+    exit 1
+  fi
   if grep -En 'i2pr-(daemon|runtime|testkit)|crates/i2pr-service-tunnels/src|path[[:space:]]*=' \
-    "$manifest" "$root/$dir/tests"/*.rs >/dev/null; then
+    "$manifest" "${test_sources[@]}" >/dev/null; then
     echo "$dir references a private source path or forbidden router crate" >&2
     exit 1
   fi

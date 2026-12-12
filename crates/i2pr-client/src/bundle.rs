@@ -1,11 +1,11 @@
-//! Plan 296: garlic reply-bundling primitive.
+//! Garlic reply-bundling primitive.
 //!
 //! When a destination enables reply bundling, the outbound delivery
 //! path may carry multiple same-remote application payloads as
 //! multiple data cloves in one New Session Reply garlic message
 //! instead of one garlic message per payload. The bundled form
 //! applies to replies only: fresh bound New Sessions keep their
-//! mandatory LeaseSet2 bundle (Plan 127 §2) and Existing Session
+//! mandatory LeaseSet2 bundle and Existing Session
 //! traffic keeps its lean single-clove form. Disabled destinations
 //! keep one payload per garlic message, bit-for-bit.
 //!
@@ -96,6 +96,9 @@ pub enum BundleError {
     /// The underlying send composition rejected the input.
     #[error("bundled reply composition failed: {0}")]
     Composition(#[from] crate::routing::SendError),
+    /// The ECIES payload sequence rejected a clove block.
+    #[error("bundled reply payload sequence rejected: {0}")]
+    PayloadSequence(i2pr_proto::CodecError),
 }
 
 /// Encodes a New Session Reply garlic payload carrying a DateTime
@@ -121,16 +124,17 @@ pub fn encode_bundled_reply_payload(
         });
     }
     let mut sequence = EciesPayloadSequence::empty();
-    // The count check above plus the 64-block sequence ceiling
-    // keeps every push below; the expects document infallibility
-    // rather than hiding a codec result.
+    // The sequence starts empty and the block cap is 64, so the first
+    // DateTime push cannot hit the cap. A later clove push can: `max_cloves`
+    // is a caller `u8`, so 64 cloves pass the count check while the
+    // DateTime block already occupies one slot.
     sequence
         .push(EciesPayloadBlock::DateTime(now_seconds))
         .expect("datetime block fits the payload sequence");
     for clove in cloves {
         sequence
             .push(EciesPayloadBlock::GarlicClove(clove.clone()))
-            .expect("bounded cloves fit the payload sequence");
+            .map_err(BundleError::PayloadSequence)?;
     }
     sequence
         .encode_to_vec(MAX_DESTINATION_PAYLOAD_BYTES, true)
@@ -155,7 +159,7 @@ mod tests {
 
     #[test]
     fn bundled_reply_encodes_every_data_clove() {
-        // Plan 296: N payloads encode to one DateTime-led sequence
+        // N payloads encode to one DateTime-led sequence
         // carrying N data cloves, decodable by the shared path.
         let cloves = [data_clove(1), data_clove(2), data_clove(3)];
         let bytes = encode_bundled_reply_payload(1_000, &cloves, MAX_BUNDLED_DATA_CLOVES as u8)
@@ -173,6 +177,23 @@ mod tests {
         assert_eq!(data.len(), 3);
         assert_eq!(data[0].message, vec![1; 16]);
         assert_eq!(data[2].message, vec![3; 16]);
+    }
+
+    #[test]
+    fn bundled_reply_rejects_payload_sequence_cap() {
+        let cloves: Vec<_> = (0..i2pr_proto::MAX_ECIES_PAYLOAD_BLOCKS)
+            .map(|byte| data_clove(byte as u8))
+            .collect();
+        let error = encode_bundled_reply_payload(
+            1_000,
+            &cloves,
+            i2pr_proto::MAX_ECIES_PAYLOAD_BLOCKS as u8,
+        )
+        .expect_err("sequence cap");
+        assert!(matches!(
+            error,
+            BundleError::PayloadSequence(i2pr_proto::CodecError::LengthExceeded { .. })
+        ));
     }
 
     #[test]
@@ -224,7 +245,7 @@ mod tests {
         let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
         let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
         let now_seconds = 1_000_000u32;
-        let first_payload = crate::session::encode_new_session_payload(now_seconds, &data_clove(9))
+        let first_payload = crate::session::encode_new_session_payload(now_seconds, data_clove(9))
             .expect("first payload");
         let outbound = alice_session
             .encrypt_to_remote(
@@ -263,7 +284,7 @@ mod tests {
 
     #[test]
     fn bundled_reply_round_trips_three_data_cloves() {
-        // Plan 296: Bob seals one New Session Reply carrying three
+        // Bob seals one New Session Reply carrying three
         // application data cloves; Alice opens it and recovers all
         // three through the shared clove sequence path.
         let (mut corners, mut rng) = handshake();
@@ -312,7 +333,7 @@ mod tests {
 
     #[test]
     fn dispatcher_routes_every_bundled_data_clove() {
-        // Plan 296: a two-data-clove reply envelope dispatches both
+        // A two-data-clove reply envelope dispatches both
         // payloads into the destination queue in wire order; a
         // five-clove envelope is rejected before any partial queue
         // effect.

@@ -1,4 +1,4 @@
-//! Plan 290 §socksirc black-box product tests.
+//! Black-box product tests.
 //!
 //! The SOCKS IRC profile composes SOCKS negotiation (SOCKS5 or
 //! SOCKS4a) with the IRC client privacy filter: after CONNECT
@@ -21,6 +21,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,20 +42,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn socks_irc_spec(destination: DestinationRef) -> ServiceTunnelSpec {
     ServiceTunnelSpec {

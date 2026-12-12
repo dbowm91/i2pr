@@ -1,0 +1,4 @@
+interface:
+  display_name: "I2PR Historical Lanes"
+  short_description: "Archaeology for the closed NTCP2, rootless, and Multipass lanes"
+  default_prompt: "Use $i2pr-historical-lanes only to explain the closed Plans 038–100 NTCP2 interop harness, the Plan 046 rootless sandbox, or the Plan 048–053 Multipass lane, and why the retained result is protocol-defect-localized at noise_authenticated. Do not run, extend, or modernise these lanes: they need root/namespaces/VM, which are forbidden for routine acceptance."

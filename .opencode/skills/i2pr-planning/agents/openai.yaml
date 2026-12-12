@@ -1,0 +1,4 @@
+interface:
+  display_name: "I2PR Planning"
+  short_description: "Register plans, write closure records, maintain the registry"
+  default_prompt: "Use $i2pr-planning to register an implementation plan, write a closure record, or maintain the planning registry and subsystem roadmaps."

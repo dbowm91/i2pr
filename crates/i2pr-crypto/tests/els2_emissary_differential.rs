@@ -1,4 +1,4 @@
-//! Plan 332 post-freeze black-box differential against `eggstack/emissary@6885a945`.
+//! Post-freeze black-box differential against `eggstack/emissary@6885a945`.
 //!
 //! # What this is and is not
 //!
@@ -6,7 +6,7 @@
 //! the Emissary crate's **public API** after the i2pr implementation was frozen at
 //! commit `4e691bd`. No Emissary source was read; the driver that produced them
 //! lives outside this repository and is not committed. That satisfies ADR 0028
-//! §7 as amended by Plan 329, which permits Emissary as a post-implementation
+//! §7, which permits Emissary as a post-implementation
 //! behavioral oracle and forbids deriving a fixture from reading its internals.
 //!
 //! What this test does is narrower than a live interoperability gate, and the
@@ -15,7 +15,7 @@
 //! credential derivation, and its encrypted-service address encoding are the
 //! specification's rather than one reading of it. It does **not** say an i2pr
 //! record interoperates on the live network — the type-11 signature divergence
-//! with i2pd and Java I2P still blocks that, and is Plan 335's problem.
+//! with i2pd and Java I2P still blocks that, and remains the open problem.
 
 use i2pr_crypto::red25519::Red25519PublicKey;
 use i2pr_crypto::{LayerCipherKey, chacha20_xor_layer_owned, hkdf_sha256_extract_and_expand};

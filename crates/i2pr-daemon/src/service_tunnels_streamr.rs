@@ -1,4 +1,4 @@
-//! Plan 291 Streamr media subscriber/publisher executors.
+//! Streamr media subscriber/publisher executors.
 //!
 //! Java I2PTunnel Streamr (`net.i2p.i2ptunnel.streamr`) couples a
 //! repliable-datagram control plane (one-byte subscribe `0x00` /
@@ -227,7 +227,7 @@ async fn drive_streamr_server(
                         now_ms,
                     ) {
                         // Subscription intake is publisher-visible
-                        // liveness (Plan 292 idle sweep input).
+                        // liveness.
                         runtime.streamr_subscribers.store(
                             subscribers.len(),
                             std::sync::atomic::Ordering::Relaxed,
@@ -375,7 +375,7 @@ pub async fn run_streamr_client_loop(
             "streamr-client UDP target must be loopback".to_owned(),
         ));
     }
-    // Plan 292: a configured sink redirect receives the media
+    // A configured sink redirect receives the media
     // instead of the local target; the socket binds the local
     // media host with an ephemeral port either way
     // (loopback-confined; validated at the spec boundary).
@@ -509,7 +509,7 @@ async fn drive_streamr_client(drive: &ClientDrive<'_>) -> StreamrLoopOutcome {
                         continue;
                     }
                     // Producer-bound media arrival is subscriber
-                    // liveness (Plan 292 idle sweep input).
+                    // liveness.
                     runtime.note_activity(service_streaming_now_ms());
                     if let Err(error) = socket.send_to(&event.payload, remote_udp).await {
                         debug!(

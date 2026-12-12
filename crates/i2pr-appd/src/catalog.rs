@@ -1,4 +1,4 @@
-//! Plan 369 §9 — the trusted source of launch authority.
+//! The trusted source of launch authority.
 //!
 //! # Why this is a trait with one production implementation
 //!
@@ -15,7 +15,7 @@
 //!
 //! # Where the other implementations come from
 //!
-//! `tests/` and later plans supply their own. WP5's fixture manager is a
+//! `tests/` supplies its own. The fixture manager is a
 //! **separate binary target** rather than a config field, so a production
 //! `i2pr-appd` can never be made to launch an operator-supplied executable.
 

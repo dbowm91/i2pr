@@ -1,10 +1,10 @@
-//! Plan 369 §9 — the launch-authority seal, asserted at compile time.
+//! The launch-authority seal, asserted at compile time.
 //!
 //! # What is being proved
 //!
 //! `LaunchAuthority` and `AuthorityRequest` must never gain a decoder. If either
 //! could be built from wire bytes — an application's `hello`, a manifest, an
-//! apphost bootstrap payload, anything peer-supplied — then Plan 369's central
+//! apphost bootstrap payload, anything peer-supplied — then the central
 //! claim ("launch authority is manager-created, never app-created") would be
 //! false, and false in the worst way: an application could *ask* for
 //! capabilities.

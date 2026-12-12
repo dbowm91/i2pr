@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 161 §13 — static evidence-integrity check for the SSU2 lane.
+# Static evidence-integrity check for the SSU2 lane.
 #
 # Rejects known dangerous bookkeeping in tests/integration/ssu2/run-independent.sh:
 # required acceptance rows recorded `passed` without an executed command behind
@@ -12,12 +12,12 @@
 # row was hard-coded and fails this check. `failed` literals are fail-closed
 # and permitted.
 #
-# Guarded labels (Plan 161 §13 final-row set):
+# Guarded labels (final-row set):
 #   local-ssu2-real-udp, local-loss-reorder, path-validation,
 #   transport-selection, peer-test, relay, external-i2pd-i2pr-to-i2pd,
 #   external-i2pd-i2pd-to-i2pr, external-i2np-small,
 #   external-i2np-fragmented, token-retry, malformed-cheap-drop,
-#   resource-baseline, plan155-160-focused-regressions, workspace-gates.
+#   resource-baseline, the focused-regression row, workspace-gates.
 #
 # Usage: bash scripts/check-ssu2-acceptance-evidence.sh
 

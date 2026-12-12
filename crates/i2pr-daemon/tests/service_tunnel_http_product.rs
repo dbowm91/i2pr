@@ -1,9 +1,9 @@
-//! Plan 176 §10 service-tunnel HTTP product black-box tests.
+//! Service-tunnel HTTP product black-box tests.
 //!
 //! Tests exercise the daemon-side HTTP proxy service after listener
 //! startup and drive behavior only through TCP/HTTP. The tests
-//! cover the Plan 176 §10 black-box matrix that does not require
-//! the I2P Streaming round-trip (Plan 180 reconcile work):
+//! cover the §10 black-box matrix that does not require
+//! the I2P Streaming round-trip:
 //!
 //! - unknown `.i2p` host returns a bounded 502 without any
 //!   Streaming connect (no NetDB lookup, no external I2P traffic);
@@ -23,23 +23,26 @@
 //! - CONNECT requires the default port policy and HTTP-client
 //!   `AllowInternalSSL` opt-in for port 443.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan 176
-//! §10 items 1-5) is owned by Plan 180 reconcile work, which
-//! generalizes the per-destination runtime driver to service
-//! tunnels. Plan 176 does not silently weaken the criterion:
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1-5) is owned by reconcile work, which generalizes the
+//! per-destination runtime driver to service tunnels. This suite does
+//! not silently weaken the criterion:
 //! these tests prove every M10 product behavior that is testable
 //! without the runtime driver loop, while the byte round-trip
-//! remains a Plan 180 deliverable.
+//! remains a deliverable.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{ephemeral_destination, temp_data_dir};
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use i2pr_service_tunnels::{
     DestinationPolicy, DestinationRef, LocalListenerSpec, PrivacyPolicy, ServiceTimeouts,
@@ -49,26 +52,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-#[allow(dead_code)]
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn build_manager(data_dir: &Path, http_spec: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let tunnel_set = ServiceTunnelSet {
@@ -345,7 +328,7 @@ async fn http_proxy_unknown_i2p_returns_502_without_connect() {
     )
     .await;
     let text = std::str::from_utf8(&response).expect("utf-8");
-    // Plan 176 maps unknown-target resolution to Other (400) — the
+    // Maps unknown-target resolution to Other (400) — the
     // proxy never attempts an I2P connect for a host it cannot
     // resolve. Either 400 or 502 are acceptable as long as no
     // Streaming connect happened; the binding assertion is that the

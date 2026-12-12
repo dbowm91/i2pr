@@ -2,7 +2,7 @@
 //!
 //! `BOB` is an explicit constant capability result (`enabled = false`):
 //! i2pr has no BOB service and the proposal describes Java BOB as
-//! deprecated. It is not a missing-handler fallback (Plan 288 rule).
+//! deprecated. It is not a missing-handler fallback.
 
 use crate::errors::ContractError;
 
@@ -12,7 +12,7 @@ pub const CLIENT_SERVICES: [&str; 6] = ["I2PTunnel", "HTTPProxy", "SOCKS", "SAM"
 /// Typed service selector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientService {
-    /// Bounded map of configured service names (Plan 288 source).
+    /// Bounded map of configured service names.
     I2pTunnel,
     /// Actual HTTP service enabled/bind state.
     HttpProxy,

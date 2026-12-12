@@ -1,4 +1,4 @@
-//! Plan 369 §7 — AppManager ↔ apphost bootstrap contract.
+//! AppManager ↔ apphost bootstrap contract.
 //!
 //! This is a **one-way authority handoff**: the trusted manager sends exactly one
 //! bounded launch request, apphost replies with a typed ready/failure result, and
@@ -257,8 +257,8 @@ impl SanitizedEnvironment {
     }
 }
 
-/// Descriptive resource request. Plan 369 makes no enforcement claim: these
-/// values are recorded and echoed back, and a later sandbox plan is what makes
+/// Descriptive resource request. No enforcement claim is made: these
+/// values are recorded and echoed back, and a sandbox profile is what makes
 /// them real. The type says so in its name so nobody mistakes them for a limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -270,7 +270,7 @@ pub struct DescriptiveResourceRequest {
 /// The one bounded launch request the manager sends.
 ///
 /// There is no decoder from application protocol messages or manifest bytes into
-/// this type. In Plan 369 it has no production external constructor at all,
+/// this type. It has no production external constructor at all,
 /// because there is no package/grant owner yet.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -288,7 +288,7 @@ pub struct LaunchRequest {
 impl LaunchRequest {
     /// Validates the manager-created launch request.
     ///
-    /// This is the single gate Plan 369 requires before any exec. It is pure, so
+    /// This is the single gate required before any exec. It is pure, so
     /// it is unit-testable without a process, filesystem, or sandbox.
     pub fn validate(&self) -> Result<(), ApphostBootstrapError> {
         if !self.root.contains_entrypoint(&self.entrypoint) {
@@ -351,7 +351,7 @@ pub enum ApphostReply {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApphostFailureReason {
-    /// The Plan 369 gate fired: `Secured` has no qualified backend.
+    /// The gate fired: `Secured` has no qualified backend.
     SecuredUnavailable,
     SandboxSetupFailed,
     InvalidRoot,

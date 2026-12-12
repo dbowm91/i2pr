@@ -1,6 +1,6 @@
 //! Bounded runtime-neutral I2CP session registry.
 //!
-//! Plan 165 §4 owns the per-connection and per-router session
+//! Per-connection and per-router session
 //! accounting. The registry exposes a reserve/commit/rollback
 //! transaction shape and rejects duplicate Destinations across active
 //! sessions, capacity overflow, and stale SessionID reuse.
@@ -8,12 +8,11 @@
 //! The registry owns no sockets, timers, Tokio tasks, or destination
 //! secret material. It tracks only typed session identifiers and their
 //! verified destination hashes; the actual destination runtime is
-//! composed by the Plan 167 daemon.
+//! composed by the daemon.
 //!
 //! Session IDs are assigned by the registry: an internal monotonically
 //! increasing counter wraps to skip the `0xffff` reserved value, and
-//! stale SessionIDs are never reused while a reservation still exists
-//! (Plan 165 §4 invariant).
+//! stale SessionIDs are never reused while a reservation still exists.
 
 use std::collections::BTreeMap;
 
@@ -37,7 +36,7 @@ pub struct SessionRegistryLimits {
 
 impl SessionRegistryLimits {
     /// Returns the canonical M9 limits: one primary session per
-    /// connection (Plan 165 §4 default policy) and a small router-wide
+    /// connection and a small router-wide
     /// ceiling.
     pub const fn m9() -> Self {
         Self {
@@ -56,8 +55,8 @@ pub struct SessionEntry {
     pub session: SessionId,
     /// SHA-256 hash of the verified destination.
     pub destination_hash: Hash,
-    /// Connection capability id (Plan 165 §4: session ownership is tied
-    /// to the connection capability, not caller-supplied IDs alone).
+    /// Connection capability id: session ownership is tied to the
+    /// connection capability, not caller-supplied IDs alone.
     pub connection: u32,
 }
 

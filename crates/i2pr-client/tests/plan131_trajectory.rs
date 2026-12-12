@@ -1,10 +1,10 @@
-//! Plan 131 — Milestone 6 final local correctness closure:
+//! Milestone 6 final local correctness closure:
 //! authoritative full-stack trajectories.
 //!
-//! Each trajectory below targets one Plan 131 acceptance criterion.
-//! The plan 130 trajectories remain the production-grade full-stack
+//! Each trajectory below targets one acceptance criterion.
+//! The full-stack trajectory suite remains the production-grade
 //! reference; this file is the narrow closure evidence for the four
-//! post-Plan 130 defects:
+//! defects:
 //!
 //! - C2 three-layer replay separation (tunnel replay vs. consumed
 //!   NSR/ES session-tag replay vs. fresh-ECIES-reseal Streaming
@@ -13,7 +13,7 @@
 //! - D2 SYN-response wrong-port rejection;
 //! - D1/D5 established outbound API port ownership;
 //! - E1 oversized `send_data()` rollback/no-op;
-//! - F7 retained Plan 130 suite (covered by `plan130_trajectory.rs`).
+//! - F7 retained full-stack suite (covered by `plan130_trajectory.rs`).
 //!
 //! No sockets, DNS, public network, or external references are
 //! used.
@@ -452,7 +452,10 @@ fn establish_stream(
     let _ = pipe_through_stack(a, b, &syn_requests[0], seed_base + 1, *clock);
 
     assert_eq!(b.streaming.listener_backlog(port_b), 1);
-    let b_conn = b.streaming.accept(port_b).expect("pending inbound stream");
+    let b_conn = b
+        .streaming
+        .accept(port_b, *clock)
+        .expect("pending inbound stream");
 
     let validated_a = b
         .dispatcher
@@ -597,7 +600,7 @@ fn plan131_exact_cell_replay_hits_tunnel_duplicate_window() {
 
 #[test]
 fn plan131_consumed_es_session_tag_replay_rejected_by_session_layer() {
-    // The plan 122 destination-routing pipeline drives ECIES
+    // The destination-routing pipeline drives ECIES
     // session establishment end-to-end. We rely on the same
     // pipeline to consume one ES tag, then re-classify the
     // consumed tag and assert the classifier rejects it.
@@ -642,7 +645,7 @@ fn plan131_consumed_es_session_tag_replay_rejected_by_session_layer() {
     // the classifier by re-classifying the same first_envelope
     // shape after consumption: the manager's classify() never
     // advances state, but the underlying accept_*() path does.
-    // Plan 131 §6 C2 requires that the receiver never delivers
+    // Requires that the receiver never delivers
     // the Data plaintext for a replay. We verify the integrated
     // outcome: a second end-to-end replay attempt yields no new
     // payload and no fresh receiver-state mutation.
@@ -931,14 +934,14 @@ fn plan131_oversized_send_data_is_side_effect_free() {
     assert_eq!(req.sequence, sequence_before);
 }
 
-// ---- F7 retained Plan 130 surface ----
+// ---- F7 retained full-stack surface ----
 
 #[test]
 fn plan131_full_stack_fixture_still_composes() {
-    // Plan 130 integration surface is unchanged: two real
+    // Integration surface is unchanged: two real
     // destinations, registered listeners, full destination-stack
     // composition, and the integrated SYN/SYN-response/data/CLOSE
-    // handshake. This is a smoke check that Plan 131 has not
+    // handshake. This is a smoke check that has not
     // accidentally broken the upstream fixture.
     let mut side_a = Side::new(A_SEED);
     let mut side_b = Side::new(B_SEED);

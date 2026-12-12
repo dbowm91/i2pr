@@ -1,11 +1,11 @@
-//! Plan 174 §9 focused service-tunnel foundation tests.
+//! Focused service-tunnel foundation tests.
 //!
 //! Black-box coverage for the daemon configuration surface:
 //! - disabled-by-default leaves the daemon graph unchanged;
 //! - non-loopback local listeners are rejected;
 //! - non-loopback server TCP targets are rejected;
 //! - `enabled = true` tunnels are rejected as not-yet-available
-//!   (no listener starts in Plan 174).
+//!   (no listener starts).
 //!
 //! After listener startup, canonical M10 product tests must not call
 //! private delivery/bridge APIs. These tests only parse
@@ -122,7 +122,7 @@ fn enabled_generic_client_tunnel_is_accepted() {
 #[test]
 fn enabled_unknown_service_tunnel_is_rejected() {
     let directory = tempfile::tempdir().expect("temp directory");
-    // Plan 179 enables every currently-defined service-tunnel
+    // Enables every currently-defined service-tunnel
     // kind. There is no further kind kept behind the
     // not-yet-available gate; a hypothetical kind remains
     // rejected so the gate stays meaningful.

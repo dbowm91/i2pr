@@ -1,13 +1,13 @@
-//! Plan 115 canonical production I2NP bridge for short tunnel-build
+//! Canonical production I2NP bridge for short tunnel-build
 //! messages.
 //!
-//! Work package B of [`plans/implementation/exploratory-tunnels/115-qualified-independent-short-build-consumption-and-external-delivery.md`](../../../plans/implementation/exploratory-tunnels/115-qualified-independent-short-build-consumption-and-external-delivery.md)
-//! owns the smallest reusable function that turns the canonical
+//! This module owns the smallest reusable function that turns the
+//! canonical
 //! count-prefixed STBM body emitted by
 //! [`crate::short::ShortBuildStateMachine::deliver_action`] into one
 //! complete I2NP type-25 message, with a no-double-prefix invariant.
 //!
-//! The bridge is mandatory for every Plan 115 consumer because the
+//! The bridge is mandatory for every consumer because the
 //! existing [`i2pr_proto::DeferredBuildRecords`] constructor
 //! expects the raw `count * 218` record bytes while
 //! [`i2pr_proto::I2npBody::ShortTunnelBuild`] writes the

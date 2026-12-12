@@ -1,6 +1,6 @@
-//! Bounded validated introducer records (Plan 160 §6).
+//! Bounded validated introducer records.
 //!
-//! One owner holds the validated introducer set that feeds Plan 159's
+//! One owner holds the validated introducer set that feeds the
 //! publication builder. Records carry the v2 fields required for
 //! contact: peer identity reference, relay tag, endpoint/family,
 //! expiration, and authenticated provenance. Rules:
@@ -146,7 +146,7 @@ impl IntroducerRecord {
 /// The single bounded validated introducer-record owner.
 ///
 /// `Debug` is redacted (counts only): records carry peer hashes,
-/// endpoints, intro keys, and relay tags (Plan 160 §12).
+/// endpoints, intro keys, and relay tags.
 #[derive(Clone, Default)]
 pub struct IntroducerTable {
     records: HashMap<([u8; 32], u32), IntroducerRecord>,
@@ -245,12 +245,16 @@ impl IntroducerTable {
     }
 
     /// Converts live records into validated [`Ssu2Introducer`] values
-    /// for the Plan 159 publication builder.
+    /// for the publication builder.
+    ///
+    /// The SSU2 introducer tuple is the introducer's router hash, its
+    /// expiry and its relay tag. The record's endpoint and intro key
+    /// belong to the SSU 1 shape and are not published for SSU2.
     pub fn validated_introducers(&mut self, now_secs: u64) -> Vec<Ssu2Introducer> {
         self.select_live(now_secs)
             .into_iter()
             .filter_map(|record| {
-                Ssu2Introducer::new(record.endpoint, record.intro_key, record.relay_tag).ok()
+                Ssu2Introducer::new(record.peer_hash, record.expires_secs, record.relay_tag).ok()
             })
             .collect()
     }

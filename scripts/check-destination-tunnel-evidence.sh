@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 187 — static evidence-integrity check for the destination lane.
+# Static evidence-integrity check for the destination lane.
 #
 # Rejects known dangerous bookkeeping in
 # tests/integration/m6-interop/run-destination.sh: required acceptance
@@ -14,7 +14,7 @@
 #      only for the row's own key in the fresh per-run
 #      driver-evidence.tsv (hygiene deletes it at startup, so the
 #      key proves this run executed the step); used only for rows
-#      whose evidence the driver records before the §11 stop;
+#      whose evidence the driver records before its documented stop;
 #   4. `ref_row "<label>" "<key>" "<detail>"` — records passed only
 #      for the row's own count in the fresh per-run
 #      reference-facts.tsv (reference-side evidence);
@@ -30,7 +30,7 @@
 # means a row was hard-coded and fails this check. `failed` literals
 # are fail-closed and permitted.
 #
-# Guarded labels (Plan 187 final-row set):
+# Guarded labels (final-row set):
 #   local-destination-tunnel-unit, local-destination-tunnel-live,
 #   local-tunnel-liveness, external-daemon-strict-profile,
 #   external-reference-verified, external-reference-floodfill,

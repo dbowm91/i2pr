@@ -1,11 +1,10 @@
-//! Plan 292 matrix completeness and disposition-shape tests, with Plan 293
+//! Matrix completeness and disposition-shape tests, with the
 //! determinations applied.
 //!
 //! The frozen inventory fixes 52 options and 12 types; the mask
 //! populations fix 362 applicable cells. These tests pin the disposition
 //! census so no option silently disappears and no residual hides outside
-//! the named limitation/corrective plans (293 determinations carried by
-//! 295; correctives 296, 297).
+//! the named limitation and corrective dispositions.
 
 use i2pr_i2pcontrol::tunnel::TUNNEL_TYPES;
 use i2pr_i2pcontrol::tunnel_matrix::{
@@ -48,12 +47,12 @@ fn matrix_covers_every_applicable_cell() {
 
 #[test]
 fn disposition_census_is_exact() {
-    // Plan 334 moved 12 cells: the three LeaseSet security options on the
+    // Moved 12 cells: the three LeaseSet security options on the
     // four publishing kinds went from incompatible to apply, because they now
-    // have the real ELS2 owners frozen by Plans 332/333.
+    // have the real ELS2 owners.
     //
-    // Plan 342 added the seven outproxy options on the four proxy client
-    // kinds (24 new cells) and promoted Plan 293's two
+    // Added the seven outproxy options on the four proxy client
+    // kinds (24 new cells) and promoted the two
     // `use_outproxy_plugin` incompatibilities, widening that key's mask to
     // the whole proxy-client block (+2 cells).
     assert_eq!(APPLY_CELLS, 309);
@@ -134,7 +133,7 @@ fn find_cell_respects_masks() {
 
 #[test]
 fn spot_dispositions_match_plan_record() {
-    // (server, use_ssl) -> Plan 297 TLS dial owner.
+    // (server, use_ssl) -> TLS dial owner.
     assert!(matches!(
         find_cell(1, 6).expect("use_ssl cell").disposition,
         CellDisposition::Apply { .. }
@@ -164,13 +163,13 @@ fn spot_dispositions_match_plan_record() {
         find_cell(3, 27).expect("proxy_password cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (client, sig_type) -> Plan 293 SigType incompatibility.
+    // (client, sig_type) -> SigType incompatibility.
     assert!(matches!(
         find_cell(0, 40).expect("sig_type cell").disposition,
         CellDisposition::ExplicitIncompatibility { .. }
     ));
-    // (streamrserver, encrypt_lease_set) -> Plan 334 ELS2 mode owner. The
-    // Plan 293 determination that blocked every value of this key, including
+    // (streamrserver, encrypt_lease_set) -> ELS2 mode owner. The
+    // determination that blocked every value of this key, including
     // explicit `disable`, no longer holds: the mode now selects a real record
     // shape with a named owner.
     assert!(matches!(
@@ -186,44 +185,44 @@ fn spot_dispositions_match_plan_record() {
         find_cell(1, 44).expect("client auth cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (server, leaseset_blinding_secret) -> Plan 334 retires the duplicate
-    // spelling: the ELS2 specification defines exactly one lookup secret and
+    // (server, leaseset_blinding_secret) -> this duplicate
+    // spelling is retired: the ELS2 specification defines exactly one lookup secret and
     // Proposal 170 spells it once, so a second slot has no distinct owner.
     assert!(matches!(
         find_cell(1, 43).expect("duplicate secret cell").disposition,
         CellDisposition::ExplicitIncompatibility { .. }
     ));
-    // (client, reply_bundling) -> Plan 296 garlic bundling owner.
+    // (client, reply_bundling) -> garlic bundling owner.
     assert!(matches!(
         find_cell(0, 35).expect("reply cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (server, multihoming) -> Plan 296 target-selection owner.
+    // (server, multihoming) -> target-selection owner.
     assert!(matches!(
         find_cell(1, 34).expect("multihoming cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (client, tunnel_backup_quantity) -> Plan 296 standby owner.
+    // (client, tunnel_backup_quantity) -> standby owner.
     assert!(matches!(
         find_cell(0, 12).expect("backup cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (client, tunnel_variance) -> Plan 296 sampler owner.
+    // (client, tunnel_variance) -> sampler owner.
     assert!(matches!(
         find_cell(0, 13).expect("variance cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // (httpclient, use_outproxy_plugin) -> Plan 342 provider. Plan 293
-    // recorded this as an explicit incompatibility because no I2P-routed
-    // provider existed; Plan 342 supplied one, so the determination is
+    // (httpclient, use_outproxy_plugin) -> provider. The key was
+    // recorded as an explicit incompatibility because no I2P-routed
+    // provider existed; one exists now, so the determination is
     // superseded rather than rewritten. The historical record stays in
     // `specs/protocols/14-tunnel-deep-option-determinations.md`.
     assert!(matches!(
         find_cell(2, 45).expect("outproxy cell").disposition,
         CellDisposition::Apply { .. }
     ));
-    // Plan 342 widened the flag to the whole proxy-client block, so the
-    // two kinds Plan 293 had not named now carry the same owner.
+    // Widened the flag to the whole proxy-client block, so the
+    // two kinds it had not named now carry the same owner.
     assert!(matches!(
         find_cell(3, 45).expect("socks outproxy cell").disposition,
         CellDisposition::Apply { .. }
@@ -247,7 +246,7 @@ fn spot_dispositions_match_plan_record() {
 }
 
 /// Every remaining incompatible cell carries the exact class limitation for
-/// its own key, and the three LeaseSet security keys that Plan 334 promoted
+/// its own key, and the three LeaseSet security keys that promoted
 /// carry no limitation at all.
 #[test]
 fn incompatible_cells_match_class_limitations() {
@@ -283,7 +282,7 @@ fn incompatible_cells_match_class_limitations() {
                     cell.type_index,
                     cell.option_index
                 );
-                // Plan 342: the outproxy block is the other promoted set.
+                // The outproxy block is the other promoted set.
                 // Every one of its seven options must be an apply owner on
                 // every in-mask type, never silently incompatible.
                 if (45..=51).contains(&cell.option_index) {
@@ -294,7 +293,7 @@ fn incompatible_cells_match_class_limitations() {
                         cell.option_index
                     );
                 }
-                // Plan 334: the three promoted keys must be apply cells on
+                // The three promoted keys must be apply cells on
                 // every in-mask type, never silently incompatible.
                 if matches!(cell.option_index, 41 | 42 | 44) {
                     assert!(
@@ -308,8 +307,8 @@ fn incompatible_cells_match_class_limitations() {
         }
     }
     // 16 cells: `sig_type` on all twelve types and `leaseset_blinding_secret`
-    // on the four publishing kinds. Plan 293's two `use_outproxy_plugin`
-    // incompatibilities left this census when Plan 342 supplied the provider.
+    // on the four publishing kinds. The two `use_outproxy_plugin`
+    // incompatibilities left this census when the provider arrived.
     assert_eq!(incompatible, 16);
     assert_eq!(incompatible, INCOMPATIBLE_CELLS);
 }

@@ -1,8 +1,8 @@
 //! Bounded build record layout surface.
 //!
-//! Plan 107 §3.4 owns the typed surface over the existing
+//! Owns the typed surface over the existing
 //! `DeferredBuildRecords` bytes from `i2pr-proto`. The surface
-//! exposes the wire-shape constants the Plan 108 ECIES-X25519
+//! exposes the wire-shape constants the ECIES-X25519
 //! construction path consumes. The layout module enforces the
 //! expected record size and count bounds and refuses unknown
 //! shapes.
@@ -19,7 +19,7 @@ use crate::build_crypto::BuildCryptographyError;
 
 /// The two record sizes the I2P tunnel-build messages accept.
 ///
-/// Plan 108 supports both shapes; the short layout is the default
+/// Supports both shapes; the short layout is the default
 /// for ECIES-X25519 builds and the only layout consumed by the
 /// [`crate::build_crypto::BuildCryptography`] ECIES primitive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,7 +94,7 @@ impl fmt::Display for BuildRequestKind {
 /// The reply classification is a more constrained cousin of
 /// [`BuildRequestKind`]: only the variable and short reply types
 /// are reachable from the active `i2pr-tunnel` surface, and the
-/// short reply is the only message kind the Plan 108 ECIES
+/// short reply is the only message kind the ECIES
 /// cryptography path consumes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BuildReplyKind {
@@ -196,9 +196,9 @@ impl BuildRecordLayout {
     }
 }
 
-/// Marker for the build-cryptography seam. Plan 107 only validates
-/// that the seam rejects calls to the absent primitive; the live
-/// ECIES-X25519 encryption is implemented in Plan 108.
+/// Marker for the build-cryptography seam. The seam rejects calls to
+/// the absent primitive; the live ECIES-X25519 implementation lives in
+/// [`crate::build_crypto`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildCryptographyUnavailable;
 

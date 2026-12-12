@@ -1,8 +1,8 @@
-//! Plan 122 §D-§G: destination routing composition.
+//! §G: destination routing composition.
 //!
-//! The routing module composes the Plan 119 LS2 lookup surface, the
-//! Plan 120 destination runtime, the Plan 121 ECIES Garlic session
-//! layer, and the Plan 116 tunnel data plane into an end-to-end
+//! The routing module composes the LS2 lookup surface, the
+//! Destination runtime, the ECIES Garlic session
+//! layer, and the tunnel data plane into an end-to-end
 //! outbound send path. The path executes the canonical I2P routing
 //! sequence without skipping the OBEP tunnel delivery and without
 //! falling back to a direct client shortcut:
@@ -19,7 +19,7 @@
 //!
 //! The router-delivery boundary in Phase G emits one
 //! [`OutboundDeliveryPlan`] per send; the receiver consumes the plan
-//! through the Plan 116 tunnel data plane (the test fixture drives
+//! through the tunnel data plane (the test fixture drives
 //! it via `LocalInboundEndpointRole::process`).
 //!
 //! The module owns no runtime state itself: the local destination
@@ -31,6 +31,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use i2pr_netdb::{
@@ -71,10 +72,10 @@ pub const MAX_PENDING_OUTBOUND_PER_REMOTE: usize = 64;
 pub const MAX_ROUTER_SIDE_LS2_BYTES_PER_REMOTE: usize = 16 * 1024;
 /// Hard ceiling on the number of validated remote LeaseSet2 records
 /// the routing layer retains in its per-destination active-remote
-/// cache (Plan 127 §10).
+/// cache.
 pub const MAX_ACTIVE_REMOTES: usize = 256;
 
-/// Typed outcome of a Plan 122 send composition.
+/// Typed outcome of a send composition.
 #[derive(Debug)]
 pub enum SendError {
     /// The supplied destination identity failed to seal its static
@@ -103,7 +104,7 @@ pub enum SendError {
     NoOutboundTunnel,
     /// A fresh bound New Session must bundle the local
     /// destination's current Standard LeaseSet2 so the receiver can
-    /// bind and route back (Plan 127 §2); the request carried none.
+    /// bind and route back; the request carried none.
     MissingBundledLeaseSet2,
 }
 
@@ -137,7 +138,7 @@ impl core::fmt::Display for SendError {
 
 impl std::error::Error for SendError {}
 
-/// Outcome of a successful Plan 122 send composition.
+/// Outcome of a successful send composition.
 ///
 /// The plan carries three distinct byte sources so tests and
 /// diagnostic surfaces can verify the production contract:
@@ -165,7 +166,7 @@ pub struct OutboundDeliveryPlan {
     /// Standard-encoded I2NP `Garlic` message bytes the outbound
     /// tunnel role actually carries.
     ///
-    /// Plan 124 owns this invariant: the tunnel data plane and the
+    /// Owns this invariant: the tunnel data plane and the
     /// local endpoint must observe this carrier, not the plaintext
     /// `inner_envelope_bytes`.
     pub garlic_i2np_bytes: Vec<u8>,
@@ -174,10 +175,10 @@ pub struct OutboundDeliveryPlan {
     pub cells: Vec<OBGWRouterDelivery>,
 }
 
-/// One encrypted outbound payload. Plan 122 exposes the raw
+/// One encrypted outbound payload. The routing layer exposes the raw
 /// cryptographic envelope so the local receiver can drive the
 /// matching decryption path against its own EciesSessionManager.
-/// Plan 127 extends the surface with the New Session Reply form so
+/// Extends the surface with the New Session Reply form so
 /// `OutboundDeliveryPlan` diagnostics expose exactly which
 /// destination ECIES form was emitted.
 #[derive(Debug)]
@@ -185,12 +186,12 @@ pub enum EncryptedOutbound {
     /// A bound New Session handshake message; the session manager
     /// retains the reply window internally. A fresh bound New
     /// Session always bundles the local destination's current
-    /// Standard LeaseSet2 (Plan 127 §2).
+    /// Standard LeaseSet2.
     NewSession {
         /// Encoded bound New Session message bytes.
         message: Vec<u8>,
     },
-    /// A New Session Reply sealed from the retained Plan 126
+    /// A New Session Reply sealed from the retained
     /// responder context; the paired session is promoted on both
     /// sides when the peer accepts it.
     NewSessionReply {
@@ -226,8 +227,7 @@ impl EncryptedOutbound {
     }
 }
 
-/// Plan 122 §E + §I mirror type: typed recipient-side failure from
-/// the ECIES session manager.
+/// Typed recipient-side failure from the ECIES session manager.
 #[derive(Debug)]
 pub enum EciesSessionError {
     /// No installed session and the pending-handshake capacity was
@@ -278,7 +278,7 @@ impl DestinationOutboundRole {
     }
 
     /// Wraps an already-constructed outbound gateway role by move
-    /// (Plan 187 §6: the daemon-owned build coordinator owns the
+    /// (the daemon-owned build coordinator owns the
     /// installed role; moving it here preserves the exclusive
     /// secret-material ownership invariant — the role is never
     /// cloned).
@@ -312,7 +312,7 @@ pub struct DestinationRoutingConfig {
     /// Lease safety margin used when selecting leases.
     lease_safety_margin_seconds: u32,
     /// Hard ceiling on the active-remote validated-LeaseSet2 cache
-    /// (Plan 127 §10).
+    ///.
     max_active_remotes: u16,
 }
 
@@ -422,6 +422,9 @@ pub struct DestinationRouting {
     /// Active remote destinations keyed by the destination hash the
     /// local creator is currently communicating with.
     active_remotes: BTreeMap<DestinationHash, RemoteState>,
+    /// One-shot outbound lease pins keyed by remote destination hash.
+    /// A stream lease replacement sets the next composed send.
+    pinned_outbound_leases: RefCell<BTreeMap<DestinationHash, SelectedLease>>,
 }
 
 struct RemoteState {
@@ -439,7 +442,15 @@ impl DestinationRouting {
             lookup: RouterInfoLookupShim::new(),
             lease_set2_store: LeaseSet2Store::default(),
             active_remotes: BTreeMap::new(),
+            pinned_outbound_leases: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// Pins the lease the next outbound compose for `remote` must use.
+    pub fn pin_outbound_lease(&self, remote: DestinationHash, lease: SelectedLease) {
+        self.pinned_outbound_leases
+            .borrow_mut()
+            .insert(remote, lease);
     }
 
     /// Returns the routing configuration.
@@ -455,7 +466,7 @@ impl DestinationRouting {
 
     /// Returns a mutable reference to the LeaseSet2 cache for
     /// callers that ingest unsolicited DatabaseStore messages
-    /// outside the Plan 122 lookup state machine.
+    /// outside the lookup state machine.
     pub fn lease_set2_store_mut(&mut self) -> &mut LeaseSet2Store {
         &mut self.lease_set2_store
     }
@@ -555,7 +566,7 @@ impl DestinationRouting {
         let _ = self.lookup.inner.cancel();
     }
 
-    /// Plan 127 §4 explicit typed handoff between the router-side
+    /// Explicit typed handoff between the router-side
     /// NetDB store and the per-destination active-remote cache:
     /// installs one already-validated LeaseSet2 into **both** without
     /// re-validating or reparsing raw bytes.
@@ -589,7 +600,7 @@ impl DestinationRouting {
     ///
     /// Callers that complete a LeaseSet2 lookup through the
     /// canonical [`Self::ingest_lookup_response`] path should use
-    /// that helper. This method is also the Plan 127 §4 typed
+    /// that helper. This method is also the §4 typed
     /// handoff for reverse routing: after an inbound bound New
     /// Session carries a validated sender LeaseSet2, the runtime
     /// installs that exact record here — no raw reparse and no
@@ -600,6 +611,25 @@ impl DestinationRouting {
         validated: ValidatedLeaseSet2,
     ) -> Result<DestinationHash, LookupIngestError> {
         let destination_hash = validated.key();
+        let pinned_tunnel_left = {
+            let pinned = self
+                .pinned_outbound_leases
+                .borrow()
+                .get(&destination_hash)
+                .copied();
+            pinned.is_some_and(|pinned| {
+                !validated
+                    .lease_set2()
+                    .leases()
+                    .iter()
+                    .any(|lease| lease.tunnel_id() == pinned.tunnel_id)
+            })
+        };
+        if pinned_tunnel_left {
+            self.pinned_outbound_leases
+                .borrow_mut()
+                .remove(&destination_hash);
+        }
         let static_public = static_public_from_ls2(validated.lease_set2())?;
         if !self.active_remotes.contains_key(&destination_hash)
             && self.active_remotes.len() >= self.config.max_active_remotes as usize
@@ -626,6 +656,13 @@ impl DestinationRouting {
         now_seconds: u32,
         rng: &mut R,
     ) -> Result<SelectedLease, SendError> {
+        let pinned = self.pinned_outbound_leases.borrow().get(&remote).copied();
+        if let Some(pinned) = pinned {
+            if pinned.lease_expiration_seconds > now_seconds {
+                return Ok(pinned);
+            }
+            self.pinned_outbound_leases.borrow_mut().remove(&remote);
+        }
         let state = self
             .active_remotes
             .get(&remote)
@@ -655,6 +692,7 @@ impl DestinationRouting {
     /// when a destination shuts down or when a refresh lookup has
     /// invalidated the previous record.
     pub fn forget_remote(&mut self, remote: DestinationHash) -> bool {
+        self.pinned_outbound_leases.borrow_mut().remove(&remote);
         self.active_remotes.remove(&remote).is_some()
     }
 }
@@ -680,7 +718,7 @@ impl RouterInfoLookupShim {
     }
 
     fn start(&mut self, lookup_id: LookupId) -> LookupAction {
-        // Plan 122 uses an empty placeholder RouterInfo store; the
+        // Uses an empty placeholder RouterInfo store; the
         // routing layer drives floodfill selection off the
         // daemon-side store, not its own.
         let store = i2pr_netdb::RouterInfoStore::default();
@@ -742,8 +780,7 @@ pub enum LookupIngestError {
     WrongResult(Box<i2pr_netdb::LookupResult>),
     /// The LeaseSet2 carried no usable X25519 key.
     NoStaticPublicKey,
-    /// The active-remote validated-LeaseSet2 cache is full (Plan
-    /// 127 §10).
+    /// The active-remote validated-LeaseSet2 cache is full.
     ActiveRemoteCapacity {
         /// Configured maximum.
         maximum: u16,
@@ -817,7 +854,7 @@ impl OutboundRequest {
     /// observes the inbound datagram as `RAW RECEIVED SIZE=N` and
     /// does not require an ElGamal/DSA sender identity.
     ///
-    /// Plan 192 §1 owns this switch: i2pd parses a 9-byte
+    /// Owns this switch: i2pd parses a 9-byte
     /// short-transport header inside ECIES-X25519 Garlic cloves and
     /// the I2CP-style Data header + gzip-no-compression-wrapped
     /// payload inside the `Data` body. The previous 16-byte standard
@@ -873,7 +910,7 @@ impl OutboundRequest {
 ///
 /// The composer produces the canonical I2P destination-routing
 /// sequence without skipping the Garlic carrier or short-circuiting
-/// the tunnel id. Plan 124 owns this contract:
+/// the tunnel id. The composer's contract:
 ///
 /// 1. Selects a lease through the routing state machine.
 /// 2. Standard-encodes the inner I2NP `Data` envelope the local
@@ -883,7 +920,7 @@ impl OutboundRequest {
 ///    - a fresh bound New Session carries the DateTime block, the
 ///      application Data clove, **and** a DatabaseStore clove with
 ///      the local destination's current signed Standard LeaseSet2
-///      (Plan 127 §2: the receiver binds the sender only after
+///      (the receiver binds the sender only after
 ///      validating that bundled record against its own contained
 ///      Destination hash and the authenticated static key);
 ///    - a New Session Reply or Existing Session carries the
@@ -914,7 +951,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
     let remote_static = routing.remote_static_public_key(remote_hash)?;
     let selected = routing.select_lease(remote_hash, now_seconds, rng)?;
     let (data_clove, inner_envelope_bytes) = data_clove_for(remote_hash, request)?;
-    // Plan 127 §5: choose the destination ECIES form from
+    // Choose the destination ECIES form from
     // destination-scoped session state before building the payload
     // so a fresh bound New Session always bundles the local
     // destination's current Standard LeaseSet2 while replies and
@@ -934,7 +971,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
                 .map_err(SendError::Payload)?
         }
         PlannedOutboundForm::NewSessionReply | PlannedOutboundForm::ExistingSession => {
-            encode_new_session_payload(now_seconds, &data_clove).map_err(SendError::Payload)?
+            encode_new_session_payload(now_seconds, data_clove).map_err(SendError::Payload)?
         }
     };
     seal_wrap_and_forward(
@@ -956,7 +993,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
 
 /// Compose one bundled New Session Reply delivery plan carrying
 /// every supplied request's application payload as its own data
-/// clove (Plan 296 reply bundling).
+/// clove.
 ///
 /// The caller groups same-remote requests (the daemon outbound sweep
 /// groups consecutive same-remote runs); every other contract
@@ -964,7 +1001,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
 /// session seal, and the canonical Garlic carrier. Only the reply
 /// form bundles — a bound New Session or Existing Session plan
 /// fails with [`BundleError::FormNotBundlable`] so the handshake
-/// bundle (Plan 127 §2) and the lean session path never change
+/// bundle and the lean session path never change
 /// shape. The diagnostic `inner_envelope_bytes` carries the first
 /// request's envelope.
 #[allow(clippy::too_many_arguments)]
@@ -1030,14 +1067,14 @@ pub fn compose_bundled_reply_delivery<R: CryptoRng + RngCore>(
 }
 
 /// Builds the destination-addressed application data clove for one
-/// outbound request: the Plan 192 short-transport inner envelope is
+/// outbound request: the short-transport inner envelope is
 /// the clove body. Shared by the single and bundled reply composers
 /// so both paths emit byte-identical cloves.
 fn data_clove_for(
     remote_hash: DestinationHash,
     request: &OutboundRequest,
 ) -> Result<(GarlicCloveBlock, Vec<u8>), SendError> {
-    // Plan 192: the inner envelope is the 9-byte NTCP2/SSU2
+    // The inner envelope is the 9-byte NTCP2/SSU2
     // short-transport form i2pd's `HandleECIESX25519GarlicClove`
     // parses inside ECIES cloves (`Garlic.cpp:1023-1028`). The
     // 16-byte standard header would be misread as part of the inner
@@ -1056,8 +1093,8 @@ fn data_clove_for(
 /// Seals one composed garlic payload through the session manager and
 /// wraps the encrypted envelope in the canonical Garlic carrier the
 /// outbound tunnel data plane forwards. Shared by the single and
-/// bundled reply composers so the carrier contract (Plans 124, 193,
-/// 213) holds identically for both.
+/// bundled reply composers so the carrier contract holds identically
+/// for both.
 #[allow(clippy::too_many_arguments)]
 fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
     session: &mut EciesSessionManager,
@@ -1091,13 +1128,13 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
         "session manager must seal the pre-queried destination ECIES form"
     );
     let encrypted = encode_encrypted_outbound(&mut outbound_message);
-    // Plan 213 corrective: every I2NP Date on the wire (outer
+    // Corrective: every I2NP Date on the wire (outer
     // Garlic envelope, TunnelData cells) is a wall-clock Date the
     // reference checks (`HandleI2NPMsg` drops expired messages).
     // Derive them from the wall-clock `now_seconds`; `now_ms`
     // stays the caller-domain clock for role-lifetime checks only.
     let wire_expiration_ms = u64::from(now_seconds).saturating_mul(1_000);
-    // Plan 124 owns the following invariant: the bytes the tunnel
+    // Owns the following invariant: the bytes the tunnel
     // data plane carries are the standard-encoded I2NP `Garlic`
     // message that wraps the ECIES-encrypted envelope, never the
     // plaintext inner `Data` envelope. Wrap the encrypted payload
@@ -1105,13 +1142,13 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
     let garlic_envelope = build_garlic_envelope(
         encrypted.message_bytes(),
         outbound_message_message_id(now_seconds, rng),
-        // Plan 213 corrective: wall-clock Date (see above).
+        // Corrective: wall-clock Date (see above).
         wire_expiration_ms,
     )?;
     let garlic_i2np_bytes = garlic_envelope
         .encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .map_err(SendError::DataCodec)?;
-    // Plan 193: every composed delivery takes a fresh random
+    // Every composed delivery takes a fresh random
     // nonzero tunnel message id. The id keys TunnelData fragment
     // reassembly at the receiver (exact-pinned i2pd 2.61.0 tracks
     // one in-progress `m_CurrentMsgID` per endpoint plus an
@@ -1161,8 +1198,8 @@ fn build_garlic_envelope(
 }
 
 /// Derives a deterministic Garlic message id for a single send
-/// composition. Plan 124 owns the trace-friendly id so the OBEP and
-/// the local endpoint can correlate the recovered message. Tests
+/// composition. The id is trace-friendly so the OBEP and the local
+/// endpoint can correlate the recovered message. Tests
 /// observe the value; production callers pass a CSPRNG-backed id by
 /// extending this helper before publication.
 fn outbound_message_message_id<R: CryptoRng + RngCore>(now_seconds: u32, rng: &mut R) -> u32 {
@@ -1279,7 +1316,7 @@ fn encode_two_clove_new_session(
     sequence
         .push(i2pr_proto::EciesPayloadBlock::DateTime(now_seconds))
         .map_err(EciesPayloadError::Codec)?;
-    // Plan 193 fix: the DatabaseStore clove that bundles the local
+    // Fix: the DatabaseStore clove that bundles the local
     // Standard LeaseSet2 must reach i2pd's `m_RemoteLeaseSets` cache
     // BEFORE the streaming SYN reaches the StreamingDestination. i2pd
     // processes Garlic cloves in order inside `HandleECIESPayload`,

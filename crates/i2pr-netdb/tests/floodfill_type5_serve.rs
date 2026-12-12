@@ -1,15 +1,15 @@
-//! Plan 350: the controlled floodfill must store and then **serve** an encrypted LeaseSet2
+//! The controlled floodfill must store and then **serve** an encrypted LeaseSet2
 //! (record type 5) so a stock reference client can resolve it.
 //!
 //! # The bug this pins
 //!
 //! Two independent omissions in `FloodfillStoreService` made the `i2pr → reference` direction
-//! of Plan 347 impossible, and neither was observable from a test about another record type:
+//! of the `i2pr → reference` interop lane impossible, and neither was observable from a test about another record type:
 //!
 //! 1. `handle` refused `record_type == 5` with `FloodfillStoreEffect::Unsupported` before the
 //!    type-5 arm in `validate` was ever reached, so a reference-published type-5 record was a
 //!    silent no-op. The hold-back predated ADR 0032; its rationale was the type-11 transcript
-//!    disagreement, which Plan 346 closed.
+//!    disagreement, which the type-11 boundary closed.
 //! 2. `lookup_body` probed `[0,1,3,7]` / `[1,3,7]` and never asked for type 5, so even once
 //!    stored the record could never be handed back. `ServerNetDb::database_store_for_answer`
 //!    already had a complete `5 =>` arm; nothing connected it to the lookup lists.
@@ -327,8 +327,8 @@ fn served_a_record(effect: &FloodfillLookupEffect) -> bool {
 /// The headline row: a deployed-transcript type-5 record is stored by the floodfill and then
 /// returned byte-identically to a blinded-key LeaseSet lookup.
 ///
-/// This is the exact store→lookup chain Plan 347's `i2pr → reference` directions need, and it
-/// failed on both halves before Plan 350.
+/// This is the exact store→lookup chain the `i2pr → reference` directions need, and it
+/// failed on both halves before the fix.
 #[test]
 fn a_type5_record_is_stored_and_served_to_a_blinded_key_lease_lookup() {
     let encrypted = deployed_record(1, None, false);
@@ -550,7 +550,7 @@ fn the_served_record_revalidates_and_keeps_its_transcript_profile() {
     );
     // The record a consumer receives must decrypt back to the inner LeaseSet2 that was
     // published, using the publisher's own blinded material. This is the end of the chain
-    // Plan 347's `i2pr -> reference` row depends on, exercised here with the local
+    // 'S `i2pr -> reference` row depends on, exercised here with the local
     // reimplementation as the consumer.
     let decrypted = i2pr_netdb::decrypt_no_auth_outer_ciphertext(
         &encrypted.credentials,

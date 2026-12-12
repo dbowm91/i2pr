@@ -1,4 +1,4 @@
-//! Plan 122 §C: lease selection policy for a validated remote
+//! Lease selection policy for a validated remote
 //! LeaseSet2.
 //!
 //! The selector filters out expired and near-expiry leases, requires
@@ -137,6 +137,46 @@ impl LeaseSelector {
             .iter()
             .filter(|lease| lease_usable(lease, policy, now_seconds))
             .count()
+    }
+
+    /// Selects the usable lease with the lowest tunnel id, excluding
+    /// one failed tunnel. Deterministic for in-process evidence.
+    pub fn select_lowest_excluding(
+        &self,
+        lease_set2: &LeaseSet2,
+        policy: &LeaseSelectionPolicy,
+        now_seconds: u32,
+        exclude_tunnel_id: u32,
+    ) -> Result<SelectedLease, LeaseSelectionError> {
+        let destination_hash = lease_set2
+            .destination()
+            .hash()
+            .map_err(|_| LeaseSelectionError::DestinationMismatch)?;
+        if destination_hash != policy.destination_hash() {
+            return Err(LeaseSelectionError::DestinationMismatch);
+        }
+        let mut usable: Vec<&Lease2> = lease_set2
+            .leases()
+            .iter()
+            .filter(|lease| lease_usable(lease, policy, now_seconds))
+            .filter(|lease| lease.tunnel_id() != exclude_tunnel_id)
+            .collect();
+        if usable.is_empty() {
+            return Err(LeaseSelectionError::NoUsableLeases);
+        }
+        usable.sort_by_key(|lease| lease.tunnel_id());
+        let lease = usable[0];
+        let tunnel_id = lease.tunnel_id();
+        if tunnel_id == 0 {
+            return Err(LeaseSelectionError::ZeroTunnelId);
+        }
+        Ok(SelectedLease {
+            destination_hash,
+            gateway_router_hash: lease.tunnel_gateway(),
+            tunnel_id,
+            lease_expiration_seconds: lease.end_date().as_seconds(),
+            lease_set2_published_seconds: lease_set2.published_seconds(),
+        })
     }
 
     /// Selects one lease from the supplied LeaseSet2 using a
@@ -331,6 +371,24 @@ mod tests {
             .select_with_rng(&ls2, &policy, 1_000, &mut rng)
             .expect_err("mismatch");
         assert_eq!(error, LeaseSelectionError::DestinationMismatch);
+    }
+
+    #[test]
+    fn selection_lowest_excluding_failed_tunnel_is_deterministic() {
+        let bundle = build_bundle(0x206);
+        let leases = vec![
+            Lease2::new(Hash::from_bytes([0x05; 32]), 5, Date32::from_seconds(1_500)),
+            Lease2::new(Hash::from_bytes([0x02; 32]), 2, Date32::from_seconds(1_500)),
+            Lease2::new(Hash::from_bytes([0x08; 32]), 8, Date32::from_seconds(1_500)),
+        ];
+        let ls2 = build_ls2(&bundle, 1_000, 1_500, leases);
+        let destination_hash = ls2.destination().hash().expect("hash");
+        let policy = LeaseSelectionPolicy::try_new(destination_hash, 60).expect("policy");
+        let selector = LeaseSelector::new();
+        let selection = selector
+            .select_lowest_excluding(&ls2, &policy, 1_000, 5)
+            .expect("selection");
+        assert_eq!(selection.tunnel_id, 2);
     }
 
     #[test]

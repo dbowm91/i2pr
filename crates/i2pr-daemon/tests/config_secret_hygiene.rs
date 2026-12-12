@@ -1,4 +1,4 @@
-//! Plan 352 — daemon configuration secret hygiene.
+//! Daemon configuration secret hygiene.
 //!
 //! Two live defects are closed here, both proven by rows rather than by prose.
 //!

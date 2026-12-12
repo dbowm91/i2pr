@@ -1,8 +1,8 @@
-//! Plan 342: the whole-block rule for the seven canonical outproxy options.
+//! The whole-block rule for the seven canonical outproxy options.
 //!
 //! # Why this is a block and not seven options
 //!
-//! Plan 342 records the sequencing constraint that decides this module's
+//! Records the sequencing constraint that decides this module's
 //! shape: *"the ordering is forced — store plumbing first, then all seven
 //! fields, then the request path, then the wire lane. Nothing in the option
 //! surface is accepted until the route behind it exists."*
@@ -11,8 +11,8 @@
 //! acceptable. Accepting `ProxyList` alone produces a tunnel that parses,
 //! validates, persists, and reports success while nothing ever opens a route
 //! — an operator reasonably reading `get` output as egress capability. That
-//! is the inert-acceptance trap, the same failure Plan 344 found in the
-//! LeaseSet mode table and the same one Plan 326 forbids with "no mode may
+//! is the inert-acceptance trap, the same failure found in the
+//! LeaseSet mode table and the same one the mode table forbids with "no mode may
 //! pass from parser acceptance or inert storage".
 //!
 //! So the rule is exactly two admissible shapes:
@@ -44,7 +44,7 @@
 //! `normalize_definition` parses the block from a **fresh request**, where
 //! `outproxy_password` is plaintext, and seals it. `build_control_spec`
 //! parses the block from the **stored definition**, where the same key holds
-//! the Plan 341 sealed form. The parser therefore never reads the password's
+//! the sealed form. The parser therefore never reads the password's
 //! *content* — only whether it is present and non-empty, which is true in
 //! both cases. The only reader of the plaintext is the seal step, and it
 //! lives in `normalize_definition`, not here.
@@ -164,7 +164,7 @@ pub fn parse_outproxy_block(
         )));
     }
 
-    // Plan 342 invariant 3: `UseOutproxyPlugin` is the declaration that the
+    // Invariant: `UseOutproxyPlugin` is the declaration that the
     // tunnel uses a configured provider. i2pr loads no plugins, ever, so the
     // flag can only mean "use the static configured provider path".
     //
@@ -208,7 +208,7 @@ pub fn parse_outproxy_block(
         _ => OutproxyList::default(),
     };
 
-    // The credential triple, with the same completeness rule Plan 292
+    // The credential triple, with the same completeness rule
     // applies to the local listener's `ProxyAuth`.
     let outproxy_auth = parse_bool("outproxy_auth", options)?;
     let username = options
@@ -236,7 +236,7 @@ pub fn parse_outproxy_block(
         });
     }
 
-    // Plan 376: the attempt budget follows the operator's list.
+    // The attempt budget follows the operator's list.
     //
     // This was `OutproxyPolicy::default()`, whose attempt count is 2. An
     // operator who configured four outproxies therefore got exactly two

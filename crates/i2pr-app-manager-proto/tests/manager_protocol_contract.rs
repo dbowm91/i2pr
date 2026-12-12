@@ -1,4 +1,4 @@
-//! Plan 368 contract evidence for `i2pr-app-manager-proto`.
+//! Contract evidence for `i2pr-app-manager-proto`.
 //!
 //! These are black-box tests against the public contract surface only. They
 //! cover handshake golden bytes, strict directional separation, unknown/duplicate

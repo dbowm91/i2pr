@@ -1,7 +1,7 @@
-//! Independent conformance fixtures for the Plan 109 single-record
+//! Independent conformance fixtures for the single-record
 //! short tunnel-build cryptography primitive.
 //!
-//! Plan 109 §13 requires that conformance evidence not be derived
+//! Requires that conformance evidence not be derived
 //! by calling the production primitive under test. This module
 //! embeds a small independent reference implementation of the
 //! Noise-N request transcript and the SMTunnel KDF chain, then

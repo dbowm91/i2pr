@@ -1,13 +1,13 @@
-//! Plan 129 — Milestone 6 integrated destination + Streaming final
+//! Milestone 6 integrated destination + Streaming final
 //! gate.
 //!
 //! The authoritative path exercised by every trajectory:
 //!
 //! ```text
-//! Streaming packet (Plan 128 wire form)
+//! Streaming packet
 //!  -> canonical I2P protocol-6 gzip ClientPayload
 //!  -> I2NP Data
-//!  -> corrected bound ECIES NS / NSR / ES (Plans 126/127)
+//!  -> bound ECIES NS / NSR / ES
 //!  -> I2NP Garlic
 //!  -> local destination outbound tunnel
 //!  -> outbound participant(s) -> OBEP TUNNEL(remote gateway, tunnel id)
@@ -25,8 +25,8 @@
 //!
 //! `TransportSendRequest` is never transferred directly between
 //! Streaming managers: every delivery crosses the real destination
-//! stack through [`StreamingDestinationAdapter::send`] and the Plan
-//! 129 inbound adapter. Faults are injected only at the post-OBEP
+//! stack through [`StreamingDestinationAdapter::send`] and the
+//! inbound adapter. Faults are injected only at the post-OBEP
 //! router-delivery seam, preserving the protocol work under test. No
 //! sockets, no DNS, no external reference; mixed-router
 //! interoperability is not claimed.
@@ -282,8 +282,8 @@ impl Side {
         self.identity.static_public_bytes()
     }
 
-    /// Composes one outbound delivery plan through the Plan 129
-    /// outbound adapter boundary.
+    /// Composes one outbound delivery plan through the outbound
+    /// adapter boundary.
     fn send_via_adapter(
         &mut self,
         request: &TransportSendRequest,
@@ -334,7 +334,7 @@ impl Side {
         )
     }
 
-    /// Runs the Plan 130 §8 inbound adapter against the next queued
+    /// Runs the §8 inbound adapter against the next queued
     /// dispatcher payload. The adapter derives both wire ports from
     /// the decoded ClientPayload itself; no caller-side listener port
     /// exists anymore.
@@ -426,7 +426,7 @@ fn obep_actions(sender: &Side, plan: &OutboundDeliveryPlan) -> Vec<RouterDeliver
 /// fragment across multiple inbound TunnelData cells exactly like the
 /// production IBGW path.
 ///
-/// Plan 130 §9 F1: the inbound roles are created **once** per side,
+/// The inbound roles are created **once** per side,
 /// so their duplicate windows stay live across every ordinary
 /// delivery. Ordinary deliveries never rebuild tunnel state.
 fn feed_action(receiver: &mut Side, action: &RouterDeliveryAction) -> Vec<u8> {
@@ -615,7 +615,10 @@ fn establish_stream(
 
     // B has exactly one pending inbound stream on its listening port.
     assert_eq!(b.streaming.listener_backlog(PORT_B), 1);
-    let b_conn = b.streaming.accept(PORT_B).expect("pending inbound stream");
+    let b_conn = b
+        .streaming
+        .accept(PORT_B, *clock)
+        .expect("pending inbound stream");
     assert_eq!(
         b.streaming.get_connection(b_conn).expect("b conn").state(),
         ConnectionState::InboundSynReceived
@@ -1081,7 +1084,7 @@ fn plan_129_integrated_duplicate_is_idempotent_and_state_stays_healthy() {
     // The replayed tunnel cell is rejected by the persistent inbound
     // duplicate window before any ECIES work: the tolerant feed
     // recovers no carrier and nothing reaches the dispatcher
-    // (Plan 130 §9 F2.1 — tunnel-layer evidence).
+    //.
     let second = feed_action_replay_tolerant(&mut side_b, &actions[0]);
     assert!(
         second.is_none(),
@@ -1351,7 +1354,7 @@ fn plan_129_bad_gzip_crc_rejected_before_streaming_processing() {
     // Corrupt the gzip CRC trailer (last 8 bytes: CRC32 LE || ISIZE
     // LE), then encrypt/tunnel the malformed payload normally.
     //
-    // Plan 192: the streaming adapter unwraps the streaming-manager
+    // The streaming adapter unwraps the streaming-manager
     // gzip wrapper once (to lift the negotiated ports + protocol
     // into the i2pd-compatible I2CP body). The CRC check therefore
     // fails at the sender boundary, not at the receiver, which is
@@ -1476,12 +1479,13 @@ fn plan_129_non_protocol_six_client_payload_never_reaches_streaming() {
         sequence: 0,
         send_stream_id: 0,
         receive_stream_id: 0,
+        kind: i2pr_client::streaming::transport::OutboundPacketKind::Datagram,
     };
     let connections_before = side_b.streaming.connection_count();
     let (_, outcome) = pipe(&mut side_a, &mut side_b, &request, 0x1290_7100, clock);
-    // Plan 291: protocol 17 carries a decoded datagram to the
+    // Protocol 17 carries a decoded datagram to the
     // datagram layer, never to Streaming. The outcome variant
-    // changed; the Plan 129 invariant (streaming untouched) holds.
+    // changed; the invariant (streaming untouched) holds.
     match outcome {
         InboundStreamingOutcome::DatagramReceived {
             protocol, payload, ..
@@ -1516,6 +1520,7 @@ fn plan_129_outbound_adapter_bounds_the_encoded_client_payload_not_the_mtu() {
         sequence: 0,
         send_stream_id: 0,
         receive_stream_id: 0,
+        kind: i2pr_client::streaming::transport::OutboundPacketKind::Datagram,
     };
 
     // Empty payload rejected.

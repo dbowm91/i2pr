@@ -1,6 +1,6 @@
-//! Plan 147 SAM 3.1 dedicated raw STREAM socket driver.
+//! SAM 3.1 dedicated raw STREAM socket driver.
 //!
-//! The Plan 143 command-mode socket handling was a regression: it
+//! The earlier command-mode socket handling was a regression: it
 //! marked the SAM attachment `Established` after a SYN was queued,
 //! the production CONNECT path used a deterministic `ChaCha8Rng`,
 //! and no TCP <-> `StreamingManager` loop existed. This module owns
@@ -43,6 +43,7 @@ use i2pr_api::sam::session::SamSessionId;
 use i2pr_client::DestinationId;
 use i2pr_client::streaming::connection::{ConnectionId, ConnectionState};
 use i2pr_client::streaming::manager::RemoteDestination;
+use i2pr_client::streaming::{AckGenerationAccounting, DataPacketIngressAccounting};
 use i2pr_runtime::CancellationToken;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::{debug, warn};
@@ -184,6 +185,41 @@ pub(crate) struct RawStreamCleanup {
     pub(crate) connection_id: ConnectionId,
     pub(crate) peer_destination: RemoteDestination,
     pub(crate) direction: RawDirection,
+    /// Data-phase baseline, captured at the command→raw
+    /// handoff for inbound (`STREAM ACCEPT`/FORWARD) streams only.
+    /// `finish_raw_stream` diffs the destination bridge counters
+    /// against this baseline and emits the per-accepted-stream
+    /// ingress attribution, so the lane can split "payload never
+    /// arrived" from "arrived but dropped" on the ACCEPT path the
+    /// same way the CONNECT path attributes the handshake wait.
+    pub(crate) data_phase_baseline: Option<AcceptDataPhaseBaseline>,
+}
+
+/// Counts-only snapshot of the destination bridge ingress state at
+/// the moment an inbound stream enters its data phase. No stream
+/// ids, ports, hashes, or payload material.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AcceptDataPhaseBaseline {
+    /// Bridge garlic-dispatch outcomes
+    /// `(authenticated, rejected, payloads_dequeued,
+    /// streaming_accepted)`.
+    pub(crate) garlic: (u64, u64, u64, u64),
+    /// Receiver-mirror established-traffic ingress (the manager
+    /// that owns ACCEPT-side connections).
+    pub(crate) mirror_data: DataPacketIngressAccounting,
+    /// Canonical-manager established-traffic ingress
+    /// (unexpected-path detector: ACCEPT-side data must not land
+    /// here).
+    pub(crate) canonical_data: DataPacketIngressAccounting,
+    /// **ACK-generated** stage baseline for the
+    /// receiver mirror (the manager that owns ACCEPT-side
+    /// connections).
+    pub(crate) mirror_ack_generation: AckGenerationAccounting,
+    /// **ACK-generated** stage baseline for the
+    /// canonical manager.
+    pub(crate) canonical_ack_generation: AckGenerationAccounting,
+    /// **ACK-egress** stage baseline: `(sent, dropped)`.
+    pub(crate) ack_egress: (u64, u64),
 }
 
 /// SAM narrow capability adapting one Streaming connection to the
@@ -270,11 +306,20 @@ impl StreamPumpEndpoint for SamPumpEndpoint {
             return Vec::new();
         };
         bridge
-            .with(|b| match self.direction {
-                RawDirection::Outbound => b.streaming_mut().drain_delivered_for(self.connection_id),
-                RawDirection::Inbound => b
-                    .receiver_streaming_mut()
-                    .drain_delivered_for(self.connection_id),
+            .with(|b| {
+                let drained = match self.direction {
+                    RawDirection::Outbound => {
+                        b.streaming_mut().drain_delivered_for(self.connection_id)
+                    }
+                    RawDirection::Inbound => b
+                        .receiver_streaming_mut()
+                        .drain_delivered_for(self.connection_id),
+                };
+                // The delivery stage's own counter — the
+                // bytes the application actually received.
+                let bytes: usize = drained.iter().map(|entry| entry.bytes.len()).sum();
+                b.note_app_bytes_drained(bytes);
+                drained
             })
             .into_iter()
             .filter_map(|delivered| {
@@ -321,7 +366,7 @@ impl StreamPumpEndpoint for SamPumpEndpoint {
 /// Spins one raw-mode TCP <-> StreamingManager byte pump for the
 /// supplied handoff.
 ///
-/// Plan 174: this is now a thin SAM adaptation over the shared
+/// This is now a thin SAM adaptation over the shared
 /// `run_stream_pump` primitive. The generic pump owns the socket
 /// loop (bounded chunk, negotiated segmentation, backpressure,
 /// sibling-isolated drain, cancellation/EOF/terminal convergence);
@@ -359,10 +404,21 @@ pub async fn run_raw_stream(
         initial_bytes = initial_raw_bytes.len(),
         "raw stream driver started"
     );
+    // Inbound pump starts are INFO-visible. Together with
+    // the close receipt they form a complete pair per ACCEPT stream:
+    // start=1/close=0 proves the pump never finished (stuck or
+    // aborted without finish); start=0 proves the bind never
+    // happened. Outbound pumps stay debug-only by design.
+    if direction == RawDirection::Inbound {
+        tracing::info!(
+            transition = "stream_accept_pump_started",
+            "raw stream driver started for inbound stream"
+        );
+    }
 
     // Bound on the per-iteration TCP read chunk. The send-window
     // admission is also bounded; the two together enforce the
-    // Plan 147 backpressure contract.
+    // Backpressure contract.
     let max_chunk = state
         .limits()
         .max_buffered_bytes_per_stream_direction
@@ -417,6 +473,32 @@ pub async fn run_raw_stream(
 }
 
 impl SamServiceState {
+    /// **ACK-egress** stage: records one acknowledgement
+    /// request against the attached router-network manager.
+    ///
+    /// The request kind is producer-owned (set by the streaming
+    /// manager when it built the packet), so no stage count is ever
+    /// inferred from the wire bytes. Fails closed to a no-op when no
+    /// router-network manager is attached, matching the other
+    /// attribution mirrors.
+    fn note_ack_egress(
+        &self,
+        request: &i2pr_client::streaming::transport::TransportSendRequest,
+        sent: bool,
+    ) {
+        let Ok(slot) = self.router_network_manager.lock() else {
+            return;
+        };
+        let Some(manager) = slot.as_ref() else {
+            return;
+        };
+        if sent {
+            manager.note_ack_egress_sent(request);
+        } else {
+            manager.note_ack_egress_dropped(request);
+        }
+    }
+
     /// Removes the local Streaming connection associated with a request
     /// whose local delivery could not be completed. This makes a typed
     /// delivery degradation terminal for the affected raw stream, so a
@@ -427,6 +509,10 @@ impl SamServiceState {
         destination_id: DestinationId,
         request: &i2pr_client::streaming::transport::TransportSendRequest,
     ) {
+        // The ACK-egress dropped count. Every
+        // drop-before-send on the SAM sweep funnels through this
+        // seam, so the count is exact.
+        self.note_ack_egress(request, false);
         let destinations_arc = self.sam_destinations();
         let Ok(destinations) = destinations_arc.lock() else {
             return;
@@ -458,6 +544,11 @@ impl SamServiceState {
     /// attachment are then released, while the peer receives the terminal
     /// packet through the same supervised local-delivery path.
     pub(crate) fn finish_raw_stream(&self, cleanup: RawStreamCleanup, reset: bool) {
+        // Attribute the ACCEPT data phase before the
+        // connection is removed — the close-time state (present /
+        // established / closing / gone) is itself the decisive
+        // evidence for "who ended the stream".
+        self.emit_accept_data_phase_close(&cleanup, reset);
         let RawStreamCleanup {
             session_id,
             destination_id,
@@ -465,6 +556,7 @@ impl SamServiceState {
             connection_id,
             peer_destination,
             direction,
+            data_phase_baseline: _,
         } = cleanup;
         let now_ms = streaming_now_ms();
         let terminal_queued = self
@@ -529,7 +621,19 @@ impl SamServiceState {
         let _ = self
             .stream_registry()
             .release_attachment(&session_id, attachment_id);
+        // A finished stream reaps its session only when no
+        // SAM control socket owns it anymore. The zero-attachment gap
+        // between sequential streams is ordinary session idle: a still-
+        // open control socket (the normal lane shape: session commands
+        // on the session socket, streams on fresh sockets) keeps the
+        // session, bridge, driver entries, and counters alive for the
+        // next stream. A session whose socket went raw (the
+        // same-socket path) or closed has no control socket left, so
+        // the historical last-stream cleanup still applies to it. 3.3
+        // children stay exempt via the parent check below exactly as
+        // before.
         if self.stream_registry().attachment_count_for(&session_id) == 0
+            && !self.control_socket_live(&session_id)
             && let Some(entry) = self.session_registry().get(&session_id)
             && entry.parent_session_id().is_none()
             && !self
@@ -539,13 +643,11 @@ impl SamServiceState {
                     matches!(mode, i2pr_api::sam::streams::InboundMode::Forwarding { .. })
                 })
         {
-            // Standalone SAM sessions retain the existing last-stream cleanup
-            // behavior. A SAM 3.3 child is different: it does not own the
-            // shared Destination, so closing its last stream must leave the
-            // child and siblings alive until SESSION REMOVE or PRIMARY close.
-            // If the child was already removed, that explicit teardown owns
-            // the cleanup and this path does nothing.
-            self.teardown_session(&session_id, destination_id);
+            self.teardown_session(
+                &session_id,
+                destination_id,
+                crate::sam::SessionTeardownCause::RawStreamFinished,
+            );
         }
     }
 
@@ -636,7 +738,7 @@ impl SamServiceState {
         }
     }
 
-    /// Applies the Plan 151 §8 pre-start fault profile to one drained
+    /// Applies the pre-start fault profile to one drained
     /// sweep. The default profile is inert and returns the input
     /// unchanged. Fault drops remove requests without touching
     /// production delivery counters or connection state.
@@ -653,10 +755,10 @@ impl SamServiceState {
 
     /// Drains every queued `TransportSendRequest` from both the
     /// canonical and the receiver-mirror `StreamingManager`s,
-    /// delivers each through the Plan 129 local seam to the
+    /// delivers each through the local seam to the
     /// registered peer bridge (looked up by destination hash), and
-    /// returns typed per-sweep counters. Plan 149 §8 requires
-    /// bounded typed accounting: the caller (the per-destination
+    /// returns typed per-sweep counters. Bounded typed accounting is
+    /// required: the caller (the per-destination
     /// runtime driver) records every typed failure rather than
     /// silently dropping queued requests.
     ///
@@ -676,7 +778,9 @@ impl SamServiceState {
             let destinations = destinations_arc.lock().expect("sam destinations poisoned");
             match destinations.get(destination_id) {
                 Some(bridge) => bridge,
-                None => return Ok(Default::default()),
+                None => {
+                    return Ok(crate::sam::fabric::DeliverySweepCounters::one_sweep());
+                }
             }
         };
         // Step 1: drain canonical + receiver outbound queues.
@@ -686,7 +790,7 @@ impl SamServiceState {
             let datagrams = bridge.datagrams_mut().drain_outbound();
             (all, datagrams)
         });
-        // Plan 151 §8: apply the deterministic pre-start fault
+        // Apply the deterministic pre-start fault
         // profile (inert by default) before normal delivery. Fault
         // drops hold no production counters and never terminate the
         // connection; the sender's Streaming retransmit state owns
@@ -696,7 +800,7 @@ impl SamServiceState {
             .len()
             .saturating_add(datagram_requests.len());
         if request_count == 0 {
-            return Ok(Default::default());
+            return Ok(crate::sam::fabric::DeliverySweepCounters::one_sweep());
         }
         debug!(
             destination = ?destination_id,
@@ -709,6 +813,11 @@ impl SamServiceState {
             factory_exhausted: 0,
             unknown_peer: 0,
             delivery_failed: 0,
+            delivery_failed_ls2_missing: 0,
+            delivery_failed_ls2_invalid: 0,
+            delivery_failed_ls2_install: 0,
+            delivery_failed_bridge: 0,
+            sweeps: 1,
         };
         // Step 2: deliver each request.
         let outbound_hop0_hash = i2pr_proto::Hash::from_bytes([0xA1; 32]);
@@ -718,7 +827,7 @@ impl SamServiceState {
                 Box::new(std::io::Error::other(format!("tunnel id: {error}")))
             },
         )?;
-        // Plan 147 §11: production SAM path uses CSPRNG, never a
+        // Production SAM path uses CSPRNG, never a
         // deterministic seed. `OsRng` is a `TryCryptoRng`; wrap it in
         // `UnwrapMut` so the `bridge_to_peer` `CryptoRng + RngCore`
         // bound is satisfied.
@@ -760,7 +869,9 @@ impl SamServiceState {
                     .cloned()
                     .map(|lease_set2| (lease_set2, bridge.identity_netdb_key()))
             }) else {
-                counters.delivery_failed = counters.delivery_failed.saturating_add(1);
+                // Peer bridge holds no LeaseSet2 — the
+                // fetch path never fulfilled. Names the LS2 leg.
+                counters.note_split_failure(crate::sam::fabric::SendFailureCause::Ls2Missing);
                 if !is_datagram {
                     self.terminate_failed_delivery(destination_id, &request);
                 }
@@ -774,7 +885,8 @@ impl SamServiceState {
                 Ok(validated) => validated,
                 Err(error) => {
                     debug!(error = %error, "local peer LeaseSet2 validation failed");
-                    counters.delivery_failed = counters.delivery_failed.saturating_add(1);
+                    // Peer LeaseSet2 present but invalid.
+                    counters.note_split_failure(crate::sam::fabric::SendFailureCause::Ls2Invalid);
                     if !is_datagram {
                         self.terminate_failed_delivery(destination_id, &request);
                     }
@@ -787,7 +899,8 @@ impl SamServiceState {
                     .install_remote_lease_set2(peer_lease_set2)
             }) {
                 debug!(error = %error, "local peer LeaseSet2 install failed");
-                counters.delivery_failed = counters.delivery_failed.saturating_add(1);
+                // Validated LS2 refused at install.
+                counters.note_split_failure(crate::sam::fabric::SendFailureCause::Ls2Install);
                 self.terminate_failed_delivery(destination_id, &request);
                 continue;
             }
@@ -838,11 +951,13 @@ impl SamServiceState {
             );
             if delivery.is_ok() {
                 counters.delivered = counters.delivered.saturating_add(1);
+                self.note_ack_egress(&request, true);
             } else {
-                // Plan 149 §8: surface bridge_to_peer failures via
+                // Surface bridge_to_peer failures via
                 // the same sweep counters so the driver can wake
-                // waiters and avoid silent drops.
-                counters.delivery_failed = counters.delivery_failed.saturating_add(1);
+                // waiters and avoid silent drops, naming
+                // the bridge seam as the cause.
+                counters.note_split_failure(crate::sam::fabric::SendFailureCause::Bridge);
                 if !is_datagram {
                     self.terminate_failed_delivery(destination_id, &request);
                 }

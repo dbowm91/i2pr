@@ -1,4 +1,4 @@
-//! Plan 187 external destination message-plane lane.
+//! External destination message-plane lane.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback:
 //!
@@ -140,7 +140,7 @@ impl SamClient {
     }
 
     /// Reads one newline-terminated line from the SAM socket.
-    /// Plan 191's inbound-delivery boundary E means the reference
+    /// The inbound-delivery boundary E means the reference
     /// bridge may stay silent for the bounded window; this method
     /// returns `None` on timeout so callers can record the
     /// outcome instead of panicking the test.
@@ -197,7 +197,7 @@ impl SamClient {
     }
 }
 
-/// Decodes an i2pd SAM destination token through the Plan 142
+/// Decodes an i2pd SAM destination token through the SAM
 /// SAM wire codec (I2P alphabet `-~` with `=` padding, frozen
 /// against i2pd `Base.cpp`, Java I2P, and i2plib vectors). The
 /// filename-oriented `i2pr_netdb::base64` codec uses a different
@@ -347,7 +347,7 @@ async fn destination_message_plane_against_i2pd() {
     // reference private material lives in this local only, is
     // never logged, and never touches evidence.
     //
-    // Plan 192 §1: STYLE=DATAGRAM requires a 384-byte ElGamal/DSA
+    // STYLE=DATAGRAM requires a 384-byte ElGamal/DSA
     // `from` identity in the sender's LeaseSet, which our ECIES-
     // X25519-only i2pr does not have. STYLE=RAW (or
     // STYLE=DATAGRAM VERSION=3) is the minimal-change option that
@@ -597,7 +597,7 @@ async fn destination_message_plane_against_i2pd() {
     let outbound_slot = match outbound_slot {
         Some(slot) => slot,
         None => {
-            // Plan 187 §11 stop: the reference accepts both builds
+            // Stop: the reference accepts both builds
             // (transit log evidence) but emits no consumable
             // ShortTunnelBuildReply within the bounded window, so no
             // real tunnel material can install. Record every row
@@ -673,7 +673,7 @@ async fn destination_message_plane_against_i2pd() {
         DestinationOutboundRole::from_role(gateway_role, wall_ms() + 600_000);
 
     // Remote Standard LeaseSet2 lookup through the real tunnel path.
-    // Plan 190: derive the reply path from the typed inbound-gateway
+    // Derive the reply path from the typed inbound-gateway
     // route the registry retains. The local receive id (receive_ids[0])
     // is used only as a registry selector; the encoded DatabaseLookup
     // advertises the remote gateway receive id (IBGW_RECEIVE), never
@@ -805,7 +805,7 @@ async fn destination_message_plane_against_i2pd() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -956,10 +956,10 @@ async fn destination_message_plane_against_i2pd() {
     );
 
     // The reference `STYLE=RAW` SAM session must receive exactly our
-    // bytes. Plan 192 corrected the inner I2NP envelope (9-byte
-    // short-transport Data envelope) and the I2CP-style Data body
-    // (length + reserved + ports + padding + protocol +
-    // gzip-no-compression-wrapped application payload) so i2pd's
+    // bytes. The inner I2NP envelope is the 9-byte short-transport
+    // Data envelope, and the I2CP-style Data body (length + reserved
+    // + ports + padding + protocol + gzip-no-compression-wrapped
+    // application payload) is built so i2pd's
     // `ClientDestination::HandleDataMessage` reaches the SAM bridge
     // and writes `RAW RECEIVED SIZE=N\n<payload>`. The driver
     // compares the received bytes against the original application
@@ -1026,7 +1026,7 @@ async fn destination_message_plane_against_i2pd() {
             .await
             .expect("raw send payload write");
     }
-    // Plan 192 §1: the `STYLE=RAW` SAM session does not emit a
+    // The `STYLE=RAW` SAM session does not emit a
     // `DATAGRAM STATUS` reply — the SAM bridge forwards the
     // payload directly to the SAM receiver when the inbound
     // tunnel is published and reachable. We optimistically mark
@@ -1080,14 +1080,14 @@ async fn destination_message_plane_against_i2pd() {
             &envelope,
             routing.lease_set2_store_mut(),
         );
-        // Plan 191 §3.c: i2pr's ECIES dispatch parses the
+        // I2pr's ECIES dispatch parses the
         // 9-byte NTCP2/SSU2 short header that i2pd writes inside
         // Garlic cloves; the test's `decode_standard` (16-byte
-        // standard header) is what Plan 187/188/190 used when both
+        // standard header) is what used when both
         // ends were i2pr. Accept either header so the inbound row
         // produces evidence rather than aborting the run.
         if let Some(queued) = dispatcher.pop_payload(local_identity.id()) {
-            // Plan 192 §1: i2pd's Garlic clove carries the
+            // I2pd's Garlic clove carries the
             // 9-byte NTCP2/SSU2 short-transport Data envelope
             // wrapping the I2CP-style Data body. Unwrap both
             // layers to recover the application payload bytes.
@@ -1176,7 +1176,7 @@ fn gateway_frame_detail(bytes: &[u8]) -> String {
 }
 
 /// Waits for one `RAW RECEIVED` frame on the `STYLE=RAW` SAM
-/// session (Plan 192) and returns the payload bytes. The function
+/// session and returns the payload bytes. The function
 /// returns `None` on a bounded timeout so the driver can continue
 /// and let the `external-direct-rejected` and
 /// `external-liveness-first-test` rows still produce evidence.

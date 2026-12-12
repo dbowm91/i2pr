@@ -1,6 +1,6 @@
-//! Plan 147 SAM 3.1 dedicated raw STREAM driver end-to-end test.
+//! SAM 3.1 dedicated raw STREAM driver end-to-end test.
 //!
-//! This is the retained Plan 147 regression for the dedicated raw
+//! This is the retained regression for the dedicated raw
 //! TCP↔Streaming product path. Two SAM destinations are created
 //! entirely through the daemon's SAM listener; the test
 //!
@@ -8,13 +8,13 @@
 //! 2. issues HELLO + SESSION CREATE on both,
 //! 3. issues STREAM CONNECT on side A and STREAM ACCEPT on side B,
 //! 4. lets the per-destination runtime drivers drive the SYN/SYN
-//!    response handshake through the Plan 129 local seam,
+//!    response handshake through the local seam,
 //! 5. once both sides report `STREAM STATUS RESULT=OK`, exchanges
 //!    application bytes through the dedicated raw driver,
 //! 6. verifies byte-for-byte equality across the bridge.
 //!
 //! The test never invokes product-composition helpers or custom
-//! in-process byte-moving loops. The canonical Plan 149 product
+//! in-process byte-moving loops. The canonical self-composed product
 //! evidence is in `sam_stream_self_composed.rs`; this smaller test
 //! remains as a focused raw-driver regression.
 

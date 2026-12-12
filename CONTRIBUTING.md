@@ -47,6 +47,32 @@ Use `--test-threads=1` locally for `i2pr-daemon`/`i2pr-runtime` suites (loopback
 suites flake under parallel Cargo). The full routine floor, including evidence
 checkers, lives in `AGENTS.md`.
 
+## Comments
+
+A comment states the constraint the code must satisfy and the authority that
+establishes it. Durable authorities are an ADR (`ADR 0032`), a specification
+(`specs/CONFORMANCE.md`), a numbered proposal (`Proposal 170`), an RFC, or a
+named guard test. History belongs in `plans/closure/`, not in the source: a
+reader of the code needs the rule, not the sequence of changes that produced it.
+
+`scripts/check-comment-hygiene.py` refuses, in a Rust comment or a `check-*`
+script header:
+
+- a plan number (`Plan 538`, `plan 12`);
+- a work-package id (`WP3`);
+- a `plans/closure/`, `plans/implementation/` or `plans/subsystems/` path;
+- a plan section mark (a `§` on a line that also names a plan).
+
+The rule is about provenance, not about references: `ADR NNNN`, `Proposal N`,
+`RFC N` and `specs/` paths stay. A comment that carries an invariant with no
+other record keeps the invariant and loses only the plan number; it is never
+deleted to satisfy the checker.
+
+Byte-pinned files are exempt: the guard tests that a sibling guard hashes whole,
+and `specs/support.toml`. Editing a comment in one of those changes its digest
+and fails the guard that pins it, so pinned bytes outrank this policy. The
+exemption list is explicit in the checker, so widening it is a visible diff.
+
 ## Testing conventions
 
 Runtime supervision tests belong in `i2pr-runtime` and must use
@@ -83,13 +109,27 @@ the production workspace and requires nightly `cargo-fuzz`; use
 `bash scripts/fuzz-smoke.sh` for bounded local smoke runs. Fuzz-only
 dependencies must not be added to production manifests.
 
+Daemon integration tests that scan production source share helpers through
+`crates/i2pr-daemon/tests/support/` (`boundary_scan.rs` for comment-stripping
+and brace-aware extractors, `fixtures.rs` for typed fixtures that need client or
+service-tunnel crates). Include those modules with `#[path = "support/…"]` from
+each test binary so each helper has exactly one definition. Deterministic byte
+fixtures belong in `i2pr-testkit` when the allowlist permits; do not paste a
+scanner or a second copy of a shared fixture into a new boundary test.
+
 Transport crates stay runtime-neutral: no Tokio, sockets, `async fn`, filesystem
 access, generic Noise/provider APIs, or plugin registries. `i2pr-runtime` remains
 the sole production owner of Tokio tasks, sockets, timers, channels, and wakeable
-cancellation; transport code passes bounded encoded-I2NP owners through explicit
-consuming handoffs and keeps peer references, addresses, keys, transcripts, and
-payload bytes out of default debugging and snapshots. These boundaries are
-enforced by `scripts/check-dependency-direction.sh` and
+cancellation **for the router's own services**: `i2pr-daemon` is the composition
+root and names Tokio directly, and `i2pr-appd`/`i2pr-apphost` own a runtime for
+their own process lifecycle only. `check-runtime-boundaries.sh` compares the
+Tokio holders for **equality** against a rationale-bearing per-manifest table
+derived from `cargo metadata`, so both a new Tokio dependent and a stale entry
+fail. Transport code passes bounded
+encoded-I2NP owners through explicit consuming handoffs and keeps peer
+references, addresses, keys, transcripts, and payload bytes out of default
+debugging and snapshots. These boundaries are enforced by
+`scripts/check-dependency-direction.sh` and
 `scripts/check-runtime-boundaries.sh` — fix code, never weaken scripts.
 
 Committed protocol fixtures must be sanitized, locally authored or provenance-
@@ -112,8 +152,8 @@ without a new plan-of-record:
 - NTCP2 transport, handshake/data-phase details, mixed-runner scenarios,
   Ubuntu build-system gates, rootless sandbox, Multipass recovery, and Java
   startup/matrix drivers (Plans 030–101, 046–054 era): subsystem roadmap
-  `plans/subsystems/ntcp2-transport-roadmap.md`; skills `i2pr-ntcp2-interop`,
-  `i2pr-rootless-sandbox`, `i2pr-multipass-recovery` (archaeology only).
+  `plans/subsystems/ntcp2-transport-roadmap.md`; skill `i2pr-historical-lanes`
+  (archaeology only).
   Normal-daemon NTCP2 stays disabled. Some drivers named by old plans (e.g. the
   Java matrix/startup probes) no longer exist; the closure records govern.
 - Short-build, exploratory, destination, and Streaming corrective detail
@@ -125,6 +165,13 @@ without a new plan-of-record:
 
 Lane architecture and tooling overviews live in `docs/architecture/interop-apparatus.md`
 and `docs/architecture/tooling.md`.
+
+## Panics
+
+Production `expect`/`unwrap` may remain only where a local invariant makes
+failure impossible, stated in one line at the site; otherwise return a typed
+error. Prefer `clippy::expect_used` / `clippy::unwrap_used` denies once a
+crate's category-B remainder is zero.
 
 ## Security and testing
 
@@ -157,8 +204,9 @@ peer-derived labels.
 Keep dependencies focused, centralize workspace versions, review transitive
 impact and unsafe-code exposure, and record why a new dependency is needed.
 Do not copy implementation code or test vectors from another router until
-license and provenance review is complete. The project license is intentionally
-not selected yet.
+license and provenance review is complete. The project is licensed under the MIT
+License (`LICENSE`; `[workspace.package] license = "MIT"` in `Cargo.toml`);
+that license does not relax the clean-room and provenance rules above.
 
 Make focused commits that explain behavior and tests. Handoffs should list
 changed files, commands and results, dependency changes, security-relevant

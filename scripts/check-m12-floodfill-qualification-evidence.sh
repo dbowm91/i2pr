@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Plan 279 §9 — static evidence-integrity check for the M12 floodfill
-# qualification lanes.
+# Static evidence-integrity check for the M12 floodfill qualification lanes.
 #
 # Rejects known dangerous bookkeeping in the qualification harnesses:
 # required matrix rows recorded `passed` without an executed command

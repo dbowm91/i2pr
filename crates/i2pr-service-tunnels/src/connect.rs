@@ -1,4 +1,4 @@
-//! Plan 290 strict HTTP CONNECT client profile options.
+//! Strict HTTP CONNECT client profile options.
 //!
 //! The `connect-client` Proposal 170 family (`CONNECT` in Java
 //! I2PTunnel) builds a TCP tunnel with the HTTP `CONNECT` method,
@@ -32,11 +32,11 @@ pub struct ConnectClientOptions {
     /// Allowed CONNECT target ports. Empty set is rejected at
     /// validation; port 443 is the default.
     pub connect_allowed_ports: BTreeSet<u16>,
-    /// Listener proxy authentication (Plan 292). When set, the
+    /// Listener proxy authentication. When set, the
     /// listener answers unauthenticated CONNECT requests with 407;
     /// when unset, the listener stays open (pre-292 behavior).
     pub proxy_auth: Option<crate::auth::ProxyCredentials>,
-    /// Plan 342: the I2P-routed outproxy provider policy.
+    /// The I2P-routed outproxy provider policy.
     ///
     /// A CONNECT client is the kind that most needs it: every one of its
     /// targets is a `host:port` authority and is either an I2P destination
@@ -46,7 +46,7 @@ pub struct ConnectClientOptions {
 }
 
 impl ConnectClientOptions {
-    /// Returns the Plan 290 default policy (HTTPS only).
+    /// Returns the default policy (HTTPS only).
     pub fn defaults() -> Self {
         Self::default()
     }

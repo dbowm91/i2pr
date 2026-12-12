@@ -1,16 +1,16 @@
-//! Plan 143 canonical SAM 3.1 STREAM product bridge test.
+//! Canonical SAM 3.1 STREAM product bridge test.
 //!
-//! This is the canonical Rust product-lane evidence for Plan 143.
-//! The test exercises the full Plan 129 destination stack through
+//! This is the canonical Rust product-lane evidence for the SAM bridge.
+//! The test exercises the full destination stack through
 //! the `bridge_to_peer` runtime-neutral local delivery pump
-//! (`i2pr_client::deliver`), replacing the Plan 138 captured-
+//! (`i2pr_client::deliver`), replacing the captured-
 //! outbound test seam with the real destination path. Two SAM
 //! destinations wire up independent bridges; the test drives a
 //! STREAM CONNECT on bridge A, routes the resulting
 //! `TransportSendRequest` to bridge B through `bridge_to_peer`,
 //! and verifies the receiver-side `StreamingManager` reaches
 //! `Established`. The test never invokes `record_captured` or
-//! `adapter_send`; both Plan 138 seams are removed from
+//! `adapter_send`; both captured-outbound seams are removed from
 //! acceptance.
 
 #![allow(clippy::too_many_lines)]
@@ -315,7 +315,7 @@ fn plan143_local_seam_pump_drives_synthetic_streaming_packet() {
         "bridge_to_peer returned {delivery:?}, expected Ok"
     );
 
-    // Plan 143: bridge B's streaming manager has now processed the
+    // Bridge B's streaming manager has now processed the
     // inbound SYN through the full destination stack. Verify the
     // bridge diagnostics counters increment as expected.
     let observations = handle_b.with(|bridge| bridge.diagnostics().inbound_observations());
@@ -415,6 +415,7 @@ fn plan143_bridge_records_outbound_dispatch() {
         sequence: 7,
         send_stream_id: 0x10,
         receive_stream_id: 0x20,
+        kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
     };
     handle.with(|bridge| bridge.record_outbound_dispatch(request.clone()));
     let queue_len = handle.with(|bridge| bridge.diagnostics().outbound_queue_len());

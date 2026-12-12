@@ -1,4 +1,4 @@
-//! Plan 292 server inbound peer allow/deny policy (runtime-neutral).
+//! Server inbound peer allow/deny policy (runtime-neutral).
 //!
 //! `access_list` and `white_list` unite into the allow set;
 //! `black_list` is the deny set. Entries are canonical Base32

@@ -1,6 +1,6 @@
-//! Plan 178 Milestone 10 IRC `.i2p` client tunnel profile executor.
+//! Milestone 10 IRC `.i2p` client tunnel profile executor.
 //!
-//! The Plan 178 IRC client tunnel is the third M10 application
+//! The IRC client tunnel is the third M10 application
 //! profile that owns a bounded protocol filter. The runtime-neutral
 //! policy (line bounds, IRCv3 tag framing, command allowlist,
 //! USER/PING/QUIT/PART rewrites, CTCP/DCC policy) lives in
@@ -13,12 +13,12 @@
 //!   -> runtime-neutral command classifier + privacy filter
 //!   -> Manager destination resolution (Base32 / alias / local)
 //!   -> I2P Streaming connect (CSPRNG, OS)
-//!   -> run the Plan 174 byte pump in line-aware mode
+//!   -> run the byte pump in line-aware mode
 //! ```
 //!
 //! The tunnel is loopback-only, disabled by default, and uses the
-//! existing Plan 149 local destination product path plus the Plan
-//! 174 shared socket <-> Streaming pump. No new Garlic/I2NP/Streaming
+//! existing local destination product path plus the shared
+//! socket <-> Streaming pump. No new Garlic/I2NP/Streaming
 //! implementation is introduced.
 
 #![forbid(unsafe_code)]
@@ -73,7 +73,7 @@ pub enum IrcConnectionOutcome {
 /// Streaming admission in line-aware mode after real Streaming
 /// establishment.
 ///
-/// Plan 182 completes the Plan 178 executor skeleton: resolve the
+/// Completes the executor skeleton: resolve the
 /// configured destination, connect `(0, 0)` per the SAM convention,
 /// wait bounded for `Established`, then run the bounded
 /// line-oriented filter loop in both directions (client-to-server
@@ -91,7 +91,7 @@ pub async fn run_irc_connection(
 ) -> IrcConnectionOutcome {
     let target = match manager.resolve_client_destination(spec) {
         Ok(target) => target,
-        // Plan 214 — non-local destinations resolve through the
+        // Non-local destinations resolve through the
         // requesting runtime's installed router-backed remote
         // LeaseSet2 mirror. No local fallback.
         Err(DestinationFailure::LookupRequired { hash, .. }) => {
@@ -146,7 +146,7 @@ pub async fn run_irc_connection(
             return IrcConnectionOutcome::BadGateway;
         }
     };
-    // Plan 182: kick the delivery driver so the queued SYN is
+    // Kick the delivery driver so the queued SYN is
     // routed immediately instead of waiting for the fallback tick.
     manager.notify_outbound_signal(runtime.destination_id);
     if wait_for_established(&manager, runtime.destination_id, connection_id, spec).await {
@@ -211,7 +211,7 @@ const IRC_ADMIT_PARK: Duration = Duration::from_millis(5);
 /// instead of blocking on the 30 s line deadline: a blocking read
 /// would stall the server-to-client direction whenever the local
 /// client pauses mid-conversation (the failure that stalled the
-/// first Plan 182 round-trip probe).
+/// first round-trip probe).
 const IRC_READ_POLL: Duration = Duration::from_millis(50);
 
 /// Runs the bounded line-oriented filter loop for one established
@@ -222,7 +222,7 @@ const IRC_READ_POLL: Duration = Duration::from_millis(50);
 /// violations close the connection; unknown/dropped lines are
 /// skipped without disturbing siblings.
 ///
-/// Plan 290: shared with the `socks-irc` composition, which feeds
+/// Shared with the `socks-irc` composition, which feeds
 /// same-read post-CONNECT bytes as `initial_inbound` (empty for
 /// the ordinary `irc-client` path) so no filtered byte is lost or
 /// reordered at the SOCKS->IRC handoff.
@@ -281,7 +281,7 @@ pub(crate) async fn run_irc_filtered_loop(
                 Ok(parsed) => parsed,
                 Err(_) => return IrcConnectionOutcome::StructuralFailure,
             };
-            // Plan 182: `Allow` forwards the parsed line content,
+            // `Allow` forwards the parsed line content,
             // which carries no terminator after CRLF framing, so
             // re-append CRLF here. `Rewrite` lines already carry
             // their terminating CRLF per the filter contract.
@@ -441,7 +441,7 @@ pub async fn run_irc_client_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,
@@ -476,7 +476,7 @@ pub async fn run_irc_client_loop(
         let cancellation_for_t = cancellation.clone();
         let spec_id_for_log = runtime.spec_id.clone();
         tokio::spawn(async move {
-            // Plan 182: hold the aggregate slot for the connection
+            // Hold the aggregate slot for the connection
             // lifetime; the previous let-else binding released it
             // at spawn time so the ceiling never engaged.
             let _permit_for_task = permit_for_task;

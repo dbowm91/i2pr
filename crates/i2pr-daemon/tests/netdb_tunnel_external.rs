@@ -1,4 +1,4 @@
-//! Plan 186 external NetDB-over-tunnels lane.
+//! External NetDB-over-tunnels lane.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback:
 //!
@@ -22,10 +22,10 @@
 //! recovery against the reference) is proven in the local
 //! two-role suite (`netdb_tunnel_live.rs`); i2pd encrypts the endpoint
 //! OTBRM with the creator's ECIES-X25519 key and the narrow external
-//! dispatcher does not unwrap that envelope — the same limitation
-//! recorded in Plan 185. The external lane proves real session +
-//! real build acceptance + real tunnel composition/admission against
-//! the exact-pinned reference without overclaiming inbound decrypt.
+//! dispatcher does not unwrap that envelope — a limitation this lane
+//! does not remove. The external lane proves real session + real build
+//! acceptance + real tunnel composition/admission against the
+//! exact-pinned reference without overclaiming inbound decrypt.
 
 #![forbid(unsafe_code)]
 

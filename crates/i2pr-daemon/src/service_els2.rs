@@ -1,4 +1,4 @@
-//! Plan 334: the daemon-owned encrypted-LeaseSet2 publication owner for a
+//! The daemon-owned encrypted-LeaseSet2 publication owner for a
 //! control-owned service tunnel.
 //!
 //! # What this owns
@@ -21,7 +21,7 @@
 //! the published address must name the same destination the inner LeaseSet2 is
 //! signed by, or a client could not verify it.
 //!
-//! The consequence is that Plan 334 adds **no** new file format and **no** new
+//! The consequence is that adds **no** new file format and **no** new
 //! at-rest secret. The only new at-rest material is the lookup secret and the
 //! client list, and both already live in the durable control definition.
 //!
@@ -37,12 +37,12 @@
 //! # What this does not claim
 //!
 //! A record produced here is signed under the bounded ELS2 type-11 signature
-//! profile. Per ADR 0032 and Plan 346 that is the deployed Java/i2pd transcript,
+//! profile. Per ADR 0032 that is the deployed Java/i2pd transcript,
 //! cross-verified against executed output from both references, so the record is
 //! no longer unreadable to the rest of the network. What is still unproven is the
 //! **live** path: no stock router has been observed publishing, storing, looking
 //! up, decrypting, and using a type-5 record end to end in either direction. That
-//! is Plan 347, so nothing here is advertised and no interoperability is claimed.
+//! remains open, so nothing here is advertised and no interoperability is claimed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -65,7 +65,7 @@ use thiserror::Error;
 
 /// Days of blinding material retained at once.
 ///
-/// Two is the rollover bound frozen by Plan 332: today and tomorrow is enough
+/// Two is the rollover bound: today and tomorrow is enough
 /// for a daily refresh, and it is a cache bound rather than a policy, so a
 /// clock that jumps backwards simply re-derives.
 const ELS2_CACHED_DAYS: usize = 2;
@@ -506,7 +506,7 @@ mod tests {
                 true,
                 true,
             ),
-            // Plan 344: this spelling previously had no material row, so it
+            // This spelling previously had no material row, so it
             // passed on parser acceptance alone. Its behaviour is its twin's
             // by the frozen mapping, but the mapping is not the evidence: the
             // publication path is. Three clients, so it cannot pass by
@@ -637,7 +637,7 @@ mod tests {
             ("blinded", None, 0),
             ("blinded with lookup password", Some("pw"), 0),
             ("encrypted (psk)", None, 1),
-            // Plan 344: the record half of the same spelling, so the gap is
+            // The record half of the same spelling, so the gap is
             // closed on both sides of the publication path.
             ("encrypted with per-user key (psk)", None, 3),
             (

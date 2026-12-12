@@ -1,4 +1,4 @@
-//! Plan 208 — M10 production delivery-driver remote-route
+//! M10 production delivery-driver remote-route
 //! integration corrective external driver (Direction A).
 //!
 //! Fail-closed driver that exercises the production
@@ -7,18 +7,18 @@
 //!
 //! - the production sweep invokes the typed
 //!   `route_outbound_remote_request` seam on a non-co-owned queued
-//!   request (Plan 208 §A);
+//!   request;
 //! - the sweep composes the queued request through the existing
 //!   `StreamingDestinationAdapter` + `deliver_outbound_cells` +
-//!   `RouterDeliveryService` chain (Plan 208 §B);
-//! - the legacy pre-Plan-208 `unknown_peer` terminal branch is
+//!   `RouterDeliveryService` chain;
+//! - the legacy `unknown_peer` terminal branch is
 //!   never reached for a reachable remote peer;
 //! - the typed `remote_outbound_composed` /
 //!   `remote_outbound_requests` counters advance through the
 //!   production code path, not via the external
 //!   `record_observation` helper.
 //!
-//! The driver reuses the Plan 202 / Plan 193 infrastructure
+//! The driver reuses the streaming infrastructure
 //! (real one-hop builds, real tunnel/NetDB dispatch,
 //! authenticated SSU2, real LeaseSet2 lookup) but adds the
 //! production sweep call: instead of manually composing the
@@ -353,12 +353,12 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
         i2pr_netdb::DestinationHash::from_hash(i2pr_crypto::sha256(&reference_bytes));
     let _ = reference_priv;
 
-    // Plan 208 §A — stand up one daemon-owned
+    // Stand up one daemon-owned
     // `ServiceTunnelManager`. The manager receives the executable
     // backend through `install_router_delivery_handle`. The
     // production `deliver_outbound` sweep must consult the typed
     // remote route on a non-co-owned queued request and never
-    // terminate at the pre-Plan-208 `unknown_peer` branch.
+    // terminate at the legacy `unknown_peer` branch.
     let directory = tempfile::tempdir().expect("temp dir");
     let target_socket: SocketAddr = "127.0.0.1:9".parse().unwrap();
     let specs = vec![ServiceTunnelSpec {
@@ -438,7 +438,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
     // Build a real outbound + inbound tunnel pair against the
     // exact-pinned i2pd reference, install the LeaseSet2 lookup,
     // and resolve the reference LeaseSet2 through the coordinator
-    // (same as Plan 202 Direction A).
+    // (same as the remote-transport driver's Direction A).
     let mut coord = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
     coord.advance_time(wall_ms());
     let bridge = ShortBuildI2npBridge::new();
@@ -617,7 +617,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -663,7 +663,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
         static_public_key: static_key,
     };
 
-    // Plan 208 §A — drive the SYN through the manager-owned
+    // Drive the SYN through the manager-owned
     // service bridge (the production per-destination
     // `StreamingManager`, NOT a parallel shadow stack). The
     // bridge queues the SYN into its outbound queue, the
@@ -705,7 +705,7 @@ async fn m10_remote_route_integration_through_deliver_outbound() {
     };
     let _ = routing.install_remote_lease_set2(cached);
 
-    // Plan 208 §A — invoke the production sweep with the queued
+    // Invoke the production sweep with the queued
     // SYN request against the typed backend. The sweep routes
     // through `route_outbound_remote_request`; the typed
     // `remote_outbound_composed` counter advances through the

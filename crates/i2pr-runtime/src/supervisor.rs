@@ -1990,7 +1990,7 @@ mod tests {
     /// only an explicit `StartupRequirement::Optional` releases a
     /// readiness-gating classification from the `ready` computation.
     ///
-    /// This is the exact shape of Plan 369's `app-runtime` service —
+    /// This is the exact shape of the `app-runtime` service —
     /// `Restartable`, `RestartExhaustion::Degrade`, and startup-optional — and
     /// it is the case where the two policies together are what keeps a usable
     /// router from being reported as unready.
@@ -2126,7 +2126,7 @@ mod tests {
         // that gate: degrading the service and releasing the router's readiness
         // are two separate decisions, and only an explicit
         // `StartupRequirement::Optional` makes the second one. This assertion
-        // pins the pre-existing contract that Plan 371 must not change; see
+        // pins the pre-existing contract that must not change; see
         // `a_startup_optional_restartable_service_does_not_gate_readiness` for
         // the opt-in half.
         assert!(
@@ -2142,7 +2142,7 @@ mod tests {
     }
 
     /// `RestartExhaustion::Shutdown` is unchanged: budget exhaustion during
-    /// startup still fails the router, so this plan does not turn every broken
+    /// startup still fails the router, so this policy does not turn every broken
     /// restartable service into a silent degradation.
     #[tokio::test(start_paused = true)]
     async fn restart_budget_exhaustion_with_shutdown_policy_still_fails_startup() {
@@ -2192,7 +2192,7 @@ mod tests {
     }
 
     /// A startup-optional service that is cancelled mid-startup must not leave
-    /// an owned task or child task behind. This is the Plan 371 stop condition
+    /// an owned task or child task behind. This is the stop condition
     /// about draining an optional service's children.
     #[tokio::test(start_paused = true)]
     async fn a_startup_optional_service_is_drained_without_leaking_owned_tasks() {
@@ -2239,8 +2239,8 @@ mod tests {
     /// that arrives while it waits, and a peer may finish while the current
     /// service is still starting. Treating that observation as a successful wait
     /// would let the current service clear its readiness gate without ever
-    /// signalling one — the Plan 360 defect class, reintroduced through the
-    /// Plan 371 peer-observation path.
+    /// signalling one — the defect class, reintroduced through the
+    /// Peer-observation path.
     ///
     /// `alpha` signals readiness and then exits, so its output may still be queued
     /// in the `JoinSet` while `beta`, which never signals, is being started.

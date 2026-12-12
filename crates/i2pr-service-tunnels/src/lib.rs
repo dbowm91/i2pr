@@ -13,7 +13,7 @@
 //!
 //! The ownership contract is defined by ADR 0033 and
 //! `specs/references/portable-service-tunnel-core-v1.md` in the i2pr repository.
-//! The public API is frozen for the repository's `0.1.x` development line by Plan 350;
+//! The public API is frozen for the repository's `0.1.x` development line;
 //! source-breaking changes require explicit review and migration.
 
 #![forbid(unsafe_code)]
@@ -93,8 +93,8 @@ pub use outproxy::{
 pub use socks5::{
     ConnectDestination, ConnectPortPolicy, GreetingOutcome, GreetingParser, RequestOutcome,
     RequestParser, SOCKS4A_GRANTED, SOCKS4A_REJECTED, SOCKS4A_REPLY_LEN, Socks4aOutcome,
-    Socks4aRequestParser, Socks5ClientOptions, Socks5Error, Socks5ErrorKind, Socks5Limits,
-    Socks5ReplyCode, build_reply as build_socks5_reply,
+    Socks4aReplyCode, Socks4aRequestParser, Socks5ClientOptions, Socks5Error, Socks5ErrorKind,
+    Socks5Limits, Socks5ReplyCode, build_reply as build_socks5_reply,
     build_reply_from_code as build_socks5_reply_from_code, build_socks4a_reply,
 };
 pub use streamr::{

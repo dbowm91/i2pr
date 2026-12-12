@@ -1,4 +1,4 @@
-//! Plan 176 typed HTTP errors.
+//! Typed HTTP errors.
 //!
 //! All errors are structural and carry no socket handles, no private
 //! application bytes, and no headers. They are emitted as typed
@@ -10,7 +10,7 @@
 use thiserror::Error;
 
 /// One typed HTTP failure category. Used by the error response
-/// generator to choose a status code (see Plan 176 §5).
+/// generator to choose a status code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum HttpErrorKind {
     /// Request line framing is malformed or unreadable.
@@ -35,12 +35,12 @@ pub enum HttpErrorKind {
     SmugglingAmbiguity,
     /// CONNECT authority port is empty or unsupported.
     UnsupportedConnectPort,
-    /// HTTP method is not allowed for the profile (Plan 290:
-    /// non-`CONNECT` on `connect-client`, `CONNECT` on
+    /// HTTP method is not allowed for the profile (non-`CONNECT` on
+    /// `connect-client`, `CONNECT` on
     /// `http-server`).
     MethodNotAllowed,
     /// Request presentation class is gated closed by the HTTP
-    /// server policy (Plan 292 `address_helper` / `jump_list`).
+    /// server policy.
     PresentationRefused,
     /// Total bytes buffered exceed the configured ceiling.
     BufferCeilingExceeded,

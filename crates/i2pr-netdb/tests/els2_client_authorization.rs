@@ -1,4 +1,4 @@
-//! Plan 333 evidence for the encrypted LeaseSet2 PSK and DH client authorization
+//! Evidence for the encrypted LeaseSet2 PSK and DH client authorization
 //! block.
 //!
 //! These rows are deliberately black-box against the published `i2pr_netdb`
@@ -9,7 +9,7 @@
 //! (the salt, the ephemeral public key, and the encrypted cookie itself).
 //!
 //! Two properties are asserted throughout and are the reason this file exists
-//! separately from the Plan 332 foundation rows:
+//! separately from the foundation rows:
 //!
 //! 1. **Authorization is additive.** A record published with a block is
 //!    byte-for-byte openable only by a client whose credential recovers the
@@ -1025,7 +1025,7 @@ fn a_random_source_that_fails_is_reported_not_substituted() {
 
 // --- cross-implementation vectors -----------------------------------------------------------------
 //
-// Plan 381: the PSK lane against stock i2pd 2.61.0 failed with
+// The PSK lane against stock i2pd 2.61.0 failed with
 // `ClientCredentialRejected` on the correct key, so the derivation below is
 // pinned against the reference's algorithm rather than against itself. The
 // expected values were computed independently (Python `hmac`/`hashlib`) from

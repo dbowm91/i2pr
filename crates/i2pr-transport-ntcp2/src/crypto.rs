@@ -4,8 +4,8 @@
 //! composition required by NTCP2. X25519, AES, ChaCha20-Poly1305, SHA-256,
 //! HMAC, and SipHash are delegated to reviewed dependencies; the code here
 //! sequences them, owns bounded state, and enforces protocol labels and
-//! nonce transitions. Complete message parsing and socket behavior belong to
-//! later plans.
+//! nonce transitions. Complete message parsing and socket behavior are not
+//! part of this crate.
 
 #![allow(clippy::module_name_repetitions)]
 

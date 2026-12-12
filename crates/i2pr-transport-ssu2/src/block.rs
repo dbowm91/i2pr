@@ -1,7 +1,7 @@
 //! Bounded SSU2 v2 authenticated-plaintext block codec.
 //!
 //! Blocks are parsed only after a payload has passed AEAD
-//! authentication (Plan 156/157 concern). The parser is still
+//! authentication (concern). The parser is still
 //! deliberately strict: every block is bounded by the authenticated
 //! payload, unknown/reserved blocks have an aggregate budget, and no
 //! block decoder may read into the following block.
@@ -11,9 +11,10 @@
 //! §Block Specifications (per-block layouts), §Block Ordering Rules
 //! (Padding last and singular; Termination last non-padding block;
 //! RouterInfo first in SessionConfirmed). ACK range
-//! interpretation/loss semantics belong to Plan 157; relay/peer-test
-//! signature verification belongs to Plan 160; RouterInfo
-//! validation/fragmentation belongs to Plan 156. This module stores
+//! interpretation/loss semantics are the session layer's; relay/peer-test
+//! signature verification belongs to the introducer and peer-test owners;
+//! RouterInfo validation/fragmentation belongs to the establishment
+//! handshake. This module stores
 //! relay/peer-test signatures as bounded opaque evidence and splits
 //! the RelayResponse token from its fixed 8-byte tail.
 
@@ -253,7 +254,7 @@ impl OptionsBlock {
 ///
 /// The SSU2 RouterInfo block is never fragmented: the frag byte must
 /// be exactly `0x01` (fragment 0 of 1). Signature verification and
-/// establishment fragmentation policy belong to Plan 156; this type
+/// fragmentation policy belong to the handshake layer; this type
 /// enforces flag/frag/size structure only.
 pub struct RouterInfoBlock {
     flags: u8,
@@ -629,7 +630,7 @@ impl TerminationBlock {
     }
 }
 
-/// A bounded ACK block (structural only; loss interpretation is Plan 157).
+/// A bounded ACK block (structural only; loss interpretation belongs to the session).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AckBlock {
     ack_through: u32,
@@ -737,7 +738,7 @@ pub struct RelayRequestBlock {
 
 impl RelayRequestBlock {
     /// Creates a relay request with bounded opaque signature evidence.
-    /// Signature verification belongs to Plan 160.
+    /// Signature verification is the relay owner's concern.
     pub fn new(
         nonce: u32,
         relay_tag: u32,
@@ -1022,7 +1023,7 @@ impl RelayIntroBlock {
 ///
 /// Messages 2 and 4 carry a 32-byte router hash; all other messages
 /// carry none. Messages 1–4 require a nonempty signature; messages
-/// 5–7 leave it optional. Signature verification belongs to Plan 160.
+/// 5–7 leave it optional. Signature verification is the peer-test owner's concern.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PeerTestBlock {
     message: u8,
@@ -1363,7 +1364,7 @@ pub enum Block {
     Timestamp(TimestampBlock),
     /// Bounded options.
     Options(OptionsBlock),
-    /// A RouterInfo candidate (structural; Plan 156 verifies).
+    /// A RouterInfo candidate (structural; the handshake layer verifies).
     RouterInfo(RouterInfoBlock),
     /// A complete I2NP message.
     I2np(I2npMessageBlock),
@@ -1381,7 +1382,7 @@ pub enum Block {
     RelayIntro(RelayIntroBlock),
     /// A peer-test message.
     PeerTest(PeerTestBlock),
-    /// An ACK block (structural; Plan 157 interprets).
+    /// An ACK block (structural; the session interprets).
     Ack(AckBlock),
     /// An address endpoint.
     Address(AddressBlock),
@@ -1762,7 +1763,7 @@ pub enum DecodedBlock<'a> {
     Timestamp(TimestampBlock),
     /// Bounded options.
     Options(OptionsBlock),
-    /// RouterInfo candidate (structural; Plan 156 verifies).
+    /// RouterInfo candidate (structural; the handshake layer verifies).
     RouterInfo(RouterInfoBlock),
     /// Complete bounded I2NP message.
     I2np(ReceivedI2npBlock<'a>),
@@ -1780,7 +1781,7 @@ pub enum DecodedBlock<'a> {
     RelayIntro(RelayIntroBlock),
     /// Peer-test message.
     PeerTest(PeerTestBlock),
-    /// ACK ranges (structural; Plan 157 interprets).
+    /// ACK ranges (structural; the session interprets).
     Ack(AckBlock),
     /// Address endpoint.
     Address(AddressBlock),
@@ -1904,7 +1905,7 @@ impl<'a> ParsedBlocks<'a> {
 /// last block and appears at most once; Termination, if present, is
 /// the last non-padding block and appears at most once. All other
 /// known blocks may repeat. The SessionConfirmed RouterInfo-first
-/// rule is a handshake-payload concern for Plan 156, not enforced
+/// rule is a handshake-payload concern, not enforced
 /// here.
 pub fn parse_blocks(input: &[u8]) -> Result<ParsedBlocks<'_>, BlockError> {
     if input.len() > max_payload_bytes() {

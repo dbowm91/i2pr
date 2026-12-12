@@ -1,4 +1,4 @@
-//! Plan 369 §G — the managed-application fixture process.
+//! The managed-application fixture process.
 //!
 //! `i2pr-apphost` execs this binary directly: no shell, no `PATH` search, and no
 //! inherited environment beyond the launch authority's sanitized set. It speaks
@@ -132,7 +132,7 @@ fn run(request: &FixtureArgs) -> Result<(), FixtureError> {
 
     let mut host = Host::new(request)?;
 
-    // Plan 369 §8: the application speaks first, and `hello` may not precede the
+    // The application speaks first, and `hello` may not precede the
     // 9-byte app v1 greeting.
     host.send(
         &Handshake {
@@ -362,7 +362,7 @@ fn exercise(
     }
 }
 
-// -- Plan 369 §G behaviors ---------------------------------------------------
+// -- Behaviors ---------------------------------------------------
 
 /// The required black-box SAM path: `HELLO VERSION`, then `SESSION CREATE`,
 /// entirely over the private gateway with no listener bound.
@@ -443,7 +443,7 @@ fn i2cp_round_trip(request: &FixtureArgs, host: &mut Host) -> Result<(), Fixture
 
 /// A permission request for something this launch was never granted.
 ///
-/// Plan 369 invariant 8: it must be denied *and* must change nothing. The
+/// Invariant 8: it must be denied *and* must change nothing. The
 /// transcript therefore records the granted set before and after, so the test can
 /// assert the capability message the host sends is still the authority's.
 fn denied_capability(request: &FixtureArgs, host: &mut Host) -> Result<(), FixtureError> {
@@ -510,7 +510,7 @@ fn denied_service(
 
 /// Control traffic naming a stream id this application never opened.
 ///
-/// Plan 369: one app cannot use another's logical stream id, and the manager
+/// One app cannot use another's logical stream id, and the manager
 /// translates an application's stream id into a session-private backend handle,
 /// so a foreign id must have no reach at all.
 ///

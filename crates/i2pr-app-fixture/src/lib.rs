@@ -1,11 +1,11 @@
-//! Plan 369 §G — the managed-application fixture's scenario engine.
+//! The managed-application fixture's scenario engine.
 //!
 //! # What this is, and what it is not
 //!
 //! This crate is **evidence tooling**. The binary in `src/main.rs` is a real
 //! native process that `i2pr-apphost` execs directly, and it speaks the real
 //! bootstrap contract and the real managed-app v1 wire protocol on stdin/stdout.
-//! That is what makes the WP5 qualification black-box: nothing here reaches into
+//! That is what makes the qualification black-box: nothing here reaches into
 //! manager or daemon internals, so a passing transcript is evidence about the
 //! product path rather than about a test double.
 //!
@@ -22,7 +22,7 @@
 //!
 //! # Why scenarios are data
 //!
-//! Every qualification in Plan 369 §G is a *deterministic* behavior: correct or
+//! Every qualification is a *deterministic* behavior: correct or
 //! wrong hello, a permitted or denied capability, a SAM or I2CP open, a malformed
 //! or oversized frame, an early close, a shutdown hang, a stderr flood, a
 //! sibling stream-id misuse. Encoding those as named scenarios rather than as
@@ -91,8 +91,8 @@ pub enum Scenario {
 impl Scenario {
     /// Every scenario this fixture can perform.
     ///
-    /// WP5 asserts against this list, so removing a scenario is a deliberate,
-    /// visible edit rather than a silent loss of qualification coverage.
+    /// The qualification asserts against this list, so removing a scenario is
+    /// a deliberate, visible edit rather than a silent loss of coverage.
     pub const ALL: &'static [Scenario] = &[
         Scenario::SamHappyPath,
         Scenario::I2cpHappyPath,
@@ -191,7 +191,7 @@ pub enum FixtureError {
 /// manager.
 ///
 /// Both binaries parse the *same* grammar, and neither accepts anything else. A
-/// managed application has no configuration surface in Plan 369, so an extra
+/// managed application has no configuration surface, so an extra
 /// argument is refused rather than ignored: from outside, an ignored argument is
 /// indistinguishable from one that was understood and had no effect.
 ///
@@ -278,7 +278,7 @@ impl FixtureArgs {
         })
     }
 
-    /// Parses only appd's reserved launch context for the Plan-374 persistent
+    /// Parses only appd's reserved launch context for the persistent
     /// catalog qualification. Scenario selection is derived from the signed
     /// test package's AppId, and the transcript path is local evidence output;
     /// neither value is supplied by launch authority.
@@ -493,7 +493,7 @@ mod tests {
 
     #[test]
     fn plan_369_section_g_requirements_are_all_represented() {
-        // Plan 369 §G enumerates the behaviors the fixture must be able to
+        // Enumerates the behaviors the fixture must be able to
         // perform. Each is asserted against a concrete scenario so dropping one
         // is a failing test rather than a silent coverage loss.
         for required in [

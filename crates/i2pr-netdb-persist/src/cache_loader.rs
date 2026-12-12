@@ -1,8 +1,8 @@
-//! Plan 104 bounded persistent RouterInfo cache loader.
+//! Bounded persistent RouterInfo cache loader.
 //!
 //! The loader reads raw byte records from the
 //! [`i2pr_storage::cache_seam::ByteCache`], decodes each one through
-//! the Plan 103 [`RouterInfo`] codec, validates it through the
+//! the [`RouterInfo`] codec, validates it through the
 //! [`ValidatedRouterInfo`] boundary, and inserts the result through
 //! the normal [`RouterInfoStore::insert`] path. Disk bytes are never
 //! deserialized into a trusted wrapper directly.
@@ -25,7 +25,7 @@ use i2pr_proto::RouterInfo;
 use i2pr_storage::cache_seam::{ByteCache, CacheError};
 use thiserror::Error;
 
-/// Errors returned by the Plan 104 cache loader.
+/// Errors returned by the cache loader.
 #[derive(Debug, Error)]
 pub enum CacheLoaderError {
     /// The cache seam rejected the operation.
@@ -145,7 +145,7 @@ pub enum LoadedCacheState {
         outcome: InsertOutcome,
     },
     /// The file was read and decoded but the cached RouterInfo did not
-    /// validate through Plan 103.
+    /// validate through the ordinary validator.
     Invalid {
         /// Typed validation category.
         error: String,
@@ -182,7 +182,7 @@ impl CacheLoaderReport {
     }
 }
 
-/// The Plan 104 cache loader. The type is stateless beyond the
+/// The cache loader. The type is stateless beyond the
 /// supplied cache seam; every run consumes fresh state from the store.
 #[derive(Debug)]
 pub struct CacheLoader {
@@ -201,7 +201,7 @@ impl CacheLoader {
     }
 
     /// Scans the cache directory and revalidates every file through the
-    /// Plan 103 validator before insertion.
+    /// Validator before insertion.
     ///
     /// The method is fail-closed: a corrupt entry does not erase
     /// previously inserted valid records, and aggregate failure counts

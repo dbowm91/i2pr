@@ -3,6 +3,8 @@
 //! This module owns only local lifecycle phase/timing information. It carries no
 //! peer, Destination, address, or tunnel identifiers.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use i2pr_runtime::CancellationToken;
@@ -94,13 +96,20 @@ impl LifecycleStatus {
 pub(crate) struct ServiceLifecycleController {
     command: watch::Sender<LifecycleCommand>,
     status: watch::Sender<LifecycleStatus>,
+    transport_sessions: Arc<AtomicUsize>,
+    admit_new_sessions: Arc<AtomicBool>,
 }
 
 impl ServiceLifecycleController {
     pub(crate) fn new() -> Self {
         let (command, _) = watch::channel(LifecycleCommand::Running);
         let (status, _) = watch::channel(LifecycleStatus::Starting);
-        Self { command, status }
+        Self {
+            command,
+            status,
+            transport_sessions: Arc::new(AtomicUsize::new(0)),
+            admit_new_sessions: Arc::new(AtomicBool::new(true)),
+        }
     }
 
     pub(crate) fn status(&self) -> LifecycleStatus {
@@ -124,16 +133,40 @@ impl ServiceLifecycleController {
     }
 
     pub(crate) fn request_graceful(&self) {
+        self.admit_new_sessions.store(false, Ordering::Release);
         if *self.command.borrow() == LifecycleCommand::Running {
             self.command.send_replace(LifecycleCommand::Graceful);
         }
     }
 
     pub(crate) fn request_hard(&self) {
+        self.admit_new_sessions.store(false, Ordering::Release);
         self.command.send_replace(LifecycleCommand::Hard);
         self.set_status(LifecycleStatus::HardStopped);
     }
 
+    /// Records the live transport-session count the shutdown path reads.
+    pub(crate) fn note_transport_sessions(&self, count: usize) {
+        self.transport_sessions.store(count, Ordering::Release);
+    }
+
+    /// Live transport sessions observed by the SSU2 pump.
+    pub(crate) fn transport_sessions(&self) -> usize {
+        self.transport_sessions.load(Ordering::Acquire)
+    }
+
+    /// Shared flag the dialing tasks read. Graceful and hard shutdown clear it
+    /// so a new session is not opened while existing ones are closing.
+    pub(crate) fn admit_new_sessions_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.admit_new_sessions)
+    }
+
+    /// Resolves when the service-group status is already terminal.
+    ///
+    /// The router shutdown path decides for itself, because a router with no
+    /// service groups is already terminal and must still wait on transport
+    /// sessions. The method stays for that group-status question.
+    #[allow(dead_code)]
     pub(crate) async fn wait_for_terminal_status(&self) -> LifecycleStatus {
         let mut status = self.status.subscribe();
         loop {
@@ -235,6 +268,36 @@ impl RetirementState {
     }
 }
 
+/// A service-group status that no longer has work of its own to retire.
+pub(crate) const fn groups_settled(status: LifecycleStatus) -> bool {
+    matches!(
+        status,
+        LifecycleStatus::NoGroups
+            | LifecycleStatus::Drained
+            | LifecycleStatus::HardStopped
+            | LifecycleStatus::Failed
+    )
+}
+
+/// Whether graceful shutdown may hand the process to the supervisor.
+///
+/// Settled groups with no transport sessions stop at once. Open sessions are
+/// given one tunnel lifetime, ten minutes, to close. A group that is still
+/// retiring keeps the router up until it drains or the eleven-minute cap.
+pub(crate) fn graceful_shutdown_complete(
+    status: LifecycleStatus,
+    transport_sessions: usize,
+    elapsed: Duration,
+) -> bool {
+    if elapsed >= SERVICE_RETIREMENT_HARD_CAP {
+        return true;
+    }
+    if !groups_settled(status) {
+        return false;
+    }
+    transport_sessions == 0 || elapsed >= SERVICE_RETIREMENT_TARGET
+}
+
 /// Waits one bounded inbound-first startup interval and remains promptly
 /// cancellable by the owning service runtime.
 pub(crate) async fn wait_for_outbound_pool_start(cancellation: &CancellationToken) -> bool {
@@ -271,6 +334,75 @@ mod tests {
         let cancelled = CancellationToken::new();
         cancelled.cancel(i2pr_core::CancellationReason::OperatorRequest);
         assert!(!super::wait_for_outbound_pool_start(&cancelled).await);
+    }
+
+    #[test]
+    fn graceful_shutdown_lets_open_sessions_close_for_ten_minutes() {
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            0,
+            Duration::ZERO
+        ));
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            2,
+            Duration::from_secs(599)
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            2,
+            SERVICE_RETIREMENT_TARGET
+        ));
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::Active,
+            0,
+            Duration::ZERO
+        ));
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::Retiring {
+                remaining: super::RemainingBucket::OverFiveMinutes,
+            },
+            0,
+            SERVICE_RETIREMENT_TARGET
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::Active,
+            3,
+            SERVICE_RETIREMENT_HARD_CAP
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::Drained,
+            0,
+            Duration::ZERO
+        ));
+    }
+
+    #[tokio::test]
+    async fn settled_status_is_already_terminal() {
+        let lifecycle = ServiceLifecycleController::new();
+        lifecycle.set_status(LifecycleStatus::NoGroups);
+        assert_eq!(
+            lifecycle.wait_for_terminal_status().await,
+            LifecycleStatus::NoGroups
+        );
+    }
+
+    #[test]
+    fn graceful_shutdown_stops_admitting_new_sessions() {
+        let lifecycle = ServiceLifecycleController::new();
+        assert!(
+            lifecycle
+                .admit_new_sessions_flag()
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        lifecycle.note_transport_sessions(4);
+        assert_eq!(lifecycle.transport_sessions(), 4);
+        lifecycle.request_graceful();
+        assert!(
+            !lifecycle
+                .admit_new_sessions_flag()
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
     }
 
     #[test]

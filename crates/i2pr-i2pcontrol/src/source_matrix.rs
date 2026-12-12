@@ -1,5 +1,5 @@
-//! Plan 288 machine-readable legacy-source matrix: one row per normalized
-//! RouterInfo selector (30) and ClientServicesInfo service (6). Plan 322's
+//! Machine-readable legacy-source matrix: one row per normalized
+//! RouterInfo selector (30) and ClientServicesInfo service (6). The
 //! canonical Proposal additions are inventoried separately by
 //! [`proposal_router_info_source_matrix`].
 //!
@@ -11,7 +11,7 @@
 //! distinguishes live sources from publish-gated, permitted-neutral, and
 //! unavailable rows.
 //!
-//! Truthfulness rules (Plan 288 §Source contract):
+//! Truthfulness rules:
 //! - a request selecting an [`SourceAvailability::Unavailable`] row fails
 //!   the whole request explicitly; no partial response is emitted;
 //! - a [`SourceAvailability::PublishedGated`] row fails the whole request
@@ -20,9 +20,9 @@
 //!   empty/zero state;
 //! - [`SourceAvailability::PermittedNeutral`] rows are the only rows that
 //!   may emit a protocol-permitted neutral value without a live source,
-//!   and each one requires an explicit protocol justification. Plan 288
+//!   and each one requires an explicit protocol justification. The census
 //!   closes with zero permitted-neutral rows (strictness is the default;
-//!   Plan 295 must justify each neutrality it introduces).
+//!   every neutrality must be justified).
 //!
 //! Base-compatibility separation (verified read-only against pinned i2pd
 //! `2d57d3f6783efbfebde6c5b03f29e6c231a84d6b`,
@@ -51,25 +51,25 @@ pub enum SourceAvailability {
     /// The row has a typed snapshot owner, but the owner must publish
     /// before the row can answer. Until publication the whole request
     /// fails explicitly. Residual publication wiring belongs to the
-    /// plan named in `owner_plan`.
+    /// owner recorded in `owner_plan`.
     PublishedGated {
         /// Owning subsystem that must publish (e.g. `"netdb"`).
         owner: &'static str,
-        /// Plan that owns the residual publication wiring.
+        /// Owning marker for the residual publication wiring.
         owner_plan: &'static str,
     },
     /// The protocol permits an explicit neutral value without a live
-    /// source. Each use requires the recorded justification; Plan 288
-    /// records none (see [`SOURCE_MATRIX_NEUTRAL_COUNT`]).
+    /// source. Each use requires the recorded justification; none is
+    /// recorded (see [`SOURCE_MATRIX_NEUTRAL_COUNT`]).
     PermittedNeutral {
         /// Why the neutral value is protocol-permitted.
         reason: &'static str,
     },
     /// No source exists yet. Selecting this row fails the whole request
-    /// with the owning-plan marker. The `reason` records why an empty
+    /// with the owning marker. The `reason` records why an empty
     /// or zero value would be fabrication rather than truth.
     Unavailable {
-        /// Plan that owns a truthful source for this row.
+        /// Owning marker for a truthful source of this row.
         owner_plan: &'static str,
         /// Why no neutral value may be emitted.
         reason: &'static str,
@@ -952,13 +952,13 @@ pub const CLIENT_SERVICES_SOURCE_MATRIX: [SourceRow; 6] = [
     },
 ];
 
-/// Number of permitted-neutral RouterInfo rows closed by Plan 288.
+/// Number of permitted-neutral RouterInfo rows.
 ///
 /// Strictness is the default: every neutrality requires an explicit
-/// protocol justification, and Plan 288 records none. Plan 295
-/// justifies exactly one: `network.clock_skew` emits the neutral
-/// constant because the Proposal permits a null average peer skew
-/// and no peer clocks are ever observed.
+/// protocol justification, and none of the RouterInfo rows carries one.
+/// The single permitted-neutral source is `network.clock_skew`, which
+/// emits the neutral constant because the Proposal permits a null
+/// average peer skew and no peer clocks are ever observed.
 pub const SOURCE_MATRIX_NEUTRAL_COUNT: usize = 1;
 
 /// Looks up the matrix row for one selector.

@@ -1,4 +1,4 @@
-//! Plan 290 §httpserver black-box product tests.
+//! Black-box product tests.
 //!
 //! The filtered HTTP server terminates inbound I2P Streaming at a
 //! bounded loopback target: origin-form enforcement, required
@@ -22,6 +22,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,20 +42,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn client_spec(destination: DestinationRef) -> ServiceTunnelSpec {
     ServiceTunnelSpec {
@@ -251,7 +242,7 @@ async fn build_paired_manager(
     .await
 }
 
-/// Policy-parameterized paired manager (Plan 292 presentation
+/// Policy-parameterized paired manager (the presentation-layer
 /// gates); the probe and the committed server share the policy.
 async fn build_paired_manager_with_policy(
     data_dir: &Path,
@@ -755,7 +746,7 @@ async fn http_server_siblings_are_isolated() {
     }
 }
 
-/// Plan 292: a closed helper gate refuses the helper class with
+/// A closed helper gate refuses the helper class with
 /// 403 before the local target is touched, while the jump class
 /// and ordinary content still forward.
 #[tokio::test(flavor = "current_thread")]
@@ -821,7 +812,7 @@ async fn http_server_closed_helper_gate_refuses() {
     );
 }
 
-/// Plan 292: a closed jump gate refuses the jump class with 403
+/// A closed jump gate refuses the jump class with 403
 /// before the local target is touched, while the helper class
 /// still forwards.
 #[tokio::test(flavor = "current_thread")]

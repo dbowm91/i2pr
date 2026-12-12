@@ -662,7 +662,7 @@ impl TransportManager {
     }
 
     /// Returns the authenticated usable links for a peer in local-ID
-    /// order for deterministic transport selection (plan §8).
+    /// order for deterministic transport selection.
     ///
     /// The returned descriptors feed [`crate::select_peer_transport`]
     /// as reuse inputs; no SSU2/NTCP2-specific manager is involved.

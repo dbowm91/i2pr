@@ -1,4 +1,4 @@
-//! Plan 292 access-list product tests.
+//! Access-list product tests.
 //!
 //! Black-box over loopback TCP only: the pre-SYN gate enforces the
 //! installed policy against the observed caller hash. Client
@@ -13,6 +13,11 @@
 //! the default empty policy.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -29,13 +34,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 fn build_manager(
     data_dir: &Path,

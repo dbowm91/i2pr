@@ -1,4 +1,4 @@
-//! Plan 123 deterministic local two-destination streaming trajectory.
+//! Deterministic local two-destination streaming trajectory.
 //!
 //! This integration test drives two local destinations end-to-end
 //! through the minimal Streaming core using a virtual wire. It covers:
@@ -81,7 +81,7 @@ fn decode_envelope(bytes: &[u8]) -> Vec<u8> {
         .payload
 }
 
-/// Drives the real Plan 125 §6/§7 SYN / SYN-response handshake. The
+/// Drives the real SYN / SYN-response handshake. The
 /// helper accepts the inbound SYN at Bob, emits a signed SYN response,
 /// and delivers the response to Alice so both sides reach Established.
 #[allow(clippy::too_many_arguments)]
@@ -105,7 +105,7 @@ fn complete_syn_handshake(
         now_ms,
     )
     .expect("bob process SYN");
-    let inbound_connection_id = bob.accept(listener_port).expect("bob accept");
+    let inbound_connection_id = bob.accept(listener_port, now_ms).expect("bob accept");
     let syn_response = bob
         .accept_inbound_syn(
             bob_dest,
@@ -133,7 +133,7 @@ fn complete_syn_handshake(
 }
 
 /// Convenience helper that wires up two destinations, completes
-/// the Plan 125 §6/§7 SYN / SYN-response handshake, and returns the
+/// the §6/§7 SYN / SYN-response handshake, and returns the
 /// resulting pair of managers plus their connection ids.
 ///
 /// The handshake returns `ConnectionId` values for both sides; both
@@ -320,7 +320,7 @@ fn plan123_full_two_destination_trajectory() {
             send_stream_id,
             receive_stream_id,
         } => {
-            // Plan 125 §5: the originator SYN uses sendStreamId = 0.
+            // The originator SYN uses sendStreamId = 0.
             assert_eq!(send_stream_id, 0);
             assert!(receive_stream_id != 0);
             connection_id
@@ -355,7 +355,7 @@ fn plan123_full_two_destination_trajectory() {
 
     // Bob accepts the pending SYN. This emits a signed SYN response
     // and transitions the inbound connection to Established.
-    let inbound_connection_id = bob.accept(REMOTE_PORT).expect("bob accept");
+    let inbound_connection_id = bob.accept(REMOTE_PORT, clock_ms).expect("bob accept");
     let mut bob_mgr = bob;
     let bob_send_back = bob_mgr
         .accept_inbound_syn(
@@ -432,7 +432,7 @@ fn plan123_full_two_destination_trajectory() {
     assert!((observation.flags & 0x0001) == 0);
     assert_eq!(observation.payload_len, b"GET / HTTP/1.0\r\n\r\n".len());
 
-    // The receive window delivered the bytes. Plan 130: ordinary
+    // The receive window delivered the bytes. Ordinary
     // application data begins at sequence 1, so one delivered packet
     // advances next expected to 2.
     let inbound = bob
@@ -443,7 +443,7 @@ fn plan123_full_two_destination_trajectory() {
     assert_eq!(recv_window.next_expected(), 2);
     let _ = recv_window;
 
-    // Bob replies. Plan 131: the connection owns its I2P port tuple
+    // Bob replies. The connection owns its I2P port tuple
     // after the handshake, so Bob's `send_data` arguments are
     // asserted against the stored ports and the wire ClientPayload
     // ports come from the connection. Bob's local_port on this
@@ -809,7 +809,7 @@ fn plan123_corrupt_signature_is_rejected() {
 #[test]
 fn plan123_64_hex_router_hash_used_for_remote_destination() {
     // The remote destination key uses the 32-byte destination hash as a
-    // 64-lowercase-hex string in Plan 122's router-hash contract; here
+    // 64-lowercase-hex string in the router-hash contract; here
     // we just verify the remote_destination_hash is exactly 32 bytes.
     let alice_dest = build_destination(1515);
     let remote = remote_for(&alice_dest);

@@ -1,0 +1,170 @@
+# Public trial on this workstation
+
+This directory is the operator configuration for one trial from node B
+(`192.168.182.143`), using the default route that machine already has
+(`192.168.182.1` on `eno2`). It is not the compiled default. A build that is
+started without this file still has reseed and SSU2 off, and it does not
+contact these servers.
+
+The trial is not started by adding this file. UDP `17654` and TCP `17654`
+are forwarded to this host. The `[transport.ntcp2]` block is the explicit
+public-network opt-in beside SSU2: the listener binds the same NAT path as
+`ssu2.bind_ipv4` (`192.168.182.143`), not loopback, and `publish_bound_address`
+stays false, so the LAN bind is not the published host. With the listener
+up, the stored RouterInfo names `ssu2.external_ipv4` on NTCP2 at the listen
+port.
+`ssu2.external_ipv4` is unchanged. The host is not firewalled. Hole punching,
+which Java I2P and i2pd both do, is a later parity item and is not required
+for this trial.
+
+## What is enabled
+
+| Switch | Value | Why |
+| --- | --- | --- |
+| `[netdb] enabled` | `true` | Already the compiled default. Written here so the trial file states it. |
+| `[reseed] enabled` | `true` | Fetch a SU3 bundle when the store is below the existing thresholds. |
+| `[ssu2] enabled` | `true` | The production transport for the trial. |
+| `public_bind` | `true` | The socket occupies `192.168.182.143`, which is the address with the default route. Loopback cannot send to a public peer. |
+| `public_dial` | `true` | Dial a floodfill whose RouterInfo names a globally routable address. |
+| `peer_pool` | `true` | Hold the outbound session instead of dialing only for one publication. |
+| `[floodfill] enabled` | `false` | No floodfill role and no `caps=f`. |
+| `publish_bound_address` | `false` | Do not publish `192.168.182.143` as this router's address. |
+| `external_ipv4` | `96.236.59.180` | The IPv4 address public peers see on this NAT path (read from this host 2026-12-08). UDP still binds `192.168.182.143`; SessionConfirmed names this external address on port `17654`, not the LAN bind. |
+| `advertise` | `false` | No capability advertisement. |
+| `[netdb] exploration_enabled` | unset, so `false` | Exploration stays off. |
+| `[addressbook] enabled` | unset, so `false` | This file fetches no subscription. A separate overlay may name the two hosts Java I2P 2.13.0 writes as its default list, `notbob.i2p` and `i2p-projekt.i2p`, plus a seed file outside this tree. The seed is not a retrieved page. |
+| `[transport.ntcp2] enabled` | `true` | NTCP2 beside SSU2 on the public path. `publish_bound_address = false`. |
+| `transport.ntcp2.public_bind` | `true` | TCP binds `192.168.182.143` (NAT path), not loopback. |
+| `transport.ntcp2.public_dial` | `true` | Dial a public NTCP2 peer from the reseeded netdb. `qualification_profile = "controlled_loopback"` is only the parse gate that allows this key. With `public_dial` set, the outbound loop dials admitted public peers instead of waiting for a loopback qualification request. |
+| `transport.ntcp2.publish_bound_address` | `false` | Do not publish the LAN bind as an NTCP2 host. |
+
+## Reseed servers
+
+The sixteen sources are the uncommented HTTPS hosts in Java I2P
+`router/java/src/net/i2p/router/networkdb/reseed/Reseeder.java` on `master`,
+read 2026-12-08. Each URL is that host plus `/i2pseeds.su3?netid=2`. The DER
+in `anchors/` is the matching file from
+`installer/resources/certificates/reseed/` on the same tree. `signer_id` is
+that certificate's single subject CN. `anchors/SHA256SUMS` is the SHA-256 of
+each DER.
+
+Two hosts in that Java list share a signer with a host already included, and
+this router refuses a repeated signer id, so they are not separate sources:
+
+- `sto01.i2p-reseed.hosted-by.skhron.eu` uses `freedompeer@skhron.eu`, same as `waw01`
+- `reseed-fr.i2pd.xyz` uses `r4sas-reseed@mail.i2p`, same as `reseed-pl.i2pd.xyz`
+
+Hosts commented out in `Reseeder.java` are not included. TLS uses the
+platform certificate store. The SU3 signer certificate is the anchor; it is
+not a TLS root.
+
+`anchors/` at the repository root is unchanged and still ships no third-party
+certificate. These pins belong to this trial.
+
+## Before the first run
+
+From the repository root, with no network call and no router process:
+
+```text
+cargo run --locked -p i2pr-daemon --bin i2pr -- reseed-anchors verify --config docs/operations/public-trial/i2pr.toml
+cargo run --locked -p i2pr-daemon --bin i2pr -- check-config --config docs/operations/public-trial/i2pr.toml
+```
+
+Both must succeed before `i2pr run --config docs/operations/public-trial/i2pr.toml`.
+
+Ctrl-C or SIGTERM is a graceful shutdown. The router stops opening new SSU2
+sessions and waits for the ones already open to close, up to 10 minutes.
+With none open it leaves on the next check. A second signal stops immediately.
+
+Nodes A (`192.168.182.20`) and C (`192.168.182.8`) are not part of this trial.
+Do not copy this config onto them, and do not give them a public route.
+
+## Before an indexer or transit window
+
+An indexer fetch or a transit window uses a data directory that has already
+shown the same router identity on two starts, a reloaded RouterInfo cache,
+an installed exploratory tunnel, and at least three floodfills stored after
+the post-load baseline. The baseline is the store after the cache reload and
+the reseed. Reseeded floodfills are not growth. Exploration stays off in
+this committed file; an uncommitted overlay turns it on for that run.
+
+Stop when the machinery is idle. At 5 minutes, no installed exploratory
+tunnel, no authenticated session to a public peer, or exploration enabled
+with no exploratory lookup sent, is a stop. At 15 minutes, tunnels up and
+zero new floodfills is a stop. A count that is still increasing and still
+under three may continue until three floodfills or 30 minutes, whichever
+comes first. Do not leave the process up after an idle exploration.
+
+## Bandwidth letter
+
+When bandwidth enforcement is on for a public run, the published RouterInfo
+carries the capacity letter that governor derives, on `ssu2.external_ipv4`.
+That record does not set `caps=f`, and `router.version` stays `0.9.62`.
+This committed file does not enable bandwidth enforcement, so a run of this
+file alone still publishes the classless record. Loopback builders stay
+loopback-only.
+
+## Measured on 2026-12-08
+
+One run with `external_ipv4` set handed a RouterInfo lookup to a peer from
+the reseeded netdb. That peer returned a DatabaseStore and ACKed the lookup.
+The sanitized record is `peer-answer-2026-12-08.txt`. It is one peer on one
+run. It is not an advertisement, and it is not an R1 or R2-public measurement.
+
+## Measured on 2026-12-09
+
+One process, with `[transport.ntcp2] public_dial` set and
+`publish_bound_address` false on both families, handed a RouterInfo lookup
+over NTCP2 to peer `0012fc6e` and one over SSU2 to peer `7b5e95d6`. The NTCP2
+peer returned a DatabaseStore. The SSU2 peer ACKed lookup `1244270`. Both
+peers came from the reseeded netdb and publish globally routable hosts. The
+sanitized record is `either-transport-2026-12-09.txt`. The process then
+exited and TCP and UDP `17654` were free. This run does not advertise NTCP2,
+and it does not close Plan 435 or Plan 574. No confirming peer test installed
+`confirmed_external` on this run.
+
+Participant I2NP now prefers NTCP2. A peer that publishes a qualified NTCP2
+address is sent that message on NTCP2, including when an SSU2 session to the
+same peer is already up. A peer with no such address still receives it on
+SSU2, and a later message may use SSU2 after the NTCP2 dial has failed. The
+other router is one already on the public network. This trial does not start
+a second router to be that peer. Inbound NTCP2 sessions, exploratory tunnels,
+a local destination LeaseSet, a stream probe, and transit participation are
+logged when a run turns them on. Their compiled defaults stay off.
+
+A later run the same day, 04:51Z to 05:03Z, handed the same lookup id
+`4195516143` to peer `0012fc6e` on NTCP2 again and received `DatabaseStore`
+about 283 ms later. That peer publishes SSU2 as well. SSU2 acknowledgements
+in the window were peers `0a2fbb22` and `18dab25d`, not the lookup peer. The
+admitted NTCP2 set was 76 records, all of which also had a direct SSU2
+address, so `ntcp2_only_routers` stayed 0; one further record had no
+dialable host and was not attempted. The sanitized record is
+`ntcp2-first-2026-12-09.txt`. A peer that publishes both transports is a
+normal pass. An NTCP2-only peer is not required.
+
+The next process, 05:27Z to 05:33Z, was dialed on NTCP2 by peer
+`258303d4`. The handshake was inbound, reached noise authentication at
+05:28:27Z, and that peer sent a short tunnel build on the same link
+before shutdown was requested at 05:33:38Z. This process did not place
+that dial, and no second router was started to open it. The window is
+shorter than 30 minutes because the message was already logged. The
+sanitized record is `ntcp2-inbound-2026-12-09.txt`. Transit
+participation stayed off, so the build is not an accepted transit
+tunnel. The run does not advertise NTCP2.
+
+A later run the same day, 05:47Z, stored an in-process destination
+LeaseSet through an NTCP2 tunnel whose first hop was peer `a525c37a` and
+fetched it from floodfill `b95aca60`. The destination prefix was
+`a2133502`. Floodfill participation stayed off, and SAM and I2CP were
+not public listeners. The sanitized record is
+`ntcp2-leaseset-2026-12-09.txt`. The destination is created inside this
+process. The run does not advertise NTCP2.
+
+A later process, 05:58Z to 06:29Z, turned transit participation on for
+that process only. The committed trial file still leaves participation
+off. The published NTCP2 address was the declared external host, and
+floodfill `20ba3fe7` accepted the record. No inbound NTCP2 session
+arrived, so no unsolicited build was accepted and no tunnel cell was
+forwarded. The creator would have to be a router already on the
+network. A quiet window is a blocked result. No second router was
+started to send the build. The run does not advertise NTCP2.

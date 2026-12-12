@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Plan 346 static guard: the ELS2 type-11 signature-profile boundary.
+# Static guard: the ELS2 type-11 signature-profile boundary.
 #
-# The correction in Plan 346 is only safe while the deployed Java/i2pd transcript stays
+# The type-11 correction is only safe while the deployed Java/i2pd transcript stays
 # confined to the encrypted-LeaseSet2 type-5 owner. Three things would silently undo it, and
 # none of them would fail a test on their own:
 #
@@ -16,9 +16,12 @@
 # This checker is the static half of those three claims. The behavioural half lives in
 # `crates/i2pr-crypto/tests/red25519_deployed_els2_profile.rs` and
 # `crates/i2pr-netdb/tests/els2_type11_profile.rs`.
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD_NAME="check-els2-type11-transcript-boundary"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-els2-type11-transcript-boundary: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 crypto="$root/crates/i2pr-crypto/src"
 netdb="$root/crates/i2pr-netdb/src"
 proto="$root/crates/i2pr-proto/src/common/els2.rs"

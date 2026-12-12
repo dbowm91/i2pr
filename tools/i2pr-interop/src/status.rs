@@ -11,27 +11,27 @@ pub const STATUS_SCHEMA: u8 = 1;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatusPhase {
     ListenerReady,
-    /// Plan 091: emitted by the initiator immediately after the
+    /// Emitted by the initiator immediately after the
     /// bounded `TcpStream::connect` succeeds and before the first
     /// Noise handshake byte is written. The event is the TCP-stage
     /// authority; a post-connect socket close may not serialise as a
     /// pre-protocol rejection once this event has been emitted.
     TcpConnected,
-    /// Plan 091: emitted by the initiator when the Noise
+    /// Emitted by the initiator when the Noise
     /// `SessionRequest` write completes (or fails with a typed
     /// bounded stage-specific reason).
     NoiseMessage1Sent,
-    /// Plan 091: emitted by the initiator when the Noise
+    /// Emitted by the initiator when the Noise
     /// `SessionCreated` decode completes.
     NoiseMessage2Received,
-    /// Plan 091: emitted by the initiator when the Noise
+    /// Emitted by the initiator when the Noise
     /// `SessionConfirmed` part-one decrypt + part-two payload decode
     /// complete and the responder's RouterInfo is verified.
     NoiseAuthenticated,
-    /// Plan 091: emitted by the initiator when one bounded
+    /// Emitted by the initiator when one bounded
     /// authenticated frame write completes.
     FrameEmitted,
-    /// Plan 091: emitted by the initiator when the responder reports
+    /// Emitted by the initiator when the responder reports
     /// (via the reference event stream) that the framed I2NP message
     /// was decoded.
     FrameDecoded,
@@ -58,7 +58,7 @@ pub enum StatusReason {
     PeerRouterInfoInvalid,
     UnsupportedPaddingProfile,
     ListenerFailed,
-    /// Plan 091: emitted as the bounded reason for the
+    /// Emitted as the bounded reason for the
     /// ``tcp_connected`` status phase. The runner advances the TCP
     /// stage tracker on observing this exact reason.
     TcpConnectSucceeded,
@@ -75,7 +75,7 @@ pub enum StatusReason {
     InvalidScenarioConfig,
     ScenarioRoleMismatch,
     StatusOutputUnavailable,
-    // Plan 052 G1: split the broad responder-handshake-failed reason
+    // Split the broad responder-handshake-failed reason
     // into bounded responder-stage classification. These are emitted only
     // by the responder side and only on a Terminal phase.
     ResponderTcpAcceptMissing,
@@ -107,7 +107,7 @@ pub enum StatusReason {
     ResponderAuthenticatedLinkInstallFailed,
     ResponderDataFrameReadFailed,
     ResponderI2npDecodeFailed,
-    // Plan 065: bounded sender-side typed failures. The launcher maps
+    // Bounded sender-side typed failures. The launcher maps
     // every sender-side typed error to the exact bounded category; the
     // broad `DataPhaseFailed` reason is no longer emitted on the
     // sender side.
@@ -118,7 +118,7 @@ pub enum StatusReason {
     SenderFrameWriteFailed,
     SenderMultiplePrimaryDeliveryStatusEmitted,
     SenderCancellationObserved,
-    // Plan 065: bounded receiver-side typed failures. The launcher
+    // Bounded receiver-side typed failures. The launcher
     // maps every receiver-side typed error to the exact bounded
     // category; the broad `DataPhaseFailed` and `DataFrameReadFailed`
     // reasons are no longer emitted on the receiver side.
@@ -130,7 +130,7 @@ pub enum StatusReason {
     ReceiverDeliveryStatusDuplicate,
     ReceiverPeerIdentityMismatch,
     ReceiverDeliveryStatusTimestampInvalid,
-    // Plan 093: bounded receive-oracle typed failures. The oracle
+    // Bounded receive-oracle typed failures. The oracle
     // emits these categories for every negative outcome and the
     // launcher never collapses them into the broad
     // `DataPhaseFailed` reason.
@@ -147,9 +147,9 @@ pub enum StatusReason {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusCounters {
     pub listener_ready: u32,
-    /// Plan 091: TCP-stage authority counter. The initiator increments
+    /// TCP-stage authority counter. The initiator increments
     /// this counter exactly once when the bounded TcpStream::connect
-    /// succeeds. The canonical Plan 083 runner advances to
+    /// succeeds. The canonical runner advances to
     /// ``tcp_connected`` only after observing the matching phase in
     /// the i2pr JSONL status stream.
     pub tcp_connected: u32,
@@ -158,12 +158,12 @@ pub struct StatusCounters {
     pub frames_received: u32,
     pub i2np_sent: u32,
     pub i2np_received: u32,
-    /// Plan 065: the exact DeliveryStatus ``message_id`` the i2pr launcher
+    /// The exact DeliveryStatus ``message_id`` the i2pr launcher
     /// constructed on the sender side or received on the receiver side.
     /// The canonical mixed-runner cross-checks this counter against the
     /// scenario and trigger records to refuse partial correlations.
     pub delivery_status_message_id: u32,
-    /// Plan 065: the 64-lowercase-hex peer Router Hash the launcher
+    /// The 64-lowercase-hex peer Router Hash the launcher
     /// expects on the data-phase side. The canonical mixed-runner
     /// cross-checks this counter against the trigger and observation
     /// records to refuse wrong-identity correlations.
@@ -388,7 +388,7 @@ pub(crate) fn reason_name(value: StatusReason) -> &'static str {
         StatusReason::ReceiverDeliveryStatusTimestampInvalid => {
             "receiver_delivery_status_timestamp_invalid"
         }
-        // Plan 093: bounded receive-oracle typed failures.
+        // Bounded receive-oracle typed failures.
         StatusReason::ReceiverDeliveryStatusDeadline => "receiver_delivery_status_deadline",
         StatusReason::ReceiverDeliveryStatusFrameLimit => "receiver_delivery_status_frame_limit",
         StatusReason::ReceiverDeliveryStatusByteLimit => "receiver_delivery_status_byte_limit",

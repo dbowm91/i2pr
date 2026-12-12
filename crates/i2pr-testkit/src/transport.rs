@@ -1,4 +1,4 @@
-//! Deterministic synthetic helpers for Plan 031 transport contracts.
+//! Deterministic synthetic helpers for transport contracts.
 //!
 //! These factories create local identifiers and bounded bytes only. They do
 //! not create router identities, sockets, addresses, or interoperability

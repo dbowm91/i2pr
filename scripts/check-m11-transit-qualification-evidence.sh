@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Plan 257 §15 — fail-closed evidence-integrity checker for the M11
-# production self-reply qualification and external evidence
-# completion lane. Retains every Plan 256 guard and adds the
-# Plan 257 false-positive rejections (far-side, full-drain,
-# session-close, typed bandwidth, exact cardinality, reply
-# source-locks, two-attempt gate).
+# Fail-closed evidence-integrity checker for the M11 production
+# self-reply qualification and external evidence completion lane.
+# Retains every earlier guard and adds the false-positive
+# rejections (far-side, full-drain, session-close, typed bandwidth,
+# exact cardinality, reply source-locks, two-attempt gate).
 #
-# Rejects the Plan 255 false-positive shapes at the source level:
+# Rejects the known false-positive shapes at the source level:
 #
 # - bulk success-key emission gated only by a generic build
 #   observation (`observed_build` fan-out);

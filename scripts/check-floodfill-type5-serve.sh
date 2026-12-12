@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 350 static guard: the floodfill's servable record types.
+# Static guard: the floodfill's servable record types.
 #
 # The bug this prevents is silent and data-only. `ServerNetDb::database_store_for_answer`
 # implements a `record_type` arm per storeable record type, and `FloodfillStoreService` keeps a

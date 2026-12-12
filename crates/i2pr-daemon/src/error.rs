@@ -104,6 +104,77 @@ pub enum DaemonError {
     /// Bootstrap pipeline failed.
     #[error("bootstrap pipeline failed: {0}")]
     RuntimeBootstrap(String),
+    /// One or more configured reseed anchors failed the trust rules.
+    ///
+    /// The operator's pre-flight reports every refusal, so the
+    /// message names counts and stable reasons and never a path, a key or a
+    /// certificate byte.
+    #[error(
+        "reseed anchors refused: {} of {} configured anchor(s) failed the trust rules ({})",
+        .configured - .verified,
+        .configured,
+        refusal_labels(.refusals)
+    )]
+    AnchorsRefused {
+        /// Anchors the operator configured.
+        configured: usize,
+        /// Anchors the trust rules admitted.
+        verified: usize,
+        /// Refusals, one per stable reason.
+        refusals: Vec<crate::bootstrap::AnchorRefusalCount>,
+    },
+    /// `I2pr advertisement verify` found no admissible evidence.
+    ///
+    /// The message names the first unmet predicate plus the counts the same
+    /// read produced, so the operator can tell an absent record from a record
+    /// that reached the wrong rung. It never names the record path, a key, a
+    /// hash or a peer: the pre-flight and the router's own log speak the same
+    /// vocabulary.
+    #[error(
+        "advertisement refused: {} (rows={}, families={}, inbound_families={}, declared_tier={})",
+        .refusal.label(),
+        .counts.rows,
+        .counts.families,
+        .counts.inbound_families,
+        .counts.declared_tier.map(|tier| tier.label()).unwrap_or("none")
+    )]
+    AdvertisementRefused {
+        /// The first unmet predicate.
+        refusal: crate::advertisement::AdvertisementRefusal,
+        /// Counts from the same read of the record.
+        counts: crate::advertisement::AdvertisementEvidenceCounts,
+    },
+    /// The advertisement pre-flight could not load this router's
+    /// identity.
+    ///
+    /// An evidence record is bound to one router, so verification cannot
+    /// decide `foreign-identity` without the router's own hash. A missing key
+    /// file is the identity category, not a configuration defect: no
+    /// configuration value is wrong, the state it points at is absent.
+    #[error(
+        "advertisement evidence cannot be matched to this router: the router identity is missing or invalid; run `i2pr identity generate` first"
+    )]
+    AdvertisementIdentityMissing,
+    /// `I2pr health` found no usable router identity.
+    ///
+    /// The health report itself is not an error: an empty peer set is a
+    /// posture the operator must be able to read. A missing identity is
+    /// different -- the router cannot run at all -- so it is the one health
+    /// outcome that leaves a non-zero exit code.
+    #[error(
+        "health: the router identity is missing or invalid; run `i2pr identity generate` first"
+    )]
+    HealthIdentityMissing,
+}
+
+/// Renders one `label x count` pair per refusal reason, in the order the
+/// audit produced (already sorted by label).
+fn refusal_labels(refusals: &[crate::bootstrap::AnchorRefusalCount]) -> String {
+    refusals
+        .iter()
+        .map(|refusal| format!("{} x{}", refusal.reason, refusal.count))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl DaemonError {
@@ -123,6 +194,22 @@ impl DaemonError {
             Self::RuntimeShutdownTimeout => ExitCode::RuntimeShutdownTimeout,
             Self::RuntimeSupervisorFailed(_) => ExitCode::RuntimeSupervisorFailed,
             Self::RuntimeBootstrap(_) => ExitCode::RuntimeBootstrap,
+            // An anchor set that cannot be admitted is a semantic
+            // configuration defect, not a runtime failure: no network call
+            // was made and no state was written.
+            Self::AnchorsRefused { .. } => ExitCode::ConfigSemantic,
+            // The record was read and refused by a named predicate.
+            // No network call was made and no state was written, so this is a
+            // semantic verdict, not a runtime failure. A refusal is data the
+            // operator must see; it is never silently upgraded to success.
+            Self::AdvertisementRefused { .. } => ExitCode::ConfigSemantic,
+            // A pre-flight without an identity cannot match the record to this
+            // router at all, which is the identity category -- the same
+            // category `i2pr health` uses for a missing key file.
+            Self::AdvertisementIdentityMissing => ExitCode::RuntimeIdentity,
+            // The identity category, not the configuration category: the
+            // configuration is valid, the state it points at is not.
+            Self::HealthIdentityMissing => ExitCode::RuntimeIdentity,
         }
     }
 }

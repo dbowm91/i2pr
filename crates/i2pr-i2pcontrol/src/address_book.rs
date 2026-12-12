@@ -1,7 +1,7 @@
 //! AddressBook domain: four book types plus mutation/subscription/config
 //! request vocabulary and the thirteen-key `SetConfig` inventory.
 //!
-//! Wire behavior (Plan 294): a whole request validates before mutation;
+//! Wire behavior: a whole request validates before mutation;
 //! mixed incompatible operation shapes fail rather than applying partial
 //! changes. Path-like config values are administrative logical paths, never
 //! unrestricted filesystem selectors.

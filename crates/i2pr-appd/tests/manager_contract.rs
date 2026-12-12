@@ -1,11 +1,11 @@
-//! Plan 369 WP4 — `i2pr-appd` manager-protocol contract evidence.
+//! `i2pr-appd` manager-protocol contract evidence.
 //!
 //! # The direction rule these tests exist to pin
 //!
 //! The manager protocol has two disjoint control vocabularies. The manager
 //! *sends* `ManagerToDaemonMessage` and *receives* `DaemonToManagerMessage`.
 //!
-//! WP2 got this backwards in both the implementation and its test: the read loop
+//! The first implementation got this backwards in both the code and its test:
 //! decoded inbound frames with `decode_manager_to_daemon_control`, and the test
 //! peer sent manager-direction frames, so the test asserted the inverted
 //! contract and the two mistakes cancelled. Against the real bridge the first
@@ -130,7 +130,7 @@ fn inbound_decodes_daemon_to_manager_vocabulary() {
 #[test]
 fn manager_direction_bytes_are_not_daemon_bytes() {
     // The two vocabularies share no tags, so a direction mistake is a hard
-    // failure rather than a mis-parse. That is precisely why WP2's inversion
+    // failure rather than a mis-parse. That is precisely why an inversion
     // would have surfaced only against the real bridge.
     let manager_bytes =
         encode_manager_to_daemon_control(&ManagerToDaemonMessage::Health { request_id: rid(3) })
@@ -279,7 +279,7 @@ async fn a_correlated_reply_for_a_request_the_manager_never_sent_fails_closed() 
 
 #[tokio::test]
 async fn no_launch_authority_can_be_constructed_from_anything_the_daemon_sends() {
-    // Plan 369 §9: launch authority is manager-created. There is no manager
+    // Launch authority is manager-created. There is no manager
     // protocol message that asks the manager to launch, so the strongest form of
     // this property is structural — but it is worth driving the closest thing
     // that exists (a plausible `create_session`) and asserting the manager never
@@ -338,7 +338,7 @@ async fn duplicate_request_ids_are_refused_by_the_ledger() {
 
 #[test]
 fn the_state_machine_rejects_every_illegal_transition() {
-    // The legal chain Plan 369 §C defines.
+    // The legal lifecycle chain.
     assert_eq!(
         transition(AppdState::Starting, AppdState::ConnectedToRouter),
         Ok(AppdState::ConnectedToRouter)

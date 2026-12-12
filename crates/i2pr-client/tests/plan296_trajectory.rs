@@ -1,4 +1,4 @@
-//! Plan 296 garlic reply-bundling trajectory.
+//! Garlic reply-bundling trajectory.
 //!
 //! End-to-end proof through the real destination stack: two
 //! destinations handshake (bound New Session), the responder

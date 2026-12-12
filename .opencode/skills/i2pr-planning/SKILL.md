@@ -23,8 +23,8 @@ Load this skill when working on:
 
 For crate/ADR/spec navigation and doc-vs-source audits, see `i2pr-architecture`. For
 product/SSU2/SAM/I2CP/I2PControl/tunnel/transit/floodfill implementation rules, see
-`i2pr-local-dev`. The NTCP2/rootless/Multipass skills are historical (closed Plans
-038–100/046/048) — archaeology only, never routine work.
+`i2pr-local-dev`. The closed NTCP2, rootless and Multipass lanes live in
+`i2pr-historical-lanes` — archaeology only, never routine work.
 
 Canonical: [`plans/README.md`](../../../plans/README.md),
 [`plans/registry.md`](../../../plans/registry.md),
@@ -183,8 +183,8 @@ What is safe to state outside `plans/`, and must be re-derived when you touch it
 - A short orientation block explicitly labelled "read the registry for the
   current value".
 
-What is not safe: `plan_NNN = <token>` tables, "currently ready: planNNN",
-per-plan status narratives, and copied `active_plan` values. When you catch
+What is not safe: a plan-token table, a "currently ready" value, per-plan
+status narratives, and a copied current-plan token. When you catch
 one, delete it rather than refreshing it — a refreshed copy is a fresh
 guarantee that it will rot again.
 
@@ -195,9 +195,11 @@ checkers, and doc/spec cross-references, so they are never renumbered. Guard
 with `python3 scripts/check-global-plan-number-uniqueness.py` (run it with
 `python3`; `bash` garbles it and exits 2).
 
-**Known gap (2026-10-05): ADR numbers have no uniqueness checker**, and
-`docs/adr/` currently holds two `0030-*` records, both `Accepted`, which makes
-ADR 0029's "partially superseded by ADR 0030" ambiguous. Cite ADR 0030 by full
+**ADR numbers are uniqueness-checked.**
+`python3 scripts/check-adr-number-uniqueness.py` fails closed on a duplicate,
+and `tests/planning/test_adr_number_uniqueness.py` holds the fixtures. The
+tolerated duplicates (`0030`, `0032`, `0033`) are an explicit, ledger-linked
+set in `plans/global-number-collision-ledger.md`; cite a colliding ADR by full
 filename. Renumbering an accepted ADR needs a plan-of-record and must not
 rewrite predecessor text.
 

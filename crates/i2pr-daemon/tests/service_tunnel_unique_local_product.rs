@@ -1,4 +1,4 @@
-//! Plan 292 `unique_local_address` product tests.
+//! `Unique_local_address` product tests.
 //!
 //! Black-box over loopback TCP only: a generic server with the flag
 //! set dials its TCP target from a deterministic 127/8 source
@@ -8,6 +8,11 @@
 //! the dial source differs.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -24,13 +29,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 fn build_manager(
     data_dir: &Path,

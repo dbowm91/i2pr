@@ -1,8 +1,8 @@
-//! Plan 127 Milestone 6 destination-session routing final closure.
+//! Milestone 6 destination-session routing final closure.
 //!
-//! The master trajectory composes the Plan 126 corrected ECIES
+//! The master trajectory composes the corrected ECIES
 //! ratchet with Standard LeaseSet2 binding, destination-owned tunnel
-//! pools, the Plan 124 Garlic-through-tunnel path, destination
+//! pools, the Garlic-through-tunnel path, destination
 //! ownership, reverse routing, and application delivery:
 //!
 //! ```text
@@ -12,7 +12,7 @@
 //!  -> B inbound destination tunnel -> B destination owner
 //!  -> B ECIES open -> validate/bind A LeaseSet2
 //!  -> exact A application payload
-//! B NSR (retained Plan 126 reply context)
+//! B NSR (retained reply context)
 //!  -> B outbound tunnel -> seam -> A inbound tunnel
 //!  -> A pending NSR context -> exact B application payload
 //! A/B Existing Session traffic in both directions
@@ -183,7 +183,7 @@ impl InboundChain {
     }
 }
 
-/// One local destination side owning every Plan 127 surface:
+/// One local destination side owning every routing surface:
 /// identity, current signed Standard LeaseSet2, tunnel pools with one
 /// real established tunnel per direction, routing, ECIES session
 /// manager, dispatcher, and the real tunnel roles.
@@ -549,9 +549,9 @@ fn encoded_wire(outbound: &EciesOutboundMessage) -> Vec<u8> {
     }
 }
 
-// ---- §7 Plan 127 master trajectory ----
+// ---- master trajectory ----
 
-/// The authoritative Plan 127 closure trajectory: bound NS (bundled
+/// The authoritative closure trajectory: bound NS (bundled
 /// LS2) A->B through real tunnels and the seam, LS2 binding at B,
 /// production reverse routing, retained-context NSR B->A, then two
 /// Existing Session messages per direction with exact-once delivery
@@ -864,7 +864,7 @@ fn plan_127_ns_with_valid_ls2_but_mismatched_static_key_rejected() {
     );
     assert_eq!(side_b.dispatcher.accepted_lease_set2_count(), 0);
     // The reply context was dropped: no NSR can be emitted for the
-    // unbindable session (Plan 127 §2).
+    // unbindable session.
     assert!(
         !side_b
             .session
@@ -932,7 +932,7 @@ fn plan_127_ns_without_bundled_ls2_rejected() {
         delivery: GarlicDelivery::Local,
         message: b"no-ls2".to_vec(),
     };
-    let payload = encode_new_session_payload(NOW_SECONDS, &clove).expect("payload");
+    let payload = encode_new_session_payload(NOW_SECONDS, clove).expect("payload");
     let mut manager = EciesSessionManager::new(EciesSessionConfig::balanced());
     let mut rng = ChaCha8Rng::seed_from_u64(0x1270_0103);
     let outbound = manager
@@ -1477,7 +1477,7 @@ fn plan_127_malformed_remote_does_not_poison_valid_session() {
     assert_eq!(plan.encrypted_message.form_name(), "existing-session");
     let recovered = seam_deliver(&side_a, &mut side_b, &plan);
     expect_processed_ok(side_b.dispatch(&recovered_envelope(recovered)));
-    // Plan 296: the dispatcher queue is FIFO (oldest first), so the
+    // The dispatcher queue is FIFO (oldest first), so the
     // handshake-era "bootstrap-a" payload queued during
     // `establish_pair` drains before the fresh payload. Both must
     // decode intact and in order.

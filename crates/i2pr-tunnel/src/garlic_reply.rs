@@ -1,4 +1,4 @@
-//! Plan 188 narrow build-reply Garlic unwrap.
+//! Narrow build-reply Garlic unwrap.
 //!
 //! Exact-pinned i2pd 2.61.0 garlic-wraps one-hop outbound endpoint
 //! replies (`ShortTunnelBuildReply` type 26) inside a `TunnelGateway`
@@ -406,7 +406,7 @@ pub fn extract_garlic_clove(plaintext: &[u8]) -> Result<GarlicClove, GarlicReply
 /// static public key and then the ephemeral key, and the AEAD key
 /// comes from `MixKey(DH(static_priv, ephemeral))`. This mirrors
 /// the pinned reference responder arm byte-for-byte; the KDF
-/// inputs were validated against the frozen Plan 111 vectors
+/// inputs were validated against the frozen conformance vectors
 /// (same `mix_key` chain).
 ///
 /// `static_priv` is this hop's ECIES static secret (the same key

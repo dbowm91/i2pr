@@ -1,11 +1,11 @@
-//! Plan 295 control-plane source owners: bounded log ring, explicit ban
+//! Control-plane source owners: bounded log ring, explicit ban
 //! ledger, and rolling control metrics.
 //!
 //! Each owner is a real subsystem with bounded state, never a
 //! fabrication shim:
 //! - [`LogRing`] retains recent `tracing` events (INFO and above) with
 //!   secret-marker redaction and hard entry/byte ceilings;
-//! - [`BanLedger`] is the explicit ban owner the Plan 288 matrix
+//! - [`BanLedger`] is the explicit ban owner the matrix
 //!   requires before an authoritative empty ban set may be served;
 //! - [`ControlMetrics`] owns request-independent rolling bandwidth,
 //!   rate, and build-outcome windows over registered cumulative
@@ -266,7 +266,7 @@ where
     }
 }
 
-/// Explicit ban owner: the authority the Plan 288 matrix requires
+/// Explicit ban owner: the authority the matrix requires
 /// before `network.banned_peers` may answer.
 ///
 /// No i2pr subsystem reports bans and no ban criteria exist, so the
