@@ -53,3 +53,17 @@ Thirty minutes of a reachable published NTCP2 address produced no inbound sessio
 ## Findings
 
 None at critical or high. The network did not dial this process during the window. That is the blocker.
+
+## Correction — 2026-12-12 (Plan 593)
+
+The unblock audit above says "Plan 587 stays registered until the
+operator names a remote destination." That sentence predates the reframe:
+Plan 587 was rewritten at `e0cbe5ab` (2026-12-09) to the destination
+subscriptions Java I2P 2.13.0 ships, and the registry records that the
+library hardcodes neither destination. No operator-named destination is
+part of Plan 587's run.
+
+Nothing else in this record changes. The window's own result — no inbound
+NTCP2 session, no accepted build, no forwarded cell — is what the
+`blocked-no-unsolicited-build` status rests on, and that fact is not in
+doubt.

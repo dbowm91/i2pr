@@ -44,3 +44,12 @@ The letter is on the record the publication tick installs. No peer has been show
 ## Findings
 
 None at critical or high. The implementation lands with this record.
+
+## Correction — 2026-12-12 (Plan 593)
+
+The unblock audit above says "Plan 592 lists Plan 590 as a hard dependency,
+and also lists Plan 584 (passed) and Plan 589 (not passed). Plan 592 stays
+registered." The commit that adds this record — `197f59e4` — closes Plan
+589 in the same change and marks Plan 592 ready, which the registry now
+records. The tests, the builder behavior, and this plan's status are
+unchanged.

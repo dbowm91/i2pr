@@ -757,7 +757,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
             // The same authority forbids advertising floodfill,
             // bandwidth tiering, or unreviewed transport capability
             // letters. Refuse the obvious false-advertising flags.
-            for forbidden in ['f', 'B', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'U', 'X'] {
+            for forbidden in ['f', 'B', 'K', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'U', 'X'] {
                 if caps.bytes().any(|byte| byte == forbidden as u8) {
                     return Err(LocalRouterInfoError::InvalidMapping { context: "caps" });
                 }
@@ -1798,6 +1798,36 @@ mod tests {
                 public_published_ntcp2_test_address(),
                 BandwidthClass::N,
             ),
+            Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
+        ));
+    }
+
+    #[test]
+    fn public_bandwidth_letter_builder_refuses_smuggled_capacity_letter() {
+        let signer = bundle(0x5904);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let smuggled = Mapping::from_entries(vec![
+            ("router.version".into(), CONTROLLED_ROUTER_VERSION.into()),
+            ("netId".into(), "2".into()),
+            ("caps".into(), "O".into()),
+        ])
+        .unwrap();
+        // The classed builder validates first and then appends the letter
+        // its own governor issued. A caller that already carries a
+        // bandwidth tier would publish two on one record, so the shared
+        // authority refuses it before either builder composes.
+        assert!(matches!(
+            builder.build_with_published_dual_transport_bandwidth_class(
+                Date::from_millis(104),
+                smuggled.clone(),
+                public_qualified_ssu2_test_address(),
+                public_published_ntcp2_test_address(),
+                BandwidthClass::N,
+            ),
+            Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
+        ));
+        assert!(matches!(
+            builder.build(Date::from_millis(104), smuggled),
             Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
         ));
     }

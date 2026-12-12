@@ -66,3 +66,56 @@ An indexer page was not retrieved. No unsolicited transit build was accepted. Th
 ## Findings
 
 None at critical or high. Low: the evidence file lists 60 `floodfill_prefix` values and `new_floodfills=59`. The extra value, `29eb2e52`, is the publication target logged by the publication task. It is not a row from `new floodfill RouterInfo stored`. The checker requires both the count and the prefix list to be at least 3. It does not require the two numbers to be equal. The implementation lands with this record.
+
+## Correction — 2026-12-12 (Plan 593)
+
+The matrix above compares `post_load_first=185` with `post_load_second=285`
+and calls the second post-load count "greater than the first". Plan 589 §4.2
+does not ask for that comparison. It asks for the second start's cache-load
+count to be at least the first process's count at clean shutdown, because the
+reload proof is the on-disk cache the first process left, not a reseed.
+
+The 2026-12-11 file also carries 60 `floodfill_prefix` rows and
+`new_floodfills=59`, so the count and the list disagree. The extra value,
+`29eb2e52`, is the publication target logged by the publication task. It is
+not a `new floodfill RouterInfo stored` row.
+
+Both gaps are measured by the current evidence,
+`docs/operations/public-trial/ntcp2-integration-2026-12-12.txt`, produced by
+the tracked driver
+`tests/integration/network-participation/run-integration-replay.sh` on this
+same data directory and identity:
+
+| Field | Value |
+| --- | --- |
+| `first_shutdown_records` | 1018 |
+| `second_cache_loaded_records` | 1018 |
+| `post_load_second` | 1018 |
+| `new_floodfills` | 22, equal to 22 distinct `floodfill_prefix` rows |
+| `publication_target` | `2e95cede`, recorded separately and not a growth row |
+
+The invariant is exact in the replay: the store the first process held at
+clean shutdown is what the second process loaded from disk, and the second
+baseline equals load. The store grew from 921 at the first baseline to 1018
+at its shutdown, and the first start logged 18 distinct floodfill growths
+inside its window (21 by the end of its retirement). The evidence counts only
+the second start's growth, all of it inside that window, because a store
+after the signal does not count.
+
+The 2026-12-11 file stays in the tree as the historical window and is not
+edited. It no longer satisfies `check-public-join-integration-evidence.sh`,
+which now requires the shutdown comparator and the count/list equality. That
+failure is the point of the tightening, not a defect in the old file.
+
+The status token does not change: this plan stays `passed`. What this block
+corrects is a weaker comparator and one arithmetic mismatch, not the
+window's result.
+
+Two driver defects were found and fixed in the tracked driver while
+reproducing the window; neither is production code. ANSI colour on the log
+made every field parse read empty, and a 300-second drain killed a
+legitimate ten-minute retirement: the daemon allows existing transport
+sessions up to `SERVICE_RETIREMENT_TARGET` (600 s) and only then stops the
+supervisor with its own 30-second deadline, so the driver drains for 720 s.
+Both starts logged `graceful shutdown allowance elapsed ... elapsed_secs=600`,
+then `netdb store count at shutdown`, then `router shutdown cleanly`.

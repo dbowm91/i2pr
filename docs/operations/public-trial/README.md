@@ -95,6 +95,29 @@ zero new floodfills is a stop. A count that is still increasing and still
 under three may continue until three floodfills or 30 minutes, whichever
 comes first. Do not leave the process up after an idle exploration.
 
+## The integration replay
+
+`tests/integration/network-participation/run-integration-replay.sh` is the
+two-process window Plan 589 ran and Plan 593 replays. It derives its
+overlay from this committed file by adding `routing_table_enabled` and
+`exploration_enabled` under `[netdb]` inside a run directory; this file
+stays unedited, and exploration stays off here. Its `--self-test` runs the
+field extraction over synthetic logs and exercises each rejection.
+
+The replay prints the sanitized fields only: `router_prefix`,
+`first_shutdown_records` (the first process's `integration_store_count` on
+the `netdb store count at shutdown` line), `second_cache_loaded_records`,
+`post_load_first`, `post_load_second`, one `floodfill_prefix` row per
+stored floodfill from the `new floodfill RouterInfo stored after post-load
+baseline` line, `new_floodfills` equal to the distinct row count, and a
+`publication_target` recorded separately from a `router RouterInfo
+publication` line. The publication target is not exploration growth.
+
+`ntcp2-integration-2026-12-11.txt` is historical. It predates the shutdown
+comparator and lists the publication target as a `floodfill_prefix` row, so
+it no longer satisfies `scripts/check-public-join-integration-evidence.sh`.
+The replay's own file is the current authority for the reload proof.
+
 ## Bandwidth letter
 
 When bandwidth enforcement is on for a public run, the published RouterInfo

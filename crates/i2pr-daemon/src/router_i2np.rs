@@ -3262,6 +3262,10 @@ fn qualified_public_dual_ssu2_address(
 /// The base record's declared-external SSU2 address is re-qualified in the
 /// published form before it reaches the netdb builder; the qualification
 /// rules themselves are not weakened.
+///
+/// Each argument is a distinct runtime authority the install reads —
+/// identity, previous record, bind, declared host, transport material,
+/// clock, governor, and share — so a params struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn install_public_ntcp2_dual_record(
     bundle: &RouterIdentityBundle,
@@ -3342,6 +3346,10 @@ pub(crate) fn install_public_ntcp2_dual_record(
 /// counter moves and the record stays SSU2-only. When publication is granted,
 /// the builder produces the path-appropriate host or withholds without naming
 /// the bind on the public path.
+///
+/// The hand-off mixes borrowed listener state (placeholder, storage slot)
+/// with owned material, so bundling the arguments would hide which of
+/// them the caller still owns after the return.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ntcp2_composed_publication_handoff<'a>(
     bind_endpoint: std::net::SocketAddr,
@@ -5393,7 +5401,7 @@ mod tests {
             external_ipv4: Some(external),
             configured_ssu2_port: 17_654,
             peer_test: true,
-            ..Default::default()
+            ..Ssu2RuntimeConfig::default()
         };
         let service = Ssu2RuntimeService::new(runtime_config, identity).expect("service");
         service.qualification_override_bound_v4(std::net::SocketAddr::from((

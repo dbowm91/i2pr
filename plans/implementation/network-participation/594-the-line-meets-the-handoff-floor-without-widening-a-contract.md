@@ -1,6 +1,6 @@
 # Plan 594 — the line meets the handoff floor without widening a contract
 
-**Status:** ready. Corrective successor to the tree Plans 590 and 591 left at `197f59e4`.
+**Status:** passed. Closure: `plans/closure/network-participation/594-status.md`. Corrective successor to the tree Plans 590 and 591 left at `197f59e4`.
 **Subsystem:** network-participation. **Classification:** infrastructure.
 **Registered:** 2026-12-12. The 2026-12-12 audit of `197f59e4` found the gaps this plan closes.
 **Depends on:** Plan 590 passed, Plan 591 passed, Plan 587 ready with its implementation in the tree. Plan 588 stays blocked and is not touched. Plan 593 is independent: it corrects records and evidence, this plan corrects the tree, and either may run first. No live run is a dependency.

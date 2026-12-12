@@ -622,6 +622,12 @@ pub(crate) struct RouterOnlyOwner {
 
 /// One inbound queue owner for the normal daemon. The group product wraps
 /// the same SSU2 handle; it never starts another transport or receiver.
+///
+/// The router variant carries the daemon's own handle, exploratory owner,
+/// trial runner and child scope inline; the group product is already boxed
+/// by its constructor. Boxing this variant would add an outer allocation
+/// to the one owner the daemon builds at startup, so the size difference
+/// is intentional.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum NormalSsu2Owner {
     Router(RouterOnlyOwner),

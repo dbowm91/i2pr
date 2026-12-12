@@ -215,6 +215,10 @@ pub async fn run_peer_pool_task(
 /// no task and generates no handshake traffic. The task is spawned under
 /// the service's own child scope, so it is owned, cancelled and joined
 /// with the service.
+///
+/// The seam takes each subsystem's already-built handle plus the three
+/// policy facts the pool reads once at startup; a params struct would add
+/// a one-use type across one call site.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_ssu2_peer_pool(
     ssu2_config: &crate::config::Ssu2Config,

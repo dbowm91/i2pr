@@ -32,7 +32,7 @@ impl PostLoadBaseline {
         self.hashes.len()
     }
 
-    /// Returns whether the baseline contains no hashes.
+    /// Returns whether the baseline holds no hashes.
     pub fn is_empty(&self) -> bool {
         self.hashes.is_empty()
     }

@@ -1,6 +1,6 @@
 # Plan 593 — the closure records and their evidence must agree
 
-**Status:** ready. Corrective successor to Plans 589, 590, and 591; it also corrects one stale sentence in Plan 588's record.
+**Status:** passed. Closure: `plans/closure/network-participation/593-status.md`. Corrective successor to Plans 589, 590, and 591; it also corrects one stale sentence in Plan 588's record.
 **Subsystem:** network-participation. **Classification:** infrastructure.
 **Registered:** 2026-12-12. The 2026-12-12 audit of `197f59e4` found the gaps this plan closes.
 **Depends on:** Plan 589 passed, Plan 590 passed, Plan 591 passed. Plan 587 is ready and Plan 592 is ready; this plan does not run either window. No production behavior is a dependency.

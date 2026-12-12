@@ -422,8 +422,11 @@ pub struct DestinationRouting {
     /// Active remote destinations keyed by the destination hash the
     /// local creator is currently communicating with.
     active_remotes: BTreeMap<DestinationHash, RemoteState>,
-    /// One-shot outbound lease pins keyed by remote destination hash.
-    /// A stream lease replacement sets the next composed send.
+    /// Outbound lease pins keyed by remote destination hash.
+    ///
+    /// A stream that loses its tunnel pins the replacement lease, and the
+    /// pin then serves every send to that destination until it expires,
+    /// leaves the installed LeaseSet2, or [`Self::forget_remote`] clears it.
     pinned_outbound_leases: RefCell<BTreeMap<DestinationHash, SelectedLease>>,
 }
 
@@ -446,7 +449,9 @@ impl DestinationRouting {
         }
     }
 
-    /// Pins the lease the next outbound compose for `remote` must use.
+    /// Pins the lease every outbound compose for `remote` uses until the
+    /// pin expires, its tunnel leaves the installed LeaseSet2, or
+    /// [`Self::forget_remote`] clears it.
     pub fn pin_outbound_lease(&self, remote: DestinationHash, lease: SelectedLease) {
         self.pinned_outbound_leases
             .borrow_mut()
@@ -1423,6 +1428,95 @@ mod tests {
         let routing = DestinationRouting::new(DestinationRoutingConfig::balanced());
         assert_eq!(routing.active_remote_count(), 0);
         assert_eq!(routing.lease_set2_store().len(), 0);
+    }
+
+    fn sticky_pin_lease_set2(
+        identity: &crate::DestinationIdentity,
+        leases: &[(u32, u64)],
+    ) -> ValidatedLeaseSet2 {
+        let sources: Vec<crate::InboundLeaseSource> = leases
+            .iter()
+            .map(|(tunnel_id, expires)| {
+                crate::InboundLeaseSource::from_parts(
+                    i2pr_tunnel::TunnelSlot::from_raw(*tunnel_id),
+                    i2pr_proto::Hash::from_bytes([0x11; 32]),
+                    *tunnel_id,
+                    *expires,
+                    *expires,
+                )
+            })
+            .collect();
+        let signed =
+            crate::build_signed_lease_set2(identity, &sources, 1_000).expect("signed lease set");
+        ValidatedLeaseSet2::from_lease_set2(
+            signed,
+            Some(identity.id().as_netdb_key()),
+            i2pr_netdb::LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect("validated lease set")
+    }
+
+    fn pinned(remote: DestinationHash, tunnel_id: u32, expiration_seconds: u32) -> SelectedLease {
+        SelectedLease {
+            destination_hash: remote.as_hash().copy(),
+            gateway_router_hash: i2pr_proto::Hash::from_bytes([0x11; 32]),
+            tunnel_id,
+            lease_expiration_seconds: expiration_seconds,
+            lease_set2_published_seconds: 1_000,
+        }
+    }
+
+    #[test]
+    fn a_pinned_lease_serves_every_send_until_it_leaves_the_lease_set() {
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+        let mut rng = ChaCha8Rng::seed_from_u64(0x53);
+        let identity = crate::DestinationIdentity::generate(&mut rng).expect("destination");
+        let validated = sticky_pin_lease_set2(&identity, &[(100, 2_000), (200, 1_030)]);
+        let remote = validated.key();
+        let mut routing = DestinationRouting::new(
+            DestinationRoutingConfig::try_new(64, 32, 60, 64).expect("config"),
+        );
+        routing
+            .install_remote_lease_set2(validated)
+            .expect("install resolved remote lease set");
+        // The safety margin excludes the 1_030 lease at this instant, so
+        // an unpinned selection can only return tunnel 100.
+        let selected = routing
+            .select_lease(remote, 1_000, &mut rng)
+            .expect("unpinned selection");
+        assert_eq!(selected.tunnel_id, 100);
+        // The pin is set by a lease replacement and serves every send,
+        // not only the next composed one.
+        routing.pin_outbound_lease(remote, pinned(remote, 200, 1_030));
+        for _ in 0..2 {
+            let selected = routing
+                .select_lease(remote, 1_000, &mut rng)
+                .expect("pinned selection");
+            assert_eq!(selected.tunnel_id, 200);
+        }
+        // The pin expires with its own lease, not with the record.
+        let selected = routing
+            .select_lease(remote, 1_030, &mut rng)
+            .expect("expired pin selection");
+        assert_eq!(selected.tunnel_id, 100);
+        // A LeaseSet2 that no longer carries the pinned tunnel drops the
+        // pin, so the next send follows the new record.
+        routing.pin_outbound_lease(remote, pinned(remote, 100, 2_000));
+        routing
+            .install_remote_lease_set2(sticky_pin_lease_set2(&identity, &[(300, 3_000)]))
+            .expect("reinstall without the pinned tunnel");
+        let selected = routing
+            .select_lease(remote, 1_000, &mut rng)
+            .expect("selection after the pinned tunnel left");
+        assert_eq!(selected.tunnel_id, 300);
+        // Dropping the remote clears the pin with the destination.
+        routing.pin_outbound_lease(remote, pinned(remote, 300, 3_000));
+        assert!(routing.forget_remote(remote));
+        assert!(matches!(
+            routing.select_lease(remote, 1_000, &mut rng),
+            Err(SendError::LeaseSet2LookupPending)
+        ));
     }
 
     #[test]
