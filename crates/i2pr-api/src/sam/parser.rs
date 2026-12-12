@@ -1,9 +1,9 @@
 //! Strict bounded SAM v3.1 line parser.
 //!
-//! Plan 136 owns the line/command/reply model. The parser converts
+//! The parser owns the line/command/reply model. It converts
 //! one complete line into a typed [`CommandOutcome`] without opening
 //! or owning a socket. Every failure path returns a typed error so
-//! later plans can map it to a deterministic reply.
+//! the caller can map it to a deterministic reply.
 
 use core::fmt;
 

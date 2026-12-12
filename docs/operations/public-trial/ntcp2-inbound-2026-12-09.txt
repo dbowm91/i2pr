@@ -1,0 +1,12 @@
+tier=ntcp2-inbound
+direction=inbound
+noise_authenticated=1
+i2np_type=ShortTunnelBuild
+peer_hash_prefix=258303d4
+peer_scope=public
+accepting=1
+published_lan_host=0
+local_caps_f=0
+second_router=0
+shutdown=1
+before_shutdown=1

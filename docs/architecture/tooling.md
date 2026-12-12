@@ -21,15 +21,16 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 67 | 64 `check-*`, `fuzz-smoke.sh`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 90 | 85 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 67 | 64 top level + 3 under `scripts/interop/` |
-| Checker invocations in `ci.yml` | 42 | 40 distinct `check-*` + 2 `python3` test discoveries |
+| `check-*` on disk (all classes) | 88 | 85 top level + 3 under `scripts/interop/` |
+| Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
-| CI workflows | 10 | 1 ordinary gate + 9 `workflow_dispatch` lanes |
-| Workspace members | 29 | 28 `crates/*` + `tools/i2pr-interop` |
+| CI workflows | 12 | 1 ordinary gate + 11 `workflow_dispatch` lanes |
+| Skill bundles | 4 | `.opencode/skills/` |
+| Workspace members | 31 | 30 `crates/*` + `tools/i2pr-interop` |
 
 Corrected by Plan 372, each against the plan that made the figure false:
 the `scripts/`, `check-*`, `ci.yml`, fuzz-target and workspace-member
@@ -37,11 +38,10 @@ figures had all been left at their pre-Plan-369 values — the member count
 said 20 while `cargo metadata` reported 26, so six crates, including the
 whole managed-application runtime and the operator console, were missing
 from this document's roster.
-| Skill bundles | 6 | `.opencode/skills/` |
 
 ## `scripts/` — guardrail shells
 
-63 `check-*` files exist on disk in `scripts/` (66 counting `scripts/interop/`),
+83 `check-*` files exist on disk in `scripts/` (86 counting `scripts/interop/`),
 grouped below by what they catch. The
 `Floor` and `CI` columns say whether the script appears in the
 [`AGENTS.md` routine floor](../../AGENTS.md) and in
@@ -53,18 +53,22 @@ counting method both numbers come from.
 
 | Script | What it catches | Floor | CI |
 | --- | --- | --- | --- |
+| `scripts/check-comment-hygiene.py` | Fails closed on planning provenance in source comments: a plan number, a work-package id, a `plans/` tree path, or a plan section mark, in a Rust comment or a `check-*` script header. `ADR NNNN`, `Proposal N`, `RFC N` and `specs/` citations stay allowed. Byte-pinned guard files are exempt by path, listed explicitly in the checker so widening the exemption is a visible diff. `--self-test` proves the accept, reject, string-literal, allowlist and pinned-file arms. | yes | yes |
+| `scripts/check-skill-claims.py` | Fails closed on a false skill claim: every backticked repository path must exist, `active_plan`/`next_executable_plan` are refused as cached registry state, and every skill carries `name` + `description` frontmatter that matches its directory. Templates (placeholder brackets, globs, `NNN`/`YYYY` markers) are recognised and skipped. `--self-test` proves the accept, missing-path, state-mirror, frontmatter and template arms. | yes | no |
 | `scripts/check-current-pin-ntcp2-runner.py` | Fail-closed source guard for the network-ID-2 loopback profile, pristine current-pin library build, post-baseline stage allowlist, and sanitized helper evidence. `--self-test` mutation-checks profile, network-ID, observer, baseline, and identity-hash rules. | no | no |
 | `scripts/check-dependency-direction.sh` | Crate-layer DAG violations, including the runtime-neutral SU3 verifier layer and its NetDB consumer. Uses `cargo metadata` piped to a Python 3 JSON reader with an explicit allowlist map. | yes | yes |
+| `scripts/check-doc-paths.py` | Fails closed when `AGENTS.md`, `README.md`, `CONTRIBUTING.md` or a `docs/architecture/*.md` deep-dive names a backticked `scripts/`, `crates/`, `tools/` or `.opencode/` path that does not exist. Strips `:line` citation suffixes, skips globs and placeholders, and exempts a line that states the path is absent (a fixed marker list, so widening it is a visible diff). `--self-test` proves the missing-path arm, the citation normalisation, the skip rules and the absence exemption, plus a no-false-positive control. | yes | no |
 | `scripts/check-managed-app-gateway-boundary.py` | Plan 355 static guard for trusted-only authorization, exact private SAM/I2CP seam use, canonical SAM address-book injection, disabled listener fallback, and daemon-only app-proto ownership. | yes | yes |
 | `scripts/check-managed-app-manager-boundary.py` | Plan 368 static guard for one-way protocol ownership (daemon-only consumer), contract-crate runtime/OS purity, no host socket/listener/loopback path in the bridge, no admin/package/config/process vocabulary, unrepresentable `control_scoped`, no application-declaration authority input, bounded accounting, and session-local stream isolation. Normalises `use` trees so grouped imports cannot evade it. | yes | yes |
 | `scripts/check-managed-app-process-boundary.py` | Plans 369/383 static guard for **which process execs what**. Rule 1 pins the three blessed spawn sites (daemon→manager, appd→apphost, apphost→application); rule 1b requires `current_exe()` sibling resolution for the two distribution-owned edges and forbids shell launch and `PATH` lookup; rule 2 forbids production code naming or depending on the fixture; rule 3 requires the shipped manager to refuse argv and use the persistent policy catalog; rule 4 keeps the manager test seam definition-shaped, failing closed on any production caller. Strips comments and `#[cfg(test)]` regions before scanning, so test-only qualification can exercise the real catalog without adding a production fixture edge. `--self-test` applies each mutation in memory and requires rejection, with negative controls. | yes | yes |
 | `scripts/check-managed-app-package-boundary.py` | Plan 382 package trust-zone guard: confines package code to the app protocol contract and rejects router/runtime, network, process execution, and launch-authority seams. `--self-test` proves each source/dependency rule with in-memory mutations and positive controls. | yes | yes |
 | `scripts/check-managed-app-policy-boundary.py` | Plan 383 policy/CLI/appd guard: constrains the app-state/appctl dependencies and keeps `LaunchAuthority` construction in appd, verifies persistent-catalog wiring, and checks the daemon's state-root handoff. `--self-test` proves the seam rules with source mutations. | yes | yes |
 | `scripts/check-managed-app-secured-sandbox.py` | Plan 407 guard for static ELF refusal, hard resource ceilings, Landlock ABI v3 hard enforcement, no-new-privileges, seccomp default-kill policy, and sandbox-before-ready-before-exec ordering. `--self-test` requires six enforcement-bypass mutations to fail. | yes | yes |
+| `scripts/check-plan476-gate-binding.py` | Plan 476 guard that the guarded per-host executor stays bound to the Plan 495 gate: compares the Rust export's phase vocabulary with the Python receipt contract element by element, scans the daemon's receipt **writer** so the artifact that lands on disk is count-only, resolves which file the executor's gate was loaded from (a local stub is not the Plan 495 checker), requires the gate to be evaluated before the only spawn site in source order, forbids the executor from carrying an `i2pr-defect` literal, requires neither the simulator nor the executor to be able to reach out over a socket, checks every option the operator procedure publishes against the executor's parser, and requires the routine floor to run this checker **as a command** rather than as a comment. `--self-test` gives every one of its ten rules a negative probe that exercises the rule function itself. | yes | yes |
 | `scripts/check-portable-service-tunnel-api.py` | Reviewed source declaration snapshot for the reusable service-tunnel public API; signature and semver review remains required for changes. | yes | yes |
 | `scripts/check-license-metadata.py` | Plan 379 repository license-metadata drift guard. Asserts the MIT `LICENSE` shape, the root `[workspace.package] license`, and that **every** member manifest inherits or names MIT — then cross-checks the resolved `cargo metadata` values, so a `[workspace.package]` key nobody inherits cannot read as a declaration again. Also rejects any member `license-file` (a second, disagreeing source of truth) and keeps the README's clean-room/provenance clause. Regex-parsed rather than `tomllib` so it runs on macOS system Python; `--self-test` gives every rule a rejected mutation plus accepted controls for the strict direction. | yes | yes |
 | `scripts/check-portable-service-tunnel-consumer.sh` | Plan 351 standalone Git-pinned consumer proof: compiles/tests the public-only fixture outside the workspace and checks its resolved dependency graph. | yes | yes |
-| `scripts/check-runtime-boundaries.sh` | Grep-based audit: unbounded channels, wall-clock sleeps, raw `JoinHandle`s, ownerless `tokio::spawn`, `async fn` in transport contracts, Tokio deps in wrong crates, `std::net`/`std::fs` in transport, `i2pr-testkit` referenced by a production crate. **Plan 362** adds (a) an `i2pr-api` section — 7 source rules (`tokio::`, `async fn`/`async_trait`, socket types, `std::fs`/`OpenOptions`/`File::`, unbounded channels, `JoinHandle`, `spawn(`) plus a manifest rule banning `i2pr-daemon\|runtime\|testkit\|console\|service-tunnels` — and (b) **brace normalisation**: a Python pass blanks comment bodies and literal contents, rewrites every `use` tree into flat leaves, and then re-applies the *same* alternations to the normalised text, so a grouped `use std::{fs, net};` is detected exactly like a flat import. The normalised scan is **additional** to the raw greps, which are untouched. It fails closed on unparseable `use` syntax. Positive controls cover grouped, nested, multi-line and glob groups. `std::net` address *values* remain permitted for `i2pr-api` (Plan 345 precedent). | yes | yes |
+| `scripts/check-runtime-boundaries.sh` | Grep-based audit: unbounded channels, wall-clock sleeps, raw `JoinHandle`s, ownerless `tokio::spawn`, `async fn` in transport contracts, Tokio deps in wrong crates, `std::net`/`std::fs` in transport, `i2pr-testkit` referenced by a production crate. **Plan 362** adds (a) an `i2pr-api` section — 7 source rules (`tokio::`, `async fn`/`async_trait`, socket types, `std::fs`/`OpenOptions`/`File::`, unbounded channels, `JoinHandle`, `spawn(`) plus a manifest rule banning `i2pr-daemon\|runtime\|testkit\|console\|service-tunnels` — and (b) **brace normalisation**: a Python pass blanks comment bodies and literal contents, rewrites every `use` tree into flat leaves, and then re-applies the *same* alternations to the normalised text, so a grouped `use std::{fs, net};` is detected exactly like a flat import. The normalised scan is **additional** to the raw greps, which are untouched. It fails closed on unparseable `use` syntax. Positive controls cover grouped, nested, multi-line and glob groups. `std::net` address *values* remain permitted for `i2pr-api` (Plan 345 precedent). **Plan 497** adds an `i2pr-netdb` section — **12 source rules** (`tokio::`, `async fn`/`async_trait`/`async move`/`async {`/`Future<`, the socket types, the `std::net` **module**, `std::fs`/`OpenOptions`/`File::`/`std::path`/`PathBuf`, `std::process`/`Command::new`, `std::thread`/`thread::sleep`, `std::time::Instant`/`std::time::SystemTime`/`Instant::now`/`SystemTime::now`, unbounded channels, `JoinHandle`, `spawn(`, and `insert_unchecked`) plus **two manifest rules** — no Tokio dependency, and no dependency on the persistence, transport, runtime, client, console, tunnel, service-tunnel, I2PControl or testkit crates. The rule set keys on the **module**, not on the address type: `std::net` is the forbidden spelling and `core::net` is the permitted one, because the crate parses peer addresses with `core::net::IpAddr`; `std::time::Duration` stays legal because it is a value, not a clock read. The section carries **16 positive controls** — one per rule category, plus four grouped-import controls (grouped `std::{fs, net}`, grouped `tokio`, a nested group, and a multi-line group) — and a **negative control** over the crate's legitimate surface (`core::net::IpAddr`, `std::collections::BTreeMap`, `std::sync::{Arc, Mutex}`, `std::time::Duration`). A separate completeness check fails closed when a rule category has no positive control of its own, so a category cannot be added without a proof that it fires. The plan **raised** this script's floors rather than relaxing them: the positive-control floor `len(CONTROL) < 14` became `len(CONTROL) < 30`, and the raw-scan floor `raw_scans < 17` became `raw_scans < 23`. This closes Plan 488 finding F1 — the crate was previously unpoliced by this script. **Plan 501** replaces the transport crates' raw grep with a **normalised transport section** — **7 source rules** (`tokio::`, `async fn`/`async_trait`, the socket types, the DNS resolver `ToSocketAddrs`/`to_socket_addrs`, `std::fs`/`OpenOptions`/`File::`, the bare/globbed `std::net` module, and the `std::net` import allow-set) scanned over `i2pr-transport`, `i2pr-transport-ntcp2` and `i2pr-transport-ssu2`. The removed grep keyed on the literal `std::net`, so it was **fail-open** for the grouped forms that hide the module path (`use std::{fs, net};`, `use std::{net::ToSocketAddrs};`) and **over-broad** for the legitimate `use std::net::IpAddr;` — the rule could not be satisfied by writing the import the obvious way. The new rule is **socket-keyed**, with an explicit **four-type address-value allow-set** (`IpAddr`, `SocketAddr`, `Ipv4Addr`, `Ipv6Addr`) in the console's shape: a socket type, the resolver, the bare module and a glob stay forbidden, and an allow-set entry may never name a socket. The section carries **9 positive controls** — one per rule category, plus the two grouped socket-import shapes — and two **negative controls** (the legitimate grouped *and* ungrouped address imports; a forbidden construct named only in a comment or a `#[cfg(test)]` literal). It also **raises** this script's floors rather than relaxing them: the positive-control floor `len(CONTROL) < 30` becomes `len(CONTROL) < 39`, and the raw-scan floor `raw_scans < 23` becomes `raw_scans < 22` because exactly one raw scan was *replaced* — the section's presence is asserted **structurally**, from the set of targets actually scanned, so it cannot be dropped silently. Every printed rule count is now **derived** from its rule set, so the `i2pr-api` line that claimed "8 rules" while carrying seven can no longer drift. **Plan 563 activates the Tokio manifest rule, which had no reachable failure path**: it was keyed on `^tokio[[:space:]]*=`, a form this workspace never writes, so it could not match a single manifest. It now enumerates members from `cargo metadata --no-deps` — which covers `tools/i2pr-interop` and a renamed crate, neither of which the old `crates/*` glob could see — detects `tokio.workspace = true`, `tokio = ...`, `tokio = { ... }` and an aliased `tokio-app` (through the dependency's real package name plus its `rename`), and compares the holder set for **equality** against a per-manifest table with a recorded rationale: `i2pr-runtime`, `i2pr-testkit`, `i2pr-daemon`, `i2pr-appd`, `i2pr-apphost`, `i2pr-app-fixture`, `i2pr-app-sdk` (optional caller-owned `tokio-adapter`; the SDK owns no runtime) and `i2pr-interop`. An unlisted holder fails and a stale entry fails, so the table cannot drift in either direction; this is **activation, not relaxation**. The `i2pr-app-proto`/`i2pr-app-manager-proto` runtime/OS-backend rule moved from the same dead TOML spelling to the same metadata enumeration. The self-literal anchor list is replaced by **executed** anchors: each rule pattern must match a forbidden construct, and only failure messages are checked as text. `--self-test` runs that control set plus nine Tokio table arms (dotted, plain, inline-table, dev-dependency, aliased, feature-name, comment, approved set, stale entry). | yes | yes |
 | `scripts/check-console-boundaries.sh` | Router-console boundary guard (Plan 356): rule 1 manifest purity, rule 2 source purity, rule 3 daemon EggServe adapter, rule 4 no `eepsite` tree, rule 5 self-contained assets, rule 6 single HTTP substrate, rule 7 dependency-map covers every member, rule 6b Plan 358 local principal. **Rule 2 (Plan 366) was repaired and is now load-bearing.** It previously ran one `awk` whose `in_tests` flag was set on the first `#[cfg(test)]` and never reset, so it scanned `theme.rs` lines 1–1139 and **nothing else — 12 of 13 console source files were never examined**. It is now a single Python scanner (`console_source_scan`) that (a) normalises `use` trees before matching (Plan 362), (b) scopes each test region to the item it annotates instead of latching it, and (c) enforces a **socket-keyed** ban — `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `Server::bind`, `axum::serve`, `spawn(`, `std::fs`, `fs::`, `tokio::` — plus an **enumerated** allow-set of exactly four `std::net` address values (`IpAddr`, `SocketAddr`, `Ipv4Addr`, `Ipv6Addr`). A bare `use std::net;`, a glob, or the `ToSocketAddrs` resolver stays forbidden. This is *more* enforcement, not less: the old rule rejected 0 socket types because it read nothing after `theme.rs:1139`, and its blanket `std::net` ban was unsatisfiable for a correct console. A zero-file scan fails rather than passing. `--trace` prints the per-file `production_lines_scanned` proof; `--self-test` drives the same scanner over fixture trees (every forbidden category probed in all 13 files, positive controls for the allow-set, allow-set-widening negatives, zero-file and fail-closed checks) rather than re-implementing the rule. | yes | yes |
 | `scripts/check-console-browser-security.sh` | Plan 357 strengthening guard for the browser boundary: exact `Host` authority, Origin validation on unsafe methods, `HttpOnly`/`SameSite=Strict` session cookies, CSRF, and a centralized no-`unsafe-inline` CSP. Where a rule cannot be expressed as a grep, the named test must exist and be present in the suite. | yes | yes |
 | `scripts/check-config-secret-hygiene.sh` | Plan 352 guard for two pre-existing config-secret leak paths. Inverted from "assert the hazard is present" to "assert the fixed state", so reverting the fix fails here: no secret content in `RedactedTomlError` output, and a password-bearing config is refused when group/world-readable. | yes | **no** |
@@ -84,8 +88,10 @@ counting method both numbers come from.
 | `scripts/check-floodfill-type5-serve.sh` | Plan 350 guard for the floodfill's servable record types. The bug it prevents is silent and data-only: `database_store_for_answer` and `lookup_body` each need a type-5 arm, and omitting either stores records nobody can fetch. | yes | **no** |
 | `scripts/check-ntcp2-interoperability.sh` | Plan 099 NTCP2 interoperability static boundary check, enforcing the durable invariants the retained development interop surface relies on. It enforces **no** behaviour and does not make NTCP2 an advertised transport. | yes | yes |
 | `scripts/check-tooling-inventory.py` | **Plan 372.** Derives every published inventory figure in this document from the tree — floor-step counts, `check-*` files, `ci.yml` invocations, workspace members, `rust-version`, the MSRV toolchain, fuzz targets, and the root `tests/` `.rs` count — and **fails closed** when one stops matching. Rule 3 requires every `check-*` script to have a row here, so adding a guard without documenting it is a failure. `--self-test` proves each rule rejects the violation it claims to detect. | yes | yes |
+| `scripts/check-packaging-boundary.py` | **Plan 555.** Guards the shipped install surface: `packaging/i2pr.toml.example` must parse with the daemon's own loader and must bind every listener to a literal loopback address with every listener disabled; `packaging/i2pr.service` must start an absolute binary with `--config`, carry a start limit so a configuration error is not hidden behind a restart loop, and keep its hardening keys; no packaging file may contain secret material; and `docs/operations/install-and-upgrade.md` must keep its pre-flight, health and uninstall obligations. `--self-test` is 7/7, so each rule has a negative control. | yes | yes |
+| `scripts/check-plan-registry-drift.py` | **Plan 556.** Makes three things agree: `plans/registry.md`, the closure tree under `plans/closure/`, and the advertised set in `specs/support.toml`. A registry row that says `open`/`registered` while its closure record exists fails; an advertised surface with no closure-backed evidence fails; a `support.toml` row with no surface record fails. It **fired on Plans 553 and 554** before their rows were moved, which is the guard's own negative control — the drift was real. 13 unittests in `tests/planning/test_plan_registry_drift.py`. | yes | yes |
 | `scripts/check-service-tunnel-boundaries.sh` | Plan 180 M10 runtime-neutral invariants: no Tokio/sockets in `i2pr-service-tunnels`, no Garlic/I2NP construction, single shared `run_stream_pump`, no unbounded Tokio channels, exactly one `register_service_tunnel_manager` entry point. **Plans 349–350** add positive-controlled bans on runtime/I/O ownership and all direct workspace-crate dependencies. **Rules 9–11 (Plan 343)**: the outproxy policy/route-owner pair (`i2pr-service-tunnels/src/outproxy.rs` + `i2pr-daemon/src/outproxy_route.rs`) must both exist; neither may name a clearnet socket type, resolver, or TLS-to-clearnet client (`TcpStream\|TcpListener\|UdpSocket\|to_socket_addrs\|lookup_host\|TcpSocket\|openssl\|native_tls\|reqwest\|hyper`) — `std::net::IpAddr` is deliberately *not* matched, because parsing an address is how the target grammar refuses IP literals; neither may load a plugin or spawn a process (`libloading\|dlopen\|Library::new\|Command::new\|std::process`). **Rule 10 is a positive control** requiring a local listener reference in `service_tunnels_http.rs`. | yes | yes |
-| `scripts/check-m11-transit-boundaries.sh` | Plan 264/265 M11 transit runtime-neutrality and static boundary invariants. | yes | yes |
+| `scripts/check-m11-transit-boundaries.sh` | Plan 264/265 M11 transit runtime-neutrality and static boundary invariants. **Plan 502** strengthens rule 10 from two text searches into a rule that guards the **installed** transit owner: the production `lib.rs` must dispatch the inbound path through `transit_composition::dispatch_transit_inbound` and must reach neither owner entry point (`handle_inbound`, `controlled_transit_disabled_probe`) directly; the composition module owns the construction entry point and keeps the disabled probe as the no-owner fallback. The old rule accepted a live owner sitting beside a discarded probe call — the *vestigial* shape — and the amendment rejects it, which is proved by a control that runs the pre-Plan-502 text search against the same fixture and requires it to still accept it. **Plan 502 also fixes a fail-open in the script's own production scan**: the tree every pre-existing rule scanned was built by stripping each source file from its first `#[cfg(test)]` to EOF, and `crates/i2pr-daemon/src/lib.rs` declares a test-only module at line 14 — so 58 158 production lines across the daemon (96 % of `lib.rs`, 98 % of `service_product.rs`) were invisible to all seven pre-existing rules. The scan now uses a **scoped** per-item strip (the Plan 366 house fix), with a latching control that fails if the blunt convention is substituted. `--self-test` runs the controls alone and is tree-independent. | yes | yes |
 | `scripts/check-m12-floodfill-boundaries.sh` | M12 floodfill runtime-neutrality: `i2pr-netdb` must not import `i2pr-daemon`/`i2pr-runtime` effects, no `tokio::`/`std::{net,fs}::`/sockets/`JoinHandle`/`tokio::spawn` under `crates/i2pr-netdb/src`, and the type-5 floor is asserted positively. **Plan 364** replaced the stale Plan 281 "type 5 is deferred" grep — which legitimately matched once Plans 332/333/334 populated type-5 NetDB storage, and which made the script exit 1 — with 9 positive assertions traced to the Plans 332/333/334/346 closure records. Do not weaken the script and do not remove type-5 from NetDB to make it pass. | yes | yes |
 | `scripts/check-m11-per-epoch-composition.sh` | Plan 264 §work-package-A per-epoch fresh-mesh composition gate, extended by Plan 265 into the fixed-budget opportunity-qualified closure composer (three frozen scenario families, exactly eight retained fresh-mesh attempts). | yes | **no** |
 | `scripts/check-service-anonymity-boundaries.sh` | Plan 307 service-boundary matrix and leak regression checker: rejects `i2pr/<version>`-style product sentinels (`Proxy-Agent: i2pr`, `DEFAULT_QUIT_REASON`, product/build/router/transport/hostname/IP/path/destination-alias/raw-error sentinels) across the service-tunnel HTTP/SOCKS/IRC source set. | yes | **no** |
@@ -124,16 +130,19 @@ licence to add the forbidden edge, and none was absorbed by relaxing a rule.
    enumerated four-type address-value allow-set. The console crate is
    **unchanged**; only the enforcement was repaired.
 
-3. **The transport `std::net` ban is already evaded** (medium, **OPEN**). The
-   transport rules forbid the string `std::net`, but
+3. ~~**The transport `std::net` ban is already evaded**~~ — **CLOSED by Plan
+   501.** The transport rules forbade the string `std::net`, but
    `crates/i2pr-transport-ntcp2/src/address.rs:9`,
    `crates/i2pr-transport-ssu2/src/address.rs:21`, `block.rs:20`,
    `state_machine.rs:20` and `token.rs:16` import `std::net::IpAddr` /
-   `std::net::SocketAddr` through a grouped `use`. Plan 362 deliberately did
-   **not** extend the normalised scan to the transport crates, and Plan 366 kept
-   that boundary in scope: doing so would fail the floor on a rule whose intent
-   ("no sockets") differs from its literal text. Resolving it needs a
-   transport-scoped plan, not a tooling fix.
+   `std::net::SocketAddr` through a grouped `use`. The transport crates now
+   join the **normalised** scan, with a **socket-keyed** rule and an explicit
+   four-type address-value allow-set, exactly as Plan 366 settled the console.
+   The old raw grep is **removed**, not supplemented: it was fail-open for the
+   grouped forms that hide the module path and over-broad for the legitimate
+   ungrouped `use std::net::IpAddr;`. **No file under `crates/` changed** —
+   the three crates were already clean, and the rule gets stronger (it adds
+   `async fn`/`async_trait` and the DNS resolver) rather than weaker.
 
 A fourth, benign observation: `crates/i2pr-api/src/sam/limits.rs:178,206` name
 `tokio::` in comments only. That is why the normalised scan masks comment bodies
@@ -174,6 +183,21 @@ evidence key.
 | `scripts/check-http-anonymity-evidence.sh` | anonymity | Thin bash wrapper that resolves the evidence root (default `target/interop/anonymity/http-profile-evidence`) and delegates to the Python checker. | **no** | **no** |
 | `scripts/check-http-anonymity-evidence.py` | anonymity | HTTP anonymity profile evidence integrity; takes repo root + evidence root. Invoked by the wrapper above, and runnable directly. | **no** | **no** |
 | `scripts/check-streaming-fingerprint-evidence.sh` | anonymity | Validates a Plan 312 Streaming-fingerprint evidence directory (takes the evidence dir as its single argument; parses CSV rows). | **no** | **no** |
+| `scripts/check-public-join-r1-evidence.sh` | public join | Sanitized public-join R1 evidence: requires `tier=R1`, the ignore gate, one established session, one correlated lookup, a `DatabaseStore` or `DatabaseSearchReply`, an 8-character lowercase peer-hash prefix, and at least two reseed sources. Rejects a URL, a 64-hex hash, and `caps=f`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-r2-evidence.sh` | public join | Sanitized public-join R2-public evidence: requires `tier=R2-public`, the ignore gate, a correlated DeliveryStatus, address class `globally-routable`, the address as sha256, and reachability held across one observation TTL. Rejects an R2-LAN tier, an address literal, and capability letters `f`, `R`, and `C`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-membership-evidence.sh` | public join | Sanitized public-join membership evidence: requires `tier=join`, the ignore gate, at least 50 netdb routers and 5 floodfills, one established session, an 8-character lowercase peer-hash prefix, and a `DatabaseLookup` handed to that session before shutdown. Accepts `lookup_reply` of `none`, `DatabaseStore`, or `DatabaseSearchReply`. Rejects a file that marks a confirmed address, a self-store, a correlated self-lookup, a DeliveryStatus, a peer test, or sessions after shutdown as required, and rejects a 64-hex hash, a URL, and `caps=f`. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-peer-answer-evidence.sh` | public join | Sanitized public-join peer-answer evidence: requires `tier=peer-answer`, `external_ipv4_set=1`, an external handshake host, `peer_accepted=1` with `lookup_reply` of `DatabaseStore` or `DatabaseSearchReply` or `lookup_acked=1`, an 8-character lowercase peer-hash prefix, and graceful shutdown without a retransmit-schedule exhaustion. Rejects `ssu2_outbound_dial_established` as acceptance, local-established substitution, a published LAN host, a hardcoded peer, `caps=f`, R1 or R2-public measurement flags, a 64-hex hash, a URL, and LAN host tokens. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-publish-evidence.sh` | public join | Sanitized public-join publish evidence (Plan 577): requires `peer_scope=public`, `peer_test_confirmed=1`, `published_host_is_external=1`, `published_lan_host=0`, `store_attempted=1`, and an 8-character lowercase `floodfill_prefix`. Rejects loopback or private-LAN scope, a published LAN host or `192.168.182.143`, SessionConfirmed-only fixtures, Plan 576 lookup-reply fixtures without confirmation and store, a 64-hex hash, a URL, and LAN host tokens. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-either-transport-evidence.sh` | public join | Sanitized either-transport peer-answer evidence (Plan 582): requires `tier=either-transport-peer-answer`, `ssu2_peer_scope=public` and `ntcp2_peer_scope=public`, `ssu2_peer_accepted=1` and `ntcp2_peer_accepted=1`, distinct non-zero `ssu2_lookup_message_id` and `ntcp2_lookup_message_id`, 8-character lowercase prefixes per family, each family with `DatabaseStore`, `DatabaseSearchReply`, or `lookup_acked=1`, `ntcp2_published=0`, and `published_lan_host=0`. Rejects handshake-only, single-family, loopback or private-LAN scope, LAN-published NTCP2, a 64-hex hash, a URL, and `192.168.0.0/16`, `10.0.0.0/8`, and `127.0.0.0/8` tokens. Reads only the evidence file. | no | no |
+| `scripts/check-public-join-ntcp2-first-evidence.sh` | public join | Sanitized NTCP2-first lookup evidence: requires `tier=ntcp2-first`, `lookup_transport=ntcp2`, a public 8-character peer prefix, a non-zero message id, `DatabaseStore`, `DatabaseSearchReply`, or `lookup_acked=1`, and clean shutdown. `ntcp2_only_routers`, when present, is a decimal diagnostic and may be 0. A peer that also publishes SSU2 is a pass. Rejects an SSU2 lookup while an NTCP2 session is present, handshake-only acceptance, a LAN host, `caps=f`, a 64-hex hash, and a URL. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-inbound-evidence.sh` | public join | Sanitized inbound NTCP2 evidence: requires `direction=inbound`, `noise_authenticated=1`, a counted I2NP type, an 8-character public peer prefix, `accepting=1`, and `before_shutdown=1`. Rejects outbound, drain-only, handshake-only, LAN, and `caps=f` fixtures. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-exploratory-evidence.sh` | public join | Sanitized exploratory-tunnel evidence: requires `transport=ntcp2`, `tunnel_installed=1`, a public 8-character first-hop prefix, and `exploration_default=0`. Rejects an SSU2 first hop and a refused build counted as success. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-integration-evidence.sh` | public join | Sanitized integration evidence: requires `tier=ntcp2-integration`, `starts=2`, one 8-character `router_prefix`, `cache_reloaded=1`, `new_floodfills` at least 3 with `baseline_excluded=1`, `exploratory_tunnel=1`, `exploration_default=0`, posture bits off, and at least three distinct `floodfill_prefix` lines. Rejects a single start, two prefixes, zero growth, baseline inclusion, a LAN token, a full hash, a URL, and `caps=f`. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-leaseset-evidence.sh` | public join | Sanitized LeaseSet2 evidence: requires a tunneled NTCP2 store and a fetch from a different floodfill, with listeners and floodfill participation off. Rejects a direct store and equal floodfill prefixes. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-indexer-page-evidence.sh` | public join | Sanitized indexer-page evidence: requires `integration_gate=1`, one retrieved hosts page from `notbob` or `i2p-projekt`, HTTP 200, at least one entry, an NTCP2 first hop, and an 8-character destination prefix. Rejects a missed gate, a missed page, an SSU2 hop, a URL, a full hash, `caps=f`, and a LAN token. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-stream-evidence.sh` | public join | Sanitized streaming-probe evidence: requires lookup, SYN, SYN-ACK, and one ACKed payload on an NTCP2 first hop, to a destination that is not local and not hardcoded. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-transit-ntcp2-evidence.sh` | public join | Sanitized inbound NTCP2 transit evidence: requires `direction=inbound`, `transport=ntcp2`, `build_accepted=1`, `tunnel_data_forwarded=1`, an 8-character creator prefix, and `participation_default=0`. Rejects a creator-side build, an SSU2 build, a refused build, `caps=f`, and a LAN peer. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-ntcp2-transit-evidence.sh` | public join | Sanitized inbound transit evidence: requires an accepted unsolicited NTCP2 build and one forwarded TunnelData cell, with participation still default-off and caps unchanged. Rejects a build this router created and an SSU2 arrival. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 
 ### Source-lock and planning hygiene
 
@@ -193,6 +217,16 @@ evidence key.
 | --- | --- |
 | `scripts/fuzz-smoke.sh` | Opt-in smoke run of **all 25 fuzz targets** for 32 iterations each at seed=1 (`-runs=32 -seed=1`). Requires `cargo-fuzz` + nightly. Disables LeakSanitizer (`LSAN_OPTIONS=detect_leaks=0`) for managed environments. |
 | `scripts/run-java-source-lock-tests.sh` | Java source-lock test driver. Fails closed unless `I2PR_M6_JAVA_SOURCE_ROOT` names a Git checkout at the exact Java I2P 2.13.0 pin `9134f808337b401e8e53c73734c81fab04280c9d`. Driven by `scripts/check-java-source-lock-gating.sh`. |
+
+### Tracked non-`check-*` scripts
+
+These are guards in the routine floor and in `ci.yml`, but they are not named
+`check-*` and are therefore not counted by the `check-*` inventory rules.
+
+| Script | Posture |
+| --- | --- |
+| `scripts/plan449-ssu2-preflight.py` | Plan 449's offline host-inventory preflight for an authorized two-host SSU2 pair. Fails closed with a named reason; never starts a router and never prints host addresses, interface names, data paths or router identities. Floor: yes. CI: yes. |
+| `scripts/plan495-peer-eligibility.py` | Plan 495's external-qualification gate checker. Evaluates a candidate lab RouterInfo against the pinned i2pd and Java I2P admission, dial and selection predicates; validates the tier ladder, the outcome taxonomy and the peer-state hygiene record; runs the deliberate-withholding control; and proves over its own AST that it opens no socket and starts no process. Floor: yes. CI: yes. |
 
 ### Pruned / historical (not on disk)
 
@@ -281,14 +315,15 @@ Count the rows in *Boundary checkers*, *Fixture and vector checkers*,
 whose `Floor` / `CI` column reads `yes`. This is the convention the
 **gap lists** below use.
 
-Recomputed 2026-10-10 (Plans 410/411 added two tracked scripts, one a checker):
+Recomputed 2026-12-05 (Plans 555/556 added two checkers, a packaging guard and a
+registry-drift guard, to the floor and to `ci.yml`):
 
 | Figure | Method A | Method B |
 | --- | ---: | ---: |
-| Floor steps invoking a checker | 54 | 51 rows marked `Floor: yes` |
-| Total routine-floor steps | 65 | — |
-| Checkers executed by `ci.yml` | 40 | 43 rows marked `CI: yes` |
-| `check-*` files on disk | 64 (67 with `scripts/interop/`) | 67 checker rows |
+| Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
+| Total routine-floor steps | 74 | — |
+| Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
+| `check-*` files on disk | 85 (88 with `scripts/interop/`) | 79 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.
@@ -322,11 +357,12 @@ in the floor, which is the A3 finding this section now records — and
 because Plan 367 added their `tests/planning/` companions. The m12 row
 also moved from `**no**`/`**no**` to `yes`/`yes` in Plan 364.
 
-**In the floor but not in `ci.yml` (12):**
+**In the floor but not in `ci.yml` (13):**
 (the previous "(4)" list was itself stale — it omitted `check-service-tunnel-boundaries.sh`, which *is* in `ci.yml`, and seven floor checkers that never were)
 
 - `bash scripts/check-adr-number-uniqueness.py` (Plan 361)
 - `bash scripts/check-config-secret-hygiene.sh`
+- `python3 scripts/check-doc-paths.py`
 - `bash scripts/check-els2-live-lane-evidence.sh` (Plan 381)
 - `bash scripts/check-els2-type11-transcript-boundary.sh`
 - `bash scripts/check-encrypted-service-consumer-caller.sh`
@@ -487,7 +523,7 @@ real driver scripts and its matching evidence checker.
 | `tests/integration/ntcp2/` | `manifest.toml` + Python `harness/` (23 modules, incl. `test_execution_lane.py`); subtrees `config/`, `evidence/`, `evidence-receipts/`, `mixed-scenarios/`, `qualification/`, `reference-drivers/`, `reference-observation-qualification/`, `reference-scenarios/`, `scenarios/` | `check-ntcp2-interoperability.sh`, `check-constrained-host-lane-boundary.sh`, `check-rootless-interop-boundary.sh`, `check-multipass-interop-boundary.sh`, `interop/check-p243-host-qualified.sh` | `ntcp2-interop-ubuntu.yml`, `ntcp2-interop-rootless.yml`, `ntcp2-interop-host-loopback-development.yml` |
 | `tests/integration/sam/` | `run-independent.sh`, `run-java-368.sh`, `run-i2pd-368-diagnostic.sh` (plus `clients/build.sh`, `reference/`, `clients/`, `evidence.md`, `README.md`) | `check-sam-acceptance-evidence.sh`, `check-sam368-java-evidence.sh`, `check-sam368-i2pd-evidence.sh` | `sam-external.yml` |
 | `tests/integration/service-tunnels/` | `run-independent.sh`, `run-plan213-generic.sh`, `run-plan214-applications.sh`, `test-plan215-tunnels-conf.sh`, `hold_sam_session.py` (plus `clients/`, `fixtures/`) | `check-service-tunnel-acceptance-evidence.sh`, `check-service-tunnel-boundaries.sh` | `service-tunnels-external.yml` |
-| `tests/integration/ssu2/` | `run-independent.sh`, `plan449-operator-preflight.md` | `check-ssu2-acceptance-evidence.sh`; root-level `scripts/plan449-ssu2-preflight.py --self-test` is a local-only host-inventory validator | `ssu2-external.yml` |
+| `tests/integration/ssu2/` | `run-independent.sh`, `plan449-operator-preflight.md`, `plan495-eligibility-fixtures/` (18 deterministic lab-RouterInfo, peer-config, evidence and hygiene fixtures) | `check-ssu2-acceptance-evidence.sh`; root-level `scripts/plan449-ssu2-preflight.py --self-test` is a local-only host-inventory validator; `scripts/plan495-peer-eligibility.py --self-test` is the Plan 495 peer-eligibility gate checker | `ssu2-external.yml` |
 
 `tests/integration/ntcp2/harness/test_execution_lane.py` is also run in
 routine CI (`ci.yml`, Linux) via
@@ -888,7 +924,7 @@ formality:
 
 ## Skills inventory
 
-Six skill bundles ship under `.opencode/skills/`. `.agents/skills` is a
+Four skill bundles ship under `.opencode/skills/`. `.agents/skills` is a
 **symlink to `../.opencode/skills`** — the same directory, not a second
 copy. There is no separate `.skills/` directory, and the historical
 references to `.codex/` are stale.
@@ -898,9 +934,7 @@ references to `.codex/` are stale.
 | `i2pr-architecture` | active | ADR/plan navigation, per-crate deep-dive ownership, doc-vs-source audits |
 | `i2pr-local-dev` | active | the local product path — destinations/garlic/LeaseSet2/Streaming, SAM 3.1, SSU2, I2CP, service tunnels |
 | `i2pr-planning` | active | registering plans, closure records, `registry.md`, subsystem roadmaps, unblock audit |
-| `i2pr-ntcp2-interop` | **historical / read-only** | archaeology over the closed Plan 038–100 NTCP2 lane; never for routine work |
-| `i2pr-rootless-sandbox` | **historical / read-only** | the closed Plan 046 rootless lane |
-| `i2pr-multipass-recovery` | **historical / read-only** | the closed Plan 048–053 Multipass lane |
+| `i2pr-historical-lanes` | **historical / read-only** | archaeology over the closed Plan 038–100 NTCP2, Plan 046 rootless, and Plan 048–053 Multipass lanes; never for routine work |
 
 Load the matching skill before touching a lane; the skills are the
 source of truth for harness detail.
@@ -908,8 +942,8 @@ source of truth for harness detail.
 ## `tools/`
 
 - `tools/i2pr-interop/` — the non-production interop launcher crate
-  (`Cargo.toml` + `src/`). It is the 20th workspace member and is
-  `publish = false`; no production crate may depend on it.
+  (`Cargo.toml` + `src/`). It is a workspace member (`publish = false`), and it
+  is the only member outside `crates/`; no production crate may depend on it.
 - `tools/generate-els2-independent-fixture.py` — independent
   EncryptedLeaseSet2 fixture producer.
 - `tools/generate-red25519-independent-fixture.py` — independent
@@ -980,66 +1014,29 @@ unwinding panics and no LTO (fast builds over binary size).
 
 ## The routine floor
 
-The `AGENTS.md` handoff floor, cross-checked against disk. **Every entry
-resolves to a script that exists.** `scripts/fuzz-smoke.sh` is opt-in and
-is listed separately in [Opt-in runners](#opt-in-runners-not-in-the-floor-not-in-ci-by-design).
+The floor lives in [`AGENTS.md`](../../AGENTS.md) and is not duplicated here.
+A copy drifts: the one this section used to carry was headed "the `AGENTS.md`
+handoff floor, cross-checked against disk" while its `cargo build` line had
+lost a package and it listed far fewer checkers than the floor actually runs.
+`check-tooling-inventory.py` keeps the two surfaces honest by comparing the
+floor's step counts against the recompute table above, so a step added to the
+floor without a recomputed figure here fails the guard.
 
-```text
-cargo fmt --all --check
-cargo check --locked --workspace --all-targets
-cargo build --locked -p i2pr-app-fixture -p i2pr-apphost -p i2pr-appctl
-cargo test --locked --workspace --all-targets -- --test-threads=1
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
-cargo test --locked --workspace --doc
-bash scripts/check-dependency-direction.sh
-python3 scripts/check-managed-app-gateway-boundary.py
-python3 scripts/check-managed-app-manager-boundary.py
-python3 scripts/check-managed-app-process-boundary.py
-python3 scripts/check-managed-app-process-boundary.py --self-test
-python3 scripts/check-managed-app-secured-sandbox.py
-python3 scripts/check-managed-app-secured-sandbox.py --self-test
-python3 scripts/check-portable-service-tunnel-api.py
-python3 scripts/check-global-plan-number-uniqueness.py
-python3 -m unittest discover -s tests/planning -p 'test_*.py'
-bash scripts/check-runtime-boundaries.sh
-bash scripts/check-service-tunnel-boundaries.sh
-bash scripts/check-fixture-manifest.sh
-bash scripts/check-ntcp2-vectors.sh
-bash scripts/check-ssu2-vectors.sh
-bash scripts/check-i2cp-vectors.sh
-bash scripts/check-ntcp2-interoperability.sh
-bash scripts/check-constrained-host-lane-boundary.sh
-bash scripts/check-m11-transit-boundaries.sh
-bash scripts/check-m11-transit-qualification-evidence.sh
-bash scripts/check-sam-acceptance-evidence.sh
-bash scripts/check-ssu2-acceptance-evidence.sh
-bash scripts/check-i2cp-acceptance-evidence.sh
-bash scripts/check-i2pcontrol-acceptance-evidence.sh
-bash scripts/check-service-tunnel-acceptance-evidence.sh
-bash scripts/check-exploratory-tunnel-evidence.sh
-bash scripts/check-netdb-tunnel-evidence.sh
-bash scripts/check-destination-tunnel-evidence.sh
-bash scripts/check-streaming-tunnel-evidence.sh
-bash scripts/check-m6-mixed-router-acceptance-evidence.sh
-bash scripts/check-m12-floodfill-qualification-evidence.sh --self-test
-python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_execution_lane.py'
-cargo deny check advisories bans sources
-```
+`scripts/fuzz-smoke.sh` is opt-in and is listed separately in
+[Opt-in runners](#opt-in-runners-not-in-the-floor-not-in-ci-by-design).
 
 ### Host limitation: macOS bash 3.2
 
-The four fixture/vector checkers
-(`check-fixture-manifest.sh`, `check-ntcp2-vectors.sh`,
-`check-ssu2-vectors.sh`, `check-i2cp-vectors.sh`) use bash 4
-`declare -A` and `check-java-source-lock-gating.sh` uses bash 4
-`mapfile`. macOS ships bash 3.2, so those five exit early on this host
-with a shell-syntax/`command not found` error. This is a **host
-limitation, not a fixture fault** — the same scripts pass in Linux CI.
-Do not "fix" the scripts to accommodate a local shell; run them under
-bash 4 (e.g. `brew install bash` and invoke with an explicit path) or
+Eight checkers need bash 4: the four fixture/vector checkers and
+`check-streaming-tunnel-evidence.sh` for `declare -A`,
+`check-java-source-lock-gating.sh` and `check-m11-per-epoch-composition.sh`
+for `mapfile`, and `check-service-tunnel-acceptance-evidence.sh` for a
+`<<'PY'` heredoc inside `$( )`. Each declares the requirement at the top of the
+file and exits **2** with a message naming the construct, so on macOS's bash
+3.2 the failure is a named host limitation rather than a parse error near the
+end of the file. The same scripts pass in Linux CI. Do not "fix" the scripts
+to accommodate a local shell; run them under bash 4 (`brew install bash`) or
 rely on CI.
-
 ## Distinctive design choices
 
 1. **Almost no Rust integration test files under `tests/`.** Exactly one

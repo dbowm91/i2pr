@@ -43,7 +43,7 @@ normal-daemon role, or floodfill capability is implemented by this documentation
 
 - The SU3 format marker is `0` at byte 7 (byte 6 is unused and zero); all
   multi-byte fields use network byte order. The fixed header is 40 bytes.
-- Signature type `6` means RSA-SHA512-4096; signature length is 512 bytes.
+- Signature type `6` means RSA-SHA512-4096. The signature is PKCS#1 v1.5 over the raw SHA-512 digest of the header and content, with no DigestInfo prefix. Signature length is 512 bytes.
 - Reseed uses file type `0` (ZIP) and content type `3` (RESEED).
 - Version length and signer-ID length are one-byte fields at bytes 13 and 15;
   the version is at least 16 bytes and the signer ID is UTF-8. Reseed versions
@@ -73,6 +73,8 @@ records.
 - Avoid logging source URLs containing sensitive local configuration or complete peer sets.
 
 A failed source must not cause immediate unbounded retries or fallback to unsigned/plain HTTP material. Source rotation and backoff must be deterministic and bounded.
+
+When reseed is enabled, one HTTPS fetch runs only while the validated store is sparse: the router count is below `netdb.min_router_infos` (default 50) or the floodfill-advertiser count is below `netdb.min_floodfill_advertisers` (default 5). A store that already meets both thresholds does not fetch. A disabled reseed makes no network call. Public reseed URLs are operator configuration; the binary does not ship a URL list. The router count threshold is the configured key, which is higher than i2pd's default of 25. That difference is recorded and is not rewritten here.
 
 ## Required MVP NetDB behavior
 

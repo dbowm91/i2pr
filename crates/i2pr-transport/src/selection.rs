@@ -1,4 +1,4 @@
-//! Deterministic NTCP2/SSU2 transport selection and fallback (Plan 159).
+//! Deterministic NTCP2/SSU2 transport selection and fallback.
 //!
 //! This module extends the runtime-neutral manager/policy layer so NTCP2
 //! and SSU2 candidates are selected through one deterministic policy.
@@ -8,7 +8,7 @@
 //! small [`TransportCandidate`] descriptor below and call
 //! [`select_peer_transport`].
 //!
-//! Selection order (plan §8):
+//! Selection order:
 //!
 //! 1. an existing authenticated usable link to the peer is reused;
 //! 2. candidates must be structurally validated per transport
@@ -26,9 +26,8 @@
 //! those exact candidates are excluded. Transports are excluded only by
 //! explicit per-transport backoff or disablement.
 //!
-//! Normative traceability: `plans/implementation/ssu2/159-m8-ssu2-path-validation-publication-and-transport-selection.md` §§8–9. No sockets, no Tokio,
-//! no async traits; every contract is a concrete struct/enum like the
-//! rest of this crate.
+//! No sockets, no Tokio, no async traits; every contract is a concrete
+//! struct/enum like the rest of this crate.
 
 use crate::types::{AddressFamily, LinkId, TransportKind};
 

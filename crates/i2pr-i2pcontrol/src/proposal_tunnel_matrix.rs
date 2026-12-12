@@ -1,8 +1,8 @@
 //! Canonical Proposal 170 TunnelManager field-by-type ownership census.
 //!
-//! Unlike the frozen Plan 292 option inventory, this matrix is derived from
+//! Unlike the frozen option inventory, this matrix is derived from
 //! the complete canonical wire inventory. `OwnerGap` rows are explicit work
-//! remaining; they must be zero before Plan 323 can close.
+//! remaining; they must be zero before the census is closed.
 
 use crate::{PROPOSAL_TUNNEL_MANAGER_FIELDS, TUNNEL_TYPES};
 
@@ -13,13 +13,13 @@ pub enum ProposalTunnelCellDisposition {
     Apply { owner: &'static str },
     /// Proposal semantics do not apply to this tunnel type.
     NotApplicable { reason: &'static str },
-    /// A deep capability plan owns the field.
+    /// A deeper capability owns the field.
     ///
-    /// Retained as census vocabulary, not as a live disposition. Plan 342
-    /// closed the only two producers in this census — `ProxyList` /
+    /// Retained as census vocabulary, not as a live disposition. The only
+    /// two producers in this census — `ProxyList` /
     /// `UseOutproxyPlugin` / `OutproxyAuth` / `OutproxyUsername` /
-    /// `OutproxyPassword` / `OutproxyType` and `SSLProxies`, both of which
-    /// had named Plan 327 as their deep prerequisite. No cell returns it
+    /// `OutproxyPassword` / `OutproxyType` and `SSLProxies` — are closed;
+    /// both had named an absent deep prerequisite. No cell returns it
     /// today; the variant is kept so the vocabulary of the census is
     /// unchanged and a future deep prerequisite has a spelling to use
     /// rather than silently reclassifying itself as an owner gap.
@@ -161,14 +161,13 @@ fn disposition(field: &str, tunnel_type: &str) -> ProposalTunnelCellDisposition 
         }
         "SigType" => Some("typed Ed25519 Destination identity policy (SigType 7)"),
         "EncType" => Some("typed Standard LeaseSet2 X25519 policy (EncType 4)"),
-        // Plan 334 supersedes the Plan 326 deep prerequisite for the whole
+        // Supersedes the deep prerequisite for the whole
         // Proposal 170 LeaseSet block. Each of the three fields now names a
         // real owner: the control surface resolves and validates the block and
         // the ELS2 record builder produces a real type-5 record. The remaining
         // seam — the service LS2 publication sweep still publishing the
-        // ordinary record — is carried as the plan's open item in
-        // `plans/closure/i2pcontrol-proposal-170/334-status.md` rather than
-        // being rounded up to a deep prerequisite again.
+        // ordinary record — is an open limitation rather than
+        // a deep prerequisite.
         //
         // Only the three Proposal spellings appear here. `LeaseSetPassword`
         // and `LeaseSetBlindingSecret` are i2pr-inventory names with no
@@ -233,7 +232,7 @@ fn disposition(field: &str, tunnel_type: &str) -> ProposalTunnelCellDisposition 
                 }
             };
         }
-        // Plan 380: still fail-closed, and for the same reason — but the refusal is now only
+        // Still fail-closed, and for the same reason — but the refusal is now only
         // half the story. The untyped I2CP blob form remains refused outright; what is added is
         // a closed, namespaced, typed extension object for i2pr's own options. The owner text
         // names both halves so this row cannot be read as "CustomOptions is refused" later.

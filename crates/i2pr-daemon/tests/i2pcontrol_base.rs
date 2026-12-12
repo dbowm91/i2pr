@@ -1,4 +1,4 @@
-//! Plan 287 black-box base-server tests.
+//! Black-box base-server tests.
 //!
 //! Each test binds the I2PControl listener to `127.0.0.1:0` (ephemeral
 //! port) and drives it through real TLS + TCP after listener startup.

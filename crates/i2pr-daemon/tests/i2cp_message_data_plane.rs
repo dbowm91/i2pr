@@ -1,4 +1,4 @@
-//! Plan 168 real-loopback I2CP message data-plane integration tests.
+//! Real-loopback I2CP message data-plane integration tests.
 //!
 //! Every test in this module binds the I2CP listener to `127.0.0.1:0`
 //! (ephemeral port) and drives the listener through a real
@@ -7,8 +7,7 @@
 //! `start_paused = true` and `Duration::MAX` timeouts so the paused
 //! harness cannot race a finite deadline.
 //!
-//! Plan 168 covers the full message/data-plane trajectory described in
-//! `plans/implementation/i2cp/168-m9-i2cp-message-data-plane.md`:
+//! Covers the full message/data-plane trajectory:
 //!
 //! - SendMessage / SendMessageExpires validation, expiration horizons,
 //!   flag semantics, per-session outbound slot accounting;
@@ -202,7 +201,7 @@ async fn write_create_session(
         SessionStatusCode::Created as u8,
         "expected Created, got {status}"
     );
-    // Plan 170 §5: drain the follow-up RequestVariableLeaseSet.
+    // Drain the follow-up RequestVariableLeaseSet.
     let followup = read_exact_frame(stream).await;
     assert_eq!(
         followup[4], 37,
@@ -319,7 +318,7 @@ async fn small_payload_bidirectional_local_exchange() {
     assert_ne!(status.message_id.get(), 0);
 
     // The receiving connection must observe a `MessagePayload` frame
-    // because the Plan 168 loopback shortcut routes the bytes into
+    // because the loopback shortcut routes the bytes into
     // the owning session's inbound queue.
     let inbound = read_exact_frame(&mut client_b).await;
     assert_eq!(inbound[4], 31, "expected MessagePayload, got {inbound:?}");
@@ -482,7 +481,7 @@ async fn send_message_expires_far_future_returns_bad_options() {
     .await;
     let payload_bytes = build_payload(0, 0, PROTOCOL_STREAMING, b"future");
     let payload = Payload::new(payload_bytes).expect("payload");
-    // Two days into the future — beyond the Plan 168 horizon.
+    // Two days into the future — beyond the horizon.
     let expiration_ms = now_ms().saturating_add(2 * 24 * 60 * 60 * 1000);
     let send = SendMessageExpires {
         session,
@@ -691,7 +690,7 @@ async fn duplicate_message_id_is_idempotent() {
     // After the connection closes the per-session bookkeeping drains
     // back to baseline.
     assert_eq!(state.snapshot().session_count, 0);
-    let _ = mid; // marker; future Plan 169 reconnection proof anchors here
+    let _ = mid; // marker; a future reconnection proof anchors here
     parent.cancel(i2pr_core::CancellationReason::OperatorRequest);
     let _ = scope.shutdown().await;
     drop(state);
@@ -825,7 +824,7 @@ async fn unknown_destination_does_not_deliver_inbound() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn gzip_constants_remain_stable() {
-    // The Plan 168 §3 payload format is pinned: the 10-byte gzip
+    // The payload format is pinned: the 10-byte gzip
     // header is fixed, the magic bytes are exact, and the deflate
     // method constant must match the Java reference. Verify them
     // here so future changes cannot accidentally break the header.
@@ -844,7 +843,7 @@ async fn gzip_constants_remain_stable() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn message_outcome_acceptance_is_honest() {
-    // The Plan 168 §4 status mapping must never overclaim end-to-end
+    // The status mapping must never overclaim end-to-end
     // delivery: the only success-class outcome in the bounded
     // vocabulary is `Accepted`, which corresponds to local queue
     // acceptance. This test exercises every non-`Accepted` outcome

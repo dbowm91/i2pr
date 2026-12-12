@@ -4,7 +4,7 @@
 //! (IP and port; IPv4 tokens never validate on IPv6 and vice versa via
 //! the address comparison). Token randomness and wall-clock time are
 //! supplied by the caller: production OS randomness/time fulfillment
-//! belongs to the runtime (Plan 158); tests inject deterministic bytes
+//! belongs to the runtime; tests inject deterministic bytes
 //! and timestamps.
 //!
 //! Normative traceability: SSU2 specification sections Token Request,

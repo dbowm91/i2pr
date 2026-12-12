@@ -1,7 +1,7 @@
 //! Reply-path provider adapter.
 //!
-//! Plan 107 §3.6 owns the bridge between the [`ExploratoryPool`] and
-//! the [`i2pr_netdb::ReplyPath`] token the Plan 105 lookup state
+//! Owns the bridge between the [`ExploratoryPool`] and
+//! the [`i2pr_netdb::ReplyPath`] token the lookup state
 //! machine consumes.
 //!
 //! The adapter is intentionally narrow: it asks the pool for the

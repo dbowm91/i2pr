@@ -1,8 +1,8 @@
-//! Plan 143 runtime-neutral local destination delivery pump.
+//! Runtime-neutral local destination delivery pump.
 //!
 //! This module is the single, reusable,
 //! **authenticated-router-link-bypassed-local-seam** the SAM 3.1
-//! STREAM product bridge (Plan 143) and the `i2pr-daemon` SAM
+//! STREAM product bridge and the `i2pr-daemon` SAM
 //! service use to drive a `TransportSendRequest` through the full
 //! local destination stack to the receiver's [`StreamingManager`]
 //! without leaving the process.
@@ -10,9 +10,9 @@
 //! ```text
 //! TransportSendRequest
 //!  -> StreamingDestinationAdapter::send
-//!       -> canonical ECIES Garlic envelope (Plan 122/127)
-//!  -> sender outbound tunnel data plane (Plan 116 OBEP)
-//!  -> Plan 129 authenticated-router-link-bypassed-local-seam
+//!       -> canonical ECIES Garlic envelope
+//!  -> sender outbound tunnel data plane
+//!  -> authenticated-router-link-bypassed-local-seam
 //!  -> receiver inbound chain (IBGW -> participant -> endpoint)
 //!  -> DestinationDispatcher
 //!  -> StreamingDestinationAdapter::receive
@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The pump is **not** a substitute for the production router
-//! delivery layer. It exists so Plan 143 and the SAM STREAM
+//! delivery layer. It exists so the SAM STREAM
 //! production path can exercise the same destination/garlic/
 //! LS2/Streaming stack the broader router uses, without needing
 //! live NTCP2/SSU2 transport. Independent-router interoperability
@@ -62,11 +62,11 @@ use crate::streaming_adapter::{
     StreamingDestinationAdapter,
 };
 
-/// Plan 116 sets the canonical OBEP reassembly/duplicate-window sizes.
+/// Sets the canonical OBEP reassembly/duplicate-window sizes.
 const REASSEMBLER_CAPACITY: usize = 16;
 const REASSEMBLER_AGGREGATE_BYTES: usize = 1 << 20;
 const REASSEMBLER_EXPIRY_MS: u64 = 60_000;
-/// Plan 129 uses `start_ms + 120_000` for role expiry.
+/// Uses `start_ms + 120_000` for role expiry.
 const ROLE_EXPIRY_OFFSET_MS: u64 = 120_000;
 /// In-process fragment permutation is collision-free for the
 /// single-delivery local seam.
@@ -75,12 +75,12 @@ const IBGW_CELL_RNG_SEED: u64 = 0x05EA_11B5;
 /// Typed errors surfaced by the local delivery pump.
 #[derive(Debug)]
 pub enum LocalDeliveryError {
-    /// The Plan 122 outbound composer rejected the request.
+    /// The outbound composer rejected the request.
     Send(SendError),
     /// The sender-side outbound tunnel data plane reported a
     /// typed failure.
     Tunnel(TunnelRoleError),
-    /// The Plan 129 OBEP path produced no post-OBEP action
+    /// The OBEP path produced no post-OBEP action
     /// (typically because every outbound cell was a duplicate).
     NoObepAction,
     /// The receiver-side dispatcher has no queued application
@@ -180,21 +180,21 @@ impl std::fmt::Display for ReconstructError {
 
 impl std::error::Error for ReconstructError {}
 
-/// Outcome of one [`deliver`] call. Plan 143 threads the
-/// per-stream driver through this surface so every application
-/// byte crosses the same Plan 129 destination stack in both
+/// Outcome of one [`deliver`] call. The per-stream driver is threaded
+/// through this surface so every application
+/// byte crosses the same destination stack in both
 /// directions.
 #[derive(Debug)]
 pub enum LocalDeliveryOutcome {
     /// The packet was delivered to the receiver's StreamingManager
     /// via the standard adapter path.
     Delivered {
-        /// Inbound adapter observation (Plan 129 §3).
+        /// Inbound adapter observation.
         observation: InboundStreamingOutcome,
     },
     /// A datagram or application-defined RAW protocol was authenticated
     /// (where applicable) and queued on the receiver's
-    /// [`crate::datagram::DatagramManager`] (Plan 291). Streaming
+    /// [`crate::datagram::DatagramManager`]. Streaming
     /// never sees it.
     DatagramDelivered,
     /// The dispatcher rejected the carrier envelope.
@@ -233,18 +233,18 @@ pub struct LocalDeliveryReceiver<'a> {
     /// The receiver's routing pipeline (mutable so install of
     /// the validated remote LeaseSet2 is recorded).
     pub routing: &'a mut DestinationRouting,
-    /// The receiver's StreamingManager. The Plan 129 mirror
+    /// The receiver's StreamingManager. The mirror
     /// manager that handles inbound SYN observations and data
     /// traffic for established receiver-side streams.
     pub streaming: &'a mut StreamingManager,
     /// The receiver's connectionless datagram manager. Repliable
     /// (17) and raw (18) client payloads authenticate and queue
     /// here; no initiator/mirror split exists because datagrams
-    /// carry no connection state (Plan 291).
+    /// carry no connection state.
     pub datagrams: &'a mut crate::datagram::DatagramManager,
     /// Optional receiver-side canonical outbound StreamingManager
-    /// that owns the outbound SYN trackers (Plan 129 §3, Plan 144
-    /// §3: the SYN response must reach the *same* StreamingManager
+    /// that owns the outbound SYN trackers (the SYN response must
+    /// reach the *same* StreamingManager
     /// that issued the SYN, since the outbound connection state
     /// — including `outbound_by_stream` — lives there). When `Some`
     /// the delivery path peeks the streaming packet header; a SYN
@@ -279,7 +279,7 @@ pub fn deliver<R: CryptoRng + RngCore>(
     let remote_hash =
         DestinationHash::from_hash(i2pr_proto::Hash::from_bytes(request.destination_hash));
     // 1. Compose the outbound delivery plan via the canonical
-    //    Plan 129 adapter. The fresh bound NS / NSR / ES form is
+    //    Adapter. The fresh bound NS / NSR / ES form is
     //    selected by the routing pipeline.
     let plan = compose_outbound_delivery(
         sender.routing,
@@ -309,7 +309,7 @@ pub fn deliver<R: CryptoRng + RngCore>(
 }
 
 /// Decodes one `TransportSendRequest` into its canonical outbound
-/// request: the Plan 192 streaming-envelope unwrap plus the
+/// request: the streaming-envelope unwrap plus the
 /// i2pd-compatible I2CP body wrapping exactly one gzip member.
 /// Shared by the single and batched delivery paths so both build
 /// byte-identical requests.
@@ -317,7 +317,7 @@ fn outbound_request_for(
     request: &TransportSendRequest,
     sender: &LocalDeliverySender<'_>,
 ) -> Result<OutboundRequest, LocalDeliveryError> {
-    // Plan 192: the streaming manager already produced an
+    // The streaming manager already produced an
     // I2P-style gzip-wrapped client payload (with the negotiated
     // local/remote Streaming ports and the protocol byte embedded
     // in the gzip `MTIME` / `XFL` / `OS` fields). i2pd's
@@ -399,7 +399,7 @@ fn drive_to_dispatch<R: CryptoRng + RngCore>(
     )?;
 
     // 4. Dispatch the Garlic envelope through the receiver's
-    //    authenticated dispatcher. The Plan 127 binding order is
+    //    authenticated dispatcher. The New Session binding order is
     //    the single integration point — no plaintext Streaming
     //    bytes cross any seam.
     let outcome = receiver.dispatcher.dispatch_garlic_envelope(
@@ -470,7 +470,7 @@ fn drain_single_to_streaming(
     let local_destination_hash_bytes: [u8; 32] = *receiver.identity.id().as_hash().as_bytes();
     // A single-composed delivery routes at most one payload: pop
     // exactly once so any foreign multi-data message's extra cloves
-    // linger for subsequent drains, exactly as before Plan 296.
+    // linger for subsequent drains, unchanged.
     let payload = receiver
         .dispatcher
         .pop_payload(receiver.identity.id())
@@ -494,7 +494,7 @@ enum FedPayload {
     /// observation (only `StreamingDispatched` counts as delivered).
     Streaming(InboundStreamingOutcome),
     /// Authenticated as a repliable/raw datagram and queued on the
-    /// connectionless manager (Plan 291).
+    /// connectionless manager.
     Datagram,
 }
 
@@ -537,7 +537,7 @@ fn feed_one_payload(
     local_destination_hash_bytes: [u8; 32],
 ) -> Result<FedPayload, LocalDeliveryError> {
     // Peek the streaming packet header to route the packet to the
-    // correct StreamingManager. Plan 144 §3: the streaming manager
+    // correct StreamingManager. The streaming manager
     // that issued the outbound SYN owns the outbound connection
     // state (including `outbound_by_stream`). A SYN response must
     // therefore land on the *canonical* outbound manager, not on
@@ -545,7 +545,7 @@ fn feed_one_payload(
     // on the receiver, etc.) stays on the mirror.
     //
     // The dispatcher payload is an i2pd-compatible I2NP envelope
-    // (Plan 192 9-byte short-transport form) carrying the i2cp
+    // carrying the i2cp
     // I2CP-style Data body around a gzip-encoded protocol-6 client
     // payload; unwrap both layers before peeking the *streaming*
     // header.
@@ -595,7 +595,7 @@ fn feed_one_payload(
         &sender_destination_hash_bytes,
         sender.now_ms,
     )?;
-    // Plan 291: repliable/raw datagrams authenticate and queue on
+    // Repliable/raw datagrams authenticate and queue on
     // the connectionless manager; everything else keeps the
     // streaming observation path.
     if let InboundStreamingOutcome::DatagramReceived {
@@ -663,7 +663,7 @@ pub enum BatchedAttempt {
 
 /// Delivers a same-remote batch of `TransportSendRequest`s as one
 /// bundled New Session Reply when the destination's reply-bundling
-/// policy enables it (Plan 296).
+/// policy enables it.
 ///
 /// The caller groups consecutive same-remote requests (the daemon
 /// outbound sweep groups its drained runs); mixed-remote input falls
@@ -775,7 +775,7 @@ pub fn deliver_batched<R: CryptoRng + RngCore>(
 }
 
 /// Recovers the post-OBEP router-delivery action from a composed
-/// Plan 129 outbound delivery plan. The seam uses the established
+/// Outbound delivery plan. The seam uses the established
 /// outbound tunnel role's hops and re-creates the synthetic
 /// participant + OBEP roles for the supplied action.
 fn synthesise_obep_action(
@@ -1063,6 +1063,7 @@ mod tests {
             sequence: 0,
             send_stream_id: 0,
             receive_stream_id: 0,
+            kind: crate::streaming::transport::OutboundPacketKind::Datagram,
         }
     }
 
@@ -1071,7 +1072,7 @@ mod tests {
     fn handshake_ns_for_sender(sender: &mut Fixture, receiver: &mut Fixture, rng: &mut ChaCha8Rng) {
         let first = crate::session::encode_new_session_payload(
             NOW_SECONDS,
-            &crate::session::local_clove(NOW_SECONDS, 1, vec![0xCC; 8]),
+            crate::session::local_clove(NOW_SECONDS, 1, vec![0xCC; 8]),
         )
         .expect("first payload");
         let outbound = receiver
@@ -1192,7 +1193,7 @@ mod tests {
 
     #[test]
     fn batched_bundles_two_replies_with_policy_enabled() {
-        // Plan 296: two same-remote requests travel as one bundled
+        // Two same-remote requests travel as one bundled
         // reply; both payloads queue on the receiver in wire order.
         let mut sender = Fixture::new(0x2961);
         let mut receiver = Fixture::new(0x2962);
@@ -1289,7 +1290,7 @@ mod tests {
 
     #[test]
     fn batched_singles_when_policy_disabled() {
-        // Plan 296: a disabled policy never seals a bundle (the
+        // A disabled policy never seals a bundle (the
         // reply context stays installed for the single path).
         let mut sender = Fixture::new(0x2964);
         let mut receiver = Fixture::new(0x2965);
@@ -1323,7 +1324,7 @@ mod tests {
 
     #[test]
     fn batched_singles_on_mixed_remote_single_and_decode_failure() {
-        // Plan 296: mixed remotes, lone requests, and undecodable
+        // Mixed remotes, lone requests, and undecodable
         // requests all take the single path with per-index decode
         // failures reported.
         let mut sender = Fixture::new(0x2967);
@@ -1385,7 +1386,7 @@ mod tests {
 
     #[test]
     fn batched_existing_session_falls_back_to_singles() {
-        // Plan 296: once the session pairs (Existing Session form),
+        // Once the session pairs (Existing Session form),
         // the bundled composer refuses without touching the session,
         // and the single path still delivers.
         let mut sender = Fixture::new(0x296A);

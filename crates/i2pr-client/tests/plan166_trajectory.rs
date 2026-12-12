@@ -1,4 +1,4 @@
-//! Plan 166 client-owned destination + LeaseSet2 validation trajectory.
+//! Client-owned destination + LeaseSet2 validation trajectory.
 //!
 //! These unit tests exercise the M9 I2CP client-owned destination path:
 //!
@@ -44,7 +44,7 @@ fn client_identity_and_public(seed: u64) -> (DestinationIdentity, DestinationPub
 
 /// Builds an [`InboundDecryptionCapability`] whose secret matches the
 /// supplied destination's static X25519 public key. Used to model the
-/// "client supplied the matching decryption key" path of Plan 166 §6.
+/// "client supplied the matching decryption key" path.
 fn capability_for(identity: &DestinationIdentity) -> InboundDecryptionCapability {
     InboundDecryptionCapability::from_secret_bytes(
         identity.static_public_bytes(),
@@ -62,10 +62,16 @@ fn usable_client_runtime(
     let mut runtime =
         DestinationRuntime::new_client_owned(public.clone(), config).expect("client runtime");
     runtime
-        .admit_inbound(established_inbound(seed.wrapping_mul(3) + 1), NOW_SECONDS)
+        .admit_inbound(
+            established_inbound(seed.wrapping_mul(3) + 1).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("inbound");
     runtime
-        .admit_outbound(established_outbound(seed.wrapping_mul(3) + 2), NOW_SECONDS)
+        .admit_outbound(
+            established_outbound(seed.wrapping_mul(3) + 2).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("outbound");
     (identity, public, runtime)
 }
@@ -86,13 +92,13 @@ fn client_owned_runtime_carries_no_signing_secret() {
 
 #[test]
 fn legacy_elgamal_destination_is_accepted_but_cannot_install() {
-    // Plan 170 policy relocation: the Destination encryption-key slot
+    // Policy relocation: the Destination encryption-key slot
     // is an I2P legacy field that every unmodified client (Java I2P
     // 2.13.0, go-i2cp, i2pd) still populates with ElGamal even for
     // X25519 LeaseSet2 sessions. The public wrapper accepts it (with
     // a zeroed static slot, since the legacy 256-byte field carries
     // no X25519 key) so independent-client sessions can register.
-    // Plan 172 §11: for ElGamal-slot destinations the early
+    // For ElGamal-slot destinations the early
     // capability-vs-destination pre-check is skipped (the slot has
     // been unused since 2005); X25519 enforcement lives in
     // `install_external` as the LS2-key-vs-capability match plus
@@ -181,7 +187,7 @@ fn install_with_mismatched_decryption_key_is_rejected_atomically() {
     // Build a destination with a different static key and reuse its
     // X25519 secret for the capability; the install must reject the
     // mismatched public key without mutating any state.
-    // Plan 223: generated Destinations are ElGamal/type-0, so the early
+    // Generated Destinations are ElGamal/type-0, so the early
     // X25519 pre-check is skipped and the mismatch surfaces as the LS2
     // decryption-key match (`DecryptionKeyMismatch`); X25519-slot
     // destinations still surface the pre-check (`KeyMismatch`). Both are
@@ -212,8 +218,11 @@ fn install_with_foreign_lease_is_rejected() {
     let foreign_source = {
         let mut pool = i2pr_client::DestinationTunnelPool::new(DestinationConfig::balanced())
             .expect("foreign pool");
-        pool.register_inbound(established_inbound(99), NOW_SECONDS)
-            .expect("foreign inbound");
+        pool.register_inbound(
+            established_inbound(99).expect("established material"),
+            NOW_SECONDS,
+        )
+        .expect("foreign inbound");
         pool.inbound_lease_sources(NOW_SECONDS).remove(0)
     };
     let record = build_signed_lease_set2(
@@ -243,7 +252,7 @@ fn install_with_unknown_pool_lease_is_rejected_after_eviction() {
     let evicted = leases_a[0];
     runtime
         .admit_inbound(
-            established_inbound(602),
+            established_inbound(602).expect("established material"),
             NOW_SECONDS + u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds()) / 2,
         )
         .expect("inbound two");
@@ -324,7 +333,7 @@ fn lease_set_rotation_requests_refresh_instead_of_signing_locally() {
     ));
     // The runtime must still report no router-signed lease set.
     assert!(runtime.lease_set().is_none());
-    // The Plan 167 daemon pulls the request material from the runtime.
+    // The daemon pulls the request material from the runtime.
     let request = runtime
         .take_client_refresh_request(late)
         .expect("take")
@@ -351,7 +360,10 @@ fn refreshed_lease_set_replaces_old_one_through_install_only() {
     let new_now =
         NOW_SECONDS + u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds()) / 2;
     runtime
-        .admit_inbound(established_inbound(901), new_now)
+        .admit_inbound(
+            established_inbound(901).expect("established material"),
+            new_now,
+        )
         .expect("inbound two");
     let leases2 = runtime.inbound_lease_sources(new_now);
     let second = build_signed_lease_set2(&identity, &leases2, NOW_SECONDS.try_into().unwrap())
@@ -412,10 +424,16 @@ fn router_owned_runtime_rejects_client_install() {
     let mut runtime =
         DestinationRuntime::new(identity, DestinationConfig::balanced()).expect("runtime");
     runtime
-        .admit_inbound(established_inbound(121), NOW_SECONDS)
+        .admit_inbound(
+            established_inbound(121).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("inbound");
     runtime
-        .admit_outbound(established_outbound(122), NOW_SECONDS)
+        .admit_outbound(
+            established_outbound(122).expect("established material"),
+            NOW_SECONDS,
+        )
         .expect("outbound");
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
     let record = build_signed_lease_set2(

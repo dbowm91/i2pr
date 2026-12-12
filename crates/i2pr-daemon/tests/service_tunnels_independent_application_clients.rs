@@ -1,6 +1,6 @@
-//! Plan 181 §5 service-tunnel independent-application-client wire surface.
+//! Service-tunnel independent-application-client wire surface.
 //!
-//! Companion to `service_tunnels_local_roundtrip.rs` (Plan 182):
+//! Companion to `service_tunnels_local_roundtrip.rs`:
 //! where the round-trip suite proves successful end-to-end byte
 //! movement, these tests pin the application-facing wire surface
 //! with ordinary unmodified TCP clients and verify:
@@ -14,14 +14,19 @@
 //!   and returns accounting to baseline on EOF;
 //! - generic client tunnel accepts raw bytes through the manager;
 //! - server-tunnel persistent destination identity survives a
-//!   full manager rebuild (Plan 175 invariant, also a Plan 181
+//!   full manager rebuild (the persistence invariant, also a
 //!   §5.1 row).
 //!
-//! The Plan 181 §6 remote independent-router rows remain classified
+//! The §6 remote independent-router rows remain classified
 //! `m6-mixed-router-streaming-blocker` (retained M6 debt, not this
-//! suite); see `plans/closure/service-tunnels/181-status.md` once written.
+//! suite's to close).
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -38,20 +43,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn build_manager(data_dir: &Path, specs: Vec<ServiceTunnelSpec>) -> ServiceTunnelManager {
     let tunnel_set = ServiceTunnelSet { tunnels: specs };
@@ -175,7 +166,7 @@ async fn m10_application_external_http_proxy_emits_bounded_response() {
     // Drives the HTTP proxy with an ordinary HTTP/1.1 absolute-form
     // GET against a `.i2p` host. The application-facing wire surface
     // must respond within the bounded deadline; the byte round-trip
-    // through local Streaming is the Plan 181 §6.3-classified M6
+    // through local Streaming is the §6.3-classified M6
     // mixed-router Streaming blocker (see plan/status), so the
     // expected observable is a typed 5xx, not a 200.
     let directory = temp_data_dir("m10-http-external");
@@ -335,7 +326,7 @@ async fn m10_application_external_irc_client_accepts_registration() {
         snapshot.active_client_connections, 0,
         "active connections must return to baseline after EOF"
     );
-    // Plan 182: the placeholder `aaa…b32.i2p` destination resolves
+    // The placeholder `aaa…b32.i2p` destination resolves
     // nowhere, so the executor fail-closes with exactly one counted
     // BadGateway. The success path (resolvable destination) lives
     // in the round-trip suite.

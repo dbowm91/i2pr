@@ -1,6 +1,6 @@
 //! SAM v3.1 Base64 codec.
 //!
-//! Plan 142 corrects the alphabet defect identified by Plan 140's audit.
+//! Corrects the alphabet defect identified by the audit.
 //! The SAM fields `PUB` and `PRIV` use the **I2P Base64** alphabet
 //! (`A-Z a-z 0-9 - ~`) with the standard `=` padding character. This is
 //! the spelling the SAM 3.1 specification mandates and the spelling

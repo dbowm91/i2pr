@@ -1,7 +1,7 @@
-//! Plan 178 runtime-neutral IRC client filter module and Plan 179
-//! runtime-neutral IRC server registration interceptor.
+//! Runtime-neutral IRC client filter module and the runtime-neutral
+//! IRC server registration interceptor.
 //!
-//! Client side (Plan 178):
+//! Client side:
 //!
 //! ```text
 //! local IRC client
@@ -11,7 +11,7 @@
 //!   -> existing Streaming path
 //! ```
 //!
-//! Server side (Plan 179):
+//! Server side:
 //!
 //! ```text
 //! remote I2P IRC client
@@ -31,7 +31,7 @@
 //! - IRCv3 message-tag framing with structural validation and
 //!   per-tag and cumulative tag-value ceilings;
 //! - typed command classification and a per-direction allowlist
-//!   covering the Plan 178 §4 set;
+//!   covering the classified command set;
 //! - client-to-network privacy rewrites for `USER`, `PING`,
 //!   `QUIT`, `PART`;
 //! - `PRIVMSG`/`NOTICE` CTCP/DCC policy: allow `ACTION`, drop
@@ -39,7 +39,7 @@
 //!   `DCC`, drop other CTCP requests by default;
 //! - bounded typed errors and per-connection PING/PONG rewrite
 //!   token state;
-//! - the Plan 179 server registration state machine: bounded
+//! - the server registration state machine: bounded
 //!   pre-registration line / byte policy, cross-protocol detection,
 //!   authenticated peer Destination hash projection to a 52-char
 //!   `.b32.i2p` hostname, and a typed ready/rejected/eof outcome

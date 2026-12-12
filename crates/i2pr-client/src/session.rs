@@ -1,6 +1,6 @@
 //! Bounded ECIES-X25519-AEAD-Ratchet destination session manager.
 //!
-//! Plan 126 replaces the Plan 121 i2pr-internal ECIES dialect with
+//! Replaces the i2pr-internal ECIES dialect with
 //! the normative I2P ECIES-X25519-AEAD-Ratchet contract. The manager
 //! owns one paired ECIES session per remote static key per local
 //! destination:
@@ -321,11 +321,11 @@ impl EciesSessionManager {
     /// Reports the destination-scoped outbound form the manager
     /// will emit for the next send to `remote_static_public`.
     ///
-    /// Plan 127 owns the unambiguous precedence:
+    /// Owns the unambiguous precedence:
     ///
     /// 1. a retained New Session Reply context (the first reply to
-    ///    an accepted inbound bound New Session must ride the Plan
-    ///    126 reply window, never an unrelated fresh handshake),
+    ///    an accepted inbound bound New Session must ride the retained
+    ///    reply window, never an unrelated fresh handshake),
     /// 2. a live paired Existing Session outbound tag set,
     /// 3. otherwise a fresh bound New Session handshake.
     pub fn planned_outbound_form(
@@ -352,7 +352,7 @@ impl EciesSessionManager {
     /// binding of an accepted inbound bound New Session fails (for
     /// example the bundled sender LeaseSet2 is invalid or its
     /// type-4 key does not match the authenticated static key):
-    /// Plan 127 §2 forbids emitting a New Session Reply for a
+    /// Forbids emitting a New Session Reply for a
     /// session whose remote identity could not be bound.
     pub fn drop_provisional_responder(
         &mut self,
@@ -391,7 +391,7 @@ impl EciesSessionManager {
         let _ = local_id;
         let _ = remote_hash;
         // Precedence 1: the first reply to a bound New Session uses
-        // the retained Plan 126 reply context, never a fresh New
+        // the retained reply context, never a fresh New
         // Session merely because no Established Session slot exists.
         if self
             .provisional_responders
@@ -872,24 +872,26 @@ pub enum EciesSessionError {
 pub fn decode_decrypted_payload(plaintext: &[u8]) -> Result<GarlicCloveBlock, EciesPayloadError> {
     let sequence = EciesPayloadSequence::decode(plaintext, plaintext.len(), false)
         .map_err(EciesPayloadError::Codec)?;
-    for block in sequence.blocks() {
-        if let EciesPayloadBlock::GarlicClove(clove) = block {
-            return Ok(clove.clone());
-        }
-    }
-    Err(EciesPayloadError::NoClove)
+    sequence
+        .into_blocks()
+        .into_iter()
+        .find_map(|block| match block {
+            EciesPayloadBlock::GarlicClove(clove) => Some(clove),
+            _ => None,
+        })
+        .ok_or(EciesPayloadError::NoClove)
 }
 
 /// Encode a Garlic Clove into the I2P ECIES payload block sequence.
-pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, EciesPayloadError> {
+pub fn encode_garlic_clove_payload(clove: GarlicCloveBlock) -> Result<Vec<u8>, EciesPayloadError> {
     let mut sequence = EciesPayloadSequence::empty();
-    // Plan 121 §4 mandates a DateTime first block in a New
+    // Mandates a DateTime first block in a New
     // Session payload. Existing Session messages may omit the
     // DateTime because they ride an installed session. The
     // caller decides which case applies; the ECIES layer
     // itself does not insert a DateTime here.
     sequence
-        .push(EciesPayloadBlock::GarlicClove(clove.clone()))
+        .push(EciesPayloadBlock::GarlicClove(clove))
         .map_err(EciesPayloadError::Codec)?;
     sequence
         .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, false)
@@ -900,14 +902,14 @@ pub fn encode_garlic_clove_payload(clove: &GarlicCloveBlock) -> Result<Vec<u8>, 
 /// block followed by the supplied Garlic Clove.
 pub fn encode_new_session_payload(
     now_seconds: u32,
-    clove: &GarlicCloveBlock,
+    clove: GarlicCloveBlock,
 ) -> Result<Vec<u8>, EciesPayloadError> {
     let mut sequence = EciesPayloadSequence::empty();
     sequence
         .push(EciesPayloadBlock::DateTime(now_seconds))
         .map_err(EciesPayloadError::Codec)?;
     sequence
-        .push(EciesPayloadBlock::GarlicClove(clove.clone()))
+        .push(EciesPayloadBlock::GarlicClove(clove))
         .map_err(EciesPayloadError::Codec)?;
     sequence
         .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, true)
@@ -936,7 +938,7 @@ pub enum EciesPayloadError {
     #[error("ECIES decrypted payload did not contain a Garlic Clove")]
     NoClove,
     /// A reply/existing payload carried more application data cloves
-    /// than the bundling bound accepts (Plan 296).
+    /// than the bundling bound accepts.
     #[error("ECIES payload carries {actual} data cloves, maximum {maximum}")]
     TooManyDataCloves {
         /// Supplied data clove count.

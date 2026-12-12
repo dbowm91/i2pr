@@ -1,6 +1,6 @@
 //! Standard I2P/I2CP client payload framing (RFC 1952 gzip member).
 //!
-//! Plan 125 §1.1 / §3 defines the canonical I2P client payload format
+//! §1.1 / §3 define the canonical I2P client payload format
 //! used to carry Streaming (and any future application) bytes inside an
 //! I2NP `Data` body. The official I2P I2CP payload format is one
 //! standard RFC 1952 gzip member whose fixed 10-byte header is
@@ -138,7 +138,7 @@ impl fmt::Display for ClientPayloadEncodeError {
 impl std::error::Error for ClientPayloadEncodeError {}
 
 /// Typed outcome of an inbound client payload decoding operation.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClientPayloadDecodeError {
     /// The envelope ended before the framing completed.
     Truncated,
@@ -174,7 +174,7 @@ pub enum ClientPayloadDecodeError {
     /// The envelope carries a non-streaming protocol number.
     UnsupportedProtocol(u8),
     /// Decompression failed (malformed/truncated deflate stream).
-    DecompressionFailed(String),
+    DeflateIo(std::io::Error),
     /// Strict decoder found bytes outside the gzip member boundary.
     TrailingBytes {
         /// Offset of the trailing-byte region.
@@ -218,10 +218,10 @@ impl fmt::Display for ClientPayloadDecodeError {
             Self::UnsupportedProtocol(value) => {
                 write!(formatter, "unsupported client payload protocol {value}")
             }
-            Self::DecompressionFailed(message) => {
+            Self::DeflateIo(error) => {
                 write!(
                     formatter,
-                    "client payload gzip decompression failed: {message}"
+                    "client payload gzip decompression failed: {error:?}"
                 )
             }
             Self::TrailingBytes { offset, length } => write!(
@@ -234,6 +234,12 @@ impl fmt::Display for ClientPayloadDecodeError {
 }
 
 impl std::error::Error for ClientPayloadDecodeError {}
+
+impl From<std::io::Error> for ClientPayloadDecodeError {
+    fn from(error: std::io::Error) -> Self {
+        Self::DeflateIo(error)
+    }
+}
 
 /// The decoded I2P client payload envelope.
 #[derive(Clone, Eq, PartialEq)]
@@ -476,9 +482,7 @@ pub fn decode_client_payload(
                 payload.extend_from_slice(&chunk[..n]);
             }
             Err(error) => {
-                return Err(ClientPayloadDecodeError::DecompressionFailed(format!(
-                    "{error:?}"
-                )));
+                return Err(ClientPayloadDecodeError::DeflateIo(error));
             }
         }
     }
@@ -580,7 +584,7 @@ mod tests {
             error,
             ClientPayloadDecodeError::InvalidCrc { .. }
                 | ClientPayloadDecodeError::InvalidIsize { .. }
-                | ClientPayloadDecodeError::DecompressionFailed(_)
+                | ClientPayloadDecodeError::DeflateIo(_)
         ));
     }
 
@@ -594,8 +598,7 @@ mod tests {
         let error = decode_client_payload(&encoded, encoded.len()).unwrap_err();
         assert!(matches!(
             error,
-            ClientPayloadDecodeError::InvalidIsize { .. }
-                | ClientPayloadDecodeError::DecompressionFailed(_)
+            ClientPayloadDecodeError::InvalidIsize { .. } | ClientPayloadDecodeError::DeflateIo(_)
         ));
     }
 
@@ -607,7 +610,7 @@ mod tests {
             decode_client_payload(&encoded[..encoded.len() - 1], encoded.len()).unwrap_err();
         assert!(matches!(
             error,
-            ClientPayloadDecodeError::DecompressionFailed(_) | ClientPayloadDecodeError::Truncated
+            ClientPayloadDecodeError::DeflateIo(_) | ClientPayloadDecodeError::Truncated
         ));
     }
 
@@ -618,6 +621,15 @@ mod tests {
         assert!(matches!(
             error,
             ClientPayloadEncodeError::PayloadTooLarge { .. }
+        ));
+    }
+
+    #[test]
+    fn deflate_io_failure_is_typed() {
+        let source = std::io::Error::new(std::io::ErrorKind::InvalidData, "bad deflate");
+        assert!(matches!(
+            ClientPayloadDecodeError::from(source),
+            ClientPayloadDecodeError::DeflateIo(_)
         ));
     }
 

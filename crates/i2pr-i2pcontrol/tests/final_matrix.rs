@@ -1,4 +1,4 @@
-//! Plan 295 final public-contract census.
+//! Final public-contract census.
 //!
 //! Every Proposal 170 dimension counted in one place, generated from
 //! the frozen inventories (never prose-counted). Qualitative
@@ -13,18 +13,18 @@ use i2pr_i2pcontrol::{
     SOURCE_MATRIX_NEUTRAL_COUNT, SourceAvailability, TUNNEL_ACTIONS, TUNNEL_OPTIONS, TUNNEL_TYPES,
 };
 
-/// Full Proposal 170 inventory census with final Plan 295
+/// Full Proposal 170 inventory census with final
 /// dispositions.
 #[test]
 fn plan295_final_public_contract_census() {
     // Methods: Authenticate + RouterInfo + AddressBook + TunnelManager
-    // + ClientServicesInfo (Plan 286 frozen, unchanged).
+    // + ClientServicesInfo.
     assert_eq!(METHODS.len(), 5);
 
     // RouterInfo selectors: 30 frozen keys with the final source
-    // census 27 available + 1 publish-gated (router.hash, Plan 288)
-    // + 1 unavailable (router news, unsupported by Plan 295
-    // determination) + 1 permitted-neutral (clock skew, justified).
+    // census 27 available + 1 publish-gated (router.hash)
+    // + 1 unavailable (router news, refused by the news conflict rules)
+    // + 1 permitted-neutral (clock skew, justified).
     assert_eq!(ROUTER_INFO_SELECTORS.len(), 30);
     assert_eq!(ROUTER_INFO_SOURCE_MATRIX.len(), 30);
     let mut available = 0;
@@ -54,24 +54,22 @@ fn plan295_final_public_contract_census() {
     assert_eq!(TUNNEL_OPTIONS.len(), 52);
 
     // Type-by-option cells: 309 apply + 37 not-applicable + 16
-    // explicit incompatibilities + 0 corrective-296
-    // (Plan 296 closed every residual into an apply owner) +
-    // 0 corrective-297 (Plan 297 closed the TLS residual).
+    // explicit incompatibilities + 0 corrective.
     //
-    // Plan 334 moved 12 cells: the three LeaseSet security options
+    // Moved 12 cells: the three LeaseSet security options
     // (`encrypt_lease_set`, `leaseset_password`, `leaseset_client_auth`) on
     // the four publishing kinds went from incompatible to apply, because
     // they now have the real ELS2 owners.
     //
-    // Plan 342 added 26 cells and moved 2: the seven outproxy options
+    // Added 26 cells and moved 2: the seven outproxy options
     // (`use_outproxy_plugin`, `proxy_list`, `outproxy_auth`,
     // `outproxy_username`, `outproxy_password`, `outproxy_type`,
     // `ssl_proxies`) each apply to the four proxy client kinds, because the
-    // provider that makes them meaningful now exists. Plan 293's
+    // provider that makes them meaningful now exists. The
     // `use_outproxy_plugin` determination had been recorded against the
     // narrower `httpclient | connectclient` mask, so its two cells moved and
-    // two more kinds gained the flag; the plan of record is not edited and
-    // the determination is carried forward as superseded.
+    // two more kinds gained the flag; the determination is carried forward
+    // as superseded.
     //
     // What remains incompatible is 16 cells: `sig_type` (12) and
     // `leaseset_blinding_secret` (4).

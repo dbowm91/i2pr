@@ -1,0 +1,428 @@
+//! Boundary guard: the advisory gate is green by **bumps**, and it
+//! stays green without adding a dependency or suppressing an advisory.
+//!
+//! `cargo deny check advisories` passing is a statement about the locked graph
+//! at one moment. It is not a statement about *how* the graph got there, and a
+//! green gate can be bought three ways that this tree must not accept:
+//!
+//! 1. **add a dependency** (a second implementation of something the advisory
+//!    names, or a shim that hides it) — rule 1 and rule 2;
+//! 2. **suppress the advisory** (`[advisories] ignore = [...]` in `deny.toml`)
+//!    — rule 4;
+//! 3. **keep the vulnerable copy** while bumping something adjacent — rule 3.
+//!
+//! It exists because the `Cargo.toml`/`Cargo.lock` digests were re-pinned in
+//! ten predecessor guards. A digest tripwire cannot tell a reviewed version bump
+//! from a new dependency: once you re-pin, it accepts either. These rules carry
+//! the part the digests cannot, so the re-pin cannot hide a dependency.
+//!
+//! The ten re-pinned guards are unchanged in **substance**: they still fail on
+//! any manifest or lock edit until their digests are re-pinned, and they say so
+//! in their own rule text. This file is what a re-pin must also satisfy.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The `[workspace.dependencies]` name set, exactly.
+///
+/// A version bump edits a value and leaves this set alone. **Adding** a
+/// dependency adds a name, which is the event this list forbids.
+const DECLARED_DEPENDENCY_NAMES: [&str; 50] = [
+    "aes",
+    "argon2",
+    "axum",
+    "base64ct",
+    "bux-seccomp",
+    "cbc",
+    "chacha20",
+    "chacha20poly1305",
+    "clap",
+    "crypto-common",
+    "curve25519-dalek",
+    "curve25519-elligator2",
+    "ed25519-dalek",
+    "eggserve-server",
+    "elligator2",
+    "flate2",
+    "futures-executor",
+    "futures-util",
+    "hmac",
+    "landlock",
+    "libc",
+    "quick-xml",
+    "rand_chacha",
+    "rand_core",
+    "rcgen",
+    "rustix",
+    "rustls",
+    "rustls-pki-types",
+    "sad-rsa",
+    "serde",
+    "serde_json",
+    "sha2",
+    "siphasher",
+    "subtle",
+    "tempfile",
+    "thiserror",
+    "tokio",
+    "tokio-app",
+    "tokio-rustls",
+    "tokio-util",
+    "toml",
+    "tracing",
+    "tracing-subscriber",
+    "webpki-roots",
+    "x25519-dalek",
+    "x509-cert",
+    "x509-parser",
+    "zeroize",
+    "zip",
+    "zip-stored",
+];
+
+/// The patched versions the advisory gate required, as `(name, version)`
+/// pairs that must appear together in `Cargo.lock`.
+const REQUIRED_LOCKED_VERSIONS: [(&str, &str); 4] = [
+    ("curve25519-dalek", "5.1.0"),
+    ("ed25519-dalek", "3.0.0"),
+    ("sad-rsa", "0.10.6"),
+    ("x25519-dalek", "3.0.0"),
+];
+
+/// The versions the advisories name, which the lock must **not** carry.
+///
+/// `curve25519-dalek 4.1.3` is the load-bearing one: it was not the workspace's
+/// direct dependency, it was pinned by `ed25519-dalek` 2.x and `x25519-dalek`
+/// 2.x, so bumping `curve25519-dalek` alone could never remove it.
+const FORBIDDEN_LOCKED_VERSIONS: [(&str, &str); 2] =
+    [("curve25519-dalek", "4.1.3"), ("sad-rsa", "0.10.2")];
+
+/// The files the rules read.
+#[derive(Clone, Debug)]
+struct Sources {
+    manifest: String,
+    lock: String,
+    deny: String,
+}
+
+impl Sources {
+    /// Reads the three files from the real tree.
+    fn from_tree() -> Self {
+        Self {
+            manifest: source_of("Cargo.toml"),
+            lock: source_of("Cargo.lock"),
+            deny: source_of("deny.toml"),
+        }
+    }
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn source_of(relative: &str) -> String {
+    let path = workspace_root().join(relative);
+    fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!("read {}: {error}", path.display());
+    })
+}
+
+/// The `[workspace.dependencies]` name set, parsed from `manifest`.
+///
+/// Returns `None` when the section is absent, which is a failure rather than an
+/// empty set: an unparsed section must never satisfy a set comparison.
+fn dependency_names(manifest: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            inside = trimmed == "[workspace.dependencies]";
+            continue;
+        }
+        if !inside || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((name, _)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if !name.is_empty() && !name.contains(' ') {
+            names.push(name.to_owned());
+        }
+    }
+    if names.is_empty() { None } else { Some(names) }
+}
+
+/// Rule 1: the dependency name set is the declared one -- nothing added,
+/// nothing removed.
+fn rule_the_dependency_name_set_is_the_declared_one(sources: &Sources) -> Option<String> {
+    let Some(mut names) = dependency_names(&sources.manifest) else {
+        return Some("[workspace.dependencies] is absent or unparseable".to_owned());
+    };
+    names.sort();
+    let declared: Vec<String> = DECLARED_DEPENDENCY_NAMES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    if names == declared {
+        return None;
+    }
+    let added: Vec<&String> = names.iter().filter(|n| !declared.contains(n)).collect();
+    let removed: Vec<&&str> = DECLARED_DEPENDENCY_NAMES
+        .iter()
+        .filter(|n| !names.iter().any(|name| name == *n))
+        .collect();
+    Some(format!(
+        "the dependency name set moved (added {added:?}, removed {removed:?}); a version bump does not change it",
+    ))
+}
+
+/// Rule 2: every declared name has a version requirement that can reach the
+/// locked version -- no name is declared twice, and no line is empty.
+fn rule_every_declared_name_carries_a_requirement(sources: &Sources) -> Option<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut inside = false;
+    for line in sources.manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            inside = trimmed == "[workspace.dependencies]";
+            continue;
+        }
+        if !inside || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((name, rest)) = trimmed.split_once('=') else {
+            return Some(format!("a dependency line has no `=`: {trimmed}"));
+        };
+        if !seen.insert(name.trim().to_owned()) {
+            return Some(format!("{} is declared twice", name.trim()));
+        }
+        // A bare requirement (`bux-seccomp = "=0.2.0"`) is legal, as is a
+        // table that carries `version`, `path` or `git`.
+        let bare = rest.trim_start().starts_with('"');
+        let keyed = ["version", "path", "git"]
+            .iter()
+            .any(|key| rest.contains(key));
+        if !bare && !keyed {
+            return Some(format!("{} carries no version requirement", name.trim()));
+        }
+    }
+    None
+}
+
+/// Rule 3: the lock carries the patched versions and **not** the versions the
+/// advisories name.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn rule_the_lock_carries_the_patched_versions(sources: &Sources) -> Option<String> {
+    for (name, version) in REQUIRED_LOCKED_VERSIONS {
+        let wanted = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+        if !sources.lock.contains(&wanted) {
+            return Some(format!("the lock must carry {name} {version}"));
+        }
+    }
+    for (name, version) in FORBIDDEN_LOCKED_VERSIONS {
+        let forbidden = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+        if sources.lock.contains(&forbidden) {
+            return Some(format!(
+                "the lock must not carry {name} {version}: an advisory names it",
+            ));
+        }
+    }
+    None
+}
+
+/// Rule 4: the gate is green because the graph is clean, not because an
+/// advisory is suppressed.
+fn rule_no_advisory_is_suppressed(sources: &Sources) -> Option<String> {
+    if !sources.deny.contains("[advisories]") {
+        return Some("deny.toml must keep its [advisories] section".to_owned());
+    }
+    for line in sources.deny.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with("ignore") {
+            return Some(format!(
+                "deny.toml must not suppress an advisory: {trimmed}",
+            ));
+        }
+    }
+    None
+}
+
+/// Rule 5: `ed25519-dalek` selects no feature that does not exist.
+///
+/// 3.0 dropped `std`, so a workspace that keeps selecting it fails to build;
+/// this rule makes the reason nameable instead of a resolver error.
+fn rule_the_ed25519_features_exist(sources: &Sources) -> Option<String> {
+    let line = sources
+        .manifest
+        .lines()
+        .find(|line| line.trim_start().starts_with("ed25519-dalek ="))?;
+    let (_, features) = line.split_once("features = [")?;
+    let listed = features.split(']').next().unwrap_or_default();
+    for absent in ["std"] {
+        if listed.contains(&format!("\"{absent}\"")) {
+            return Some(format!(
+                "ed25519-dalek 3.0 has no `{absent}` feature; select alloc/zeroize/signature",
+            ));
+        }
+    }
+    for required in ["alloc", "zeroize", "signature"] {
+        if !listed.contains(&format!("\"{required}\"")) {
+            return Some(format!("ed25519-dalek must select `{required}`"));
+        }
+    }
+    None
+}
+
+// ----------------------------------------------------------------------
+// The rules, against the real tree.
+// ----------------------------------------------------------------------
+
+#[test]
+fn the_dependency_name_set_is_the_declared_one() {
+    let sources = Sources::from_tree();
+    assert_eq!(
+        rule_the_dependency_name_set_is_the_declared_one(&sources),
+        None
+    );
+}
+
+#[test]
+fn every_declared_name_carries_a_requirement() {
+    let sources = Sources::from_tree();
+    assert_eq!(
+        rule_every_declared_name_carries_a_requirement(&sources),
+        None
+    );
+}
+
+#[test]
+fn the_lock_carries_the_patched_versions() {
+    let sources = Sources::from_tree();
+    assert_eq!(rule_the_lock_carries_the_patched_versions(&sources), None);
+}
+
+#[test]
+fn no_advisory_is_suppressed() {
+    let sources = Sources::from_tree();
+    assert_eq!(rule_no_advisory_is_suppressed(&sources), None);
+}
+
+#[test]
+fn the_ed25519_features_exist() {
+    let sources = Sources::from_tree();
+    assert_eq!(rule_the_ed25519_features_exist(&sources), None);
+}
+
+// ----------------------------------------------------------------------
+// The inverted probes: each fires its rule against an in-memory copy.
+// ----------------------------------------------------------------------
+
+#[test]
+fn the_probe_fires_when_a_dependency_is_added() {
+    let mut sources = Sources::from_tree();
+    sources.manifest = sources.manifest.replace(
+        "zeroize = {",
+        "hidden-shim = { version = \"1\" }\nzeroize = {",
+    );
+    assert!(
+        rule_the_dependency_name_set_is_the_declared_one(&sources).is_some(),
+        "an added dependency must fail the rule"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_a_dependency_is_removed() {
+    let mut sources = Sources::from_tree();
+    sources.manifest = sources
+        .manifest
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("quick-xml ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rule_the_dependency_name_set_is_the_declared_one(&sources).is_some(),
+        "a removed dependency must fail the rule"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_the_section_is_unparseable() {
+    let mut sources = Sources::from_tree();
+    sources.manifest = sources
+        .manifest
+        .replace("[workspace.dependencies]", "[workspace.deps]");
+    assert!(
+        rule_the_dependency_name_set_is_the_declared_one(&sources).is_some(),
+        "an absent section must fail closed, not read as an empty set"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_a_name_is_declared_twice() {
+    let mut sources = Sources::from_tree();
+    sources.manifest = sources
+        .manifest
+        .replace("zeroize = {", "tokio = { version = \"1.48\" }\nzeroize = {");
+    assert!(
+        rule_every_declared_name_carries_a_requirement(&sources).is_some(),
+        "a duplicate declaration must fail the rule"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_the_vulnerable_copy_is_back() {
+    let mut sources = Sources::from_tree();
+    sources.lock.push_str(
+        "\n[[package]]\nname = \"curve25519-dalek\"\nversion = \"4.1.3\"\nsource = \"registry\"\n",
+    );
+    assert!(
+        rule_the_lock_carries_the_patched_versions(&sources).is_some(),
+        "the advisory-named copy must fail the rule however it arrives"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_the_patched_version_is_missing() {
+    let mut sources = Sources::from_tree();
+    sources.lock = sources.lock.replace(
+        "name = \"sad-rsa\"\nversion = \"0.10.6\"",
+        "name = \"sad-rsa\"\nversion = \"0.10.5\"",
+    );
+    assert!(
+        rule_the_lock_carries_the_patched_versions(&sources).is_some(),
+        "an unpatched version must fail the rule"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_an_advisory_is_ignored() {
+    let mut sources = Sources::from_tree();
+    sources.deny = sources.deny.replace(
+        "[advisories]",
+        "[advisories]\nignore = [\"RUSTSEC-2026-0620\"]",
+    );
+    assert!(
+        rule_no_advisory_is_suppressed(&sources).is_some(),
+        "a suppressed advisory must fail the rule"
+    );
+}
+
+#[test]
+fn the_probe_fires_when_the_std_feature_is_selected() {
+    let mut sources = Sources::from_tree();
+    sources.manifest = sources.manifest.replace(
+        "features = [\"alloc\", \"zeroize\", \"signature\"]",
+        "features = [\"alloc\", \"zeroize\", \"signature\", \"std\"]",
+    );
+    assert!(
+        rule_the_ed25519_features_exist(&sources).is_some(),
+        "a feature that does not exist must fail the rule"
+    );
+}

@@ -1,4 +1,4 @@
-//! Plan 181 §6 remote independent-I2P qualification attempt.
+//! Remote independent-I2P qualification attempt.
 //!
 //! This test is `#[ignore]`d for ordinary libtest execution and runs
 //! only through explicit selection by
@@ -23,6 +23,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,20 +41,6 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 /// Attempts one client-tunnel connect to the independent peer and
 /// returns the typed outcome. `established` is true only when the
@@ -188,7 +179,7 @@ async fn m10_remote_independent_router_unreachable_blocker() {
     println!("REMOTE_QUALIFY_UNKNOWN_PEER={unknown_peer}");
     println!("REMOTE_QUALIFY_DELIVERED={delivered}");
     println!("REMOTE_QUALIFY_FAILED_CONNECTS={failed}");
-    // Plan 181 §6.3 stop condition, asserted as specified: the
+    // Stop condition, asserted as specified: the
     // peer parses (unknown_peer, not a decode failure), nothing
     // routes (delivered == 0), nothing establishes, and the
     // attempt fails closed. If M6 mixed-router work ever lands,

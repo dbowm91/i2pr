@@ -1,8 +1,8 @@
-//! Plan 132 — Milestone 6 final evidence and transactional closure:
+//! Milestone 6 final evidence and transactional closure:
 //! layer-isolated replay trajectories and transactional send evidence.
 //!
-//! Each trajectory below targets one Plan 132 acceptance criterion. The
-//! historical Plan 131 trajectory file remains in the repository for
+//! Each trajectory below targets one acceptance criterion. The
+//! historical earlier trajectory file remains in the repository for
 //! audit; the present file replaces its three replay-layer legs with
 //! artifact-preserving tests that drive the *exact* retained bytes
 //! into the *intended* rejection boundary:
@@ -332,7 +332,7 @@ fn preresolve_remote(side: &mut Side, remote: &Side) {
 }
 
 // =============================================================================
-// Plan 132 Phase B0 — artifact-preserving test seam
+// Phase B0 — artifact-preserving test seam
 // =============================================================================
 
 /// Drives one outbound delivery plan through the outbound participant
@@ -373,8 +373,8 @@ fn obep_actions(sender: &Side, plan: &OutboundDeliveryPlan) -> Vec<RouterDeliver
 }
 
 /// Generates the inbound tunnel cells for one router delivery using a
-/// caller-supplied deterministic RNG seed. Plan 132 §5 B0 exposes
-/// this seam so tests can capture the *exact* inbound cell bytes once
+/// caller-supplied deterministic RNG seed. The seam exists so tests
+/// can capture the *exact* inbound cell bytes once
 /// and replay them deterministically — no resealing, no regen.
 fn make_inbound_cells<R: CryptoRng + RngCore>(
     ibgw: &InboundGatewayRole,
@@ -458,7 +458,10 @@ fn establish_stream(
     let _ = pipe_through_stack(a, b, &syn_requests[0], seed_base + 1, *clock);
 
     assert_eq!(b.streaming.listener_backlog(port_b), 1);
-    let b_conn = b.streaming.accept(port_b).expect("pending inbound stream");
+    let b_conn = b
+        .streaming
+        .accept(port_b, *clock)
+        .expect("pending inbound stream");
 
     let validated_a = b
         .dispatcher
@@ -528,7 +531,7 @@ fn feed_action(receiver: &mut Side, action: &RouterDeliveryAction) -> Vec<u8> {
 }
 
 // =============================================================================
-// Plan 132 Phase B — three real layer-isolated replay trajectories
+// Phase B — three real layer-isolated replay trajectories
 // =============================================================================
 
 // ---- §6 B1: exact same retained tunnel cell is rejected by the duplicate window ----
@@ -657,7 +660,7 @@ fn plan132_consumed_es_ciphertext_rewrapped_in_fresh_tunnel_is_rejected_by_ecies
 
     // ---- A1: retain and prove the exact original ECIES artifact ---------------
     // The first application transmission is an Existing Session
-    // form (Plan 127 §1 / Plan 126 §2). We drive the outbound
+    // form. We drive the outbound
     // adapter once, recover the inner I2NP Garlic bytes, decode the
     // ECIES Existing Session message out of the recovered payload,
     // and retain its cleartext tag and encrypted payload section
@@ -1125,7 +1128,7 @@ fn pipe_through_first_plan(
 }
 
 // =============================================================================
-// Plan 132 Phase C — transactional `send_data`, `send_close`, `send_reset`
+// Phase C — transactional `send_data`, `send_close`, `send_reset`
 // =============================================================================
 
 #[test]
@@ -1383,7 +1386,7 @@ fn plan132_send_reset_port_tuple_mismatch_is_precommit() {
 }
 
 // =============================================================================
-// Plan 132 Phase D — direct session-layer replay evidence (sanity)
+// Phase D — direct session-layer replay evidence (sanity)
 // =============================================================================
 
 #[test]
@@ -1519,7 +1522,7 @@ fn payload_marker(marker: u8) -> Vec<u8> {
         delivery: GarlicDelivery::Local,
         message: vec![marker; 12],
     };
-    encode_garlic_clove_payload(&clove).expect("encode clove")
+    encode_garlic_clove_payload(clove).expect("encode clove")
 }
 
 #[test]

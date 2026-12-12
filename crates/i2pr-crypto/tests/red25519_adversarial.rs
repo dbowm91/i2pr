@@ -1,6 +1,6 @@
 //! Red25519 adversarial, bounds, and independent re-derivation checks.
 //!
-//! Covers the negative surface the Plan 330 requirement set names: non-canonical scalars and
+//! Covers the negative surface the requirement set names: non-canonical scalars and
 //! points, small-order and torsion inputs, malformed signature components, wrong keys,
 //! messages, days, and secrets, oversized inputs, and randomness failure. It also compares
 //! alpha derivation, blinding, and storage-key derivation against a locally generated

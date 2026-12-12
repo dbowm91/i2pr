@@ -1,10 +1,10 @@
 //! Local I2P destination lifecycle, destination-specific tunnel pools, and
 //! LeaseSet2 generation.
 //!
-//! Plan 120 owns the first real `i2pr-client` destination runtime. The crate
+//! Owns the first real `i2pr-client` destination runtime. The crate
 //! composes [`i2pr_core`] service/lifecycle patterns with [`i2pr_crypto`]
 //! signing/encryption primitives, [`i2pr_proto`] common structures, the
-//! [`i2pr_netdb`] Plan 119 LeaseSet2 validation path, and the shared bounded
+//! [`i2pr_netdb`] LeaseSet2 validation path, and the shared bounded
 //! tunnel pool from [`i2pr_tunnel`].
 //!
 //! # Layering
@@ -65,8 +65,9 @@ pub use datagram::{
     MAX_DATAGRAM_OUTBOUND_QUEUE, MAX_DATAGRAM_RECEIVE_QUEUE, RAW_DATAGRAM_PROTOCOL,
 };
 pub use dispatch::{
-    DestinationDispatcher, InboundDispatchError, InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS,
-    MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION, MAX_INBOUND_PENDING_MESSAGES,
+    DestinationDispatcher, InboundDispatchCodecFailure, InboundDispatchError,
+    InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS, MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION,
+    MAX_INBOUND_PENDING_MESSAGES,
 };
 pub use encrypted_leaseset::{
     EncryptedLeaseSet2Publisher, EncryptedLeaseSet2Resolver, EncryptedLeaseSetError,
@@ -94,8 +95,8 @@ pub use message::{
     QueuedOutbound, RoutingUnavailable,
 };
 pub use pool::{
-    BuildFailureDisposition, DestinationPoolError, DestinationTunnelPool, InboundLeaseSource,
-    outcome_slot,
+    BuildFailureDisposition, DestinationPoolError, DestinationPoolRegisterError,
+    DestinationTunnelPool, InboundLeaseSource, outcome_slot,
 };
 pub use registry::{
     DestinationCommand, DestinationEvent, DestinationHandle, DestinationProgress,

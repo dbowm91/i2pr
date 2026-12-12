@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 342 static guard: the I2P-routed outproxy request-path boundary.
+"""Static guard: the I2P-routed outproxy request-path boundary.
 
 The shell wrapper ``scripts/check-outproxy-request-path.sh`` documents the
 boundary and execs this file. The checks live here because they need to

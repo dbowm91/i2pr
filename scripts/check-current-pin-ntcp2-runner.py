@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed source checks for the Plan 410 current-pin helper."""
+"""Fail-closed source checks for the current-pin NTCP2 helper."""
 
 from __future__ import annotations
 

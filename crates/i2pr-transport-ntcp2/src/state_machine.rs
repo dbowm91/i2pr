@@ -932,7 +932,7 @@ impl ResponderState {
         }
     }
 
-    /// Plan 052 G1: returns the bounded responder-phase label for the
+    /// Returns the bounded responder-phase label for the
     /// state that is about to be consumed. The label is a fixed, redacted
     /// identifier; it never contains peer-controlled bytes. Callers
     /// retain the label so a terminal failure can be classified by stage
@@ -1244,7 +1244,7 @@ impl ResponderState {
     }
 }
 
-/// Plan 052 G1: bounded, redacted label for a responder phase. Used by the
+/// Bounded, redacted label for a responder phase. Used by the
 /// runtime driver and the launcher to map a terminal responder-stage
 /// failure to one of the typed `responder_*` reasons without exposing
 /// protocol bytes. The set is closed; do not add peer-derived values.
@@ -1264,7 +1264,7 @@ fn responder_phase_label(phase: &ResponderPhase) -> &'static str {
 mod tests {
     use super::*;
 
-    /// Plan 052 G1: the initial responder phase label is the bounded
+    /// The initial responder phase label is the bounded
     /// `need_request` identifier and the label set is closed and
     /// redacted.
     #[test]

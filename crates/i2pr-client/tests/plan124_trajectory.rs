@@ -1,6 +1,6 @@
-//! Plan 124 deterministic Plan 122 destination-routing corrective closure.
+//! Deterministic destination-routing corrective closure.
 //!
-//! The Plan 124 trajectory exercises the corrected outbound composition
+//! This trajectory exercises the corrected outbound composition
 //! through a real destination-owned outbound tunnel chain and a real
 //! destination-owned inbound tunnel chain. The full path proves that
 //! the bytes the tunnel data plane carries are the standard-encoded
@@ -8,9 +8,9 @@
 //! that the recipient's [`DestinationDispatcher`] authenticates and
 //! decrypts the message through its [`EciesSessionManager`].
 //!
-//! Each test covers one Plan 124 phase. The master trajectory in
+//! Each test covers one phase. The master trajectory in
 //! `plan_124_trajectory_a_to_b_carries_garlic_through_obep` is the
-//! authoritative Plan 124 closure test.
+//! authoritative closure test.
 
 #![allow(clippy::too_many_lines)]
 
@@ -580,7 +580,7 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         .dispatcher
         .pop_payload(identity_b.id())
         .expect("B application queue must contain the recovered payload");
-    // Plan 192: the queued Garlic Clove bytes are now an i2np
+    // The queued Garlic Clove bytes are now an i2np
     // 9-byte short-transport Data envelope whose body is the
     // i2pd-compatible I2CP-style Data wire shape. The dispatcher
     // surfaces the inner Data body bytes verbatim; the application

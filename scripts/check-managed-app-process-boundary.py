@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Plan 369 — managed-application **process** boundary.
+"""Managed-application **process** boundary.
 
 The dependency-direction and runtime-boundary scripts police *edges between
-crates*. They cannot see the property Plan 369's trust model actually rests on,
+crates*. They cannot see the property the trust model actually rests on,
 which is about **which process execs what**:
 
 * `i2pr-apphost` is the only component that execs an application;

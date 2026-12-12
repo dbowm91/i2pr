@@ -1,4 +1,4 @@
-//! Plan 369 WP1 evidence for the AppManager ↔ apphost bootstrap contract.
+//! Evidence for the AppManager ↔ apphost bootstrap contract.
 //!
 //! These are pure contract tests: no process, no filesystem, no exec. They prove
 //! the bounded wire accepts a secured request; platform qualification and refusal
@@ -49,7 +49,7 @@ fn request() -> LaunchRequest {
 }
 
 // ---------------------------------------------------------------------------
-// The Plan 369 gate: Secured fails closed before exec
+// The launch gate: Secured fails closed before exec
 // ---------------------------------------------------------------------------
 
 #[test]

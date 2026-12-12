@@ -1,4 +1,4 @@
-//! Plan 333: per-client authorization for encrypted LeaseSet2.
+//! Per-client authorization for encrypted LeaseSet2.
 //!
 //! # The two mechanisms
 //!
@@ -791,8 +791,8 @@ pub fn recover_auth_cookie(
 
 /// The server-side half of a destination's authorization configuration.
 ///
-/// This is protocol material, not a control surface: it is what Plan 334 maps
-/// Proposal 170 fields onto, and it deliberately knows nothing about I2CP.
+/// This is protocol material, not a control surface: it is what the Proposal 170
+/// field mapping targets, and it deliberately knows nothing about I2CP.
 #[derive(Debug)]
 pub struct Els2AuthorizationServerConfig {
     scheme: Els2AuthScheme,
@@ -992,7 +992,7 @@ impl Els2AuthSecretRole {
 ///
 /// - It is a reversible encoding of the secret itself, because the protocol
 ///   needs the secret on every publication and on every retrieval. A one-way
-///   verifier would be useless here, and the plan forbids one.
+///   verifier would be useless here, and this module forbids one.
 /// - It must be stored with the same owner restrictions as a router identity, and
 ///   encrypted at rest by whatever that store already does. This module does not
 ///   implement that encryption; it refuses to pretend the bytes are safe to write

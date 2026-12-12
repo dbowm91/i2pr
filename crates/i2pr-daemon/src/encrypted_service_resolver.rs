@@ -1,4 +1,4 @@
-//! Plan 349: the encrypted-LeaseSet2 **consumer** lifecycle owner.
+//! The encrypted-LeaseSet2 **consumer** lifecycle owner.
 //!
 //! # What this owns
 //!
@@ -503,7 +503,7 @@ pub fn record_within_bound(message: &DatabaseStoreMessage) -> bool {
     }
 }
 
-/// Plan 351 — binds an unwrapped inner LeaseSet2 to the `.b33` address it must belong to,
+/// Binds an unwrapped inner LeaseSet2 to the `.b33` address it must belong to,
 /// returning the destination hash the record should be installed under.
 ///
 /// # Why the address cannot supply the hash

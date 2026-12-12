@@ -1,4 +1,4 @@
-//! Listener-independent Proposal-170 control dispatch (Plan 358).
+//! Listener-independent Proposal-170 control dispatch.
 //!
 //! The read-only methods `RouterInfo` and `ClientServicesInfo` never touch
 //! the TCP/TLS listener, the service password, or the bearer-token table.
@@ -100,7 +100,7 @@ impl ControlDispatcher {
                     | "i2p.router.net.bw.transit.15s"
                     | "i2p.router.net.tunnels.shareratio"
             ) {
-                // Plan 340: the value is the transit participation posture
+                // The value is the transit participation posture
                 // and the volume its forward path measured. Any gap fails
                 // the whole request closed rather than returning a partial
                 // RouterInfo result.
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn an_unpublished_selector_fails_honestly_rather_than_reporting_zero() {
         // `i2p.router.net.tunnels.successrate` is a canonical field whose
-        // source this router does not publish (Plan 322). Asking for it
+        // source this router does not publish. Asking for it
         // must produce a refusal, not a fabricated zero.
         let principal = LocalConsolePrincipal::issue();
         let dispatcher = ControlDispatcher::new(inspection());

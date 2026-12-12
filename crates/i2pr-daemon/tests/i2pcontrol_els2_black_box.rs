@@ -1,7 +1,7 @@
-//! Plan 334 — black-box I2PControl evidence for the Proposal 170
+//! Black-box I2PControl evidence for the Proposal 170
 //! encrypted-LeaseSet mode mapping.
 //!
-//! The rows Plan 334 landed were unit- and lib-level. Its own closure record
+//! The rows landed so far were unit- and lib-level. Their own record
 //! listed black-box evidence as **NOT MET**: "a `create`/`get`/`rawConfig`/`edit`
 //! round trip over a real JSON-RPC connection has not been written, so the
 //! control-surface rows are not yet end-to-end evidence", and it listed
@@ -13,13 +13,13 @@
 //! would not be evidence for the control surface.
 //!
 //! The service is constructed the way production constructs it: the
-//! composition root's one shared `ServiceTunnelManager` (Plan 337, ADR 0031),
-//! with the ELS2 material resolved through the manager (Plan 338).
+//! composition root's one shared `ServiceTunnelManager`,
+//! with the ELS2 material resolved through the manager.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
-/// Plan 342: the fail-closed outbound-credential owner for a row that does not
+/// The fail-closed outbound-credential owner for a row that does not
 /// exercise a credential. No identity is loaded, so no store exists, and every
 /// credential field is refused rather than silently accepted.
 fn plan342_test_outbound_secrets()
@@ -257,10 +257,10 @@ fn server_action(
     params
 }
 
-/// Plan 334 black-box: the full create → get → rawConfig round trip for an
+/// Black-box: the full create → get → rawConfig round trip for an
 /// encrypted server, over a real TLS JSON-RPC connection.
 ///
-/// This is the row Plan 334's closure record listed as NOT MET. It asserts
+/// This is the row the closure record listed as NOT MET. It asserts
 /// the whole Proposal 170 encrypted-LeaseSet posture **as the wire presents
 /// it**: the mode string is accepted, the resolved behavior is reported, and
 /// the service reports a real `.b32.i2p` address that a client can look up.
@@ -380,7 +380,7 @@ async fn plan334_els2_create_get_rawconfig_round_trip_over_jsonrpc() {
     );
 }
 
-/// Plan 334 black-box: an `edit` changes the published posture over the wire,
+/// Black-box: an `edit` changes the published posture over the wire,
 /// and the address follows the new mode rather than lagging behind it.
 #[tokio::test(flavor = "current_thread")]
 async fn plan334_els2_edit_changes_the_reported_posture_over_jsonrpc() {
@@ -464,7 +464,7 @@ async fn plan334_els2_edit_changes_the_reported_posture_over_jsonrpc() {
     );
 }
 
-/// Plan 334 black-box rollback: a rejected `edit` leaves the tunnel exactly as
+/// Black-box rollback: a rejected `edit` leaves the tunnel exactly as
 /// it was — same posture, same address, same reported state — with no
 /// half-converted definition.
 #[tokio::test(flavor = "current_thread")]
@@ -552,7 +552,7 @@ async fn plan334_els2_rejected_edit_leaves_the_tunnel_unchanged_over_jsonrpc() {
     );
 }
 
-/// Plan 334 black-box restart: a daemon restart over the same data directory
+/// Black-box restart: a daemon restart over the same data directory
 /// restores a secret-bearing encrypted definition, the runtime is reconciled
 /// again, and the published address is unchanged — a rotated identity would
 /// invalidate every client's stored address.
@@ -636,7 +636,7 @@ async fn plan334_els2_restart_restores_the_definition_without_rotating_the_addre
     );
 }
 
-/// Plan 334 black-box negative: a mode the control surface must refuse stays
+/// Black-box negative: a mode the control surface must refuse stays
 /// refused, and the refusal is typed rather than a silent downgrade.
 #[tokio::test(flavor = "current_thread")]
 async fn plan334_els2_refused_modes_stay_refused_over_jsonrpc() {

@@ -1,4 +1,4 @@
-//! Plan 342: the daemon half of the I2P-routed outproxy provider.
+//! The daemon half of the I2P-routed outproxy provider.
 //!
 //! [`i2pr_service_tunnels::outproxy`] decides everything that can be decided
 //! without a socket. This module supplies the two things only the composition
@@ -8,7 +8,7 @@
 //!    destination and speak the outproxy-facing handshake over it, with
 //!    bounded retry and a bounded read;
 //! 2. **the credential half** — recover the persisted outproxy password
-//!    through Plan 341's [`OutboundSecretStore`] and build the header.
+//!    through the [`OutboundSecretStore`] and build the header.
 //!
 //! # The invariant this module is built around
 //!
@@ -77,7 +77,7 @@ pub struct OutproxyCounters {
     pub attempts_exhausted: u64,
     /// Attempts where the outproxy rejected the presented credential.
     ///
-    /// Plan 376: counted **per attempt**, including one that a later attempt
+    /// Counted **per attempt**, including one that a later attempt
     /// went on to succeed past. Previously a retryable failure was recorded
     /// only when it was terminal, so an operator whose first outproxy was
     /// permanently dead saw a permanently zero here while every request
@@ -138,7 +138,7 @@ pub fn classify(error: OutproxyError) -> OutproxyFailure {
 }
 
 /// The composition-root provider: a validated [`OutproxyConfig`] plus the
-/// Plan 341 secret owner that holds the sealed password.
+/// Secret owner that holds the sealed password.
 pub struct RouterOutproxyProvider {
     config: OutproxyConfig,
     store: Arc<dyn OutboundSecretStore>,
@@ -150,7 +150,7 @@ pub struct RouterOutproxyProvider {
 impl RouterOutproxyProvider {
     /// Builds a provider.
     ///
-    /// `sealed_password` is the Plan 341 stored form. Passing `None` with
+    /// `sealed_password` is the stored form. Passing `None` with
     /// `present_credential` set is a contradiction the config validator
     /// catches; passing one with it unset is tolerated so an operator can
     /// stage a credential without arming it.
@@ -238,7 +238,7 @@ pub struct OutproxySession {
     pub outproxy: String,
     /// The remote the route was opened to.
     ///
-    /// Plan 342: the pump addresses its Streaming bridge by `(connection_id,
+    /// The pump addresses its Streaming bridge by `(connection_id,
     /// remote)`, so a session that carried only the connection would force
     /// the request paths to re-resolve the outproxy to learn where they had
     /// actually connected. Carrying it here makes "the route I opened" and
@@ -260,7 +260,7 @@ pub struct OutproxySession {
 /// The three request paths (HTTP forward, HTTP `CONNECT`, SOCKS5) differ in
 /// how they answer the *local* client — a status line, a 200, or a SOCKS
 /// reply — and in nothing else. Everything above that line is this enum, so
-/// the guarantee Plan 342 asks for cannot hold on one path and not another.
+/// the guarantee cannot hold on one path and not another.
 #[derive(Debug)]
 pub enum ClientRoute {
     /// The target is an I2P destination: the caller takes its existing direct
@@ -272,7 +272,7 @@ pub enum ClientRoute {
     ///
     /// The caller must fail the request. There is deliberately no variant
     /// meaning "fall back to a direct socket": a caller that could reach this
-    /// state by any other route is exactly what Plan 342 invariant 1 forbids.
+    /// state by any other route is exactly what the route contract forbids.
     Refused(OutproxyFailure),
 }
 
@@ -286,7 +286,7 @@ pub enum ClientRoute {
 /// `provider` is `None` on a tunnel with no outproxy block, which is the
 /// fail-closed default: a clearnet target then arrives as
 /// [`ClientRoute::Refused`] rather than being carried by the tunnel's own
-/// I2P destination. That is a behaviour change from before Plan 342 for a
+/// I2P destination. That is a behaviour change for a
 /// tunnel that has *no* provider, and it is the point — before, an
 /// http-client silently forwarded every `Host:` header to one configured I2P
 /// destination, which is a route the operator did not configure.
@@ -514,7 +514,7 @@ pub async fn open_via_outproxy(
                 // error, and it is refused rather than quietly routed.
                 return Err(OutproxyFailure::NotPermitted);
             }
-            // Plan 342: the selector now says "no" instead of claiming a
+            // The selector now says "no" instead of claiming a
             // direct route. Carrying the failure through means the client is
             // told *why* it cannot connect rather than a generic attempt
             // failure, and it makes the no-direct-clearnet guarantee a
@@ -565,7 +565,7 @@ pub async fn open_via_outproxy(
             }
             Err(failure) => {
                 last = failure;
-                // Plan 376: record the failed attempt itself, retryable or
+                // Record the failed attempt itself, retryable or
                 // not, before deciding whether to continue. Recording only a
                 // terminal failure lost the entire history of any endpoint
                 // that kept failing while a later endpoint kept succeeding.
@@ -573,10 +573,10 @@ pub async fn open_via_outproxy(
                 if !failure.is_retryable() {
                     return Err(failure);
                 }
-                // Plan 376: back off before the next endpoint.
+                // Back off before the next endpoint.
                 //
                 // The policy has declared a bounded, saturating schedule since
-                // Plan 342 (`OutproxyPolicy::backoff_ms`), and this loop did
+                // (`OutproxyPolicy::backoff_ms`), and this loop did
                 // not consult it at all — a retryable failure was retried
                 // immediately against the next endpoint, so a whole list of
                 // dead outproxies was hammered in one burst. The schedule is
@@ -608,7 +608,7 @@ pub async fn open_via_outproxy(
 
 /// Records an exhausted request.
 ///
-/// Plan 376: this adds **only** the exhaustion. The last attempt's typed
+/// This adds **only** the exhaustion. The last attempt's typed
 /// reason was already recorded where the attempt failed, so noting it again
 /// here would double-count the final failure. `last` is kept in the signature
 /// because it is the value a reader of this function wants and dropping it
@@ -837,7 +837,7 @@ async fn open_outproxy_streaming(
     };
     // `with_destination_bridge` is the optional half (no such destination)
     // and `connect` is the fallible half; both refuse the route.
-    // Plan 182: kick the delivery driver so the queued SYN is routed
+    // Kick the delivery driver so the queued SYN is routed
     // immediately instead of waiting for the fallback tick.
     //
     // This was missing and the wire lane found it: without the kick the SYN
@@ -845,7 +845,7 @@ async fn open_outproxy_streaming(
     // `wait_for_established` below timed out and every route failed with
     // `TargetUnreachable` while the counters looked like a network problem.
     // The direct path (`service_tunnels_http::open_streaming`) has had this
-    // since Plan 182; the outproxy opener was written later and did not.
+    // since the direct path landed; the outproxy opener was written later and did not.
     manager.notify_outbound_signal(destination_id);
     match outcome.ok_or(())?.map_err(|_| ())? {
         ConnectOutcome::SynSent { connection_id, .. } => Ok(connection_id),
@@ -1100,7 +1100,7 @@ mod tests {
     #[test]
     fn an_exhausted_request_records_both_its_last_reason_and_the_exhaustion() {
         let counters = std::sync::Mutex::new(OutproxyCounters::default());
-        // Plan 376 changed where the two facts are recorded. The per-attempt
+        // Changed where the two facts are recorded. The per-attempt
         // reason is now noted where the attempt fails -- so that a failure a
         // later attempt went on to succeed past is not silently lost -- and
         // `note_exhausted` adds only the exhaustion. Testing the composition
@@ -1122,7 +1122,7 @@ mod tests {
 
     #[test]
     fn a_retryable_failure_is_counted_even_when_a_later_attempt_succeeds() {
-        // The defect Plan 376 fixed: the counters used to record only a
+        // The defect this test pins: the counters used to record only a
         // *terminal* reason, so an operator whose first outproxy was
         // permanently dead saw a permanently zero here while every request
         // quietly succeeded through the second endpoint. This is the shape

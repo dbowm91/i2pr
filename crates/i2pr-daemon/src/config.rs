@@ -25,6 +25,32 @@ const MAX_ALLOWED_NETDB_ENCODED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ALLOWED_RESEED_SOURCES: usize = 16;
 const MAX_ALLOWED_RESEED_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ALLOWED_BOOTSTRAP_RECORDS: u64 = 65_536;
+/// The largest routing table the daemon accepts.
+const MAX_ALLOWED_ROUTING_TABLE_ENTRIES: u64 = 16_384;
+/// The largest routing-table bucket the daemon accepts.
+const MAX_ALLOWED_ROUTING_TABLE_BUCKET_SIZE: u64 = 64;
+/// The largest exploration peer budget the daemon accepts.
+const MAX_ALLOWED_EXPLORATION_PEERS: u64 = 64;
+/// The longest exploration the daemon accepts, in
+/// milliseconds.
+const MAX_ALLOWED_EXPLORATION_DEADLINE_MS: u64 = 3_600_000;
+/// The shortest exploration the daemon accepts, in
+/// milliseconds.
+const MIN_EXPLORATION_DEADLINE_MS: u64 = 1_000;
+/// The longest participation maintenance cadence the daemon
+/// accepts, in milliseconds.
+///
+/// The ceiling is the participation driver's own `MAX_MAINTENANCE_PERIOD`
+/// (one hour). A cadence above it is refused by the driver itself, so the
+/// configuration refuses it first and names the field.
+const MAX_ALLOWED_PARTICIPATION_MAINTENANCE_PERIOD_MS: u64 = 3_600_000;
+/// The shortest participation maintenance cadence the daemon
+/// accepts, in milliseconds.
+///
+/// One second keeps the cadence loop from becoming a busy loop. The
+/// driver's own store still decides when a maintenance pass is actually
+/// due; this bound only refuses a cadence that could spin.
+const MIN_PARTICIPATION_MAINTENANCE_PERIOD_MS: u64 = 1_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +91,10 @@ struct RawConfig {
     floodfill: RawFloodfillConfig,
     #[serde(default)]
     bandwidth: RawBandwidthConfig,
+    #[serde(default)]
+    transit: RawTransitConfig,
+    #[serde(default)]
+    exploratory: RawExploratoryConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +180,40 @@ struct RawNtcp2Config {
     bind_address: String,
     #[serde(default = "default_ntcp2_listen_port")]
     listen_port: u16,
+    /// The operator's public-bind authority.
+    ///
+    /// Off by default. When set, the controlled-loopback profile may bind
+    /// any non-loopback unicast literal, and the key grants **only** the
+    /// bind direction: it publishes nothing and advertises nothing.
+    #[serde(default = "default_ntcp2_public_bind")]
+    public_bind: bool,
+    /// The operator's public-dial authority.
+    ///
+    /// Off by default. When set, the transport's dial admission widens to
+    /// globally routable unicast literals. It grants **only** the dial
+    /// direction: it binds nothing, publishes nothing and advertises
+    /// nothing.
+    #[serde(default = "default_ntcp2_public_dial")]
+    public_dial: bool,
+    /// The operator's publication authority.
+    ///
+    /// Off by default. It requires `public_bind` — a publication authority
+    /// without a bind authority describes an address the router may not
+    /// occupy — and it publishes nothing on its own: the runtime still has
+    /// to produce an address that matches the socket it actually bound.
+    ///
+    /// This key is an **assertion**, not evidence. No corroboration
+    /// mechanism exists yet, so an address published under it is published
+    /// because the operator said the host is reachable, and the record says
+    /// so. A wrong assertion costs the router its place in peers' NetDBs.
+    ///
+    /// On the public path — `public_dial` on either transport, or
+    /// `ssu2.external_ipv4` — the bind must be a globally routable unicast
+    /// address. A loopback, RFC1918, or other non-routable bind is refused.
+    /// The private-LAN profile never reaches that check: its record is not
+    /// published.
+    #[serde(default = "default_ntcp2_publish_bound_address")]
+    publish_bound_address: bool,
     #[serde(default = "default_ntcp2_connect_timeout_ms")]
     connect_timeout_ms: u64,
     #[serde(default = "default_ntcp2_handshake_timeout_ms")]
@@ -179,6 +243,9 @@ impl Default for RawNtcp2Config {
             qualification_profile: default_ntcp2_qualification_profile(),
             bind_address: default_ntcp2_bind_address(),
             listen_port: default_ntcp2_listen_port(),
+            public_bind: default_ntcp2_public_bind(),
+            public_dial: default_ntcp2_public_dial(),
+            publish_bound_address: default_ntcp2_publish_bound_address(),
             connect_timeout_ms: default_ntcp2_connect_timeout_ms(),
             handshake_timeout_ms: default_ntcp2_handshake_timeout_ms(),
             read_idle_timeout_ms: default_ntcp2_read_idle_timeout_ms(),
@@ -206,6 +273,41 @@ struct RawNetDbConfig {
     min_router_infos: u64,
     #[serde(default = "default_netdb_min_floodfill_advertisers")]
     min_floodfill_advertisers: u64,
+    /// Whether the floodfill-indexed routing table is active.
+    #[serde(default = "default_netdb_routing_table_enabled")]
+    routing_table_enabled: bool,
+    /// The maximum number of peers the routing table holds.
+    #[serde(default = "default_netdb_routing_table_max_entries")]
+    routing_table_max_entries: u64,
+    /// The maximum number of peers one routing-table bucket
+    /// holds.
+    #[serde(default = "default_netdb_routing_table_max_bucket_size")]
+    routing_table_max_bucket_size: u64,
+    /// Whether the router runs exploratory lookups.
+    #[serde(default = "default_netdb_exploration_enabled")]
+    exploration_enabled: bool,
+    /// The maximum number of peers one exploration may query.
+    #[serde(default = "default_netdb_exploration_max_peers")]
+    exploration_max_peers: u64,
+    /// The maximum lifetime of one exploration, in
+    /// milliseconds.
+    #[serde(default = "default_netdb_exploration_deadline_ms")]
+    exploration_deadline_ms: u64,
+    /// The cadence of the NetDB participation maintenance owner,
+    /// in milliseconds.
+    ///
+    /// The cadence is the period at which the daemon wakes the
+    /// participation owner. It is bounded on both sides: a zero or
+    /// sub-second cadence is refused, and so is one above the driver's
+    /// own one-hour ceiling.
+    #[serde(default = "default_netdb_participation_maintenance_period_ms")]
+    participation_maintenance_period_ms: u64,
+    /// Optional service id for one in-process trial destination. Empty disables creation.
+    #[serde(default)]
+    trial_local_destination: Option<String>,
+    /// Optional remote destination for a trial streaming probe. Empty disables the probe.
+    #[serde(default)]
+    stream_probe_destination: Option<String>,
 }
 
 impl Default for RawNetDbConfig {
@@ -216,6 +318,16 @@ impl Default for RawNetDbConfig {
             max_encoded_bytes: default_netdb_max_encoded_bytes(),
             min_router_infos: default_netdb_min_router_infos(),
             min_floodfill_advertisers: default_netdb_min_floodfill_advertisers(),
+            routing_table_enabled: default_netdb_routing_table_enabled(),
+            routing_table_max_entries: default_netdb_routing_table_max_entries(),
+            routing_table_max_bucket_size: default_netdb_routing_table_max_bucket_size(),
+            exploration_enabled: default_netdb_exploration_enabled(),
+            exploration_max_peers: default_netdb_exploration_max_peers(),
+            exploration_deadline_ms: default_netdb_exploration_deadline_ms(),
+            participation_maintenance_period_ms: default_netdb_participation_maintenance_period_ms(
+            ),
+            trial_local_destination: None,
+            stream_probe_destination: None,
         }
     }
 }
@@ -257,7 +369,7 @@ struct RawReseedSource {
     tls_root_path: String,
 }
 
-/// Raw Plan 167 I2CP listener configuration.
+/// Raw I2CP listener configuration.
 ///
 /// M9 (Milestone 9) I2CP listens on the conventional `127.0.0.1:7654`
 /// loopback port. The listener is disabled by default; non-loopback
@@ -309,7 +421,7 @@ impl Default for RawI2cpConfig {
     }
 }
 
-/// Operator password for the Plan 287 I2PControl listener.
+/// Operator password for the I2PControl listener.
 ///
 /// The inner value never appears in `Debug` output, logs, or snapshots:
 /// formatting emits a fixed redaction marker. Comparison uses the bounded
@@ -341,7 +453,7 @@ impl std::fmt::Debug for I2pControlPassword {
     }
 }
 
-/// Raw Plan 287 I2PControl service configuration.
+/// Raw I2PControl service configuration.
 ///
 /// The listener is disabled by default and loopback-only by default.
 /// `password` has no insecure factory default: enabling the service with an
@@ -471,10 +583,10 @@ impl Default for RawConsoleConfig {
     }
 }
 
-/// Raw managed-application runtime block (Plan 369).
+/// Raw managed-application runtime block.
 ///
-/// This block carries **only** an activation switch. Plan 369 §4 and invariant 9
-/// make the manager executable a distribution-owned sibling of the daemon, so
+/// This block carries **only** an activation switch. The manager executable is
+/// a distribution-owned sibling of the daemon, so
 /// there is deliberately no `command`, `path`, `binary`, or `args` field here:
 /// a configurable executable path would let a configuration file choose which
 /// process the router hands a trusted capability transport to, which is exactly
@@ -551,7 +663,7 @@ impl Default for RawSamConfig {
     }
 }
 
-/// Raw Plan 158 SSU2 runtime configuration.
+/// Raw SSU2 runtime configuration.
 ///
 /// The surface is intentionally narrow: protocol-tuning constants (token
 /// quotas, reassembly quotas, resend schedules) stay pinned in
@@ -569,10 +681,38 @@ struct RawSsu2Config {
     port: u16,
     #[serde(default = "default_ssu2_advertise")]
     advertise: bool,
+    /// Permit publication of the router's own **bound** SSU2
+    /// address. Off by default; see `Ssu2Config::publish_bound_address`.
+    #[serde(default = "default_ssu2_publish_bound_address")]
+    publish_bound_address: bool,
     #[serde(default = "default_ssu2_introducer_service")]
     introducer_service: bool,
+    #[serde(default = "default_ssu2_peer_test")]
+    peer_test: bool,
+    #[serde(default = "default_ssu2_peer_pool")]
+    peer_pool: bool,
+    #[serde(default = "default_ssu2_introducer_request")]
+    introducer_request: bool,
+    #[serde(default = "default_ssu2_relay_requester")]
+    relay_requester: bool,
+    #[serde(default = "default_ssu2_relay_target")]
+    relay_target: bool,
     #[serde(default = "default_ssu2_qualification_profile")]
     qualification_profile: String,
+    /// The operator's public-bind authority. Off by default.
+    #[serde(default = "default_ssu2_public_bind")]
+    public_bind: bool,
+    /// The operator's public-dial authority. Off by default.
+    #[serde(default = "default_ssu2_public_dial")]
+    public_dial: bool,
+    /// Optional globally routable IPv4 peers see on a non-routable bind.
+    #[serde(default)]
+    external_ipv4: Option<String>,
+    /// Optional destination for the sanitized local receipt
+    /// export. Absent by default: no export, no file, no observer
+    /// readout. Honoured only under an explicit qualification profile.
+    #[serde(default)]
+    qualification_receipt_path: Option<String>,
     #[serde(default = "default_ssu2_max_pending_handshakes")]
     max_pending_handshakes: usize,
     #[serde(default = "default_ssu2_max_active_sessions")]
@@ -603,8 +743,18 @@ impl Default for RawSsu2Config {
             bind_ipv6: default_ssu2_bind_ipv6(),
             port: default_ssu2_port(),
             advertise: default_ssu2_advertise(),
+            publish_bound_address: default_ssu2_publish_bound_address(),
             introducer_service: default_ssu2_introducer_service(),
+            peer_test: default_ssu2_peer_test(),
+            peer_pool: default_ssu2_peer_pool(),
+            introducer_request: default_ssu2_introducer_request(),
+            relay_requester: default_ssu2_relay_requester(),
+            relay_target: default_ssu2_relay_target(),
             qualification_profile: default_ssu2_qualification_profile(),
+            public_bind: default_ssu2_public_bind(),
+            public_dial: default_ssu2_public_dial(),
+            external_ipv4: None,
+            qualification_receipt_path: None,
             max_pending_handshakes: default_ssu2_max_pending_handshakes(),
             max_active_sessions: default_ssu2_max_active_sessions(),
             max_pending_per_ip: default_ssu2_max_pending_per_ip(),
@@ -646,7 +796,7 @@ struct RawServiceTunnelsConfig {
     tunnel: Vec<RawServiceTunnelEntry>,
     #[serde(default)]
     alias: Vec<RawServiceTunnelAlias>,
-    /// Plan 297: explicit local TLS identity/trust policy for
+    /// Explicit local TLS identity/trust policy for
     /// server `use_ssl` dials. Absent means no TLS policy: `use_ssl`
     /// tunnels fail before connecting.
     #[serde(default)]
@@ -671,8 +821,8 @@ impl Default for RawServiceTunnelsConfig {
     }
 }
 
-/// Raw `[service_tunnels.tls]` explicit TLS identity/trust policy
-/// (Plan 297). The identity pair is optional (used as the client
+/// Raw `[service_tunnels.tls]` explicit TLS identity/trust policy.
+/// The identity pair is optional (used as the client
 /// certificate only when the loopback target requests client
 /// authentication); verification needs pinned end-entity
 /// certificates, explicit trust roots, or both — never ambient
@@ -721,7 +871,7 @@ struct RawServiceTunnelEntry {
     max_connections: Option<usize>,
     #[serde(default)]
     max_buffered_bytes_per_direction: Option<usize>,
-    /// Plan 291: loopback UDP media endpoint for `streamr-server`
+    /// Loopback UDP media endpoint for `streamr-server`
     /// (media source) and `streamr-client` (media target)
     /// (`ip:port`, explicit; no silent default for where media
     /// enters or exits).
@@ -737,7 +887,7 @@ struct RawServiceTunnelAlias {
     target: String,
 }
 
-/// Raw Plan 294 `[addressbook]` configuration.
+/// Raw `[addressbook]` configuration.
 ///
 /// Disabled by default. While disabled the subsystem never touches the
 /// filesystem; `state_dir` only resolves to a path.
@@ -748,6 +898,21 @@ struct RawAddressBookConfig {
     enabled: bool,
     #[serde(default)]
     state_dir: Option<String>,
+    /// Subscription URLs. Empty leaves the stored set untouched.
+    #[serde(default)]
+    subscriptions: Vec<String>,
+    /// Hosts-file seed applied to the router book for those subscriptions.
+    #[serde(default)]
+    seed_file: Option<String>,
+    /// Loopback HTTP proxy the subscription fetch may use.
+    #[serde(default)]
+    proxy_host: Option<String>,
+    /// Loopback HTTP proxy port. Required when `proxy_host` is set.
+    #[serde(default)]
+    proxy_port: Option<u16>,
+    /// Per-request fetch bound in seconds.
+    #[serde(default)]
+    lookup_timeout_secs: Option<u64>,
 }
 
 impl Default for RawAddressBookConfig {
@@ -755,6 +920,11 @@ impl Default for RawAddressBookConfig {
         Self {
             enabled: default_addressbook_enabled(),
             state_dir: None,
+            subscriptions: Vec::new(),
+            seed_file: None,
+            proxy_host: None,
+            proxy_port: None,
+            lookup_timeout_secs: None,
         }
     }
 }
@@ -797,7 +967,7 @@ impl Default for RawNewsConfig {
     }
 }
 
-/// Raw Plan 279 normal floodfill opt-in.
+/// Raw normal floodfill opt-in.
 ///
 /// The surface is a single intent boolean. It never carries advertisement
 /// authority: `enabled = true` only asks the daemon to evaluate normal-path
@@ -817,6 +987,16 @@ struct RawFloodfillConfig {
     /// One-shot controlled-loopback NTCP2-initiated DatabaseLookup probe.
     #[serde(default)]
     send_initiator_lookup_probe: bool,
+    /// The closed set of authorized lab peers this router exchanges
+    /// RouterInfo stores with, as lower-case hex router hashes.
+    ///
+    /// One list, both directions: a listed peer is a publication target this
+    /// router may ask even though that peer advertises no floodfill
+    /// capability, **and** an ingress peer whose RouterInfo store this router
+    /// accepts although its own role is `Disabled`. Two lists could disagree,
+    /// and a half-configured exchange is a silent one-way publication.
+    #[serde(default)]
+    lab_peers: Vec<String>,
 }
 
 /// Explicit process-wide transport byte-rate policy.
@@ -863,16 +1043,92 @@ impl Default for RawFloodfillConfig {
             qualification_profile: default_floodfill_qualification_profile(),
             send_reply_token_probe: false,
             send_initiator_lookup_probe: false,
+            lab_peers: Vec::new(),
         }
     }
+}
+
+/// The operator-controlled transit participation posture.
+///
+/// The section is a **posture**, not an advertisement: it never publishes the
+/// transit role, never lowers a protocol floor, and never reaches the
+/// network on its own. `participation` is the single switch and it is
+/// **off by default**; a router that has never set it does not relay another
+/// router's tunnel traffic.
+///
+/// The three limits are bounded by named constants
+/// ([`MAX_TRANSIT_SHARE_LIMIT_PERCENT`], [`MAX_TRANSIT_PARTICIPATING_TUNNELS`],
+/// [`MAX_TRANSIT_PEER_PARTICIPATION_CAP`]) and validated before any
+/// listener or owner is constructed.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTransitConfig {
+    #[serde(default)]
+    participation: bool,
+    #[serde(default = "default_transit_share_limit")]
+    share_limit: u8,
+    #[serde(default = "default_transit_participating_tunnels")]
+    participating_tunnels: usize,
+    #[serde(default = "default_transit_peer_participation_cap")]
+    peer_participation_cap: usize,
+}
+
+impl Default for RawTransitConfig {
+    fn default() -> Self {
+        Self {
+            participation: false,
+            share_limit: default_transit_share_limit(),
+            participating_tunnels: default_transit_participating_tunnels(),
+            peer_participation_cap: default_transit_peer_participation_cap(),
+        }
+    }
+}
+
+/// The operator-controlled exploratory build posture.
+///
+/// The posture is a **posture**, not an advertisement: it never publishes the
+/// exploratory role, never lowers a protocol floor, and never reaches the
+/// network on its own. `builds` is the single switch and it is **off by
+/// default**; a router that has never set it builds no exploratory tunnel.
+///
+/// The posture is off by default for a concrete reason, not out of caution.
+/// The daemon's transport can only dial a peer it may legally reach — the
+/// SSU2 dial target is loopback-only and the private-LAN variant accepts
+/// only RFC1918 IPv4 — so a public deployment's peer population is not
+/// dialable at all. Enabling the posture is an explicit operator decision
+/// that this router should build exploratory tunnels inside the mesh it can
+/// actually reach.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExploratoryConfig {
+    #[serde(default)]
+    builds: bool,
+}
+
+fn default_transit_share_limit() -> u8 {
+    DEFAULT_TRANSIT_SHARE_LIMIT
+}
+
+fn default_transit_participating_tunnels() -> usize {
+    DEFAULT_TRANSIT_PARTICIPATING_TUNNELS
+}
+
+fn default_transit_peer_participation_cap() -> usize {
+    DEFAULT_TRANSIT_PEER_PARTICIPATION_CAP
 }
 
 fn default_profile() -> String {
     String::from("balanced")
 }
 
+/// Smallest burst that fits one maximum NTCP2 data frame above the default
+/// control reserve: `ceil(65_537 * 100 / (100 - 10)) = 72_819`. The 64 KiB
+/// default could never construct a bandwidth-enabled
+/// NTCP2 owner, so no working configuration changes shape. Raising
+/// `control_reserve_percent` can push the required minimum above this
+/// default; that path stays fail-closed at NTCP2 construction time.
 const fn default_bandwidth_burst_bytes() -> u64 {
-    64 * 1024
+    72_819
 }
 
 const fn default_bandwidth_control_reserve_percent() -> u8 {
@@ -929,6 +1185,28 @@ fn default_ntcp2_bind_address() -> String {
 
 const fn default_ntcp2_listen_port() -> u16 {
     0
+}
+
+/// The public-bind authority is an explicit operator statement
+/// that the host may occupy a non-loopback address, so it is off by
+/// default.
+const fn default_ntcp2_public_bind() -> bool {
+    false
+}
+
+/// The public-dial authority is an explicit operator statement
+/// that the transport may reach a globally routable peer, so it is off by
+/// default.
+const fn default_ntcp2_public_dial() -> bool {
+    false
+}
+
+/// The publication authority is a **third** operator statement,
+/// separate from the bind and dial authorities. It says the host is
+/// reachable at the bound NTCP2 address, so it is off by default and is
+/// refused unless the bind authority is already present.
+const fn default_ntcp2_publish_bound_address() -> bool {
+    false
 }
 
 const fn default_ntcp2_connect_timeout_ms() -> u64 {
@@ -991,6 +1269,39 @@ const fn default_netdb_min_floodfill_advertisers() -> u64 {
     5
 }
 
+const fn default_netdb_routing_table_enabled() -> bool {
+    false
+}
+
+const fn default_netdb_routing_table_max_entries() -> u64 {
+    1_024
+}
+
+const fn default_netdb_routing_table_max_bucket_size() -> u64 {
+    8
+}
+
+const fn default_netdb_exploration_enabled() -> bool {
+    false
+}
+
+const fn default_netdb_exploration_max_peers() -> u64 {
+    8
+}
+
+const fn default_netdb_exploration_deadline_ms() -> u64 {
+    30_000
+}
+
+/// The default cadence of the NetDB participation maintenance
+/// owner, in milliseconds.
+///
+/// One minute matches the peer-profile store's own maintenance interval,
+/// so one daemon tick is one due maintenance pass.
+const fn default_netdb_participation_maintenance_period_ms() -> u64 {
+    60_000
+}
+
 const fn default_reseed_enabled() -> bool {
     false
 }
@@ -1025,10 +1336,10 @@ const fn default_console_enabled() -> bool {
 
 /// The managed-application runtime is off unless an operator turns it on.
 ///
-/// This is Plan 369 §5's activation switch. The default is `false` for the same
-/// reason SAM, I2CP, I2PControl, service tunnels, and the console are off by
-/// default: the feature is experimental, unsandboxed (Plan 369 §2 refuses
-/// `Secured` because no qualified backend exists), and must not be reachable
+/// This is the activation switch. The default is `false` for the same reason
+/// SAM, I2CP, I2PControl, service tunnels, and the console are off by
+/// default: the feature is experimental, unsandboxed (`Secured` is refused on
+/// a host with no qualified backend), and must not be reachable
 /// without an explicit operator decision.
 const fn default_app_runtime_enabled() -> bool {
     false
@@ -1122,7 +1433,7 @@ const fn default_sam_shutdown_timeout_ms() -> u64 {
     5_000
 }
 
-// --- Plan 167 I2CP defaults: disabled, loopback-only. ---
+// --- CP defaults: disabled, loopback-only. ---
 
 fn default_i2cp_enabled() -> bool {
     false
@@ -1180,7 +1491,7 @@ const MAX_I2CP_COMMAND_TIMEOUT_MS: u64 = 3_600_000;
 const MIN_I2CP_SHUTDOWN_TIMEOUT_MS: u64 = 1_000;
 const MAX_I2CP_SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 
-// --- Plan 287 I2PControl defaults: disabled, loopback-only, no password. ---
+// --- PControl defaults: disabled, loopback-only, no password. ---
 
 fn default_i2pcontrol_enabled() -> bool {
     false
@@ -1219,7 +1530,7 @@ const MIN_I2PCONTROL_SHUTDOWN_TIMEOUT_MS: u64 = 500;
 const MAX_I2PCONTROL_SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 const MAX_I2PCONTROL_PASSWORD_BYTES: usize = 1_024;
 
-// --- Plan 158 SSU2 defaults: disabled, loopback-only, non-advertised. ---
+// --- SSU2 defaults: disabled, loopback-only, non-advertised. ---
 
 fn default_ssu2_enabled() -> bool {
     false
@@ -1241,7 +1552,63 @@ const fn default_ssu2_advertise() -> bool {
     false
 }
 
+/// Publishing the bound address is an explicit operator
+/// statement that the host is directly reachable at its bind, so it is
+/// off by default.
+const fn default_ssu2_publish_bound_address() -> bool {
+    false
+}
+
+/// The public-bind authority is an explicit operator statement
+/// that the host may occupy a non-loopback address, so it is off by
+/// default.
+const fn default_ssu2_public_bind() -> bool {
+    false
+}
+
+/// The public-dial authority is an explicit operator statement
+/// that the transport may reach a globally routable peer, so it is off by
+/// default.
+const fn default_ssu2_public_dial() -> bool {
+    false
+}
+
 const fn default_ssu2_introducer_service() -> bool {
+    false
+}
+
+/// The router's own peer test is an explicit opt-in and it is
+/// **off** by default, so a router that has not asked for reachability
+/// evidence never generates probe traffic.
+const fn default_ssu2_peer_test() -> bool {
+    false
+}
+
+/// Reaching a peer through its introducer is an explicit
+/// opt-in and it is **off** by default, so a router that has not asked
+/// for it never sends a relay request.
+const fn default_ssu2_relay_requester() -> bool {
+    false
+}
+
+/// Answering a relay introduction is an explicit opt-in and it
+/// is **off** by default, so a router that has not asked to answer one
+/// never answers one.
+const fn default_ssu2_relay_target() -> bool {
+    false
+}
+
+/// The outbound peer-session pool is an explicit opt-in
+/// and it is **off** by default, so a router that has not asked to
+/// hold peer sessions never generates handshake traffic.
+const fn default_ssu2_peer_pool() -> bool {
+    false
+}
+
+/// Asking a peer for a relay tag is an explicit opt-in and it
+/// is **off** by default, so a router that has not asked to learn an
+/// introducer never sends a relay-tag request.
+const fn default_ssu2_introducer_request() -> bool {
     false
 }
 
@@ -1301,8 +1668,12 @@ const MAX_SSU2_HANDSHAKE_TIMEOUT_MS: u64 = 60_000;
 const MIN_SSU2_SCHEDULER_POLL_MAX_MS: u64 = 10;
 const MAX_SSU2_SCHEDULER_POLL_MAX_MS: u64 = 1_000;
 const MIN_SSU2_SERVICE_PORT: u16 = 1024;
+/// The NTCP2 private-LAN qualification profile carries the same
+/// non-privileged service-port floor as the SSU2 surface, so a configured
+/// NTCP2 service port is never a privileged port.
+const MIN_NTCP2_SERVICE_PORT: u16 = 1024;
 
-// --- Plan 174 service-tunnel defaults: disabled, loopback-only, no listener. ---
+// --- Service-tunnel defaults: disabled, loopback-only, no listener. ---
 
 const fn default_service_tunnels_enabled() -> bool {
     false
@@ -1312,7 +1683,7 @@ const fn default_addressbook_enabled() -> bool {
     false
 }
 
-/// Plan 279 normal floodfill opt-in default: off. The operator must
+/// Normal floodfill opt-in default: off. The operator must
 /// explicitly set `enabled = true`, and even then the daemon only
 /// evaluates eligibility — it never forces the Active role.
 const fn default_floodfill_enabled() -> bool {
@@ -1347,7 +1718,7 @@ const fn default_service_tunnels_shutdown_timeout_ms() -> u64 {
     5_000
 }
 
-/// Normalized Plan 167 I2CP listener configuration.
+/// Normalized I2CP listener configuration.
 ///
 /// M9 I2CP listens on the conventional `127.0.0.1:7654` loopback port.
 /// `enabled = false` keeps the production daemon silent; integration
@@ -1412,7 +1783,7 @@ impl I2cpConfig {
     }
 }
 
-/// Normalized Plan 287 I2PControl HTTPS/JSON-RPC listener configuration.
+/// Normalized I2PControl HTTPS/JSON-RPC listener configuration.
 ///
 /// Disabled by default. The loopback default bind is `127.0.0.1:7650`
 /// with `::1` supported explicitly. Enabling with an empty or missing
@@ -1529,6 +1900,14 @@ pub enum Ntcp2QualificationProfile {
     Disabled,
     /// Loopback-only source qualification. This never grants advertisement.
     ControlledLoopback,
+    /// Explicit RFC1918 IPv4 bind for a private qualification
+    /// lab.
+    ///
+    /// This is source-side qualification only. It never grants NetDB
+    /// publication, a reachability permit, a `caps=f` advertisement, or
+    /// any public transport activation, and it requires the SSU2 surface
+    /// to be in the matching private-LAN profile.
+    PrivateLanQualification,
 }
 
 /// Normalized NTCP2 transport configuration.
@@ -1536,12 +1915,38 @@ pub enum Ntcp2QualificationProfile {
 pub struct Ntcp2Config {
     /// Whether NTCP2 transport is enabled.
     pub enabled: bool,
-    /// Explicit profile; the only enabled profile is loopback-only.
+    /// Explicit profile; the enabled profiles are the loopback-only
+    /// controlled profile and the RFC1918-only private-LAN qualification
+    /// profile.
     pub qualification_profile: Ntcp2QualificationProfile,
-    /// Local bind address, restricted to loopback while enabled.
+    /// Local bind address. The controlled profile is loopback-only; the
+    /// private-LAN profile requires an RFC1918 IPv4 literal.
     pub bind_address: IpAddr,
     /// Explicit, non-privileged port required by the qualification profile.
     pub listen_port: u16,
+    /// Whether the operator authorized a non-loopback unicast
+    /// **bind** under the controlled-loopback profile.
+    ///
+    /// This is one of four separate authorities. It does not publish the
+    /// bound address and it does not advertise any capability.
+    pub public_bind: bool,
+    /// Whether the operator authorized **dialling** globally
+    /// routable unicast literals.
+    ///
+    /// This is one of four separate authorities. It does not admit a
+    /// non-loopback bind and it does not publish or advertise anything.
+    pub public_dial: bool,
+    /// Whether the operator authorized **publishing** the bound
+    /// NTCP2 address in the router's own record.
+    ///
+    /// This is the fourth authority and it is the only one that puts an
+    /// NTCP2 address where another router can read it. It requires
+    /// [`Self::public_bind`], because a record must not name an address the
+    /// router may not occupy, and it is refused on the private-LAN profile,
+    /// which is never published. On the public path — `public_dial` on
+    /// either transport, or `ssu2.external_ipv4` — it is also refused when
+    /// the bind is not a globally routable unicast address.
+    pub publish_bound_address: bool,
     /// TCP connect timeout.
     pub connect_timeout: Duration,
     /// Total handshake timeout.
@@ -1572,7 +1977,7 @@ pub struct TransportConfig {
 }
 
 /// Normalized NetDB configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetDbConfig {
     /// Whether the local NetDB and cache loader are active.
     pub enabled: bool,
@@ -1585,6 +1990,41 @@ pub struct NetDbConfig {
     /// Minimum floodfill advertiser count required for the
     /// `ready-for-network-integration` state.
     pub min_floodfill_advertisers: usize,
+    /// Whether the floodfill-indexed routing table is active.
+    ///
+    /// The table is **off by default**. The table and the policy that
+    /// draws from it exist, but nothing wires them into the router's
+    /// participation paths yet.
+    pub routing_table_enabled: bool,
+    /// The maximum number of peers the routing table holds.
+    pub routing_table_max_entries: usize,
+    /// The maximum number of peers one routing-table bucket
+    /// holds.
+    pub routing_table_max_bucket_size: usize,
+    /// Whether the router runs exploratory lookups.
+    ///
+    /// Exploration is **off by default**, and it cannot be enabled
+    /// while the routing table is off: an exploration with nowhere to
+    /// put the peers it discovers is refused at parse time.
+    pub exploration_enabled: bool,
+    /// The maximum number of peers one exploration may query.
+    pub exploration_max_peers: usize,
+    /// The maximum lifetime of one exploration, in
+    /// milliseconds.
+    pub exploration_deadline_ms: u64,
+    /// The cadence of the NetDB participation maintenance owner,
+    /// in milliseconds.
+    ///
+    /// The cadence is the period at which the daemon wakes the
+    /// participation owner. It is bounded on both sides: a zero or
+    /// sub-second cadence is refused, and so is one above the driver's
+    /// own one-hour ceiling. The key is **additive** — it changes no other
+    /// key's meaning.
+    pub participation_maintenance_period_ms: u64,
+    /// Optional service id for one in-process trial destination. Empty disables creation.
+    pub trial_local_destination: Option<String>,
+    /// Parsed trial streaming probe target, if configured.
+    pub stream_probe_target: Option<crate::stream_probe::StreamProbeTarget>,
 }
 
 /// Normalized reseed configuration.
@@ -1600,7 +2040,7 @@ pub struct ReseedConfig {
     pub sources: Vec<ReseedSourceConfig>,
 }
 
-/// One trust-store entry for a Plan 104 SU3 reseed signer.
+/// One trust-store entry for a SU3 reseed signer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReseedSourceConfig {
     /// Explicit HTTPS endpoint for the signed reseed bundle.
@@ -1626,7 +2066,7 @@ pub struct NewsConfig {
     pub refresh_interval: Duration,
 }
 
-/// Normalized managed-application runtime settings (Plan 369).
+/// Normalized managed-application runtime settings.
 ///
 /// Experimental and disabled by default. Enabling this starts one supervised,
 /// restartable `i2pr-appd` child over an anonymous inherited transport. It does
@@ -1635,10 +2075,10 @@ pub struct NewsConfig {
 ///
 /// Enabling it also does not launch anything, and that is structural rather
 /// than pending: the shipped manager owns `EmptyCatalog`, so it yields no
-/// launch authority, and the Plan-368 protocol has no manager-receivable launch
+/// launch authority, and the protocol has no manager-receivable launch
 /// request for the daemon to send. The switch currently buys a supervised,
-/// bounded process and its health signal, nothing more. Plan 369's WP5 evidence
-/// reaches applications only through the fixture manager, which is evidence
+/// bounded process and its health signal, nothing more. Evidence lanes reach
+/// applications only through the fixture manager, which is evidence
 /// tooling and unreachable from production.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AppRuntimeConfig {
@@ -1658,11 +2098,11 @@ fn normalize_app_runtime(raw: &RawAppRuntimeConfig) -> AppRuntimeConfig {
     }
 }
 
-/// Normalized router-console service configuration (Plan 356).
+/// Normalized router-console service configuration.
 ///
 /// The console is experimental, loopback-only, and disabled by default.
-/// There is no authentication field in this struct by design: Plan 357
-/// adds the browser security policy, and it must not be reachable through
+/// There is no authentication field in this struct by design: the browser
+/// security policy is compiled in, and it must not be reachable through
 /// configuration alone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsoleConfig {
@@ -1750,7 +2190,7 @@ impl SamConfig {
     }
 }
 
-/// Re-export of the Plan 137 service-limits type.
+/// Re-export of the service-limits type.
 pub use i2pr_api::sam::limits::SamLimits;
 
 /// Explicit bind profile for the daemon-owned SSU2 socket.
@@ -1775,12 +2215,105 @@ pub struct Ssu2Config {
     /// Bind port. `0` selects an ephemeral port (integration tests);
     /// a configured service port must be in the normal range.
     pub port: u16,
-    /// Whether this router advertises an SSU2 address (always false).
+    /// Whether this router publishes **its own** SSU2 address.
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, the router publishes the direct SSU2 form
+    /// only while its own reachability evidence admits it, and it
+    /// withdraws the address when the evidence lapses. It is refused
+    /// outside the controlled loopback profile.
     pub advertise: bool,
-    /// Whether introducer service is offered (always false).
+    /// Whether this router may publish its own **bound** SSU2 address
+    /// (default false).
+    ///
+    /// `Advertise` says *whether* the router publishes; this
+    /// says *which address* it may publish. Off by default, the router
+    /// can publish only a loopback bind, so publication stays inside a
+    /// loopback lab. On, the bound socket's own address may be
+    /// published.
+    ///
+    /// **Set this only when the host is directly reachable at its bind**
+    /// -- a lab LAN, or a public host with no NAT in front of it. The
+    /// reachability the record then carries means "the socket is bound
+    /// to this address", not "peers can reach this address". Behind NAT
+    /// the two differ, and a router that publishes an unreachable
+    /// address is blocked by the peers it wastes; a widely blocked
+    /// address makes live-network testing harder rather than easier.
+    /// Live testing from behind NAT needs a peer test's verdict, which
+    /// the tree does not yet carry into reachability.
+    pub publish_bound_address: bool,
+    /// Whether this router holds a **bounded pool of outbound peer
+    /// sessions** (default false).
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, the router keeps a bounded set of
+    /// outbound sessions to the peers it already knows, and the
+    /// transport's outbound sessions send a keepalive so a held
+    /// session does not lapse. It never advertises anything.
+    pub peer_pool: bool,
+    /// Whether this router runs **its own** peer test (default false).
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, the router probes a peer it already holds a
+    /// session with and records a **confirmed** exchange as its own
+    /// reachability evidence. It generates no traffic when it is off, and it
+    /// never runs outside the SSU2 service.
+    pub peer_test: bool,
+    /// Whether this router asks a peer for a relay tag (default false).
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, a **firewalled** router asks one peer that
+    /// advertises the introducer capability for a relay tag, over a
+    /// session it already holds, and records the answer as an
+    /// authenticated introducer. It generates no traffic when it is off,
+    /// and it never runs outside the SSU2 service.
+    pub introducer_request: bool,
+    /// Whether introducer service is offered (default false).
+    ///
+    /// Makes the role available behind this explicit opt-in.
+    /// It never grants advertisement and it never runs by default.
     pub introducer_service: bool,
+    /// Whether this router reaches a peer through its introducer
+    /// (default false).
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, a router that knows a peer publishing an
+    /// introducer set asks that peer's introducer to relay toward it,
+    /// over a session the router already holds. It generates no traffic
+    /// when it is off, and it never runs outside the SSU2 service.
+    pub relay_requester: bool,
+    /// Whether this router answers a relay introduction when it is the
+    /// target (default false).
+    ///
+    /// The switch is an explicit opt-in and it is **off** by
+    /// default. When it is on, a router that is introduced to a requester
+    /// verifies the introduction and answers it: the accept goes to the
+    /// introducer on the session the introduction arrived on, and the hole
+    /// punch goes to the requester out of session. It generates no
+    /// traffic when it is off, and it never runs outside the SSU2 service.
+    pub relay_target: bool,
     /// Explicit socket profile. `PrivateLan` does not authorize publication.
     pub qualification_profile: Ssu2QualificationProfile,
+    /// Whether the operator authorized a non-loopback unicast
+    /// **bind** under the controlled-loopback profile.
+    ///
+    /// One of four separate authorities. It publishes nothing and
+    /// advertises nothing. Set it only when the host is directly
+    /// reachable at the address: the blacklisting consequence is
+    /// documented on `publish_bound_address`.
+    pub public_bind: bool,
+    /// Whether the operator authorized **dialling** globally
+    /// routable unicast literals.
+    ///
+    /// One of four separate authorities. It admits no bind, publishes
+    /// nothing and advertises nothing.
+    pub public_dial: bool,
+    /// Operator-declared external IPv4 for SessionConfirmed on a
+    /// non-routable bind. Absent by default.
+    pub external_ipv4: Option<std::net::Ipv4Addr>,
+    /// Optional destination for the sanitized local receipt
+    /// export. `None` means no export at all.
+    pub qualification_receipt_path: Option<PathBuf>,
     /// Maximum pending (unauthenticated) handshakes.
     pub max_pending_handshakes: usize,
     /// Maximum active (authenticated) sessions.
@@ -1802,6 +2335,32 @@ pub struct Ssu2Config {
     /// Upper bound for one central-scheduler sleep.
     pub scheduler_poll_max: Duration,
 }
+
+impl Ssu2Config {
+    /// Returns the truthful status of the introducer (Bob) role.
+    ///
+    /// The role is *available* but opt-in, so the disabled
+    /// path says "available but not enabled" rather than the older
+    /// "unavailable in this milestone", which would be false. The
+    /// message names no secret and no peer.
+    pub const fn introducer_service_status(&self) -> &'static str {
+        if self.introducer_service {
+            SSU2_INTRODUCER_ENABLED_REASON
+        } else {
+            SSU2_INTRODUCER_DISABLED_REASON
+        }
+    }
+}
+
+/// The truthful message for a router whose introducer role is switched
+/// off. The role exists; it is simply not enabled.
+pub const SSU2_INTRODUCER_DISABLED_REASON: &str =
+    "the SSU2 introducer service is available but not enabled (ssu2.introducer_service = false)";
+
+/// The truthful message for a router whose introducer role is switched
+/// on. The role is opt-in and non-advertised.
+pub const SSU2_INTRODUCER_ENABLED_REASON: &str =
+    "the SSU2 introducer service is enabled (opt-in, non-advertised)";
 
 /// Immutable normalized configuration snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1836,26 +2395,32 @@ pub struct Config {
     /// uses the router-owned network product; synthetic local tunnels require
     /// an explicit local-only qualification setting.
     pub sam_product_mode: SamProductMode,
-    /// SSU2 UDP runtime settings (Plan 158; disabled, loopback-only).
+    /// SSU2 UDP runtime settings.
     pub ssu2: Ssu2Config,
-    /// I2CP listener settings (Plan 167; disabled, loopback-only).
+    /// I2CP listener settings.
     pub console: ConsoleConfig,
-    /// Managed-application runtime settings (Plan 369; disabled by default,
+    /// Managed-application runtime settings (disabled by default,
     /// no listener, distribution-owned manager binary).
     pub app_runtime: AppRuntimeConfig,
     pub i2cp: I2cpConfig,
-    /// I2PControl listener settings (Plan 287; disabled, loopback-only TLS).
+    /// I2PControl listener settings.
     pub i2pcontrol: I2pControlConfig,
-    /// Service-tunnel settings (Plan 174; disabled, loopback-only,
+    /// Service-tunnel settings (disabled, loopback-only,
     /// no listener yet).
     pub service_tunnels: ServiceTunnelsConfig,
-    /// Address-book settings (Plan 294; disabled by default; no
+    /// Address-book settings (disabled by default; no
     /// filesystem effect while disabled).
     pub addressbook: crate::addressbook::AddressBookSubsystemConfig,
-    /// Normal floodfill opt-in (Plan 279; default off, intent only).
+    /// Normal floodfill opt-in.
     pub floodfill: FloodfillConfig,
     /// Explicit global transport capacity and bandwidth-class policy.
     pub bandwidth: BandwidthConfig,
+    /// Operator-controlled transit participation posture (default
+    /// off, never advertised).
+    pub transit: TransitConfig,
+    /// Operator-controlled exploratory build posture (default off,
+    /// never advertised).
+    pub exploratory: ExploratoryConfig,
 }
 
 /// Product backend used for normal-daemon SAM-created destinations.
@@ -1870,7 +2435,7 @@ pub enum SamProductMode {
     LocalOnly,
 }
 
-/// Normalized Plan 279 normal floodfill opt-in.
+/// Normalized normal-path floodfill opt-in.
 ///
 /// This is intent, not authority: `enabled = true` asks the daemon to
 /// evaluate normal-path eligibility on every bounded tick. The
@@ -1880,7 +2445,7 @@ pub enum SamProductMode {
 /// advertisement. The struct carries no key material, no permit, and
 /// no reference to the advertisement builders (see
 /// `scripts/check-m12-floodfill-boundaries.sh`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FloodfillConfig {
     /// Whether the operator requests floodfill eligibility evaluation.
     pub enabled: bool,
@@ -1894,7 +2459,21 @@ pub struct FloodfillConfig {
     /// DatabaseLookup and correlate its direct stock response. Qualification
     /// only; accepted only by the controlled-loopback floodfill profile.
     pub send_initiator_lookup_probe: bool,
+    /// The authorized lab peers, decoded from their hex hashes.
+    ///
+    /// Bounded by [`MAX_FLOODFILL_LAB_PEERS`], refused outside the
+    /// `private_lan_qualification` SSU2 profile, and refused when the
+    /// floodfill service is disabled -- a set that names receivers must be
+    /// able to be a receiver, or the exchange is one-way by construction.
+    pub lab_peers: Vec<[u8; 32]>,
 }
+
+/// The most lab peers a single configuration may name.
+///
+/// The set exists for an authorized private LAN, which the operator inventory
+/// bounds at three nodes; four leaves one slot of slack and keeps every
+/// per-peer loop bounded by a named constant.
+pub const MAX_FLOODFILL_LAB_PEERS: usize = 4;
 
 /// Explicit qualification scope for floodfill activation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1927,6 +2506,59 @@ pub struct BandwidthConfig {
     pub max_pending_per_peer: usize,
 }
 
+/// The default percentage of the enforced share the transit posture may use.
+pub const DEFAULT_TRANSIT_SHARE_LIMIT: u8 = 25;
+/// The default number of tunnels this router participates in.
+pub const DEFAULT_TRANSIT_PARTICIPATING_TUNNELS: usize = 4;
+/// The default number of tunnels one peer may participate in.
+pub const DEFAULT_TRANSIT_PEER_PARTICIPATION_CAP: usize = 2;
+/// The largest percentage of the enforced share the transit posture may use.
+pub const MAX_TRANSIT_SHARE_LIMIT_PERCENT: u8 = 100;
+/// The largest number of tunnels this router may participate in.
+pub const MAX_TRANSIT_PARTICIPATING_TUNNELS: usize = 32;
+/// The largest number of tunnels one peer may participate in.
+pub const MAX_TRANSIT_PEER_PARTICIPATION_CAP: usize = 8;
+
+/// The operator-controlled transit participation posture.
+///
+/// The posture is **off by default**. Enabling it is an explicit operator
+/// decision that says how much of the router's enforced bandwidth share may
+/// be spent relaying other routers' tunnel traffic, how many tunnels this
+/// router participates in, and how many of those tunnels one peer may hold.
+///
+/// The posture never advertises the transit role: the published capability
+/// string is unchanged by this surface, and the role stays non-advertised
+/// until the evidence that justifies an advertisement exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransitConfig {
+    /// Whether the operator opted this router into transit participation.
+    pub participation: bool,
+    /// The percentage of the enforced bandwidth share the transit posture
+    /// may consume. `1..=`[`MAX_TRANSIT_SHARE_LIMIT_PERCENT`].
+    pub share_limit: u8,
+    /// The maximum number of tunnels this router participates in.
+    /// `1..=`[`MAX_TRANSIT_PARTICIPATING_TUNNELS`].
+    pub participating_tunnels: usize,
+    /// The maximum number of participating tunnels one peer may hold.
+    /// `1..=`[`MAX_TRANSIT_PEER_PARTICIPATION_CAP`].
+    pub peer_participation_cap: usize,
+}
+
+/// The operator-controlled exploratory build posture.
+///
+/// The posture is **off by default**. Enabling it is an explicit operator
+/// decision that says this router should name a peer, build a one-hop
+/// exploratory tunnel toward it, and watch the pair for liveness.
+///
+/// The posture never advertises the exploratory role: the published
+/// capability string is unchanged by this surface, and the role stays
+/// non-advertised until the evidence that justifies an advertisement exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExploratoryConfig {
+    /// Whether the operator opted this router into exploratory tunnel builds.
+    pub builds: bool,
+}
+
 /// Normalized service-tunnel configuration.
 ///
 /// The surface is strict, disabled by default, and loopback-only
@@ -1946,7 +2578,7 @@ pub struct ServiceTunnelsConfig {
     /// Validated static alias table.
     pub aliases: i2pr_service_tunnels::StaticAliasTable,
     /// Explicit local TLS identity/trust policy for server
-    /// `use_ssl` dials (Plan 297; `None` means no policy and
+    /// `use_ssl` dials (`None` means no policy and
     /// `use_ssl` tunnels fail before connecting).
     pub tls_policy: Option<crate::service_tunnels_tls::TlsPolicyHandle>,
 }
@@ -1961,7 +2593,7 @@ impl Config {
             }
         })?;
         let mut config = Self::parse(&contents).map_err(super::error::DaemonError::from)?;
-        // Plan 352 D2: a config carrying a plaintext password must not be
+        // A config carrying a plaintext password must not be
         // readable by anyone but its owner. Checked *after* parsing so a
         // secret-free config is never rejected -- the gate is conditional on
         // there actually being a secret to protect.
@@ -2057,7 +2689,7 @@ impl Config {
             });
         }
 
-        let ntcp2 = normalize_ntcp2(&raw.transport.ntcp2, raw.network.network_id)?;
+        let ntcp2 = normalize_ntcp2(&raw.transport.ntcp2, &raw.ssu2, raw.network.network_id)?;
         let netdb = normalize_netdb(&raw.netdb)?;
         let reseed = normalize_reseed(&raw.reseed, &netdb)?;
         let news = normalize_news(&raw.news)?;
@@ -2071,6 +2703,8 @@ impl Config {
         let addressbook = normalize_addressbook(&raw.addressbook, &data_dir)?;
         let floodfill = normalize_floodfill(&raw.floodfill, &ssu2, &ntcp2, &netdb)?;
         let bandwidth = normalize_bandwidth(&raw.bandwidth, &ssu2)?;
+        let transit = normalize_transit(&raw.transit, &bandwidth)?;
+        let exploratory = normalize_exploratory(&raw.exploratory);
 
         Ok(Self {
             source_path: None,
@@ -2104,11 +2738,13 @@ impl Config {
             addressbook,
             floodfill,
             bandwidth,
+            transit,
+            exploratory,
         })
     }
 }
 
-/// Normalizes the Plan 287 `[i2pcontrol]` block.
+/// Normalizes the `[i2pcontrol]` block.
 ///
 /// Fail-closed order: bind shape, TLS-material pairing, non-loopback TLS
 /// requirement, password presence when enabled, then resource ceilings.
@@ -2328,7 +2964,7 @@ fn normalize_i2cp(
         });
     }
 
-    // Plan 167 §2: the I2CP listener must not silently exceed the
+    // The I2CP listener must not silently exceed the
     // router-wide task or buffered-byte ceilings. Tests exercise a
     // 64 KiB per-connection read ceiling while keeping the router-wide
     // budget far below the SAM defaults.
@@ -2537,7 +3173,7 @@ fn normalize_service_tunnels(
         } else {
             None
         };
-        // Plan 290: the strict CONNECT profile carries its own
+        // The strict CONNECT profile carries its own
         // CONNECT-only port policy; the HTTP server profile carries
         // no options (fixed secure filter over `HttpLimits`).
         let connect_options = if matches!(kind, ServiceTunnelKind::ConnectClient) {
@@ -2545,7 +3181,7 @@ fn normalize_service_tunnels(
         } else {
             None
         };
-        // Plan 291: the Streamr halves carry validated UDP
+        // The Streamr halves carry validated UDP
         // endpoints plus freeze-default cadence/ceiling policy.
         // Endpoints are explicit per half (no silent default for
         // where media enters or exits); loopback shape is enforced
@@ -2647,12 +3283,10 @@ fn normalize_service_tunnels(
         reason: "duplicate service id, duplicate listener, or ceiling exceeded",
     })?;
 
-    // Plan 175 §13/§6 + Plan 176 §13 + Plan 177 §13 + Plan 178 §13
-    // + Plan 179 §14 + Plan 290 + Plan 291: `generic-client`,
-    // `generic-server`, `http-client`, `socks5-client`,
-    // `irc-client`, `irc-server`, `connect-client`, `socks-irc`,
-    // `http-server`, `http-bidir-server`, `streamr-client`, and
-    // `streamr-server` tunnels may activate after their plans land.
+    // Every `ServiceTunnelKind` may activate here: `generic-client`,
+    // `generic-server`, `http-client`, `socks5-client`, `irc-client`,
+    // `irc-server`, `connect-client`, `socks-irc`, `http-server`,
+    // `http-bidir-server`, `streamr-client`, and `streamr-server`.
     // The `ServiceTunnelKind` enum is closed; the match is
     // exhaustive, so every known kind is accepted and the loop
     // exists as a documented invariant.
@@ -2688,7 +3322,7 @@ fn normalize_service_tunnels(
     })
 }
 
-/// Normalizes the Plan 297 `[service_tunnels.tls]` block.
+/// Normalizes the `[service_tunnels.tls]` block.
 ///
 /// File I/O happens here at configuration load (fail fast, before
 /// any bind), never per connection. Error reasons are static;
@@ -2753,7 +3387,7 @@ fn tls_config_error(error: crate::service_tunnels_tls::ServiceTlsError) -> Confi
     }
 }
 
-/// Normalizes the Plan 294 `[addressbook]` block.
+/// Normalizes the `[addressbook]` block.
 ///
 /// Shape-only validation: `enabled` defaults false; `state_dir` must
 /// be non-empty without NUL bytes and resolves against the router
@@ -2781,9 +3415,92 @@ fn normalize_addressbook(
             }
         }
     };
+    if (!raw.subscriptions.is_empty()
+        || raw.seed_file.is_some()
+        || raw.proxy_host.is_some()
+        || raw.proxy_port.is_some()
+        || raw.lookup_timeout_secs.is_some())
+        && !raw.enabled
+    {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.enabled",
+            reason: "subscriptions, a seed file, or a proxy require the address book to be enabled",
+        });
+    }
+    if raw.subscriptions.len() > i2pr_addressbook::MAX_SUBSCRIPTION_URLS {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.subscriptions",
+            reason: "too many subscription URLs",
+        });
+    }
+    for url in &raw.subscriptions {
+        i2pr_addressbook::validate_subscription_url(url).map_err(|_| ConfigError::Semantic {
+            field: "addressbook.subscriptions",
+            reason: "subscription URL must be an http(s) .i2p host",
+        })?;
+    }
+    let seed_file = match raw.seed_file.as_deref() {
+        None => None,
+        Some(value) => {
+            if value.trim().is_empty() || value.contains('\0') {
+                return Err(ConfigError::Semantic {
+                    field: "addressbook.seed_file",
+                    reason: "must be a non-empty path without NUL bytes",
+                });
+            }
+            let path = PathBuf::from(value);
+            Some(if path.is_absolute() {
+                path
+            } else {
+                data_dir.join(path)
+            })
+        }
+    };
+    let proxy_host = match raw.proxy_host.as_deref() {
+        None => None,
+        Some(value) => {
+            let host: IpAddr = value.parse().map_err(|_| ConfigError::Semantic {
+                field: "addressbook.proxy_host",
+                reason: "proxy host must be a loopback address",
+            })?;
+            if !host.is_loopback() {
+                return Err(ConfigError::Semantic {
+                    field: "addressbook.proxy_host",
+                    reason: "proxy host must be a loopback address",
+                });
+            }
+            Some(host.to_string())
+        }
+    };
+    if proxy_host.is_some() != raw.proxy_port.is_some() {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.proxy_port",
+            reason: "proxy host and port are set together",
+        });
+    }
+    if raw.proxy_port == Some(0) {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.proxy_port",
+            reason: "proxy port must be non-zero",
+        });
+    }
+    if let Some(timeout) = raw.lookup_timeout_secs
+        && (timeout < i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS
+            || timeout > i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS)
+    {
+        return Err(ConfigError::Semantic {
+            field: "addressbook.lookup_timeout_secs",
+            reason: "lookup timeout is outside 1..=300 seconds",
+        });
+    }
     Ok(crate::addressbook::AddressBookSubsystemConfig {
         enabled: raw.enabled,
         state_dir,
+        subscriptions: raw.subscriptions.clone(),
+        seed_file,
+        proxy_host,
+        proxy_port: raw.proxy_port,
+        lookup_timeout_secs: raw.lookup_timeout_secs,
     })
 }
 
@@ -2813,7 +3530,7 @@ fn normalize_data_dir(value: &str) -> Result<PathBuf, ConfigError> {
 ///
 /// Three rules are enforced here rather than at the listener:
 ///
-/// - the bind address must be loopback (Plan 356, like every other
+/// - the bind address must be loopback (like every other
 ///   non-public listener in this router);
 /// - the theme must be a compiled-in identifier, so `i2pr check-config`
 ///   rejects a typo instead of silently serving the default palette;
@@ -2963,7 +3680,7 @@ fn normalize_sam(raw: &RawSamConfig, global: &RawLimitsConfig) -> Result<SamConf
             field: "sam.bind_address",
             reason: "must be a valid IP address",
         })?;
-    // Plan 137 §3: a non-loopback bind address must be rejected
+    // A non-loopback bind address must be rejected
     // outright. Remote exposure requires a future authenticated
     // security design.
     if !bind_address.is_loopback() {
@@ -3015,6 +3732,7 @@ fn parse_ssu2_bind(
     value: &str,
     ipv6: bool,
     private_lan: bool,
+    public_bind: bool,
 ) -> Result<Option<IpAddr>, ConfigError> {
     if value.trim().is_empty() {
         return Ok(None);
@@ -3035,6 +3753,19 @@ fn parse_ssu2_bind(
     }
     if address.is_loopback() {
         return Ok(Some(address));
+    }
+    // The operator public-bind authority admits any non-loopback
+    // unicast literal in the field's own family. The predicate is shared
+    // with the NTCP2 surface, so the two cannot disagree about which
+    // literals are endpoints.
+    if public_bind {
+        if crate::ntcp2_activation::operator_bind_address_permitted(address) {
+            return Ok(Some(address));
+        }
+        return Err(ConfigError::Semantic {
+            field,
+            reason: "public_bind requires a non-loopback unicast bind address literal",
+        });
     }
     let is_private_ipv4 = match address {
         IpAddr::V4(ip) => ip.is_private(),
@@ -3060,22 +3791,145 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             });
         }
     };
-    // SSU2 remains opt-in and non-advertised. Private-LAN qualification
-    // is an explicit local bind profile, not a public publication permit.
+    // The router may publish **its own** SSU2 address behind an
+    // explicit opt-in. The switch stays off by default, it requires the
+    // SSU2 service itself to run, and it is refused outside the controlled
+    // loopback profile: the runtime's publication material is refused for
+    // any non-loopback bind, so a private-LAN bind could never earn the
+    // address, and the switch is refused there instead of silently
+    // publishing nothing.
     if raw.advertise {
+        if !raw.enabled {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.advertise",
+                reason: "the SSU2 address publication requires ssu2.enabled = true",
+            });
+        }
+        if private_lan {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.advertise",
+                reason: "the private-LAN SSU2 profile cannot publish an SSU2 address",
+            });
+        }
+    }
+    // The router's own peer test runs behind an explicit
+    // opt-in. It needs the SSU2 service itself, because a peer test is an
+    // exchange with a peer the router already holds a session with, and it
+    // is refused rather than silently inert when the service is off.
+    if raw.peer_test && !raw.enabled {
         return Err(ConfigError::Semantic {
-            field: "ssu2.advertise",
-            reason: "SSU2 address publication is unavailable in this milestone",
+            field: "ssu2.peer_test",
+            reason: "the router's own peer test requires ssu2.enabled = true",
         });
     }
-    if raw.introducer_service {
+    // The outbound peer-session pool runs behind an explicit
+    // opt-in. It needs the SSU2 service itself, because a pooled
+    // session is an outbound SSU2 session, and it is refused rather
+    // than silently inert when the service is off.
+    if raw.peer_pool && !raw.enabled {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.peer_pool",
+            reason: "the outbound peer-session pool requires ssu2.enabled = true",
+        });
+    }
+    // The keepalive's own unanswered deadline must fall
+    // strictly before the session's idle timeout, or the two would
+    // disagree about when a session dies. The interval is the
+    // transport's own constant, so there is no second value to
+    // disagree with.
+    if raw.peer_pool
+        && raw.idle_timeout_ms
+            <= i2pr_runtime::KEEPALIVE_INTERVAL_MS
+                * u64::from(i2pr_runtime::KEEPALIVE_TIMEOUT_INTERVALS)
+    {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.idle_timeout_ms",
+            reason: "the outbound peer-session pool needs an idle timeout longer than the keepalive's unanswered deadline",
+        });
+    }
+    // Asking a peer for a relay tag runs behind an explicit
+    // opt-in. It needs the SSU2 service itself, because the request
+    // travels over a session the router already holds, and it is refused
+    // rather than silently inert when the service is off.
+    if raw.introducer_request && !raw.enabled {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.introducer_request",
+            reason: "the relay-tag request requires ssu2.enabled = true",
+        });
+    }
+    // Reaching a peer through its introducer runs behind an
+    // explicit opt-in. It needs the SSU2 service itself, because the
+    // request travels over a session the router already holds, and it
+    // is refused rather than silently inert when the service is off.
+    if raw.relay_requester && !raw.enabled {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.relay_requester",
+            reason: "the relay requester requires ssu2.enabled = true",
+        });
+    }
+    // Answering a relay introduction runs behind an explicit
+    // opt-in. It needs the SSU2 service itself, because the answer rides
+    // a session the router already holds, and it is refused rather than
+    // silently inert when the service is off.
+    if raw.relay_target && !raw.enabled {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.relay_target",
+            reason: "the relay target requires ssu2.enabled = true",
+        });
+    }
+    // The introducer role is available behind an explicit
+    // opt-in. It still requires the SSU2 service itself to run, and it
+    // never grants advertisement.
+    if raw.introducer_service && !raw.enabled {
         return Err(ConfigError::Semantic {
             field: "ssu2.introducer_service",
-            reason: "SSU2 introducer service is unavailable in this milestone",
+            reason: "the SSU2 introducer service requires ssu2.enabled = true",
         });
     }
-    let bind_ipv4 = parse_ssu2_bind("ssu2.bind_ipv4", &raw.bind_ipv4, false, private_lan)?;
-    let bind_ipv6 = parse_ssu2_bind("ssu2.bind_ipv6", &raw.bind_ipv6, true, false)?;
+    // The two operator keys widen the controlled profile only.
+    // The private-LAN profile is not widened by a second key.
+    if raw.public_bind || raw.public_dial {
+        if !raw.enabled {
+            return Err(ConfigError::Semantic {
+                field: if raw.public_bind {
+                    "ssu2.public_bind"
+                } else {
+                    "ssu2.public_dial"
+                },
+                reason: "the operator address-scope keys require ssu2.enabled = true",
+            });
+        }
+        if private_lan {
+            return Err(ConfigError::Semantic {
+                field: if raw.public_bind {
+                    "ssu2.public_bind"
+                } else {
+                    "ssu2.public_dial"
+                },
+                reason: "the operator address-scope keys require the controlled_loopback profile; the private_lan_qualification profile is not widened",
+            });
+        }
+        if raw.public_bind && raw.port < MIN_SSU2_SERVICE_PORT {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.port",
+                reason: "public_bind requires an explicit non-privileged port",
+            });
+        }
+    }
+    let bind_ipv4 = parse_ssu2_bind(
+        "ssu2.bind_ipv4",
+        &raw.bind_ipv4,
+        false,
+        private_lan,
+        raw.public_bind,
+    )?;
+    let bind_ipv6 = parse_ssu2_bind(
+        "ssu2.bind_ipv6",
+        &raw.bind_ipv6,
+        true,
+        false,
+        raw.public_bind,
+    )?;
     if raw.enabled && bind_ipv4.is_none() && bind_ipv6.is_none() {
         return Err(ConfigError::Semantic {
             field: "ssu2.enabled",
@@ -3097,6 +3951,49 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             field: "ssu2.port",
             reason: "must be 0 for an ephemeral port or at least 1024",
         });
+    }
+    let external_ipv4 = match raw.external_ipv4.as_deref() {
+        None => None,
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => {
+            let address: std::net::IpAddr = value.parse().map_err(|_| ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "must be an IPv4 literal",
+            })?;
+            let std::net::IpAddr::V4(ipv4) = address else {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.external_ipv4",
+                    reason: "must be an IPv4 literal",
+                });
+            };
+            if !i2pr_runtime::is_globally_routable_unicast(address) {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.external_ipv4",
+                    reason: "must be a globally routable unicast IPv4 address",
+                });
+            }
+            Some(ipv4)
+        }
+    };
+    if external_ipv4.is_some() {
+        if raw.publish_bound_address {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set together with publish_bound_address; those keys name different addresses on a NAT host",
+            });
+        }
+        if private_lan {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set under the private_lan_qualification profile",
+            });
+        }
+        if bind_ipv4.is_some_and(|bind| i2pr_runtime::is_globally_routable_unicast(bind)) {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.external_ipv4",
+                reason: "cannot be set when the SSU2 bind is already a globally routable address",
+            });
+        }
     }
     validate_limit(
         "ssu2.max_pending_handshakes",
@@ -3161,18 +4058,52 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             reason: "must be within 10..=1000",
         });
     }
+    // The sanitized local receipt export is opt-in and is
+    // only meaningful under an explicit qualification profile. It is
+    // a private local readout for the guarded per-host executor; it is
+    // never a listener and never a publication permit.
+    let qualification_receipt_path = match raw.qualification_receipt_path.as_deref() {
+        None => None,
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => {
+            if !raw.enabled {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.qualification_receipt_path",
+                    reason: "the local receipt export requires ssu2.enabled = true",
+                });
+            }
+            let path = PathBuf::from(value);
+            if !path.is_absolute() {
+                return Err(ConfigError::Semantic {
+                    field: "ssu2.qualification_receipt_path",
+                    reason: "must be an absolute path",
+                });
+            }
+            Some(path)
+        }
+    };
     Ok(Ssu2Config {
         enabled: raw.enabled,
         bind_ipv4,
         bind_ipv6,
         port: raw.port,
         advertise: raw.advertise,
+        peer_test: raw.peer_test,
+        publish_bound_address: raw.publish_bound_address,
+        public_bind: raw.public_bind,
+        public_dial: raw.public_dial,
+        external_ipv4,
+        peer_pool: raw.peer_pool,
+        introducer_request: raw.introducer_request,
         introducer_service: raw.introducer_service,
+        relay_requester: raw.relay_requester,
+        relay_target: raw.relay_target,
         qualification_profile: if private_lan {
             Ssu2QualificationProfile::PrivateLan
         } else {
             Ssu2QualificationProfile::ControlledLoopback
         },
+        qualification_receipt_path,
         max_pending_handshakes: raw.max_pending_handshakes,
         max_active_sessions: raw.max_active_sessions,
         max_pending_per_ip: raw.max_pending_per_ip,
@@ -3202,20 +4133,45 @@ fn validate_limit(field: &'static str, value: u64, maximum: u64) -> Result<(), C
     Ok(())
 }
 
-fn normalize_ntcp2(raw: &RawNtcp2Config, network_id: u16) -> Result<Ntcp2Config, ConfigError> {
+/// The public path is an operator dial toward peers on the public network.
+///
+/// It is `transport.ntcp2.public_dial`, `ssu2.public_dial`, or a declared
+/// `ssu2.external_ipv4`. The private-LAN profile does not set those keys.
+/// `public_bind` alone is the permission to occupy a non-loopback address,
+/// including an RFC1918 bind, and is not this path.
+fn ntcp2_on_public_path(raw: &RawNtcp2Config, ssu2: &RawSsu2Config) -> bool {
+    let external_host = ssu2
+        .external_ipv4
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    raw.public_dial || ssu2.public_dial || external_host
+}
+
+fn normalize_ntcp2(
+    raw: &RawNtcp2Config,
+    ssu2: &RawSsu2Config,
+    network_id: u16,
+) -> Result<Ntcp2Config, ConfigError> {
     let qualification_profile = match (raw.enabled, raw.qualification_profile.as_str()) {
         (false, "disabled") => Ntcp2QualificationProfile::Disabled,
         (true, "controlled_loopback") => Ntcp2QualificationProfile::ControlledLoopback,
+        (true, "private_lan_qualification") => Ntcp2QualificationProfile::PrivateLanQualification,
         (false, "controlled_loopback") => {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.qualification_profile",
                 reason: "controlled_loopback requires enabled = true",
             });
         }
+        (false, "private_lan_qualification") => {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.qualification_profile",
+                reason: "private_lan_qualification requires enabled = true",
+            });
+        }
         (true, _) => {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.qualification_profile",
-                reason: "enabled NTCP2 requires the explicit controlled_loopback profile",
+                reason: "enabled NTCP2 requires the explicit controlled_loopback or private_lan_qualification profile",
             });
         }
         (false, _) => {
@@ -3225,15 +4181,93 @@ fn normalize_ntcp2(raw: &RawNtcp2Config, network_id: u16) -> Result<Ntcp2Config,
             });
         }
     };
-    let bind_address: IpAddr = raw
-        .bind_address
-        .parse()
-        .map_err(|_| ConfigError::Semantic {
+    // An unset bind address is not a private-LAN endpoint, so
+    // it is refused with its own reason rather than with the generic
+    // literal-decode failure. The controlled profile keeps its existing
+    // behavior.
+    if qualification_profile == Ntcp2QualificationProfile::PrivateLanQualification
+        && raw.bind_address.trim().is_empty()
+    {
+        return Err(ConfigError::Semantic {
             field: "transport.ntcp2.bind_address",
-            reason: "must be an IP address literal",
-        })?;
+            reason: "private_lan_qualification requires an explicit RFC1918 IPv4 address literal; an empty bind address is not a private-LAN endpoint",
+        });
+    }
+    let bind_address: IpAddr = match raw.bind_address.parse() {
+        Ok(address) => address,
+        Err(_) => {
+            if qualification_profile == Ntcp2QualificationProfile::PrivateLanQualification {
+                return Err(ConfigError::Semantic {
+                    field: "transport.ntcp2.bind_address",
+                    reason: "private_lan_qualification requires an explicit RFC1918 IPv4 address literal",
+                });
+            }
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.bind_address",
+                reason: "must be an IP address literal",
+            });
+        }
+    };
+    // The two operator keys widen the **controlled** profile only.
+    // The private-LAN profile is the operator's RFC1918 statement and is not
+    // widened by a second key; a configuration that asks for both is
+    // incoherent and is refused with the key that made the request.
+    if (raw.public_bind || raw.public_dial)
+        && qualification_profile != Ntcp2QualificationProfile::ControlledLoopback
+    {
+        return Err(ConfigError::Semantic {
+            field: if raw.public_bind {
+                "transport.ntcp2.public_bind"
+            } else {
+                "transport.ntcp2.public_dial"
+            },
+            reason: "the operator address-scope keys require the controlled_loopback profile; the private_lan_qualification profile is not widened",
+        });
+    }
+    if raw.public_bind && !crate::ntcp2_activation::operator_bind_address_permitted(bind_address) {
+        return Err(ConfigError::Semantic {
+            field: "transport.ntcp2.bind_address",
+            reason: "public_bind requires a non-loopback unicast bind address literal",
+        });
+    }
+    // Publication is the fourth authority, and it is the only one
+    // that puts an NTCP2 address where another router can read it. It is
+    // never inferred: not from a non-loopback bind, not from the dial
+    // authority, and not from the profile. Three refusals, each naming the
+    // key the configuration is missing.
+    if raw.publish_bound_address {
+        if qualification_profile == Ntcp2QualificationProfile::Disabled {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires enabled = true",
+            });
+        }
+        if qualification_profile != Ntcp2QualificationProfile::ControlledLoopback {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires the controlled_loopback profile; the private_lan_qualification record is never published",
+            });
+        }
+        if !raw.public_bind {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address requires public_bind = true; a record must not name an address the router may not occupy",
+            });
+        }
+        // ADR 0048: the public path may publish a bind only when that bind
+        // is globally routable. The private-LAN profile is already refused
+        // above, so its RFC1918 bind stays a valid endpoint.
+        if ntcp2_on_public_path(raw, ssu2)
+            && !i2pr_runtime::is_globally_routable_unicast(bind_address)
+        {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
+            });
+        }
+    }
     if qualification_profile == Ntcp2QualificationProfile::ControlledLoopback {
-        if !bind_address.is_loopback() {
+        if !raw.public_bind && !bind_address.is_loopback() {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.bind_address",
                 reason: "controlled_loopback requires a loopback address",
@@ -3249,6 +4283,78 @@ fn normalize_ntcp2(raw: &RawNtcp2Config, network_id: u16) -> Result<Ntcp2Config,
             return Err(ConfigError::Semantic {
                 field: "network.network_id",
                 reason: "controlled NTCP2 requires a network ID representable by the handshake",
+            });
+        }
+    }
+    if qualification_profile == Ntcp2QualificationProfile::PrivateLanQualification {
+        // The operator profile is RFC1918 IPv4 only. Loopback
+        // is not a private LAN, the unspecified address is not an endpoint,
+        // public addresses are not private, and IPv6 is out of scope. Each
+        // shape is refused with its own reason.
+        match bind_address {
+            IpAddr::V4(address) => {
+                if address.is_loopback() {
+                    return Err(ConfigError::Semantic {
+                        field: "transport.ntcp2.bind_address",
+                        reason: "private_lan_qualification requires an RFC1918 IPv4 address; loopback is not a private-LAN address",
+                    });
+                }
+                if address.is_unspecified() {
+                    return Err(ConfigError::Semantic {
+                        field: "transport.ntcp2.bind_address",
+                        reason: "private_lan_qualification requires an RFC1918 IPv4 address; the unspecified address is not a private-LAN address",
+                    });
+                }
+                if !address.is_private() {
+                    return Err(ConfigError::Semantic {
+                        field: "transport.ntcp2.bind_address",
+                        reason: "private_lan_qualification requires an RFC1918 IPv4 address (10.0.0.0/8, 172.16.0.0/12, or 192.168.0.0/16)",
+                    });
+                }
+            }
+            IpAddr::V6(_) => {
+                return Err(ConfigError::Semantic {
+                    field: "transport.ntcp2.bind_address",
+                    reason: "private_lan_qualification requires an RFC1918 IPv4 address; IPv6 literals are not supported",
+                });
+            }
+        }
+        if raw.listen_port == 0 {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.listen_port",
+                reason: "private_lan_qualification requires an explicit nonzero port",
+            });
+        }
+        if raw.listen_port < MIN_NTCP2_SERVICE_PORT {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.listen_port",
+                reason: "private_lan_qualification requires a port of at least 1024",
+            });
+        }
+        if network_id > u16::from(u8::MAX) {
+            return Err(ConfigError::Semantic {
+                field: "network.network_id",
+                reason: "private_lan_qualification requires a network ID representable by the handshake",
+            });
+        }
+        // Family coherence with the SSU2 surface: the private-LAN profile
+        // composes one RouterInfo that carries both transports, so the two
+        // must agree on the private LAN and on the address family. This
+        // mirrors the controlled-loopback cross-transport rule that
+        // `normalize_floodfill` asserts for the floodfill profile.
+        if ssu2.qualification_profile != "private_lan_qualification" {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.qualification_profile",
+                reason: "private_lan_qualification requires the ssu2 surface to use the private_lan_qualification profile",
+            });
+        }
+        if !matches!(
+            ssu2.bind_ipv4.trim().parse::<IpAddr>(),
+            Ok(IpAddr::V4(address)) if address.is_private()
+        ) {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.qualification_profile",
+                reason: "private_lan_qualification requires the ssu2 surface to bind an RFC1918 IPv4 address",
             });
         }
     }
@@ -3297,6 +4403,9 @@ fn normalize_ntcp2(raw: &RawNtcp2Config, network_id: u16) -> Result<Ntcp2Config,
         qualification_profile,
         bind_address,
         listen_port: raw.listen_port,
+        public_bind: raw.public_bind,
+        public_dial: raw.public_dial,
+        publish_bound_address: raw.publish_bound_address,
         connect_timeout,
         handshake_timeout,
         read_idle_timeout,
@@ -3363,12 +4472,98 @@ fn normalize_netdb(raw: &RawNetDbConfig) -> Result<NetDbConfig, ConfigError> {
             reason: "must not exceed netdb.min_router_infos",
         });
     }
+    if raw.routing_table_max_entries == 0 {
+        return Err(ConfigError::Semantic {
+            field: "netdb.routing_table_max_entries",
+            reason: "must be greater than zero",
+        });
+    }
+    if raw.routing_table_max_entries > MAX_ALLOWED_ROUTING_TABLE_ENTRIES {
+        return Err(ConfigError::Semantic {
+            field: "netdb.routing_table_max_entries",
+            reason: "exceeds the routing table safety limit",
+        });
+    }
+    if raw.routing_table_max_bucket_size == 0 {
+        return Err(ConfigError::Semantic {
+            field: "netdb.routing_table_max_bucket_size",
+            reason: "must be greater than zero",
+        });
+    }
+    if raw.routing_table_max_bucket_size > MAX_ALLOWED_ROUTING_TABLE_BUCKET_SIZE {
+        return Err(ConfigError::Semantic {
+            field: "netdb.routing_table_max_bucket_size",
+            reason: "exceeds the routing table safety limit",
+        });
+    }
+    if raw.exploration_max_peers == 0 {
+        return Err(ConfigError::Semantic {
+            field: "netdb.exploration_max_peers",
+            reason: "must be greater than zero",
+        });
+    }
+    if raw.exploration_max_peers > MAX_ALLOWED_EXPLORATION_PEERS {
+        return Err(ConfigError::Semantic {
+            field: "netdb.exploration_max_peers",
+            reason: "exceeds the exploration safety limit",
+        });
+    }
+    if raw.exploration_deadline_ms < MIN_EXPLORATION_DEADLINE_MS {
+        return Err(ConfigError::Semantic {
+            field: "netdb.exploration_deadline_ms",
+            reason: "must be at least one second",
+        });
+    }
+    if raw.exploration_deadline_ms > MAX_ALLOWED_EXPLORATION_DEADLINE_MS {
+        return Err(ConfigError::Semantic {
+            field: "netdb.exploration_deadline_ms",
+            reason: "exceeds the exploration safety limit",
+        });
+    }
+    if raw.exploration_enabled && !raw.routing_table_enabled {
+        return Err(ConfigError::Semantic {
+            field: "netdb.exploration_enabled",
+            reason: "cannot be enabled while netdb.routing_table_enabled is false",
+        });
+    }
+    if raw.participation_maintenance_period_ms < MIN_PARTICIPATION_MAINTENANCE_PERIOD_MS {
+        return Err(ConfigError::Semantic {
+            field: "netdb.participation_maintenance_period_ms",
+            reason: "must be at least one second",
+        });
+    }
+    if raw.participation_maintenance_period_ms > MAX_ALLOWED_PARTICIPATION_MAINTENANCE_PERIOD_MS {
+        return Err(ConfigError::Semantic {
+            field: "netdb.participation_maintenance_period_ms",
+            reason: "exceeds the participation maintenance safety limit",
+        });
+    }
+    let trial_local_destination = raw
+        .trial_local_destination
+        .as_ref()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let stream_probe_target =
+        crate::stream_probe::parse_stream_probe_destination(&raw.stream_probe_destination)
+            .map_err(|_| ConfigError::Semantic {
+                field: "netdb.stream_probe_destination",
+                reason: "must be a base32 or 52-character .b32.i2p host",
+            })?;
     Ok(NetDbConfig {
         enabled: raw.enabled,
         max_records: raw.max_records as usize,
         max_encoded_bytes: raw.max_encoded_bytes as usize,
         min_router_infos: raw.min_router_infos as usize,
         min_floodfill_advertisers: raw.min_floodfill_advertisers as usize,
+        routing_table_enabled: raw.routing_table_enabled,
+        routing_table_max_entries: raw.routing_table_max_entries as usize,
+        routing_table_max_bucket_size: raw.routing_table_max_bucket_size as usize,
+        exploration_enabled: raw.exploration_enabled,
+        exploration_max_peers: raw.exploration_max_peers as usize,
+        exploration_deadline_ms: raw.exploration_deadline_ms,
+        participation_maintenance_period_ms: raw.participation_maintenance_period_ms,
+        trial_local_destination,
+        stream_probe_target,
     })
 }
 
@@ -3444,12 +4639,83 @@ fn normalize_floodfill(
             reason: "floodfill cannot be enabled while netdb.enabled is false",
         });
     }
+    // The lab store exchange. The set is bounded, exact, and refused
+    // outside the lab profile. It also requires the service that *receives*,
+    // because a set that names receivers must be able to be one -- otherwise
+    // the exchange is one-way by construction and every publication it enables
+    // is unanswerable.
+    if raw.lab_peers.len() > MAX_FLOODFILL_LAB_PEERS {
+        return Err(ConfigError::Semantic {
+            field: "floodfill.lab_peers",
+            reason: "names more peers than the four-peer ceiling",
+        });
+    }
+    if !raw.lab_peers.is_empty() {
+        if ssu2.qualification_profile != Ssu2QualificationProfile::PrivateLan {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "the lab store exchange requires the private_lan_qualification SSU2 profile",
+            });
+        }
+        if !raw.enabled {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "the lab store exchange requires floodfill.enabled, so that a listed peer can be answered",
+            });
+        }
+    }
+    let mut lab_peers: Vec<[u8; 32]> = Vec::with_capacity(raw.lab_peers.len());
+    for entry in &raw.lab_peers {
+        let Some(hash) = decode_lower_hex_router_hash(entry) else {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "each entry must be a 64-character lower-case hex router hash",
+            });
+        };
+        if lab_peers.contains(&hash) {
+            return Err(ConfigError::Semantic {
+                field: "floodfill.lab_peers",
+                reason: "lists the same router hash twice",
+            });
+        }
+        lab_peers.push(hash);
+    }
     Ok(FloodfillConfig {
         enabled: raw.enabled,
         qualification_profile,
         send_reply_token_probe: raw.send_reply_token_probe,
         send_initiator_lookup_probe: raw.send_initiator_lookup_probe,
+        lab_peers,
     })
+}
+
+/// Decodes one lower-case hex router hash.
+///
+/// Upper-case hex is refused rather than accepted leniently: every other
+/// identity string this configuration accepts is lower-case, and accepting
+/// both spellings would make two configurations that differ only in case look
+/// distinct while naming one peer.
+fn decode_lower_hex_router_hash(entry: &str) -> Option<[u8; 32]> {
+    let bytes = entry.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut hash = [0u8; 32];
+    for (index, pair) in bytes.chunks_exact(2).enumerate() {
+        let high = lower_hex_value(pair[0])?;
+        let low = lower_hex_value(pair[1])?;
+        hash[index] = (high << 4) | low;
+    }
+    Some(hash)
+}
+
+/// Returns the value of one lower-case hex digit.
+const fn lower_hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
 }
 
 fn normalize_bandwidth(
@@ -3551,6 +4817,76 @@ fn normalize_bandwidth(
         max_pending_requests: raw.max_pending_requests,
         max_pending_per_peer: raw.max_pending_per_peer,
     })
+}
+
+/// Normalizes the transit participation posture.
+///
+/// The posture is validated **before** any owner or listener is constructed,
+/// and every bound is a named constant:
+///
+/// - `share_limit` is a percentage of the enforced bandwidth share, so it is
+///   `1..=`[`MAX_TRANSIT_SHARE_LIMIT_PERCENT`];
+/// - `participating_tunnels` is `1..=`[`MAX_TRANSIT_PARTICIPATING_TUNNELS`];
+/// - `peer_participation_cap` is `1..=`[`MAX_TRANSIT_PEER_PARTICIPATION_CAP`]
+///   and may not exceed `participating_tunnels`, because a per-peer cap
+///   larger than the router-wide cap is a contradiction rather than a
+///   looser policy;
+/// - `participation = true` requires an **enabled** bandwidth policy. The
+///   share limit is enforced against the governor's permitted share; without
+///   a governor the limit could not be enforced and would be advisory, which
+///   the plan forbids. That is a configuration error, not a silent no-op.
+fn normalize_transit(
+    raw: &RawTransitConfig,
+    bandwidth: &BandwidthConfig,
+) -> Result<TransitConfig, ConfigError> {
+    if raw.share_limit == 0 || raw.share_limit > MAX_TRANSIT_SHARE_LIMIT_PERCENT {
+        return Err(ConfigError::Semantic {
+            field: "transit.share_limit",
+            reason: "must be between 1 and 100 percent of the enforced share",
+        });
+    }
+    if raw.participating_tunnels == 0
+        || raw.participating_tunnels > MAX_TRANSIT_PARTICIPATING_TUNNELS
+    {
+        return Err(ConfigError::Semantic {
+            field: "transit.participating_tunnels",
+            reason: "must be between 1 and the bounded participating-tunnel ceiling",
+        });
+    }
+    if raw.peer_participation_cap == 0
+        || raw.peer_participation_cap > MAX_TRANSIT_PEER_PARTICIPATION_CAP
+        || raw.peer_participation_cap > raw.participating_tunnels
+    {
+        return Err(ConfigError::Semantic {
+            field: "transit.peer_participation_cap",
+            reason: "must be between 1, the bounded per-peer ceiling, and the participating-tunnel count",
+        });
+    }
+    if raw.participation && !bandwidth.enabled {
+        return Err(ConfigError::Semantic {
+            field: "transit.participation",
+            reason: "requires an enabled bandwidth policy: the share limit is enforced against the governor's permitted share and would otherwise be advisory",
+        });
+    }
+    Ok(TransitConfig {
+        participation: raw.participation,
+        share_limit: raw.share_limit,
+        participating_tunnels: raw.participating_tunnels,
+        peer_participation_cap: raw.peer_participation_cap,
+    })
+}
+
+/// Normalizes the exploratory build posture.
+///
+/// The posture has exactly one switch and one bound-free value: whether the
+/// operator opted this router into building exploratory tunnels. There is
+/// deliberately **no** count knob — the number of exploratory pairs the
+/// router maintains is bounded by the coordinator's own pool and by Plan
+/// 504's `MAX_LIVENESS_PAIRS`, so a configuration key that could disagree
+/// with those ceilings would be a second source of truth rather than a
+/// limit.
+fn normalize_exploratory(raw: &RawExploratoryConfig) -> ExploratoryConfig {
+    ExploratoryConfig { builds: raw.builds }
 }
 
 fn normalize_reseed(
@@ -3867,7 +5203,7 @@ impl std::error::Error for RedactedTomlError {
     }
 }
 
-/// The Plan 352 D2 permission decision, deliberately independent of platform.
+/// The secret-file permission decision, deliberately independent of platform.
 ///
 /// # Why this is not inline in the `cfg` branches
 ///
@@ -3892,7 +5228,7 @@ pub fn secret_file_permission_verdict(path: &Path, mode: Option<u32>) -> Result<
 }
 
 /// Rejects a configuration file that holds a password but is readable by
-/// group or other (Plan 352 D2).
+/// group or other.
 ///
 /// Uses the same `& 0o077` idiom already enforced for every other secret file
 /// in the tree (`i2pr-storage/src/lib.rs:1083`,
@@ -3911,15 +5247,15 @@ fn check_secret_file_permissions(path: &Path) -> Result<(), super::error::Daemon
     secret_file_permission_verdict(path, Some(mode)).map_err(super::error::DaemonError::from)
 }
 
-/// Non-POSIX platforms have no mode to check, and Plan 352 forbids *silently
-/// passing*. So a password-bearing config is refused outright there, naming the
+/// Non-POSIX platforms have no mode to check, and *silently passing* is
+/// forbidden. So a password-bearing config is refused outright there, naming the
 /// file, rather than accepted on the assumption that an unexamined platform is
 /// safe.
 ///
 /// This is a real behaviour change on Windows: enabling `[i2pcontrol]` with a
 /// password now requires the secret to move out of the config (see
 /// `outbound_secret.rs` for the sealing mechanism) or the platform gate to be
-/// designed. It is recorded as such in the Plan 352 closure record.
+/// designed. It is recorded as such in the closure record.
 #[cfg(not(unix))]
 fn check_secret_file_permissions(path: &Path) -> Result<(), super::error::DaemonError> {
     secret_file_permission_verdict(path, None).map_err(super::error::DaemonError::from)
@@ -4081,6 +5417,79 @@ data_dir = "./state"
     }
 
     #[test]
+    fn bandwidth_default_burst_fits_ntcp2_frame_above_default_reserve() {
+        let configured = format!(
+            "{MINIMAL}\n[ssu2]\nenabled = true\n[bandwidth]\nenabled = true\ninbound_bytes_per_second = 131072\noutbound_bytes_per_second = 262144\nshare_percent = 50\n"
+        );
+        let parsed = Config::parse(&configured).expect("valid explicit limits");
+        assert_eq!(parsed.bandwidth.control_reserve_percent, 10);
+        // Branch (a): ceil(65_537 * 100 / (100 - 10)) = 72_819.
+        assert_eq!(parsed.bandwidth.burst_bytes, 72_819);
+        let governor =
+            i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+                inbound_bytes_per_second: 131_072,
+                outbound_bytes_per_second: 262_144,
+                burst_bytes: parsed.bandwidth.burst_bytes,
+                control_reserve_percent: parsed.bandwidth.control_reserve_percent,
+                max_pending_requests: 8,
+                max_pending_per_peer: 2,
+            })
+            .expect("default policy is a valid governor");
+        assert!(
+            i2pr_runtime::Ntcp2RuntimeService::new_with_bandwidth(
+                i2pr_runtime::Ntcp2RuntimeConfig::default(),
+                Some(governor),
+            )
+            .is_ok(),
+            "default burst must construct the NTCP2 owner"
+        );
+        let just_below =
+            i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+                inbound_bytes_per_second: 131_072,
+                outbound_bytes_per_second: 262_144,
+                burst_bytes: 72_819 - 1,
+                control_reserve_percent: 10,
+                max_pending_requests: 8,
+                max_pending_per_peer: 2,
+            })
+            .expect("one byte below default is still a valid governor");
+        assert!(matches!(
+            i2pr_runtime::Ntcp2RuntimeService::new_with_bandwidth(
+                i2pr_runtime::Ntcp2RuntimeConfig::default(),
+                Some(just_below),
+            ),
+            Err(i2pr_runtime::Ntcp2RuntimeConfigError::BandwidthBurstTooSmall { minimum: 72_819 })
+        ));
+    }
+
+    #[test]
+    fn bandwidth_explicit_small_burst_keeps_fail_closed_semantics() {
+        let configured = format!(
+            "{MINIMAL}\n[ssu2]\nenabled = true\n[bandwidth]\nenabled = true\ninbound_bytes_per_second = 131072\noutbound_bytes_per_second = 262144\nshare_percent = 50\nburst_bytes = 65536\n"
+        );
+        let parsed = Config::parse(&configured).expect("explicit burst parses");
+        // Exact configured semantics preserved: no silent clamp to the minimum.
+        assert_eq!(parsed.bandwidth.burst_bytes, 65_536);
+        let governor =
+            i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+                inbound_bytes_per_second: 131_072,
+                outbound_bytes_per_second: 262_144,
+                burst_bytes: parsed.bandwidth.burst_bytes,
+                control_reserve_percent: parsed.bandwidth.control_reserve_percent,
+                max_pending_requests: 8,
+                max_pending_per_peer: 2,
+            })
+            .expect("explicit small burst is still a valid governor");
+        assert!(matches!(
+            i2pr_runtime::Ntcp2RuntimeService::new_with_bandwidth(
+                i2pr_runtime::Ntcp2RuntimeConfig::default(),
+                Some(governor),
+            ),
+            Err(i2pr_runtime::Ntcp2RuntimeConfigError::BandwidthBurstTooSmall { minimum: 72_819 })
+        ));
+    }
+
+    #[test]
     fn bandwidth_rejects_incomplete_rates_share_and_unbounded_queues() {
         let missing_rate = format!(
             "{MINIMAL}\n[ssu2]\nenabled = true\n[bandwidth]\nenabled = true\ninbound_bytes_per_second = 1024\nshare_percent = 10\n"
@@ -4144,6 +5553,173 @@ data_dir = "./state"
                 field: "bandwidth.control_reserve_percent",
                 ..
             })
+        ));
+    }
+
+    /// The default posture does not participate, and the
+    /// defaults are the documented bounded ones.
+    #[test]
+    fn transit_participation_is_disabled_by_default_with_bounded_defaults() {
+        let default = Config::parse(MINIMAL).expect("default config");
+        assert!(!default.transit.participation);
+        assert_eq!(default.transit.share_limit, DEFAULT_TRANSIT_SHARE_LIMIT);
+        assert_eq!(
+            default.transit.participating_tunnels,
+            DEFAULT_TRANSIT_PARTICIPATING_TUNNELS
+        );
+        assert_eq!(
+            default.transit.peer_participation_cap,
+            DEFAULT_TRANSIT_PEER_PARTICIPATION_CAP
+        );
+    }
+
+    /// An explicit opt-in is accepted and normalized.
+    #[test]
+    fn transit_participation_accepts_an_explicit_bounded_opt_in() {
+        let configured = format!(
+            "{MINIMAL}\n[ssu2]\nenabled = true\n[bandwidth]\nenabled = true\ninbound_bytes_per_second = 131072\noutbound_bytes_per_second = 262144\nshare_percent = 50\n[transit]\nparticipation = true\nshare_limit = 25\nparticipating_tunnels = 4\npeer_participation_cap = 2\n"
+        );
+        let parsed = Config::parse(&configured).expect("valid transit posture");
+        assert!(parsed.transit.participation);
+        assert_eq!(parsed.transit.share_limit, 25);
+        assert_eq!(parsed.transit.participating_tunnels, 4);
+        assert_eq!(parsed.transit.peer_participation_cap, 2);
+    }
+
+    /// An opt-in without an enforced bandwidth policy is a
+    /// configuration error, because the share limit could not be enforced.
+    #[test]
+    fn transit_participation_requires_an_enabled_bandwidth_policy() {
+        let without_governor = format!("{MINIMAL}\n[transit]\nparticipation = true\n");
+        assert!(matches!(
+            Config::parse(&without_governor),
+            Err(ConfigError::Semantic {
+                field: "transit.participation",
+                ..
+            })
+        ));
+
+        let disabled_governor =
+            format!("{MINIMAL}\n[bandwidth]\nenabled = false\n[transit]\nparticipation = true\n");
+        assert!(matches!(
+            Config::parse(&disabled_governor),
+            Err(ConfigError::Semantic {
+                field: "transit.participation",
+                ..
+            })
+        ));
+    }
+
+    /// Every limit is bounded, and the per-peer cap may not
+    /// exceed the router-wide cap.
+    #[test]
+    fn transit_participation_rejects_unbounded_or_contradictory_limits() {
+        let base = format!(
+            "{MINIMAL}\n[ssu2]\nenabled = true\n[bandwidth]\nenabled = true\ninbound_bytes_per_second = 1024\noutbound_bytes_per_second = 1024\nshare_percent = 10\n"
+        );
+        let zero_share = format!("{base}[transit]\nshare_limit = 0\n");
+        assert!(matches!(
+            Config::parse(&zero_share),
+            Err(ConfigError::Semantic {
+                field: "transit.share_limit",
+                ..
+            })
+        ));
+
+        let excessive_share = format!("{base}[transit]\nshare_limit = 101\n");
+        assert!(matches!(
+            Config::parse(&excessive_share),
+            Err(ConfigError::Semantic {
+                field: "transit.share_limit",
+                ..
+            })
+        ));
+
+        let zero_tunnels = format!("{base}[transit]\nparticipating_tunnels = 0\n");
+        assert!(matches!(
+            Config::parse(&zero_tunnels),
+            Err(ConfigError::Semantic {
+                field: "transit.participating_tunnels",
+                ..
+            })
+        ));
+
+        let excessive_tunnels = format!("{base}[transit]\nparticipating_tunnels = 33\n");
+        assert!(matches!(
+            Config::parse(&excessive_tunnels),
+            Err(ConfigError::Semantic {
+                field: "transit.participating_tunnels",
+                ..
+            })
+        ));
+
+        let excessive_peer_cap = format!("{base}[transit]\npeer_participation_cap = 9\n");
+        assert!(matches!(
+            Config::parse(&excessive_peer_cap),
+            Err(ConfigError::Semantic {
+                field: "transit.peer_participation_cap",
+                ..
+            })
+        ));
+
+        let contradictory_peer_cap =
+            format!("{base}[transit]\nparticipating_tunnels = 2\npeer_participation_cap = 3\n");
+        assert!(matches!(
+            Config::parse(&contradictory_peer_cap),
+            Err(ConfigError::Semantic {
+                field: "transit.peer_participation_cap",
+                ..
+            })
+        ));
+    }
+
+    /// The section is strict like every other section.
+    #[test]
+    fn transit_section_rejects_unknown_keys() {
+        let unknown = format!("{MINIMAL}\n[transit]\nadvertise = true\n");
+        assert!(matches!(
+            Config::parse(&unknown),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    /// The exploratory build posture is **off by default**, so a
+    /// router that has never set it builds no exploratory tunnel.
+    #[test]
+    fn exploratory_builds_are_disabled_by_default() {
+        let default = Config::parse(MINIMAL).expect("default config");
+        assert!(!default.exploratory.builds);
+    }
+
+    /// An explicit opt-in is accepted and normalized.
+    #[test]
+    fn exploratory_builds_accept_an_explicit_opt_in() {
+        let configured = format!("{MINIMAL}\n[exploratory]\nbuilds = true\n");
+        let parsed = Config::parse(&configured).expect("valid exploratory posture");
+        assert!(parsed.exploratory.builds);
+    }
+
+    /// The section is strict, so a key that looks like an
+    /// advertisement is refused rather than ignored.
+    #[test]
+    fn exploratory_section_rejects_unknown_keys() {
+        let unknown = format!("{MINIMAL}\n[exploratory]\nadvertise = true\n");
+        assert!(matches!(
+            Config::parse(&unknown),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    /// The posture carries **no** count knob. The number of
+    /// exploratory pairs the router maintains is bounded by the coordinator's
+    /// pool and the `MAX_LIVENESS_PAIRS`; a configuration key that
+    /// could disagree with those ceilings would be a second source of truth.
+    #[test]
+    fn exploratory_section_rejects_a_pair_count_knob() {
+        let rejected = format!("{MINIMAL}\n[exploratory]\nmax_pairs = 2\n");
+        assert!(matches!(
+            Config::parse(&rejected),
+            Err(ConfigError::Parse(_))
         ));
     }
 
@@ -4240,7 +5816,7 @@ data_dir = "./state"
         ));
     }
 
-    /// Plan 287 `[i2pcontrol]` defaults: disabled, loopback, no password.
+    /// `[I2pcontrol]` defaults: disabled, loopback, no password.
     const I2PCONTROL_BASE: &str = "schema_version = 1\n[router]\ndata_dir = \"state\"\n";
 
     #[test]
@@ -4593,6 +6169,465 @@ data_dir = "./state"
         assert!(!path.exists());
     }
 
+    /// The two operator address-scope keys are off by default,
+    /// each grants exactly its own direction, and neither is accepted on a
+    /// profile it does not widen.
+    #[test]
+    fn ntcp2_operator_address_scope_keys_are_separate_and_default_off() {
+        let directory = tempdir().expect("temp directory");
+        let path = directory.path().join("not-created");
+        let directory_literal = path.to_string_lossy();
+        let block = |profile: &str, bind: &str, port: u16, keys: &str| {
+            format!(
+                "schema_version = 1\n[router]\ndata_dir = {directory_literal:?}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"{profile}\"\nbind_address = \"{bind}\"\nlisten_port = {port}\n{keys}"
+            )
+        };
+
+        let plain = Config::parse(&block("controlled_loopback", "127.0.0.1", 44321, ""))
+            .expect("default keys");
+        assert!(!plain.transport.ntcp2.public_bind);
+        assert!(!plain.transport.ntcp2.public_dial);
+
+        let dial = Config::parse(&block(
+            "controlled_loopback",
+            "127.0.0.1",
+            44321,
+            "public_dial = true\n",
+        ))
+        .expect("dial only");
+        assert!(dial.transport.ntcp2.public_dial);
+        assert!(!dial.transport.ntcp2.public_bind);
+
+        let bound = Config::parse(&block(
+            "controlled_loopback",
+            "198.51.100.9",
+            44321,
+            "public_bind = true\n",
+        ))
+        .expect("bind only");
+        assert!(bound.transport.ntcp2.public_bind);
+        assert!(!bound.transport.ntcp2.public_dial);
+
+        let both = Config::parse(&block(
+            "controlled_loopback",
+            "198.51.100.9",
+            44321,
+            "public_bind = true\npublic_dial = true\n",
+        ))
+        .expect("both keys");
+        assert!(both.transport.ntcp2.public_bind);
+        assert!(both.transport.ntcp2.public_dial);
+
+        // The authority widens an address, not the port floor, and it admits
+        // no non-unicast literal.
+        for (bind, keys) in [
+            ("198.51.100.9", "public_bind = true\n"),
+            ("127.0.0.1", "public_bind = true\n"),
+            ("0.0.0.0", "public_bind = true\n"),
+            ("224.0.0.1", "public_bind = true\n"),
+        ] {
+            let port = if bind == "198.51.100.9" { 443 } else { 44321 };
+            assert!(matches!(
+                Config::parse(&block("controlled_loopback", bind, port, keys)),
+                Err(ConfigError::Semantic { .. })
+            ));
+        }
+
+        // The private-LAN profile is not widened by a second key.
+        for keys in ["public_bind = true\n", "public_dial = true\n"] {
+            assert!(matches!(
+                Config::parse(&block(
+                    "private_lan_qualification",
+                    "192.168.10.25",
+                    44321,
+                    keys
+                )),
+                Err(ConfigError::Semantic {
+                    field: "transport.ntcp2.public_bind" | "transport.ntcp2.public_dial",
+                    ..
+                })
+            ));
+        }
+        assert!(!path.exists());
+    }
+
+    /// The authorized shape of the NTCP2 private-LAN
+    /// qualification profile. Both transports sit in the same private-LAN
+    /// profile on an RFC1918 IPv4 endpoint.
+    const PRIVATE_LAN_NTCP2_BLOCK: &str = "enabled = true\nqualification_profile = \"private_lan_qualification\"\nbind_address = \"192.168.10.25\"\nlisten_port = 44321\n";
+    const PRIVATE_LAN_SSU2_BLOCK: &str = "enabled = true\nqualification_profile = \"private_lan_qualification\"\nbind_ipv4 = \"192.168.10.25\"\nbind_ipv6 = \"\"\nport = 44123\n";
+
+    /// Builds a configuration carrying the two transport blocks under test.
+    fn private_lan_config(ntcp2_block: &str, ssu2_block: &str, network_block: &str) -> String {
+        format!(
+            "{}\n{}\n[transport.ntcp2]\n{}\n[ssu2]\n{}\n",
+            MINIMAL, network_block, ntcp2_block, ssu2_block
+        )
+    }
+
+    /// Every unauthorized shape of the private-LAN profile,
+    /// each paired with the repaired configuration that must still parse.
+    ///
+    /// The pair is the inverted probe: the refusal must fire on the
+    /// rejected shape and must not fire on its repair.
+    type PrivateLanCase = (&'static str, String, String, &'static str, &'static str);
+
+    fn private_lan_cases() -> Vec<PrivateLanCase> {
+        let ntcp2 = PRIVATE_LAN_NTCP2_BLOCK;
+        let ssu2 = PRIVATE_LAN_SSU2_BLOCK;
+        let repaired = private_lan_config(ntcp2, ssu2, "");
+        vec![
+            (
+                "the profile is not enabled",
+                private_lan_config(
+                    &ntcp2.replace("enabled = true", "enabled = false"),
+                    ssu2,
+                    "",
+                ),
+                repaired.clone(),
+                "transport.ntcp2.qualification_profile",
+                "private_lan_qualification requires enabled = true",
+            ),
+            (
+                "the bind address is unset",
+                private_lan_config(
+                    &ntcp2.replace("bind_address = \"192.168.10.25\"", "bind_address = \"\""),
+                    ssu2,
+                    "",
+                ),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an explicit RFC1918 IPv4 address literal; an empty bind address is not a private-LAN endpoint",
+            ),
+            (
+                "the bind address is not an address literal",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "not-an-ip"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an explicit RFC1918 IPv4 address literal",
+            ),
+            (
+                "the bind address is loopback",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "127.0.0.1"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address; loopback is not a private-LAN address",
+            ),
+            (
+                "the bind address is unspecified",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "0.0.0.0"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address; the unspecified address is not a private-LAN address",
+            ),
+            (
+                "the bind address is public",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "8.8.8.8"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address (10.0.0.0/8, 172.16.0.0/12, or 192.168.0.0/16)",
+            ),
+            (
+                "the bind address is a TEST-NET address",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "192.0.2.1"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address (10.0.0.0/8, 172.16.0.0/12, or 192.168.0.0/16)",
+            ),
+            (
+                "the bind address is an IPv6 unique-local address",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "fd00::1"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address; IPv6 literals are not supported",
+            ),
+            (
+                "the bind address is an IPv6 loopback address",
+                private_lan_config(&ntcp2.replace("192.168.10.25", "::1"), ssu2, ""),
+                repaired.clone(),
+                "transport.ntcp2.bind_address",
+                "private_lan_qualification requires an RFC1918 IPv4 address; IPv6 literals are not supported",
+            ),
+            (
+                "the listen port is zero",
+                private_lan_config(
+                    &ntcp2.replace("listen_port = 44321", "listen_port = 0"),
+                    ssu2,
+                    "",
+                ),
+                repaired.clone(),
+                "transport.ntcp2.listen_port",
+                "private_lan_qualification requires an explicit nonzero port",
+            ),
+            (
+                "the listen port is privileged",
+                private_lan_config(
+                    &ntcp2.replace("listen_port = 44321", "listen_port = 1023"),
+                    ssu2,
+                    "",
+                ),
+                repaired.clone(),
+                "transport.ntcp2.listen_port",
+                "private_lan_qualification requires a port of at least 1024",
+            ),
+            (
+                "the network id does not fit the handshake width",
+                private_lan_config(ntcp2, ssu2, "[network]\nnetwork_id = 300\n"),
+                repaired.clone(),
+                "network.network_id",
+                "private_lan_qualification requires a network ID representable by the handshake",
+            ),
+            (
+                "the ssu2 surface is not in the private-LAN profile",
+                private_lan_config(
+                    ntcp2,
+                    &ssu2.replace(
+                        "qualification_profile = \"private_lan_qualification\"",
+                        "qualification_profile = \"controlled_loopback\"",
+                    ),
+                    "",
+                ),
+                repaired.clone(),
+                "transport.ntcp2.qualification_profile",
+                "private_lan_qualification requires the ssu2 surface to use the private_lan_qualification profile",
+            ),
+            (
+                "the ssu2 surface does not bind an RFC1918 IPv4 address",
+                private_lan_config(ntcp2, &ssu2.replace("192.168.10.25", "127.0.0.1"), ""),
+                repaired.clone(),
+                "transport.ntcp2.qualification_profile",
+                "private_lan_qualification requires the ssu2 surface to bind an RFC1918 IPv4 address",
+            ),
+        ]
+    }
+
+    #[test]
+    fn ntcp2_private_lan_profile_refuses_every_unauthorized_shape() {
+        for (name, rejected, _repaired, field, reason) in private_lan_cases() {
+            match Config::parse(&rejected) {
+                Err(ConfigError::Semantic {
+                    field: got_field,
+                    reason: got_reason,
+                }) => {
+                    assert_eq!(
+                        got_field, field,
+                        "case `{name}` must name the offending field"
+                    );
+                    assert_eq!(
+                        got_reason, reason,
+                        "case `{name}` must state the requirement"
+                    );
+                }
+                Err(other) => {
+                    panic!("case `{name}` must be refused with a semantic error: {other:?}")
+                }
+                Ok(config) => panic!("case `{name}` must be refused, parsed {config:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn ntcp2_private_lan_profile_refusals_are_not_vacuous() {
+        // The inverted probe: repairing only the offending value of every
+        // refusal must make the same configuration parse. A refusal that
+        // also refused its own repair would prove nothing.
+        for (name, _rejected, repaired, _field, _reason) in private_lan_cases() {
+            let config = Config::parse(&repaired)
+                .unwrap_or_else(|error| panic!("case `{name}` repair must parse: {error:?}"));
+            assert_eq!(
+                config.transport.ntcp2.qualification_profile,
+                Ntcp2QualificationProfile::PrivateLanQualification,
+                "case `{name}` repair must select the private-LAN profile"
+            );
+            assert_eq!(config.transport.ntcp2.listen_port, 44321);
+        }
+    }
+
+    #[test]
+    fn ntcp2_private_lan_profile_accepts_rfc1918_endpoint_with_matching_ssu2() {
+        let text = private_lan_config(PRIVATE_LAN_NTCP2_BLOCK, PRIVATE_LAN_SSU2_BLOCK, "");
+        let config = Config::parse(&text).expect("valid private-LAN profile");
+        assert!(config.transport.ntcp2.enabled);
+        assert_eq!(
+            config.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::PrivateLanQualification
+        );
+        assert_eq!(
+            config.transport.ntcp2.bind_address,
+            "192.168.10.25".parse::<IpAddr>().expect("RFC1918 literal")
+        );
+        assert_eq!(config.transport.ntcp2.listen_port, 44321);
+        assert_eq!(
+            config.ssu2.qualification_profile,
+            Ssu2QualificationProfile::PrivateLan
+        );
+        assert_eq!(
+            config.ssu2.bind_ipv4,
+            Some("192.168.10.25".parse::<IpAddr>().expect("RFC1918 literal"))
+        );
+        assert_eq!(config.ssu2.port, 44123);
+    }
+
+    #[test]
+    fn ntcp2_private_lan_profile_never_falls_back_to_the_controlled_profile() {
+        // The controlled profile keeps its own bind, port, and profile
+        // rules, and a private-LAN bind under it stays refused.
+        let text = format!(
+            "{}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"controlled_loopback\"\nbind_address = \"127.0.0.1\"\nlisten_port = 44321\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("controlled-loopback profile still parses");
+        assert_eq!(
+            config.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::ControlledLoopback
+        );
+        assert!(config.transport.ntcp2.bind_address.is_loopback());
+        assert_eq!(config.transport.ntcp2.listen_port, 44321);
+
+        let non_loopback = text.replace("127.0.0.1", "192.168.10.25");
+        assert!(matches!(
+            Config::parse(&non_loopback),
+            Err(ConfigError::Semantic {
+                field: "transport.ntcp2.bind_address",
+                ..
+            })
+        ));
+    }
+
+    /// The public-trial SSU2 keys plus the explicit NTCP2 opt-in.
+    ///
+    /// The published host is a globally routable literal. `203.0.113.10` is
+    /// documentation space and the existing external-host gate refuses it,
+    /// so the fixture uses `8.8.8.8` and does not name an operator address.
+    /// The bind is an RFC1918 literal and is not that host.
+    fn ntcp2_beside_ssu2_public_keys(
+        ntcp2_bind: &str,
+        publish_bound_address: bool,
+        external_ipv4: &str,
+    ) -> String {
+        format!(
+            "{MINIMAL}\n\
+             [ssu2]\n\
+             enabled = true\n\
+             qualification_profile = \"controlled_loopback\"\n\
+             bind_ipv4 = \"192.168.10.25\"\n\
+             port = 17654\n\
+             public_bind = true\n\
+             public_dial = true\n\
+             external_ipv4 = \"{external_ipv4}\"\n\
+             publish_bound_address = false\n\
+             [transport.ntcp2]\n\
+             enabled = true\n\
+             qualification_profile = \"controlled_loopback\"\n\
+             bind_address = \"{ntcp2_bind}\"\n\
+             listen_port = 17654\n\
+             public_bind = true\n\
+             public_dial = true\n\
+             publish_bound_address = {publish_bound_address}\n"
+        )
+    }
+
+    #[test]
+    fn ntcp2_opt_in_parses_beside_ssu2_public_trial_keys() {
+        assert!(!default_ntcp2_enabled());
+        assert_eq!(default_ntcp2_listen_port(), 0);
+
+        let omitted = Config::parse(MINIMAL).expect("defaults");
+        assert!(!omitted.transport.ntcp2.enabled);
+        assert_eq!(omitted.transport.ntcp2.listen_port, 0);
+        assert!(!omitted.transport.ntcp2.public_dial);
+        assert!(!omitted.transport.ntcp2.publish_bound_address);
+
+        let accepted = ntcp2_beside_ssu2_public_keys("192.168.10.25", false, "8.8.8.8");
+        assert!(
+            !accepted.contains("96.236.59.180"),
+            "the fixture must not require an operator address"
+        );
+        let config = Config::parse(&accepted).expect("NTCP2 opt-in beside SSU2 public keys");
+        assert!(config.transport.ntcp2.enabled);
+        assert!(config.transport.ntcp2.public_dial);
+        assert!(config.transport.ntcp2.listen_port >= 1024);
+        assert!(!config.transport.ntcp2.publish_bound_address);
+        assert_eq!(
+            config.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::ControlledLoopback
+        );
+        assert!(config.ssu2.public_bind);
+        assert!(config.ssu2.public_dial);
+        let published = config.ssu2.external_ipv4.expect("published host");
+        assert_eq!(published, std::net::Ipv4Addr::new(8, 8, 8, 8));
+        assert!(i2pr_runtime::is_globally_routable_unicast(IpAddr::from(
+            published
+        )));
+        assert_ne!(config.transport.ntcp2.bind_address, IpAddr::from(published));
+        assert_ne!(config.ssu2.bind_ipv4, Some(IpAddr::from(published)));
+
+        let lan_publish = ntcp2_beside_ssu2_public_keys("192.168.10.25", true, "8.8.8.8");
+        assert!(matches!(
+            Config::parse(&lan_publish),
+            Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
+            })
+        ));
+        let documentation_publish = ntcp2_beside_ssu2_public_keys("203.0.113.10", true, "8.8.8.8");
+        assert!(matches!(
+            Config::parse(&documentation_publish),
+            Err(ConfigError::Semantic {
+                field: "transport.ntcp2.publish_bound_address",
+                reason: "publishing the bound address on the public path requires a globally routable bind",
+            })
+        ));
+
+        for host in ["127.0.0.1", "192.168.1.20"] {
+            let refused = ntcp2_beside_ssu2_public_keys("192.168.10.25", false, host);
+            assert!(
+                matches!(
+                    Config::parse(&refused),
+                    Err(ConfigError::Semantic {
+                        field: "ssu2.external_ipv4",
+                        ..
+                    })
+                ),
+                "a published host of {host} is a refusal"
+            );
+        }
+
+        let routable_publish = ntcp2_beside_ssu2_public_keys("8.8.8.8", true, "1.1.1.1");
+        let published_bind =
+            Config::parse(&routable_publish).expect("a globally routable bind may be published");
+        assert!(published_bind.transport.ntcp2.publish_bound_address);
+        assert_ne!(
+            published_bind.transport.ntcp2.bind_address,
+            IpAddr::from(published_bind.ssu2.external_ipv4.expect("published host"))
+        );
+
+        let private_lan = private_lan_config(PRIVATE_LAN_NTCP2_BLOCK, PRIVATE_LAN_SSU2_BLOCK, "");
+        let lan = Config::parse(&private_lan).expect("private-LAN RFC1918 bind stays valid");
+        assert_eq!(
+            lan.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::PrivateLanQualification
+        );
+        assert!(matches!(
+            lan.transport.ntcp2.bind_address,
+            IpAddr::V4(address) if address.is_private()
+        ));
+        assert!(!lan.transport.ntcp2.publish_bound_address);
+    }
+
+    #[test]
+    fn ntcp2_defaults_stay_disabled_and_loopback_only() {
+        // Invariant: with no `[transport.ntcp2]` section at all, NTCP2
+        // is disabled, disabled-profile, and loopback-only.
+        let config = Config::parse(MINIMAL).expect("valid defaults");
+        assert!(!config.transport.ntcp2.enabled);
+        assert_eq!(
+            config.transport.ntcp2.qualification_profile,
+            Ntcp2QualificationProfile::Disabled
+        );
+        assert!(config.transport.ntcp2.bind_address.is_loopback());
+    }
+
     #[test]
     fn ntcp2_tuning_fields_do_not_activate_when_disabled() {
         let directory = tempdir().expect("temp directory");
@@ -4619,6 +6654,198 @@ data_dir = "./state"
         assert_eq!(config.netdb.max_encoded_bytes, 4 * 1024 * 1024);
         assert_eq!(config.netdb.min_router_infos, 50);
         assert_eq!(config.netdb.min_floodfill_advertisers, 5);
+        // The routing table and the exploration are off by
+        // default: the table and its policy exist, but nothing wires
+        // them into participation yet.
+        assert!(!config.netdb.routing_table_enabled);
+        assert_eq!(config.netdb.routing_table_max_entries, 1_024);
+        assert_eq!(config.netdb.routing_table_max_bucket_size, 8);
+        assert!(!config.netdb.exploration_enabled);
+        assert_eq!(config.netdb.exploration_max_peers, 8);
+        assert_eq!(config.netdb.exploration_deadline_ms, 30_000);
+        // The participation maintenance cadence is additive and
+        // defaults to one minute.
+        assert_eq!(
+            config.netdb.participation_maintenance_period_ms,
+            default_netdb_participation_maintenance_period_ms()
+        );
+        assert!(config.netdb.trial_local_destination.is_none());
+        assert!(config.netdb.stream_probe_target.is_none());
+    }
+
+    #[test]
+    fn trial_local_destination_defaults_off_and_accepts_a_service_id() {
+        let defaults = Config::parse(MINIMAL).expect("valid configuration");
+        assert!(defaults.netdb.trial_local_destination.is_none());
+        let text = format!(
+            "{}\n[netdb]\ntrial_local_destination = \"trial-lease\"\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("valid configuration");
+        assert_eq!(
+            config.netdb.trial_local_destination.as_deref(),
+            Some("trial-lease")
+        );
+    }
+
+    #[test]
+    fn the_routing_table_and_the_exploration_can_be_enabled() {
+        let text = format!(
+            "{}\n[netdb]\nrouting_table_enabled = true\nexploration_enabled = true\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("valid configuration");
+        assert!(config.netdb.routing_table_enabled);
+        assert!(config.netdb.exploration_enabled);
+    }
+
+    #[test]
+    fn the_exploration_needs_the_routing_table() {
+        let text = format!("{}\n[netdb]\nexploration_enabled = true\n", MINIMAL);
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic {
+                field: "netdb.exploration_enabled",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_routing_table_bounds_are_enforced() {
+        let zero = format!("{}\n[netdb]\nrouting_table_max_entries = 0\n", MINIMAL);
+        assert!(matches!(
+            Config::parse(&zero),
+            Err(ConfigError::Semantic {
+                field: "netdb.routing_table_max_entries",
+                ..
+            })
+        ));
+        let huge = format!(
+            "{}\n[netdb]\nrouting_table_max_entries = {}\n",
+            MINIMAL,
+            MAX_ALLOWED_ROUTING_TABLE_ENTRIES + 1
+        );
+        assert!(matches!(
+            Config::parse(&huge),
+            Err(ConfigError::Semantic {
+                field: "netdb.routing_table_max_entries",
+                ..
+            })
+        ));
+        let bucket = format!("{}\n[netdb]\nrouting_table_max_bucket_size = 0\n", MINIMAL);
+        assert!(matches!(
+            Config::parse(&bucket),
+            Err(ConfigError::Semantic {
+                field: "netdb.routing_table_max_bucket_size",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_exploration_bounds_are_enforced() {
+        let peers = format!("{}\n[netdb]\nexploration_max_peers = 0\n", MINIMAL);
+        assert!(matches!(
+            Config::parse(&peers),
+            Err(ConfigError::Semantic {
+                field: "netdb.exploration_max_peers",
+                ..
+            })
+        ));
+        let deadline = format!(
+            "{}\n[netdb]\nexploration_deadline_ms = {}\n",
+            MINIMAL,
+            MIN_EXPLORATION_DEADLINE_MS - 1
+        );
+        assert!(matches!(
+            Config::parse(&deadline),
+            Err(ConfigError::Semantic {
+                field: "netdb.exploration_deadline_ms",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_defaults_to_one_minute() {
+        let config = Config::parse(MINIMAL).expect("valid defaults");
+        assert_eq!(
+            config.netdb.participation_maintenance_period_ms,
+            default_netdb_participation_maintenance_period_ms()
+        );
+        assert_eq!(config.netdb.participation_maintenance_period_ms, 60_000);
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_is_accepted_at_its_default() {
+        let text = format!(
+            "{}\n[netdb]\nparticipation_maintenance_period_ms = {}\n",
+            MINIMAL,
+            default_netdb_participation_maintenance_period_ms()
+        );
+        let config = Config::parse(&text).expect("valid configuration");
+        assert_eq!(
+            config.netdb.participation_maintenance_period_ms,
+            default_netdb_participation_maintenance_period_ms()
+        );
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_refuses_zero() {
+        let text = format!(
+            "{}\n[netdb]\nparticipation_maintenance_period_ms = 0\n",
+            MINIMAL
+        );
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic {
+                field: "netdb.participation_maintenance_period_ms",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_refuses_a_value_above_the_ceiling() {
+        let text = format!(
+            "{}\n[netdb]\nparticipation_maintenance_period_ms = {}\n",
+            MINIMAL,
+            MAX_ALLOWED_PARTICIPATION_MAINTENANCE_PERIOD_MS + 1
+        );
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic {
+                field: "netdb.participation_maintenance_period_ms",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_accepts_the_ceiling_itself() {
+        let text = format!(
+            "{}\n[netdb]\nparticipation_maintenance_period_ms = {}\n",
+            MINIMAL, MAX_ALLOWED_PARTICIPATION_MAINTENANCE_PERIOD_MS
+        );
+        let config = Config::parse(&text).expect("valid configuration");
+        assert_eq!(
+            config.netdb.participation_maintenance_period_ms,
+            MAX_ALLOWED_PARTICIPATION_MAINTENANCE_PERIOD_MS
+        );
+    }
+
+    #[test]
+    fn the_netdb_participation_maintenance_cadence_is_additive() {
+        // The new key changes no existing key's meaning: the neighbouring
+        // keys keep their defaults and their own bounds.
+        let config = Config::parse(MINIMAL).expect("valid defaults");
+        assert!(!config.netdb.routing_table_enabled);
+        assert_eq!(config.netdb.routing_table_max_entries, 1_024);
+        assert_eq!(config.netdb.routing_table_max_bucket_size, 8);
+        assert!(!config.netdb.exploration_enabled);
+        assert_eq!(config.netdb.exploration_max_peers, 8);
+        assert_eq!(config.netdb.exploration_deadline_ms, 30_000);
     }
 
     #[test]
@@ -4859,7 +7086,7 @@ data_dir = "./state"
 
     #[test]
     fn ssu2_enabled_true_accepts_strict_loopback_profile() {
-        // Plan 184 §3: `enabled = true` is accepted only with loopback
+        // `Enabled = true` is accepted only with loopback
         // bind, non-advertised, no introducer service.
         let text = format!("{}\n[ssu2]\nenabled = true\n", MINIMAL);
         let config = Config::parse(&text).expect("strict controlled profile");
@@ -4887,15 +7114,11 @@ data_dir = "./state"
 
     #[test]
     fn ssu2_enabled_true_rejects_broad_exposure() {
-        // advertise/introducer stay rejected even under the controlled
-        // profile; no wildcard/non-loopback bind is reachable because
-        // `parse_ssu2_bind` rejects it fail-closed.
-        for extra in [
-            "advertise = true",
-            "introducer_service = true",
-            "bind_ipv4 = \"0.0.0.0\"",
-            "bind_ipv4 = \"192.0.2.1\"",
-        ] {
+        // No wildcard/non-loopback bind is reachable because
+        // `parse_ssu2_bind` rejects it fail-closed. The introducer role
+        // and the router's own address publication are each available
+        // only behind an explicit opt-in, so neither is in this list.
+        for extra in ["bind_ipv4 = \"0.0.0.0\"", "bind_ipv4 = \"192.0.2.1\""] {
             let text = format!("{}\n[ssu2]\nenabled = true\n{}\n", MINIMAL, extra);
             assert!(
                 Config::parse(&text).is_err(),
@@ -4945,7 +7168,7 @@ data_dir = "./state"
 
     #[test]
     fn floodfill_defaults_to_disabled_opt_in() {
-        // Plan 279 §4A: normal floodfill is default-off. A minimal
+        // Normal floodfill is default-off. A minimal
         // config carries no intent, so the role can never activate.
         let config = Config::parse(MINIMAL).expect("valid defaults");
         assert!(!config.floodfill.enabled);
@@ -4953,7 +7176,7 @@ data_dir = "./state"
 
     #[test]
     fn floodfill_enabled_true_is_intent_not_authority() {
-        // Plan 279 §4B: explicit opt-in parses on the strict
+        // Explicit opt-in parses on the strict
         // loopback profile. It requests eligibility evaluation; the
         // runtime still decides (a loopback bind can never present a
         // publicly reachable address, so the role stays Disabled).
@@ -5048,14 +7271,42 @@ data_dir = "./state"
 
     #[test]
     fn floodfill_rejects_unknown_fields() {
-        // Plan 279 §4E: a typo'd reload/start config fails before any
+        // A typo'd reload/start config fails before any
         // listener or state mutates (parse is pure and total).
         let text = format!("{}\n[floodfill]\nenabled = true\nauto = true\n", MINIMAL);
         assert!(matches!(Config::parse(&text), Err(ConfigError::Parse(_))));
     }
 
     #[test]
+    fn ssu2_advertise_is_an_explicit_opt_in_behind_the_controlled_profile() {
+        // The router may publish **its own** SSU2 address behind
+        // an explicit opt-in. The switch is off by default, it requires
+        // the SSU2 service itself to run, and it is refused outside the
+        // controlled loopback profile.
+        let text = format!("{}\n[ssu2]\nenabled = true\nadvertise = true\n", MINIMAL);
+        let config = Config::parse(&text).expect("the controlled profile may opt in");
+        assert!(config.ssu2.enabled);
+        assert!(config.ssu2.advertise);
+        // The private-LAN profile may not: the runtime's publication
+        // material is refused for any non-loopback bind, so the address
+        // could never be earned there.
+        let text = format!(
+            "{}\n[ssu2]\nenabled = true\nadvertise = true\nqualification_profile = \"private_lan_qualification\"\nbind_ipv4 = \"192.168.10.25\"\nbind_ipv6 = \"\"\nport = 44123\n",
+            MINIMAL
+        );
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic {
+                field: "ssu2.advertise",
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn ssu2_advertise_and_introducer_are_rejected() {
+        // The publication is an explicit opt-in, but it needs
+        // the SSU2 service itself to run, so the switch alone is refused.
         let text = format!("{}\n[ssu2]\nadvertise = true\n", MINIMAL);
         assert!(matches!(
             Config::parse(&text),
@@ -5064,6 +7315,8 @@ data_dir = "./state"
                 ..
             })
         ));
+        // The introducer role is available behind an explicit
+        // opt-in, but it needs the SSU2 service itself to run.
         let text = format!("{}\n[ssu2]\nintroducer_service = true\n", MINIMAL);
         assert!(matches!(
             Config::parse(&text),
@@ -5072,6 +7325,33 @@ data_dir = "./state"
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn ssu2_introducer_service_is_available_and_default_off() {
+        // The key is accepted, default off, and the disabled message is
+        // truthful: the role exists, it is simply not enabled.
+        let config = Config::parse(MINIMAL).expect("minimal config");
+        assert!(!config.ssu2.introducer_service);
+        assert_eq!(
+            config.ssu2.introducer_service_status(),
+            crate::config::SSU2_INTRODUCER_DISABLED_REASON
+        );
+        assert!(
+            crate::config::SSU2_INTRODUCER_DISABLED_REASON.contains("available but not enabled"),
+            "the disabled message must not claim the role is unavailable"
+        );
+        // The opt-in parses when the SSU2 service itself runs.
+        let text = format!(
+            "{}\n[ssu2]\nenabled = true\nintroducer_service = true\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("introducer opt-in");
+        assert!(config.ssu2.introducer_service);
+        assert_eq!(
+            config.ssu2.introducer_service_status(),
+            crate::config::SSU2_INTRODUCER_ENABLED_REASON
+        );
     }
 
     #[test]
@@ -5161,7 +7441,85 @@ data_dir = "./state"
         assert!(matches!(Config::parse(&text), Err(ConfigError::Parse(_))));
     }
 
-    // --- Plan 174 service-tunnel foundation ---
+    #[test]
+    fn ssu2_external_ipv4_refusals_and_acceptance() {
+        let base = format!(
+            "{}\n[ssu2]\nenabled = true\nbind_ipv4 = \"192.168.182.143\"\nport = 17654\npublic_bind = true\n",
+            MINIMAL
+        );
+        for bad in [
+            "external_ipv4 = \"192.168.182.143\"",
+            "external_ipv4 = \"127.0.0.1\"",
+            "external_ipv4 = \"0.0.0.0\"",
+            "external_ipv4 = \"203.0.113.1\"",
+        ] {
+            let text = format!("{base}{bad}\n");
+            assert!(
+                Config::parse(&text).is_err(),
+                "must refuse external_ipv4 in {bad}"
+            );
+        }
+        let publish = format!("{base}external_ipv4 = \"8.8.8.8\"\npublish_bound_address = true\n");
+        assert!(Config::parse(&publish).is_err());
+        let private_lan = format!(
+            "{}\n[ssu2]\nenabled = true\nqualification_profile = \"private_lan_qualification\"\nbind_ipv4 = \"192.168.10.25\"\nbind_ipv6 = \"\"\nport = 44123\nexternal_ipv4 = \"8.8.8.8\"\n",
+            MINIMAL
+        );
+        assert!(Config::parse(&private_lan).is_err());
+        let ok = format!("{base}external_ipv4 = \"8.8.8.8\"\n");
+        let config = Config::parse(&ok).expect("valid external");
+        assert_eq!(
+            config.ssu2.external_ipv4,
+            Some(std::net::Ipv4Addr::new(8, 8, 8, 8))
+        );
+    }
+
+    // --- Local receipt export ---
+
+    #[test]
+    fn ssu2_local_receipt_export_is_absent_by_default() {
+        let config = Config::parse(MINIMAL).expect("valid defaults");
+        assert!(config.ssu2.qualification_receipt_path.is_none());
+    }
+
+    #[test]
+    fn ssu2_local_receipt_export_requires_an_absolute_path() {
+        let text = format!(
+            "{}\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 0\nqualification_receipt_path = \"relative/receipt.json\"\n",
+            MINIMAL
+        );
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic { field, .. }) if field == "ssu2.qualification_receipt_path"
+        ));
+    }
+
+    #[test]
+    fn ssu2_local_receipt_export_requires_the_transport_to_be_enabled() {
+        let text = format!(
+            "{}\n[ssu2]\nenabled = false\nqualification_receipt_path = \"/tmp/i2pr-receipt.json\"\n",
+            MINIMAL
+        );
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Semantic { field, .. }) if field == "ssu2.qualification_receipt_path"
+        ));
+    }
+
+    #[test]
+    fn ssu2_local_receipt_export_accepts_an_absolute_path() {
+        let text = format!(
+            "{}\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 0\nqualification_receipt_path = \"/tmp/i2pr-receipt.json\"\n",
+            MINIMAL
+        );
+        let config = Config::parse(&text).expect("valid export configuration");
+        assert_eq!(
+            config.ssu2.qualification_receipt_path,
+            Some(PathBuf::from("/tmp/i2pr-receipt.json"))
+        );
+    }
+
+    // --- Service-tunnel foundation ---
 
     fn service_b32() -> String {
         format!("{}.b32.i2p", "a".repeat(52))
@@ -5263,7 +7621,7 @@ data_dir = "./state"
 
     #[test]
     fn enabled_service_tunnel_accepted_for_generic_client() {
-        // Plan 175 enables generic-client and generic-server; only
+        // Enables generic-client and generic-server; only
         // HTTP/SOCKS/IRC remain not-yet-available.
         let text = format!(
             "{}\n[service_tunnels]\n[[service_tunnels.tunnel]]\nid = \"alpha\"\nkind = \"generic-client\"\nenabled = true\nlistener = \"127.0.0.1:8080\"\ndestination = \"{}\"\n",
@@ -5277,7 +7635,7 @@ data_dir = "./state"
 
     #[test]
     fn enabled_non_generic_service_tunnel_rejected_as_not_yet_available() {
-        // Plan 179: irc-server is now accepted. There is no
+        // Irc-server is now accepted. There is no
         // further kind kept behind the not-yet-available gate;
         // a hypothetical kind remains rejected so the gate test
         // stays meaningful.
@@ -5315,7 +7673,7 @@ data_dir = "./state"
 
     #[test]
     fn enabled_irc_client_service_tunnel_is_accepted() {
-        // Plan 178 enables irc-client as a real listener kind.
+        // Enables irc-client as a real listener kind.
         let text = format!(
             "{}\n[service_tunnels]\n[[service_tunnels.tunnel]]\nid = \"alpha\"\nkind = \"irc-client\"\nenabled = true\nlistener = \"127.0.0.1:8080\"\ndestination = \"{}\"\n",
             MINIMAL,
@@ -5327,7 +7685,7 @@ data_dir = "./state"
 
     #[test]
     fn enabled_irc_server_service_tunnel_is_accepted() {
-        // Plan 179 enables irc-server as a real server kind.
+        // Enables irc-server as a real server kind.
         let text = format!(
             "{}\n[service_tunnels]\n[[service_tunnels.tunnel]]\nid = \"alpha\"\nkind = \"irc-server\"\nenabled = true\ntarget = \"127.0.0.1:9090\"\n",
             MINIMAL
@@ -5415,6 +7773,23 @@ data_dir = "./state"
         // Unknown keys fail closed.
         let text = format!("{MINIMAL}\n[addressbook]\nfetch_command = \"curl\"\n");
         assert!(matches!(Config::parse(&text), Err(ConfigError::Parse(_))));
+    }
+
+    #[test]
+    fn addressbook_subscriptions_require_an_i2p_host_and_an_enabled_book() {
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = true\nsubscriptions = [\"http://notbob.i2p/hosts.txt\", \"http://i2p-projekt.i2p/hosts.txt\"]\n"
+        );
+        let config = Config::parse(&text).expect("shipped subscriptions");
+        assert_eq!(config.addressbook.subscriptions.len(), 2);
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = true\nsubscriptions = [\"http://example.com/hosts.txt\"]\n"
+        );
+        assert!(Config::parse(&text).is_err());
+        let text = format!(
+            "{MINIMAL}\n[addressbook]\nenabled = false\nsubscriptions = [\"http://notbob.i2p/hosts.txt\"]\n"
+        );
+        assert!(Config::parse(&text).is_err());
     }
 
     /// Writes a fresh self-signed PEM identity pair into the

@@ -1,6 +1,6 @@
 //! Established tunnel ownership and per-hop secret material.
 //!
-//! Plan 116 §6 owns the typed representation of a successful
+//! Owns the typed representation of a successful
 //! short-build transition from build-state-machine completion to a
 //! real, secret-bearing, usable pool entry. The module deliberately
 //! separates the public metadata the pool exposes for non-secret

@@ -1,22 +1,22 @@
-//! Plan 203 — M10 positive remote HTTP and IRC application interop
+//! M10 positive remote HTTP and IRC application interop
 //! external driver.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback.
 //! It exercises the M10 service-tunnel manager-level routing
 //! decision for an i2pd-owned HTTP server-tunnel destination and
 //! for an i2pd-owned IRC server-tunnel destination, advances the
-//! typed Plan 203 §5/§6 observation labels, and emits the Plan 203
-//! final evidence keys the static checker reads.
+//! typed §5/§6 observation labels, and emits the final evidence
+//! keys the static checker reads.
 //!
-//! The driver shares the Plan 184–193 router-stack boot path the
-//! Plan 187 destination driver and the Plan 193 streaming driver
+//! The driver shares the router-stack boot path the destination
+//! driver and the streaming driver
 //! use. The full application-layer byte round-trip through the
 //! M10 `run_client_connection`/`run_server_connection` loops is
-//! wired by Plan 204 (Milestone 10 final M10 closure). This driver
+//! wired by the M10 closure work. This driver
 //! proves the typed surface — the routing decision classifies the
 //! i2pd-owned destinations as `RemoteRouter`, the local co-owned
 //! bridge never claims them, the typed observation labels advance
-//! in the documented set, and the Plan 202/Plan 184–193 path is
+//! in the documented set, and the router-backed path is
 //! used end-to-end through a representative lease-lookup round trip.
 //!
 //! Required environment:
@@ -754,7 +754,7 @@ async fn m10_positive_remote_http_and_irc_application_interop() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting

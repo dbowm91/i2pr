@@ -1,4 +1,4 @@
-//! Non-production Plan 042 launcher composition root.
+//! Non-production launcher composition root.
 //!
 //! This binary is deliberately separate from the daemon. It accepts only the
 //! confined synthetic scenario schema, owns one bounded Tokio runtime through
@@ -87,7 +87,7 @@ enum Ntcp2Command {
         network_id: u16,
         #[arg(long = "deterministic-seed")]
         deterministic_seed: Option<u64>,
-        /// Plan 086: optional topology kind. The default is the
+        /// Optional topology kind. The default is the
         /// synthetic RFC 5737 / 3849 range; the only accepted
         /// non-default value is ``host-loopback-development``, which
         /// permits literal IPv4 ``127.0.0.1`` endpoints. The
@@ -116,7 +116,7 @@ enum Ntcp2Command {
         #[arg(long = "router-info")]
         router_info: PathBuf,
     },
-    /// Emit only the bounded public fields needed by the Plan-468 RI preflight.
+    /// Emit only the bounded public fields needed by the RI preflight.
     RouterInfoSummary {
         #[arg(long = "router-info")]
         router_info: PathBuf,
@@ -141,13 +141,13 @@ enum LauncherError {
     Timeout,
     CleanupFailed,
     StatusOutputUnavailable,
-    // Plan 052 G1: data-frame read and I2NP decode failures are split
+    // Data-frame read and I2NP decode failures are split
     // out of `DataPhaseFailed` so the responder side can map them to
     // bounded `responder_*` reasons while the initiator side keeps
     // collapsing them into the broad `DataPhaseFailed` reason.
     DataFrameReadFailed,
     I2npDecodeFailed,
-    // Plan 052 G1: responder-stage classification. The responder driver
+    // Responder-stage classification. The responder driver
     // wraps a HandshakeDriverError::ResponderStage error with a fixed
     // redacted phase label; the launcher maps each label to a bounded
     // `responder_*` StatusReason. The variants are emitted only on the
@@ -181,7 +181,7 @@ enum LauncherError {
     ResponderAuthenticatedLinkInstallFailed,
     ResponderDataFrameReadFailed,
     ResponderI2npDecodeFailed,
-    // Plan 065: bounded sender-side typed failures. The launcher must
+    // Bounded sender-side typed failures. The launcher must
     // emit the exact bounded category rather than the broad
     // `DataPhaseFailed` whenever the typed predicate is available.
     SenderDeliveryStatusMessageIdZero,
@@ -191,7 +191,7 @@ enum LauncherError {
     SenderFrameWriteFailed,
     SenderMultiplePrimaryDeliveryStatusEmitted,
     SenderCancellationObserved,
-    // Plan 065: bounded receiver-side typed failures. The launcher must
+    // Bounded receiver-side typed failures. The launcher must
     // map every data-phase failure to the exact bounded category and
     // must never collapse them into the broad `DataFrameReadFailed`
     // or `I2npDecodeFailed` reasons when a precise category applies.
@@ -203,7 +203,7 @@ enum LauncherError {
     ReceiverDeliveryStatusDuplicate,
     ReceiverPeerIdentityMismatch,
     ReceiverDeliveryStatusTimestampInvalid,
-    // Plan 093: bounded receive-oracle typed failures. The launcher
+    // Bounded receive-oracle typed failures. The launcher
     // surfaces every bounded negative path through a precise
     // category; broad legacy reasons are forbidden in the active
     // path.
@@ -496,7 +496,7 @@ fn is_synthetic_address(address: IpAddr) -> bool {
     }
 }
 
-/// Plan 086: shared endpoint acceptance for the test-only prepare
+/// Shared endpoint acceptance for the test-only prepare
 /// boundary. The synthetic RFC 5737 / 3849 range is the default; the
 /// bounded ``host-loopback-development`` topology is the only other
 /// accepted topology. Production address validation in the daemon
@@ -616,7 +616,7 @@ fn run_wire_command(mode: &'static str, scenario_config: &Path) -> ExitCode {
         }
         Err(error) => {
             let (result, reason) = terminal_status(error);
-            // Plan 092: the accumulated counters are preserved on the
+            // The accumulated counters are preserved on the
             // error path so the runner can correlate the last
             // authenticated/frame/I2NP state with the typed failure.
             (result, reason, counters)
@@ -802,7 +802,7 @@ async fn execute_responder(
         static_key,
         obfuscation_iv,
     } = local;
-    // Plan 065: the local i2pr router identity must match the scenario's
+    // The local i2pr router identity must match the scenario's
     // expected sender Router Hash before any handshake or frame reception.
     let router_hash_hex = hex_lower(router_hash.as_bytes());
     if router_hash_hex != scenario.expected_sender_router_hash_sha256 {
@@ -812,7 +812,7 @@ async fn execute_responder(
         .await
         .map_err(|_| LauncherError::ResponderHandshakeTimeout)?
         .ok_or(LauncherError::ResponderTcpAcceptMissing)?;
-    // Plan 091: emit the TCP-stage authority immediately after the
+    // Emit the TCP-stage authority immediately after the
     // bounded TCP accept succeeds. The responder-side TCP accept is
     // the canonical event the runner advances to `tcp_connected` on.
     // Without this event the runner's pre-TCP classifier collapses
@@ -881,17 +881,17 @@ async fn execute_responder(
     result.map_err(classify_responder_data_phase_error)
 }
 
-/// Plan 052 G1 + Plan 065: classify a data-phase failure on the
+/// Classify a data-phase failure on the
 /// responder side to the bounded responder-stage variant. The data
 /// phase on the responder side is bounded: a frame read failure maps
 /// to ``ResponderDataFrameReadFailed``; an I2NP decode failure maps
-/// to ``ResponderI2npDecodeFailed``. Plan 065 adds the
+/// to ``ResponderI2npDecodeFailed``. The launcher adds the
 /// receiver-stage typed categories (``ReceiverDeliveryStatusIdMismatch``,
 /// ``ReceiverDeliveryStatusMissing``, etc.). On the responder side
 /// the receiver categories are the terminal state; the launcher does
 /// not collapse them into the broad ``DataPhaseFailed`` reason. The
 /// responder-side variants are emitted only on the responder side
-/// and only on a Terminal phase. Plan 093 extends the allowlist
+/// and only on a Terminal phase. The allowlist
 /// with the bounded receive-oracle categories.
 fn classify_responder_data_phase_error(error: LauncherError) -> LauncherError {
     match error {
@@ -900,7 +900,7 @@ fn classify_responder_data_phase_error(error: LauncherError) -> LauncherError {
         LauncherError::DataPhaseFailed => LauncherError::ResponderDataFrameReadFailed,
         LauncherError::ReceiverFrameReadFailed => LauncherError::ResponderDataFrameReadFailed,
         LauncherError::ReceiverI2npDecodeFailed => LauncherError::ResponderI2npDecodeFailed,
-        // Plan 065: receiver-side correlation failures pass through as
+        // Receiver-side correlation failures pass through as
         // the responder-side correlation failure so the harness and the
         // verifier can apply the bounded predicate without re-classifying
         // by hand.
@@ -920,7 +920,7 @@ fn classify_responder_data_phase_error(error: LauncherError) -> LauncherError {
             LauncherError::ReceiverFrameAuthenticationFailed
         }
         LauncherError::ReceiverPeerIdentityMismatch => LauncherError::ReceiverPeerIdentityMismatch,
-        // Plan 093: the bounded receive-oracle categories pass
+        // The bounded receive-oracle categories pass
         // through unchanged so the harness and the verifier can
         // apply the bounded predicate.
         LauncherError::ReceiverDeliveryStatusDeadline => {
@@ -949,7 +949,7 @@ fn classify_responder_data_phase_error(error: LauncherError) -> LauncherError {
     }
 }
 
-/// Plan 052 G1: map a `HandshakeDriverError` produced by the responder
+/// Map a `HandshakeDriverError` produced by the responder
 /// driver to one of the bounded responder-stage `LauncherError`
 /// variants. The phase label is the primary classifier. When the label
 /// corresponds to the `await_confirmed` phase (which spans both the
@@ -977,7 +977,7 @@ fn map_responder_stage_error(error: HandshakeDriverError) -> LauncherError {
             // Closed label set; an unknown label is a typed blocker.
             _ => LauncherError::ResponderRouterIdentityVerificationFailed,
         },
-        // Plan 052 G1: deadline exhaustion reaching the driver layer is
+        // Deadline exhaustion reaching the driver layer is
         // a handshake-timeout (the listener boundary already classifies
         // listener-side timeouts as `ResponderHandshakeTimeout`).
         HandshakeDriverError::Protocol(HandshakeError::DeadlineExpired) => {
@@ -991,7 +991,7 @@ fn map_responder_stage_error(error: HandshakeDriverError) -> LauncherError {
     }
 }
 
-/// Plan 052 G1: refine the `await_confirmed` phase mapping. The
+/// Refine the `await_confirmed` phase mapping. The
 /// SessionConfirmed read+decrypt spans three logical stages:
 ///
 /// - **part one**: static-key decrypt, ephemeral diffie-hellman, and
@@ -1086,7 +1086,7 @@ fn classify_await_confirmed(
     }
 }
 
-/// Plan 052 G1: map an authenticated-link start failure to the
+/// Map an authenticated-link start failure to the
 /// bounded responder-stage variant. Admission failures are recovered
 /// as `ResponderAdmissionRejected`; queue and child-scope failures as
 /// `ResponderAuthenticatedLinkInstallFailed`.
@@ -1123,7 +1123,7 @@ async fn execute_initiator(
         static_key,
         obfuscation_iv: _,
     } = local;
-    // Plan 065: the local i2pr router identity must match the scenario's
+    // The local i2pr router identity must match the scenario's
     // expected sender Router Hash before any handshake or frame emission.
     let router_hash_hex = hex_lower(router_hash.as_bytes());
     if router_hash_hex != scenario.expected_sender_router_hash_sha256 {
@@ -1140,11 +1140,11 @@ async fn execute_initiator(
             eprintln!("debug: dial failed: {:?}", e);
             LauncherError::DialFailed
         })?;
-    // Plan 091: emit the TCP-stage authority immediately after the
+    // Emit the TCP-stage authority immediately after the
     // bounded TcpStream::connect succeeds and before any Noise
     // handshake byte is written. The post-connect socket close may
     // not serialise as a pre-protocol rejection once this event has
-    // been emitted; the canonical Plan 083 runner advances the stage
+    // been emitted; the canonical runner advances the stage
     // tracker on observing this phase. Without this event the
     // runner's pre-TCP classifier collapses every post-TCP Noise
     // failure into a typed pre-protocol rejection, masking the real
@@ -1220,8 +1220,8 @@ async fn execute_initiator(
     result
 }
 
-/// Plan 045 D6: dispatch the data-phase exchange to the typed behavior
-/// selected by the scenario. Plan 065: pass the scenario-owned
+/// Dispatch the data-phase exchange to the typed behavior
+/// selected by the scenario and pass the scenario-owned
 /// DeliveryStatus ``message_id`` and the expected 64-hex Router Hashes
 /// through the typed helpers; the sender and receiver each validate
 /// the correlation end-to-end and emit bounded typed failures.
@@ -1301,10 +1301,10 @@ async fn send_i2np_block(
     _expected_sender_router_hash_sha256: &str,
     expected_receiver_router_hash_sha256: &str,
 ) -> Result<(), LauncherError> {
-    // Plan 065: refuse to send a zero message ID. A zero ID would let
+    // Refuse to send a zero message ID. A zero ID would let
     // the receiver silently accept any DeliveryStatus regardless of
-    // correlation, which is exactly the false-positive class Plan 065
-    // must prevent.
+    // correlation, which is exactly the false-positive class this
+    // check must prevent.
     if message_id == 0 {
         return Err(LauncherError::SenderDeliveryStatusMessageIdZero);
     }
@@ -1318,7 +1318,7 @@ async fn send_i2np_block(
         sender_router_hash,
     )
     .map_err(|_| LauncherError::SenderDeliveryStatusConstructionFailed)?;
-    // Plan 065: re-decode the constructed message and verify the
+    // Re-decode the constructed message and verify the
     // declared message_id round-trips through the envelope before any
     // frame emission. Any mismatch is a typed sender construction
     // failure rather than the broad DataPhaseFailed.
@@ -1388,9 +1388,9 @@ async fn send_i2np_block(
     }
     counters.frames_sent = 1;
     counters.i2np_sent = 1;
-    // Plan 065: record the bounded message_id and the expected peer
+    // Record the bounded message_id and the expected peer
     // Router Hash in the counters so the harness and the post-run
-    // verifier can confirm the exact correlation. The plan052 pipeline
+    // verifier can confirm the exact correlation. The launcher pipeline
     // reads these counters to build the directional correlation record.
     counters.delivery_status_message_id = message_id;
     counters.expected_peer_router_hash_sha256 = expected_receiver_router_hash_sha256.to_owned();
@@ -1469,10 +1469,10 @@ fn build_smoke_message(
     I2npMessage::new_short_transport(message_id, expiration_seconds, body)
 }
 
-/// Plan 093: bounded correlated send-block entry point. The
+/// Bounded correlated send-block entry point. The
 /// launcher uses this alias to expose the exact same send path
 /// through the bounded-correlated surface. The wrapper is a
-/// forwarder that delegates to the Plan 065 strict send path so
+/// forwarder that delegates to the strict send path so
 /// the launcher's existing counter correlation remains valid.
 #[allow(dead_code)]
 pub(crate) async fn correlated_send_block(
@@ -1509,7 +1509,7 @@ async fn receive_delivery_status(
     _expected_sender_router_hash_sha256: &str,
     expected_receiver_router_hash_sha256: &str,
 ) -> Result<(), LauncherError> {
-    // Plan 093: the receiver consumes a bounded sequence of
+    // The receiver consumes a bounded sequence of
     // authenticated frames and tolerates valid pre-target
     // traffic (RouterInfo, padding, options, datetime,
     // non-target I2NP messages) until the exact target
@@ -1544,7 +1544,7 @@ async fn receive_delivery_status(
             counters.delivery_status_message_id = expected_message_id;
             counters.expected_peer_router_hash_sha256 =
                 expected_receiver_router_hash_sha256.to_owned();
-            // Plan 093: decode the bounded I2NP body so the launcher
+            // Decode the bounded I2NP body so the launcher
             // verifies the DeliveryStatus payload before claiming
             // success. The short-transport encoding includes a
             // header; the i2pr runtime already validated the
@@ -1576,15 +1576,15 @@ async fn receive_delivery_status(
     Ok(())
 }
 
-/// Plan 093: bounded receive oracle deadline. The launcher reserves
+/// Bounded receive oracle deadline. The launcher reserves
 /// a single absolute deadline that the oracle cannot extend across
 /// pre-target frames. The bound equals the read idle + handshake
-/// wait budget already used by the Plan 065 receive path.
+/// wait budget already used by the receive path.
 fn bounded_oracle_deadline_ms() -> u64 {
     30_000
 }
 
-/// Plan 093: decode the expected peer Router Hash from a 64-hex
+/// Decode the expected peer Router Hash from a 64-hex
 /// string. Returns a `LauncherError::ReceiverFrameReadFailed` on
 /// malformed input so the failure surfaces through the existing
 /// typed receiver failure category.
@@ -1603,7 +1603,7 @@ fn decode_expected_peer_hash(value: &str) -> Result<[u8; 32], LauncherError> {
     Ok(out)
 }
 
-/// Plan 093: map the bounded oracle typed failure onto the existing
+/// Map the bounded oracle typed failure onto the existing
 /// launcher typed failure allowlist. Negative paths never broaden
 /// to the legacy `DataPhaseFailed` category.
 fn map_oracle_error(error: i2pr_runtime::DataOracleError) -> LauncherError {
@@ -1913,7 +1913,7 @@ fn terminal_status(error: LauncherError) -> (StatusResult, StatusReason) {
             StatusResult::CleanupFailed,
             StatusReason::StatusOutputUnavailable,
         ),
-        // Plan 052 G1: bounded responder-stage classification.
+        // Bounded responder-stage classification.
         LauncherError::ResponderTcpAcceptMissing => (
             StatusResult::AuthenticationFailed,
             StatusReason::ResponderTcpAcceptMissing,
@@ -2030,7 +2030,7 @@ fn terminal_status(error: LauncherError) -> (StatusResult, StatusReason) {
             StatusResult::Rejected,
             StatusReason::ResponderI2npDecodeFailed,
         ),
-        // Plan 065: bounded sender-side typed failures. The launcher
+        // Bounded sender-side typed failures. The launcher
         // refuses to collapse the typed predicate into the broad
         // `DataPhaseFailed` reason; every sender-side typed error maps
         // to the exact bounded category.
@@ -2061,7 +2061,7 @@ fn terminal_status(error: LauncherError) -> (StatusResult, StatusReason) {
             StatusResult::Rejected,
             StatusReason::SenderCancellationObserved,
         ),
-        // Plan 065: bounded receiver-side typed failures. The launcher
+        // Bounded receiver-side typed failures. The launcher
         // maps every receiver-side typed error to the exact bounded
         // category; the broad `DataPhaseFailed` reason is no longer
         // emitted on the receiver side.
@@ -2097,7 +2097,7 @@ fn terminal_status(error: LauncherError) -> (StatusResult, StatusReason) {
             StatusResult::Rejected,
             StatusReason::ReceiverDeliveryStatusTimestampInvalid,
         ),
-        // Plan 093: bounded receive-oracle failures serialize as
+        // Bounded receive-oracle failures serialize as
         // receiver-side typed failures so the harness and the
         // verifier can apply the bounded predicate.
         LauncherError::ReceiverDeliveryStatusDeadline => (
@@ -2151,7 +2151,7 @@ fn unix_millis() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
-/// Plan 065: 32-byte Router Hash to lowercase 64-hex string. The strict
+/// 32-byte Router Hash to lowercase 64-hex string. The strict
 /// scenario parser uses the same lowercase-hex contract so the i2pr
 /// launcher and the Python pipeline agree on the per-run correlation.
 fn hex_lower(bytes: &[u8]) -> String {
@@ -2446,7 +2446,7 @@ run_identity_sha256 = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefd
         }
     }
 
-    /// Plan 052 G1: every responder-phase label is mapped to a distinct
+    /// Every responder-phase label is mapped to a distinct
     /// bounded responder-stage `LauncherError`. The label set is closed;
     /// an unknown label collapses to the typed-blocker variant rather
     /// than the broad `HandshakeFailed`.
@@ -2514,7 +2514,7 @@ run_identity_sha256 = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefd
         assert_eq!(timeout, LauncherError::ResponderHandshakeTimeout);
     }
 
-    /// Plan 052 G1: the responder-stage classifier differentiates
+    /// The responder-stage classifier differentiates
     /// SessionConfirmed part-one, part-two, and RouterInfo identity
     /// verification failures.
     #[test]
@@ -2658,7 +2658,7 @@ run_identity_sha256 = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefd
         assert_eq!(part2, LauncherError::ResponderSessionConfirmedPart2Failed);
     }
 
-    /// Plan 052 G1: every `responder_*` launcher error maps to a
+    /// Every `responder_*` launcher error maps to a
     /// distinct bounded `responder_*` `StatusReason` and is emitted
     /// with `StatusResult::AuthenticationFailed` (or `Timeout` for the
     /// dedicated timeout variant). The mapping is closed: the broad
@@ -2715,7 +2715,7 @@ run_identity_sha256 = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefd
         }
     }
 
-    /// Plan 052 G1: data-phase failures on the responder side split
+    /// Data-phase failures on the responder side split
     /// into `ResponderDataFrameReadFailed` (frame read) and
     /// `ResponderI2npDecodeFailed` (I2NP decode).
     #[test]
@@ -2740,7 +2740,7 @@ run_identity_sha256 = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefd
         );
     }
 
-    /// Plan 052 G1: authenticated-link install failures on the
+    /// Authenticated-link install failures on the
     /// responder side split into admission (replay/admission gate)
     /// and structural install failures.
     #[test]

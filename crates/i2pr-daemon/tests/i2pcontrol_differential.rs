@@ -1,4 +1,4 @@
-//! Plan 295 differential corpus: one bounded JSON-RPC request set run
+//! Differential corpus: one bounded JSON-RPC request set run
 //! against the production daemon composition (default) or, when the
 //! `I2PR_I2PCONTROL_TARGET` / `I2PR_I2PCONTROL_PASSWORD` environment
 //! pair provisions an external router, against that target.
@@ -23,7 +23,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-/// Plan 342: the fail-closed outbound-credential owner for a row that does not
+/// The fail-closed outbound-credential owner for a row that does not
 /// exercise a credential. No identity is loaded, so no store exists.
 fn plan342_test_outbound_secrets()
 -> Arc<dyn i2pr_service_tunnels::outbound_secret::RouterSecretOwner> {
@@ -443,7 +443,7 @@ async fn run_corpus(
     errors += 1;
     shapes.push_str(&shape_hash(&response["result"]));
 
-    // Unsupported signing types fail with Plan 324's exact policy.
+    // Unsupported signing types fail with the exact policy.
     let (_, response) = post_json(
         address,
         &serde_json::json!({
@@ -512,7 +512,7 @@ async fn differential_corpus_against_production_composition() {
         i2pr_daemon::build_daemon_graph_with_inspection(&config).expect("graph builds");
     // Mirror the production i2pcontrol factory: control state plus
     // the disabled address-book manager, then control startup.
-    // Plan 337: production construction builds the one shared manager
+    // Production construction builds the one shared manager
     // and injects it into the control state.
     let manager = i2pr_daemon::build_shared_service_manager(&config)
         .expect("shared manager builds")

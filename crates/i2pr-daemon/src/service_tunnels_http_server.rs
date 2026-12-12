@@ -1,4 +1,4 @@
-//! Plan 290 Milestone 10 filtered HTTP server executor.
+//! Milestone 10 filtered HTTP server executor.
 //!
 //! Java I2PTunnel's HTTP server mode ("Creates a destination to a
 //! local HTTP server ip:port") terminates inbound I2P Streaming
@@ -106,7 +106,7 @@ pub(crate) async fn run_http_server_connection(
                     .unique_local_fallbacks
                     .fetch_add(1, Ordering::Relaxed);
             }
-            // Plan 297: same TLS upgrade as the generic server
+            // Same TLS upgrade as the generic server
             // path (verified TLS or typed failure, never
             // plaintext fallback).
             if manager.use_ssl_for(&runtime.spec_id) {
@@ -221,7 +221,7 @@ where
     // request body; carry them into the body forward.
     let mut body_prefix = head.initial_body_bytes.clone();
     body_prefix.extend_from_slice(&head_prefix);
-    // Plan 292: presentation gates run before the filter so a
+    // Presentation gates run before the filter so a
     // closed helper/jump class never reaches the local target.
     // Only well-formed origin-form targets can match a class;
     // anything else stays Ordinary and the filter below still
@@ -602,7 +602,7 @@ async fn handle_http_server_syn(
     let runtime_for_task = Arc::clone(runtime);
     let cancellation_for_task = cancellation.clone();
     let spec_id_for_log = runtime.spec_id.clone();
-    // Plan 296: resolve the ordered dial targets per connection so
+    // Resolve the ordered dial targets per connection so
     // multihoming rotation advances once per accepted SYN.
     let dial_targets = manager.server_dial_targets_for(runtime);
     tokio::spawn(async move {
@@ -660,7 +660,7 @@ pub async fn run_http_server_loop(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained server runtimes stop polling
+            // Drained server runtimes stop polling
             // promptly (see `run_server_loop`).
             _ = drain_cancel.cancelled() => break,
             _ = ticker.tick() => {}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Plan 411's sanitized Java SAM/I2CP diagnostic artifact."""
+"""Validate the sanitized Java SAM/I2CP diagnostic artifact."""
 
 from __future__ import annotations
 

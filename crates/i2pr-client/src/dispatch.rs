@@ -1,5 +1,5 @@
-//! Plan 122 §H-§I / Plan 127 §2-§8: destination-owned inbound
-//! dispatch and authenticated Garlic processing.
+//! Destination-owned inbound dispatch and authenticated Garlic
+//! processing.
 //!
 //! The dispatcher receives a recovered I2NP envelope from the local
 //! inbound endpoint, classifies the raw ECIES encrypted data through
@@ -7,9 +7,9 @@
 //! resulting cloves to the owning destination only after session
 //! authentication succeeds. There is no legacy message-type byte:
 //! classification is structure- and tag-driven, never inferred from
-//! a magic first byte (Plan 127 §8).
+//! a magic first byte.
 //!
-//! Plan 127 owns the bound New Session processing order:
+//! Owns the bound New Session processing order:
 //!
 //! ```text
 //! authenticate/decrypt NS
@@ -67,8 +67,8 @@ pub const MAX_INBOUND_PENDING_MESSAGES: usize = 256;
 pub enum InboundDispatchOutcome {
     /// A bound New Session was authenticated and the sender's
     /// bundled LeaseSet2 was validated under its own contained
-    /// Destination hash with a matching type-4 static key (Plan
-    /// 127 §2). The session is bound to the remote DestinationHash
+    /// Destination hash with a matching type-4 static key. The
+    /// session is bound to the remote DestinationHash
     /// and the validated record is handed back for reverse-routing
     /// installation without any raw reparse.
     NewSessionProcessed {
@@ -82,7 +82,7 @@ pub enum InboundDispatchOutcome {
         remote_destination_hash: DestinationHash,
         /// The validated sender Standard LeaseSet2 ready to install
         /// into the local [`crate::routing::DestinationRouting`] for
-        /// reverse routing (Plan 127 §3/§4).
+        /// reverse routing.
         validated_remote_lease_set2: Box<ValidatedLeaseSet2>,
         /// Number of cloves the dispatcher surfaced.
         clove_count: usize,
@@ -141,13 +141,48 @@ impl core::fmt::Display for InboundDispatchOutcome {
     }
 }
 
+/// Typed codec failures surfaced through [`InboundDispatchError::Codec`].
+#[derive(Debug, Eq, PartialEq)]
+pub enum InboundDispatchCodecFailure {
+    /// The standard I2NP decoder rejected the bytes.
+    I2np(i2pr_proto::CodecError),
+    /// The ECIES message decoder rejected the bytes.
+    Ecies(i2pr_crypto::EciesError),
+    /// Ad hoc dispatch rejection text.
+    Detail(String),
+}
+
+impl core::fmt::Display for InboundDispatchCodecFailure {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::I2np(error) => write!(formatter, "{error:?}"),
+            Self::Ecies(error) => write!(formatter, "{error:?}"),
+            Self::Detail(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for InboundDispatchCodecFailure {}
+
+impl From<i2pr_proto::CodecError> for InboundDispatchCodecFailure {
+    fn from(error: i2pr_proto::CodecError) -> Self {
+        Self::I2np(error)
+    }
+}
+
+impl From<i2pr_crypto::EciesError> for InboundDispatchCodecFailure {
+    fn from(error: i2pr_crypto::EciesError) -> Self {
+        Self::Ecies(error)
+    }
+}
+
 /// Typed inbound dispatch failures.
 #[derive(Debug)]
 pub enum InboundDispatchError {
     /// The supplied envelope is not an I2NP `Garlic` message.
     NotGarlic,
     /// The I2NP codec rejected the envelope bytes.
-    Codec(String),
+    Codec(InboundDispatchCodecFailure),
     /// The encrypted envelope is shorter than the smallest valid
     /// ECIES message.
     EnvelopeTooShort {
@@ -165,15 +200,15 @@ pub enum InboundDispatchError {
     Payload(EciesPayloadError),
     /// A bound New Session carried no bundled sender LeaseSet2 or
     /// more than one ambiguous candidate; the repliable M6 path
-    /// requires exactly one (Plan 127 §2).
+    /// requires exactly one.
     MissingSenderLeaseSet2,
     /// A bundled sender LeaseSet2 failed validation under its own
     /// contained Destination hash.
     LeaseSet2Validation(LeaseSet2ValidationError),
     /// The bundled sender LeaseSet2 is valid but its usable type-4
     /// X25519 key does not match the authenticated NS static key;
-    /// the binding is rejected and no reply may be sent (Plan 127
-    /// §2).
+    /// the binding is rejected and no reply may be sent. The New
+    /// Session binding order forbids a reply for an unbindable session.
     SenderKeyMismatch,
     /// The destination hash in the clove delivery instructions does
     /// not match any registered local destination.
@@ -189,7 +224,7 @@ impl core::fmt::Display for InboundDispatchError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::NotGarlic => formatter.write_str("envelope is not an I2NP Garlic body"),
-            Self::Codec(message) => write!(formatter, "I2NP codec: {message}"),
+            Self::Codec(failure) => write!(formatter, "I2NP codec: {failure}"),
             Self::EnvelopeTooShort { actual, minimum } => write!(
                 formatter,
                 "encrypted envelope too short: {actual} bytes, minimum {minimum}"
@@ -220,9 +255,15 @@ impl core::fmt::Display for InboundDispatchError {
 
 impl std::error::Error for InboundDispatchError {}
 
+impl From<InboundDispatchCodecFailure> for InboundDispatchError {
+    fn from(failure: InboundDispatchCodecFailure) -> Self {
+        Self::Codec(failure)
+    }
+}
+
 impl From<CodecError> for InboundDispatchError {
     fn from(error: CodecError) -> Self {
-        Self::Codec(format!("{error:?}"))
+        Self::Codec(error.into())
     }
 }
 
@@ -268,7 +309,7 @@ impl InboundApplicationQueue {
     }
 
     fn pop(&mut self) -> Option<DestinationPayload> {
-        // Plan 296: FIFO like `BoundedPayloadQueue` (the oldest
+        // FIFO like `BoundedPayloadQueue` (the oldest
         // payload first), so bundled replies deliver in wire order.
         let payload = self.pending.pop_front()?;
         self.queued_bytes = self.queued_bytes.saturating_sub(payload.len());
@@ -308,7 +349,7 @@ struct InboundDestinationState {
     /// Validated sender-side LeaseSet2 records this destination
     /// accepted from bound New Sessions, keyed by the remote
     /// DestinationHash derived from each record's own contained
-    /// Destination (Plan 127 §3).
+    /// Destination.
     accepted_lease_set2: BTreeMap<DestinationHash, ValidatedLeaseSet2>,
 }
 
@@ -345,7 +386,7 @@ struct DecryptedCloves {
     application_clove: GarlicCloveBlock,
     /// Every non-LeaseSet2 data clove in wire order. Single-clove
     /// payloads carry exactly one (identical to
-    /// `application_clove`); bundled replies (Plan 296) carry one
+    /// `application_clove`); bundled replies carry one
     /// per bundled application payload.
     application_cloves: Vec<GarlicCloveBlock>,
     clove_count: usize,
@@ -397,9 +438,11 @@ impl DestinationDispatcher {
             }));
         }
         if self.destinations.contains_key(&destination) {
-            return Err(InboundDispatchError::Codec(format!(
-                "destination {destination:?} already registered"
-            )));
+            return Err(InboundDispatchError::Codec(
+                InboundDispatchCodecFailure::Detail(format!(
+                    "destination {destination:?} already registered"
+                )),
+            ));
         }
         self.destinations
             .insert(destination, InboundDestinationState::new(destination));
@@ -438,7 +481,7 @@ impl DestinationDispatcher {
     /// body. The dispatcher fails closed on every malformed input,
     /// passes the raw ECIES encrypted data to the session manager's
     /// structure-driven classifier, and processes payload blocks
-    /// only after session authentication succeeds (Plan 127 §8).
+    /// only after session authentication succeeds.
     #[allow(clippy::too_many_arguments)]
     pub fn dispatch_garlic_envelope(
         &mut self,
@@ -456,7 +499,7 @@ impl DestinationDispatcher {
         };
         if bytes.is_empty() {
             return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                "empty Garlic payload".to_owned(),
+                InboundDispatchCodecFailure::Detail("empty Garlic payload".to_owned()),
             ));
         }
         let classified = session.classify(&bytes);
@@ -469,7 +512,7 @@ impl DestinationDispatcher {
                     Ok(m) => m,
                     Err(error) => {
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            format!("{error:?}"),
+                            error.into(),
                         ));
                     }
                 };
@@ -507,7 +550,7 @@ impl DestinationDispatcher {
                     Ok(m) => m,
                     Err(error) => {
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            format!("{error:?}"),
+                            error.into(),
                         ));
                     }
                 };
@@ -542,9 +585,9 @@ impl DestinationDispatcher {
                                 actual,
                                 minimum,
                             }) => InboundDispatchError::EnvelopeTooShort { actual, minimum },
-                            _ => InboundDispatchError::Codec(
+                            _ => InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
                                 "unclassified garlic envelope rejected".to_owned(),
-                            ),
+                            )),
                         });
                     }
                 };
@@ -570,7 +613,7 @@ impl DestinationDispatcher {
                 ) {
                     Ok(outcome) => outcome,
                     Err(error) => {
-                        // Plan 127 §2: a failed binding must never leave a
+                        // A failed binding must never leave a
                         // sealable reply context behind — no NSR may be
                         // sent for an unbindable session.
                         session.drop_provisional_responder(&accepted.alice_static_public);
@@ -581,7 +624,7 @@ impl DestinationDispatcher {
         }
     }
 
-    /// Plan 127 §2 processing order for an authenticated inbound
+    /// Processing order for an authenticated inbound
     /// bound New Session: decode every payload block, require the
     /// bundled sender LeaseSet2, validate it under **its own**
     /// contained Destination hash, verify its usable type-4 X25519
@@ -604,7 +647,7 @@ impl DestinationDispatcher {
         // Validate under the record's OWN contained Destination hash:
         // `expected_key = None` derives the NetDB key from the
         // embedded Destination instead of assuming the local
-        // recipient's hash (Plan 127 §3).
+        // recipient's hash.
         let context = LeaseSet2ValidationContext::new(now_seconds);
         let validated = ValidatedLeaseSet2::from_lease_set2(sender_ls2.clone(), None, context)
             .map_err(InboundDispatchError::LeaseSet2Validation)?;
@@ -619,15 +662,15 @@ impl DestinationDispatcher {
             return Err(InboundDispatchError::SenderKeyMismatch);
         }
         // Binding succeeds: record the validated sender LS2 under the
-        // derived remote DestinationHash (Plan 127 §3) and make the
+        // derived remote DestinationHash and make the
         // record available to router-side routing through the typed
-        // handoff store (Plan 127 §4). No raw reparse happens later.
+        // handoff store. No raw reparse happens later.
         self.record_accepted_lease_set2(local_id, remote_destination_hash, validated.clone());
         let _ = lease_set2_store.insert(validated.clone());
         // Local target ownership is selected before/independently of
         // the remote identity: the delivery instruction names the
         // local owner, and the sender identity stays separate
-        // (Plan 127 §6).
+        //.
         let clove_count = cloves.clove_count;
         self.route_application_clove(local_id, &cloves.application_clove)?;
         Ok(InboundDispatchOutcome::NewSessionProcessed {
@@ -648,7 +691,7 @@ impl DestinationDispatcher {
         plaintext: &[u8],
     ) -> Result<usize, InboundDispatchError> {
         let cloves = decode_cloves(plaintext)?;
-        // Plan 296: bundled replies carry several application data
+        // Bundled replies carry several application data
         // cloves; route every one in wire order. Admission is
         // atomic: the pre-count cap, the uniform-target check, and
         // the queue capacity check all run before the first push,
@@ -702,7 +745,7 @@ impl DestinationDispatcher {
     /// delivery instruction. `Local` delivery resolves to the
     /// tunnel-owned local destination context; a `Destination`
     /// instruction must name that same local destination. The sender
-    /// identity is never consulted for local routing (Plan 127 §6),
+    /// identity is never consulted for local routing,
     /// and no trial decryption across local keys ever occurs because
     /// exactly one destination-scoped session manager decrypts.
     fn route_application_clove(
@@ -732,7 +775,7 @@ impl DestinationDispatcher {
 
     /// Records a validated sender LeaseSet2 under the remote
     /// DestinationHash derived from the record's own contained
-    /// Destination (Plan 127 §3 — replaces the former no-op).
+    /// Destination.
     fn record_accepted_lease_set2(
         &mut self,
         local_id: DestinationId,
@@ -748,7 +791,7 @@ impl DestinationDispatcher {
     /// DestinationHash using previously validated knowledge only:
     /// first the accepted sender LeaseSet2 records, then the
     /// router-side LeaseSet2 cache. The static key bytes themselves
-    /// are never hashed into a destination identity (Plan 127 §2).
+    /// are never hashed into a destination identity.
     fn resolve_remote_destination(
         &self,
         remote_static_public: &[u8; i2pr_crypto::X25519_KEY_LENGTH],
@@ -779,8 +822,8 @@ impl DestinationDispatcher {
     }
 
     /// Returns the validated sender LeaseSet2 recorded for the
-    /// supplied remote DestinationHash, if any (Plan 127 §3 read
-    /// side for composition callers).
+    /// supplied remote DestinationHash, if any. This is the read side
+    /// composition callers use for reverse routing.
     pub fn accepted_lease_set2_for(
         &self,
         local_id: DestinationId,
@@ -821,7 +864,7 @@ fn decode_cloves(plaintext: &[u8]) -> Result<DecryptedCloves, InboundDispatchErr
             if first_clove.is_none() {
                 first_clove = Some(clove.clone());
             }
-            // Plan 193: the application clove is the first NON-LS2
+            // The application clove is the first NON-LS2
             // clove. i2pd sends DatabaseStore(LS2) before the SYN
             // (`HandleECIESPayload` processes in order and the
             // Streaming SYN needs the LS2 cached first), so taking
@@ -833,7 +876,7 @@ fn decode_cloves(plaintext: &[u8]) -> Result<DecryptedCloves, InboundDispatchErr
                 if application_clove.is_none() {
                     application_clove = Some(clove.clone());
                 }
-                // Plan 296: bundled replies carry several data
+                // Bundled replies carry several data
                 // cloves; every non-LS2 clove is application data
                 // and routes in wire order.
                 application_cloves.push(clove.clone());
@@ -899,6 +942,24 @@ mod tests {
         let released = dispatcher.unregister_destination(destination);
         assert_eq!(released, 0);
         assert_eq!(dispatcher.destination_count(), 0);
+    }
+
+    #[test]
+    fn inbound_dispatch_codec_failure_variants_are_typed() {
+        use i2pr_proto::CodecError;
+
+        assert!(matches!(
+            InboundDispatchCodecFailure::from(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            }),
+            InboundDispatchCodecFailure::I2np(CodecError::Truncated {
+                offset: 0,
+                needed: 1,
+                remaining: 0,
+            })
+        ));
     }
 
     #[test]

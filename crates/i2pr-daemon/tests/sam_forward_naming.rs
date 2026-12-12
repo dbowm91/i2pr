@@ -1,4 +1,4 @@
-//! Plan 139 loopback forwarding and naming tests.
+//! Loopback forwarding and naming tests.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -302,7 +302,7 @@ async fn naming_me_is_session_scoped_and_unknown_i2p_is_not_found() {
     let _ = children.shutdown().await;
 }
 
-/// Plan 151 §10 matrix helpers: register one loopback FORWARD owned
+/// Matrix helpers: register one loopback FORWARD owned
 /// by a fresh control socket and return that socket.
 async fn register_forward(address: SocketAddr, target: SocketAddr, silent: bool) -> TcpStream {
     let mut forward = TcpStream::connect(address).await.unwrap();
@@ -362,7 +362,7 @@ async fn bridge_one_exchange(state: &Arc<SamServiceState>, session: &i2pr_api::S
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn forward_second_stream_reuses_live_registration() {
-    // Plan 151 §10 item 3: the registration outlives one bridged
+    // Item 3: the registration outlives one bridged
     // stream; a second independent forwarded stream succeeds.
     let (state, address, children, parent) = start().await;
     let mut control = TcpStream::connect(address).await.unwrap();
@@ -396,7 +396,7 @@ async fn forward_second_stream_reuses_live_registration() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn forward_target_refusal_is_typed_and_registration_survives() {
-    // Plan 151 §10 item 4: a refused loopback target surfaces a typed
+    // Item 4: a refused loopback target surfaces a typed
     // I/O error within the test deadline, leaks no attachment, keeps
     // the registration, and a later live target bridges fine.
     let (state, address, children, parent) = start().await;
@@ -451,7 +451,7 @@ async fn forward_target_refusal_is_typed_and_registration_survives() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn forward_unresponsive_target_times_out_within_policy() {
-    // Plan 151 §10 item 5: a target that never completes the TCP
+    // Item 5: a target that never completes the TCP
     // handshake (full backlog, SYNs dropped) terminates with the
     // configured 3 s policy timeout — no hang, no attachment leak.
     // The paused clock advances deterministically past the policy.
@@ -511,7 +511,7 @@ async fn forward_unresponsive_target_times_out_within_policy() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn forward_rejects_non_loopback_target() {
-    // Plan 151 §10 item 8: non-loopback literals and hostnames are
+    // Item 8: non-loopback literals and hostnames are
     // rejected at parse time (no resolver, no packet leaves
     // loopback) and register nothing.
     let (state, address, children, parent) = start().await;
@@ -543,7 +543,7 @@ async fn forward_rejects_non_loopback_target() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn forward_and_accept_stay_mutually_exclusive() {
-    // Plan 151 §10 item 7: an active FORWARD rejects ACCEPT and a
+    // Item 7: an active FORWARD rejects ACCEPT and a
     // pending ACCEPT rejects FORWARD, both with I2P_ERROR.
     let (state, address, children, parent) = start().await;
     let mut control = TcpStream::connect(address).await.unwrap();

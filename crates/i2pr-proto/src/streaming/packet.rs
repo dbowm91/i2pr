@@ -1,4 +1,4 @@
-//! Streaming packet wire codec (Plan 128 normative form).
+//! Streaming packet wire codec.
 //!
 //! The packet layout follows the current official Streaming
 //! specification:
@@ -72,9 +72,9 @@ pub const MIN_STREAMING_HEADER_BYTES: usize = 22;
 /// `MAX_PACKET_SIZE_INCLUDED` option. This bounds the Streaming
 /// payload only, never the total packet size.
 ///
-/// This is the **service Streaming profile**, qualified by Plan 313
+/// This is the **service Streaming profile**, qualified
 /// against exact-pinned i2pd 2.61.0 (pin
-/// `635b013a612ff47278ef02acf8580a28e10e26c5`). Plan 312's re-run
+/// `635b013a612ff47278ef02acf8580a28e10e26c5`). The re-run
 /// comparison matrix registered `max_payload` as the only remotely
 /// observable dimension that differed, in **both** the client and the
 /// server role (i2pr 1730 vs i2pd 1812); the other three registered
@@ -92,7 +92,7 @@ pub const DEFAULT_ADVERTISED_MAX_PAYLOAD: u16 = 1812;
 /// This is the negotiated-payload ceiling only; the full encoded
 /// packet may be larger because of header, NACKs, and options.
 ///
-/// Plan 313 §5.3 requires the service profile to be centralized
+/// The service profile must be centralized
 /// **separately** from hard safety ceilings, so this constant is
 /// declared independently of [`DEFAULT_ADVERTISED_MAX_PAYLOAD`] rather
 /// than aliased to it. The two must not be welded: a later profile
@@ -117,11 +117,11 @@ pub const DEFAULT_ADVERTISED_MAX_PAYLOAD: u16 = 1812;
 ///   physical transport, not the codec, is what bounds a packet on the
 ///   destination path; reusing it here would widen the per-packet
 ///   hostile decode surface by roughly 30x for no measured benefit.
-///   Plan 312 measured exactly one divergence, at 1812, and Plan 313
-///   §5.4 requires the minimum change needed to match it.
+///   The measurement found exactly one divergence, at 1812, and the
+///   minimum change needed to match it is applied here.
 pub const MAX_STREAMING_PAYLOAD_BYTES: usize = 2048;
 
-/// Compile-time invariant (Plan 313 §5.3): the advertised service
+/// Compile-time invariant: the advertised service
 /// profile may never exceed the hard safety ceiling. The
 /// [`MAX_STREAMING_PAYLOAD_BYTES`] doc comment explains the
 /// relationship; this assertion is what makes the decoupling
@@ -180,6 +180,35 @@ pub const FLAG_OFFLINE_SIGNATURE: u16 = 0x0800;
 /// Reserved flag bits 12..=15. Receivers must reject packets with any
 /// of these bits set.
 pub const FLAG_RESERVED_MASK: u16 = 0xF000;
+
+/// Congestion-choking delay carried in a `DELAY_REQUESTED` option.
+///
+/// A peer that receives this value treats it as "reduce your send
+/// window": the value is a **choke signal**, not an acknowledgement
+/// delay the receiver is expected to honour on its own packets.
+///
+/// Reference values, read at this repository's exact pins:
+///
+/// - i2pd 2.61.0 (`635b013a612ff47278ef02acf8580a28e10e26c5`) defines
+///   `DELAY_CHOKING = 60000`, `DELAY_CHOKING_JAVA = 61000`,
+///   `DELAY_CHOKING_2 = 65535`, and `DELAY_CHOKING_3 = 65534`
+///   (`libi2pd/Streaming.h:75-78`). Its receive path applies the
+///   choke for any `delayRequested >= DELAY_CHOKING`
+///   (`libi2pd/Streaming.cpp:454-486`).
+/// - I2P Java 2.13.0 (`9134f808337b401e8e53c73734c81fab04280c9d`)
+///   defines `MIN_DELAY_CHOKE = 60001` and `SEND_DELAY_CHOKE = 61000`
+///   (`apps/streaming/java/src/net/i2p/client/streaming/impl/Packet.java:181-182`)
+///   and chokes for any `getOptionalDelay() >= MIN_DELAY_CHOKE`
+///   (`.../impl/ConnectionPacketHandler.java:135-143`).
+///
+/// `61000` is the only value in the choke vocabulary that **both**
+/// references recognise as a choke, so it is the interoperable choice:
+/// i2pd applies its choke and reduces its send window to 64 packets
+/// (`libi2pd/Streaming.cpp:470-477`, `:976-977`), and Java applies its
+/// choke and its congestion handling
+/// (`.../impl/Connection.java:1091-1100`). It fits the 16-bit wire
+/// field and stays clear of the reserved flag bits.
+pub const DELAY_CHOKE: u16 = 61000;
 
 /// Initial originator SYN flag set:
 /// `SYNCHRONIZE | SIGNATURE_INCLUDED | FROM_INCLUDED |
@@ -320,7 +349,8 @@ impl Default for StreamingReceiveLimit {
 
 impl StreamingReceiveLimit {
     /// Receive bound for packets arriving through the destination
-    /// path (Plan 193 §13 narrow wire-compatibility corrective).
+    /// path.
+    ///
     /// Exact-pinned i2pd 2.61.0 emits streaming data payloads at or
     /// above the 1812-byte maximum payload it advertises (observed
     /// 1812 bytes on the mixed-router lane); the reference packetizes
@@ -330,7 +360,7 @@ impl StreamingReceiveLimit {
     /// ceiling, so this bound accepts anything that can arrive while
     /// staying finite.
     ///
-    /// Plan 313 converged the advertised profile onto that same
+    /// The advertised profile was converged onto that same
     /// 1812-byte value, so this wider bound is no longer what lets the
     /// reference's own packets decode: [`StreamingReceiveLimit::default`]
     /// now covers the qualified profile, because
@@ -338,7 +368,7 @@ impl StreamingReceiveLimit {
     /// [`MAX_STREAMING_PAYLOAD_BYTES`]. `destination_path()` is
     /// retained because it remains strictly wider than the default for
     /// peers that legitimately negotiate a larger per-packet payload
-    /// than we advertise, and because it is pinned by the Plan 193
+    /// than we advertise, and because it is pinned by the
     /// mixed-router evidence. It remains a *receive*-only bound; the
     /// emission side is capped by
     /// [`StreamingSendLimit::default`], i.e. by the hard ceiling.
@@ -1029,7 +1059,7 @@ pub struct StreamingPacketBuilder {
 
 impl StreamingPacketBuilder {
     /// Constructs an initial originator SYN packet builder with the
-    /// canonical `INITIAL_SYN_FLAGS` (`0x04A9`). Plan 128 §7:
+    /// canonical `INITIAL_SYN_FLAGS` (`0x04A9`). In an initial SYN,
     /// `send_stream_id` must be 0, `receive_stream_id` carries the
     /// locally selected nonzero id, `sequence_num` is 0, and `nacks`
     /// carries the eight replay-binding words (the remote Destination
@@ -1199,7 +1229,7 @@ pub fn encode_syn_replay_binding(
 }
 
 /// Validates an initial originator SYN against the current protocol
-/// policy (Plan 128 §7): SYNCHRONIZE with FROM, SIGNATURE, and
+/// policy: SYNCHRONIZE with FROM, SIGNATURE, and
 /// MAX_PACKET_SIZE included, plus the Proposal 164 replay binding
 /// (exactly eight NACK words carrying the receiver Destination hash).
 #[allow(clippy::result_large_err)]
@@ -1226,7 +1256,7 @@ pub fn validate_initial_syn(
 }
 
 /// Validates a SYN response against the current protocol policy
-/// (Plan 128 §8): SYNCHRONIZE with FROM, SIGNATURE, and
+/// — SYNCHRONIZE with FROM, SIGNATURE, and
 /// MAX_PACKET_SIZE included. The initial-SYN Bob-hash replay binding
 /// is deliberately NOT required on the response (Proposal 164).
 #[allow(clippy::result_large_err)]
@@ -1393,12 +1423,12 @@ mod tests {
 
     #[test]
     fn destination_path_accepts_reference_sized_payloads() {
-        // Plan 193 §13: exact-pinned i2pd 2.61.0 emits streaming data
+        // Exact-pinned i2pd 2.61.0 emits streaming data
         // payloads of 1812 bytes, which exceeded the then-1730-byte
         // advertisement, and the destination-path bound was introduced
         // to accept them.
         //
-        // Plan 313 converged the advertisement onto that same 1812-byte
+        // The advertisement was converged onto that same 1812-byte
         // value, so the default bound must now accept the reference's
         // own packets too — we must be able to receive what we
         // advertise. The default bound stays a real bound: it still

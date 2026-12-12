@@ -1,4 +1,4 @@
-//! Plan 092 privacy-safe handshake progress observer.
+//! Privacy-safe handshake progress observer.
 //!
 //! The observer trait records operation metadata only: the bounded
 //! stage name, expected/completed octet counts, the typed I/O result,
@@ -31,7 +31,7 @@ pub enum HandshakeIoResult {
 
 impl HandshakeIoResult {
     /// Returns the bounded lowercase string used by the canonical
-    /// Plan 092 observation schema.
+    /// observation schema.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",
@@ -58,7 +58,7 @@ impl fmt::Display for HandshakeIoResult {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HandshakeStageObservation {
     /// Bounded stage name. The closed allowlist is defined in the
-    /// runtime handshake driver and matches the canonical Plan 092
+    /// runtime handshake driver and matches the canonical
     /// `i2pr-ntcp2-handshake-stage-v1` schema.
     pub stage: &'static str,
     /// Expected octet count for the operation, when applicable. The
@@ -81,7 +81,7 @@ pub struct HandshakeStageObservation {
 ///
 /// The default no-op implementation discards every observation. The
 /// `tools/i2pr-interop` and the focused tests supply recording
-/// implementations that emit Plan 092 observation records. The trait
+/// implementations that emit observation records. The trait
 /// is intentionally infallible and synchronous: the driver never
 /// awaits, locks, or allocates inside the callback, and a panicking
 /// observer must never influence the handshake result.

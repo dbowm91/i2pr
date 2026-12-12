@@ -1,12 +1,12 @@
 //! Local Standard LeaseSet2 construction, signing, and lifecycle.
 //!
-//! Plan 120 §7/§8/§9 owns the client-side LeaseSet2 path. The destination
-//! signing private key never leaves `i2pr-client`: this module builds the
-//! canonical unsigned Plan 119 LeaseSet2, signs the `0x03 || signed_bytes`
+//! This module owns the client-side LeaseSet2 path. The destination
+//! signing private key never leaves `i2pr-client`: it builds the
+//! canonical unsigned LeaseSet2, signs the `0x03 || signed_bytes`
 //! preimage with the destination key, and then self-validates the finalized
 //! record through the same `i2pr-netdb` validation used for received entries.
 //!
-//! Plan 166 preserves this path for router-owned destinations and adds a
+//! Preserves this path for router-owned destinations and adds a
 //! parallel client-owned lifecycle that never signs locally: the validated
 //! `Standard LeaseSet2` and matching inbound-decryption capability arrive
 //! from the I2CP client; the lifecycle only stores them, requests a refresh
@@ -90,7 +90,14 @@ pub enum LeaseSetRotationCause {
     InitialGeneration,
     /// The usable inbound tunnel set changed.
     TunnelSetChanged,
-    /// The earliest advertised lease is inside the configured rotation margin.
+    /// The usable inbound tunnel set changed while the earliest advertised
+    /// lease was inside the configured rotation margin: the margin-driven
+    /// rotation, where the pool's replenishment replaced the tunnel whose
+    /// advertised lease was about to die.
+    ///
+    /// The margin is the rotation **deadline**, not a second
+    /// regeneration trigger. A replacement is signed only when the pool's
+    /// usable tunnel set actually changed.
     ApproachingExpiry,
 }
 
@@ -126,7 +133,7 @@ pub enum LeaseSetDecision {
     RequestClientRefresh(ClientRefreshCause),
 }
 
-/// Typed LeaseSet2 rotation outcome for the Plan 167 daemon to project
+/// Typed LeaseSet2 rotation outcome for the daemon to project
 /// into an I2CP `RequestVariableLeaseSet` material. The router never
 /// signs the result; the daemon transmits the request to the client and
 /// the client supplies the signed Standard LeaseSet2 in return.
@@ -219,7 +226,7 @@ impl ClientOwnedLeaseSet {
 /// The lifecycle never reads a wall clock: callers supply a deterministic
 /// `now_seconds`.
 ///
-/// Plan 166 preserves the router-owned refresh path and adds the
+/// Preserves the router-owned refresh path and adds the
 /// `install_external` plus `evaluate_client_refresh` entry points for
 /// client-owned destinations. Both share the same `Retain` /
 /// `NotPublishable` / `Stopping` semantics; only the regeneration
@@ -276,14 +283,13 @@ impl LeaseSetLifecycle {
     }
 
     /// Whether a router-owned publication has been requested and not
-    /// yet acknowledged. Plan 122 owns the network composition that
-    /// clears this flag.
+    /// yet acknowledged. The network composition layer clears this flag.
     pub const fn publication_pending(&self) -> bool {
         self.publication_pending
     }
 
     /// Whether a client-owned LeaseSet2 refresh has been requested and
-    /// not yet fulfilled by the I2CP client. The Plan 167 daemon
+    /// not yet fulfilled by the I2CP client. The daemon
     /// emits an I2CP `RequestVariableLeaseSet` action when this is
     /// set; the request is cleared once the client supplies a fresh
     /// Standard LeaseSet2.
@@ -341,6 +347,25 @@ impl LeaseSetLifecycle {
     }
 
     /// Evaluates whether a replacement LeaseSet2 is required.
+    ///
+    /// A replacement is generated **only when the pool's usable inbound
+    /// tunnel set changed**. Re-signing an unchanged lease set cannot
+    /// extend the record: the advertised lease still dies at the same
+    /// second, so the floodfill stores a record that is no better than the
+    /// one it replaces while the `published` timestamp keeps advancing.
+    /// (Live qualification) measured the cost of that rule
+    /// in the product: five publications inside 21 s, none of which
+    /// advanced the oldest advertised lease, followed by a hard
+    /// `LeaseAlreadyExpired` rejection once `published` reached the lease
+    /// end — which propagated as a service-fatal error and tore down the
+    /// `ssu2-router` service mid-stream.
+    ///
+    /// The approaching-expiry margin therefore no longer triggers a
+    /// regeneration of its own. It is the **deadline** the pool's
+    /// replenishment works against: the margin-aware replenishment
+    /// replaces the tunnel whose advertised lease is inside the window
+    /// while that tunnel is still alive, the changed tunnel set is what
+    /// this evaluation observes, and the rotation follows.
     pub fn evaluate(&self, leases: &[InboundLeaseSource], now_seconds: u64) -> LeaseSetDecision {
         if self.stopping {
             return LeaseSetDecision::Stopping;
@@ -352,15 +377,20 @@ impl LeaseSetLifecycle {
             return LeaseSetDecision::Regenerate(LeaseSetRotationCause::InitialGeneration);
         };
         if current.leases.as_slice() != leases {
+            // The usable inbound set changed: this is the rotation. A
+            // change that lands inside the rotation window is the
+            // margin-driven rotation — the replacement the pool built for
+            // the approaching expiry. Any other change is an ordinary
+            // tunnel set change (a tunnel failed or was withdrawn).
+            let rotation_margin = u64::from(self.config.lease_rotation_margin_seconds());
+            if current
+                .earliest_lease_expiry_seconds()
+                .saturating_sub(rotation_margin)
+                <= now_seconds
+            {
+                return LeaseSetDecision::Regenerate(LeaseSetRotationCause::ApproachingExpiry);
+            }
             return LeaseSetDecision::Regenerate(LeaseSetRotationCause::TunnelSetChanged);
-        }
-        let rotation_margin = u64::from(self.config.lease_rotation_margin_seconds());
-        if current
-            .earliest_lease_expiry_seconds()
-            .saturating_sub(rotation_margin)
-            <= now_seconds
-        {
-            return LeaseSetDecision::Regenerate(LeaseSetRotationCause::ApproachingExpiry);
         }
         LeaseSetDecision::Retain
     }
@@ -427,7 +457,7 @@ impl LeaseSetLifecycle {
 
     /// Refreshes a client-owned lifecycle: never signs a replacement,
     /// only records whether the next I2CP-supplied LeaseSet2 should be
-    /// requested. The decision must be paired with a Plan 167 daemon
+    /// requested. The decision must be paired with a daemon
     /// action; the router does not synthesize replacement material.
     pub fn refresh_client(
         &mut self,
@@ -459,7 +489,7 @@ impl LeaseSetLifecycle {
     /// [`ValidatedLeaseSet2::from_lease_set2`] against the destination
     /// hash and the supplied lease set. Validation succeeds only when:
     ///
-    /// - the structural decoder accepted the bytes (Plan 164);
+    /// - the structural decoder accepted the bytes;
     /// - the LeaseSet2 is a supported `type 3` Standard LeaseSet2;
     /// - the signature verifies against the contained destination's
     ///   signing public key;
@@ -469,7 +499,7 @@ impl LeaseSetLifecycle {
     ///   rotation horizon, or duplicates another lease in the same
     ///   record;
     /// - the encryption public key matches the supplied decryption
-    ///   capability's public key (Plan 166 §6 step 9).
+    ///   capability's public key.
     ///
     /// On success the validated record is installed as the current
     /// client-owned lease set and the publication lifecycle is reset;
@@ -501,8 +531,8 @@ impl LeaseSetLifecycle {
         if advertised.is_empty() {
             return Err(LeaseSetError::LeaseSet2MissingLeases);
         }
-        // Every advertised lease must be one we currently own; Plan 166
-        // §6 forbids foreign or unknown leases.
+        // Every advertised lease must be one we currently own; foreign
+        // or unknown leases are refused.
         let mut matched: Vec<InboundLeaseSource> = Vec::with_capacity(advertised.len());
         for lease in advertised {
             if lease.end_date().as_seconds() <= published_seconds {
@@ -539,7 +569,7 @@ impl LeaseSetLifecycle {
             }
             matched.push(source);
         }
-        // Plan 166 §6 step 7: only supported encryption public key type
+        // Step 7: only supported encryption public key type
         // (X25519 / type 4) is acceptable in M9.
         let ls2_key = lease_set2
             .usable_x25519_key()
@@ -584,7 +614,7 @@ impl LeaseSetLifecycle {
             return Err(LeaseSetError::NoUsableInboundTunnels);
         }
         let now = u32::try_from(now_seconds).map_err(|_| LeaseSetError::TimestampOverflow)?;
-        // Plan 120 §9: `published` has one-second resolution, so a replacement
+        // `Published` has one-second resolution, so a replacement
         // generated inside the same second must still advance or NetDB
         // replacement would be refused.
         let published = match self.last_published_seconds {
@@ -645,7 +675,7 @@ pub fn build_signed_lease_set2(
     }
     let offset = u16::try_from(latest_expiry.saturating_sub(published_seconds))
         .map_err(|_| LeaseSetError::ExpirationOffsetOverflow)?;
-    // Plan 223 D3: LS2 encryption stays X25519/type 4 sourced from the
+    // LS2 encryption stays X25519/type 4 sourced from the
     // owned static secret, never from `destination.public_key()` (legacy
     // ElGamal filler after the corrective).
     let encryption_keys = vec![
@@ -737,7 +767,7 @@ pub enum LeaseSetError {
     #[error("local lease set failed self-validation: {0}")]
     SelfValidation(#[from] LeaseSet2ValidationError),
     /// The destination lifecycle is stopping; no further install is
-    /// accepted (Plan 166 §4 step 9 rollback).
+    /// accepted.
     #[error("cannot install LeaseSet2 while destination is stopping")]
     InstallWhileStopping,
     /// The supplied Standard LeaseSet2 has no usable inbound leases.
@@ -916,11 +946,17 @@ mod tests {
     fn pool_with_inbound(seeds: &[u64], now: u64) -> DestinationTunnelPool {
         let mut pool = DestinationTunnelPool::new(DestinationConfig::balanced()).expect("pool");
         for seed in seeds {
-            pool.register_inbound(established_inbound(*seed), now)
-                .expect("inbound");
+            pool.register_inbound(
+                established_inbound(*seed).expect("established material"),
+                now,
+            )
+            .expect("inbound");
         }
-        pool.register_outbound(established_outbound(9_000), now)
-            .expect("outbound");
+        pool.register_outbound(
+            established_outbound(9_000).expect("established material"),
+            now,
+        )
+        .expect("outbound");
         pool
     }
 
@@ -960,7 +996,7 @@ mod tests {
 
     #[test]
     fn plan223_ls2_remains_ecies_while_destination_is_legacy() {
-        // Plan 223 F2: generated Destination is ElGamal/type-0/256 while
+        // Generated Destination is ElGamal/type-0/256 while
         // Standard LS2 (DatabaseStore type 3) stays exactly one
         // X25519/type-4/32 key sourced from the static secret, never from
         // the Destination field.
@@ -1027,7 +1063,16 @@ mod tests {
     }
 
     #[test]
-    fn approaching_expiry_rotates_the_lease_set() {
+    fn approaching_expiry_does_not_resign_an_unchanged_lease_set() {
+        // Regression. The approaching-expiry margin is the
+        // rotation *deadline*, not a second regeneration trigger: a
+        // replacement is signed only when the pool's usable tunnel set
+        // actually changed. Re-signing the same expiring lease set
+        // cannot extend the record, and the live qualification measured
+        // the cost: five publications inside 21 s that advanced
+        // `published` without advancing the oldest advertised lease,
+        // followed by a hard `LeaseAlreadyExpired` rejection once
+        // `published` reached the lease end.
         let identity = identity(104);
         let pool = pool_with_inbound(&[5], 0);
         let leases = pool.inbound_lease_sources(0);
@@ -1044,7 +1089,104 @@ mod tests {
         );
         assert_eq!(
             lifecycle.evaluate(&leases, earliest - margin),
+            LeaseSetDecision::Retain,
+            "an unchanged lease set is retained inside the rotation window"
+        );
+        assert_eq!(
+            lifecycle.evaluate(&leases, earliest),
+            LeaseSetDecision::Retain,
+            "an unchanged lease set is retained past the rotation window"
+        );
+        assert_eq!(
+            lifecycle.generations(),
+            1,
+            "the retained record is not re-signed"
+        );
+    }
+
+    #[test]
+    fn the_pool_replacement_inside_the_rotation_window_is_the_margin_rotation() {
+        // The margin-driven rotation is the *changed* tunnel
+        // set that lands inside the rotation window — the replacement the
+        // pool built for the approaching expiry.
+        let identity = identity(124);
+        let first = pool_with_inbound(&[5], 0);
+        let first_leases = first.inbound_lease_sources(0);
+        let mut lifecycle = LeaseSetLifecycle::new(DestinationConfig::balanced());
+        lifecycle
+            .refresh(&identity, &first_leases, 0)
+            .expect("initial");
+        let earliest = lifecycle
+            .current()
+            .expect("record")
+            .earliest_lease_expiry_seconds();
+        let margin = u64::from(DestinationConfig::balanced().lease_rotation_margin_seconds());
+        let inside = earliest - margin + 1;
+
+        // A replacement tunnel arrives while the rotation window is open.
+        let mut second = pool_with_inbound(&[6], inside);
+        second
+            .register_inbound(
+                established_inbound(5).expect("established material"),
+                inside,
+            )
+            .expect("second inbound");
+        let second_leases = second.inbound_lease_sources(inside);
+        assert_ne!(first_leases, second_leases, "the tunnel set changed");
+        assert_eq!(
+            lifecycle.evaluate(&second_leases, inside),
             LeaseSetDecision::Regenerate(LeaseSetRotationCause::ApproachingExpiry)
+        );
+        let decision = lifecycle
+            .refresh(&identity, &second_leases, inside)
+            .expect("margin rotation");
+        assert_eq!(
+            decision,
+            LeaseSetDecision::Regenerate(LeaseSetRotationCause::ApproachingExpiry)
+        );
+        let current = lifecycle.current().expect("record");
+        assert!(
+            current.published_seconds() > 0,
+            "the replacement advances `published`"
+        );
+        assert!(
+            current.earliest_lease_expiry_seconds() > earliest,
+            "the replacement advances the oldest advertised lease"
+        );
+    }
+
+    #[test]
+    fn a_rotation_never_signs_a_record_whose_lease_cannot_outlive_published() {
+        // Regression: the live qualification's fatal error
+        // was `lease end N is not after published N`. A rotation that
+        // carries a lease which cannot outlive the record's own
+        // `published` timestamp is rejected by the builder, and the
+        // rejection used to propagate as a service-fatal error. The
+        // lifecycle must not sign such a record in the first place.
+        let identity = identity(125);
+        let pool = pool_with_inbound(&[5], 0);
+        let leases = pool.inbound_lease_sources(0);
+        let mut lifecycle = LeaseSetLifecycle::new(DestinationConfig::balanced());
+        lifecycle.refresh(&identity, &leases, 0).expect("initial");
+        let earliest = lifecycle
+            .current()
+            .expect("record")
+            .earliest_lease_expiry_seconds();
+        // A lease set whose only lease ends exactly at the prospective
+        // `published` second cannot be signed.
+        let expiring = vec![InboundLeaseSource::from_parts(
+            i2pr_tunnel::pool::TunnelSlot::from_raw(1),
+            Hash::from_bytes([7u8; 32]),
+            11,
+            earliest,
+            earliest,
+        )];
+        let error = lifecycle
+            .refresh(&identity, &expiring, earliest)
+            .expect_err("the builder rejects the record");
+        assert!(
+            matches!(error, LeaseSetError::LeaseAlreadyExpired { .. }),
+            "the builder rejects a lease that cannot outlive `published`"
         );
     }
 

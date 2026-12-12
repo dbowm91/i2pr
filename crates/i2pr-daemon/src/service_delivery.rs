@@ -1,4 +1,4 @@
-//! Plan 206 — M10 production remote Destination/Streaming delivery.
+//! M10 production remote Destination/Streaming delivery.
 //!
 //! This module connects the M10 [`crate::service_tunnels`] manager
 //! to the existing daemon-owned router stack so a normal
@@ -8,7 +8,7 @@
 //! ```text
 //! ServiceTunnelManager
 //!   -> ServiceDestinationDelivery
-//!        LocalCoOwned (existing Plan 182 seam)
+//!        LocalCoOwned (local bridge seam)
 //!        RemoteRouter (this module)
 //!          -> RemoteDestinationBackend
 //!               -> RouterDeliveryService          (authenticated transport)
@@ -22,7 +22,7 @@
 //! The module stays transport-neutral: it never opens sockets, never
 //! spawns the daemon-owned SSU2 service, and never reaches into the
 //! tunnel or NetDB crates directly. The existing production modules
-//! are reused through the Plan 184–193 seams. The runtime-neutral
+//! are reused through their existing typed seams. The runtime-neutral
 //! `i2pr-service-tunnels` crate remains transport-agnostic.
 //!
 //! Properties:
@@ -44,7 +44,7 @@
 //! - inbound Garlic/ECIES recovery dispatches to the owning service
 //!   destination runtime registered with the manager; inbound
 //!   ownership is removed atomically when a generation is drained;
-//! - the documented Plan 203 application observation surface is the
+//! - the documented application observation surface is the
 //!   only sanctioned producer of application-level counter rows;
 //!   the operation-boundary counters (lookup-cache-hit, outbound
 //!   composed, inbound dispatched) are advanced only by typed
@@ -71,14 +71,14 @@ use crate::destination_tunnels::DestinationTunnelCoordinator;
 use crate::router_i2np::RouterDeliveryService;
 
 /// Maximum concurrent remote destination resolutions the manager
-/// tracks per service. Matches the Plan 187 destination-side ceiling
+/// tracks per service. Matches the destination-side ceiling
 /// and keeps per-service lookups bounded.
 pub const MAX_CONCURRENT_REMOTE_RESOLUTIONS: usize = 32;
 /// Maximum bounded tunnel-loss retries before a remote destination
-/// delivery reports terminal failure (Plan 202 §8).
+/// delivery reports terminal failure.
 pub const MAX_REMOTE_DELIVERY_RETRIES: u32 = 2;
 /// Default remote delivery lookup deadline in milliseconds. Matches
-/// the Plan 187 destination lookup policy ceiling.
+/// the destination lookup policy ceiling.
 pub const DEFAULT_REMOTE_LOOKUP_DEADLINE_MS: u64 = 5_000;
 
 /// Bounded typed failure for the remote destination delivery
@@ -124,11 +124,11 @@ pub enum RemoteDeliveryError {
 }
 
 /// Routing decision the manager consumes when resolving a client
-/// tunnel's destination reference (Plan 202 §10).
+/// tunnel's destination reference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoutingDecision {
     /// The destination is co-owned by the local manager; the
-    /// existing Plan 182 local bridge delivers the queued bytes.
+    /// existing local bridge delivers the queued bytes.
     LocalCoOwned,
     /// The destination is a non-local reachable LeaseSet2 in the
     /// authoritative cache; the remote router backend delivers the
@@ -141,7 +141,7 @@ pub enum RoutingDecision {
     RemoteUnresolved,
 }
 
-/// Privacy-safe bounded counters for the Plan 206 remote delivery
+/// Privacy-safe bounded counters for the remote delivery
 /// backend. Every counter advances only on a positive observation
 /// (typed success or typed rejection) so a future regression that
 /// silently drops a count is visible.
@@ -170,39 +170,39 @@ pub struct RemoteDeliveryCounters {
     /// Tunnel-loss failures recorded by the bounded delivery state.
     pub remote_tunnel_loss: u64,
     /// Local co-owned deliveries that the routing decision still
-    /// routed through the Plan 182 bridge (this row is the Plan
-    /// 202 §10 invariant: co-owned destinations stay local).
+    /// routed through the bridge (this row is the invariant:
+    /// co-owned destinations stay local).
     pub local_coowned_deliveries: u64,
     /// `unknown_peer` style outcomes reported for non-cached
     /// destinations that the manager could not route.
     pub unknown_peer: u64,
-    /// Plan 351 — a `.b33` encrypted-service target was fetched, unwrapped,
+    /// A `.b33` encrypted-service target was fetched, unwrapped,
     /// bound to the address signing key, validated, and installed under its
     /// unblinded destination hash.
     pub encrypted_target_resolved: u64,
-    /// Plan 351 — a `.b33` encrypted-service target did not resolve. Counted
+    /// A `.b33` encrypted-service target did not resolve. Counted
     /// separately from `remote_lookup_failed` so an encrypted failure is
     /// distinguishable from an ordinary remote miss in the evidence layer.
     pub encrypted_target_failed: u64,
-    /// Plan 351 — observation labels this helper does not recognise.
+    /// Observation labels this helper does not recognise.
     ///
     /// Exists so an unrecognised label is counted rather than silently
     /// discarded. Before this counter existed the fallthrough was `_ => {}`,
     /// which made a typo indistinguishable from a deliberate rejection.
     pub observations_rejected_unknown: u64,
-    /// Plan 206 §10 — remote route attempts that found a cached
+    /// Remote route attempts that found a cached
     /// LeaseSet2 in the authoritative store without a fresh lookup.
     /// The counter is advanced only by typed backend seams; the
     /// external `record_observation` helper silently
     /// ignores this label so a positive observation cannot be
     /// manufactured without the production operation.
     pub remote_lookup_cache_hit: u64,
-    /// Plan 206 §10 — remote outbound cells composed through the
+    /// Remote outbound cells composed through the
     /// production `StreamingDestinationAdapter` for a non-local
     /// peer. The counter is advanced only by typed backend seams;
     /// the external helper silently ignores this label.
     pub remote_outbound_composed: u64,
-    /// Plan 206 §10 — inbound Garlic cells successfully delivered
+    /// Inbound Garlic cells successfully delivered
     /// to the owning service destination runtime. The counter is
     /// advanced only by typed backend seams; the external helper
     /// silently ignores this label.
@@ -242,21 +242,21 @@ pub struct PendingRemoteResolution {
     pub deadline_ms: u64,
 }
 
-/// Router-wide remote destination backend (Plan 206 §5). One
+/// Router-wide remote destination backend. One
 /// backend is shared by every service the manager owns; the
 /// capability carries the shared LeaseSet2 coordinator, the
 /// authenticated router delivery service, and the per-destination
 /// state the outbound / inbound paths reuse.
 ///
 /// Constructing a backend is the single entry point the daemon's
-/// composition root uses to wire the Plan 184–193 router stack
+/// composition root uses to wire the router stack
 /// into a normal `ServiceTunnelManager`. The manager exposes the
 /// same counter surface through the [`ServiceDestinationDelivery`]
 /// wrapper.
 pub struct RemoteDestinationBackend {
     /// Shared LeaseSet2 / NetDB lookup coordinator.
     coordinator: Arc<Mutex<DestinationTunnelCoordinator>>,
-    /// Authenticated router delivery service (Plan 184). Cloning is
+    /// Authenticated router delivery service. Cloning is
     /// cheap (the inner runtime handle is `Arc`); the backend never
     /// reconnects — the daemon-owned runtime owns the sockets.
     router_delivery: RouterDeliveryService,
@@ -298,7 +298,7 @@ impl RemoteDestinationBackend {
 
 /// The shared router-owned handles a `ServiceTunnelManager` consumes
 /// to deliver remote Streaming traffic. The handle is constructed
-/// once per router-wide owner (Plan 202 §5 / Plan 206 §5) and shared
+/// once per router-wide owner and shared
 /// across every service the manager owns; the daemon-owned services
 /// install it through
 /// [`crate::service_tunnels::ServiceTunnelManager::install_router_delivery`].
@@ -307,8 +307,8 @@ impl RemoteDestinationBackend {
 /// API surface: it does not own any sockets, timers, or tasks. The
 /// supplied production services own their own I/O loops; the
 /// manager only consumes their typed seam to schedule a remote
-/// delivery. Plan 206 promoted the capability from
-/// marker/counter state (Plan 202 §5) into an actual executable
+/// delivery. The capability is promoted from
+/// marker/counter state into an actual executable
 /// backend by attaching a [`RemoteDestinationBackend`] whenever the
 /// daemon composition root wires the router stack.
 #[derive(Clone)]
@@ -319,7 +319,7 @@ pub struct ServiceDestinationDelivery {
     resolutions: Arc<Mutex<HashMap<u64, PendingRemoteResolution>>>,
     /// Monotonic resolution id allocator.
     next_resolution_id: Arc<RemoteResolutionIdAllocator>,
-    /// Plan 206 §5 — actual executable router backend; `None`
+    /// Actual executable router backend; `None`
     /// when the capability is the legacy marker shape that Plan
     /// 202 introduced and that some unit tests still build.
     backend: Option<Arc<RemoteDestinationBackend>>,
@@ -353,7 +353,7 @@ impl ServiceDestinationDelivery {
         }
     }
 
-    /// Plan 206 §5 — creates a delivery capability backed by the
+    /// Creates a delivery capability backed by the
     /// supplied [`RemoteDestinationBackend`]. The capability is the
     /// single shared handle the manager installs; per-service
     /// callers share the same authenticated router delivery
@@ -390,11 +390,11 @@ impl ServiceDestinationDelivery {
     /// silently ignored so a future expansion of the documented set
     /// must update both this helper and the static checker.
     ///
-    /// Plan 206 §10 — the operation-boundary counters
+    /// The operation-boundary counters
     /// (`remote_lookup_cache_hit`, `remote_outbound_composed`,
     /// `remote_inbound_dispatched`) intentionally reject this
     /// helper; they are advanced only by typed backend seams. The
-    /// remaining labels retain the documented Plan 202 / Plan 203
+    /// remaining labels retain the documented
     /// behavior.
     pub async fn record_observation(&self, label: &str) {
         let mut counters = self.counters.lock().await;
@@ -441,7 +441,7 @@ impl ServiceDestinationDelivery {
             "unknown_peer" => {
                 counters.unknown_peer = counters.unknown_peer.saturating_add(1);
             }
-            // Plan 351 — encrypted-service target resolution. Two counters
+            // Encrypted-service target resolution. Two counters
             // rather than one, because "the `.b33` resolved" and "the `.b33`
             // failed" have to be distinguishable from an ordinary `.b32`
             // failure at the evidence layer, and collapsing them into
@@ -461,7 +461,7 @@ impl ServiceDestinationDelivery {
                 counters.encrypted_target_failed =
                     counters.encrypted_target_failed.saturating_add(1);
             }
-            // Plan 206 §10 — operation-boundary counters reject this
+            // Operation-boundary counters reject this
             // helper. They advance only through typed backend seams
             // invoked from production code paths; an external test
             // driver cannot manufacture the row without the
@@ -469,7 +469,7 @@ impl ServiceDestinationDelivery {
             "remote_lookup_cache_hit"
             | "remote_outbound_composed"
             | "remote_inbound_dispatched" => {}
-            // Plan 351 — an unrecognised label is a **counted** no-op, not a
+            // An unrecognised label is a **counted** no-op, not a
             // silent one. The previous `_ => {}` made a typo'd label
             // indistinguishable from a deliberately suppressed one, so a new
             // counter that was never wired up would have looked identical to one
@@ -502,7 +502,7 @@ impl ServiceDestinationDelivery {
             deadline_ms,
         };
         resolutions.insert(id, pending);
-        // Per Plan 202 §13 the lookup_started observation advances
+        // The lookup_started observation advances
         // on every begin; an external driver consumes the same
         // counters snapshot.
         drop(resolutions);
@@ -547,7 +547,7 @@ impl ServiceDestinationDelivery {
         expired
     }
 
-    /// Plan 206 §10 — advances the lookup-cache-hit operation
+    /// Advances the lookup-cache-hit operation
     /// counter. Only typed backend seams may invoke this helper;
     /// the public `record_observation` helper silently ignores the
     /// same label so the static checker can guarantee the row only
@@ -558,14 +558,14 @@ impl ServiceDestinationDelivery {
         counters.remote_lookup_cache_hit = counters.remote_lookup_cache_hit.saturating_add(1);
     }
 
-    /// Plan 206 §10 — advances the outbound-composed operation
+    /// Advances the outbound-composed operation
     /// counter. Only typed backend seams may invoke this helper.
     pub(crate) async fn note_outbound_composed(&self) {
         let mut counters = self.counters.lock().await;
         counters.remote_outbound_composed = counters.remote_outbound_composed.saturating_add(1);
     }
 
-    /// Plan 206 §10 — advances the inbound-dispatched operation
+    /// Advances the inbound-dispatched operation
     /// counter. Only typed backend seams may invoke this helper.
     pub(crate) async fn note_inbound_dispatched(&self) {
         let mut counters = self.counters.lock().await;
@@ -580,8 +580,7 @@ impl ServiceDestinationDelivery {
 /// touches the remote router backend, never reaches into the
 /// coordinator, and never retains the destination hash beyond the
 /// return. The manager consumes the decision in
-/// [`crate::service_tunnels::ServiceTunnelManager::resolve_reference`]
-/// (Plan 202 §6 / §10).
+/// [`crate::service_tunnels::ServiceTunnelManager::resolve_reference`].
 ///
 /// The caller supplies the set of co-owned destination hashes the
 /// manager currently owns; the function returns `LocalCoOwned` when
@@ -635,8 +634,7 @@ pub fn destination_hash_as_router_hash(hash: &[u8; 32]) -> Hash {
 }
 
 /// Adapts a 32-byte tunnel id into the typed [`TunnelId`] the
-/// router stack expects. Returns `Err` when the id is zero
-/// (Plan 187 forbids zero tunnel ids in counted remote rows).
+/// router stack expects. Returns `Err` when the id is zero.
 pub fn tunnel_id_from_bytes(raw: u32) -> Result<TunnelId, RemoteDeliveryError> {
     TunnelId::new(raw).map_err(|_| RemoteDeliveryError::NoTunnelMaterial)
 }
@@ -761,7 +759,7 @@ mod tests {
 
     #[tokio::test]
     async fn record_observation_rejects_plan206_operation_boundary_labels() {
-        // Plan 206 §10: the externally observable record_observation
+        // The externally observable record_observation
         // helper must NOT advance the typed operation-boundary
         // counters. A future regression that promotes one of these
         // labels into the public helper would let an external

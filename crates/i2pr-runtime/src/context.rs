@@ -436,7 +436,7 @@ impl ChildScope {
 
     /// Constructs a production child scope under an explicit parent token.
     ///
-    /// A component that owns a sub-lifecycle — the Plan 368 manager bridge gives
+    /// A component that owns a sub-lifecycle — the manager bridge gives
     /// every app gateway session its own cancellation domain so session teardown
     /// reaches only its own descendants — needs its own scope rather than
     /// sharing the caller's. The internal counters are unique per call, exactly
@@ -585,7 +585,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn spawn_reaps_finished_tasks_for_live_bound() {
-        // Plan 151 exposed this: without reaping, JoinSet::len()
+        // Exposed this: without reaping, JoinSet::len()
         // counts finished-but-unjoined tasks, so MAX_CHILD_TASKS
         // capped lifetime total spawns and bricked long-lived
         // listeners after 64 tasks. The bound must cover live tasks.

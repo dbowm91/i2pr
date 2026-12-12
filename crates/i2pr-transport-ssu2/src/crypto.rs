@@ -26,10 +26,10 @@
 //! internally inconsistent:
 //!
 //! - The SessionRequest/SessionCreated raw-contents sections annotate
-//!   the 48-byte header-tail/ephemeral region with `n: 1`. Plan 156
-//!   read that annotation as conflicting with the Header Encryption KDF
-//!   pseudocode and started the ChaCha20 stream at block counter 0.
-//!   Plan 161 independent interop proved that reading wrong: the
+//!   the 48-byte header-tail/ephemeral region with `n: 1`. Reading that
+//!   annotation as conflicting with the Header Encryption KDF
+//!   pseudocode once started the ChaCha20 stream at block counter 0.
+//!   Independent interop proved that reading wrong: the
 //!   exact-pinned i2pd 2.61.0 reference starts the header-protection
 //!   stream at block counter 1 (its ChaCha20 primitive hard-codes
 //!   `iv[0] = 1`), and with counter 0 every protected header from i2pr
@@ -40,7 +40,7 @@
 //!   seeks to keystream byte 64 (the first byte of block 1) before
 //!   applying keystream; the corrected behavior
 //!   is pinned by the regenerated header-protection vectors and the
-//!   Plan 161 loopback interop suite.
+//!   Loopback interop suite.
 //! - The retransmission prose mentions SessionConfirmed packet number
 //!   1, while the header-layout section mandates all-zero packet
 //!   numbers for SessionConfirmed. The header layout governs here
@@ -616,7 +616,7 @@ impl Ssu2Transcript {
     /// expands via `HKDF(key, ZEROLEN, "HKDFSSU2DataKeys", 64)` into
     /// `(k_data, k_header_2)`. The AEAD cipher uses `k_data`; header
     /// protection uses `k_header_2` with `k_header_1` equal to the
-    /// receiver's intro key (supplied by the Plan 157 session layer).
+    /// receiver's intro key (supplied by the session layer).
     pub fn split(self) -> Result<Ssu2SplitKeys, Ssu2CryptoError> {
         if self.stage != TranscriptStage::Confirmed {
             return Err(Ssu2CryptoError::InvalidState);

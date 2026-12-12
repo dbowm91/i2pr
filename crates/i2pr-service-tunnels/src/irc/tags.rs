@@ -1,4 +1,4 @@
-//! Plan 178 IRCv3 message-tag framing.
+//! IRCv3 message-tag framing.
 //!
 //! Parses the IRCv3 message-tag envelope (`@tag1=val1;tag2=val2;…`)
 //! from the start of an IRC line. Tag names/values are treated as

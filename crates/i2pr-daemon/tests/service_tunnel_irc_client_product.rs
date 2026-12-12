@@ -1,8 +1,8 @@
-//! Plan 178 §10 service-tunnel IRC client product black-box tests.
+//! Service-tunnel IRC client product black-box tests.
 //!
 //! Tests exercise the daemon-side IRC client tunnel after listener
 //! startup and drive behavior only through TCP/IRC. The tests
-//! cover the Plan 178 §10 black-box matrix that does not require
+//! cover the §10 black-box matrix that does not require
 //! the full I2P Streaming byte round-trip:
 //!
 //! - listener accepts and closes the loopback IRC connection
@@ -28,13 +28,13 @@
 //! - snapshot accounting;
 //! - shutdown returns counters/buffers baseline.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan
-//! 178 §10 items 1, 3, 4, 5, 7, 11) is owned by the Plan 180
-//! reconcile pass, which generalizes the per-destination runtime
-//! driver to service tunnels. Plan 178 does not silently weaken
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1, 3, 4, 5, 7, 11) is owned by the reconcile pass, which
+//! generalizes the per-destination runtime driver to service
+//! tunnels. This suite does not silently weaken
 //! that criterion: every behavior testable without the runtime
 //! driver loop is exercised here, while the byte round-trip
-//! remains a Plan 180 deliverable. The runtime-neutral parser
+//! remains a deliverable. The runtime-neutral parser
 //! tests in `i2pr-service-tunnels::irc` cover the line-level
 //! rewrite, CTCP/DCC policy, command allowlist, and per-direction
 //! filtering, which are the parts of the §10 matrix that are
@@ -42,13 +42,16 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{ephemeral_destination, temp_data_dir};
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use i2pr_service_tunnels::{
     DestinationPolicy as DPolicy, DestinationRef, IrcClientOptions, LocalListenerSpec,
@@ -59,26 +62,6 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-#[allow(dead_code)]
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn build_manager(data_dir: &Path, irc_spec: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let tunnel_set = ServiceTunnelSet {
@@ -321,7 +304,7 @@ async fn irc_client_fragmented_line_accepted_byte_exact() {
         .expect("listener");
     let mut stream = TcpStream::connect(listener).await.expect("connect");
     // Send the line in 1-byte chunks to exercise the incremental
-    // parser; this is the canonical Plan 178 §10 fragmented-line
+    // parser; this is the canonical §10 fragmented-line
     // test. The runtime-neutral unit tests in i2pr-service-tunnels
     // prove the byte-level behavior; this test exercises the
     // end-to-end TCP path.

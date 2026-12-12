@@ -1,4 +1,4 @@
-//! Plan 332 evidence for the encrypted LeaseSet2 foundation.
+//! Evidence for the encrypted LeaseSet2 foundation.
 //!
 //! Three kinds of row live here, and the distinction matters:
 //!
@@ -159,7 +159,7 @@ fn build_record(
         vec![0_u8; 64],
     )
     .expect("probe");
-    // Plan 346 / ADR 0032: an outbound type-5 record is signed under the deployed
+    // ADR 0032: an outbound type-5 record is signed under the deployed
     // Java/i2pd ELS2 transcript, through the bounded ELS2 profile owner. The strict
     // Proposal-146 transcript stays accepted on the inbound path only.
     let signature = sign_type11_deployed(
@@ -620,7 +620,7 @@ fn freshness_and_storage_key_checks_are_enforced() {
         ),
         Err(Els2ValidationError::StorageKeyMismatch)
     ));
-    // Plan 381 WP4: a record for a different day is refused the same way. A
+    // A record for a different day is refused the same way. A
     // day boundary changes the blinded key and therefore the storage key, so
     // presenting day D's record under day D+1's key must fail closed rather
     // than decrypt under a stale schedule. The owner helper is deterministic
@@ -1273,7 +1273,7 @@ fn offline_key_block_is_parsed_and_its_delegation_is_verified() {
         .to_vec();
     let mut rng = ChaCha8Rng::seed_from_u64(41);
     // The delegation is signed with the *blinded* type-11 key, so it follows the same
-    // bounded ELS2 transcript policy as the record's own signature (Plan 346). The block
+    // bounded ELS2 transcript policy as the record's own signature. The block
     // is built once with a placeholder to obtain the exact signed region, then rebuilt
     // with the real signature.
     let offline_probe = EncryptedLeaseSet2OfflineKeys::new(

@@ -1,4 +1,4 @@
-//! Plan 369 §G — the fixture **manager**.
+//! The fixture **manager**.
 //!
 //! This is the evidence-tooling counterpart to the shipped `i2pr-appd` binary.
 //! It runs the *real* manager (`i2pr_appd::Appd`) over the *real* inherited pipe
@@ -9,12 +9,12 @@
 //!
 //! # Why this is a separate binary and not a flag
 //!
-//! `i2pr-appd` refuses every argument, and Plan 369 §4 forbids a
+//! `i2pr-appd` refuses every argument, and the process boundary forbids a
 //! user-configurable command. If this were a flag on the shipped manager, then
 //! `--scenario` plus a catalog file would be a way for an operator — or anything
 //! that can reach the daemon's process table — to make the router exec an
 //! arbitrary file. Keeping the authority source in a binary that no production
-//! code path can name is what preserves "a Plan 369 router cannot be talked into
+//! code path can name is what preserves "a router cannot be talked into
 //! starting an application". `scripts/check-managed-app-process-boundary.py`
 //! asserts exactly that, and negative-tests the assertion.
 //!
@@ -226,7 +226,7 @@ fn build_authority(
             publisher_id: None,
         },
         capabilities: capabilities.to_vec(),
-        // This fixture manager deliberately exercises UnsafeDirect. Plan 407's
+        // This fixture manager deliberately exercises UnsafeDirect; the
         // secured qualification uses the production persistent catalog path.
         launch_profile: LaunchProfile::UnsafeDirect,
         root: root.clone(),
@@ -246,7 +246,7 @@ fn build_authority(
         environment: SanitizedEnvironment::new(BTreeMap::new())
             .map_err(|e| format!("sanitized environment: {e:?}"))?,
         resources: DescriptiveResourceRequest {
-            // Descriptive only in Plan 369: nothing enforces these yet, and a
+            // Descriptive only: nothing enforces these yet, and a
             // fixture must not imply that it does.
             requested_memory_bytes: 0,
             requested_open_files: 0,

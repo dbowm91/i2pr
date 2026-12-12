@@ -1,4 +1,4 @@
-//! Plan 176 runtime-neutral HTTP/1.1 proxy module.
+//! Runtime-neutral HTTP/1.1 proxy module.
 //!
 //! Strict, bounded, smuggling-resistant HTTP/1.1 parser, header
 //! rewrite policy, request-target validation, and bounded error
@@ -42,7 +42,7 @@
 //!   documented policy;
 //! - never echo untrusted request bytes into error bodies.
 //!
-//! ## Reference profile (Plan 176 §2)
+//! ## Reference profile
 //!
 //! Clean-room behavior from:
 //!

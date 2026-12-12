@@ -1,4 +1,4 @@
-//! Plan 369 — the `i2pr-appd` process entry point.
+//! The `i2pr-appd` process entry point.
 //!
 //! The daemon launches this binary as its own child with two inherited
 //! anonymous pipes on file descriptors 0 and 1. There is no flag, no config
@@ -7,7 +7,7 @@
 //! to, and without a daemon on the other end of those pipes it holds no
 //! authority.
 //!
-//! Arguments are deliberately **not** parsed. Plan 369 §4 makes process location
+//! Arguments are deliberately **not** parsed. Process location is
 //! distribution-owned and forbids a user-configurable arbitrary command; an
 //! argument that could select an executable, a root, or a launch profile would
 //! reopen exactly that hole. If any argument is supplied, this process refuses

@@ -1,4 +1,4 @@
-//! Plan 297: explicit local TLS identity and trust policy for
+//! Explicit local TLS identity and trust policy for
 //! server `use_ssl`.
 //!
 //! The policy is operator-owned daemon configuration, never wire
@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn identity_alone_verifies_nothing() {
-        // Plan 297: an identity without trust anchors verifies
+        // An identity without trust anchors verifies
         // nothing (the endpoint identity authenticates us, never
         // the target).
         let (cert_pem, key_pem) = rcgen_self_signed();

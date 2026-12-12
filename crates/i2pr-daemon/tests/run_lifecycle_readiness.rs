@@ -1,4 +1,4 @@
-//! Plan 360 — `i2pr run` must actually start the router.
+//! `I2pr run` must actually start the router.
 //!
 //! These rows are deliberately **black-box**: they drive the shipped `i2pr`
 //! executable through its CLI exactly as an operator does, then observe the
@@ -14,8 +14,8 @@
 //!   completes over loopback, twice, so the listener survives past startup),
 //!   and SIGINT tears the daemon down with no orphaned listener. A router
 //!   that reported ready having bound nothing fails this row, which is the
-//!   point: that failure is worse than the `ReadinessTimeout` this plan
-//!   removed.
+//!   point: that failure is worse than the `ReadinessTimeout` it
+//!   replaced.
 //! * `occupied_loopback_port_is_refused_with_a_named_diagnostic` — a
 //!   configuration that genuinely cannot start is refused with a diagnostic
 //!   naming the service, its deadline, and the reason, rather than a bare
@@ -23,7 +23,7 @@
 //! * `run_refuses_without_an_identity` — the pre-existing fail-closed
 //!   identity gate still holds.
 //! * `default_profile_starts_without_binding_a_listener` — no listener
-//!   default was widened to make this plan pass, and readiness does not
+//!   default was widened to make this guard pass, and readiness does not
 //!   depend on a listener existing. Daemon-scoped, not host-scoped: the row
 //!   enumerates the listeners owned by the child process itself, so a
 //!   neighbor holding a port can neither fail it nor mask a widened
@@ -69,7 +69,7 @@ const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(20);
 /// must never bound the serving phase. Holding the router up slightly longer
 /// than that bind deadline is what distinguishes "binds, then serves" from
 /// "binds, then the timeout kills a healthy listener" — the second shape is
-/// the pre-Plan-360 defect and passes every other assertion here.
+/// the defect this row exists to catch, and every other assertion here passes either way.
 const HOLD_OPEN: Duration = Duration::from_millis(1500);
 
 /// How long the default-profile row observes the child holding zero

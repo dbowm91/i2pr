@@ -1,7 +1,7 @@
 //! Permission-hardened persistence for the local router identity,
-//! Plan 175 persistent service destinations, the Plan 294 address-book
+//! persistent service destinations, the address-book
 //! generation adapter, and the bounded raw-byte cache seam used by the
-//! Plan 104 NetDB composition owner.
+//! NetDB composition owner.
 //!
 //! The identity format is intentionally independent of Rust layout and serde.
 //! Version 2 stores the two private seeds, their derived public keys,
@@ -9,7 +9,7 @@
 //! encrypted at rest; filesystem permissions and operator backup handling
 //! are the Milestone 1 threat-model boundary.
 //!
-//! The Plan 104 cache seam is deliberately byte-level: it does not know
+//! The cache seam is deliberately byte-level: it does not know
 //! about RouterInfo, ZIP, SU3, or the NetDB store. The composition owner
 //! decodes bytes, validates them through `i2pr-netdb`, and then asks this
 //! seam to atomically write or remove the canonical bytes.
@@ -802,7 +802,7 @@ pub fn decode_transport_static_key(
     decode_ntcp2_transport_key(bytes)
 }
 
-/// Plan 104 raw-byte cache seam.
+/// Raw-byte cache seam.
 ///
 /// The cache is byte-level and knows nothing about RouterInfo, ZIP, SU3,
 /// or the NetDB store. It enforces:
@@ -831,19 +831,19 @@ pub mod cache_seam {
     /// Subdirectory used as the staging area for atomic-replace temporaries.
     pub const PENDING_SUBDIR: &str = "netdb/routers/.pending";
 
-    /// The Plan 104 single-file byte ceiling for a cached record.
+    /// The single-file byte ceiling for a cached record.
     ///
-    /// 64 KiB comfortably exceeds the Plan 103 validator ceiling
+    /// 64 KiB comfortably exceeds the validator ceiling
     /// (`DEFAULT_MAX_ENCODED_LEN = 16 KiB`) while remaining small enough
     /// to refuse obviously malicious files without reading them.
     pub const MAX_CACHE_FILE_BYTES: usize = 64 * 1024;
 
-    /// The Plan 104 aggregate byte ceiling accepted during one cache
+    /// The aggregate byte ceiling accepted during one cache
     /// scan. The loader stops incrementing aggregate accounting once
     /// this bound is reached.
     pub const MAX_CACHE_SCAN_BYTES: u64 = 32 * 1024 * 1024;
 
-    /// The Plan 104 entry-count ceiling accepted during one cache
+    /// The entry-count ceiling accepted during one cache
     /// scan. The loader stops reading directory entries once this bound
     /// is reached.
     pub const MAX_CACHE_SCAN_ENTRIES: usize = 16 * 1024;
@@ -872,24 +872,24 @@ pub mod cache_seam {
             /// The offending filename.
             name: String,
         },
-        /// A cache file exceeded the Plan 104 per-file byte ceiling.
+        /// A cache file exceeded the per-file byte ceiling.
         #[error("cache file {path} exceeds {maximum} bytes")]
         FileTooLarge {
             /// Path to the offending file.
             path: PathBuf,
-            /// Plan 104 single-file ceiling.
+            /// Single-file ceiling.
             maximum: usize,
         },
-        /// A cache scan exceeded the Plan 104 aggregate byte ceiling.
+        /// A cache scan exceeded the aggregate byte ceiling.
         #[error("cache scan exceeded {maximum} bytes")]
         ScanBudgetExceeded {
-            /// Plan 104 aggregate ceiling.
+            /// Aggregate ceiling.
             maximum: u64,
         },
-        /// A cache scan exceeded the Plan 104 entry-count ceiling.
+        /// A cache scan exceeded the entry-count ceiling.
         #[error("cache scan exceeded {maximum} entries")]
         ScanEntriesExceeded {
-            /// Plan 104 entry-count ceiling.
+            /// Entry-count ceiling.
             maximum: usize,
         },
         /// The caller requested atomic replace but the source bytes
@@ -1139,7 +1139,7 @@ pub mod cache_seam {
         }
 
         /// Enumerates cache filenames (validates and returns them in
-        /// lexical order) subject to the Plan 104 scan budgets.
+        /// lexical order) subject to the scan budgets.
         ///
         /// The function never returns more than `MAX_CACHE_SCAN_ENTRIES`
         /// names and refuses to continue past `MAX_CACHE_SCAN_BYTES` of

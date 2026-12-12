@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static boundary checks for the Plan 355 daemon app gateway."""
+"""Static boundary checks for the daemon app gateway."""
 
 from pathlib import Path
 

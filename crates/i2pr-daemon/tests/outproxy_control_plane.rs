@@ -1,4 +1,4 @@
-//! Plan 342: the outproxy block at the control boundary and in the request
+//! The outproxy block at the control boundary and in the request
 //! paths.
 //!
 //! Two halves, deliberately in one file because they are one property:
@@ -281,7 +281,7 @@ fn a_provider_flag_of_false_is_refused_rather_than_inertly_stored() {
 // The live request-path rows are NOT here.
 //
 // `handle_connect` and `run_socks5_connection` need a live `ServiceRuntime`
-// with an established destination, which is what Plan 342's self-composed
+// with an established destination, which is what the self-composed
 // loopback lane exists to provide. Until that lane lands, a test file could
 // only assert on the classifier — which is already covered by
 // `i2pr_service_tunnels::outproxy::tests::classify_*` — and a test that

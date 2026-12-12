@@ -1,4 +1,4 @@
-//! Plan 174 §5 destination reference policy.
+//! Destination reference policy.
 //!
 //! Structural parsing and validation only. No DNS lookup, no
 //! filesystem lookup, no network lookup, and no implicit clearnet
@@ -26,12 +26,12 @@ pub const MAX_CONFIGURED_DESTINATION_LEN: usize = 4096;
 
 /// A validated I2P destination reference.
 ///
-/// The three variants mirror Plan 173 §3.4:
+/// The three variants are:
 /// canonical Base32 `.b32.i2p` hashes, bounded static aliases from
 /// strict configuration, and explicitly configured full Destination
 /// material carried only as public data.
 ///
-/// Plan 351 adds a fourth: an encrypted-service base-32 address. It is
+/// Adds a fourth: an encrypted-service base-32 address. It is
 /// **not** a fourth kind of hash — it carries the unblinded *signing*
 /// public key plus both signature types, and its storage key is derived
 /// per UTC day from that key plus an optional lookup secret. It therefore
@@ -51,7 +51,7 @@ pub enum DestinationRef {
     /// Explicitly configured full Destination material as public
     /// data. Never carries private destination material.
     ConfiguredDestination(String),
-    /// Plan 351: a validated encrypted-service address. This is *not*
+    /// A validated encrypted-service address. This is *not*
     /// a destination hash and must never be treated as one — see
     /// [`EncryptedServiceAddress`], whose own documentation says the
     /// same thing at the protocol layer.
@@ -104,7 +104,7 @@ impl DestinationRef {
                 reason: "IP literals are rejected for I2P destination references",
             });
         }
-        // Plan 351: an encrypted-service address is dispatched before the
+        // An encrypted-service address is dispatched before the
         // 52-character Base32 branch. Without this, `parse_base32_hash`
         // rejects a valid 56/60-character b33 with the misleading reason
         // "Base32 label must be exactly 52 characters" — a b33 is not a
@@ -253,7 +253,7 @@ fn parse_base32_hash(label: &str, full: &str) -> Result<DestinationRef, ServiceT
     })
 }
 
-/// Parses and validates one encrypted-service base-32 address (Plan 351).
+/// Parses and validates one encrypted-service base-32 address.
 ///
 /// `EncryptedServiceAddress::from_text` is the whole policy: the body
 /// length, the Base32 alphabet, canonical trailing bits, the CRC-32
@@ -406,7 +406,7 @@ impl StaticAliasTable {
                 reason: "alias target is malformed",
             })?;
         }
-        // Plan 351 Gate 1: an encrypted-service address must not be
+        // Gate 1: an encrypted-service address must not be
         // reachable through a static alias. The containment rule is a
         // *per-service* property — an encrypted remote target is only
         // permitted on a `DelayOpen` client — and an alias is global. If

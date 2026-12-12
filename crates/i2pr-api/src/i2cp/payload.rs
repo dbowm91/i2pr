@@ -11,7 +11,7 @@
 //! not connect payloads to destination routing. There is deliberately
 //! no decompression helper yet: any future inflation must enforce
 //! [`MAX_I2CP_DECOMPRESSED_BYTES`] and reject expansion beyond it
-//! (see the Plan 168 data-plane pass). The ceiling is recorded here
+//! (see the data-plane module). The ceiling is recorded here
 //! so the bound is fixed before any decoder exists.
 
 use i2pr_proto::CodecError;
@@ -23,7 +23,7 @@ pub const MAX_I2CP_PAYLOAD_BYTES: usize = 64 * 1024;
 
 /// Maximum decompressed I2CP application bytes a future helper may produce.
 ///
-/// Recorded now so Plan 168 cannot introduce unbounded gzip
+/// Recorded now so no later pass can introduce unbounded gzip
 /// expansion; no decompression exists in this pass.
 pub const MAX_I2CP_DECOMPRESSED_BYTES: usize = 64 * 1024;
 
@@ -206,7 +206,7 @@ impl PayloadGzipHeader {
     /// bits (the M9 profile emits the fixed ten-byte header with no
     /// extra field, name, comment, or header CRC). The CRC-32 trailer
     /// is retained opaquely; integrity validation belongs to the
-    /// Plan 168 data plane together with bounded inflation.
+    /// data plane together with bounded inflation.
     pub fn parse(input: &[u8]) -> Result<Self, I2cpError> {
         if input.len() < GZIP_HEADER_LEN {
             return Err(I2cpError::malformed(

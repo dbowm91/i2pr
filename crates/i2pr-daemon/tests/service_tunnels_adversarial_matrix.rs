@@ -1,11 +1,11 @@
-//! Plan 180 §13 cross-service adversarial matrix.
+//! Cross-service adversarial matrix.
 //!
 //! Resource and adversarial cases exercised across the unified
 //! service-tunnel subsystem. Every test binds the manager to a
 //! temp data directory and drives behavior only through the
 //! `ServiceTunnelManager` public API.
 //!
-//! Coverage (Plan 180 §13):
+//! Coverage:
 //!
 //! - aggregate connection flood split across HTTP/SOCKS/generic/IRC;
 //! - slowloris HTTP headers and IRC registration simultaneously;
@@ -23,6 +23,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,20 +41,6 @@ use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerCon
 
 fn canonical_b32() -> String {
     format!("{}{}.b32.i2p", "a".repeat(52), "")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
 }
 
 fn build_manager(data_dir: &Path, specs: Arc<ServiceTunnelSet>) -> ServiceTunnelManager {

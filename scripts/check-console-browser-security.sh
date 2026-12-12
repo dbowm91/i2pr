@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Router-console browser-security guard (Plan 357).
+# Router-console browser-security guard.
 #
 # This script enforces the invariants that keep the browser boundary
 # honest. It is a *strengthening* guard: fix the code, never weaken this
@@ -17,9 +17,12 @@
 #   7. No trusted-proxy header is consulted for authority decisions.
 #   8. The security test suites exist and are wired into the workspace.
 
-set -euo pipefail
-
-cd "$(dirname "$0")/.."
+GUARD_NAME="check-console-browser-security"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-console-browser-security: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+cd "$GUARD_ROOT"
 
 CONSOLE="crates/i2pr-console"
 CONSOLE_SRC="${CONSOLE}/src"
@@ -51,6 +54,62 @@ require_absent() {
         fail "${description}"
     fi
 }
+
+# --- self-test --------------------------------------------------------------
+#
+# The rules read live source paths, so the mutation runs against a copy under a
+# throwaway root: the copy is the only tree the rules can see, and the mutation
+# is applied to it. The unmutated copy must pass, and a CSP that authorises an
+# inline script must fail. A guard that cannot fail is a comment.
+self_test() {
+    local tmp out rc
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/i2pr-console-browser.XXXXXX")"
+    mkdir -p "${tmp}/scripts/lib" "${tmp}/crates/i2pr-daemon/src"
+    cp scripts/lib/guard-prologue.sh "${tmp}/scripts/lib/guard-prologue.sh"
+    cp "${BASH_SOURCE[0]}" "${tmp}/scripts/check-console-browser-security.sh"
+    cp -a crates/i2pr-console "${tmp}/crates/i2pr-console"
+    cp crates/i2pr-daemon/src/config.rs "${tmp}/crates/i2pr-daemon/src/config.rs"
+
+    rc=0
+    out=$(bash "${tmp}/scripts/check-console-browser-security.sh" 2>&1) || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        printf 'check-console-browser-security self-test: the unmutated copy failed: %s\n' "${out}" >&2
+        return 1
+    fi
+
+    python3 - "${tmp}/crates/i2pr-console/src/security/headers.rs" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+start = text.index("pub const CONTENT_SECURITY_POLICY")
+end = text.index(";", start) + 1
+constant = text[start:end]
+mutated = constant.replace("default-src 'none'", "default-src 'none'; script-src 'unsafe-inline'", 1)
+if mutated == constant:
+    raise SystemExit("the CSP mutation changed nothing")
+path.write_text(text[:start] + mutated + text[end:], encoding="utf-8")
+PY
+
+    rc=0
+    out=$(bash "${tmp}/scripts/check-console-browser-security.sh" 2>&1) || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+        printf 'check-console-browser-security self-test: a CSP with unsafe-inline was accepted\n' >&2
+        return 1
+    fi
+    printf 'check-console-browser-security self-test: inline-script CSP rejected\n'
+    return 0
+}
+
+case "${1:-}" in
+    "") ;;
+    --self-test) self_test; exit $? ;;
+    *)
+        printf 'check-console-browser-security: unknown argument: %s\n' "${1}" >&2
+        exit 2
+        ;;
+esac
 
 # --- rule 1: loopback-only authority ---------------------------------------
 

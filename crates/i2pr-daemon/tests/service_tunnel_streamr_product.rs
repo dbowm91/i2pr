@@ -1,4 +1,4 @@
-//! Plan 291 Streamr black-box product tests.
+//! Streamr black-box product tests.
 //!
 //! The Streamr subscriber/publisher pair composes the
 //! runtime-neutral repliable-datagram substrate with daemon-owned
@@ -18,6 +18,11 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,20 +37,6 @@ use i2pr_service_tunnels::{
 use tokio::net::UdpSocket;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 /// Distinct loopback ports process-wide (parallel tests never share).
 fn free_port() -> u16 {
@@ -537,7 +528,7 @@ async fn streamr_siblings_are_isolated() {
     );
 }
 
-/// Plan 292: a subscriber with a sink redirect delivers media to
+/// A subscriber with a sink redirect delivers media to
 /// the redirect address; the un-redirected local target stays
 /// silent (the redirect replaces the target, it never duplicates
 /// to both).

@@ -423,7 +423,7 @@ mod tests {
             .collect()
     }
 
-    /// Plan 282 row 10: restart revalidates every restored record (decode, key
+    /// Row 10: restart revalidates every restored record (decode, key
     /// binding, signature, freshness) and narrows restored provenance to a
     /// flood replica that can answer lookups but can never reflood.
     #[test]

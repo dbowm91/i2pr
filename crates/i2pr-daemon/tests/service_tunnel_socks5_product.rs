@@ -1,10 +1,10 @@
-//! Plan 177 §10 service-tunnel SOCKS5 product black-box tests.
+//! Service-tunnel SOCKS5 product black-box tests.
 //!
 //! Tests exercise the daemon-side SOCKS5 `.i2p` CONNECT proxy
 //! service after listener startup and drive behavior only through
-//! TCP/SOCKS5. The tests cover the Plan 177 §10 black-box matrix
-//! that does not require the I2P Streaming round-trip (Plan 180
-//! reconcile work):
+//! TCP/SOCKS5. The tests cover the §10 black-box matrix
+//! that does not require the I2P Streaming round-trip (reconcile
+//! work):
 //!
 //! - no-auth greeting happy path (success reply, then close)
 //!   verifies the daemon replies `05 00` and proceeds to the
@@ -34,23 +34,26 @@
 //! - shutdown returns the per-listener and aggregate accounting
 //!   to baseline.
 //!
-//! The full I2P Streaming byte round-trip over local TCP (Plan 177
-//! §10 items 1-3, 5-7) is owned by Plan 180 reconcile work, which
-//! generalizes the per-destination runtime driver to service
-//! tunnels. Plan 177 does not silently weaken that criterion: these
+//! The full I2P Streaming byte round-trip over local TCP (§10 items
+//! 1-3, 5-7) is owned by reconcile work, which generalizes the
+//! per-destination runtime driver to service tunnels. This suite does
+//! not silently weaken that criterion: these
 //! tests prove every M10 product behavior that is testable without
 //! the runtime driver loop, while the byte round-trip remains a
-//! Plan 180 deliverable.
+//! Deliverable.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{ephemeral_destination, temp_data_dir};
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use i2pr_service_tunnels::{
     DestinationPolicy, DestinationRef, LocalListenerSpec, ServiceTimeouts, ServiceTunnelId,
@@ -60,26 +63,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-#[allow(dead_code)]
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn build_manager(data_dir: &Path, socks5_spec: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let tunnel_set = ServiceTunnelSet {

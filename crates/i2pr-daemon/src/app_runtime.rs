@@ -1,14 +1,14 @@
-//! Plan 369 §B — the daemon's supervised managed-application manager child.
+//! The daemon's supervised managed-application manager child.
 //!
 //! This module is the **only** place the router creates an application-runtime
 //! process. It does four things and refuses to do a fifth:
 //!
 //! 1. resolves `i2pr-appd` as a **distribution-owned sibling** of the daemon's
-//!    own executable (§4, invariant 9) — never from configuration, never
+//!    own executable — never from configuration, never
 //!    through `PATH`, never through a shell;
 //! 2. creates two anonymous pipes and hands the child the read end of one and
-//!    the write end of the other as its stdin/stdout (§3, §8);
-//! 3. drives the Plan-368 `AppManagerBridge` over those pipes and reports
+//!    the write end of the other as its stdin/stdout;
+//! 3. drives the `AppManagerBridge` over those pipes and reports
 //!    readiness **only after** the manager handshake succeeds;
 //! 4. owns the direct child's whole lifetime: bounded drain of its stderr,
 //!    bounded graceful exit on shutdown, then a forced kill and a reap.
@@ -19,10 +19,10 @@
 //!
 //! # Why the daemon does not depend on `i2pr-appd`
 //!
-//! `i2pr-appd` is a separate trust zone (Plan 369 §6). The dependency runs one
+//! `i2pr-appd` is a separate trust zone. The dependency runs one
 //! way, appd → app protocols. Linking the manager's implementation into the
 //! router binary would put the manager's state machine in the same address
-//! space as the router, which is the opposite of what §6 asks for. The small
+//! space as the router, which is what this module avoids. The small
 //! duplex wrapper below is deliberately duplicated from `i2pr_appd::transport`
 //! for that reason: it is 30 lines, and the alternative is a trust-zone
 //! violation that no test would catch.
@@ -55,7 +55,7 @@ pub(crate) const STATE_ROOT_ENV: &str = "I2PR_APP_STATE_ROOT";
 
 /// Platform suffix applied to the sibling name.
 ///
-/// Plan 369 §4 says "with platform suffix rules applied", so `i2pr.exe` is the
+/// Says "with platform suffix rules applied", so `i2pr.exe` is the
 /// Windows sibling and the bare name elsewhere. A name that would otherwise
 /// need a shell to interpret is not a name we are willing to spawn.
 #[cfg(windows)]
@@ -94,7 +94,7 @@ const MANAGER_REAP_GRACE: Duration = Duration::from_millis(500);
 ///
 /// Every variant is a fail-closed outcome: the service returns a typed failure
 /// and the supervisor's bounded restart policy decides whether to try again.
-/// None of them may terminate the router, because invariant 1 requires the
+/// None of them may terminate the router, because the invariant requires the
 /// router to stay usable when the app runtime is broken.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ManagerLaunchError {
@@ -140,7 +140,7 @@ impl std::error::Error for ManagerLaunchError {}
 ///
 /// `read` is the daemon→manager pipe's **read** end (manager→daemon bytes) and
 /// `write` is the daemon→manager pipe's **write** end. Presenting both in one
-/// object is what lets `tokio::io::split` hand the Plan-368 codec a reader and
+/// object is what lets `tokio::io::split` hand the codec a reader and
 /// a writer over one logical duplex stream.
 pub(crate) struct InheritedTransport {
     read: Receiver,
@@ -186,7 +186,7 @@ impl AsyncWrite for InheritedTransport {
 
 /// Test-only override for the resolved manager executable.
 ///
-/// Plan 369 §4 says the manager is a distribution-owned sibling and that "tests
+/// Says the manager is a distribution-owned sibling and that "tests
 /// may inject a fixture path through test-only composition seams; production
 /// config may not". This is that seam, and it is the *only* way any path other
 /// than the sibling can reach a spawn.
@@ -231,7 +231,7 @@ pub(crate) fn manager_path_override() -> Option<PathBuf> {
 
 /// Resolves the manager executable as a sibling of the daemon's own executable.
 ///
-/// This is Plan 369 §4's whole rule. There is no configuration input, no
+/// This is the whole rule. There is no configuration input, no
 /// `PATH` search, and no user-provided string anywhere in the resolution: the
 /// answer is a function of where the router was installed. That is what makes
 /// possession of the inherited pipes meaningful — the router chose the binary
@@ -346,7 +346,7 @@ pub(crate) struct StderrDrain {
     /// Bytes seen beyond the snapshot ceiling.
     pub(crate) discarded_bytes: u64,
     /// The drain stopped because the owning service finished, not because the
-    /// child closed its stderr. This is the observable form of Plan 369 §12's
+    /// child closed its stderr. This is the observable form of the
     /// "no grandchild containment" non-guarantee.
     pub(crate) truncated_by_cancel: bool,
 }
@@ -377,8 +377,8 @@ where
     let mut total_bytes: u64 = 0;
     let mut discarded_bytes: u64 = 0;
     loop {
-        // The read is cancellable, not just byte-bounded. Plan 369 §12 makes
-        // grandchild containment an explicit non-guarantee, so a manager may
+        // The read is cancellable, not just byte-bounded. Grandchild
+        // containment is an explicit non-guarantee, so a manager may
         // leave behind a process that still holds the inherited stderr write
         // end. Without this, that process would keep the pipe open, this task
         // would never see EOF, and the service could not finish shutting down.
@@ -431,7 +431,7 @@ pub(crate) struct AppRuntimeInputs {
     pub(crate) addressbook: crate::addressbook::SharedAddressBook,
     /// Canonical daemon-owned `<router.data_dir>/managed-apps` root.
     pub(crate) state_root: PathBuf,
-    /// Test-only override for the resolved manager path (Plan 369 §4).
+    /// Test-only override for the resolved manager path.
     ///
     /// Production composition never sets this, so the daemon always resolves
     /// its sibling. It exists because an integration test cannot install a

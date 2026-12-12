@@ -1,4 +1,4 @@
-//! Plan 291 runtime-neutral Streamr profile options.
+//! Runtime-neutral Streamr profile options.
 //!
 //! Java I2PTunnel Streamr (`net.i2p.i2ptunnel.streamr`) composes a
 //! repliable-datagram subscriber control plane (one-byte subscribe
@@ -60,7 +60,7 @@ pub struct StreamrOptions {
     /// (client half). Direction follows the kind; the name is
     /// router-centric and matches the control inventory mask.
     pub local_udp: Option<SocketAddr>,
-    /// Subscriber media-sink redirect (client half only; Plan 292
+    /// Subscriber media-sink redirect (client half only;
     /// `remote_udp_host`). When set, the subscriber sends media to
     /// this address instead of `local_udp`, and binds this host
     /// with an ephemeral port. Loopback-confined like `local_udp`.

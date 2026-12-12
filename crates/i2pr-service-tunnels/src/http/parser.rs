@@ -1,4 +1,4 @@
-//! Plan 176 HTTP/1.1 request-head parser.
+//! HTTP/1.1 request-head parser.
 //!
 //! Reads a complete request-line plus header section from a bounded
 //! byte buffer. Every length, count, and value has a hard ceiling
@@ -11,7 +11,7 @@
 //!   header section;
 //! - rejects NUL and any control bytes in field names/values;
 //! - rejects obs-fold (line continuation with leading whitespace)
-//!   rather than normalize it (Plan 176 §3.1 explicit-reject rule);
+//!   rather than normalize it;
 //! - rejects field names that are empty, contain `:`, or carry
 //!   trailing whitespace;
 //! - rejects duplicate `Host` authorities that disagree;
@@ -22,7 +22,7 @@
 //!   values are single-line and never folded);
 //!
 //! The parser does not buffer HTTP bodies. The body is moved
-//! through the same stream via the shared Plan 174 byte pump; the
+//! through the same stream via the shared byte pump; the
 //! caller is responsible for transferring any same-read body bytes
 //! (returned as [`HttpRequestHead::initial_body_bytes`]) to the
 //! pump.
@@ -299,6 +299,7 @@ fn parse_header_line(
         ));
     }
     let mut name_chars = raw_name.chars();
+    // Category A: `raw_name` was rejected above when empty.
     let first = name_chars.next().expect("non-empty");
     if !(first.is_ascii_alphanumeric() || first == '!') {
         return Err(rejected(

@@ -1,8 +1,8 @@
 //! Typed short tunnel-build request and reply records.
 //!
-//! Plan 109 §6 + §10 own the canonical 154-byte short request
-//! plaintext and the canonical 202-byte short reply plaintext.
-//! Plan 112 §5 extends the encoder so production construction
+//! This module owns the canonical 154-byte short request plaintext and
+//! the canonical 202-byte short reply plaintext. It extends the encoder
+//! so production construction
 //! receives randomness explicitly via [`ShortRequestRecord::encode_with_rng`]
 //! and [`ShortReplyRecord::encode_with_rng`]. The module does not
 //! perform cryptography; it only validates the structure of one
@@ -10,7 +10,7 @@
 //! `build_crypto` and `short` modules consume.
 //!
 //! All field sizes mirror the current official I2P Tunnel
-//! Creation Specification that Plan 109 implements:
+//! Creation Specification that implements:
 //!
 //! - the request plaintext uses the 154-byte layout with a fixed
 //!   56-byte prefix followed by a canonical `Mapping` and
@@ -197,9 +197,9 @@ pub enum BuildOptionsError {
 /// Fixed expiration window for a short tunnel-build request.
 ///
 /// The I2P specification currently mandates an expiration of
-/// exactly 600 seconds from the creation time. Plan 109 enforces
-/// this constant for every hop the builder produces; the variable
-/// lifetime work belongs to a different layer.
+/// exactly 600 seconds from the creation time. The builder enforces
+/// this constant for every hop it produces; variable lifetimes are a
+/// different layer's concern.
 pub const REQUEST_EXPIRATION_SECONDS: u32 = 600;
 
 /// Typed 154-byte short tunnel-build request record.
@@ -488,7 +488,7 @@ impl ShortRequestRecord {
         }
         let mapping_end = REQUEST_FIXED_PREFIX_LEN + encoded_options.len();
         buffer[REQUEST_FIXED_PREFIX_LEN..mapping_end].copy_from_slice(&encoded_options);
-        // Plan 112 §5.A2: fill the post-Mapping padding
+        // Fill the post-Mapping padding
         // (`mapping_end .. SHORT_REQUEST_PLAINTEXT_SIZE`) from the
         // supplied CSPRNG. RNG failure fails closed.
         let padding = &mut buffer[mapping_end..SHORT_REQUEST_PLAINTEXT_SIZE];
@@ -549,7 +549,7 @@ impl ShortRequestRecord {
     }
 }
 
-/// Short-build reply response codes the Plan 109 surface recognises.
+/// Short-build reply response codes the surface recognises.
 ///
 /// The I2P specification currently publishes the bandwidth
 /// rejection code `30`. The success code is `0`. Additional
@@ -687,7 +687,7 @@ impl ShortReplyRecord {
         }
         let mapping_end = encoded.len();
         buffer[..mapping_end].copy_from_slice(&encoded);
-        // Plan 112 §5.A3: fill the post-Mapping padding
+        // Fill the post-Mapping padding
         // (`mapping_end .. SHORT_REPLY_PLAINTEXT_SIZE - 1`) from
         // the supplied CSPRNG. The response byte lives at offset
         // `SHORT_REPLY_PLAINTEXT_SIZE - 1` and is **not** part of
@@ -807,7 +807,7 @@ pub enum ShortBuildError {
         actual: usize,
     },
     /// The cryptographic RNG was unable to produce output for the
-    /// protocol padding bytes. Plan 112 §5.A4 mandates that any
+    /// protocol padding bytes. Any
     /// `try_fill_bytes` failure fail closed rather than silently
     /// fall back to zero padding.
     #[error("short build protocol RNG unavailable")]
@@ -817,20 +817,35 @@ pub enum ShortBuildError {
     Protocol(#[from] CodecError),
 }
 
+/// Short-build request vs reply plaintext discriminant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaintextKind {
+    /// Outbound tunnel-build request plaintext.
+    Request,
+    /// Inbound tunnel-build reply plaintext.
+    Reply,
+}
+
+impl PlaintextKind {
+    /// Whether this kind is a reply plaintext buffer.
+    pub const fn is_reply(self) -> bool {
+        matches!(self, Self::Reply)
+    }
+}
+
 /// Decoder/encoder helper exposed for the build cryptography layer.
-pub const fn plaintext_size(is_reply: bool) -> usize {
-    if is_reply {
-        SHORT_REPLY_PLAINTEXT_SIZE
-    } else {
-        SHORT_REQUEST_PLAINTEXT_SIZE
+pub const fn plaintext_size(kind: PlaintextKind) -> usize {
+    match kind {
+        PlaintextKind::Request => SHORT_REQUEST_PLAINTEXT_SIZE,
+        PlaintextKind::Reply => SHORT_REPLY_PLAINTEXT_SIZE,
     }
 }
 
 /// Helper that classifies a plaintext buffer by length.
-pub fn classify_plaintext_kind(input: &[u8]) -> Result<bool, ShortBuildError> {
+pub fn classify_plaintext_kind(input: &[u8]) -> Result<PlaintextKind, ShortBuildError> {
     match input.len() {
-        SHORT_REQUEST_PLAINTEXT_SIZE => Ok(false),
-        SHORT_REPLY_PLAINTEXT_SIZE => Ok(true),
+        SHORT_REQUEST_PLAINTEXT_SIZE => Ok(PlaintextKind::Request),
+        SHORT_REPLY_PLAINTEXT_SIZE => Ok(PlaintextKind::Reply),
         actual => Err(ShortBuildError::PlaintextLength {
             actual,
             expected: 0,
@@ -926,7 +941,7 @@ mod tests {
             LayerEncryptionType::from_byte(LayerEncryptionType::Aes.byte()).expect("ok"),
             LayerEncryptionType::Aes
         );
-        // The Plan 108 0x05 byte is rejected by the new decoder.
+        // The historical 0x05 byte is rejected by the decoder.
         assert!(matches!(
             LayerEncryptionType::from_byte(0x05),
             Err(ShortBuildError::UnsupportedLayerEncryption { byte: 0x05 })
@@ -943,7 +958,7 @@ mod tests {
             ShortResponseCode::from_byte(ShortResponseCode::BandwidthRejected.byte()).expect("ok"),
             ShortResponseCode::BandwidthRejected
         );
-        // Plan 108's response code 1 is no longer accepted.
+        // 'S response code 1 is no longer accepted.
         assert!(matches!(
             ShortResponseCode::from_byte(1),
             Err(ShortBuildError::UnknownReplyCode { code: 1 })
@@ -1182,7 +1197,29 @@ mod tests {
         assert_eq!(bytes[SHORT_REPLY_PLAINTEXT_SIZE - 1], 30);
     }
 
-    /// Plan 112 §5.G: the production RNG-padded request encoder
+    #[test]
+    fn plaintext_kind_classifies_by_length() {
+        let request = [0_u8; SHORT_REQUEST_PLAINTEXT_SIZE];
+        let reply = [0_u8; SHORT_REPLY_PLAINTEXT_SIZE];
+        assert_eq!(
+            classify_plaintext_kind(&request).expect("request"),
+            PlaintextKind::Request
+        );
+        assert_eq!(
+            classify_plaintext_kind(&reply).expect("reply"),
+            PlaintextKind::Reply
+        );
+        assert_eq!(
+            plaintext_size(PlaintextKind::Request),
+            SHORT_REQUEST_PLAINTEXT_SIZE
+        );
+        assert_eq!(
+            plaintext_size(PlaintextKind::Reply),
+            SHORT_REPLY_PLAINTEXT_SIZE
+        );
+    }
+
+    /// The production RNG-padded request encoder
     /// must produce at least one non-zero byte in the post-Mapping
     /// padding region for an empty-mapping request; otherwise the
     /// padding has not been filled from the supplied CSPRNG.
@@ -1200,7 +1237,7 @@ mod tests {
         );
     }
 
-    /// Plan 112 §5.G: the test-only zero-padded encoder must
+    /// The test-only zero-padded encoder must
     /// produce an all-zero post-Mapping padding region; this is
     /// the fixture-style invariant the conformance suite relies
     /// on.
@@ -1218,7 +1255,7 @@ mod tests {
         }
     }
 
-    /// Plan 112 §5.G: the production RNG-padded reply encoder
+    /// The production RNG-padded reply encoder
     /// must produce at least one non-zero byte in the post-Mapping
     /// padding region.
     #[test]

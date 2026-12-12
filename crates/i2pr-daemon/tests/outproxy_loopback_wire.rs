@@ -1,14 +1,14 @@
-//! Plan 342: the self-composed in-tree loopback outproxy wire lane.
+//! The self-composed in-tree loopback outproxy wire lane.
 //!
 //! # What this is, and what it is not
 //!
-//! This is **loopback evidence, not interoperability**, decided with Plan 339
-//! and matching the `sam_stream_self_composed` precedent. Nothing here is
+//! This is **loopback evidence, not interoperability**, matching the
+//! `sam_stream_self_composed` precedent. Nothing here is
 //! vendored, patched, or borrowed from an external router. Every socket binds
 //! `127.0.0.1:0`.
 //!
-//! It is the runtime half of Plan 342 that
-//! `scripts/check-outproxy-request-path.sh` cannot supply. That guard pins the
+//! It is the runtime half that `scripts/check-outproxy-request-path.sh`
+//! cannot supply. That guard pins the
 //! *shape* of the request paths — that each classifies through the one
 //! classifier, that a refusal returns, that the handshake prefix reaches the
 //! pump's inbound direction. A shape can be right while the path is dead, and
@@ -44,14 +44,14 @@
 //! origin it was given at construction. It never resolves a name and never
 //! connects to anything but `127.0.0.1`. So the lane can assert "a clearnet
 //! request succeeded through an outproxy" without the test process itself ever
-//! holding a clearnet capability — which would contradict Plan 342 invariant 1
-//! at exactly the layer that is supposed to be enforcing it.
+//! holding a clearnet capability — which would contradict the "no clearnet
+//! socket" invariant at exactly the layer that is supposed to enforce it.
 //!
 //! # What each row proves
 //!
-//! # Plan 376: live failover and a request across a restart
+//! # Live failover and a request across a restart
 //!
-//! The rows below close the two absences Plan 342 deliberately left. They
+//! The rows below close the two absences the earlier lane deliberately left. They
 //! extend the composition above rather than replacing it: the same
 //! real-Streaming route, the same service *server* tunnel standing in for the
 //! I2P outproxy destination, the same classifier, the same route owner. No
@@ -69,13 +69,13 @@
 //! claimed, because no provider contract claims it, and inventing it to satisfy
 //! historical wording would have been the wrong fix.
 //!
-//! ## What Plan 376 changed to make these rows reachable
+//! ## What had to change in production to make these rows reachable
 //!
 //! Three defects were found while writing them, all in production code and all
-//! invisible to the Plan 342 rows because each row used exactly one endpoint:
+//! invisible to the rows because each row used exactly one endpoint:
 //!
 //! 1. **The declared backoff was never applied.** `OutproxyPolicy::backoff_ms`
-//!    had existed since Plan 342 and the route owner never called it, so a
+//!    was declared and clamped, and the route owner never called it, so a
 //!    retryable failure was retried immediately and a whole list of dead
 //!    outproxies was hammered in one burst.
 //! 2. **The attempt budget was hardcoded to 2** regardless of `ProxyList`
@@ -101,8 +101,8 @@
 //! `create`, so a provider that exists after recovery can only have come from
 //! disk plus the router-bound secret owner.
 //!
-//! That is deliberately stronger than the serialization round trip Plan 342
-//! proved, which only wrote and read a stored definition. It is **not** a
+//! That is deliberately stronger than a serialization round trip, which only
+//! writes and reads a stored definition. It is **not** a
 //! cross-process `exec`: this lane has no child process and no config file, so
 //! a cross-process restart is not claimed.
 //!
@@ -148,6 +148,11 @@
 
 #![forbid(unsafe_code)]
 #![allow(clippy::too_many_lines)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -389,13 +394,6 @@ async fn read_head_bounded(stream: &mut TcpStream) -> Option<Vec<u8>> {
 // Service tunnel composition
 // ---------------------------------------------------------------------------
 
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
-
 /// A server tunnel whose Streaming destination delivers to `target`.
 fn server_spec(id: &str, target: SocketAddr) -> ServiceTunnelSpec {
     ServiceTunnelSpec {
@@ -529,7 +527,7 @@ fn edit_request(name: &str, options: BTreeMap<String, String>) -> TunnelManagerR
 
 /// The client-tunnel options map, with or without the complete outproxy block.
 ///
-/// The block is all-or-none by Plan 342's rule, so it is built here whole or
+/// The block is all-or-none in the tunnel-option grammar, so it is built here whole or
 /// not at all. `extra_proxy` lets the failover row name a dead outproxy first.
 fn client_options(
     kind: TunnelType,
@@ -1184,7 +1182,7 @@ fn base64_of(input: &str) -> String {
 /// A configured outproxy that cannot be reached terminates the request in
 /// bounded time with a typed reason, and never leaves a half-open route.
 ///
-/// This is the half of Plan 342's failover row that a loopback lane can
+/// This is the half of the failover row that a loopback lane can
 /// actually prove. What it cannot prove is the *rotation* — see the limitation
 /// note in the module header. What it does prove is the property that makes
 /// rotation safe to have at all: the request does not hang, and the counters
@@ -1268,7 +1266,7 @@ async fn start_refusing_origin() -> RefusingOrigin {
 }
 
 // ---------------------------------------------------------------------------
-// Plan 376 — live multi-endpoint failover, and a routed request across a
+// Live multi-endpoint failover, and a routed request across a
 // product restart.
 // ---------------------------------------------------------------------------
 //
@@ -1546,8 +1544,8 @@ async fn plan376_an_upstream_refusal_is_retried_at_the_second_outproxy() {
 /// current explicit policy **does** retry a 407 at the next configured
 /// endpoint — and, because the credential is built once per attempt from the
 /// sealed store, it presents the same credential to every endpoint in the
-/// operator's list. Plan 376 requires that this either be an explicit policy
-/// or be forbidden; it is explicit, so this row pins it rather than leaving it
+/// operator's list. The rule is that this either be an explicit policy or be
+/// forbidden; it is explicit, so this row pins it rather than leaving it
 /// implied.
 ///
 /// The security consequence is real and is recorded in the closure: an
@@ -1735,7 +1733,7 @@ struct Generation {
 /// Generation one: reconcile the operator's `create` into a fresh manager, then
 /// start the manager's runtimes.
 ///
-/// The order matters and it is the order Plan 342's lane uses. A `create`
+/// The order matters and it is the order the lane uses. A `create`
 /// reconciles the definition and installs the outproxy provider into the
 /// registry; `manager.prepare()` then builds a runtime for every spec,
 /// including the control-owned client tunnel, and `start_supervisors` starts
@@ -1812,7 +1810,7 @@ async fn recover_generation(
     }
 }
 
-/// Plan 376 restart requirements 1–4: the canonical block survives a real
+/// The first four restart claims: the canonical block survives a real
 /// restart, the sealed password is still recoverable, the provider registry is
 /// rebuilt before a request is served, and a post-restart CONNECT carries
 /// application data.
@@ -1867,6 +1865,20 @@ async fn plan376_a_routed_request_survives_a_product_restart() {
     first
         .cancel
         .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+    let shutdown = first.scope.shutdown().await;
+    assert!(
+        !shutdown.failed(),
+        "generation one child tasks must shut down cleanly: {shutdown:?}"
+    );
+    assert_eq!(
+        shutdown.remaining(),
+        0,
+        "generation one must join every owned task before restart"
+    );
+    assert!(
+        shutdown.joined() > 0,
+        "generation one must have owned tasks to shut down"
+    );
     drop(first);
     assert!(
         tokio::time::timeout(
@@ -1957,7 +1969,7 @@ async fn plan376_a_routed_request_survives_a_product_restart() {
         .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
 }
 
-/// Plan 376 restart requirements 5 and 6: `.i2p` traffic still bypasses the
+/// Two more restart claims: `.i2p` traffic still bypasses the
 /// provider after a restart, and a tunnel whose provider was never configured
 /// fails closed on a clearnet target instead of opening a direct socket.
 #[tokio::test(flavor = "current_thread")]
@@ -2121,7 +2133,7 @@ async fn plan376_after_restart_i2p_traffic_bypasses_and_removing_the_provider_fa
         .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
 }
 
-/// Plan 376 restart requirement 7, and the security claim it rests on: a
+/// The last restart claim, and the security claim it rests on: a
 /// copied configuration directory without the matching router secret cannot
 /// recover the credential, so it cannot present one.
 #[tokio::test(flavor = "current_thread")]

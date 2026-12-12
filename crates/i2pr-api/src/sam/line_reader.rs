@@ -1,6 +1,6 @@
 //! Bounded, runtime-neutral incremental SAM line reader.
 //!
-//! Plan 137 §6 requires:
+//! The reader must:
 //!
 //! 1. tolerate TCP segmentation: one command may arrive across many reads;
 //! 2. tolerate multiple complete command lines in one read;
@@ -11,7 +11,7 @@
 //! 5. split on `\n` and accept trailing `\r`;
 //! 6. avoid `read_line()` with attacker-controlled unbounded `String`;
 //! 7. partial UTF-8 is handled by buffering bytes; the strict
-//!    byte-level Plan 136 control-byte policy is enforced by the
+//!    byte-level control-byte policy is enforced by the
 //!    downstream parser;
 //! 8. the caller decides the per-line overflow / partial-UTF-8
 //!    disposition; this module only surfaces typed events.
@@ -40,7 +40,7 @@ pub enum LineEvent {
         ceiling: usize,
     },
     /// A control byte or NUL was observed before the line completed;
-    /// the caller must terminate the client. Plan 136 forbids these
+    /// the caller must terminate the client. The policy forbids these
     /// bytes in command lines.
     ControlByteInLine {
         /// Rejected byte value.
@@ -71,7 +71,7 @@ pub struct LineReader {
 
 impl LineReader {
     /// Constructs a new bounded line reader using the documented
-    /// Plan 137 ceiling.
+    /// ceiling.
     pub fn new() -> Self {
         Self::with_ceiling(MAX_SAM_LINE_BYTES)
     }
@@ -111,8 +111,8 @@ impl LineReader {
     /// reader had already buffered are preserved as the first raw
     /// bytes flowing into the new raw driver.
     ///
-    /// Plan 147 §4: the leftover bytes are bounded by the
-    /// per-line ceiling at command time, the buffer is empty
+    /// The leftover bytes are bounded by the
+    /// per-line ceiling at command time. The buffer is empty
     /// after the call, and the call never re-validates or
     /// re-parses the bytes — the raw driver owns the post-command
     /// byte stream from this point onward.
@@ -172,7 +172,7 @@ impl LineReader {
             }
             // Allow `\r` to be buffered so a CRLF terminator is
             // stripped to LF when the trailing `\n` arrives. Other
-            // control bytes remain rejected per Plan 136.
+            // control bytes remain rejected.
             if *byte == b'\r' {
                 self.buf.push(*byte);
                 consumed += 1;

@@ -1,13 +1,13 @@
-//! Plan 138 / Plan 143 real-loopback integration tests for the
+//! Real-loopback integration tests for the
 //! SAM v3.1 STREAM bridge.
 //!
 //! Each test binds the SAM listener to `127.0.0.1:0` (ephemeral
 //! port) and exercises a real TCP client over
-//! `tokio::net::TcpStream`. The bridge tests use the Plan 143
+//! `tokio::net::TcpStream`. The bridge tests use the
 //! local product path (no `CapturedOutbound` test seam); the
 //! streaming handshake completion is driven through the
 //! `bridge_to_peer` runtime-neutral local delivery pump, exactly
-//! the way Plan 129's trajectory tests pipe outbound I2NP between
+//! the way the trajectory tests pipe outbound I2NP between
 //! side A and side B without external network involvement.
 
 #![allow(clippy::too_many_lines)]
@@ -110,7 +110,7 @@ async fn hello_3_1(stream: &mut TcpStream) {
 
 /// Installs a fresh SAM bridge for the supplied destination id,
 /// using deterministic established tunnel fixtures and a dummy
-/// outbound role. Plan 143: the inbound tunnel is held by the
+/// outbound role. The inbound tunnel is held by the
 /// daemon's streaming pools outside the bridge; the bridge owns
 /// only the streaming/routing/session/dispatcher stack plus the
 /// outbound role. Tests that need to deliver through
@@ -123,7 +123,8 @@ fn install_test_bridge(
     use i2pr_client::build_signed_lease_set2;
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let identity = i2pr_client::DestinationIdentity::generate(&mut rng).expect("identity");
-    let mut outbound_material = established_outbound(seed.wrapping_mul(3).wrapping_add(2));
+    let mut outbound_material =
+        established_outbound(seed.wrapping_mul(3).wrapping_add(2)).expect("established material");
     let outbound_tunnel = outbound_material
         .into_established_tunnel()
         .expect("outbound tunnel");
@@ -132,7 +133,8 @@ fn install_test_bridge(
         let mut pool =
             i2pr_client::DestinationTunnelPool::new(i2pr_client::DestinationConfig::balanced())
                 .expect("pool");
-        let inbound_mat = i2pr_client::testing::established_inbound(seed);
+        let inbound_mat =
+            i2pr_client::testing::established_inbound(seed).expect("established material");
         pool.register_inbound(inbound_mat, 1_000).expect("inbound");
         let sources = pool.inbound_lease_sources(1_000);
         build_signed_lease_set2(&identity, &sources, 1_000).expect("signed ls2")
@@ -146,7 +148,8 @@ fn install_test_bridge(
     // Return a placeholder bridge so callers keep symmetric API.
     let mut rng2 = ChaCha8Rng::seed_from_u64(seed.wrapping_add(0xFFFF_FFFF));
     let identity2 = i2pr_client::DestinationIdentity::generate(&mut rng2).expect("identity");
-    let mut outbound2_mat = established_outbound(seed.wrapping_mul(7).wrapping_add(202));
+    let mut outbound2_mat =
+        established_outbound(seed.wrapping_mul(7).wrapping_add(202)).expect("established material");
     let outbound2 = outbound2_mat
         .into_established_tunnel()
         .expect("outbound tunnel 2");
@@ -155,7 +158,8 @@ fn install_test_bridge(
         let mut pool =
             i2pr_client::DestinationTunnelPool::new(i2pr_client::DestinationConfig::balanced())
                 .expect("pool");
-        let inbound_mat = i2pr_client::testing::established_inbound(seed.wrapping_add(1));
+        let inbound_mat = i2pr_client::testing::established_inbound(seed.wrapping_add(1))
+            .expect("established material");
         pool.register_inbound(inbound_mat, 1_000).expect("inbound");
         let sources = pool.inbound_lease_sources(1_000);
         build_signed_lease_set2(&identity2, &sources, 1_000).expect("signed ls2")
@@ -336,6 +340,7 @@ async fn bridge_outbound_diagnostic_counter_increments() {
         let handle = destinations.get(destination_id).expect("bridge");
         handle.with(|bridge| {
             let request = i2pr_client::streaming::transport::TransportSendRequest {
+                kind: i2pr_client::streaming::transport::OutboundPacketKind::Data,
                 destination_hash: [0xAB; 32],
                 source_port: 1,
                 destination_port: 2,

@@ -1,4 +1,4 @@
-//! Plan 294 canonical address-book owner.
+//! Canonical address-book owner.
 //!
 //! This crate owns i2pr `.i2p` naming: four independent administrative
 //! books (private, local, router, published) with fixed lookup
@@ -33,7 +33,7 @@ pub use book::{
 };
 pub use config::{
     AddressBookConfig, ConfigKey, LogLevel, MAX_CONFIG_PATH_LEN, MAX_CONFIG_VALUE_LEN,
-    parse_config_key,
+    MAX_LOOKUP_TIMEOUT_SECS, MIN_LOOKUP_TIMEOUT_SECS, parse_config_key,
 };
 pub use destination_text::{
     MAX_DESTINATION_BYTES, MAX_DESTINATION_TEXT_LEN, validate_destination_text,

@@ -1,12 +1,12 @@
-//! Plan 342 — whether a request target must be an I2P name.
+//! Whether a request target must be an I2P name.
 //!
 //! # Why this is a policy value and not a property of the grammar
 //!
-//! Plan 176 (HTTP) and Plan 290 (SOCKS) both made their request-target
-//! grammars `.i2p`-only, and that is right for what those plans were
-//! building. But "is a clearnet name a *syntactically* acceptable
+//! The HTTP and SOCKS request-target grammars are `.i2p`-only, and
+//! that is right for what they were building. But "is a clearnet name a
+//! *syntactically* acceptable
 //! request-target?" turned out to be a **tunnel policy** question, not a
-//! grammar question, and baking it into the grammar made Plan 342's whole
+//! grammar question, and baking it into the grammar made the whole
 //! request-path integration unreachable.
 //!
 //! Concretely, before this module existed:
@@ -34,12 +34,12 @@
 //!
 //! # The default is the strict one
 //!
-//! Every pre-Plan-342 entry point keeps its exact previous behaviour: it is a
+//! Every pre-existing entry point keeps its exact previous behaviour: it is a
 //! thin wrapper that passes [`TargetPolicy::I2pOnly`]. Existing rows are
 //! therefore unchanged in meaning, and there is no way to reach the relaxed
 //! policy by accident — a caller must name it.
 //!
-//! # This does not weaken Plan 176's or Plan 290's guarantees
+//! # This does not weaken the or the guarantees
 //!
 //! [`TargetPolicy::AllowsClearnet`] still refuses everything the strict
 //! policy refused *except* the suffix requirement:
@@ -65,11 +65,11 @@
 /// Whether a request target must be an I2P name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum TargetPolicy {
-    /// The Plan 176 / Plan 290 default: only `.i2p` authorities parse. A
+    /// The default: only `.i2p` authorities parse. A
     /// well-formed clearnet name is `NonI2pAuthority` (HTTP) or
     /// `NonI2pTarget` (SOCKS), before any routing decision is made.
     I2pOnly,
-    /// Plan 342: this tunnel carries outproxy requests, so a well-formed
+    /// This tunnel carries outproxy requests, so a well-formed
     /// clearnet name parses and reaches `classify_client_target`, which
     /// decides Direct / ViaOutproxy / Refused.
     ///
@@ -114,7 +114,7 @@ mod tests {
     use crate::socks5::request::RequestParser;
     use crate::socks5::socks4a::{SOCKS4A_VERSION, Socks4aRequestParser};
 
-    /// The row that would have caught Plan 342's unreachable request paths.
+    /// The row that would have caught the unreachable request paths.
     ///
     /// Before this module, every one of these four grammars refused the clearnet
     /// authority, so no request path could ever hand a clearnet host to
@@ -162,7 +162,7 @@ mod tests {
 
     /// The strict default is byte-for-byte unchanged.
     ///
-    /// Every pre-Plan-342 entry point is a wrapper over `I2pOnly`, so an existing
+    /// Every pre-existing entry point is a wrapper over `I2pOnly`, so an existing
     /// caller cannot have been widened. This row pins the wrapper half directly,
     /// because the guarantee is "you must name the relaxed policy", not "the
     /// relaxed policy is off somewhere less obvious".
@@ -208,7 +208,7 @@ mod tests {
     /// The relaxed policy relaxes *only* the suffix requirement.
     ///
     /// Everything refused for a structural reason stays refused, because an
-    /// outproxy carrying it would be the thing Plan 342 exists to prevent: a
+    /// outproxy carrying it would be exactly what this policy prevents: a
     /// numeric open relay, a loopback name handed to a foreign resolver, or a
     /// userinfo authority that would be indistinguishable from an outproxy
     /// credential.

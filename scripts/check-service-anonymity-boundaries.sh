@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Plan 307 service-boundary matrix and leak regression checker.
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Service-boundary matrix and leak regression checker.
+GUARD_NAME="check-service-anonymity-boundaries"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-service-anonymity-boundaries: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+root="$GUARD_ROOT"
 pattern='i2pr/[0-9][^[:space:]<>]*|Proxy-Agent:[[:space:]]*i2pr|DEFAULT_QUIT_REASON[[:space:]]*:[^;]*i2pr|product-version-sentinel|build-sha-sentinel|router-hash-sentinel|routerinfo-sentinel|transport-address-sentinel|local-hostname-sentinel|local-ip-sentinel|filesystem-path-sentinel|local-destination-alias-sentinel|raw-error-sentinel'
 scan_paths=(
   "$root/crates/i2pr-service-tunnels/src"

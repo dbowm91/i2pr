@@ -1,4 +1,4 @@
-//! Plan 369 §C — the manager's launch and session registry.
+//! The manager's launch and session registry.
 //!
 //! # Bounded by construction
 //!
@@ -14,7 +14,7 @@
 //!
 //! # No relaunch
 //!
-//! An application that ends is gone. Plan 369 makes no autostart or restart claim
+//! An application that ends is gone. No autostart or restart is claimed
 //! ("Out of scope: autostart/restart-request semantics"), so this module never
 //! re-runs a launch: a catalog entry that produced a session produces exactly one
 //! session, and the authority is consumed whether or not the launch succeeded.

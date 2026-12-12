@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Plan 172 §16 — static evidence-integrity check for the I2CP independent-
-# LeaseSet2 lifecycle lane (Plan 170 retained + Plan 172 counted).
+# Static evidence-integrity check for the I2CP independent-LeaseSet2
+# lifecycle lane (retained rows plus counted after-LeaseSet2 rows).
 #
 # Rejects known dangerous bookkeeping in
 # tests/integration/i2cp/run-independent.sh: required acceptance rows
@@ -9,16 +9,16 @@
 #   `record_guarded "<label>" "<detail>" "<rc>"` — records passed only
 #   for rc 0;
 # Matrix rows compose their label inside run_direction_a/run_direction_b
-# (Plan 170 retained) and run_direction_a_after_ls2/run_direction_b_after_ls2
-# (Plan 172 counted) with small|large tags; the remaining rows use
+# (retained rows) and run_direction_a_after_ls2/run_direction_b_after_ls2
+# (counted after-LeaseSet2 rows) with small|large tags; the remaining rows use
 # literal record_guarded call sites.
 # No literal `record "<required-label>" passed` line is permitted.
 #
-# Guarded labels (Plan 170 §5/§7/§9 retained + Plan 172 §15 counted):
+# Guarded labels (the retained set plus the counted after-LeaseSet2 set):
 #   retained: external-java-to-go-small, external-java-to-go-large,
 #     external-go-to-java-small, external-go-to-java-large,
 #     external-message-status-semantics, external-bandwidth-query,
-#     plan167-169-focused-regressions, workspace-gates,
+#     the focused-regression row, workspace-gates,
 #     external-clean-resource-baseline.
 #   counted: java-high-level-connect, java-nonempty-lease-request,
 #     java-client-generated-leaseset2, java-leaseset2-installed,

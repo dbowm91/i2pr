@@ -16,7 +16,7 @@ use crate::streaming::config::StreamingConfig;
 pub const MAX_NACK_COUNT: usize = 255;
 
 /// The next application sequence a fresh post-handshake receive
-/// window expects (Plan 130 §6 C2). Sequence 0 was consumed by the
+/// window expects. Sequence 0 was consumed by the
 /// SYN / SYN-response handshake; ordinary data begins at 1. A
 /// non-SYN sequence-zero packet is the plain-ACK control form and
 /// never enters this window.
@@ -58,7 +58,7 @@ pub enum RecvWindowDecision {
         sequence: u32,
         /// Ordered payloads delivered by this receive: the in-order
         /// packet first, then any contiguous reorder-buffer entries in
-        /// ascending sequence order. Plan 129 requires the receiver to
+        /// ascending sequence order. The receiver must
         /// observe the original application byte order after a
         /// reorder, so the drained entries are surfaced instead of
         /// being discarded.
@@ -99,7 +99,7 @@ pub struct RecvWindowPolicy {
 
 impl RecvWindowPolicy {
     /// Creates a new receive window policy. The window expects the
-    /// first application packet at sequence **1** (Plan 130 §6 C2);
+    /// first application packet at sequence **1**;
     /// sequence 0 belonged to the handshake.
     pub fn new(config: RecvWindowConfig) -> Self {
         Self {
@@ -178,7 +178,7 @@ impl RecvWindowPolicy {
     }
 
     /// Returns the acknowledgement state this side must attach to its
-    /// next outbound packet (Plan 130 §7 D5, reference contract from
+    /// next outbound packet (reference contract from
     /// the Java I2P `MessageInputStream.updateAcks` behavior):
     ///
     /// - `ack_through` is the **highest received** sequence number,
