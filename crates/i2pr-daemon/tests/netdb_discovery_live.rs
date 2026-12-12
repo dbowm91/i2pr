@@ -482,6 +482,52 @@ fn an_exploration_without_a_reply_path_is_refused_and_counted() {
         0,
         "a refused request is not a started request"
     );
+
+    // A refusal must not occupy the lookup. Once an inbound tunnel exists,
+    // the next exploration has to be able to send.
+    mesh.spine.set_reply_path(Some(reply_path()));
+    let next_key = RouterHash::from_bytes([0x5f; 32]);
+    let next =
+        mesh.spine
+            .begin_exploration(&mesh.store, next_key, routing_key_for(&next_key), None);
+    assert!(
+        matches!(next, DiscoveryDispatch::Send { .. }),
+        "a refused exploration must leave the engine free once a reply path exists: {next:?}"
+    );
+}
+
+/// A reachable filter that names nobody must not occupy the lookup.
+#[test]
+fn an_exploration_with_no_reachable_floodfill_leaves_the_engine_free() {
+    let mesh = mesh();
+    mesh.spine.set_reply_path(Some(reply_path()));
+    let search_key = RouterHash::from_bytes([0x5e; 32]);
+    let dispatch = mesh.spine.begin_exploration_reachable(
+        &mesh.store,
+        search_key,
+        routing_key_for(&search_key),
+        &[],
+    );
+    assert!(
+        matches!(
+            dispatch,
+            DiscoveryDispatch::Terminal {
+                final_state: i2pr_netdb::LookupFinalState::NoEligibleCandidates,
+                ..
+            }
+        ),
+        "a filter that names no peer must not send: {dispatch:?}"
+    );
+    let next = mesh.spine.begin_exploration(
+        &mesh.store,
+        RouterHash::from_bytes([0x5f; 32]),
+        routing_key_for(&RouterHash::from_bytes([0x5f; 32])),
+        Some(reply_path()),
+    );
+    assert!(
+        matches!(next, DiscoveryDispatch::Send { .. }),
+        "the empty filter must leave the engine free: {next:?}"
+    );
 }
 
 /// Requirement 7: the exploration's answer queues the named peer for
@@ -668,6 +714,75 @@ fn the_resolved_record_is_ingested_into_the_netdb() {
     );
 }
 
+/// A store that names a different key must not end the lookup.
+///
+/// The walk stays in flight, and the lookup's own record can still
+/// complete it. Ending the walk on the unrelated store leaves the
+/// engine holding the lookup, and every later start is then refused.
+#[test]
+fn an_unrelated_store_leaves_the_routerinfo_lookup_in_flight() {
+    let mesh = mesh();
+    mesh.spine.set_routerinfo_now_seconds((T0 / 1000) as u32);
+    let routing_key = routing_key_for(&mesh.theta);
+    let dispatch =
+        mesh.spine
+            .begin_peer_resolution(&mesh.store, mesh.theta, routing_key, Some(reply_path()));
+    let _ = sent(&dispatch);
+    assert!(mesh.spine.resolution_in_flight());
+
+    let encoded = mesh
+        .theta_record
+        .encoded(MAX_ROUTER_INFO_BYTES)
+        .expect("encode");
+    let payload = DeferredPayload::new(gzip(&encoded), MAX_ROUTER_INFO_BYTES).expect("payload");
+    let unrelated = DatabaseStoreMessage {
+        key: *mesh.alpha.as_hash(),
+        reply_token: 0,
+        reply_tunnel_id: None,
+        reply_gateway: None,
+        data: DatabaseStoreData::RouterInfoCompressed(payload),
+    };
+    let mut store = mesh.store;
+    let outcome = mesh
+        .spine
+        .ingest_routerinfo_store(&mut store, &unrelated)
+        .expect("the unrelated store is ingested");
+    assert!(!outcome.resolved);
+    assert!(
+        mesh.spine.resolution_in_flight(),
+        "a store for a different key must leave the lookup in flight"
+    );
+    assert!(
+        !store.contains(&mesh.theta),
+        "the unrelated store must not install the target"
+    );
+    mesh.spine.advance_time(T0 + 1_000);
+    assert!(
+        mesh.spine.resolution_in_flight(),
+        "the lookup's own deadline has not passed"
+    );
+
+    let matching_payload =
+        DeferredPayload::new(gzip(&encoded), MAX_ROUTER_INFO_BYTES).expect("payload");
+    let matching = DatabaseStoreMessage {
+        key: *mesh.theta.as_hash(),
+        reply_token: 0,
+        reply_tunnel_id: None,
+        reply_gateway: None,
+        data: DatabaseStoreData::RouterInfoCompressed(matching_payload),
+    };
+    let outcome = mesh
+        .spine
+        .ingest_routerinfo_store(&mut store, &matching)
+        .expect("the matching store is ingested");
+    assert!(
+        outcome.resolved,
+        "the lookup's own record still completes it"
+    );
+    assert!(!mesh.spine.resolution_in_flight());
+    assert!(store.contains(&mesh.theta));
+}
+
 /// Requirement 11: the spine's unresolved-peer queue is bounded.
 #[test]
 fn the_spine_is_bounded() {
@@ -757,6 +872,18 @@ fn an_exploration_is_finished_once_its_reply_arrives() {
         !mesh.spine.exploration_in_flight(),
         "the answered exploration must be finished"
     );
+
+    let next_key = RouterHash::from_bytes([0x5f; 32]);
+    let next = mesh.spine.begin_exploration(
+        &mesh.store,
+        next_key,
+        routing_key_for(&next_key),
+        Some(reply_path()),
+    );
+    assert!(
+        matches!(next, DiscoveryDispatch::Send { .. }),
+        "a finished exploration must leave the engine free for the next round: {next:?}"
+    );
 }
 
 /// Requirement 14: a request the wire never answered is abandoned
@@ -788,6 +915,17 @@ fn a_request_the_wire_never_answered_is_abandoned_when_its_deadline_passes() {
         1,
         "the abandoned request must be counted"
     );
+    let next_key = RouterHash::from_bytes([0x5f; 32]);
+    let next = mesh.spine.begin_exploration(
+        &mesh.store,
+        next_key,
+        routing_key_for(&next_key),
+        Some(reply_path()),
+    );
+    assert!(
+        matches!(next, DiscoveryDispatch::Send { .. }),
+        "an abandoned exploration must leave the engine free: {next:?}"
+    );
 
     // The resolution's own deadline is the lookup policy's total deadline.
     let target = RouterHash::from_bytes([0x11; 32]);
@@ -813,6 +951,100 @@ fn a_request_the_wire_never_answered_is_abandoned_when_its_deadline_passes() {
         mesh.spine.counters().resolutions_expired,
         1,
         "the abandoned request must be counted"
+    );
+    let again = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        RouterHash::from_bytes([0x12; 32]),
+        routing_key_for(&RouterHash::from_bytes([0x12; 32])),
+        Some(reply_path()),
+    );
+    assert!(
+        matches!(again, DiscoveryDispatch::Send { .. }),
+        "an abandoned resolution must leave the engine free: {again:?}"
+    );
+}
+
+/// A RouterInfo lookup that is answered with closer peers asks the
+/// next of those peers instead of repeating the floodfill that referred.
+#[test]
+fn a_routerinfo_referral_asks_the_next_named_peer() {
+    let mesh = mesh();
+    let target = mesh.theta;
+    let dispatch = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        target,
+        routing_key_for(&target),
+        Some(reply_path()),
+    );
+    let (first, _) = sent(&dispatch);
+    let reply = DatabaseSearchReplyMessage {
+        key: *target.as_hash(),
+        peer_hashes: vec![*mesh.delta.as_hash()],
+        from: *first.as_hash(),
+    };
+    let followed = mesh
+        .spine
+        .follow_routerinfo_referral(&mesh.store, &reply, &routing_key_for(&target))
+        .expect("the referral belongs to the active resolution");
+    let (next, message) = sent(&followed);
+    assert_eq!(next, mesh.delta, "the next query asks the named peer");
+    assert_ne!(next, first);
+    assert_eq!(message.key, *target.as_hash());
+    assert_eq!(message.lookup_type, 2);
+    assert!(mesh.spine.resolution_in_flight());
+    assert!(
+        mesh.spine.pending_resolutions().contains(&mesh.delta),
+        "a floodfill the referral names and the store does not hold is queued"
+    );
+    let queued = mesh
+        .spine
+        .take_dispatch()
+        .expect("the next query is waiting for the transport");
+    let (queued_peer, _) = sent(&queued);
+    assert_eq!(queued_peer, mesh.delta);
+}
+
+/// An unanswered RouterInfo lookup gives up that name.
+///
+/// The name stays out of the queue, so the next cycle resolves a
+/// different peer instead of asking the same floodfill again.
+#[test]
+fn an_unanswered_resolution_drops_the_name_it_was_resolving() {
+    let mesh = mesh();
+    let search_key = RouterHash::from_bytes([0x5e; 32]);
+    let dispatch = mesh.spine.begin_exploration(
+        &mesh.store,
+        search_key,
+        routing_key_for(&search_key),
+        Some(reply_path()),
+    );
+    let _ = sent(&dispatch);
+    let reply = DatabaseSearchReplyMessage {
+        key: *search_key.as_hash(),
+        peer_hashes: vec![*mesh.delta.as_hash(), *mesh.beta.as_hash()],
+        from: *mesh.alpha.as_hash(),
+    };
+    mesh.spine
+        .ingest_search_reply(&reply)
+        .expect("the exploration reply is ingested");
+    assert!(mesh.spine.pending_resolutions().contains(&mesh.delta));
+    let resolution = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        mesh.delta,
+        routing_key_for(&mesh.delta),
+        Some(reply_path()),
+    );
+    let _ = sent(&resolution);
+    mesh.spine.advance_time(T0 + 86_400_000);
+    assert!(!mesh.spine.resolution_in_flight());
+    assert_eq!(mesh.spine.counters().resolutions_expired, 1);
+    assert!(
+        !mesh.spine.pending_resolutions().contains(&mesh.delta),
+        "the unanswered name must leave the queue"
+    );
+    assert!(
+        mesh.spine.pending_resolutions().contains(&mesh.beta),
+        "a name that was not being resolved stays queued"
     );
 }
 

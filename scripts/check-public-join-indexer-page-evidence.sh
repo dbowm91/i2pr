@@ -26,6 +26,7 @@ check_file() {
   local file="$1"
   [[ -f "${file}" ]] || fail "evidence file is missing"
   require_line "${file}" "tier=ntcp2-indexer" || fail "tier is not ntcp2-indexer"
+  require_line "${file}" "integration_gate=1" || fail "the integration gate must hold"
   require_line "${file}" "page_retrieved=1" || fail "a page must be retrieved"
   require_line "${file}" "http_status=200" || fail "the page status must be 200"
   require_line "${file}" "first_hop_transport=ntcp2" || fail "first hop must be NTCP2"
@@ -79,6 +80,7 @@ self_test() {
 
   cat <<'EOF' >"${dir}/pass.txt"
 tier=ntcp2-indexer
+integration_gate=1
 indexer=notbob
 page_retrieved=1
 http_status=200
@@ -99,6 +101,10 @@ EOF
   awk '$0 == "indexer=notbob" { print "indexer=i2p-projekt"; next } { print }' \
     "${dir}/pass.txt" >"${dir}/projekt.txt"
   check_file "${dir}/projekt.txt"
+
+  awk '$0 == "integration_gate=1" { print "integration_gate=0"; next } { print }' \
+    "${dir}/pass.txt" >"${dir}/no-gate.txt"
+  must_reject "${dir}/no-gate.txt" "a closed integration gate must be rejected"
 
   awk '$0 == "entries=12" { print "entries=0"; next } { print }' \
     "${dir}/pass.txt" >"${dir}/no-entries.txt"

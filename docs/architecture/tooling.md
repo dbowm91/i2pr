@@ -21,9 +21,9 @@ fails. The two rows that can be inflated by build artifacts — the
 
 | Surface | Count | Where |
 | --- | --- | --- |
-| Top-level `scripts/` files | 89 | 84 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
+| Top-level `scripts/` files | 90 | 85 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
-| `check-*` on disk (all classes) | 87 | 84 top level + 3 under `scripts/interop/` |
+| `check-*` on disk (all classes) | 88 | 85 top level + 3 under `scripts/interop/` |
 | Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
@@ -192,8 +192,9 @@ evidence key.
 | `scripts/check-public-join-ntcp2-first-evidence.sh` | public join | Sanitized NTCP2-first lookup evidence: requires `tier=ntcp2-first`, `lookup_transport=ntcp2`, a public 8-character peer prefix, a non-zero message id, `DatabaseStore`, `DatabaseSearchReply`, or `lookup_acked=1`, and clean shutdown. `ntcp2_only_routers`, when present, is a decimal diagnostic and may be 0. A peer that also publishes SSU2 is a pass. Rejects an SSU2 lookup while an NTCP2 session is present, handshake-only acceptance, a LAN host, `caps=f`, a 64-hex hash, and a URL. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-ntcp2-inbound-evidence.sh` | public join | Sanitized inbound NTCP2 evidence: requires `direction=inbound`, `noise_authenticated=1`, a counted I2NP type, an 8-character public peer prefix, `accepting=1`, and `before_shutdown=1`. Rejects outbound, drain-only, handshake-only, LAN, and `caps=f` fixtures. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-ntcp2-exploratory-evidence.sh` | public join | Sanitized exploratory-tunnel evidence: requires `transport=ntcp2`, `tunnel_installed=1`, a public 8-character first-hop prefix, and `exploration_default=0`. Rejects an SSU2 first hop and a refused build counted as success. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-integration-evidence.sh` | public join | Sanitized integration evidence: requires `tier=ntcp2-integration`, `starts=2`, one 8-character `router_prefix`, `cache_reloaded=1`, `new_floodfills` at least 3 with `baseline_excluded=1`, `exploratory_tunnel=1`, `exploration_default=0`, posture bits off, and at least three distinct `floodfill_prefix` lines. Rejects a single start, two prefixes, zero growth, baseline inclusion, a LAN token, a full hash, a URL, and `caps=f`. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-ntcp2-leaseset-evidence.sh` | public join | Sanitized LeaseSet2 evidence: requires a tunneled NTCP2 store and a fetch from a different floodfill, with listeners and floodfill participation off. Rejects a direct store and equal floodfill prefixes. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
-| `scripts/check-public-join-indexer-page-evidence.sh` | public join | Sanitized indexer-page evidence: requires one retrieved hosts page from `notbob` or `i2p-projekt`, HTTP 200, at least one entry, an NTCP2 first hop, and an 8-character destination prefix. Rejects a missed page, an SSU2 hop, a URL, a full hash, `caps=f`, and a LAN token. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
+| `scripts/check-public-join-indexer-page-evidence.sh` | public join | Sanitized indexer-page evidence: requires `integration_gate=1`, one retrieved hosts page from `notbob` or `i2p-projekt`, HTTP 200, at least one entry, an NTCP2 first hop, and an 8-character destination prefix. Rejects a missed gate, a missed page, an SSU2 hop, a URL, a full hash, `caps=f`, and a LAN token. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-ntcp2-stream-evidence.sh` | public join | Sanitized streaming-probe evidence: requires lookup, SYN, SYN-ACK, and one ACKed payload on an NTCP2 first hop, to a destination that is not local and not hardcoded. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-transit-ntcp2-evidence.sh` | public join | Sanitized inbound NTCP2 transit evidence: requires `direction=inbound`, `transport=ntcp2`, `build_accepted=1`, `tunnel_data_forwarded=1`, an 8-character creator prefix, and `participation_default=0`. Rejects a creator-side build, an SSU2 build, a refused build, `caps=f`, and a LAN peer. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
 | `scripts/check-public-join-ntcp2-transit-evidence.sh` | public join | Sanitized inbound transit evidence: requires an accepted unsolicited NTCP2 build and one forwarded TunnelData cell, with participation still default-off and caps unchanged. Rejects a build this router created and an SSU2 arrival. `--self-test` uses temp fixtures. Reads only the evidence file. | no | yes (`--self-test`) |
@@ -322,7 +323,7 @@ registry-drift guard, to the floor and to `ci.yml`):
 | Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
 | Total routine-floor steps | 74 | — |
 | Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
-| `check-*` files on disk | 84 (87 with `scripts/interop/`) | 79 checker rows |
+| `check-*` files on disk | 85 (88 with `scripts/interop/`) | 79 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
 steps in their own right.

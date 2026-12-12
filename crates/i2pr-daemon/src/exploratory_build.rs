@@ -125,11 +125,16 @@ fn log_exploratory_build_emission(
     );
 }
 
-fn log_exploratory_tunnel_installed(transport: &'static str, peer_hash: i2pr_proto::Hash) {
+fn log_exploratory_tunnel_installed(
+    transport: &'static str,
+    peer_hash: i2pr_proto::Hash,
+    exploratory_tunnel_count: usize,
+) {
     tracing::info!(
         tier = "ntcp2-exploratory",
         transport,
         tunnel_installed = 1_u8,
+        exploratory_tunnel_count,
         peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer_hash.as_bytes()),
         "exploratory tunnel installed"
     );
@@ -183,6 +188,11 @@ pub const DEFAULT_EXPLORATORY_LIFETIME_SECONDS: u32 = TunnelLifetime::DEFAULT_EX
 /// Maximum number of consecutive build failures tolerated before
 /// the coordinator pauses further submissions.
 pub const DEFAULT_FAILURE_THRESHOLD: u16 = 4;
+/// How long a burst of rejected builds waits before another peer is tried.
+///
+/// The pause is a brake on a burst. It lifts on its own so a later peer
+/// can be asked. A successful build still clears it immediately.
+pub const BUILD_PAUSE_MS: u64 = 30_000;
 /// Bounded reassembler capacity for an inbound exploratory tunnel.
 pub const REASSEMBLER_CAPACITY: usize = 16;
 /// Bounded reassembler aggregate byte budget.
@@ -948,6 +958,13 @@ impl BuildDeliverySet {
         }
     }
 
+    /// A live writer ticket is the only reason to keep a rejected
+    /// attempt. A missing ticket has nothing left to settle, and
+    /// retaining it would hold a pending slot until the build deadline.
+    fn holds_live_ticket(&self) -> bool {
+        self.tickets.iter().any(Option::is_some)
+    }
+
     fn poll(&mut self) {
         for slot in &mut self.tickets {
             let Some(ticket) = slot.as_mut() else {
@@ -1004,6 +1021,9 @@ pub struct ExploratoryBuildCoordinator {
     failure_threshold: u16,
     lifetime_seconds: u32,
     paused: bool,
+    /// Wall clock at which a pause may lift. Zero when the coordinator
+    /// is not paused.
+    paused_until_ms: u64,
     /// Wall-clock source used to drive deadlines and snapshots.
     now_ms: u64,
 }
@@ -1033,6 +1053,7 @@ impl ExploratoryBuildCoordinator {
             failure_threshold: DEFAULT_FAILURE_THRESHOLD,
             lifetime_seconds: DEFAULT_EXPLORATORY_LIFETIME_SECONDS,
             paused: false,
+            paused_until_ms: 0,
             now_ms: 0,
         }
     }
@@ -1740,6 +1761,12 @@ impl ExploratoryBuildCoordinator {
     /// must call this before any operation that depends on time.
     pub fn advance_time(&mut self, now_ms: u64) {
         self.now_ms = now_ms;
+        if self.paused && now_ms >= self.paused_until_ms {
+            self.paused = false;
+            self.paused_until_ms = 0;
+            self.pool.resume_builds();
+            tracing::info!("exploratory build pause lifted");
+        }
         for pending in self.pending.values_mut() {
             pending.delivery_set.poll();
         }
@@ -1752,6 +1779,56 @@ impl ExploratoryBuildCoordinator {
             .retain(|_, expires_at| *expires_at > now_ms);
         self.retired_message_ids
             .retain(|_, expires_at| *expires_at > now_ms);
+        self.retire_expired_tunnels(now_ms / 1000);
+    }
+
+    /// Drops established tunnels whose lifetime has ended.
+    ///
+    /// The pool and the data-plane roles are retired together. A pair
+    /// that has expired must not keep the builder from installing the
+    /// next one, and a role left behind would keep accepting cells for
+    /// a tunnel the pool no longer owns.
+    fn retire_expired_tunnels(&mut self, now_seconds: u64) {
+        let lifetime = u64::from(self.pool.config().lifetime().seconds());
+        let expired =
+            |created_at_seconds: u64| now_seconds.saturating_sub(created_at_seconds) >= lifetime;
+        let inbound_receives: Vec<_> = self
+            .pool
+            .inbound_registrations()
+            .into_iter()
+            .filter(|registration| {
+                registration.state() == TunnelState::Established
+                    && expired(registration.created_at_seconds())
+            })
+            .filter_map(|registration| {
+                self.pool
+                    .routing(registration.slot())
+                    .map(|routing| routing.local_inbound_receive())
+            })
+            .collect();
+        let outbound_slots: Vec<_> = self
+            .pool
+            .outbound_registrations()
+            .into_iter()
+            .filter(|registration| {
+                registration.state() == TunnelState::Established
+                    && expired(registration.created_at_seconds())
+            })
+            .map(|registration| registration.slot())
+            .collect();
+        for receive in inbound_receives {
+            let _ = self.registry.remove_inbound(receive);
+        }
+        for slot in outbound_slots {
+            let _ = self.registry.remove_outbound(slot);
+        }
+        let expired_slots = self.pool.advance_time(now_seconds);
+        if !expired_slots.is_empty() {
+            tracing::info!(
+                expired_tunnels = expired_slots.len(),
+                "exploratory tunnel expired"
+            );
+        }
     }
 
     /// Returns the local originator-writer disposition for a live attempt.
@@ -2192,7 +2269,7 @@ impl ExploratoryBuildCoordinator {
         );
         self.counters.outbound_builds = self.counters.outbound_builds.saturating_add(1);
         if !accepted {
-            if !delivery_set.tickets.is_empty()
+            if delivery_set.holds_live_ticket()
                 && self.settling_delivery_sets.len() < MAX_PENDING_BUILDS
             {
                 self.settling_delivery_sets.insert(
@@ -2808,6 +2885,7 @@ impl ExploratoryBuildCoordinator {
             .mark_established(slot)
             .expect("slot was just inserted");
         self.paused = false;
+        self.paused_until_ms = 0;
         // The pool now owns the EstablishedMaterial; we activate
         // the role in the registry by extracting the tunnel through
         // the canonical activation seam. The pool entry keeps the
@@ -2827,7 +2905,8 @@ impl ExploratoryBuildCoordinator {
         };
         self.activate_registry(direction, slot, tunnel, now_seconds);
         if let Some(transport) = emission_transport {
-            log_exploratory_tunnel_installed(transport, first_hop_hash);
+            let exploratory_tunnel_count = self.exploratory_liveness_pairs().len().max(1);
+            log_exploratory_tunnel_installed(transport, first_hop_hash, exploratory_tunnel_count);
         }
         vec![BuildCoordinatorOutcome::Installed {
             slot,
@@ -3020,7 +3099,15 @@ impl ExploratoryBuildCoordinator {
     }
 
     fn record_failure(&mut self) {
-        self.paused = self.pool.note_build_failure() >= self.failure_threshold;
+        let failures = self.pool.note_build_failure();
+        if failures >= self.failure_threshold {
+            self.paused = true;
+            self.paused_until_ms = self.now_ms.saturating_add(BUILD_PAUSE_MS);
+            tracing::info!(
+                pause_ms = BUILD_PAUSE_MS,
+                "exploratory builds paused after consecutive rejections"
+            );
+        }
     }
 
     fn record_attempt_failure(&mut self, destination_id: Option<DestinationId>) {
@@ -3361,6 +3448,39 @@ mod tests {
             DESTINATION_ROLE_SLOT_BASE
         )));
         assert!(is_destination_role_slot(TunnelSlot::from_raw(u32::MAX)));
+    }
+
+    #[test]
+    fn a_rejected_build_without_a_writer_ticket_holds_no_pending_slot() {
+        let rejected = BuildDeliverySet {
+            required: 1,
+            tickets: vec![None],
+            observed: 0,
+            emitted: 0,
+            failed: true,
+            unobserved: true,
+        };
+        assert!(
+            !rejected.holds_live_ticket(),
+            "a missing writer ticket must not keep a pending slot"
+        );
+
+        let (_ticket_tx, ticket_rx) = tokio::sync::oneshot::channel();
+        let retained = BuildDeliverySet {
+            required: 1,
+            tickets: vec![Some(RouterDeliveryTicket::from_receiver(
+                PeerId::from_hash(Hash::from_bytes([0x21; 32])),
+                crate::router_i2np::RouterDeliveryTransport::Ntcp2(
+                    i2pr_transport::LinkId::new(9).expect("link generation"),
+                ),
+                ticket_rx,
+            ))],
+            observed: 0,
+            emitted: 0,
+            failed: true,
+            unobserved: false,
+        };
+        assert!(retained.holds_live_ticket());
     }
 
     #[test]
@@ -3853,6 +3973,20 @@ mod tests {
         assert_eq!(coord.counters().installed, 0);
         assert_eq!(coord.counters().pending, 0);
         assert!(!coord.is_paused());
+    }
+
+    #[test]
+    fn a_build_pause_lifts_after_its_window() {
+        let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
+        coordinator.failure_threshold = 1;
+        coordinator.advance_time(1_000);
+        coordinator.record_attempt_failure(None);
+        assert!(coordinator.is_paused());
+        coordinator.advance_time(1_000 + BUILD_PAUSE_MS - 1);
+        assert!(coordinator.is_paused());
+        coordinator.advance_time(1_000 + BUILD_PAUSE_MS);
+        assert!(!coordinator.is_paused());
+        assert_eq!(coordinator.pool.consecutive_failures(), 0);
     }
 
     #[test]
@@ -4563,6 +4697,30 @@ mod plan_504_tests {
             )
             .expect("inbound role activated");
         (outbound_slot, inbound_slot)
+    }
+
+    #[test]
+    fn an_expired_exploratory_pair_leaves_the_pool() {
+        let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
+        coordinator.advance_time(NOW_MS);
+        let _pair = install_pair(&mut coordinator);
+        assert_eq!(coordinator.exploratory_liveness_pairs().len(), 1);
+        assert!(coordinator.exploratory_reply_path(NOW_MS / 1000).is_some());
+        coordinator.advance_time(NOW_MS + 600_000);
+        assert!(
+            coordinator.exploratory_liveness_pairs().is_empty(),
+            "a pair past its lifetime must leave the pool"
+        );
+        assert!(
+            coordinator
+                .exploratory_reply_path((NOW_MS + 600_000) / 1000)
+                .is_none()
+        );
+        assert!(
+            coordinator
+                .exploratory_outbound_role(NOW_MS + 600_000)
+                .is_none()
+        );
     }
 
     /// The feasibility artefact.

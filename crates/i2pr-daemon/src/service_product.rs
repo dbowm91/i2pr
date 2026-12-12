@@ -348,13 +348,6 @@ const MAX_STARTUP_REPLAY_BYTES: usize = 8 * 1024 * 1024;
 /// unbounded burst of tunnel traffic.
 const MAX_LIVENESS_DRIVES_PER_TICK: usize = 8;
 
-/// The I2NP message identifier the discovery requests carry.
-///
-/// The identifier is a fixed, non-secret value: the discovery requests are
-/// ordinary I2NP `DatabaseLookup` messages, and the identifier only needs
-/// to be unique within the router's own replay window.
-const DISCOVERY_MESSAGE_ID: u32 = 0x5130_0D01;
-
 /// The lifetime the discovery requests carry.
 ///
 /// A discovery request is a single attempt against one peer. It expires
@@ -4404,13 +4397,17 @@ impl ServiceProduct {
         let Ok(mut bootstrap) = bootstrap.lock() else {
             return;
         };
-        if let Err(error) = spine.ingest_routerinfo_store(bootstrap.store_mut(), store_message) {
-            tracing::debug!(
-                transition = "netdb_discovery_routerinfo_refused",
-                reason = %error,
-                "a RouterInfo reply was refused by the discovery spine"
-            );
-            return;
+        let key = i2pr_netdb::RouterHash::from_hash(store_message.key);
+        match spine.ingest_routerinfo_store(bootstrap.store_mut(), store_message) {
+            Ok(outcome) if outcome.resolved => bootstrap.note_discovery_routerinfo_resolved(key),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(
+                    transition = "netdb_discovery_routerinfo_refused",
+                    reason = %error,
+                    "a RouterInfo reply was refused by the discovery spine"
+                );
+            }
         }
         let _ = now_ms;
     }
@@ -4490,10 +4487,10 @@ impl ServiceProduct {
         message: &i2pr_proto::DatabaseLookupMessage,
         now_ms: u64,
     ) -> bool {
-        let bytes = match crate::outbound_lookup::encode_standard_envelope(
+        let bytes = match crate::outbound_lookup::encode_lookup_envelope_short(
             message,
-            DISCOVERY_MESSAGE_ID,
-            now_ms.saturating_add(DISCOVERY_MESSAGE_LIFETIME_MS),
+            crate::outbound_lookup::fresh_session_message_id(),
+            crate::outbound_lookup::direct_lookup_expiration_seconds(now_ms),
         ) {
             Ok(bytes) => bytes,
             Err(_) => return false,
@@ -4563,7 +4560,7 @@ impl ServiceProduct {
         let Ok((dispatch, _proof)) = crate::netdb_tunnels::compose_lookup_via_outbound_tunnel(
             &action,
             role,
-            DISCOVERY_MESSAGE_ID,
+            crate::outbound_lookup::fresh_session_message_id(),
             now_ms.saturating_add(DISCOVERY_MESSAGE_LIFETIME_MS),
             deadline,
             &mut rng,

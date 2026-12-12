@@ -171,7 +171,9 @@ refactor" rule).
   transport under ADR 0049: a peer that publishes it is delivered there
   first. Full two-family NTCP2 qualification stays Plan 435. Opt-in
   either-transport participation is ADR 0048 and Plans 578–582.
-  NTCP2-first live participation is Plans 583–588. Operating a second
+  NTCP2-first live participation is Plans 583–592. A live indexer
+  or transit window waits until the router has integrated, and an idle
+  exploration stops the process. Operating a second
   router is not how those plans prove interoperability.
 - **No rewriting of closed records.** Historical closure records are
   immutable; corrections are made forward.
@@ -409,11 +411,18 @@ already on the public network. Operating a second router does not pass.
 583 (passed) and 584 (passed; inbound ShortTunnelBuild, transit stayed off)
 583 → 585 (passed; exploratory tunnel, first hop NTCP2, peer that also publishes SSU2)
 585 → 586 (passed; destination LeaseSet stored and fetched on NTCP2)
-586 → 587 (registered; a shipped indexer page retrieved from inside I2P)
-584 → 588 (blocked; 30 minutes, no inbound NTCP2 build)
+586 → 587 (ready; Plan 589 passed and Plan 591 passed, so a tunnel drop retries)
+584 → 588 (blocked; 30 minutes, exploration off, classless record,
+              no inbound NTCP2 build; that window is not repeated)
+589 (passed; persistent identity, reloaded netdb, exploratory
+              growth of at least 3 floodfills; idle exploration stops)
+590 (passed; the public record carries the bandwidth letter; no caps=f)
+591 (passed; a stream resends on a replacement lease, at most 3 times)
+589 + 591 → 587
+584 + 589 + 590 → 592 (ready; 60 minutes after the integration gate)
 ```
 
-Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–588. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–588.
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–592. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–592. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is ready. Plan 592 is ready and does not repeat Plan 588.
 
 
 ## 7. Milestones
@@ -498,8 +507,12 @@ Filenames keep global i2pr numbers.
 | 577 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/577-a-confirmed-peer-test-publishes-the-external-host.md` | `plans/closure/network-participation/577-status.md` | Capability. The peer-test request names `ssu2.external_ipv4` when that key is set, and a matching global observation installs it. The 2026-12-09 runs never logged `confirmed_external_installed`. No publish evidence file. Does not close Plan 572 or Plan 574. Does not block Plans 583–588. **Advertises nothing.** |
 | 585 | passed | `passed-exploratory-tunnel-first-hop-on-ntcp2` | `plans/implementation/network-participation/585-an-exploratory-tunnel-goes-out-on-ntcp2.md` | `plans/closure/network-participation/585-status.md` | Capability. ADR 0049. One 2026-12-09 run. Peer `9ecf3154` accepted the first hop on NTCP2 and the tunnel installed. The peer also publishes SSU2. `exploration_enabled` stays default-off. **Advertises nothing.** |
 | 586 | passed | `passed-destination-leaseset-returns-over-ntcp2` | `plans/implementation/network-participation/586-a-destination-leaseset-returns-over-ntcp2.md` | `plans/closure/network-participation/586-status.md` | Capability, closed. One manual run on 2026-12-09. Store first hop `a525c37a` on NTCP2. Fetch floodfill `b95aca60`. Destination prefix `a2133502`. Floodfill participation stayed off. **Advertises nothing.** |
-| 587 | registered | `registered-indexer-page-from-a-shipped-subscription` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability. Plan 586 passed. The run resolves `notbob.i2p` or `i2p-projekt.i2p`, the subscriptions Java I2P 2.13.0 ships, and retrieves that hosts page through an NTCP2 tunnel. The library hardcodes neither destination. A clearnet hosts file is the seed, not the page. Transit stays off on this process. **Advertises nothing.** |
-| 588 | blocked | `blocked-no-unsolicited-build` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | `plans/closure/network-participation/588-status.md` | Capability. One 30-minute run on 2026-12-09 with participation on. No inbound NTCP2 session, so no accepted build and no forwarded tunnel cell. The 05:28Z ShortTunnelBuild is Plan 584. Starting a router to send the build is a stop. **Advertises nothing.** |
+| 587 | ready | `ready-a-shipped-indexer-page` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability, ready. Plan 589 passed and Plan 591 passed. The page is still `notbob.i2p` or `i2p-projekt.i2p` through an NTCP2 tunnel. The lookup starts after that process shows the integration gate. A finished walk of search replies for that hash is `page-not-retrieved`. A matching classic LeaseSet counts. A tunnel drop retries. Transit stays off. **Advertises nothing.** |
+| 588 | blocked | `blocked-no-unsolicited-build` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | `plans/closure/network-participation/588-status.md` | Capability. One 30-minute run on 2026-12-09 with participation on, exploration off, and no bandwidth letter on the public record. No inbound NTCP2 session. The 05:28Z ShortTunnelBuild is Plan 584. This window is not repeated. Plan 592 is the next one. Starting a router to send the build is a stop. **Advertises nothing.** |
+| 589 | closed | `passed-the-router-integrates-before-a-live-window` | `plans/implementation/network-participation/589-the-router-integrates-before-a-live-window.md` | `plans/closure/network-participation/589-status.md` | Capability, closed. One run on 2026-12-11. Identity `2ec1012d`, post-load cache 185 then 285, 59 new floodfills, exploratory tunnel up. Exploration stays default-off in the committed trial file. **Advertises nothing.** |
+| 590 | closed | `passed-public-record-carries-the-bandwidth-letter` | `plans/implementation/network-participation/590-the-public-record-carries-the-bandwidth-letter.md` | `plans/closure/network-participation/590-status.md` | Infrastructure, closed. No socket. The publication tick installs the derived bandwidth letter on `ssu2.external_ipv4`. No `caps=f`. Loopback builders stay loopback-only. `router.version` stays `0.9.62`. **Advertises nothing.** |
+| 591 | closed | `passed-stream-retries-when-its-tunnel-drops` | `plans/implementation/network-participation/591-a-stream-retries-when-its-tunnel-drops.md` | `plans/closure/network-participation/591-status.md` | Infrastructure, closed. No socket. A lost tunnel resends the unacknowledged range on another lease of the same LeaseSet, at most 3 times. **Advertises nothing.** |
+| 592 | ready | `ready-unsolicited-transit-after-integration` | `plans/implementation/network-participation/592-an-unsolicited-transit-tunnel-after-the-router-has-integrated.md` | | Capability, ready. Plans 584, 589, and 590 passed. Sixty minutes after the integration gate, on a record that carries the bandwidth letter, with exploration on. Plan 588's closure is not this window. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 

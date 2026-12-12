@@ -127,6 +127,12 @@ pub(crate) trait StreamProbeTunnelDelivery {
     fn drain_application_bytes(&mut self, _connection_id: ConnectionId) -> Vec<u8> {
         Vec::new()
     }
+
+    /// Returns the failed outbound receive tunnel id for one stream,
+    /// if the last delivery attempt for that connection lost its tunnel.
+    fn take_streaming_tunnel_loss(&mut self, _connection_id: ConnectionId) -> Option<u32> {
+        None
+    }
 }
 
 pub(crate) const fn normalize_stream_transport(transport: &str) -> &str {

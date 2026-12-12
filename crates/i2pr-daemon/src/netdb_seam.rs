@@ -735,8 +735,15 @@ impl NetDbSeam {
                 if let Some(path) = supplied
                     && self.lookup.accept_reply_path(lookup_id, path)
                 {
-                    self.advance_after_path(store, routing_key)
+                    let advanced = self.advance_after_path(store, routing_key);
+                    if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
+                        // A path that still cannot be used must not occupy the
+                        // engine. The next resolution has to be able to start.
+                        self.cancel();
+                    }
+                    advanced
                 } else {
+                    self.cancel();
                     action
                 }
             }
@@ -853,8 +860,15 @@ impl NetDbSeam {
                 if let Some(path) = supplied
                     && self.exploratory_lookup.accept_reply_path(lookup_id, path)
                 {
-                    self.advance_exploratory_after_path()
+                    let advanced = self.advance_exploratory_after_path();
+                    if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
+                        // A path that still cannot be used must not occupy the
+                        // engine. The next exploration has to be able to start.
+                        self.cancel_exploratory_lookup();
+                    }
+                    advanced
                 } else {
+                    self.cancel_exploratory_lookup();
                     action
                 }
             }
@@ -968,6 +982,60 @@ impl NetDbSeam {
             context,
         )?;
         Ok(outcome)
+    }
+
+    /// Ingests one `DatabaseSearchReply` into the active RouterInfo
+    /// lookup and emits the next query.
+    ///
+    /// A floodfill that does not hold the record names closer peers.
+    /// Those peers lead the next attempt. The lookup stays the same
+    /// one: the target does not change, and the walk continues until
+    /// the record arrives or the peer budget ends.
+    pub fn ingest_routerinfo_search_reply(
+        &mut self,
+        store: &RouterInfoStore,
+        reply: &i2pr_proto::DatabaseSearchReplyMessage,
+        routing_key: &RouterHash,
+    ) -> Result<LookupAction, NetDbSeamError> {
+        let lookup_id = self
+            .lookup
+            .active_lookup()
+            .ok_or(NetDbSeamError::NoActiveRouterInfoLookup)?;
+        i2pr_netdb::handle_search_reply(
+            &mut self.lookup,
+            lookup_id,
+            reply,
+            self.policy.max_suggested_hashes(),
+            self.policy.suggested_hash_limit(),
+        )
+        .map_err(NetDbSeamError::LookupEngine)?;
+        let outcome = self.lookup.advance_after_reply(store, routing_key);
+        Ok(match outcome {
+            StartOutcome::PendingAttempt(action) => action,
+            StartOutcome::NeedsReplyPath(action) => action,
+            StartOutcome::Terminal(result) => {
+                let final_state = match *result {
+                    i2pr_netdb::LookupResult::Failure { final_state, .. } => final_state,
+                    i2pr_netdb::LookupResult::Success { .. }
+                    | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                    i2pr_netdb::LookupResult::EncryptedLeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                };
+                LookupAction::Complete {
+                    lookup_id,
+                    outcome: LookupOutcome::new(
+                        lookup_id.kind(),
+                        lookup_id.target(),
+                        final_state,
+                        0,
+                        0,
+                    ),
+                }
+            }
+        })
     }
 
     /// Returns the active RouterInfo-kind lookup identity, if any.

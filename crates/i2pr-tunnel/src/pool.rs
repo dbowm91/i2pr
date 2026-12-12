@@ -712,6 +712,15 @@ impl ExploratoryPool {
         removed.map(|entry| entry.registration)
     }
 
+    /// Clears a build pause so a later attempt can proceed.
+    ///
+    /// The pause counts a burst of rejections. The caller lifts it when
+    /// that burst has had time to pass.
+    pub fn resume_builds(&mut self) {
+        self.consecutive_failures = 0;
+        self.paused = false;
+    }
+
     /// Marks the supplied slot as established (used when a build
     /// completes after registration). Resets the failure counter.
     pub fn mark_established(&mut self, slot: TunnelSlot) -> Result<(), PoolError> {

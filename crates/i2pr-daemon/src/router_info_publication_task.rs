@@ -205,6 +205,10 @@ pub struct RouterInfoPublicationTask {
     /// here: an endpoint outside the scope is refused exactly as the
     /// controlled profile refuses a non-loopback one.
     pub ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
+    /// Shared bandwidth enforcement shaper for the public capacity letter.
+    pub capacity_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
+    /// Operator share passed to the capacity eligibility gate each tick.
+    pub bandwidth_share_percent: u8,
 }
 
 impl std::fmt::Debug for RouterInfoPublicationTask {
@@ -255,6 +259,8 @@ pub(crate) async fn run_router_info_publication_task(
         inspection,
         ntcp2_scope,
         admit_new_sessions,
+        capacity_bandwidth,
+        bandwidth_share_percent,
     } = task;
     let mut publication_tick = tokio::time::interval(std::time::Duration::from_millis(
         crate::router_info_publication::PUBLICATION_INITIAL_INTERVAL_MS,
@@ -387,13 +393,15 @@ pub(crate) async fn run_router_info_publication_task(
                                 )
                             });
                         if let Some(base) = base {
-                            match crate::router_i2np::attach_public_ntcp2_address(
+                            match crate::router_i2np::install_public_ntcp2_dual_record(
                                 &bundle,
                                 &base,
                                 endpoint,
                                 external,
                                 transport,
                                 now_ms,
+                                capacity_bandwidth.as_ref(),
+                                bandwidth_share_percent,
                             ) {
                                 Ok(updated) => {
                                     match handle.service().install_scoped_dual_router_info(

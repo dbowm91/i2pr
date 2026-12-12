@@ -1,9 +1,9 @@
 # Plan 587 — a shipped indexer page, retrieved from inside I2P
 
-**Status:** registered.
+**Status:** ready. Plan 589 passed on the trial data directory. Plan 591 passed.
 **Subsystem:** network-participation. **Classification:** capability.
-**Registered:** 2026-12-09. Reframed the same day: the far end is a subscription Java I2P 2.13.0 ships, not a destination the operator invents for the run.
-**Depends on:** Plan 586 passed. The address book and Streaming already have local owners. Plan 577 is not a dependency. Plan 435 stays blocked.
+**Registered:** 2026-12-09. Reframed the same day: the far end is a subscription Java I2P 2.13.0 ships, not a destination the operator invents for the run. Blocked 2026-12-11 until the router integrates and a stream survives a dropped tunnel. Ready 2026-12-11: Plan 589 passed.
+**Depends on:** Plan 586 passed. Plan 589 passed, on the same data directory. Plan 591 passed, so a tunnel drop retries inside the fetch. The address book and Streaming already have local owners. Plan 577 is not a dependency. Plan 435 stays blocked. Plan 590 is not a dependency. Transit stays off.
 **Posture:** Public I2P. The indexer is a destination already published on the network. This plan does not run that router and does not host that destination.
 
 ## 1. Objective
@@ -32,7 +32,11 @@ Plan 586 stored and fetched this router's own LeaseSet through an NTCP2 tunnel. 
 3. **The page comes through our tunnel.** The request is an origin-form GET on a Streaming connection to the resolved destination. The first hop of that tunnel is NTCP2. A direct clearnet socket, a resolver, or an HTTP proxy to the indexer does not pass.
 4. **One retrieved page is enough.** Both shipped indexers are attempted. The pass is one HTTP 200 body with at least one valid hosts line. The evidence names which indexer answered, as `notbob` or `i2p-projekt`.
 5. **The book stays bounded.** At most 1000 valid lines from the page are ingested. A full mirror of the public book is not the pass.
-6. **Nothing is advertised.** No `caps=f`. `router.version` stays `0.9.62`. SAM, I2CP, the console, and service tunnels stay loopback and off. Transit stays off on this process. The NAT bind is not published. The loopback-only rule on the service-tunnel SSU2 owner is not weakened to make an HTTP proxy reach this bind.
+6. **The window starts after integration.** Plan 589's facts hold in this process before the first indexer lookup: the loaded identity matches `router.identity`, the cache was reloaded, an exploratory tunnel is installed, and at least 3 floodfills were stored that were not in the post-load snapshot. Exploration stays on. The early stops in Plan 589 apply until that gate holds. A completed walk before the gate is not `page-not-retrieved`.
+7. **A search reply is this lookup's only when the key matches.** An exploratory search reply is not queued as the indexer reply. Every recovered `DatabaseStore` logs its store type. A classic LeaseSet whose key is the destination hash completes the lookup. A LeaseSet2 does too. Any other type is logged and does not complete it.
+8. **A dropped tunnel retries.** Plan 591's budget applies. One drop inside the deadline is not a failed page. The fourth drop, or the deadline, ends the attempt.
+9. **A finished walk is an answer.** After the gate, a lookup that has queried the closest floodfills and received only search replies for that destination hash is `page-not-retrieved`. Staying up longer does not change it. Java I2P 2.13.0 and i2pd 2.61.0 send a store when they have a current LeaseSet and a search reply when they do not. Reply encryption is not required for that tunnel reply.
+10. **Nothing is advertised.** No `caps=f`. `router.version` stays `0.9.62`. SAM, I2CP, the console, and service tunnels stay loopback and off. Transit stays off on this process. The NAT bind is not published. The loopback-only rule on the service-tunnel SSU2 owner is not weakened to make an HTTP proxy reach this bind.
 
 ## 5. Scope
 
@@ -67,12 +71,13 @@ Plan 586 stored and fetched this router's own LeaseSet through an NTCP2 tunnel. 
 
 1. **WP1 — the book accepts the shipped URLs and a seed of those hosts only.**
 2. **WP2 — the trial destination retrieves one page and logs the sanitized line.**
-3. **WP3 — the checker.** Requires `page_retrieved=1`, `http_status=200`, `entries` at least 1, `first_hop_transport=ntcp2`, an 8-character prefix, and one of the two indexer tokens.
-4. **WP4 — one run.** The overlay enables the book, the two URLs, the seed file, and the trial destination. Transit stays off. The committed trial file stays unchanged.
+3. **WP3 — the checker.** Requires `integration_gate=1`, `page_retrieved=1`, `http_status=200`, `entries` at least 1, `first_hop_transport=ntcp2`, an 8-character prefix, and one of the two indexer tokens.
+4. **WP4 — the lookup is attributable.** Log the store type of every recovered DatabaseStore. Ingest a search reply only when its key is the destination hash. A matching classic LeaseSet completes the lookup.
+5. **WP5 — one run.** Wait until Plan 589 and Plan 591 have passed. The overlay enables the book, the two URLs, the seed file, the trial destination, and exploration. The integration gate holds before the first lookup. Transit stays off. The committed trial file stays unchanged.
 
 ## 8. Failure, cancellation, restart and contention semantics
 
-**Failure.** The book refusing the seed is `addressbook-inactive`. Subscriptions that match no seed line are `indexer-not-resolved`. No HTTP 200 with a valid hosts line is `page-not-retrieved`. A page whose first hop is not NTCP2 is `first-hop-not-ntcp2`. Each is a blocked close of that kind. None of them authorizes hosting the indexer or fetching the page on the clearnet.
+**Failure.** An early integration stop is that stop, not `page-not-retrieved`. The book refusing the seed is `addressbook-inactive`. Subscriptions that match no seed line are `indexer-not-resolved`. After the gate, a finished walk with only matching search replies, or a fetch that ends with no HTTP 200 and a valid hosts line, is `page-not-retrieved`. A page whose first hop is not NTCP2 is `first-hop-not-ntcp2`. Each is a blocked close of that kind. None of them authorizes hosting the indexer or fetching the page on the clearnet.
 
 **Cancellation.** Shutdown aborts the stream. Bytes that arrive after cancel do not count.
 
@@ -110,11 +115,12 @@ The trial README states that the committed file leaves the address book off, and
 
 ## 13. Acceptance criteria
 
-`tier=ntcp2-indexer`, `page_retrieved=1`, `http_status=200`, `entries` at least 1, `body_bytes` at least 1, `first_hop_transport=ntcp2`, `indexer` of `notbob` or `i2p-projekt`, `destination_prefix` of 8 lowercase hex characters, `sam_listener=0`, `i2cp_listener=0`, `floodfill_enabled=0`, `local_caps_f=0`, `published_lan_host=0`, `second_router=0`, `shutdown=1`.
+`tier=ntcp2-indexer`, `integration_gate=1`, `page_retrieved=1`, `http_status=200`, `entries` at least 1, `body_bytes` at least 1, `first_hop_transport=ntcp2`, `indexer` of `notbob` or `i2p-projekt`, `destination_prefix` of 8 lowercase hex characters, `sam_listener=0`, `i2cp_listener=0`, `floodfill_enabled=0`, `local_caps_f=0`, `published_lan_host=0`, `second_router=0`, `shutdown=1`.
 
 ## 14. Stop conditions
 
-- Plan 586 has not passed.
+- Plan 586, Plan 589, or Plan 591 has not passed.
+- The first lookup is sent before the integration gate holds.
 - The indexer is a process this plan started.
 - A destination hash is committed in a crate or a fixture.
 - The pinned hosts file is vendored into git.

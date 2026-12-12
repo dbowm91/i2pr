@@ -279,14 +279,27 @@ fn surface_block(inventory: &str, key: &str) -> Option<String> {
 /// both the exploration and the peer resolution.
 ///
 /// A spine that is never started from production is not live, and a start
-/// that only explores never resolves a named peer.
+/// that only explores never resolves a named peer. The maintenance method
+/// may delegate to the shared starter; the two starts still have to live
+/// in that starter's own body.
 fn check_exploration_has_a_production_entry_point(source: &str) -> Option<String> {
     let code = code_view(source);
     let Some(body) = item_body(&code, "fn drive_discovery") else {
         return Some("`fn drive_discovery` must exist in the production surface".to_owned());
     };
+    let starter = if body.contains("drive_live_discovery(") {
+        let Some(live) = item_body(&code, "fn drive_live_discovery") else {
+            return Some(
+                "`fn drive_live_discovery` must exist when `fn drive_discovery` delegates to it"
+                    .to_owned(),
+            );
+        };
+        live
+    } else {
+        body
+    };
     for call in ["begin_exploration(", "begin_peer_resolution("] {
-        if !body.contains(call) {
+        if !starter.contains(call) {
             return Some(format!(
                 "`fn drive_discovery` must contain the `{call}` call in its own body"
             ));

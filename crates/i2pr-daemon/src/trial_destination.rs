@@ -184,6 +184,18 @@ pub(crate) struct TrialProbeLaunch {
 /// The shared default stops after eight peers. A public LeaseSet lookup is
 /// still receiving closer hashes at that point, so this walk may use every
 /// candidate the selector is allowed to hold.
+/// Floodfill order for one LeaseSet lookup.
+///
+/// The wire key stays the destination hash. The peers asked are the
+/// floodfills closest to that hash's daily routing key.
+fn lease_lookup_routing_key(remote: DestinationHash, now_ms: u64) -> RouterHash {
+    let target = router_hash_from_destination(remote);
+    match i2pr_netdb::daily_routing_key(&target, i2pr_proto::Date::from_millis(now_ms)) {
+        Ok(key) => RouterHash::from_hash(key),
+        Err(_) => target,
+    }
+}
+
 fn trial_lookup_policy() -> LookupPolicy {
     LookupPolicy::new(
         DEFAULT_MAX_CANDIDATES_CONSIDERED,
@@ -777,19 +789,34 @@ impl TrialDestinationRunner {
                     return;
                 };
                 let now_secs = u32::try_from(now_ms / 1000).unwrap_or(0);
-                let key = database_store_destination(&envelope);
-                if let TrialPhase::LookingUp { lookup_id } = self.phase
-                    && key == Some(self.destination_hash)
-                {
-                    self.finish_lease_ingest(lookup_id, &envelope, now_secs)
-                        .await;
+                let store_type = recovered_store_type(&envelope);
+                if let Some(store_type) = store_type {
+                    tracing::info!(store_type, "recovered database store");
                 }
-                if let Some(lookup_id) = self.probe_lookup_id
-                    && !self.probe_lookup_completed
+                let key = database_store_destination(&envelope);
+                if store_type == Some("leaseset")
+                    && self.probe_lookup_id.is_some()
                     && key == self.probe_remote
                 {
-                    self.finish_probe_ingest(lookup_id, &envelope, now_secs)
-                        .await;
+                    tracing::info!(
+                        store_type = "leaseset",
+                        "indexer lookup matched a classic leaseset"
+                    );
+                }
+                if store_type == Some("leaseset2") {
+                    if let TrialPhase::LookingUp { lookup_id } = self.phase
+                        && key == Some(self.destination_hash)
+                    {
+                        self.finish_lease_ingest(lookup_id, &envelope, now_secs)
+                            .await;
+                    }
+                    if let Some(lookup_id) = self.probe_lookup_id
+                        && !self.probe_lookup_completed
+                        && key == self.probe_remote
+                    {
+                        self.finish_probe_ingest(lookup_id, &envelope, now_secs)
+                            .await;
+                    }
                 }
             }
             InboundDispatchOutcome::DatabaseSearchReplyComplete { bytes } => {
@@ -809,6 +836,9 @@ impl TrialDestinationRunner {
                 if self.probe_lookup_id.is_some()
                     && !self.probe_lookup_completed
                     && self.probe_search_replies.len() < 8
+                    && self
+                        .probe_remote
+                        .is_some_and(|remote| search_reply_matches_destination(&bytes, remote))
                 {
                     self.probe_search_replies.push(bytes);
                 }
@@ -1017,11 +1047,8 @@ impl TrialDestinationRunner {
             if coord.pending_len() != 0 {
                 return false;
             }
-            match coord.begin_lease_lookup(
-                remote,
-                &router_hash_from_destination(remote),
-                reply_path,
-            ) {
+            let routing_key = lease_lookup_routing_key(remote, now_ms);
+            match coord.begin_lease_lookup(remote, &routing_key, reply_path) {
                 Ok(started) => started,
                 Err(_) => return false,
             }
@@ -1094,7 +1121,7 @@ impl TrialDestinationRunner {
         let Ok(envelope) = I2npMessage::decode_standard(bytes, MAX_I2NP_PAYLOAD_SIZE) else {
             return;
         };
-        let routing_key = router_hash_from_destination(remote);
+        let routing_key = lease_lookup_routing_key(remote, wall_ms());
         let step = {
             let mut coord = self.destination_coordinator.lock().await;
             if coord.ingest_search_reply(lookup_id, &envelope).is_err() {
@@ -1122,7 +1149,7 @@ impl TrialDestinationRunner {
         let Some(remote) = self.probe_remote else {
             return;
         };
-        let routing_key = router_hash_from_destination(remote);
+        let routing_key = lease_lookup_routing_key(remote, wall_ms());
         let step = {
             let mut coord = self.destination_coordinator.lock().await;
             coord.advance_lease_lookup_after_timeout(lookup_id, &routing_key)
@@ -1524,14 +1551,49 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
     }
 }
 
+fn recovered_store_type(envelope: &I2npMessage) -> Option<&'static str> {
+    let I2npBody::DatabaseStore(message) = envelope.body() else {
+        return None;
+    };
+    Some(match &message.data {
+        DatabaseStoreData::RouterInfoCompressed(_) => "routerinfo",
+        DatabaseStoreData::LeaseSet(_) => "leaseset",
+        DatabaseStoreData::LeaseSet2(_) => "leaseset2",
+        DatabaseStoreData::MetaLeaseSet(_) => "metaleaseset",
+        DatabaseStoreData::EncryptedLeaseSet(_) => "encryptedleaseset",
+        DatabaseStoreData::Deferred { .. } => "deferred",
+    })
+}
+
+/// Destination named by a LeaseSet2 or a classic LeaseSet.
+///
+/// A classic LeaseSet identifies the destination. It does not carry an
+/// ECIES lease, so the stream lookup stays open until a LeaseSet2 arrives.
 fn database_store_destination(envelope: &I2npMessage) -> Option<DestinationHash> {
     let I2npBody::DatabaseStore(message) = envelope.body() else {
         return None;
     };
-    let DatabaseStoreData::LeaseSet2(lease_set) = &message.data else {
-        return None;
+    match &message.data {
+        DatabaseStoreData::LeaseSet2(lease_set) => {
+            lease_set.key_hash().ok().map(DestinationHash::from_hash)
+        }
+        DatabaseStoreData::LeaseSet(lease_set) => lease_set
+            .destination()
+            .hash()
+            .ok()
+            .map(DestinationHash::from_hash),
+        _ => None,
+    }
+}
+
+fn search_reply_matches_destination(bytes: &[u8], remote: DestinationHash) -> bool {
+    let Ok(envelope) = I2npMessage::decode_standard(bytes, MAX_I2NP_PAYLOAD_SIZE) else {
+        return false;
     };
-    lease_set.key_hash().ok().map(DestinationHash::from_hash)
+    let I2npBody::DatabaseSearchReply(reply) = envelope.body() else {
+        return false;
+    };
+    reply.key.as_bytes() == remote.as_bytes()
 }
 
 fn load_or_create_identity(
@@ -1809,6 +1871,20 @@ mod tests {
         assert_eq!(unique.len(), ids.len());
         assert_ne!(first.terminal_message, first.outer_message);
         assert_ne!(second.terminal_message, second.outer_message);
+    }
+
+    #[test]
+    fn indexer_lookup_selects_floodfills_by_the_daily_routing_key() {
+        let remote =
+            i2pr_netdb::DestinationHash::from_hash(i2pr_proto::Hash::from_bytes([0x11; 32]));
+        let now_ms = 1_700_000_000_000;
+        let selected = super::lease_lookup_routing_key(remote, now_ms);
+        let target = super::router_hash_from_destination(remote);
+        let expected =
+            i2pr_netdb::daily_routing_key(&target, i2pr_proto::Date::from_millis(now_ms))
+                .expect("routing key");
+        assert_eq!(selected.as_bytes(), expected.as_bytes());
+        assert_ne!(selected.as_bytes(), target.as_bytes());
     }
 
     #[test]

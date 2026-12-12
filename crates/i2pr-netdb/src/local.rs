@@ -394,6 +394,45 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
     }
 
+    /// Builds the published dual-transport record with the enforced capacity
+    /// tier on the declared public host. This form never carries `caps=f`.
+    pub fn build_with_published_dual_transport_bandwidth_class(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+        class: BandwidthClass,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        Self::validate_options(&options)?;
+        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        if ssu2.options().get("host").map(|host| host.contains(':'))
+            != ntcp2.options().get("host").map(|host| host.contains(':'))
+        {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        if !published_dual_transport_public_hosts_valid(&ssu2, &ntcp2) {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        let mut entries: Vec<_> = options
+            .entries()
+            .iter()
+            .map(|entry| (entry.key().to_owned(), entry.value().to_owned()))
+            .filter(|(key, _)| key != "caps")
+            .collect();
+        let mut tiered_caps = options.get("caps").unwrap_or("").to_owned();
+        tiered_caps.push(class.as_capability());
+        if tiered_caps.bytes().any(|byte| byte == b'f') {
+            return Err(LocalRouterInfoError::InvalidMapping { context: "caps" });
+        }
+        entries.push(("caps".to_owned(), tiered_caps));
+        let options = Mapping::from_entries(entries)
+            .map_err(|_| LocalRouterInfoError::InvalidMapping { context: "caps" })?;
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
+    }
+
     /// Builds a floodfill RouterInfo only from an opaque active-role permit and a qualified SSU2
     /// address. Ordinary `build` remains unable to produce `caps=f`.
     pub fn build_floodfill(
@@ -782,6 +821,55 @@ fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
     port != 0
         && options.get("s").is_some_and(|value| !value.is_empty())
         && options.get("i").is_some_and(|value| !value.is_empty())
+}
+
+/// Whether both published transports name the same globally routable unicast host.
+fn published_dual_transport_public_hosts_valid(
+    ssu2: &RouterAddress,
+    ntcp2: &RouterAddress,
+) -> bool {
+    let Some(ssu2_host) = ssu2.options().get("host") else {
+        return false;
+    };
+    let Some(ntcp2_host) = ntcp2.options().get("host") else {
+        return false;
+    };
+    if ssu2_host != ntcp2_host {
+        return false;
+    }
+    let Ok(host) = ssu2_host.parse::<core::net::IpAddr>() else {
+        return false;
+    };
+    published_public_unicast_host_valid(host)
+}
+
+/// Admission rule for a published host literal on the public trial path.
+fn published_public_unicast_host_valid(ip: core::net::IpAddr) -> bool {
+    match ip {
+        core::net::IpAddr::V4(address) => {
+            let octets = address.octets();
+            !(address.is_loopback()
+                || address.is_private()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_link_local()
+                || address.is_broadcast()
+                || address.is_documentation()
+                || (octets[0] == 100 && (octets[1] & 0xC0) == 64)
+                || (octets[0] == 198 && (octets[1] & 0xFE) == 18)
+                || octets[0] >= 240)
+        }
+        core::net::IpAddr::V6(address) => {
+            let segments = address.segments();
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || (segments[0] & 0xFE00) == 0xFC00
+                || (segments[0] & 0xFFC0) == 0xFE80
+                || (segments[0] == 0x2001 && segments[1] == 0x0DB8)
+                || address.to_ipv4_mapped().is_some())
+        }
+    }
 }
 
 fn is_controlled_loopback_ntcp2_address(address: &RouterAddress) -> bool {
@@ -1611,5 +1699,106 @@ mod tests {
                 .as_str(),
             "0.9.68"
         );
+    }
+
+    fn public_qualified_ssu2_test_address() -> RouterAddress {
+        let address_options = Mapping::from_entries(vec![
+            ("caps".into(), "4".into()),
+            ("host".into(), "9.9.9.9".into()),
+            ("i".into(), crate::base64::encode(&[2; 32]).unwrap()),
+            ("mtu".into(), "1280".into()),
+            ("port".into(), "1234".into()),
+            ("s".into(), crate::base64::encode(&[1; 32]).unwrap()),
+            ("v".into(), "2".into()),
+        ])
+        .unwrap();
+        RouterAddress::new(10, Date::from_millis(100), "SSU2".into(), address_options).unwrap()
+    }
+
+    fn public_published_ntcp2_test_address() -> RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("host".into(), "9.9.9.9".into()),
+            ("i".into(), crate::base64::encode(&[3; 16]).unwrap()),
+            ("port".into(), "23456".into()),
+            ("s".into(), crate::base64::encode(&[4; 32]).unwrap()),
+            ("v".into(), "2".into()),
+        ])
+        .unwrap();
+        RouterAddress::new(10, Date::from_millis(100), "NTCP2".into(), options).unwrap()
+    }
+
+    #[test]
+    fn public_bandwidth_letter_builder_carries_class_on_public_host() {
+        let signer = bundle(0x5901);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let local = builder
+            .build_with_published_dual_transport_bandwidth_class(
+                Date::from_millis(101),
+                controlled_router_options().unwrap(),
+                public_qualified_ssu2_test_address(),
+                public_published_ntcp2_test_address(),
+                BandwidthClass::N,
+            )
+            .unwrap();
+        let caps = local.router_info().options().get("caps").expect("caps");
+        assert!(caps.contains('N'));
+        assert!(!caps.contains('f'));
+        assert_eq!(
+            local.router_info().options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
+        i2pr_crypto::verify_router_info(local.router_info()).unwrap();
+    }
+
+    #[test]
+    fn public_bandwidth_letter_builder_refuses_loopback_host() {
+        let signer = bundle(0x5902);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        assert_eq!(
+            builder
+                .build_with_published_dual_transport_bandwidth_class(
+                    Date::from_millis(102),
+                    controlled_router_options().unwrap(),
+                    qualified_ssu2_test_address(),
+                    qualified_ntcp2_test_address(),
+                    BandwidthClass::N,
+                )
+                .unwrap_err(),
+            LocalRouterInfoError::InvalidPublishedTransportAddresses
+        );
+    }
+
+    #[test]
+    fn public_bandwidth_letter_dual_loopback_still_rejects_public_host() {
+        let addresses = vec![
+            public_qualified_ssu2_test_address(),
+            public_published_ntcp2_test_address(),
+        ];
+        assert!(
+            !LocalRouterInfoBuilder::dual_loopback_addresses_valid(&addresses),
+            "the loopback gate must not admit a public host"
+        );
+    }
+
+    #[test]
+    fn public_bandwidth_letter_builder_refuses_smuggled_floodfill_flag() {
+        let signer = bundle(0x5903);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let smuggled = Mapping::from_entries(vec![
+            ("router.version".into(), CONTROLLED_ROUTER_VERSION.into()),
+            ("netId".into(), "2".into()),
+            ("caps".into(), "f".into()),
+        ])
+        .unwrap();
+        assert!(matches!(
+            builder.build_with_published_dual_transport_bandwidth_class(
+                Date::from_millis(103),
+                smuggled,
+                public_qualified_ssu2_test_address(),
+                public_published_ntcp2_test_address(),
+                BandwidthClass::N,
+            ),
+            Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
+        ));
     }
 }

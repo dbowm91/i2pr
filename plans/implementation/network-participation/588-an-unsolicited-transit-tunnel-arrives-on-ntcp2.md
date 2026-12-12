@@ -1,6 +1,6 @@
 # Plan 588 — an unsolicited transit tunnel arrives on NTCP2
 
-**Status:** registered.
+**Status:** blocked — `blocked-no-unsolicited-build`. The closure stands. The next window is Plan 592, after the router has integrated and the public record carries the bandwidth letter. This plan's 30-minute run is not repeated.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-09.
 **Depends on:** Plan 584 passed, so a peer can open an NTCP2 session to us. Plan 502 closed the transit owner in the product. Plan 492 closed the participation posture. Plan 577 is not a dependency. Plan 435 stays blocked.
@@ -58,7 +58,7 @@ The owner already admits and forwards. This plan adds the log line that names `d
 
 1. **WP1 — wait for Plan 584.**
 2. **WP2 — the log line.** Reuse the participation refusal reasons already counted.
-3. **WP3 — one run.** Participation on, within today's caps. At least 30 minutes, the same window shape as Plan 584, unless the forward has already been logged. SIGTERM. Ports free. Participation off again in the committed trial file unless the operator is still inside this run.
+3. **WP3 — one run.** Done. The 2026-12-09 window is the closure. It is not run again. Plan 592 is the next window.
 4. **WP4 — the checker.** Requires `direction=inbound`, `transport=ntcp2`, `build_accepted=1`, `tunnel_data_forwarded=1`, `second_router=0`. Rejects a creator-side build, an SSU2 build, `caps=f`, and a LAN peer.
 
 ## 8. Failure, cancellation, restart and contention semantics
@@ -113,4 +113,4 @@ Sanitized file, or a blocked closure at `blocked-no-unsolicited-build` that reco
 
 ## 16. Handoff notes
 
-The owner is `crates/i2pr-daemon/src/transit_owner.rs`. The switch is `[transit] participation` in `crates/i2pr-daemon/src/config.rs`, and it already requires bandwidth. Do not add a parallel admit path.
+The owner is `crates/i2pr-daemon/src/transit_owner.rs`. The switch is `[transit] participation` in `crates/i2pr-daemon/src/config.rs`, and it already requires bandwidth. Do not add a parallel admit path. Do not repeat this window. Plan 592 starts after Plan 589 and Plan 590.

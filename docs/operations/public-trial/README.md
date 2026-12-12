@@ -79,6 +79,31 @@ With none open it leaves on the next check. A second signal stops immediately.
 Nodes A (`192.168.182.20`) and C (`192.168.182.8`) are not part of this trial.
 Do not copy this config onto them, and do not give them a public route.
 
+## Before an indexer or transit window
+
+An indexer fetch or a transit window uses a data directory that has already
+shown the same router identity on two starts, a reloaded RouterInfo cache,
+an installed exploratory tunnel, and at least three floodfills stored after
+the post-load baseline. The baseline is the store after the cache reload and
+the reseed. Reseeded floodfills are not growth. Exploration stays off in
+this committed file; an uncommitted overlay turns it on for that run.
+
+Stop when the machinery is idle. At 5 minutes, no installed exploratory
+tunnel, no authenticated session to a public peer, or exploration enabled
+with no exploratory lookup sent, is a stop. At 15 minutes, tunnels up and
+zero new floodfills is a stop. A count that is still increasing and still
+under three may continue until three floodfills or 30 minutes, whichever
+comes first. Do not leave the process up after an idle exploration.
+
+## Bandwidth letter
+
+When bandwidth enforcement is on for a public run, the published RouterInfo
+carries the capacity letter that governor derives, on `ssu2.external_ipv4`.
+That record does not set `caps=f`, and `router.version` stays `0.9.62`.
+This committed file does not enable bandwidth enforcement, so a run of this
+file alone still publishes the classless record. Loopback builders stay
+loopback-only.
+
 ## Measured on 2026-12-08
 
 One run with `external_ipv4` set handed a RouterInfo lookup to a peer from

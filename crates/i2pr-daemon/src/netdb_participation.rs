@@ -318,6 +318,11 @@ impl PeerParticipationDriver {
         })
     }
 
+    /// The recorded reachability state of one peer, when the store holds it.
+    pub fn profile_state(&self, key: &RouterHash) -> Option<i2pr_netdb::ProfileState> {
+        self.store.profile(key).map(|profile| profile.state())
+    }
+
     /// Records that a peer refused or returned an error.
     pub fn observe_refused(&mut self, key: &RouterHash) -> ObserveOutcome {
         self.observe(key, |store, key, now| store.observe_refused(key, now))
@@ -1376,6 +1381,10 @@ pub struct NetDbDiscoveryCounters {
 /// by reason.
 pub struct NetDbDiscoverySpine {
     inner: Mutex<NetDbDiscoveryState>,
+    /// Serializes one discovery step. The maintenance tick and the
+    /// transport tick both start the next lookup; the gate keeps those
+    /// two from composing two requests for one idle cycle.
+    drive_gate: Mutex<()>,
 }
 
 /// The spine's mutable state.
@@ -1487,7 +1496,22 @@ impl NetDbDiscoverySpine {
                 resolving: None,
                 resolving_expires_ms: 0,
             }),
+            drive_gate: Mutex::new(()),
         }
+    }
+
+    /// Takes the gate that keeps two ticks from starting the same cycle.
+    pub(crate) fn lock_drive(&self) -> Result<std::sync::MutexGuard<'_, ()>, ()> {
+        self.drive_gate.lock().map_err(|_| ())
+    }
+
+    /// Returns how many peers the shared routing table holds.
+    pub(crate) fn routing_table_len(&self) -> usize {
+        self.inner
+            .lock()
+            .ok()
+            .map(|guard| guard.table.len())
+            .unwrap_or(0)
     }
 
     /// Records the inbound exploratory tunnel's reply path.
@@ -1549,12 +1573,21 @@ impl NetDbDiscoverySpine {
             .is_some_and(|exploration| exploration.job.is_expired(now_ms));
         if exploration_expired {
             guard.exploration = None;
+            // The seam keeps the lookup that never heard a reply. Leaving it
+            // active makes every later exploration report cancelled.
+            guard.seam.cancel_exploratory_lookup();
             guard.counters.explorations_expired += 1;
         }
         let resolution_expired = guard.resolving.is_some() && now_ms >= guard.resolving_expires_ms;
         if resolution_expired {
-            guard.resolving = None;
+            // The name was given its walk. Leaving it at the head of the
+            // queue would ask the same floodfill again and stall every
+            // later name. The cycle moves on to the next name.
+            if let Some(target) = guard.resolving.take() {
+                guard.pending_resolutions.retain(|peer| *peer != target);
+            }
             guard.resolving_expires_ms = 0;
+            guard.seam.cancel();
             guard.counters.resolutions_expired += 1;
         }
     }
@@ -1641,24 +1674,52 @@ impl NetDbDiscoverySpine {
             .unwrap_or_default()
     }
 
-    /// Starts the **exploratory lookup** against the named
-    /// floodfill.
+    /// Drops an exploration whose request never reached a session.
     ///
-    /// The request is an exploratory `DatabaseLookup` — wire lookup type
-    /// `3` — whose key is the supplied random search key. The named
-    /// floodfill is the peer being asked, and the request is delivered
-    /// **directly** to it, which is the specification's path for an
-    /// exploratory lookup.
+    /// The lookup would otherwise stay active until its deadline and every
+    /// later exploration would be refused.
+    pub fn release_undelivered_exploration(&self) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if guard.exploration.take().is_some() {
+            guard.seam.cancel_exploratory_lookup();
+        }
+    }
+
+    /// Starts an exploration whose floodfill is the closest verified peer
+    /// the caller can already deliver to.
     ///
-    /// The exploration's peer budget and deadline gate the request. The
-    /// reply travels the **inbound** exploratory tunnel `reply_path` names;
-    /// without one the request is refused and counted.
+    /// A direct exploratory lookup needs a live session. The closest
+    /// floodfill that has none is not asked, and a floodfill outside
+    /// `reachable` is not substituted in its place.
+    pub fn begin_exploration_reachable(
+        &self,
+        store: &RouterInfoStore,
+        search_key: RouterHash,
+        routing_key: RouterHash,
+        reachable: &[RouterHash],
+    ) -> DiscoveryDispatch {
+        self.begin_exploration_inner(store, search_key, routing_key, None, Some(reachable))
+    }
+
     pub fn begin_exploration(
         &self,
         store: &RouterInfoStore,
         search_key: RouterHash,
         routing_key: RouterHash,
         reply_path: Option<ReplyPath>,
+    ) -> DiscoveryDispatch {
+        self.begin_exploration_inner(store, search_key, routing_key, reply_path, None)
+    }
+
+    fn begin_exploration_inner(
+        &self,
+        store: &RouterInfoStore,
+        search_key: RouterHash,
+        routing_key: RouterHash,
+        reply_path: Option<ReplyPath>,
+        reachable: Option<&[RouterHash]>,
     ) -> DiscoveryDispatch {
         let Ok(mut guard) = self.inner.lock() else {
             return DiscoveryDispatch::Terminal {
@@ -1673,8 +1734,23 @@ impl NetDbDiscoverySpine {
         // the same peer for every exploration.
         //
         // A table that names no floodfill ends the request, counted. The
-        // request is never redirected to an arbitrary substitute.
-        let Some(floodfill) = guard.table.closest_floodfill(store, &routing_key, &[]) else {
+        // request is never redirected to an arbitrary substitute. When the
+        // caller names the peers it can deliver to, the closest of those
+        // is still that same selection with the unreachable peers excluded.
+        let floodfill = if let Some(reachable) = reachable {
+            let excluded: Vec<RouterHash> = guard
+                .table
+                .preferred_peers(store, &routing_key, &[])
+                .into_iter()
+                .filter(|peer| !reachable.contains(peer))
+                .collect();
+            guard
+                .table
+                .closest_floodfill(store, &routing_key, &excluded)
+        } else {
+            guard.table.closest_floodfill(store, &routing_key, &[])
+        };
+        let Some(floodfill) = floodfill else {
             guard.counters.explorations_refused_no_target += 1;
             return DiscoveryDispatch::Terminal {
                 lookup_id: LookupId::new(0, LookupKind::Exploratory, search_key),
@@ -1790,7 +1866,20 @@ impl NetDbDiscoverySpine {
             DiscoveryDispatch::NeedsReplyPath { .. } => {
                 guard.counters.fell_back_no_reply_path += 1;
             }
-            DiscoveryDispatch::Terminal { .. } => guard.counters.fell_back_no_candidate += 1,
+            DiscoveryDispatch::Terminal { .. } => {
+                guard.counters.fell_back_no_candidate += 1;
+                // The name cannot be asked. Leaving it at the head of the
+                // queue makes every later cycle retry the same refusal and
+                // never start an exploration.
+                guard.pending_resolutions.retain(|peer| *peer != target);
+                // A start refused because a lookup is already active does
+                // not take that lookup. When this spine has no walk
+                // recorded, the leftover lookup blocks every later start.
+                // A walk this spine still records is left alone.
+                if guard.resolving.is_none() && guard.seam.is_active() {
+                    guard.seam.cancel();
+                }
+            }
         }
         dispatch
     }
@@ -1803,7 +1892,9 @@ impl NetDbDiscoverySpine {
     /// peer the router can ask. The peer leaves the unresolved queue only
     /// when its record actually arrived: a store the router already holds
     /// is not re-resolved, and a record that failed validation changes
-    /// nothing.
+    /// nothing. A store for a different key leaves the walk in flight.
+    /// Ending it would abandon the lookup while the engine still holds
+    /// it, and every later start would be refused.
     pub fn ingest_routerinfo_store(
         &self,
         store: &mut RouterInfoStore,
@@ -1823,12 +1914,75 @@ impl NetDbDiscoverySpine {
             if let Some(target) = target {
                 guard.pending_resolutions.retain(|peer| *peer != target);
             }
+            guard.resolving = None;
+        } else if !guard.seam.is_active() {
+            guard.resolving = None;
         }
-        guard.resolving = None;
         Ok(DiscoveryOutcome {
             resolved,
             ..DiscoveryOutcome::default()
         })
+    }
+
+    /// Follows a RouterInfo lookup's referral to the next floodfill.
+    ///
+    /// The reply belongs to this walk only when its key is the peer the
+    /// resolution is asking for. Any other reply is left untouched so the
+    /// exploratory path can take it. A followed referral queues the next
+    /// outbound lookup. A walk that has nowhere left to ask drops the
+    /// unresolved name so the next cycle can move on.
+    ///
+    /// The peers named here are the closest floodfills. An exploratory
+    /// reply names non-floodfills, so resolving only that reply never
+    /// grows the floodfill set. A named peer the store does not already
+    /// hold is queued for its own RouterInfo lookup.
+    pub fn follow_routerinfo_referral(
+        &self,
+        store: &RouterInfoStore,
+        reply: &DatabaseSearchReplyMessage,
+        routing_key: &RouterHash,
+    ) -> Option<DiscoveryDispatch> {
+        let Ok(mut guard) = self.inner.lock() else {
+            return None;
+        };
+        let Some(target) = guard.resolving else {
+            return None;
+        };
+        if reply.key.as_bytes() != target.as_bytes() {
+            return None;
+        }
+        let action = match guard
+            .seam
+            .ingest_routerinfo_search_reply(store, reply, routing_key)
+        {
+            Ok(action) => action,
+            Err(_) => return None,
+        };
+        // Queue floodfills this reply names that the store does not hold.
+        // The walk above still asks the next peer for the original target.
+        for hash in &reply.peer_hashes {
+            let peer = RouterHash::from_hash(*hash);
+            if store.contains(&peer) || guard.pending_resolutions.contains(&peer) {
+                continue;
+            }
+            if guard.pending_resolutions.len() >= MAX_PENDING_RESOLUTIONS {
+                break;
+            }
+            guard.pending_resolutions.push_back(peer);
+        }
+        let dispatch =
+            discovery_dispatch_from_action(action, DiscoveryDelivery::OutboundExploratoryTunnel);
+        match &dispatch {
+            DiscoveryDispatch::Send { .. } => {
+                guard.dispatch = Some(dispatch.clone());
+            }
+            DiscoveryDispatch::NeedsReplyPath { .. } | DiscoveryDispatch::Terminal { .. } => {
+                guard.resolving = None;
+                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.seam.cancel();
+            }
+        }
+        Some(dispatch)
     }
 
     /// Ingests one exploratory `DatabaseSearchReply`.
@@ -1856,6 +2010,9 @@ impl NetDbDiscoverySpine {
             .seam
             .ingest_exploratory_search_reply(reply)
             .map_err(DiscoveryError::Seam)?;
+        // One reply finishes the exploration. The seam would otherwise keep
+        // the lookup active and refuse every later exploration.
+        guard.seam.cancel_exploratory_lookup();
         guard.counters.search_replies_ingested += 1;
         let (accepted, dropped, unknown_peer) = match guard.exploration.as_mut() {
             Some(exploration) => {

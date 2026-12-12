@@ -856,12 +856,33 @@ impl ExploratoryDriver {
     fn live_ntcp2_build_peer(&mut self, delivery: &RouterDeliveryService) -> Option<SelectedPeer> {
         for peer in delivery.live_ntcp2_peers() {
             let key = RouterHash::from_bytes(*peer.hash().as_bytes());
-            if self.relay_target_eligibility(key) == RelayTargetEligibility::Eligible {
-                self.counters.live_ntcp2_selections =
-                    self.counters.live_ntcp2_selections.saturating_add(1);
-                self.counters.selections = self.counters.selections.saturating_add(1);
-                return Some(SelectedPeer { key });
+            if self.relay_target_eligibility(key) != RelayTargetEligibility::Eligible {
+                continue;
             }
+            // A peer that already refused a build stays on the session list.
+            // Asking it again fills the failure brake with one peer and
+            // never reaches the next session.
+            let already_failed = self
+                .profiles
+                .with(|profiles| {
+                    matches!(
+                        profiles.profile_state(&key),
+                        Some(
+                            i2pr_netdb::ProfileState::Refused
+                                | i2pr_netdb::ProfileState::Misbehaving
+                                | i2pr_netdb::ProfileState::Unreachable
+                                | i2pr_netdb::ProfileState::Unanswered
+                        )
+                    )
+                })
+                .unwrap_or(false);
+            if already_failed {
+                continue;
+            }
+            self.counters.live_ntcp2_selections =
+                self.counters.live_ntcp2_selections.saturating_add(1);
+            self.counters.selections = self.counters.selections.saturating_add(1);
+            return Some(SelectedPeer { key });
         }
         None
     }
@@ -1937,6 +1958,24 @@ mod exploratory_driver_tests {
         );
         assert_eq!(action, ExploratoryDriverAction::PoolSatisfied);
         assert_eq!(driver.counters().pool_satisfied, 1);
+
+        // Past the tunnel lifetime the pair is gone, so the next tick
+        // builds again instead of treating the dead pair as enough.
+        let expired_at = wall_ms().saturating_add(601_000);
+        coordinator.advance_time(expired_at);
+        assert!(
+            coordinator.exploratory_liveness_pairs().is_empty(),
+            "a pair past its lifetime must leave the pool"
+        );
+        let action = driver.drive(
+            expired_at,
+            &mut coordinator,
+            &delivery,
+            &bridge,
+            Some(keys_a.hash),
+            &mut rng,
+        );
+        assert_ne!(action, ExploratoryDriverAction::PoolSatisfied);
 
         responder_token.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
         let _ = responder_task.await;

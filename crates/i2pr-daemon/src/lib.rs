@@ -37,6 +37,7 @@ pub mod i2pcontrol_inspection;
 pub mod i2pcontrol_tunnels;
 pub mod inbound_dispatch;
 mod indexer_page;
+pub mod integration_snapshot;
 pub mod introducer_request;
 pub mod netdb_participation;
 pub mod netdb_seam;
@@ -2211,6 +2212,10 @@ impl NetDbParticipation {
                         // holds are indexed with today's date.
                         participation.routing_table.advance_time(now_ms);
                         participation.discovery.advance_time(now_ms);
+                        tracing::info!(
+                            routing_table_len = participation.routing_table.len(),
+                            "netdb participation tick"
+                        );
                         // The owner advances the discovery spine
                         // on its existing cadence. The composed request
                         // waits in a bounded slot for the transport owner.
@@ -2255,60 +2260,126 @@ impl NetDbParticipation {
         let Some(bootstrap) = bootstrap else {
             return;
         };
-        let Ok(bootstrap) = bootstrap.lock() else {
-            return;
-        };
-        // One request at a time: a request the wire has not answered yet
-        // is awaited, never replaced.
-        if self.discovery.resolution_in_flight() || self.discovery.exploration_in_flight() {
-            return;
-        }
-        let store = bootstrap.store();
-        // Resolve a named peer an earlier exploration found. The router
-        // asks a floodfill it already knows for that peer's record.
-        if let Some(target) = self.discovery.pending_resolution_target(store) {
-            let routing_key =
-                match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
-                    Ok(hash) => RouterHash::from_hash(hash),
-                    Err(_) => return,
-                };
-            let dispatch = self
-                .discovery
-                .begin_peer_resolution(store, target, routing_key, None);
-            self.discovery.set_dispatch(dispatch);
-            return;
-        }
-        // The exploratory request is the operator's to switch.
-        // `netdb.exploration_enabled` says whether the router runs
-        // exploratory lookups; until this plan the key was read by
-        // nothing and the exploration ran whenever the routing table was
-        // on. The switch gates the **exploratory request** only — the
-        // RouterInfo-kind resolution above stays live, so the routing
-        // table keeps its production reader.
-        if !self.exploration_enabled {
-            return;
-        }
-        // Start an exploration. The request is an exploratory
-        // `DatabaseLookup` — wire lookup type `3` — whose key is a fresh
-        // random search key. It is addressed **directly** to the floodfill
-        // being asked, and the selection comes from the routing
-        // table's **closest** verified answer for the key's routing key.
-        let mut bytes = [0_u8; 32];
-        if i2pr_crypto::OsRng.try_fill_bytes(&mut bytes).is_err() {
-            return;
-        }
-        let search_key = RouterHash::from_hash(i2pr_proto::Hash::from_bytes(bytes));
-        let routing_key =
-            match i2pr_netdb::daily_routing_key(&search_key, Date::from_millis(now_ms)) {
-                Ok(hash) => RouterHash::from_hash(hash),
-                Err(_) => return,
-            };
-        let dispatch = self
-            .discovery
-            .begin_exploration(store, search_key, routing_key, None);
-        self.discovery.set_dispatch(dispatch);
+        drive_live_discovery(
+            &self.discovery,
+            bootstrap,
+            self.exploration_enabled,
+            self.routing_table.len(),
+            now_ms,
+        );
     }
+}
 
+/// Starts the next discovery step when none is in flight.
+///
+/// The maintenance tick and the transport tick both call this. The
+/// spine's drive gate makes the two calls one step: a lookup the wire
+/// has not answered is left alone, and an idle cycle composes at most
+/// one request.
+pub(crate) fn drive_live_discovery(
+    discovery: &crate::netdb_participation::NetDbDiscoverySpine,
+    bootstrap: &std::sync::Mutex<bootstrap::Bootstrap>,
+    exploration_enabled: bool,
+    routing_table_len: usize,
+    now_ms: u64,
+) {
+    let Ok(_drive) = discovery.lock_drive() else {
+        return;
+    };
+    let Ok(bootstrap) = bootstrap.lock() else {
+        return;
+    };
+    // One request at a time: a request the wire has not answered yet
+    // is awaited, never replaced.
+    if discovery.resolution_in_flight() || discovery.exploration_in_flight() {
+        return;
+    }
+    let store = bootstrap.store();
+    // Resolve a named peer an earlier exploration found. The router
+    // asks a floodfill it already knows for that peer's record.
+    if let Some(target) = discovery.pending_resolution_target(store) {
+        let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
+            Ok(hash) => RouterHash::from_hash(hash),
+            Err(_) => return,
+        };
+        let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
+        match &dispatch {
+            crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
+            crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+                tracing::info!(
+                    reason = "terminal",
+                    final_state = final_state.label(),
+                    routing_table_len,
+                    "RouterInfo lookup not started"
+                );
+            }
+            other => {
+                tracing::info!(
+                    reason = dispatch_reason(other),
+                    routing_table_len,
+                    "RouterInfo lookup not started"
+                );
+            }
+        }
+        discovery.set_dispatch(dispatch);
+        return;
+    }
+    // The exploratory request is the operator's to switch.
+    // The switch gates the exploratory request only. RouterInfo-kind
+    // resolution above stays live, so the routing table keeps its reader.
+    if !exploration_enabled {
+        return;
+    }
+    // Start an exploration. The request is an exploratory
+    // DatabaseLookup whose key is a fresh random search key. It is
+    // addressed directly to the floodfill being asked.
+    let mut bytes = [0_u8; 32];
+    if i2pr_crypto::OsRng.try_fill_bytes(&mut bytes).is_err() {
+        return;
+    }
+    let search_key = RouterHash::from_hash(i2pr_proto::Hash::from_bytes(bytes));
+    let routing_key = match i2pr_netdb::daily_routing_key(&search_key, Date::from_millis(now_ms)) {
+        Ok(hash) => RouterHash::from_hash(hash),
+        Err(_) => return,
+    };
+    let dispatch = discovery.begin_exploration(store, search_key, routing_key, None);
+    match &dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { peer, .. } => {
+            tracing::info!(
+                exploratory_lookup_sent = true,
+                peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),
+                search_key_prefix = %ntcp2_inbound_log::peer_hash_prefix(search_key.as_bytes()),
+                "exploratory DatabaseLookup sent"
+            );
+        }
+        crate::netdb_participation::DiscoveryDispatch::NeedsReplyPath { .. } => {
+            tracing::info!(
+                reason = "no-reply-path",
+                routing_table_len,
+                "exploratory DatabaseLookup refused"
+            );
+        }
+        crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+            tracing::info!(
+                reason = ?final_state,
+                routing_table_len,
+                reply_path_present = discovery.reply_path().is_some(),
+                "exploratory DatabaseLookup refused"
+            );
+        }
+    }
+    discovery.set_dispatch(dispatch);
+}
+
+fn dispatch_reason(dispatch: &crate::netdb_participation::DiscoveryDispatch) -> &'static str {
+    match dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { .. } => "send",
+        crate::netdb_participation::DiscoveryDispatch::NeedsReplyPath { .. } => "no-reply-path",
+        crate::netdb_participation::DiscoveryDispatch::Terminal { .. } => "terminal",
+    }
+}
+
+impl NetDbParticipation {
     /// Returns the live NetDB discovery spine.
     ///
     /// The composition root hands this exact spine to the product, so the
@@ -4187,6 +4258,12 @@ fn bootstrap_daemon_inner(
     let bundle = store.load().map_err(|e| {
         DaemonError::RuntimeIdentity(format!("failed to load router identity: {e}"))
     })?;
+    let router_hash = i2pr_crypto::router_identity_hash(bundle.identity())
+        .map_err(|error| DaemonError::RuntimeIdentity(error.to_string()))?;
+    tracing::info!(
+        router_prefix = %integration_snapshot::router_prefix_from_hash(&router_hash),
+        "router identity loaded"
+    );
     let builder = LocalRouterInfoBuilder::new(&bundle);
     let store_config =
         RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes);
@@ -4575,6 +4652,13 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
 
     if !report.was_graceful() {
         return Err(DaemonError::RuntimeShutdownTimeout);
+    }
+
+    if let Ok(bootstrap) = bootstrap_handle.lock() {
+        tracing::info!(
+            integration_store_count = bootstrap.remote_record_count(),
+            "netdb store count at shutdown"
+        );
     }
 
     Ok(())

@@ -31,6 +31,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use i2pr_netdb::{
@@ -421,6 +422,9 @@ pub struct DestinationRouting {
     /// Active remote destinations keyed by the destination hash the
     /// local creator is currently communicating with.
     active_remotes: BTreeMap<DestinationHash, RemoteState>,
+    /// One-shot outbound lease pins keyed by remote destination hash.
+    /// A stream lease replacement sets the next composed send.
+    pinned_outbound_leases: RefCell<BTreeMap<DestinationHash, SelectedLease>>,
 }
 
 struct RemoteState {
@@ -438,7 +442,15 @@ impl DestinationRouting {
             lookup: RouterInfoLookupShim::new(),
             lease_set2_store: LeaseSet2Store::default(),
             active_remotes: BTreeMap::new(),
+            pinned_outbound_leases: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// Pins the lease the next outbound compose for `remote` must use.
+    pub fn pin_outbound_lease(&self, remote: DestinationHash, lease: SelectedLease) {
+        self.pinned_outbound_leases
+            .borrow_mut()
+            .insert(remote, lease);
     }
 
     /// Returns the routing configuration.
@@ -599,6 +611,25 @@ impl DestinationRouting {
         validated: ValidatedLeaseSet2,
     ) -> Result<DestinationHash, LookupIngestError> {
         let destination_hash = validated.key();
+        let pinned_tunnel_left = {
+            let pinned = self
+                .pinned_outbound_leases
+                .borrow()
+                .get(&destination_hash)
+                .copied();
+            pinned.is_some_and(|pinned| {
+                !validated
+                    .lease_set2()
+                    .leases()
+                    .iter()
+                    .any(|lease| lease.tunnel_id() == pinned.tunnel_id)
+            })
+        };
+        if pinned_tunnel_left {
+            self.pinned_outbound_leases
+                .borrow_mut()
+                .remove(&destination_hash);
+        }
         let static_public = static_public_from_ls2(validated.lease_set2())?;
         if !self.active_remotes.contains_key(&destination_hash)
             && self.active_remotes.len() >= self.config.max_active_remotes as usize
@@ -625,6 +656,13 @@ impl DestinationRouting {
         now_seconds: u32,
         rng: &mut R,
     ) -> Result<SelectedLease, SendError> {
+        let pinned = self.pinned_outbound_leases.borrow().get(&remote).copied();
+        if let Some(pinned) = pinned {
+            if pinned.lease_expiration_seconds > now_seconds {
+                return Ok(pinned);
+            }
+            self.pinned_outbound_leases.borrow_mut().remove(&remote);
+        }
         let state = self
             .active_remotes
             .get(&remote)
@@ -654,6 +692,7 @@ impl DestinationRouting {
     /// when a destination shuts down or when a refresh lookup has
     /// invalidated the previous record.
     pub fn forget_remote(&mut self, remote: DestinationHash) -> bool {
+        self.pinned_outbound_leases.borrow_mut().remove(&remote);
         self.active_remotes.remove(&remote).is_some()
     }
 }

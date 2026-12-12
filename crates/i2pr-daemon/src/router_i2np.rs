@@ -56,12 +56,14 @@ use std::time::Duration;
 
 use i2pr_crypto::{OsRng, RouterIdentityBundle, router_identity_hash};
 use i2pr_netdb::{
-    CONTROLLED_ROUTER_VERSION, LookupKind, RouterHash, RouterInfoStore, controlled_router_options,
+    CONTROLLED_ROUTER_VERSION, LocalRouterInfoBuilder, LookupKind, RouterHash, RouterInfoStore,
+    controlled_router_options,
 };
 use i2pr_proto::{
     Date, Hash, I2npBody, I2npHeader, I2npMessage, Mapping, MessageType, RouterAddress, RouterInfo,
     SHORT_BUILD_RECORD_SIZE,
 };
+use i2pr_runtime::BandwidthGovernor;
 use i2pr_runtime::{
     CancellationToken, ChildScope, IntroKey, Ssu2DialTarget, Ssu2Endpoint, Ssu2EstablishedLink,
     Ssu2IdentityMaterial, Ssu2PublicKey, Ssu2RouterAddress, Ssu2RuntimeConfig,
@@ -2023,6 +2025,22 @@ impl RouterDeliveryService {
             .flatten()
     }
 
+    /// Authenticated peers a direct request can use without waiting for a dial.
+    ///
+    /// Both session families are included. A peer with no live link is absent.
+    pub(crate) fn live_session_peers(&self) -> Vec<PeerId> {
+        let mut peers: Vec<PeerId> = self
+            .service
+            .active_peer_hashes()
+            .into_iter()
+            .map(PeerId::from_hash)
+            .collect();
+        peers.extend(self.live_ntcp2_peers());
+        peers.sort();
+        peers.dedup();
+        peers
+    }
+
     /// Authenticated NTCP2 peers a build can use without waiting for a dial.
     pub(crate) fn live_ntcp2_peers(&self) -> Vec<PeerId> {
         self.with_ntcp2_registry(|registry| registry.live_peer_ids())
@@ -3178,6 +3196,82 @@ pub fn attach_public_ntcp2_address(
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     signed
         .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+}
+
+/// Installs or refreshes the public dual-transport record on the declared
+/// external host. When bandwidth enforcement is healthy, the record carries
+/// the derived capacity letter; otherwise it stays classless.
+pub(crate) fn install_public_ntcp2_dual_record(
+    bundle: &RouterIdentityBundle,
+    encoded: &[u8],
+    bind_endpoint: SocketAddr,
+    external_ipv4: std::net::Ipv4Addr,
+    transport: &Ntcp2TransportIdentityMaterial,
+    now_ms: u64,
+    bandwidth: Option<&BandwidthGovernor>,
+    bandwidth_share_percent: u8,
+) -> Result<Vec<u8>, Ssu2ServiceError> {
+    if !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external_ipv4)) {
+        return Err(Ssu2ServiceError::ControlledProfile(
+            "a public published NTCP2 host must be globally routable".to_owned(),
+        ));
+    }
+    let info = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let expected_host = external_ipv4.to_string();
+    let ssu2 = info
+        .addresses()
+        .iter()
+        .find(|address| {
+            address.transport_style() == "SSU2"
+                && address.options().get("host") == Some(expected_host.as_str())
+        })
+        .cloned()
+        .ok_or_else(|| {
+            Ssu2ServiceError::ControlledProfile(
+                "the base record must already name the declared external host on SSU2".to_owned(),
+            )
+        })?;
+    let router_hash = bundle
+        .identity()
+        .hash()
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let ntcp2 = match published_ntcp2_address(
+        bind_endpoint,
+        router_hash.as_bytes(),
+        transport,
+        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
+            external_ipv4: Some(external_ipv4),
+        },
+    )? {
+        PublishedNtcp2Outcome::Address(address) => address,
+        PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
+    };
+    let options = controlled_router_options().map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let published = Date::from_millis(now_ms);
+    let builder = LocalRouterInfoBuilder::new(bundle);
+    let capacity_class = bandwidth
+        .and_then(|governor| {
+            crate::bandwidth_eligibility::CapacityEligibility::issue(
+                Some(governor),
+                bandwidth_share_percent,
+            )
+        })
+        .and_then(|eligibility| eligibility.current_class(bandwidth));
+    let local = if let Some(class) = capacity_class {
+        builder
+            .build_with_published_dual_transport_bandwidth_class(
+                published, options, ssu2, ntcp2, class,
+            )
+            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?
+    } else {
+        builder
+            .build_with_published_dual_transport_addresses(published, options, ssu2, ntcp2)
+            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?
+    };
+    local
+        .encoded(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)
 }
 
@@ -5615,5 +5709,118 @@ mod tests {
         .expect("encode");
         assert!(extract_inner_short_build(&bytes[..bytes.len() - 1]).is_none());
         assert!(extract_inner_short_build(&[]).is_none());
+    }
+
+    fn public_bandwidth_letter_fixture() -> (
+        RouterIdentityBundle,
+        Vec<u8>,
+        Ntcp2TransportIdentityMaterial,
+        std::net::Ipv4Addr,
+        std::net::SocketAddr,
+    ) {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_storage::Ntcp2TransportIdentityStore;
+        let temp = tempfile::tempdir().expect("temp data dir");
+        let data_dir = temp.path().to_path_buf();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let mut rng = OsRng;
+        let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let transport = Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
+            .load_or_generate(router_hash, &mut rng)
+            .expect("NTCP2 transport");
+        let external = std::net::Ipv4Addr::new(9, 9, 9, 9);
+        let bind: std::net::SocketAddr = "9.9.9.9:19044".parse().expect("bind");
+        let ssu2 = RouterAddress::new(
+            10,
+            Date::from_millis(NOW_MS),
+            "SSU2".to_owned(),
+            Mapping::from_entries(vec![
+                ("caps".to_owned(), "4".to_owned()),
+                ("host".to_owned(), external.to_string()),
+                ("port".to_owned(), "19044".to_owned()),
+                ("mtu".to_owned(), "1280".to_owned()),
+                ("v".to_owned(), "2".to_owned()),
+                (
+                    "s".to_owned(),
+                    i2pr_netdb::encode(&[0x11; 32]).expect("static"),
+                ),
+                (
+                    "i".to_owned(),
+                    i2pr_netdb::encode(&[0x22; 32]).expect("intro"),
+                ),
+            ])
+            .expect("ssu2 options"),
+        )
+        .expect("ssu2 address");
+        let encoded = bundle
+            .sign_router_info(
+                Date::from_millis(NOW_MS),
+                vec![ssu2],
+                Vec::new(),
+                controlled_router_options().expect("controlled options"),
+            )
+            .expect("signed")
+            .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode");
+        (bundle, encoded, transport, external, bind)
+    }
+
+    fn capacity_governor_for_class_n() -> i2pr_runtime::BandwidthGovernor {
+        i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+            inbound_bytes_per_second: 512 * 1024,
+            outbound_bytes_per_second: 256 * 1024,
+            burst_bytes: 16 * 1024,
+            control_reserve_percent: 10,
+            max_pending_requests: 16,
+            max_pending_per_peer: 2,
+        })
+        .expect("enabled governor")
+    }
+
+    #[test]
+    fn public_bandwidth_letter_install_adds_class_when_enforcement_on() {
+        let (bundle, encoded, transport, external, bind) = public_bandwidth_letter_fixture();
+        let governor = capacity_governor_for_class_n();
+        let updated = install_public_ntcp2_dual_record(
+            &bundle,
+            &encoded,
+            bind,
+            external,
+            &transport,
+            NOW_MS,
+            Some(&governor),
+            50,
+        )
+        .expect("install");
+        let info = RouterInfo::decode(&updated, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode");
+        let caps = info.options().get("caps").expect("caps");
+        assert!(caps.contains('N'));
+        assert!(!caps.contains('f'));
+        assert_eq!(
+            info.options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
+    }
+
+    #[test]
+    fn public_bandwidth_letter_install_stays_classless_when_governor_disabled() {
+        let (bundle, encoded, transport, external, bind) = public_bandwidth_letter_fixture();
+        let updated = install_public_ntcp2_dual_record(
+            &bundle, &encoded, bind, external, &transport, NOW_MS, None, 50,
+        )
+        .expect("install");
+        let info = RouterInfo::decode(&updated, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode");
+        assert!(
+            info.options().get("caps").is_none_or(str::is_empty),
+            "a disabled governor must not add a capacity letter"
+        );
     }
 }

@@ -54,7 +54,12 @@ use i2pr_proto::streaming::{
 };
 use i2pr_proto::{CodecError, SignatureValue};
 
+use i2pr_proto::LeaseSet2;
+
 use crate::identity::DestinationIdentity;
+use crate::lease_selection::{
+    LeaseSelectionError, LeaseSelectionPolicy, LeaseSelector, SelectedLease,
+};
 use crate::streaming::config::StreamingConfig;
 use crate::streaming::connection::{
     ConnectionId, ConnectionState, ConnectionTransition, StreamDirection, StreamingConnection,
@@ -70,6 +75,10 @@ use crate::streaming::transport::{OutboundPacketKind, TransportSendRequest};
 /// Hard ceiling on the number of streams per local destination.
 pub const MAX_STREAMS_PER_DESTINATION: usize =
     crate::streaming::config::MAX_STREAMS_PER_DESTINATION_LIMIT;
+
+/// Maximum outbound lease replacements per open stream before the
+/// stream fails closed.
+pub const MAX_STREAM_LEASE_REPLACEMENTS: u32 = 3;
 
 /// Hard ceiling on the pre-SYN unknown-stream reorder buffer.
 pub const MAX_PRE_SYN_BUFFER: usize = 8;
@@ -241,6 +250,10 @@ pub enum StreamingManagerError {
     InboundEnvelope(i2pr_proto::streaming::ClientPayloadDecodeError),
     #[error("destination identity: {0}")]
     DestinationIdentity(#[from] crate::identity::DestinationIdentityError),
+    #[error("streaming manager lease replacements exhausted")]
+    LeaseReplacementsExhausted,
+    #[error("streaming manager has no alternate lease after tunnel loss")]
+    NoAlternateLease,
 }
 
 /// Tracked outbound packet for retransmission. The integrated-path
@@ -354,6 +367,23 @@ pub struct StreamingManager {
     data_packet_ingress: DataPacketIngressAccounting,
     /// **ACK-generated** stage counters.
     ack_generation: AckGenerationAccounting,
+    /// Outbound lease replacements already used per connection.
+    lease_replacements_used: BTreeMap<ConnectionId, u32>,
+}
+
+/// Outcome of rebinding one dropped outbound lease.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RebindDroppedLeaseOutcome {
+    /// Every packet was already acknowledged; nothing was re-queued.
+    NothingOutstanding,
+    /// A replacement lease was selected and unacknowledged packets were
+    /// re-queued for delivery.
+    Rebound {
+        /// Replacement lease selected from the installed LeaseSet2.
+        selected_lease: SelectedLease,
+        /// Unacknowledged packets re-queued for delivery.
+        resend_count: usize,
+    },
 }
 
 impl StreamingManager {
@@ -381,6 +411,7 @@ impl StreamingManager {
             backlog_evicted: 0,
             data_packet_ingress: DataPacketIngressAccounting::default(),
             ack_generation: AckGenerationAccounting::default(),
+            lease_replacements_used: BTreeMap::new(),
         }
     }
 
@@ -2400,6 +2431,76 @@ impl StreamingManager {
         self.pending_acks.len()
     }
 
+    /// Binds another live lease from `lease_set2` after the outbound
+    /// tunnel carrying `connection_id` was lost, and re-queues every
+    /// still-tracked unacknowledged packet. One replacement per call.
+    pub fn rebind_dropped_lease(
+        &mut self,
+        connection_id: ConnectionId,
+        lease_set2: &LeaseSet2,
+        policy: &LeaseSelectionPolicy,
+        failed_tunnel_id: u32,
+        now_seconds: u32,
+        now_ms: u64,
+    ) -> Result<RebindDroppedLeaseOutcome, StreamingManagerError> {
+        let conn = self
+            .connections
+            .get(&connection_id)
+            .ok_or(StreamingManagerError::UnknownConnection)?;
+        if matches!(
+            conn.state(),
+            ConnectionState::ClosingLocal
+                | ConnectionState::ClosingRemote
+                | ConnectionState::Closed
+                | ConnectionState::Reset
+        ) {
+            return Err(StreamingManagerError::InvalidConnectionState);
+        }
+        let tracked = self.outbound_packets.get(&connection_id);
+        let Some(tracked) = tracked else {
+            return Ok(RebindDroppedLeaseOutcome::NothingOutstanding);
+        };
+        if tracked.is_empty() {
+            return Ok(RebindDroppedLeaseOutcome::NothingOutstanding);
+        }
+        let replacements_used = self
+            .lease_replacements_used
+            .get(&connection_id)
+            .copied()
+            .unwrap_or(0);
+        if replacements_used >= MAX_STREAM_LEASE_REPLACEMENTS {
+            return Err(StreamingManagerError::LeaseReplacementsExhausted);
+        }
+        let selected = LeaseSelector::new()
+            .select_lowest_excluding(lease_set2, policy, now_seconds, failed_tunnel_id)
+            .map_err(|error| match error {
+                LeaseSelectionError::NoUsableLeases
+                | LeaseSelectionError::ZeroTunnelId
+                | LeaseSelectionError::DestinationMismatch => {
+                    StreamingManagerError::NoAlternateLease
+                }
+            })?;
+        self.lease_replacements_used
+            .insert(connection_id, replacements_used.saturating_add(1));
+        let sequences: Vec<u32> = tracked.keys().copied().collect();
+        let mut resend_count = 0_usize;
+        if let Some(tracked_mut) = self.outbound_packets.get_mut(&connection_id) {
+            for sequence in sequences {
+                let Some(packet) = tracked_mut.get_mut(&sequence) else {
+                    continue;
+                };
+                packet.retransmit_count = 0;
+                packet.sent_at_ms = now_ms;
+                self.outbound_queue.push_back(packet.request.clone());
+                resend_count = resend_count.saturating_add(1);
+            }
+        }
+        Ok(RebindDroppedLeaseOutcome::Rebound {
+            selected_lease: selected,
+            resend_count,
+        })
+    }
+
     /// Re-emits every tracked outbound packet whose retransmission
     /// deadline has expired. The integrated-path
     /// retransmission contract: the retransmitted request carries the
@@ -2560,6 +2661,7 @@ impl StreamingManager {
             }
         }
         self.outbound_packets.remove(&id);
+        self.lease_replacements_used.remove(&id);
         // Closed/reset/removed connections never leak
         // pending ACK state. A removed connection can
         // never drain again, so its undrained byte accounting is
@@ -4544,5 +4646,244 @@ mod tests {
         manager.remove_connection(connection_id);
         assert_eq!(manager.pending_bytes_for(connection_id), 0);
         assert_eq!(manager.pending_delivered_len(), 0);
+    }
+
+    mod stream_tunnel_retry {
+        use super::super::DEFAULT_ADVERTISED_MAX_PAYLOAD;
+        use super::super::StreamingManagerError;
+        use super::*;
+        use crate::lease_selection::{LeaseSelectionPolicy, LeaseSelector};
+        use crate::streaming::manager::RebindDroppedLeaseOutcome;
+        use crate::streaming::transport::OutboundPacketKind;
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_proto::{
+            CryptoKeyType, Date32, Hash, Lease2, LeaseSet2, LeaseSet2EncryptionKey, LeaseSet2Flags,
+            LeaseSet2Header, Mapping, SignatureValue,
+        };
+
+        const NOW_SECONDS: u32 = 1_000;
+
+        fn remote_ls2(seed: u64, tunnel_ids: &[u32]) -> LeaseSet2 {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let bundle = RouterIdentityBundle::generate(&mut rng).expect("bundle");
+            let leases = tunnel_ids
+                .iter()
+                .map(|&tunnel_id| {
+                    Lease2::new(
+                        Hash::from_bytes([tunnel_id as u8; 32]),
+                        tunnel_id,
+                        Date32::from_seconds(5_000),
+                    )
+                })
+                .collect();
+            let header = LeaseSet2Header::new(
+                i2pr_proto::Destination::new(bundle.identity().key_and_cert().clone())
+                    .expect("destination"),
+                NOW_SECONDS,
+                4_000,
+                LeaseSet2Flags::from_raw(0),
+            )
+            .expect("header");
+            let encryption_keys = vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x55; 32]).expect("key"),
+            ];
+            let placeholder_signature =
+                SignatureValue::new(i2pr_crypto::ROUTER_SIGNING_KEY_TYPE, vec![0u8; 64])
+                    .expect("placeholder");
+            LeaseSet2::new(
+                header,
+                Mapping::empty(),
+                encryption_keys,
+                leases,
+                placeholder_signature,
+            )
+            .expect("ls2")
+        }
+
+        fn lease_policy(ls2: &LeaseSet2) -> LeaseSelectionPolicy {
+            let destination_hash = ls2.destination().hash().expect("hash");
+            LeaseSelectionPolicy::try_new(destination_hash, 60).expect("policy")
+        }
+
+        #[test]
+        fn stream_tunnel_retry_after_unanswered_syn_uses_next_lease() {
+            let local = destination(0x0591_0001);
+            let remote_identity = destination(0x0591_0002);
+            let remote = RemoteDestination {
+                destination_hash: *remote_identity.id().as_hash().as_bytes(),
+                signing_public_key: remote_identity.destination().signing_key().clone(),
+                static_public_key: remote_identity.static_public_bytes(),
+            };
+            let ls2 = remote_ls2(0x0591_0010, &[1, 2, 4]);
+            let policy = lease_policy(&ls2);
+            let mut manager = StreamingManager::new(StreamingConfig::balanced());
+            let ConnectOutcome::SynSent { connection_id, .. } = manager
+                .connect(
+                    &local,
+                    &remote,
+                    LOCAL_PORT,
+                    REMOTE_PORT,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    NOW_MS,
+                    &mut ChaCha8Rng::seed_from_u64(0x0591_0011),
+                )
+                .expect("connect")
+            else {
+                panic!("expected SYN");
+            };
+            manager.drain_outbound();
+            let outcome = manager
+                .rebind_dropped_lease(connection_id, &ls2, &policy, 1, NOW_SECONDS, NOW_MS + 1)
+                .expect("rebind");
+            let RebindDroppedLeaseOutcome::Rebound {
+                selected_lease,
+                resend_count,
+            } = outcome
+            else {
+                panic!("expected rebound");
+            };
+            assert_eq!(selected_lease.tunnel_id, 2);
+            assert_eq!(resend_count, 1);
+            let resent = manager.drain_outbound();
+            assert_eq!(resent.len(), 1);
+            assert_eq!(resent[0].kind, OutboundPacketKind::Syn);
+            assert_eq!(resent[0].sequence, 0);
+        }
+
+        #[test]
+        fn stream_tunnel_retry_omits_acknowledged_sequences() {
+            let (mut manager, local, connection_id, receive_stream_id) =
+                established_outbound(0x0591_0020);
+            let remote_identity = destination(0x0591_0020 ^ 0x00FF_00FF);
+            let remote = RemoteDestination {
+                destination_hash: *remote_identity.id().as_hash().as_bytes(),
+                signing_public_key: remote_identity.destination().signing_key().clone(),
+                static_public_key: remote_identity.static_public_bytes(),
+            };
+            let ls2 = remote_ls2(0x0591_0021, &[10, 20]);
+            let policy = lease_policy(&ls2);
+            manager
+                .send_data(
+                    connection_id,
+                    &local,
+                    &remote,
+                    LOCAL_PORT,
+                    REMOTE_PORT,
+                    b"one",
+                    NOW_MS,
+                )
+                .expect("first data");
+            manager
+                .send_data(
+                    connection_id,
+                    &local,
+                    &remote,
+                    LOCAL_PORT,
+                    REMOTE_PORT,
+                    b"two",
+                    NOW_MS + 1,
+                )
+                .expect("second data");
+            manager.drain_outbound();
+            let ack_packet = encode_streaming_packet(
+                &StreamingPacketBuilder {
+                    send_stream_id: receive_stream_id,
+                    receive_stream_id: REMOTE_STREAM_ID,
+                    sequence_num: 99,
+                    ack_through: 1,
+                    nacks: Vec::new(),
+                    resend_delay: 0,
+                    flags: StreamingFlags::empty(),
+                    option_bytes: Vec::new(),
+                    payload: Vec::new(),
+                },
+                StreamingSendLimit::default(),
+            )
+            .expect("ack packet");
+            manager
+                .process_inbound_packet(
+                    &ack_packet,
+                    &remote.destination_hash,
+                    &local,
+                    REMOTE_PORT,
+                    LOCAL_PORT,
+                    NOW_MS + 2,
+                )
+                .expect("peer ack");
+            assert_eq!(manager.tracked_retransmit_count(), 1);
+            let outcome = manager
+                .rebind_dropped_lease(connection_id, &ls2, &policy, 10, NOW_SECONDS, NOW_MS + 3)
+                .expect("rebind");
+            let RebindDroppedLeaseOutcome::Rebound { resend_count, .. } = outcome else {
+                panic!("expected rebound");
+            };
+            assert_eq!(resend_count, 1);
+            let sequences: Vec<u32> = manager
+                .drain_outbound()
+                .into_iter()
+                .map(|request| request.sequence)
+                .collect();
+            assert_eq!(sequences, vec![2]);
+        }
+
+        #[test]
+        fn stream_tunnel_retry_fourth_drop_fails_stream() {
+            let local = destination(0x0591_0030);
+            let remote_identity = destination(0x0591_0031);
+            let remote = RemoteDestination {
+                destination_hash: *remote_identity.id().as_hash().as_bytes(),
+                signing_public_key: remote_identity.destination().signing_key().clone(),
+                static_public_key: remote_identity.static_public_bytes(),
+            };
+            let ls2 = remote_ls2(0x0591_0032, &[1, 2, 3, 4, 5]);
+            let policy = lease_policy(&ls2);
+            let mut manager = StreamingManager::new(StreamingConfig::balanced());
+            let ConnectOutcome::SynSent { connection_id, .. } = manager
+                .connect(
+                    &local,
+                    &remote,
+                    LOCAL_PORT,
+                    REMOTE_PORT,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    NOW_MS,
+                    &mut ChaCha8Rng::seed_from_u64(0x0591_0033),
+                )
+                .expect("connect")
+            else {
+                panic!("expected SYN");
+            };
+            manager.drain_outbound();
+            for failed in [1_u32, 2, 3] {
+                manager
+                    .rebind_dropped_lease(
+                        connection_id,
+                        &ls2,
+                        &policy,
+                        failed,
+                        NOW_SECONDS,
+                        NOW_MS + failed as u64,
+                    )
+                    .expect("rebind within budget");
+                let _ = manager.drain_outbound();
+            }
+            let error = manager
+                .rebind_dropped_lease(connection_id, &ls2, &policy, 4, NOW_SECONDS, NOW_MS + 9)
+                .expect_err("fourth loss exhausts the budget");
+            assert!(matches!(
+                error,
+                StreamingManagerError::LeaseReplacementsExhausted
+            ));
+            assert!(manager.drain_outbound().is_empty());
+        }
+
+        #[test]
+        fn stream_tunnel_retry_selects_lowest_remaining_tunnel_id() {
+            let ls2 = remote_ls2(0x0591_0040, &[5, 2, 8]);
+            let policy = lease_policy(&ls2);
+            let selected = LeaseSelector::new()
+                .select_lowest_excluding(&ls2, &policy, NOW_SECONDS, 5)
+                .expect("selection");
+            assert_eq!(selected.tunnel_id, 2);
+        }
     }
 }

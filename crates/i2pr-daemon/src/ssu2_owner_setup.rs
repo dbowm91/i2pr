@@ -316,6 +316,9 @@ pub(crate) async fn build_normal_ssu2_owner(
                 resolver,
                 relay_sessions.clone(),
                 local_router_hash,
+                discovery.clone(),
+                live_bootstrap.clone(),
+                token.clone(),
             )
         });
         NormalSsu2Owner::Router(crate::ssu2_supervision::RouterOnlyOwner {

@@ -24,10 +24,10 @@
 
 use std::fmt;
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use i2pr_netdb::{
-    LocalRouterInfo, LocalRouterInfoBuilder, ReseedSignatureType, ReseedSignerId,
+    InsertOutcome, LocalRouterInfo, LocalRouterInfoBuilder, ReseedSignatureType, ReseedSignerId,
     ReseedSignerTrustSet, RouterHash, RouterInfoStore, RouterInfoStoreConfig, RouterInfoStoreStats,
     TrustedSigner, UnsolicitedStoreOutcome, UnsolicitedStorePolicy, ValidationContext,
     handle_unsolicited_databasestore, trust_signer_from_certificate,
@@ -41,6 +41,7 @@ use i2pr_storage::cache_seam::ByteCache;
 use thiserror::Error;
 
 use crate::config::{Config, ReseedConfig, ReseedSourceConfig};
+use crate::integration_snapshot::{self, NetDbIntegrationTracker};
 
 /// Maximum byte count for a single reseed bundle acquisition. The
 /// hard ceiling matches the SU3 single-file cap and stops
@@ -494,6 +495,8 @@ pub struct Bootstrap {
     reseed_config: ReseedConfig,
     reseed_offline_path: Option<std::path::PathBuf>,
     reseed_online_bundles: Vec<Vec<u8>>,
+    data_dir: Option<PathBuf>,
+    integration: NetDbIntegrationTracker,
 }
 
 impl Bootstrap {
@@ -511,6 +514,8 @@ impl Bootstrap {
             reseed_config,
             reseed_offline_path: None,
             reseed_online_bundles: Vec::new(),
+            data_dir: None,
+            integration: NetDbIntegrationTracker::default(),
         }
     }
 
@@ -610,7 +615,60 @@ impl Bootstrap {
         )?;
         let stats = self.store.stats();
         self.refresh_snapshot(stats);
+        if matches!(
+            outcome,
+            UnsolicitedStoreOutcome::Inserted(InsertOutcome::Inserted | InsertOutcome::Replaced)
+        ) {
+            self.note_discovery_routerinfo_resolved(RouterHash::from_hash(message.key));
+        }
         Ok(outcome)
+    }
+
+    fn persist_stored_router(&self, key: &RouterHash) {
+        let Some(data_dir) = self.data_dir.as_deref() else {
+            return;
+        };
+        let Some(validated) = self.store.get(key) else {
+            return;
+        };
+        if let Err(error) = integration_snapshot::persist_validated_router_info(data_dir, validated)
+        {
+            tracing::warn!(
+                reason = %error,
+                "failed to persist a stored RouterInfo into the on-disk cache"
+            );
+        }
+    }
+
+    /// Floodfills stored after the post-load snapshot.
+    pub fn integration_growth(&self) -> u32 {
+        self.integration.new_floodfill_growth_count()
+    }
+
+    /// Whether the post-load snapshot has been taken for this process.
+    pub fn integration_baseline_captured(&self) -> bool {
+        self.integration.baseline_recorded()
+    }
+
+    /// Records one RouterInfo the discovery spine resolved, updates growth
+    /// counters, persists into the on-disk cache when needed, and logs.
+    pub fn note_discovery_routerinfo_resolved(&mut self, peer: RouterHash) {
+        let Some(validated) = self.store.get(&peer).cloned() else {
+            return;
+        };
+        let prefix = integration_snapshot::router_prefix_from_router_hash(&validated.key());
+        if let Some(new_floodfills) = self
+            .integration
+            .note_stored_floodfill(&peer, validated.advertises_floodfill())
+        {
+            tracing::info!(
+                floodfill_prefix = %prefix,
+                new_floodfills,
+                baseline_excluded = 1_u8,
+                "new floodfill RouterInfo stored after post-load baseline"
+            );
+        }
+        self.persist_stored_router(&peer);
     }
 
     /// Returns a bounded snapshot of validated RouterInfos for a daemon
@@ -692,6 +750,7 @@ impl Bootstrap {
     ) -> Result<BootstrapReport, BootstrapError> {
         i2pr_storage::IdentityStore::prepare_directory(data_dir)
             .map_err(|error| BootstrapError::PrepareDataDir(error.to_string()))?;
+        self.data_dir = Some(data_dir.to_path_buf());
         self.run_cache_loader(data_dir, now_seconds)?;
         self.run_local(builder, now_seconds)?;
         let mut final_state = self.compute_state(policy);
@@ -716,6 +775,14 @@ impl Bootstrap {
             final_state = self.run_offline_reseed(data_dir, policy, now_seconds)?;
         }
         self.snapshot.state = final_state;
+        // Growth is measured from the store after the cache reload and the
+        // reseed, before exploration stores anything. A floodfill the reseed
+        // already placed is in this baseline and does not count as growth.
+        self.integration.record_post_cache_load(&self.store);
+        tracing::info!(
+            post_load_cache_count = self.integration.post_load_cache_count(),
+            "netdb baseline captured after cache reload and reseed"
+        );
         // The anchor audit runs once, after the pipeline, on the
         // same configured set the trust rules admit. It makes no network
         // call and writes nothing; it is what makes "no peer set" explainable
@@ -748,6 +815,10 @@ impl Bootstrap {
             .map_err(|error| BootstrapError::PrepareDataDir(error.to_string()))?;
         let stats = self.store.stats();
         self.refresh_snapshot(stats);
+        tracing::info!(
+            cache_loaded_count = stats.record_count,
+            "netdb cache loaded from disk"
+        );
         self.cache_report =
             if report.entries_inspected == 0 && report.invalid == 0 && report.unreadable == 0 {
                 None
@@ -904,6 +975,11 @@ impl Bootstrap {
     /// graph diagnostics.
     pub fn diagnostics(&self) -> BootstrapSnapshot {
         self.snapshot.clone()
+    }
+
+    /// Returns the number of remote RouterInfos currently in the store.
+    pub fn remote_record_count(&self) -> usize {
+        self.store.stats().record_count
     }
 
     /// Replaces the local RouterInfo snapshot. Used by the daemon

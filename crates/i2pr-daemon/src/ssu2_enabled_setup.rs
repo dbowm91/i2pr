@@ -351,6 +351,8 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         inspection: &inspection,
         publication_inbox,
         admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
+        capacity_bandwidth: bandwidth.clone(),
+        bandwidth_share_percent,
     })
     .await
     {
@@ -513,6 +515,8 @@ struct RouterInfoPublicationSpawn<'a> {
     inspection: &'a std::sync::Arc<crate::i2pcontrol_inspection::InspectionHandles>,
     publication_inbox: crate::router_info_publication_task::PublicationAcknowledgementInbox,
     admit_new_sessions: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    capacity_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
+    bandwidth_share_percent: u8,
 }
 
 /// Spawns the RouterInfo publication on the service's child scope.
@@ -543,6 +547,8 @@ async fn spawn_router_info_publication(
         inspection,
         publication_inbox,
         admit_new_sessions,
+        capacity_bandwidth,
+        bandwidth_share_percent,
     } = inputs;
     let router_hash_bytes = *bundle.identity().hash().expect("router hash").as_bytes();
     let ntcp2_transport = i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(data_dir)
@@ -610,6 +616,8 @@ async fn spawn_router_info_publication(
         ntcp2_transport,
         inspection: Arc::clone(inspection),
         admit_new_sessions,
+        capacity_bandwidth,
+        bandwidth_share_percent,
     };
     if children
         .spawn(move |cancellation| async move {
