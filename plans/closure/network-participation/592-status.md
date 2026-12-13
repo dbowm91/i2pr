@@ -17,7 +17,7 @@ checker now refuses a letter the run never installed. Nothing is advertised.
 - Checker: `scripts/check-public-join-transit-ntcp2-evidence.sh`
 - Identity: `2ec1012d`
 - Data directory: the public-trial directory on this workstation, 1,043 records at the cache load
-- Commit: none yet. This record, the driver, the checker, the tooling row, and the index rows are uncommitted in the working tree that produced the run.
+- Commit: `d8db1d4c` — this record, the driver, the checker, the tooling row, and the index rows. Plan 595 is registered separately.
 
 ## What the run showed
 
@@ -198,11 +198,17 @@ at `blocked-no-unsolicited-build`. Plan 577 stays blocked at
 `peer-test-not-confirmed`. Plans 435, 493, and 494 keep their recorded blockers.
 Nothing is silently unblocked, and no status token other than 592's own changes.
 
+Plan 595 is the registered corrective: it counts six facts the process itself
+produced instead of floodfill growth. It references this record and does not
+unblock it, so 592 stays blocked.
+
 ## Roadmap disposition
 
-Blocked; corrective pass required. The successor has to state an integration gate
-that a warm store can satisfy and settle the shutdown-admission question above; an
-identical replay on this data directory is not a method. The driver and
+Blocked; corrective pass required, and Plan 595 is the registered successor. It
+states an integration gate a warm store can satisfy: six facts the process itself
+produced, inside a thirty-minute budget. The shutdown-admission question and the
+classed install's failure are not closed by 595; both stay open with their own
+correctives. An identical replay on this data directory is not a method. The driver and
 checker stay as the lane's tooling, and their self-tests keep the gate bound, the
 shutdown bound, the install bound, and the recomputed letter under test until the
 successor uses them. The checker will not accept a letter as section 4.2 evidence
