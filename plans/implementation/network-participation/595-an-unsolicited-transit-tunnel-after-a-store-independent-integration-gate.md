@@ -35,8 +35,8 @@ identity, cache reload, exploration posture, participation posture, and admit
 path. An identical replay with the old gate would not be a method, which is what
 Plan 592's closure refuses; this plan changes the predicate.
 
-Plan 592 section 4.2 is not inherited. Its classed dual-transport install was
-refused with `InvalidIdentity`, a reason six checks in
+Plan 592 section 4.2 is not inherited. Its dual-transport install was refused
+with `InvalidIdentity`, a reason six checks in
 `install_public_ntcp2_dual_record` collapse into, so the record the publication
 tick published stayed classless. The letter's live install is a separate
 corrective with its own scope, and this plan claims no letter.
@@ -74,11 +74,14 @@ install before it accepts a letter.
    2. `netdb baseline captured` records `post_load_cache_count` of at least 500.
    3. `exploratory tunnel installed` appears at least 3 times.
    4. `exploratory DatabaseLookup sent` appears at least 60 times.
-   5. `netdb participation tick` records `routing_table_len` of at least 50.
+   5. `netdb participation tick` records a `routing_table_len` at least 5 above
+      the first tick after the baseline, and that first tick is at least 40, so
+      the fact is the table growing rather than the reload that filled it.
    6. `NTCP2 authenticated inbound link promoted direction="inbound"` appears
       at least 5 times.
-   Plan 592 measured 198 lookups, 8 tunnel installs, 13 inbound promotions and a
-   70-entry routing table, so the thresholds are reachable and not vacuous. An
+   Plan 592 measured 198 lookups, 8 tunnel installs, 13 inbound promotions, and
+   a table that grew from 59 to 70, so every threshold was exceeded by a
+   process the old gate still refused. An
    absent gate at the budget is `integration-not-established` and a blocked
    close; the budget is not extended. If no `exploratory DatabaseLookup sent`
    line appears for 10 consecutive minutes after the baseline, the process stops
@@ -190,9 +193,10 @@ peer that saw a classless record still sees one.
 
 - The driver's self-test passes a log whose six facts hold; fails a log with
   floodfill growth but no sixth fact at the budget as `not-integrating`; passes a
-  log whose six facts hold with no floodfill growth; stops a log with no
-  exploratory lookup for 10 minutes as `exploration-idle`; fails a log whose
-  facts hold only after the budget.
+  log whose six facts hold with no floodfill growth; fails a log whose routing
+  table never grows above its first tick; stops a log with no exploratory lookup
+  for 10 minutes as `exploration-idle`; fails a log whose facts hold only after
+  the budget.
 - The checker's self-test passes a store-independent fixture; reads a missing
   `integration_gate_kind` as growth; keeps rejecting a growth fixture with no
   letter and with no observed classed install; rejects a store-independent

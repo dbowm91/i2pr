@@ -53,7 +53,7 @@ participation; the Plan 584 `ShortTunnelBuild` was on a process with transit off
 | --- | --- |
 | Plans 584, 589, and 590 passed | each closed before this run |
 | 4.1 the gate: identity, reloaded cache, exploratory tunnel, 3 new floodfills | identity, cache, tunnel, and lookups held; the floodfill count did not — 1 of 3 |
-| 4.2 the published record carries the letter, without `caps=f` | not observed: the classed install was refused and the record published at startup stayed classless; see the dual-transport finding |
+| 4.2 the published record carries the letter, without `caps=f` | not observed: the dual-transport install was refused and the record published at startup stayed classless; see the dual-transport finding |
 | 4.3 the build is unsolicited and inbound | observed, but only after the signal, and one of the seven was SSU2 |
 | 4.4 one hour from the gate, no extension | no hour started; Plan 589's thirty-minute budget closed the run first |
 | 4.5 bounded posture | participation and bandwidth only in the uncommitted overlay; share limit and peer caps at their config defaults; no second router |
@@ -207,7 +207,7 @@ unblock it, so 592 stays blocked.
 Blocked; corrective pass required, and Plan 595 is the registered successor. It
 states an integration gate a warm store can satisfy: six facts the process itself
 produced, inside a thirty-minute budget. The shutdown-admission question and the
-classed install's failure are not closed by 595; both stay open with their own
+dual-transport install's failure are not closed by 595; both stay open with their own
 correctives. An identical replay on this data directory is not a method. The driver and
 checker stay as the lane's tooling, and their self-tests keep the gate bound, the
 shutdown bound, the install bound, and the recomputed letter under test until the
