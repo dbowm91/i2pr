@@ -46,6 +46,65 @@ class_letter() {
   fi
 }
 
+# Checks the letter against the recorded rates. Plan 592 section 4.2:
+# the letter is derived, so it must match what the enforced rates
+# imply rather than what the run would like it to be.
+check_letter() {
+  local file="$1"
+  local bottleneck share letter
+  bottleneck="$(field_value "${file}" bandwidth_bottleneck_kib)"
+  share="$(field_value "${file}" bandwidth_share_percent)"
+  letter="$(field_value "${file}" bandwidth_letter)"
+  [[ "${bottleneck}" =~ ^[0-9]+$ ]] \
+    || fail "the limiting rate must be recorded in KiB"
+  [[ "${share}" =~ ^[0-9]+$ ]] || fail "the share must be recorded"
+  [ "${share}" -ge 1 ] && [ "${share}" -le 100 ] \
+    || fail "the share must be 1 through 100"
+  grep -E -q -x 'bandwidth_letter=[KLMNOPX]' "${file}" \
+    || fail "the bandwidth letter must be one of KLMNOPX"
+  [ "$(class_letter "${bottleneck}" "${share}")" = "${letter}" ] \
+    || fail "the bandwidth letter must match the recorded rates"
+}
+
+# Plan 595 section 4.1: recomputes the six store-independent facts
+# from the numbers the run recorded, so a hand-written file cannot
+# claim a gate that its own counts contradict. A file that names this
+# kind must carry every fact, because the kind is the claim.
+check_store_gate() {
+  local file="$1"
+  require_line "${file}" "gate_facts=6" \
+    || fail "a store-independent file must record six gate facts"
+  require_line "${file}" "gate_identity=stable" \
+    || fail "a store-independent file must record a loaded identity"
+  # A case pattern rather than a pipe: grep -q closing the pipe would
+  # make pipefail report awk's SIGPIPE as a rejection of a valid file.
+  local field
+  for field in gate_cache gate_tunnels gate_lookups gate_inbound \
+    gate_table_first gate_table_max gate_seconds; do
+    case "$(field_value "${file}" "${field}")" in
+      ''|*[!0-9]*) fail "a store-independent file must record ${field} as a number" ;;
+    esac
+  done
+  local cache tunnels lookups inbound first max seconds
+  cache="$(field_value "${file}" gate_cache)"
+  tunnels="$(field_value "${file}" gate_tunnels)"
+  lookups="$(field_value "${file}" gate_lookups)"
+  inbound="$(field_value "${file}" gate_inbound)"
+  first="$(field_value "${file}" gate_table_first)"
+  max="$(field_value "${file}" gate_table_max)"
+  seconds="$(field_value "${file}" gate_seconds)"
+  [ "${cache}" -ge 500 ] || fail "the gate cache must be at least 500"
+  [ "${tunnels}" -ge 3 ] || fail "the gate needs three tunnel installs"
+  [ "${lookups}" -ge 60 ] || fail "the gate needs sixty exploratory lookups"
+  [ "${inbound}" -ge 5 ] || fail "the gate needs five inbound promotions"
+  [ "${first}" -ge 40 ] \
+    || fail "the first post-baseline table length must be at least 40"
+  [ "${max}" -ge "$(( first + 5 ))" ] \
+    || fail "the table must grow five above its first post-baseline length"
+  [ "${seconds}" -ge 0 ] && [ "${seconds}" -le 1800 ] \
+    || fail "the gate must hold inside the thirty-minute budget"
+}
+
 check_file() {
   local file="$1"
   [[ -f "${file}" ]] || fail "evidence file is missing"
@@ -62,12 +121,23 @@ check_file() {
   fi
   require_line "${file}" "window=after-integration" \
     || fail "the window must start after integration"
-  # The letter is derived from the enforced rates, so the install line
-  # is what makes a class a claim about the record the run published.
-  # A run whose publication tick never installed the classed record
-  # stayed classless, whatever its rates implied.
-  require_line "${file}" "public_ntcp2_class_install=1" \
-    || fail "the classed NTCP2 install must be observed before shutdown"
+  # Plan 595 section 5.1: the file names its gate policy, and a file
+  # that omits the name is Plan 592's growth gate, so every 592-shaped
+  # file stays valid and still needs its letter.
+  local kind
+  kind="$(field_value "${file}" integration_gate_kind)"
+  if [ -z "${kind}" ]; then
+    kind=floodfill-growth
+  fi
+  case "${kind}" in
+    floodfill-growth) ;;
+    store-independent) check_store_gate "${file}" ;;
+    *) fail "integration_gate_kind must be floodfill-growth or store-independent" ;;
+  esac
+  if [ "${kind}" = "floodfill-growth" ] \
+    && grep -E -q '^gate_(facts|identity|cache|tunnels|lookups|inbound|table_first|table_max|seconds)=' "${file}"; then
+    fail "a growth-gate file must not carry store-independent gate facts"
+  fi
   require_line "${file}" "peer_scope=public" || fail "peer scope is not public"
   require_line "${file}" "participation_default=0" \
     || fail "participation must stay default-off"
@@ -80,19 +150,20 @@ check_file() {
   grep -E -q -x 'creator_prefix=[0-9a-f]{8}' "${file}" \
     || fail "creator prefix must be 8 lowercase hex characters"
 
-  local bottleneck share letter
-  bottleneck="$(field_value "${file}" bandwidth_bottleneck_kib)"
-  share="$(field_value "${file}" bandwidth_share_percent)"
-  letter="$(field_value "${file}" bandwidth_letter)"
-  [[ "${bottleneck}" =~ ^[0-9]+$ ]] \
-    || fail "the limiting rate must be recorded in KiB"
-  [[ "${share}" =~ ^[0-9]+$ ]] || fail "the share must be recorded"
-  [ "${share}" -ge 1 ] && [ "${share}" -le 100 ] \
-    || fail "the share must be 1 through 100"
-  grep -E -q -x 'bandwidth_letter=[KLMNOPX]' "${file}" \
-    || fail "the bandwidth letter must be one of KLMNOPX"
-  [ "$(class_letter "${bottleneck}" "${share}")" = "${letter}" ] \
-    || fail "the bandwidth letter must match the recorded rates"
+  # The letter is derived from the enforced rates, so the install line
+  # is what makes a class a claim about the record the run published.
+  # A run whose publication tick never installed the classed record
+  # stayed classless, whatever its rates implied. Plan 595 requires no
+  # letter at all, and keeps that rule for any letter it does carry.
+  if [ "${kind}" = "floodfill-growth" ]; then
+    require_line "${file}" "public_ntcp2_class_install=1" \
+      || fail "the classed NTCP2 install must be observed before shutdown"
+    check_letter "${file}"
+  elif [ -n "$(field_value "${file}" bandwidth_letter)" ]; then
+    require_line "${file}" "public_ntcp2_class_install=1" \
+      || fail "a letter without an observed classed install must be rejected"
+    check_letter "${file}"
+  fi
 
   if grep -F -q -x 'direction=outbound' "${file}"; then
     fail "a build this router created must not be counted"
@@ -238,6 +309,98 @@ EOF
     "${dir}/window-588-fixture.txt" >"${dir}/older-shape-bad.txt"
   must_reject "${dir}/older-shape-bad.txt" \
     "a Plan 588-shaped file must be rejected"
+
+  store_fixture() {
+    cat <<'EOF'
+tier=ntcp2-transit
+direction=inbound
+transport=ntcp2
+build_accepted=1
+tunnel_data_forwarded=1
+creator_prefix=258303d4
+integration_gate=1
+integration_gate_kind=store-independent
+gate_facts=6
+gate_identity=stable
+gate_cache=1043
+gate_tunnels=3
+gate_lookups=60
+gate_inbound=5
+gate_table_first=41
+gate_table_max=47
+gate_seconds=1617
+window=after-integration
+bandwidth_bottleneck_kib=128
+bandwidth_share_percent=100
+public_ntcp2_class_install=0
+peer_scope=public
+participation_default=0
+local_caps_f=0
+second_router=0
+published_lan_host=0
+shutdown=1
+EOF
+  }
+
+  store_fixture >"${dir}/store.txt"
+  check_file "${dir}/store.txt"
+
+  # A store window that installed the classed record may carry a
+  # letter, and it still has to match the enforced rates.
+  store_fixture >"${dir}/store-letter.txt"
+  awk '$0 == "public_ntcp2_class_install=0" {
+      print "public_ntcp2_class_install=1"; next
+    } { print }' "${dir}/store-letter.txt" >"${dir}/store-letter-1.txt"
+  printf '%s\n' 'bandwidth_letter=N' >>"${dir}/store-letter-1.txt"
+  check_file "${dir}/store-letter-1.txt"
+
+  store_fixture >"${dir}/store-letter-bad.txt"
+  printf '%s\n' 'bandwidth_letter=N' >>"${dir}/store-letter-bad.txt"
+  must_reject "${dir}/store-letter-bad.txt" \
+    "a store letter without the classed install must be rejected"
+
+  store_fixture >"${dir}/store-facts-bad.txt"
+  grep -v '^gate_facts=' "${dir}/store-facts-bad.txt" \
+    >"${dir}/store-facts-missing.txt"
+  must_reject "${dir}/store-facts-missing.txt" \
+    "a store file without its fact count must be rejected"
+
+  store_fixture >"${dir}/store-five.txt"
+  awk '$0 == "gate_facts=6" { print "gate_facts=5"; next } { print }' \
+    "${dir}/store-five.txt" >"${dir}/store-five-bad.txt"
+  must_reject "${dir}/store-five-bad.txt" \
+    "a fact count under six must be rejected"
+
+  store_fixture >"${dir}/store-cache-bad.txt"
+  awk '$0 ~ /^gate_cache=/ { print "gate_cache=499"; next } { print }' \
+    "${dir}/store-cache-bad.txt" >"${dir}/store-cache-499.txt"
+  must_reject "${dir}/store-cache-499.txt" \
+    "a cache below the floor must be rejected"
+
+  store_fixture >"${dir}/store-table-bad.txt"
+  awk '$0 ~ /^gate_table_max=/ { print "gate_table_max=45"; next } { print }' \
+    "${dir}/store-table-bad.txt" >"${dir}/store-table-flat.txt"
+  must_reject "${dir}/store-table-flat.txt" \
+    "a table that grew under five must be rejected"
+
+  store_fixture >"${dir}/store-budget-bad.txt"
+  awk '$0 ~ /^gate_seconds=/ { print "gate_seconds=1801"; next } { print }' \
+    "${dir}/store-budget-bad.txt" >"${dir}/store-late.txt"
+  must_reject "${dir}/store-late.txt" \
+    "a gate outside the budget must be rejected"
+
+  store_fixture >"${dir}/store-mint-bad.txt"
+  awk '$0 == "gate_identity=stable" { print "gate_identity=minted"; next }' \
+    "${dir}/store-mint-bad.txt" >"${dir}/store-minted.txt"
+  must_reject "${dir}/store-minted.txt" \
+    "a minted identity must be rejected"
+
+  # Plan 595 section 10: a growth file that carries store gate facts
+  # is not this plan's evidence, because its gate is the other one.
+  pass_fixture >"${dir}/growth-facts.txt"
+  printf '%s\n' 'gate_cache=1043' >>"${dir}/growth-facts.txt"
+  must_reject "${dir}/growth-facts.txt" \
+    "a growth file must not carry store gate facts"
 
   echo "public-join-transit-ntcp2 evidence: self-test ok"
 }

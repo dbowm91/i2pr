@@ -95,6 +95,32 @@ zero new floodfills is a stop. A count that is still increasing and still
 under three may continue until three floodfills or 30 minutes, whichever
 comes first. Do not leave the process up after an idle exploration.
 
+## The transit window
+
+`tests/integration/network-participation/run-transit-window.sh` is the
+one-process window Plan 592 ran and Plan 595 re-gates. Its default gate is
+still Plan 589's growth predicate — three floodfills stored after the
+post-load baseline — because Plan 592 closed with that set measuring the
+store's novelty rather than this process's integration. `--integration-gate
+store-independent` replaces the predicate with six facts the process
+produces: an identity logged before the baseline whose `router.identity`
+file is unchanged, a
+post-load cache of at least 500 records, three installed exploratory
+tunnels, sixty exploratory lookups, five authenticated inbound NTCP2
+promotions, and a routing table that grows five above its first tick after
+the baseline, all inside a 30-minute budget from the baseline line. A warm
+store is the point of that gate: the six facts are this process
+integrating, not what its cache already held.
+
+Ten lookup-free minutes inside the budget stop the run as
+`exploration-idle`, and an absent gate at the budget is
+`integration-not-established`. An hour after the gate with no inbound
+NTCP2 build is `no-unsolicited-build` — a blocked result, not a driver
+defect, and not a reason to rehearse the window. The evidence file
+records `integration_gate_kind=store-independent` with `gate_facts=6`,
+and a `bandwidth_letter` appears only beside
+`public_ntcp2_class_install=1`.
+
 ## The integration replay
 
 `tests/integration/network-participation/run-integration-replay.sh` is the

@@ -56,6 +56,11 @@ DRAIN_DEADLINE_SECONDS=720
 BANDWIDTH_BYTES_PER_SECOND=131072
 BANDWIDTH_SHARE_PERCENT=100
 CREATOR_PUBLIC=0
+# Plan 595 section 5.1: the gate policy is selectable, and the growth
+# predicate stays the default so Plan 592's lane stays reproducible.
+GATE_POLICY="floodfill-growth"
+STORE_GATE=""
+IDENTITY_MTIME=""
 SELF_TEST=0
 
 POST_LOAD_MESSAGE="netdb baseline captured after cache reload and reseed"
@@ -72,6 +77,23 @@ POSTURE_REFUSAL_MESSAGE="the validated peer set is empty"
 NO_OWNER_MESSAGE="the transit data-plane owner was not installed"
 SHUTDOWN_LINE="router shutdown cleanly"
 
+# Plan 595 section 4.1: the store-independent gate holds only when six
+# facts are true inside the thirty-minute budget the post-load baseline
+# line starts. The counts are floors; the table fact is a growth rule
+# above the first tick after the baseline, and that first tick has its
+# own floor so the reload that filled the table is never the fact.
+STORE_MIN_CACHE=500
+STORE_MIN_TUNNELS=3
+STORE_MIN_LOOKUPS=60
+STORE_MIN_INBOUND=5
+STORE_TABLE_FLOOR=40
+STORE_TABLE_GROWTH=5
+# Plan 595 section 4.1: ten consecutive lookup-free minutes after
+# the baseline is the exploration-idle stop, not a slow gate.
+EXPLORATION_IDLE_SECONDS=600
+TICK_MESSAGE="netdb participation tick"
+INBOUND_MESSAGE="NTCP2 authenticated inbound link promoted"
+
 BOTTLENECK_KIB=$(( BANDWIDTH_BYTES_PER_SECOND / 1024 ))
 
 usage() {
@@ -79,6 +101,7 @@ usage() {
   echo "       $0 [--data-dir <dir>] [--seconds <n>] [--trial <file>]"
   echo "          [--binary <path>] [--run-dir <dir>] [--startup-deadline <n>]"
   echo "          [--gate-deadline <n>] [--creator-public]"
+  echo "          [--integration-gate floodfill-growth|store-independent]"
 }
 
 while [ $# -gt 0 ]; do
@@ -91,11 +114,17 @@ while [ $# -gt 0 ]; do
     --seconds) WINDOW_SECONDS="$2"; shift 2 ;;
     --startup-deadline) STARTUP_DEADLINE_SECONDS="$2"; shift 2 ;;
     --gate-deadline) GATE_DEADLINE_SECONDS="$2"; shift 2 ;;
+    --integration-gate) GATE_POLICY="$2"; shift 2 ;;
     --creator-public) CREATOR_PUBLIC=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
 done
+
+case "$GATE_POLICY" in
+  floodfill-growth|store-independent) ;;
+  *) usage >&2; exit 2 ;;
+esac
 
 fail() {
   echo "FAILED: $*" >&2
@@ -269,6 +298,205 @@ peer_scope() {
   if [ "$CREATOR_PUBLIC" -eq 1 ]; then echo public; else echo unverified; fi
 }
 
+# Prints a file's modification time in whole seconds, or 0. GNU stat and
+# BSD stat disagree about the flag, so both spellings are tried.
+mtime_seconds() {
+  local file="$1"
+  [ -f "$file" ] || { echo 0; return; }
+  stat -c '%Y' "$file" 2>/dev/null \
+    || stat -f '%m' "$file" 2>/dev/null \
+    || echo 0
+}
+
+# Prints stable when the identity file still has the modification time
+# the driver recorded before launch, minted when it changed, and unknown
+# when the driver never recorded one. Plan 595 section 4.1 fact 1: a
+# loaded identity is never rewritten, because IdentityStore::save_new
+# refuses to replace an existing file, so an unchanged file is the
+# observation that the identity was loaded rather than minted.
+identity_state() {
+  local current
+  if [ -z "${IDENTITY_MTIME:-}" ]; then echo unknown; return; fi
+  current="$(mtime_seconds "$DATA_DIR/router.identity")"
+  if [ "$current" = "$IDENTITY_MTIME" ]; then echo stable; else echo minted; fi
+}
+
+# Prints how many of the six store-independent gate facts a state line
+# records. The identity fact is a file fact, so it is read here rather
+# than from the log; the checker recomputes the same count.
+# Prints the identity fact once: stable only when the file's modification
+# time is the one the driver recorded and the process logged the identity
+# before the post-load baseline. Plan 595 section 4.1 fact 1 needs both.
+gate_identity_field() {
+  if [ "$(identity_state)" = stable ] && [ "$1" = before ]; then
+    echo stable
+  else
+    echo unobserved
+  fi
+}
+
+store_gate_facts() {
+  local cache="$1" tunnels="$2" lookups="$3" inbound="$4" first="$5" max="$6"
+  local load="$7"
+  local facts=0
+  if [ "$(gate_identity_field "$load")" = stable ]; then facts=$((facts + 1)); fi
+  if [ "$cache" -ge "$STORE_MIN_CACHE" ]; then facts=$((facts + 1)); fi
+  if [ "$tunnels" -ge "$STORE_MIN_TUNNELS" ]; then facts=$((facts + 1)); fi
+  if [ "$lookups" -ge "$STORE_MIN_LOOKUPS" ]; then facts=$((facts + 1)); fi
+  if [ "$inbound" -ge "$STORE_MIN_INBOUND" ]; then facts=$((facts + 1)); fi
+  if [ "$first" -ge "$STORE_TABLE_FLOOR" ] \
+    && [ "$max" -ge "$((first + STORE_TABLE_GROWTH))" ]; then
+    facts=$((facts + 1))
+  fi
+  echo "$facts"
+}
+
+# Prints the store-independent gate's evidence fields from the state
+# line summarize recorded. Plan 595 section 13: the kind, the number of
+# facts that held, the identity fact, and the six numbers whose
+# thresholds the checker recomputes rather than trusts.
+print_store_gate() {
+  local state cache tunnels lookups inbound first max gate_seconds gate_line
+  local identity_load
+  read -r state cache tunnels lookups inbound first max gate_seconds gate_line identity_load <<<"$STORE_GATE"
+  printf 'integration_gate_kind=store-independent\n'
+  printf 'gate_facts=%s\n' \
+    "$(store_gate_facts "$cache" "$tunnels" "$lookups" "$inbound" "$first" "$max" "$identity_load")"
+  printf 'gate_identity=%s\n' "$(gate_identity_field "$identity_load")"
+  printf 'gate_cache=%s\n' "$cache"
+  printf 'gate_tunnels=%s\n' "$tunnels"
+  printf 'gate_lookups=%s\n' "$lookups"
+  printf 'gate_inbound=%s\n' "$inbound"
+  printf 'gate_table_first=%s\n' "$first"
+  printf 'gate_table_max=%s\n' "$max"
+  printf 'gate_seconds=%s\n' "$gate_seconds"
+}
+
+# Prints the store-independent gate facts from one sanitized log as
+#
+#   state cache tunnels lookups inbound first max gate_seconds gate_line
+#
+# Plan 595 section 4.1: every fact is read after the post-load baseline
+# line and inside the budget that line starts, on the log's own ISO-8601
+# timestamps, so a summary reproduces the live gate instead of trusting
+# the driver's clock. `state` is held, idle, expired, missing, or
+# no-baseline; `gate_line` is the line at which every log fact held, so
+# the accept bound stays the gate-to-shutdown interval.
+store_gate_state() {
+  local log="$1"
+  awk -v baseline_message="$POST_LOAD_MESSAGE" \
+    -v tunnel_message='exploratory tunnel installed' \
+    -v lookup_message='exploratory DatabaseLookup sent' \
+    -v tick_message="$TICK_MESSAGE" \
+    -v inbound_message="$INBOUND_MESSAGE" \
+    -v min_tunnels="$STORE_MIN_TUNNELS" \
+    -v min_lookups="$STORE_MIN_LOOKUPS" \
+    -v min_inbound="$STORE_MIN_INBOUND" \
+    -v table_floor="$STORE_TABLE_FLOOR" \
+    -v table_growth="$STORE_TABLE_GROWTH" \
+    -v budget="$GATE_DEADLINE_SECONDS" \
+    -v idle="$EXPLORATION_IDLE_SECONDS" '
+    function civil_days(y, m, d,   era, yoe, doy, doe) {
+      y -= (m <= 2)
+      era = int(y / 400)
+      yoe = y - era * 400
+      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      return era * 146097 + doe - 719468
+    }
+    function iso_epoch(ts,   y, m, d) {
+      if (length(ts) < 19 || substr(ts, 11, 1) != "T") { return -1 }
+      y = substr(ts, 1, 4) + 0
+      m = substr(ts, 6, 2) + 0
+      d = substr(ts, 9, 2) + 0
+      return civil_days(y, m, d) * 86400 + (substr(ts, 12, 2) + 0) * 3600 + \
+        (substr(ts, 15, 2) + 0) * 60 + (substr(ts, 18, 2) + 0)
+    }
+    {
+      now = iso_epoch($1)
+      if (now > horizon) { horizon = now }
+      if (identity_line == 0 && index($0, "router identity loaded") > 0) {
+        identity_line = NR
+      }
+      if (!seen && now >= 0 && index($0, baseline_message) > 0) {
+        seen = 1
+        base = now
+        base_line = NR
+        for (i = 1; i <= NF; i++) {
+          if (index($i, "post_load_cache_count=") == 1) {
+            cache = substr($i, length("post_load_cache_count=") + 1) + 0
+          }
+        }
+        next
+      }
+      if (!seen || now < base || now > base + budget) { next }
+      if (index($0, tunnel_message) > 0) {
+        tunnels++
+        if (tunnels == min_tunnels) { tunnel_at = now; tunnel_line = NR }
+      }
+      if (index($0, lookup_message) > 0) {
+        lookups++
+        last_lookup = now
+        if (lookups == min_lookups) { lookup_at = now; lookup_line = NR }
+      }
+      if (index($0, inbound_message) > 0 && index($0, "direction=inbound") > 0) {
+        inbound++
+        if (inbound == min_inbound) { inbound_at = now; inbound_line = NR }
+      }
+      if (index($0, tick_message) > 0) {
+        length_here = -1
+        for (i = 1; i <= NF; i++) {
+          if (index($i, "routing_table_len=") == 1) {
+            length_here = substr($i, length("routing_table_len=") + 1) + 0
+          }
+        }
+        if (length_here >= 0) {
+          if (!ticked) { first = length_here; ticked = 1 }
+          if (length_here > max) { max = length_here }
+          if (length_here >= first + table_growth && growth_at == 0) {
+            growth_at = now
+            growth_line = NR
+          }
+        }
+      }
+    }
+    END {
+      if (!seen) { print "no-baseline 0 0 0 0 0 0 -1 0 none"; exit }
+      held = tunnels >= min_tunnels && lookups >= min_lookups && inbound >= min_inbound
+      held = held && ticked && first >= table_floor && growth_at > 0
+      # Section 4.1 fact 1 has two parts: the process logged the identity
+      # before the post-load baseline, and its file was not rewritten.
+      if (identity_line == 0) { load = "none" }
+      else if (identity_line < base_line) { load = "before" }
+      else { load = "after" }
+      held = held && load == "before"
+      gate = 0
+      gline = 0
+      if (held) {
+        gate = tunnel_at
+        gline = tunnel_line
+        if (lookup_at > gate) { gate = lookup_at }
+        if (inbound_at > gate) { gate = inbound_at }
+        if (growth_at > gate) { gate = growth_at }
+        if (lookup_line > gline) { gline = lookup_line }
+        if (inbound_line > gline) { gline = inbound_line }
+        if (growth_line > gline) { gline = growth_line }
+        gate_seconds = gate - base
+      }
+      if (last_lookup == 0) { last_lookup = base }
+      cap = base + budget
+      if (horizon < cap) { cap = horizon }
+      if (held && gate < cap) { cap = gate }
+      if (last_lookup + idle <= cap) { state = "idle" }
+      else if (held) { state = "held" }
+      else if (horizon > base + budget) { state = "expired" }
+      else { state = "missing" }
+      printf "%s %d %d %d %d %d %d %d %d %s\n", state, cache, tunnels, lookups, \
+        inbound, first, max, (held ? gate_seconds : -1), (held ? gline : 0), load
+    }
+  ' "$log"
+}
+
 # Prints the shared window fields and exits 3 with a blocked outcome. A
 # blocked window is a real result, not a driver defect: Plan 592 section
 # 15 records it as blocked-no-unsolicited-build (or the matching name).
@@ -284,7 +512,17 @@ blocked_out() {
   printf 'transport=ntcp2\n'
   printf 'window=after-integration\n'
   printf 'integration_gate=1\n'
-  printf 'bandwidth_letter=%s\n' "$letter"
+  # Plan 595 section 2: the letter is recorded only beside the
+  # observed classed install, and the install's failure stays with
+  # its own corrective, so a store window that published a
+  # classless record carries no letter at all.
+  if [ "$GATE_POLICY" = "store-independent" ]; then
+    print_store_gate
+  fi
+  if [ "$GATE_POLICY" = "floodfill-growth" ] \
+    || [ "$CLASS_INSTALL" -eq 1 ]; then
+    printf 'bandwidth_letter=%s\n' "$letter"
+  fi
   printf 'bandwidth_bottleneck_kib=%s\n' "$BOTTLENECK_KIB"
   printf 'bandwidth_share_percent=%s\n' "$BANDWIDTH_SHARE_PERCENT"
   printf 'public_ntcp2_class_install=%s\n' "$CLASS_INSTALL"
@@ -320,21 +558,43 @@ summarize() {
   baseline="$(field_value "$clean" post_load_cache_count)"
   [[ "$baseline" =~ ^[0-9]+$ ]] || fail "baseline-missing"
 
-  # Plan 589 section 4: the early stops still govern the run. Zero new
-  # floodfills is exploration-not-growing; under three at the thirty
-  # minute budget is exploration-slow, which 589 records as a blocked
-  # close. The detector must also have sent a lookup by then.
-  grep -q 'exploratory tunnel installed' "$clean" || fail "not-integrating"
-  grep -q 'exploratory DatabaseLookup sent' "$clean" || fail "not-integrating"
-  local growth distinct
-  growth="$(growth_count "$clean")"
-  distinct="$(prefixes_on "$clean" "$GROWTH_MESSAGE" | sort -u | grep -c . || true)"
-  [ "$growth" -eq "$distinct" ] || fail "growth-not-attributable"
-  if [ "$growth" -lt 3 ]; then
-    if [ "$growth" -eq 0 ]; then
-      fail "exploration-not-growing"
+  # Plan 589 section 4 governs the growth policy, which stays the
+  # default so Plan 592's lane stays reproducible. Plan 595 section
+  # 4.1 replaces the predicate for the store-independent policy: the
+  # six facts inside the thirty-minute budget, the exploration-idle
+  # stop, and the budget itself, none of which reads the store's
+  # floodfill novelty.
+  if [ "$GATE_POLICY" = "floodfill-growth" ]; then
+    grep -q 'exploratory tunnel installed' "$clean" || fail "not-integrating"
+    grep -q 'exploratory DatabaseLookup sent' "$clean" || fail "not-integrating"
+    local growth distinct
+    growth="$(growth_count "$clean")"
+    distinct="$(prefixes_on "$clean" "$GROWTH_MESSAGE" | sort -u | grep -c . || true)"
+    [ "$growth" -eq "$distinct" ] || fail "growth-not-attributable"
+    if [ "$growth" -lt 3 ]; then
+      if [ "$growth" -eq 0 ]; then
+        fail "exploration-not-growing"
+      fi
+      fail "exploration-slow"
     fi
-    fail "exploration-slow"
+  else
+    STORE_GATE="$(store_gate_state "$clean")"
+    [ -n "$STORE_GATE" ] || fail "integration-not-established"
+    local store_state
+    read -r store_state _ <<<"$STORE_GATE"
+    case "$store_state" in
+      held) ;;
+      idle) fail "exploration-idle" ;;
+      *) fail "integration-not-established" ;;
+    esac
+    # Fact 1 is a file fact, and section 14 makes a replaced input
+    # a stop rather than a blocked close: a gate read from a minted
+    # identity is not the gate this plan describes.
+    case "$(identity_state)" in
+      stable) ;;
+      minted) fail "the identity file was replaced while the window was running" ;;
+      *) fail "the identity file's modification time was never recorded" ;;
+    esac
   fi
 
   grep -qx "$SHUTDOWN_LINE" "$clean" || fail "no clean shutdown"
@@ -342,9 +602,20 @@ summarize() {
   local letter
   letter="$(class_letter "$BOTTLENECK_KIB" "$BANDWIDTH_SHARE_PERCENT")"
 
+  # The accept bound is the gate-to-shutdown interval in either
+  # policy: the growth gate is the later of its tunnel install and its
+  # growth tick, and the store gate is the line at which its six facts
+  # held, so neither counts a build that arrived before integration.
   local gate shutdown
-  gate="$(gate_lineno "$clean")"
-  [ -n "$gate" ] || fail "not-integrating"
+  if [ "$GATE_POLICY" = "store-independent" ]; then
+    read -r _ _ _ _ _ _ _ _ gate _ <<<"$STORE_GATE"
+    if [ -z "$gate" ] || [ "$gate" -le 0 ]; then
+      fail "integration-not-established"
+    fi
+  else
+    gate="$(gate_lineno "$clean")"
+    [ -n "$gate" ] || fail "not-integrating"
+  fi
   shutdown="$(shutdown_lineno "$clean")"
 
   # Plan 592 section 4.2 is about the record the run publishes. The
@@ -381,8 +652,18 @@ summarize() {
   printf 'creator_prefix=%s\n' "$creator"
   printf 'peer_scope=%s\n' "$(peer_scope)"
   printf 'integration_gate=1\n'
+  if [ "$GATE_POLICY" = "store-independent" ]; then
+    print_store_gate
+  fi
   printf 'window=after-integration\n'
-  printf 'bandwidth_letter=%s\n' "$letter"
+  # Plan 595 section 13: a letter appears only with the observed
+  # classed install. A store window whose publication tick never
+  # installed the classed record published a classless record, and
+  # its rates imply no letter the run can claim.
+  if [ "$GATE_POLICY" = "floodfill-growth" ] \
+    || [ "$CLASS_INSTALL" -eq 1 ]; then
+    printf 'bandwidth_letter=%s\n' "$letter"
+  fi
   printf 'bandwidth_bottleneck_kib=%s\n' "$BOTTLENECK_KIB"
   printf 'bandwidth_share_percent=%s\n' "$BANDWIDTH_SHARE_PERCENT"
   printf 'public_ntcp2_class_install=%s\n' "$CLASS_INSTALL"
@@ -449,6 +730,10 @@ preflight() {
   [ -x "$BINARY" ] || fail "the router binary is missing: $BINARY"
   grep -qE '^[[:space:]]*data_dir[[:space:]]*=' "$TRIAL" \
     || fail "the trial file names no data directory"
+  # Plan 595 section 4.1 fact 1: record the identity file's
+  # modification time before launch, so the gate can tell a loaded
+  # identity from a minted one, then never overwrite the recording.
+  IDENTITY_MTIME="$(mtime_seconds "$DATA_DIR/router.identity")"
   [ -n "$RUN_DIR" ] || RUN_DIR="$(mktemp -d)"
   mkdir -p "$RUN_DIR"
 }
@@ -511,6 +796,42 @@ run_window() {
       fail "the router exited before the integration gate"
     fi
     local elapsed=$((SECONDS - phase))
+    # Plan 595 section 4.1 governs the store-independent policy:
+    # every fact, the budget, and the exploration-idle stop are read
+    # from the log, so the summary reaches the same state from the
+    # same lines instead of trusting this clock.
+    if [ "$GATE_POLICY" = "store-independent" ]; then
+      STORE_GATE="$(store_gate_state "$log.clean")"
+      local state cache tunnels lookups inbound first max held_seconds gate_line
+      local identity_load
+      read -r state cache tunnels lookups inbound first max held_seconds gate_line identity_load <<<"$STORE_GATE"
+      if [ "$state" = "idle" ]; then
+        stop_now "$pid" || true
+        fail "exploration-idle"
+      fi
+      if [ "$state" = "expired" ]; then
+        stop_now "$pid" || true
+        fail "integration-not-established"
+      fi
+      if [ "$state" = "held" ]; then
+        if [ "$(gate_identity_field "$identity_load")" != stable ]; then
+          stop_now "$pid" || true
+          fail "the identity file was replaced while the window was running"
+        fi
+        gate=1
+        gate_seconds=$((SECONDS - phase))
+        break
+      fi
+      if [ "$elapsed" -ge $((GATE_DEADLINE_SECONDS + 300)) ]; then
+        stop_now "$pid" || true
+        fail "the gate budget passed with no log progress"
+      fi
+      if [ "$elapsed" -gt 0 ] && [ $((elapsed % 60)) -eq 0 ]; then
+        echo "gate: elapsed=$elapsed cache=$cache tunnels=$tunnels lookups=$lookups inbound=$inbound table=$max" >&2
+      fi
+      sleep 5
+      continue
+    fi
     if [ "$elapsed" -ge 300 ]; then
       if ! grep -q 'exploratory tunnel installed' "$log.clean" \
         || ! grep -q 'exploratory DatabaseLookup sent' "$log.clean"; then
@@ -598,11 +919,78 @@ router shutdown cleanly
 EOF
 }
 
+# Prints an ISO-8601 UTC timestamp the given number of seconds after
+# midnight on the store fixtures' day.
+store_stamp() {
+  local seconds="$1"
+  printf '2026-12-13T%02d:%02d:%02d.000000Z' \
+    $(( seconds / 3600 )) $(( (seconds / 60) % 60 )) $(( seconds % 60 ))
+}
+
+# Writes one store-independent window. The second argument moves every
+# fact except the lookups past the thirty-minute budget, so the same
+# function writes both a gate that held and a gate that held too late.
+# The lookups end at 00:25:40 either way, which keeps the late log
+# clear of the exploration-idle stop.
+write_store_logs() {
+  local dir="$1"
+  local late="${2:-0}"
+  local log="$dir/store-pass.log"
+  [ "$late" -eq 1 ] && log="$dir/store-late.log"
+  {
+    printf '2026-12-13T00:00:01.000000Z  INFO i2pr_daemon: router identity loaded router_prefix=2ec1012d\n'
+    printf '2026-12-13T00:00:02.000000Z  INFO i2pr_daemon::bootstrap: netdb cache loaded from disk cache_loaded_count=1043\n'
+    printf '2026-12-13T00:00:03.000000Z  INFO i2pr_daemon::bootstrap: netdb baseline captured after cache reload and reseed post_load_cache_count=1043\n'
+    local i
+    if [ "$late" -eq 0 ]; then
+      for i in 30 45 60 75 90; do
+        printf '%s  INFO i2pr_daemon: NTCP2 authenticated inbound link promoted direction="inbound" link_generation=%d peer_prefix=2ec1%04d\n' \
+          "$(store_stamp "$i")" "$(( 500 + i ))" "$i"
+      done
+      for i in 120 180 240; do
+        printf '%s  INFO i2pr_daemon::exploratory_build: exploratory tunnel installed tier="ntcp2-exploratory" tunnel_installed=1 exploratory_tunnel_count=%d\n' \
+          "$(store_stamp "$i")" "$(( i / 60 ))"
+      done
+      printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=41\n' "$(store_stamp 300)"
+    fi
+    for i in $(seq 1 60); do
+      printf '%s  INFO i2pr_daemon: exploratory DatabaseLookup sent exploratory_lookup_sent=true peer_hash_prefix=aaaa0001 search_key_prefix=bbbb%04d\n' \
+        "$(store_stamp $(( 360 + 20 * (i - 1) )))" "$i"
+    done
+    if [ "$late" -eq 1 ]; then
+      for i in 1920 1980 2040 2100 2160; do
+        printf '%s  INFO i2pr_daemon: NTCP2 authenticated inbound link promoted direction="inbound" link_generation=%d peer_prefix=2ec1%04d\n' \
+          "$(store_stamp "$i")" "$(( 500 + i / 60 ))" "$i"
+      done
+      for i in 2220 2280 2340; do
+        printf '%s  INFO i2pr_daemon::exploratory_build: exploratory tunnel installed tier="ntcp2-exploratory" tunnel_installed=1 exploratory_tunnel_count=%d\n' \
+          "$(store_stamp "$i")" "$(( (i - 2160) / 60 ))"
+      done
+      printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=41\n' "$(store_stamp 2400)"
+      printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=47\n' "$(store_stamp 2460)"
+    else
+      printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=47\n' "$(store_stamp 1620)"
+    fi
+    printf '2026-12-13T01:05:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed"\n'
+    printf '2026-12-13T01:10:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit build accepted tier="ntcp2-transit" direction="inbound" transport="ntcp2" build_accepted=1 peer_hash_prefix=258303d4\n'
+    printf '2026-12-13T01:11:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit tunnel data forwarded tier="ntcp2-transit" direction="inbound" transport="ntcp2" tunnel_data_forwarded=1 peer_hash_prefix=258303d4\n'
+    printf '2026-12-13T01:30:00.000000Z  INFO i2pr_daemon: netdb store count at shutdown integration_store_count=1201\n'
+    printf 'router shutdown cleanly\n'
+  } >"$log"
+}
+
 self_test() {
   local dir
   dir="$(mktemp -d)"
   trap 'rm -rf "$dir"' RETURN
   write_logs "$dir"
+  write_store_logs "$dir"
+  write_store_logs "$dir" 1
+  # A fixture identity file stands in for the data directory's, so the
+  # identity fact stays a real file fact in the self-test too.
+  : >"$dir/router.identity"
+  DATA_DIR="$dir"
+  IDENTITY_MTIME="$(mtime_seconds "$dir/router.identity")"
   CREATOR_PUBLIC=1
 
   must_pass() {
@@ -741,6 +1129,108 @@ self_test() {
 
   head -n -1 "$dir/pass.log" >"$dir/no-shutdown.log"
   must_fail "a missing clean shutdown" "$dir/no-shutdown.log" "no clean shutdown"
+
+  # Plan 595 section 10: the store-independent gate. The pass fixture
+  # carries no floodfill growth at all, so it answers the third bullet
+  # too: the growth predicate is no longer this plan's gate.
+  GATE_POLICY=store-independent
+  out="$(must_pass "the store gate" "$dir/store-pass.log")"
+  printf '%s\n' "$out" | grep -qx 'integration_gate_kind=store-independent' \
+    || fail "self-test: the store gate must record its kind"
+  printf '%s\n' "$out" | grep -qx 'gate_facts=6' \
+    || fail "self-test: the store gate must record six facts"
+  printf '%s\n' "$out" | grep -qx 'gate_identity=stable' \
+    || fail "self-test: the store gate must record a loaded identity"
+  printf '%s\n' "$out" | grep -qx 'gate_cache=1043' \
+    || fail "self-test: the store gate must record the baseline count"
+  printf '%s\n' "$out" | grep -qx 'gate_tunnels=3' \
+    || fail "self-test: the store gate must count the tunnel installs"
+  printf '%s\n' "$out" | grep -qx 'gate_lookups=60' \
+    || fail "self-test: the store gate must count the lookups"
+  printf '%s\n' "$out" | grep -qx 'gate_inbound=5' \
+    || fail "self-test: the store gate must count the inbound promotions"
+  printf '%s\n' "$out" | grep -qx 'gate_table_first=41' \
+    || fail "self-test: the store gate must record the first table length"
+  printf '%s\n' "$out" | grep -qx 'gate_table_max=47' \
+    || fail "self-test: the store gate must record the table maximum"
+  printf '%s\n' "$out" | grep -qx 'gate_seconds=1617' \
+    || fail "self-test: the store gate must record when it held"
+  printf '%s\n' "$out" | grep -qx 'bandwidth_letter=N' \
+    || fail "self-test: a store window that installed the class keeps its letter"
+
+  # Plan 595 section 2: a classless publication tick carries no
+  # letter, whatever the enforced rates imply.
+  grep -v "$INSTALL_MESSAGE" "$dir/store-pass.log" >"$dir/store-classless.log"
+  out="$(must_pass "a store gate without the classed install" "$dir/store-classless.log")"
+  if printf '%s\n' "$out" | grep -q '^bandwidth_letter='; then
+    fail "self-test: a classless store window must carry no letter"
+  fi
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=0' \
+    || fail "self-test: the classless store window must record the missing install"
+
+  # Plan 595 section 8: a store window that accepts and forwards
+  # nothing is its own blocked name, and the blocked file still
+  # records the gate and its six facts.
+  grep -v "$FORWARD_MESSAGE" "$dir/store-pass.log" >"$dir/store-no-forward.log"
+  local blocked_status
+  set +e
+  out="$( summarize "$dir/store-no-forward.log" 2>&1 )"
+  blocked_status=$?
+  set -e
+  [ "$blocked_status" -eq 3 ] \
+    || fail "self-test: a store accept without a forward must be blocked"
+  printf '%s\n' "$out" | grep -qx 'blocked=no-tunnel-data' \
+    || fail "self-test: a store accept without a forward must be no-tunnel-data"
+  printf '%s\n' "$out" | grep -qx 'gate_facts=6' \
+    || fail "self-test: a blocked store window must record its six facts"
+  printf '%s\n' "$out" | grep -qx 'integration_gate_kind=store-independent' \
+    || fail "self-test: a blocked store window must record its kind"
+
+  # A growth line does not answer for a missing fact: the sixth fact
+  # is the inbound promotion, so this log has growth but no gate.
+  awk -v growth="$(printf '%s  INFO i2pr_daemon::bootstrap: new floodfill RouterInfo stored after post-load baseline floodfill_prefix=aaaa0001 new_floodfills=1 baseline_excluded=1' "$(store_stamp 200)")" '
+      { print }
+      /baseline captured/ { print growth }
+    ' "$dir/store-pass.log" \
+    | grep -v "$INBOUND_MESSAGE" >"$dir/store-growth.log"
+  must_fail "a growth line with no sixth fact" "$dir/store-growth.log" \
+    "integration-not-established"
+
+  # The first tick after the baseline is the reference, so a table that
+  # never grows five above it never holds the gate.
+  grep -v 'routing_table_len=47' "$dir/store-pass.log" >"$dir/store-flat.log"
+  must_fail "a table that never grows" "$dir/store-flat.log" \
+    "integration-not-established"
+
+  # Ten consecutive lookup-free minutes after the baseline stop the run
+  # before the budget can expire.
+  awk '/exploratory DatabaseLookup sent/ { n++; if (n > 10) { next } } { print }' \
+    "$dir/store-pass.log" >"$dir/store-idle.log"
+  must_fail "a lookup-free ten minutes" "$dir/store-idle.log" "exploration-idle"
+
+  # Every fact holding after the budget is an absent gate at the budget.
+  must_fail "a gate that held after the budget" "$dir/store-late.log" \
+    "integration-not-established"
+
+  # Fact 1 has two parts: an unchanged identity file, and the load
+  # logged before the baseline. A log that names the identity after
+  # the baseline never observed the load.
+  awk '
+      /router identity loaded/ { next }
+      { print }
+      /baseline captured/ {
+        print "2026-12-13T00:00:04.000000Z  INFO i2pr_daemon: router identity loaded router_prefix=2ec1012d"
+      }
+    ' "$dir/store-pass.log" >"$dir/store-late-identity.log"
+  must_fail "an identity logged after the baseline" "$dir/store-late-identity.log" \
+    "integration-not-established"
+
+  # A minted identity is a replaced input, not a loaded one.
+  IDENTITY_MTIME=0
+  must_fail "a minted identity" "$dir/store-pass.log" \
+    "the identity file was replaced while the window was running"
+  IDENTITY_MTIME="$(mtime_seconds "$dir/router.identity")"
+  GATE_POLICY=floodfill-growth
 
   echo "self-test: ok"
 }

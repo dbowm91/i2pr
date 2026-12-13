@@ -1,6 +1,6 @@
 # Plan 595 — an unsolicited transit tunnel after a store-independent integration gate
 
-**Status:** ready — `registered-store-independent-integration-gate`.
+**Status:** in-progress — `in-progress-store-independent-gate-landed-live-window-pending`.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-13.
 **Depends on:** Plan 584 passed, so an inbound NTCP2 accept exists and it is not transit. Plan 589 passed, but its growth gate is superseded by this plan's gate and is not reused. Plan 590 passed, and its letter is deliberately not a requirement here. Plan 591 passed and is not a dependency. Plan 592 is blocked, and its closure is authoritative for the gate and for the classless record. Plan 593 and Plan 594 passed. Plan 588 stays blocked and its window is not repeated. Plan 435 stays blocked.
@@ -191,17 +191,21 @@ peer that saw a classless record still sees one.
 
 ## 10. Required tests
 
-- The driver's self-test passes a log whose six facts hold; fails a log with
-  floodfill growth but no sixth fact at the budget as `not-integrating`; passes a
-  log whose six facts hold with no floodfill growth; fails a log whose routing
+- The driver's self-test passes a log whose six facts hold, and that log carries
+  no floodfill growth at all; fails a log with floodfill growth but no sixth
+  fact at the budget as `integration-not-established`; fails a log whose routing
   table never grows above its first tick; stops a log with no exploratory lookup
   for 10 minutes as `exploration-idle`; fails a log whose facts hold only after
-  the budget.
+  the budget as `integration-not-established`; fails a log whose identity file
+  changed under the run; and blocks a store window that accepts a build and
+  forwards nothing as `no-tunnel-data`, with the six facts still recorded.
 - The checker's self-test passes a store-independent fixture; reads a missing
   `integration_gate_kind` as growth; keeps rejecting a growth fixture with no
   letter and with no observed classed install; rejects a store-independent
   fixture that claims a letter without the classed install; rejects a growth
-  fixture presented as this plan's.
+  fixture presented as this plan's; and rejects a store fixture whose recorded
+  count falls under a threshold, whose `gate_seconds` is outside the budget, or
+  whose `gate_identity` is minted.
 
 ## 11. Verification commands
 
@@ -227,9 +231,11 @@ store is the point, and that a quiet hour is a blocked result.
 `tunnel_data_forwarded=1`, `creator_prefix` an 8-character prefix,
 `peer_scope=public`, `integration_gate=1`,
 `integration_gate_kind=store-independent`, `gate_facts=6`,
-`participation_default=0`, `local_caps_f=0`, `second_router=0`,
-`published_lan_host=0`, `shutdown=1`. A `bandwidth_letter` appears only with
-`public_ntcp2_class_install=1`.
+`gate_identity=stable`, the recorded facts `gate_cache`, `gate_tunnels`,
+`gate_lookups`, `gate_inbound`, `gate_table_first`, `gate_table_max`, and
+`gate_seconds` (0 through 1800), `participation_default=0`,
+`local_caps_f=0`, `second_router=0`, `published_lan_host=0`, `shutdown=1`. A
+`bandwidth_letter` appears only with `public_ntcp2_class_install=1`.
 
 ## 14. Stop conditions
 
