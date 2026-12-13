@@ -1,6 +1,6 @@
 # Plan 592 — an unsolicited transit tunnel after the router has integrated
 
-**Status:** ready. Plans 584, 589, and 590 passed.
+**Status:** blocked — `blocked-exploration-slow`. The closure stands: the Plan 589 integration gate did not hold inside its thirty-minute budget, so no hour ran. Plans 584, 589, and 590 passed.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-11.
 **Depends on:** Plan 584 passed. Plan 589 passed, on the same data directory. Plan 590 passed, so the published record carries the bandwidth letter. Plan 588 stays blocked. Its closure is the window this plan does not repeat. Plan 577 is not a dependency. Plan 435 stays blocked.
