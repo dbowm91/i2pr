@@ -436,7 +436,7 @@ store_gate_state() {
       }
       if (index($0, lookup_message) > 0) {
         lookups++
-        last_lookup = now
+        look[lookups] = now
         if (lookups == min_lookups) { lookup_at = now; lookup_line = NR }
       }
       if (index($0, inbound_message) > 0 && index($0, "direction=inbound") > 0) {
@@ -483,11 +483,22 @@ store_gate_state() {
         if (growth_line > gline) { gline = growth_line }
         gate_seconds = gate - base
       }
-      if (last_lookup == 0) { last_lookup = base }
+      # Plan 595 section 4.1: the stop is ten consecutive
+      # lookup-free minutes, so the widest gap between consecutive
+      # lookups inside the window decides it, not only the gap that
+      # reaches the gate. A gap that resumed still stopped the run.
       cap = base + budget
       if (horizon < cap) { cap = horizon }
       if (held && gate < cap) { cap = gate }
-      if (last_lookup + idle <= cap) { state = "idle" }
+      page = base
+      idle_hit = 0
+      for (i = 1; i <= lookups; i++) {
+        if (look[i] > cap) { break }
+        if (look[i] - page >= idle) { idle_hit = 1 }
+        page = look[i]
+      }
+      if (cap - page >= idle) { idle_hit = 1 }
+      if (idle_hit) { state = "idle" }
       else if (held) { state = "held" }
       else if (horizon > base + budget) { state = "expired" }
       else { state = "missing" }
@@ -1224,6 +1235,21 @@ self_test() {
     ' "$dir/store-pass.log" >"$dir/store-late-identity.log"
   must_fail "an identity logged after the baseline" "$dir/store-late-identity.log" \
     "integration-not-established"
+
+  # The stop is a gap anywhere inside the window, not only the one that
+  # reaches the gate: these sixty lookups straddle a ten-minute gap and
+  # every other fact still holds, so the log is not a slow gate.
+  awk '
+      /exploratory DatabaseLookup sent/ {
+        n++
+        seconds = (n <= 20) ? 60 + 10 * (n - 1) : 660 + 10 * (n - 1)
+        printf "2026-12-13T%02d:%02d:%02d.000000Z  INFO i2pr_daemon: exploratory DatabaseLookup sent exploratory_lookup_sent=true peer_hash_prefix=aaaa%04d\n", \
+          int(seconds / 3600), int(seconds / 60) % 60, seconds % 60, n
+        next
+      }
+      { print }
+    ' "$dir/store-pass.log" >"$dir/store-gap.log"
+  must_fail "a lookup gap that resumed" "$dir/store-gap.log" "exploration-idle"
 
   # A minted identity is a replaced input, not a loaded one.
   IDENTITY_MTIME=0
