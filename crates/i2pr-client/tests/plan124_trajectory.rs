@@ -17,8 +17,8 @@
 use i2pr_client::{
     DestinationConfig, DestinationDispatcher, DestinationIdentity, DestinationOutboundRole,
     DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool, EciesSessionConfig,
-    EciesSessionManager, InboundDispatchOutcome, OutboundRequest, build_signed_lease_set2,
-    compose_outbound_delivery,
+    EciesSessionManager, InboundDispatchOutcome, OutboundDeliveryPlan, OutboundRequest,
+    build_signed_lease_set2_classical, compose_outbound_delivery,
 };
 use i2pr_netdb::{
     DestinationHash, LeaseSet2Store as NetDbLeaseSet2Store, LeaseSet2ValidationContext,
@@ -144,7 +144,7 @@ fn build_signed_ls2(identity: &DestinationIdentity, leases_seed: u64) -> i2pr_pr
     )
     .expect("outbound");
     let leases = pool.inbound_lease_sources(NOW_SECONDS as u64);
-    build_signed_lease_set2(identity, &leases, NOW_SECONDS).expect("ls2")
+    build_signed_lease_set2_classical(identity, &leases, NOW_SECONDS).expect("ls2")
 }
 
 struct LocalPair {
@@ -312,15 +312,62 @@ fn run_inbound_tunnel_chain(
         message: Box::new(inner_i2np),
     };
     let mut rng = ChaCha8Rng::seed_from_u64(0xDEAD_BEEF);
-    let ibgw_out = ibgw
-        .process(&gateway_msg, &mut rng, 0)
-        .expect("ibgw process");
-    let in_p_cell = inbound_participant
-        .process(&hop_router_hash(B_SEED, 1), &ibgw_out.cell, 0)
-        .expect("inbound participant forward");
-    endpoint
-        .process(&hop_router_hash(B_SEED, 2), &in_p_cell, 0)
-        .expect("endpoint process")
+    let cells = ibgw
+        .process_cells(&gateway_msg, &mut rng, 0)
+        .expect("ibgw multi-cell forward");
+    let mut recovered = None;
+    for cell in cells {
+        let forwarded = inbound_participant
+            .process(&hop_router_hash(B_SEED, 1), &cell.cell, 0)
+            .expect("inbound participant forward");
+        if let Some(message) = endpoint
+            .process(&hop_router_hash(B_SEED, 2), &forwarded, 0)
+            .expect("local endpoint process")
+        {
+            assert!(
+                recovered.is_none(),
+                "the reassembler must complete exactly once per delivery"
+            );
+            recovered = Some(message);
+        }
+    }
+    recovered
+}
+
+fn deliver_plan_to_b(
+    pair_b: &mut LocalPair,
+    outbound_role: &DestinationOutboundRole,
+    plan: &OutboundDeliveryPlan,
+    outbound_rng_seed: u64,
+) -> Vec<u8> {
+    let outbound_hops = outbound_role.role().established().hops();
+    let mut rng = ChaCha8Rng::seed_from_u64(outbound_rng_seed);
+    let actions = run_outbound_tunnel_chain(
+        outbound_role.role(),
+        &outbound_hops[0],
+        &outbound_hops[1],
+        &plan.cells,
+        &mut rng,
+    );
+    assert_eq!(actions.len(), 1, "the OBEP must emit one delivery action");
+    let action = &actions[0];
+    assert_eq!(
+        action.tunnel_id.expect("tunnel id").get(),
+        plan.selected_lease.tunnel_id
+    );
+    assert_eq!(
+        action.target_router,
+        plan.selected_lease.gateway_router_hash
+    );
+    let recovered_message_bytes = run_inbound_tunnel_chain(
+        &pair_b.inbound_role,
+        &mut pair_b.inbound_participant,
+        &mut pair_b.endpoint,
+        action,
+    )
+    .expect("endpoint recovered message");
+    assert_eq!(recovered_message_bytes, plan.garlic_i2np_bytes);
+    recovered_message_bytes
 }
 
 fn populated_routing(identity_b: &DestinationIdentity) -> (DestinationRouting, DestinationHash) {
@@ -357,6 +404,22 @@ fn dispatch_garlic_to_destination(
         now_seconds,
         envelope,
         &mut NetDbLeaseSet2Store::default(),
+    )
+}
+
+fn dispatch_garlic_at_b(
+    pair_b: &mut LocalPair,
+    local_id: i2pr_client::DestinationId,
+    envelope: &I2npMessage,
+) -> InboundDispatchOutcome {
+    dispatch_garlic_to_destination(
+        &mut pair_b.dispatcher,
+        &mut pair_b.session,
+        local_id,
+        pair_b.identity.static_secret_bytes(),
+        &pair_b.identity.static_public_bytes(),
+        NOW_SECONDS,
+        envelope,
     )
 }
 
@@ -473,10 +536,11 @@ fn plan_124_phase_a_b_compose_emits_garlic_through_obep() {
 fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
     let pair_a = build_local_pair(A_SEED);
     let mut pair_b = build_local_pair(B_SEED);
-    let identity_a = pair_a.identity;
-    let identity_b = pair_b.identity;
+    let identity_a = &pair_a.identity;
+    let identity_b = &pair_b.identity;
+    let identity_b_id = identity_b.id();
 
-    let (routing, remote_hash) = populated_routing(&identity_b);
+    let (routing, remote_hash) = populated_routing(identity_b);
 
     let outbound_material = outbound_established_with_obep(A_SEED);
     let outbound_tunnel = EstablishedTunnel::new(
@@ -514,37 +578,8 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
     )
     .expect("compose_outbound_delivery");
 
-    // OBEP delivery target router and tunnel id must equal the selected lease.
-    let outbound_hops = outbound_role.role().established().hops();
-    let mut rng = ChaCha8Rng::seed_from_u64(0x00C0_FFEE_0001);
-    let actions = run_outbound_tunnel_chain(
-        outbound_role.role(),
-        &outbound_hops[0],
-        &outbound_hops[1],
-        &plan.cells,
-        &mut rng,
-    );
-    assert_eq!(actions.len(), 1);
-    let action = &actions[0];
-    let target_tunnel = action.tunnel_id.expect("tunnel id");
-    assert_eq!(target_tunnel.get(), plan.selected_lease.tunnel_id);
-    assert_eq!(
-        action.target_router,
-        plan.selected_lease.gateway_router_hash
-    );
-    // OBEP recovered bytes match the encoded Garlic carrier exactly.
-    assert_eq!(action.message, plan.garlic_i2np_bytes);
-
-    // B's local endpoint recovers the standard I2NP Garlic bytes; they
-    // must still equal the A-side carrier.
-    let recovered_message_bytes = run_inbound_tunnel_chain(
-        &pair_b.inbound_role,
-        &mut pair_b.inbound_participant,
-        &mut pair_b.endpoint,
-        action,
-    )
-    .expect("endpoint recovered message");
-    assert_eq!(recovered_message_bytes, plan.garlic_i2np_bytes);
+    let recovered_message_bytes =
+        deliver_plan_to_b(&mut pair_b, &outbound_role, &plan, 0x00C0_FFEE_0001);
 
     let recovered_envelope =
         I2npMessage::decode_standard(&recovered_message_bytes, MAX_I2NP_PAYLOAD_SIZE)
@@ -554,16 +589,7 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         other => panic!("recovered envelope must be Garlic, got {other:?}"),
     }
 
-    // B's DestinationDispatcher accepts the recovered Garlic envelope.
-    let outcome = dispatch_garlic_to_destination(
-        &mut pair_b.dispatcher,
-        &mut pair_b.session,
-        identity_b.id(),
-        identity_b.static_secret_bytes(),
-        &identity_b.static_public_bytes(),
-        NOW_SECONDS,
-        &recovered_envelope,
-    );
+    let outcome = dispatch_garlic_at_b(&mut pair_b, identity_b_id, &recovered_envelope);
     match outcome {
         InboundDispatchOutcome::NewSessionProcessed { clove_count, .. } => {
             assert!(
@@ -576,9 +602,14 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         }
         other => panic!("unexpected dispatch outcome: {other:?}"),
     }
+
+    assert!(
+        !plan.application_deferred,
+        "Plan-124 classical trajectories must not defer the streaming clove"
+    );
     let payload = pair_b
         .dispatcher
-        .pop_payload(identity_b.id())
+        .pop_payload(identity_b_id)
         .expect("B application queue must contain the recovered payload");
     // The queued Garlic Clove bytes are now an i2np
     // 9-byte short-transport Data envelope whose body is the

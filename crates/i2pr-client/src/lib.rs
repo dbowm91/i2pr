@@ -88,7 +88,8 @@ pub use lease_selection::{
 pub use leaseset::{
     ClientOwnedLeaseSet, ClientRefreshCause, LEASE_SET2_SIGNATURE_DOMAIN, LeaseRequest,
     LeaseRequestLease, LeaseSetDecision, LeaseSetError, LeaseSetLifecycle, LeaseSetRotationCause,
-    LeaseSetSummary, LocalLeaseSet, build_signed_lease_set2, encoded_hash,
+    LeaseSetSummary, LocalLeaseSet, build_signed_lease_set2, build_signed_lease_set2_classical,
+    encoded_hash,
 };
 pub use message::{
     BoundedPayloadQueue, DestinationPayload, MAX_DESTINATION_PAYLOAD_BYTES, PayloadError,
