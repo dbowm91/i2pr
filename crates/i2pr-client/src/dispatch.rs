@@ -534,9 +534,9 @@ impl DestinationDispatcher {
                     ) {
                         Ok(message) => message,
                         Err(error) => {
-                            return InboundDispatchOutcome::Rejected(
-                                InboundDispatchError::Codec(error.into()),
-                            );
+                            return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
+                                error.into(),
+                            ));
                         }
                     };
                     session.accept_new_session_reply(

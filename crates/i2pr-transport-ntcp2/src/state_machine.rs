@@ -325,11 +325,7 @@ fn responder_after_session_request(
         (transcript, Some(encap_plain), plain)
     } else {
         let (transcript, plain) = transcript
-            .accept_session_request(
-                initiator_ephemeral,
-                shared,
-                request.encrypted_options(),
-            )
+            .accept_session_request(initiator_ephemeral, shared, request.encrypted_options())
             .map_err(map_crypto)?;
         (transcript, None, plain)
     };
@@ -745,16 +741,10 @@ impl InitiatorState {
                     .map_err(HandshakeError::from)?;
                 let (transcript, request, hybrid_kem) = if common.profile.outbound_hybrid {
                     let mut rng = OsRng;
-                    let kem_keypair = generate_mlkem768(&mut rng).map_err(|_| {
-                        HandshakeError::LocalPolicyDenied
-                    })?;
+                    let kem_keypair = generate_mlkem768(&mut rng)
+                        .map_err(|_| HandshakeError::LocalPolicyDenied)?;
                     let (transcript, encap_section, encrypted_options) = transcript
-                        .session_request_hybrid(
-                            ephemeral,
-                            shared,
-                            &kem_keypair,
-                            &options.encode(),
-                        )
+                        .session_request_hybrid(ephemeral, shared, &kem_keypair, &options.encode())
                         .map_err(map_crypto)?;
                     ephemeral.mark_hybrid();
                     let encrypted_ephemeral = obfuscation.encrypt(&ephemeral);
@@ -800,7 +790,9 @@ impl InitiatorState {
                     next,
                     vec![
                         HandshakeAction::Write(request_bytes),
-                        HandshakeAction::ReadExact { length: read_created },
+                        HandshakeAction::ReadExact {
+                            length: read_created,
+                        },
                     ],
                 ))
             }
@@ -828,7 +820,10 @@ impl InitiatorState {
                 let created = if hybrid {
                     SessionCreated::decode_hybrid(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?
                 } else {
-                    SessionCreated::decode_classical(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?
+                    SessionCreated::decode_classical(
+                        &bytes,
+                        constants::MAX_HANDSHAKE_MESSAGE_LENGTH,
+                    )?
                 };
                 let encrypted_ephemeral =
                     PublicKeyBytes::from_bytes_for_test(*created.encrypted_ephemeral());
@@ -1116,7 +1111,6 @@ impl ResponderState {
         network_id: u8,
         skew: ClockSkewPolicy,
     ) -> Result<Self, HandshakeError> {
-        let local_static_public = public_key(&local_static)?;
         Self::with_profile(
             local_static,
             ephemeral,

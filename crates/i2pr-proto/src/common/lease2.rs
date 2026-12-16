@@ -1537,22 +1537,26 @@ mod tests {
     #[test]
     fn hybrid_type6_is_preferred_and_type6_only_is_usable() {
         fn with_keys(keys: Vec<LeaseSet2EncryptionKey>) -> LeaseSet2 {
-            let header = LeaseSet2Header::new(
-                ed_destination(),
-                1_000,
-                600,
-                LeaseSet2Flags::from_raw(0),
+            let header =
+                LeaseSet2Header::new(ed_destination(), 1_000, 600, LeaseSet2Flags::from_raw(0))
+                    .unwrap();
+            let placeholder = crate::SignatureValue::new(
+                crate::SigningKeyType::EdDsaSha512Ed25519,
+                vec![0u8; 64],
             )
             .unwrap();
-            let placeholder =
-                crate::SignatureValue::new(crate::SigningKeyType::EdDsaSha512Ed25519, vec![0u8; 64])
-                    .unwrap();
-            LeaseSet2::new(header, Mapping::empty(), keys, vec![build_lease2()], placeholder)
-                .unwrap()
+            LeaseSet2::new(
+                header,
+                Mapping::empty(),
+                keys,
+                vec![build_lease2()],
+                placeholder,
+            )
+            .unwrap()
         }
         let static_key = vec![0x55_u8; 32];
-        let type6 = LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, static_key.clone())
-            .unwrap();
+        let type6 =
+            LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, static_key.clone()).unwrap();
         let type4 = LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, static_key).unwrap();
         assert_eq!(
             with_keys(vec![type6.clone()])
@@ -1569,7 +1573,10 @@ mod tests {
             CryptoKeyType::MlKem768X25519
         );
         assert_eq!(
-            with_keys(vec![type4]).usable_x25519_key().expect("type 4").key_type(),
+            with_keys(vec![type4])
+                .usable_x25519_key()
+                .expect("type 4")
+                .key_type(),
             CryptoKeyType::X25519
         );
         assert!(matches!(

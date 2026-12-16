@@ -175,6 +175,7 @@ mod tests {
             public_bind: false,
             public_dial: false,
             publish_bound_address: false,
+            pq_hybrid_enabled: false,
             connect_timeout: std::time::Duration::from_millis(5_000),
             handshake_timeout: std::time::Duration::from_millis(30_000),
             read_idle_timeout: std::time::Duration::from_millis(120_000),

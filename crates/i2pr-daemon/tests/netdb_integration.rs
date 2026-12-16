@@ -72,6 +72,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
                 public_bind: false,
                 public_dial: false,
                 publish_bound_address: false,
+                pq_hybrid_enabled: false,
                 connect_timeout: std::time::Duration::from_millis(1000),
                 handshake_timeout: std::time::Duration::from_millis(1000),
                 read_idle_timeout: std::time::Duration::from_millis(1000),

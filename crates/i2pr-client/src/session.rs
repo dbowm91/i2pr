@@ -24,13 +24,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use i2pr_crypto::{
     BoundNewSessionMessage, BoundNewSessionSender, EciesError, EciesTagSet, EciesTagSetEntry,
     ExistingSessionMessage, HybridBoundNewSessionMessage, HybridBoundNewSessionSender,
-    HybridNewSessionReplyMessage, HybridNewSessionResponder, NewSessionReplyMessage,
-    MAX_NEW_SESSION_CIPHERTEXT, NewSessionResponder, REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH,
-    X25519_KEY_LENGTH,
-    hybrid_new_session_candidate, open_bound_new_session, open_bound_new_session_hybrid,
-    open_existing_session, open_new_session_reply, open_new_session_reply_hybrid,
-    seal_bound_new_session, seal_bound_new_session_hybrid, seal_existing_session,
-    seal_new_session_reply, seal_new_session_reply_hybrid,
+    HybridNewSessionReplyMessage, HybridNewSessionResponder, MAX_NEW_SESSION_CIPHERTEXT,
+    NewSessionReplyMessage, NewSessionResponder, REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH,
+    X25519_KEY_LENGTH, hybrid_new_session_candidate, open_bound_new_session,
+    open_bound_new_session_hybrid, open_existing_session, open_new_session_reply,
+    open_new_session_reply_hybrid, seal_bound_new_session, seal_bound_new_session_hybrid,
+    seal_existing_session, seal_new_session_reply, seal_new_session_reply_hybrid,
 };
 use i2pr_proto::{EciesPayloadBlock, EciesPayloadSequence, GarlicCloveBlock, GarlicDelivery};
 
@@ -346,7 +345,11 @@ impl EciesSessionManager {
 
     /// Records whether the next handshake to `remote_static_public`
     /// uses hybrid ML-KEM-768. Existing sessions are left in place.
-    pub fn prefer_hybrid_for(&mut self, remote_static_public: &[u8; X25519_KEY_LENGTH], hybrid: bool) {
+    pub fn prefer_hybrid_for(
+        &mut self,
+        remote_static_public: &[u8; X25519_KEY_LENGTH],
+        hybrid: bool,
+    ) {
         if hybrid {
             self.hybrid_remotes.insert(*remote_static_public);
         } else {
@@ -658,12 +661,8 @@ impl EciesSessionManager {
                 seal_new_session_reply(&responder, local_static_secret, payload, rng)?
             }
             ResponderState::Hybrid(responder) => {
-                let hybrid = seal_new_session_reply_hybrid(
-                    &responder,
-                    local_static_secret,
-                    payload,
-                    rng,
-                )?;
+                let hybrid =
+                    seal_new_session_reply_hybrid(&responder, local_static_secret, payload, rng)?;
                 self.sessions.insert(
                     remote_key,
                     PairedSession {

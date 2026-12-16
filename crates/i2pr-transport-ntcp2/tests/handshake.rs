@@ -326,7 +326,10 @@ fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys
             request[MIN_HANDSHAKE_MESSAGE_LENGTH..MIN_HYBRID_SESSION_REQUEST_LENGTH].to_vec(),
         ))
         .expect("hybrid request body read");
-    assert_eq!(hybrid_body_len + MIN_HANDSHAKE_MESSAGE_LENGTH, MIN_HYBRID_SESSION_REQUEST_LENGTH);
+    assert_eq!(
+        hybrid_body_len + MIN_HANDSHAKE_MESSAGE_LENGTH,
+        MIN_HYBRID_SESSION_REQUEST_LENGTH
+    );
     let step = step
         .state
         .transition(HandshakeInput::Bytes(

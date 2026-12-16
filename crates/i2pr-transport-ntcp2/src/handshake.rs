@@ -467,10 +467,7 @@ impl SessionRequest {
     /// Returns the complete encoded length without allocating.
     pub fn encoded_len(&self) -> usize {
         constants::HANDSHAKE_EPHEMERAL_LENGTH
-            + self
-                .encrypted_kem_encap
-                .as_ref()
-                .map_or(0, Vec::len)
+            + self.encrypted_kem_encap.as_ref().map_or(0, Vec::len)
             + self.encrypted_options.len()
             + self.padding.len()
     }
@@ -652,10 +649,7 @@ impl SessionCreated {
     /// Returns the complete encoded length without allocating.
     pub fn encoded_len(&self) -> usize {
         constants::HANDSHAKE_EPHEMERAL_LENGTH
-            + self
-                .encrypted_kem_ciphertext
-                .as_ref()
-                .map_or(0, Vec::len)
+            + self.encrypted_kem_ciphertext.as_ref().map_or(0, Vec::len)
             + self.encrypted_options.len()
             + self.padding.len()
     }

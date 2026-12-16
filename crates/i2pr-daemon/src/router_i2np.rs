@@ -3100,7 +3100,8 @@ pub fn published_ntcp2_address(
     if emit_pq_hybrid {
         option_entries.insert(3, ("pq".to_owned(), "4".to_owned()));
     }
-    let options = Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    let options =
+        Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let address = RouterAddress::new(
         10,
         Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
@@ -3306,7 +3307,13 @@ pub(crate) fn ntcp2_composed_publication_handoff<'a>(
         });
     }
     let host_policy = published_ntcp2_host_policy(publication_ntcp2_scope, ssu2_external_ipv4);
-    match published_ntcp2_address(bind_endpoint, router_hash, transport, host_policy, emit_pq_hybrid) {
+    match published_ntcp2_address(
+        bind_endpoint,
+        router_hash,
+        transport,
+        host_policy,
+        emit_pq_hybrid,
+    ) {
         Ok(PublishedNtcp2Outcome::Address(address)) => {
             *storage = Some(address);
             Some(crate::self_publication::Ntcp2Publication {

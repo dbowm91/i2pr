@@ -12,11 +12,11 @@
 use aes::{Aes256, cipher::BlockDecrypt, cipher::BlockEncrypt, cipher::KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, aead::Aead};
 use hmac::{Hmac, Mac};
+use i2pr_crypto::TryCryptoRng;
 use i2pr_crypto::{
     MlKem768DecapsulationKey, MlKem768Keypair, MlKemError, X25519SharedSecret, constant_time_eq,
     decapsulate_mlkem768, encapsulate_mlkem768, generate_mlkem768, sha256,
 };
-use i2pr_crypto::TryCryptoRng;
 use sha2::Sha256;
 use siphasher::sip::SipHasher24;
 use std::hash::Hasher;
@@ -1129,20 +1129,21 @@ mod tests {
         let mut rng = OsRng;
         let kem_keypair = generate_mlkem768(&mut rng).expect("kem keygen");
         let options = [0x11_u8; constants::OPTION_BLOCK_LENGTH];
-        let (alice, encap_section, opt_section) = Transcript::new_hybrid(Role::Initiator, responder_public)
-            .session_request_hybrid(x_public, es_a, &kem_keypair, &options)
-            .expect("hybrid request");
-        let (bob, encap_plain, request_plain) = Transcript::new_hybrid(Role::Responder, responder_public)
-            .accept_session_request_hybrid(x_public, es_b, &encap_section, &opt_section)
-            .expect("accept hybrid request");
+        let (alice, encap_section, opt_section) =
+            Transcript::new_hybrid(Role::Initiator, responder_public)
+                .session_request_hybrid(x_public, es_a, &kem_keypair, &options)
+                .expect("hybrid request");
+        let (bob, encap_plain, request_plain) =
+            Transcript::new_hybrid(Role::Responder, responder_public)
+                .accept_session_request_hybrid(x_public, es_b, &encap_section, &opt_section)
+                .expect("accept hybrid request");
         assert_eq!(request_plain.as_slice(), &options);
-        assert_eq!(encap_plain.as_slice(), kem_keypair.encapsulation_key.as_slice());
-        let alice = alice
-            .mix_padding(&[0xaa, 0xbb])
-            .expect("request padding");
-        let bob = bob
-            .mix_padding(&[0xaa, 0xbb])
-            .expect("request padding");
+        assert_eq!(
+            encap_plain.as_slice(),
+            kem_keypair.encapsulation_key.as_slice()
+        );
+        let alice = alice.mix_padding(&[0xaa, 0xbb]).expect("request padding");
+        let bob = bob.mix_padding(&[0xaa, 0xbb]).expect("request padding");
         let ee_a = initiator_ephemeral
             .diffie_hellman(&responder_ephemeral.public_bytes())
             .expect("ee");
@@ -1151,7 +1152,13 @@ mod tests {
             .expect("ee");
         let created_opts = [0x22_u8; constants::OPTION_BLOCK_LENGTH];
         let (bob, kem_section, created_opt_section) = bob
-            .session_created_hybrid(y_public, ee_b, encap_plain.as_slice(), &created_opts, &mut rng)
+            .session_created_hybrid(
+                y_public,
+                ee_b,
+                encap_plain.as_slice(),
+                &created_opts,
+                &mut rng,
+            )
             .expect("hybrid created");
         let (alice, created_plain) = alice
             .accept_session_created_hybrid(

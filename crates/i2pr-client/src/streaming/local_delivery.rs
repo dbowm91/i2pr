@@ -510,9 +510,11 @@ fn drive_to_dispatch<R: CryptoRng + RngCore>(
                 sender.now_seconds,
             )?;
         } else {
-            return Err(LocalDeliveryError::Session(crate::session::EciesSessionError::Protocol(
-                "new session reply carried neither classical nor hybrid bytes",
-            )));
+            return Err(LocalDeliveryError::Session(
+                crate::session::EciesSessionError::Protocol(
+                    "new session reply carried neither classical nor hybrid bytes",
+                ),
+            ));
         }
     }
     Ok(outcome)

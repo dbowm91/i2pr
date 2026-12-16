@@ -20,8 +20,10 @@ use rand_core10::{Infallible, TryRng};
 use zeroize::Zeroizing;
 
 /// ML-KEM-512 encapsulation key length (FIPS 203).
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub const MLKEM512_ENCAP_KEY_LEN: usize = 800;
 /// ML-KEM-512 ciphertext length (FIPS 203).
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub const MLKEM512_CIPHERTEXT_LEN: usize = 768;
 /// ML-KEM-768 encapsulation key length (FIPS 203).
 pub const MLKEM768_ENCAP_KEY_LEN: usize = 1184;
@@ -138,8 +140,7 @@ pub fn generate_mlkem768<R: TryCryptoRng + ?Sized>(
     rng: &mut R,
 ) -> Result<MlKem768Keypair, MlKemError> {
     let mut kem_rng = SeededChaCha::from_caller(rng)?;
-    let (decapsulation_key, encapsulation_key) =
-        MlKem768::generate_keypair_from_rng(&mut kem_rng);
+    let (decapsulation_key, encapsulation_key) = MlKem768::generate_keypair_from_rng(&mut kem_rng);
     let encoded = encapsulation_key.to_bytes();
     if encoded.len() != MLKEM768_ENCAP_KEY_LEN {
         return Err(MlKemError::Length);
@@ -159,12 +160,11 @@ pub fn encapsulate_mlkem768<R: TryCryptoRng + ?Sized>(
     encapsulation_key: &[u8; MLKEM768_ENCAP_KEY_LEN],
     rng: &mut R,
 ) -> Result<MlKem768Encapsulation, MlKemError> {
-    let encoded = ml_kem::Key::<ml_kem::ml_kem_768::EncapsulationKey>::try_from(
-        encapsulation_key.as_slice(),
-    )
-    .map_err(|_| MlKemError::Length)?;
-    let parsed = ml_kem::ml_kem_768::EncapsulationKey::new(&encoded)
-        .map_err(|_| MlKemError::RejectedKey)?;
+    let encoded =
+        ml_kem::Key::<ml_kem::ml_kem_768::EncapsulationKey>::try_from(encapsulation_key.as_slice())
+            .map_err(|_| MlKemError::Length)?;
+    let parsed =
+        ml_kem::ml_kem_768::EncapsulationKey::new(&encoded).map_err(|_| MlKemError::RejectedKey)?;
     let mut kem_rng = SeededChaCha::from_caller(rng)?;
     let (ciphertext, shared) = parsed.encapsulate_with_rng(&mut kem_rng);
     if ciphertext.len() != MLKEM768_CIPHERTEXT_LEN || shared.len() != MLKEM768_SHARED_SECRET_LEN {
@@ -181,6 +181,7 @@ pub fn encapsulate_mlkem768<R: TryCryptoRng + ?Sized>(
 }
 
 /// ML-KEM-512 decapsulation key. Not cloneable. `Debug` is redacted.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub struct MlKem512DecapsulationKey {
     inner: ml_kem::ml_kem_512::DecapsulationKey,
 }
@@ -194,6 +195,7 @@ impl core::fmt::Debug for MlKem512DecapsulationKey {
 }
 
 /// A freshly generated ML-KEM-512 keypair.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub struct MlKem512Keypair {
     /// Decapsulation key retained until the peer's ciphertext arrives.
     pub decapsulation_key: MlKem512DecapsulationKey,
@@ -202,6 +204,7 @@ pub struct MlKem512Keypair {
 }
 
 /// Ciphertext plus the shared secret from ML-KEM-512 encapsulation.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub struct MlKem512Encapsulation {
     /// Ciphertext carried in the second hybrid message.
     pub ciphertext: [u8; MLKEM512_CIPHERTEXT_LEN],
@@ -210,6 +213,7 @@ pub struct MlKem512Encapsulation {
 }
 
 /// Generates an ML-KEM-512 encapsulation/decapsulation keypair.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub fn generate_mlkem512<R: TryCryptoRng + ?Sized>(
     rng: &mut R,
 ) -> Result<MlKem512Keypair, MlKemError> {
@@ -231,16 +235,16 @@ pub fn generate_mlkem512<R: TryCryptoRng + ?Sized>(
 }
 
 /// Encapsulates to an ML-KEM-512 encapsulation key.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub fn encapsulate_mlkem512<R: TryCryptoRng + ?Sized>(
     encapsulation_key: &[u8; MLKEM512_ENCAP_KEY_LEN],
     rng: &mut R,
 ) -> Result<MlKem512Encapsulation, MlKemError> {
-    let encoded = ml_kem::Key::<ml_kem::ml_kem_512::EncapsulationKey>::try_from(
-        encapsulation_key.as_slice(),
-    )
-    .map_err(|_| MlKemError::Length)?;
-    let parsed = ml_kem::ml_kem_512::EncapsulationKey::new(&encoded)
-        .map_err(|_| MlKemError::RejectedKey)?;
+    let encoded =
+        ml_kem::Key::<ml_kem::ml_kem_512::EncapsulationKey>::try_from(encapsulation_key.as_slice())
+            .map_err(|_| MlKemError::Length)?;
+    let parsed =
+        ml_kem::ml_kem_512::EncapsulationKey::new(&encoded).map_err(|_| MlKemError::RejectedKey)?;
     let mut kem_rng = SeededChaCha::from_caller(rng)?;
     let (ciphertext, shared) = parsed.encapsulate_with_rng(&mut kem_rng);
     if ciphertext.len() != MLKEM512_CIPHERTEXT_LEN || shared.len() != MLKEM768_SHARED_SECRET_LEN {
@@ -257,6 +261,7 @@ pub fn encapsulate_mlkem512<R: TryCryptoRng + ?Sized>(
 }
 
 /// Decapsulates an ML-KEM-512 ciphertext.
+#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
 pub fn decapsulate_mlkem512(
     decapsulation_key: &MlKem512DecapsulationKey,
     ciphertext: &[u8; MLKEM512_CIPHERTEXT_LEN],
@@ -311,4 +316,17 @@ mod tests {
         assert_eq!(opened.as_slice(), encapsulated.shared_secret.as_slice());
     }
 
+    #[test]
+    fn mlkem512_round_trip_lengths() {
+        let mut rng = OsRng;
+        let keypair = generate_mlkem512(&mut rng).expect("keygen");
+        assert_eq!(keypair.encapsulation_key.len(), MLKEM512_ENCAP_KEY_LEN);
+        let encapsulated =
+            encapsulate_mlkem512(&keypair.encapsulation_key, &mut rng).expect("encaps");
+        assert_eq!(encapsulated.ciphertext.len(), MLKEM512_CIPHERTEXT_LEN);
+        assert_eq!(encapsulated.shared_secret.len(), 32);
+        let opened = decapsulate_mlkem512(&keypair.decapsulation_key, &encapsulated.ciphertext)
+            .expect("decaps");
+        assert_eq!(opened.as_slice(), encapsulated.shared_secret.as_slice());
+    }
 }
