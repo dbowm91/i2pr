@@ -19,13 +19,18 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use i2pr_crypto::{
     BoundNewSessionMessage, BoundNewSessionSender, EciesError, EciesTagSet, EciesTagSetEntry,
-    ExistingSessionMessage, NewSessionReplyMessage, NewSessionResponder, REPRESENTATIVE_LENGTH,
-    SESSION_TAG_LENGTH, X25519_KEY_LENGTH, open_bound_new_session, open_existing_session,
-    open_new_session_reply, seal_bound_new_session, seal_existing_session, seal_new_session_reply,
+    ExistingSessionMessage, HybridBoundNewSessionMessage, HybridBoundNewSessionSender,
+    HybridNewSessionReplyMessage, HybridNewSessionResponder, NewSessionReplyMessage,
+    MAX_NEW_SESSION_CIPHERTEXT, NewSessionResponder, REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH,
+    X25519_KEY_LENGTH,
+    hybrid_new_session_candidate, open_bound_new_session, open_bound_new_session_hybrid,
+    open_existing_session, open_new_session_reply, open_new_session_reply_hybrid,
+    seal_bound_new_session, seal_bound_new_session_hybrid, seal_existing_session,
+    seal_new_session_reply, seal_new_session_reply_hybrid,
 };
 use i2pr_proto::{EciesPayloadBlock, EciesPayloadSequence, GarlicCloveBlock, GarlicDelivery};
 
@@ -256,17 +261,51 @@ struct PairedSession {
     last_used_seconds: u32,
 }
 
+/// Retained outbound handshake, classical or hybrid.
+#[derive(Debug)]
+enum PendingSender {
+    Classical(BoundNewSessionSender),
+    Hybrid(HybridBoundNewSessionSender),
+}
+
+impl PendingSender {
+    fn reply_tag_set(&self) -> Result<EciesTagSet, EciesError> {
+        match self {
+            Self::Classical(sender) => sender.reply_tag_set(),
+            Self::Hybrid(sender) => sender.reply_tag_set(),
+        }
+    }
+
+    fn bob_static_public(&self) -> &[u8; X25519_KEY_LENGTH] {
+        match self {
+            Self::Classical(sender) => sender.bob_static_public(),
+            Self::Hybrid(sender) => sender.bob_static_public(),
+        }
+    }
+
+    fn is_hybrid(&self) -> bool {
+        matches!(self, Self::Hybrid(_))
+    }
+}
+
+/// Retained inbound responder, classical or hybrid.
+#[derive(Debug)]
+enum ResponderState {
+    Classical(NewSessionResponder),
+    Hybrid(HybridNewSessionResponder),
+}
+
 /// An outbound bound New Session awaiting its reply.
 #[derive(Debug)]
 struct PendingInitiated {
-    sender: BoundNewSessionSender,
+    sender: PendingSender,
     created_seconds: u32,
 }
 
 /// An accepted inbound bound New Session awaiting reply sealing.
 #[derive(Debug)]
 struct ProvisionalResponder {
-    responder: NewSessionResponder,
+    responder: ResponderState,
     last_used_seconds: u32,
 }
 
@@ -282,6 +321,12 @@ pub struct EciesSessionManager {
     pending_reply_tags: BTreeMap<[u8; SESSION_TAG_LENGTH], usize>,
     provisional_responders: BTreeMap<RemoteStaticKey, ProvisionalResponder>,
     seen_new_session_ephemerals: VecDeque<[u8; REPRESENTATIVE_LENGTH]>,
+    /// Remote static keys whose LeaseSet selected ML-KEM-768.
+    hybrid_remotes: BTreeSet<[u8; X25519_KEY_LENGTH]>,
+    /// When false, a long message that fails hybrid authentication
+    /// is not retried as type 4. Local destinations publish both,
+    /// so the default is true.
+    type4_fallback: bool,
 }
 
 impl EciesSessionManager {
@@ -294,7 +339,25 @@ impl EciesSessionManager {
             pending_reply_tags: BTreeMap::new(),
             provisional_responders: BTreeMap::new(),
             seen_new_session_ephemerals: VecDeque::new(),
+            hybrid_remotes: BTreeSet::new(),
+            type4_fallback: true,
         }
+    }
+
+    /// Records whether the next handshake to `remote_static_public`
+    /// uses hybrid ML-KEM-768. Existing sessions are left in place.
+    pub fn prefer_hybrid_for(&mut self, remote_static_public: &[u8; X25519_KEY_LENGTH], hybrid: bool) {
+        if hybrid {
+            self.hybrid_remotes.insert(*remote_static_public);
+        } else {
+            self.hybrid_remotes.remove(remote_static_public);
+        }
+    }
+
+    /// Disables the type-4 retry after a failed hybrid open.
+    /// A type-6-only destination uses this and fails closed.
+    pub fn set_type4_fallback(&mut self, enabled: bool) {
+        self.type4_fallback = enabled;
     }
 
     /// Returns the manager configuration.
@@ -405,7 +468,14 @@ impl EciesSessionManager {
                 now_seconds,
                 rng,
             )?;
-            return Ok(EciesOutboundMessage::NewSessionReply(reply.message));
+            return Ok(match reply.hybrid_message {
+                Some(message) => EciesOutboundMessage::HybridNewSessionReply(message),
+                None => EciesOutboundMessage::NewSessionReply(
+                    reply
+                        .message
+                        .ok_or(EciesSessionError::Protocol("missing classical reply"))?,
+                ),
+            });
         }
         let remote_key = RemoteStaticKey::from_public(remote_static_public);
         if let Some(session) = self.sessions.get_mut(&remote_key) {
@@ -430,13 +500,24 @@ impl EciesSessionManager {
         }
 
         let ephemeral_keypair = i2pr_crypto::EciesEphemeralKeypair::generate(rng)?;
+        if self.hybrid_remotes.contains(remote_static_public) {
+            let (message, sender) = seal_bound_new_session_hybrid(
+                local_static_secret,
+                &ephemeral_keypair,
+                remote_static_public,
+                payload,
+                rng,
+            )?;
+            self.install_pending(PendingSender::Hybrid(sender), now_seconds)?;
+            return Ok(EciesOutboundMessage::HybridNewSession { message });
+        }
         let (message, sender) = seal_bound_new_session(
             local_static_secret,
             &ephemeral_keypair,
             remote_static_public,
             payload,
         )?;
-        self.install_pending(sender, now_seconds)?;
+        self.install_pending(PendingSender::Classical(sender), now_seconds)?;
         Ok(EciesOutboundMessage::NewSession { message })
     }
 
@@ -444,7 +525,7 @@ impl EciesSessionManager {
     /// outbound handshake and installs it in the first free slot.
     fn install_pending(
         &mut self,
-        sender: BoundNewSessionSender,
+        sender: PendingSender,
         created_seconds: u32,
     ) -> Result<(), EciesSessionError> {
         let slot = match self.pending_initiated.iter().position(Option::is_none) {
@@ -537,7 +618,7 @@ impl EciesSessionManager {
         self.provisional_responders.insert(
             RemoteStaticKey::from_public(&alice_static_public),
             ProvisionalResponder {
-                responder: opened.responder,
+                responder: ResponderState::Classical(opened.responder),
                 last_used_seconds: now_seconds,
             },
         );
@@ -572,8 +653,34 @@ impl EciesSessionManager {
             .provisional_responders
             .remove(&remote_key)
             .ok_or(EciesSessionError::NoProvisionalResponder)?;
-        let sealed =
-            seal_new_session_reply(&provisional.responder, local_static_secret, payload, rng)?;
+        let sealed = match provisional.responder {
+            ResponderState::Classical(responder) => {
+                seal_new_session_reply(&responder, local_static_secret, payload, rng)?
+            }
+            ResponderState::Hybrid(responder) => {
+                let hybrid = seal_new_session_reply_hybrid(
+                    &responder,
+                    local_static_secret,
+                    payload,
+                    rng,
+                )?;
+                self.sessions.insert(
+                    remote_key,
+                    PairedSession {
+                        outbound: hybrid.outbound_tag_set,
+                        inbound: InboundTagWindow::new(
+                            hybrid.inbound_tag_set,
+                            self.config.max_tag_look_ahead as usize,
+                        )?,
+                        last_used_seconds: now_seconds,
+                    },
+                );
+                return Ok(NewSessionReplyOutbound {
+                    message: None,
+                    hybrid_message: Some(hybrid.message),
+                });
+            }
+        };
         let inbound = InboundTagWindow::new(
             sealed.inbound_tag_set,
             self.config.max_tag_look_ahead as usize,
@@ -587,7 +694,8 @@ impl EciesSessionManager {
             },
         );
         Ok(NewSessionReplyOutbound {
-            message: sealed.message,
+            message: Some(sealed.message),
+            hybrid_message: None,
         })
     }
 
@@ -613,7 +721,160 @@ impl EciesSessionManager {
             .ok_or(EciesSessionError::NoPendingHandshake)?;
         self.pending_reply_tags.retain(|_, index| *index != slot);
         let remote_static_public = *pending.sender.bob_static_public();
-        let opened = open_new_session_reply(&pending.sender, local_static_secret, reply)?;
+        let PendingSender::Classical(sender) = pending.sender else {
+            return Err(EciesSessionError::Protocol(
+                "hybrid handshake cannot open a classical New Session Reply",
+            ));
+        };
+        let opened = open_new_session_reply(&sender, local_static_secret, reply)?;
+        if self.sessions.len() >= self.config.max_peers as usize
+            && !self
+                .sessions
+                .contains_key(&RemoteStaticKey::from_public(&remote_static_public))
+        {
+            return Err(EciesSessionError::PeerCapacity {
+                maximum: self.config.max_peers,
+            });
+        }
+        let inbound = InboundTagWindow::new(
+            opened.inbound_tag_set,
+            self.config.max_tag_look_ahead as usize,
+        )?;
+        self.sessions.insert(
+            RemoteStaticKey::from_public(&remote_static_public),
+            PairedSession {
+                outbound: opened.outbound_tag_set,
+                inbound,
+                last_used_seconds: now_seconds,
+            },
+        );
+        Ok(AcceptedNewSessionReply {
+            payload: opened.payload,
+            remote_static_public,
+        })
+    }
+
+    /// Opens a hybrid New Session and retains the encapsulation key
+    /// for the reply.
+    pub fn accept_hybrid_new_session(
+        &mut self,
+        local_id: DestinationId,
+        local_static_secret: &[u8; X25519_KEY_LENGTH],
+        local_static_public: &[u8; X25519_KEY_LENGTH],
+        message: &HybridBoundNewSessionMessage,
+        now_seconds: u32,
+    ) -> Result<AcceptedNewSession, EciesSessionError> {
+        let _ = local_id;
+        if self
+            .seen_new_session_ephemerals
+            .iter()
+            .any(|seen| *seen == *message.representative.as_bytes())
+        {
+            return Err(EciesSessionError::DuplicateNewSession);
+        }
+        let opened =
+            open_bound_new_session_hybrid(local_static_secret, local_static_public, message)?;
+        self.remember_new_session_ephemeral(message.representative.as_bytes());
+        let alice_static_public = opened.responder.alice_static_public;
+        if !self
+            .provisional_responders
+            .contains_key(&RemoteStaticKey::from_public(&alice_static_public))
+            && self.provisional_responders.len() >= self.config.max_pending_handshakes as usize
+        {
+            return Err(EciesSessionError::PendingHandshakeCapacity {
+                maximum: self.config.max_pending_handshakes,
+            });
+        }
+        self.provisional_responders.insert(
+            RemoteStaticKey::from_public(&alice_static_public),
+            ProvisionalResponder {
+                responder: ResponderState::Hybrid(opened.responder),
+                last_used_seconds: now_seconds,
+            },
+        );
+        Ok(AcceptedNewSession {
+            payload: opened.payload,
+            alice_static_public,
+        })
+    }
+
+    /// Tries hybrid ML-KEM-768 when the message is long enough, then
+    /// type 4 when that authentication fails and type-4 fallback is
+    /// enabled.
+    pub fn accept_new_session_bytes(
+        &mut self,
+        local_id: DestinationId,
+        local_static_secret: &[u8; X25519_KEY_LENGTH],
+        local_static_public: &[u8; X25519_KEY_LENGTH],
+        bytes: &[u8],
+        now_seconds: u32,
+    ) -> Result<AcceptedNewSession, EciesSessionError> {
+        if hybrid_new_session_candidate(bytes.len()) {
+            if let Ok(message) =
+                HybridBoundNewSessionMessage::decode(bytes, MAX_NEW_SESSION_CIPHERTEXT)
+            {
+                match self.accept_hybrid_new_session(
+                    local_id,
+                    local_static_secret,
+                    local_static_public,
+                    &message,
+                    now_seconds,
+                ) {
+                    Ok(accepted) => return Ok(accepted),
+                    Err(EciesSessionError::Ecies(EciesError::AuthenticationFailed))
+                        if self.type4_fallback => {}
+                    Err(error) => return Err(error),
+                }
+            } else if !self.type4_fallback {
+                return Err(EciesSessionError::Ecies(EciesError::CiphertextTooShort {
+                    actual: bytes.len(),
+                    minimum: i2pr_crypto::HYBRID_NEW_SESSION_MIN_LENGTH,
+                }));
+            }
+        }
+        let message = BoundNewSessionMessage::decode(bytes, MAX_NEW_SESSION_CIPHERTEXT)?;
+        self.accept_new_session(
+            local_id,
+            local_static_secret,
+            local_static_public,
+            &message,
+            now_seconds,
+        )
+    }
+
+    /// Whether the pending handshake selected by `tag` is hybrid.
+    pub fn pending_reply_is_hybrid(&self, tag: &[u8; SESSION_TAG_LENGTH]) -> bool {
+        self.pending_reply_tags
+            .get(tag)
+            .and_then(|slot| self.pending_initiated.get(*slot))
+            .and_then(|pending| pending.as_ref())
+            .is_some_and(|pending| pending.sender.is_hybrid())
+    }
+
+    /// Accepts a hybrid New Session Reply for a pending hybrid handshake.
+    pub fn accept_hybrid_new_session_reply(
+        &mut self,
+        local_id: DestinationId,
+        local_static_secret: &[u8; X25519_KEY_LENGTH],
+        reply: &HybridNewSessionReplyMessage,
+        now_seconds: u32,
+    ) -> Result<AcceptedNewSessionReply, EciesSessionError> {
+        let _ = local_id;
+        let slot = *self
+            .pending_reply_tags
+            .get(&reply.tag)
+            .ok_or(EciesSessionError::NoPendingHandshake)?;
+        let pending = self.pending_initiated[slot]
+            .take()
+            .ok_or(EciesSessionError::NoPendingHandshake)?;
+        self.pending_reply_tags.retain(|_, index| *index != slot);
+        let remote_static_public = *pending.sender.bob_static_public();
+        let PendingSender::Hybrid(sender) = pending.sender else {
+            return Err(EciesSessionError::Protocol(
+                "classical handshake cannot open a hybrid New Session Reply",
+            ));
+        };
+        let opened = open_new_session_reply_hybrid(&sender, local_static_secret, reply)?;
         if self.sessions.len() >= self.config.max_peers as usize
             && !self
                 .sessions
@@ -713,10 +974,17 @@ pub enum EciesOutboundMessage {
         /// The wire-encoded bound New Session message.
         message: BoundNewSessionMessage,
     },
+    /// Hybrid ML-KEM-768 New Session.
+    HybridNewSession {
+        /// The hybrid wire message.
+        message: HybridBoundNewSessionMessage,
+    },
     /// A New Session Reply sealed from the retained responder
     /// context of a previously accepted inbound bound New Session.
     /// The paired session is promoted on both sides on delivery.
     NewSessionReply(NewSessionReplyMessage),
+    /// Hybrid ML-KEM-768 New Session Reply.
+    HybridNewSessionReply(HybridNewSessionReplyMessage),
     /// An Existing Session message riding the paired outbound tag
     /// set.
     Existing(ExistingSessionMessage),
@@ -728,8 +996,8 @@ impl EciesOutboundMessage {
     /// bytes or magic markers.
     pub const fn form_name(&self) -> &'static str {
         match self {
-            Self::NewSession { .. } => "new-session",
-            Self::NewSessionReply(_) => "new-session-reply",
+            Self::NewSession { .. } | Self::HybridNewSession { .. } => "new-session",
+            Self::NewSessionReply(_) | Self::HybridNewSessionReply(_) => "new-session-reply",
             Self::Existing(_) => "existing-session",
         }
     }
@@ -760,8 +1028,10 @@ pub struct AcceptedNewSession {
 /// Wire-bound New Session Reply ready for transmission.
 #[derive(Debug)]
 pub struct NewSessionReplyOutbound {
-    /// The wire-encoded New Session Reply message.
-    pub message: NewSessionReplyMessage,
+    /// Classical reply. Absent when `hybrid_message` is set.
+    pub message: Option<NewSessionReplyMessage>,
+    /// Hybrid ML-KEM-768 reply. Absent on the type-4 path.
+    pub hybrid_message: Option<HybridNewSessionReplyMessage>,
 }
 
 /// Decrypted inbound New Session Reply result.

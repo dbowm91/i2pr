@@ -15,8 +15,10 @@ curve25519-dalek.workspace = true
 ed25519-dalek.workspace = true
 elligator2.workspace = true
 hmac.workspace = true
+ml-kem.workspace = true
 i2pr-proto = { path = "../i2pr-proto" }
 rand_core = { workspace = true, features = ["os_rng"] }
+rand_core10 = { workspace = true }
 sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true

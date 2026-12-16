@@ -64,10 +64,12 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 futures-executor = { version = "0.3", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hmac = { version = "0.12.1", default-features = false }
+ml-kem = { version = "0.3.7", default-features = false, features = ["zeroize"] }
 landlock = "=0.4.7"
 libc = "=0.2.189"
 rand_chacha = "0.9"
 rand_core = { version = "0.9", default-features = false }
+rand_core10 = { package = "rand_core", version = "0.10", default-features = false }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 rustls-pki-types = { version = "1.12", default-features = false, features = ["std"] }
