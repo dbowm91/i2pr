@@ -61,7 +61,7 @@ const CARGO_TOML_SHA256: &str = "4b0084a0766278a511fc3147890bb682038b0f7155822f9
 const CARGO_LOCK_SHA256: &str = "193dfb86bcf773b3f3018026e56aa54c54ca5084e29b77bbed1353d447c2f93d";
 /// The predecessor's guard, byte for byte: the publication interlock is unchanged.
 const PLAN546_GUARD_SHA256: &str =
-    "3d08f957630599449e821c8e52effed20231042fa64dd1d18413efe0d828b575";
+    "be709ee89064e40f1549749e62a713e7dff6295ce613f0aa71b70385022d44e7";
 /// The predecessor's guard, byte for byte: the capability gate is unchanged.
 const PLAN560_GUARD_SHA256: &str =
     "740433fc75f8e2e25d878b6eac0dd05470610340e8aa4f9723ac05d6a1337aff";

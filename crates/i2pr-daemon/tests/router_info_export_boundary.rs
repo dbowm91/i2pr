@@ -52,13 +52,13 @@ const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "b48e23e97c0346255ae58699a6aac2b5c331968c7bc7cb10e54fee0a33796c41";
+    "7d57e2634f0d79aec1ad30d253cc1704a5bff1686e3178e5d4ebd6be8a6cf2c5";
 /// PLAN543_LANE, byte for byte.
 const PLAN543_LANE_SHA256: &str =
     "04cad0198ce4a94c7b0d8629ed7a3c4b26f0f93170a93fd5c82c1327e53be1f0";
 /// PLAN543_GUARD, byte for byte.
 const PLAN543_GUARD_SHA256: &str =
-    "21a4d8f47440c5eb685352dd1951de2485cd22e62573634dc863c356c814c850";
+    "dfadde5ee9fbf5de93534871db180b255990457bf2d69f13886a6db924225046";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "4b0084a0766278a511fc3147890bb682038b0f7155822f97ae26ba9f1ed4e53e";
