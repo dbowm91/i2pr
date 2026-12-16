@@ -132,9 +132,12 @@ fn legacy_elgamal_destination_is_accepted_but_cannot_install() {
     // X25519 identity to prove the rejection is fail-closed.
     let (identity, _helper_public, helper_runtime) = usable_client_runtime(3);
     let helper_leases = helper_runtime.inbound_lease_sources(NOW_SECONDS);
-    let record =
-        build_signed_lease_set2_classical(&identity, &helper_leases, NOW_SECONDS.try_into().unwrap())
-            .expect("helper LS2");
+    let record = build_signed_lease_set2_classical(
+        &identity,
+        &helper_leases,
+        NOW_SECONDS.try_into().unwrap(),
+    )
+    .expect("helper LS2");
     let capability = InboundDecryptionCapability::from_secret_bytes([0x42_u8; 32], [0x43_u8; 32]);
     let config = DestinationConfig::balanced();
     let mut runtime = DestinationRuntime::new_client_owned(public, config).expect("client runtime");
@@ -154,8 +157,9 @@ fn install_client_lease_set2_with_matching_decryption_key_commits_atomically() {
     let (identity, public, mut runtime) = usable_client_runtime(3);
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
     assert_eq!(leases.len(), 1);
-    let record = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("client-signed LS2");
+    let record =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("client-signed LS2");
     // Verify the signature against the embedded destination's signing
     // public key before installing.
     verify_lease_set2(&record).expect("client signature verifies");
@@ -182,8 +186,9 @@ fn install_client_lease_set2_with_matching_decryption_key_commits_atomically() {
 fn install_with_mismatched_decryption_key_is_rejected_atomically() {
     let (identity, _public, mut runtime) = usable_client_runtime(4);
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
-    let record = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("client-signed LS2");
+    let record =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("client-signed LS2");
     // Build a destination with a different static key and reuse its
     // X25519 secret for the capability; the install must reject the
     // mismatched public key without mutating any state.
@@ -313,8 +318,9 @@ fn install_with_duplicate_leases_is_rejected() {
 fn lease_set_rotation_requests_refresh_instead_of_signing_locally() {
     let (identity, _public, mut runtime) = usable_client_runtime(8);
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
-    let record = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("client-signed LS2");
+    let record =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("client-signed LS2");
     runtime
         .install_client_lease_set2(record, capability_for(&identity), NOW_SECONDS)
         .expect("install");
@@ -349,8 +355,9 @@ fn lease_set_rotation_requests_refresh_instead_of_signing_locally() {
 fn refreshed_lease_set_replaces_old_one_through_install_only() {
     let (identity, _public, mut runtime) = usable_client_runtime(9);
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
-    let initial = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("first");
+    let initial =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("first");
     runtime
         .install_client_lease_set2(initial.clone(), capability_for(&identity), NOW_SECONDS)
         .expect("install first");
@@ -366,8 +373,9 @@ fn refreshed_lease_set_replaces_old_one_through_install_only() {
         )
         .expect("inbound two");
     let leases2 = runtime.inbound_lease_sources(new_now);
-    let second = build_signed_lease_set2_classical(&identity, &leases2, NOW_SECONDS.try_into().unwrap())
-        .expect("second");
+    let second =
+        build_signed_lease_set2_classical(&identity, &leases2, NOW_SECONDS.try_into().unwrap())
+            .expect("second");
     runtime
         .install_client_lease_set2(second, capability_for(&identity), NOW_SECONDS)
         .expect("install second");
@@ -388,8 +396,9 @@ fn refreshed_lease_set_replaces_old_one_through_install_only() {
 fn shutdown_releases_client_lease_set_and_decryption_capability() {
     let (identity, _public, mut runtime) = usable_client_runtime(10);
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
-    let record = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("client-signed LS2");
+    let record =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("client-signed LS2");
     runtime
         .install_client_lease_set2(record, capability_for(&identity), NOW_SECONDS)
         .expect("install");
@@ -409,8 +418,9 @@ fn install_while_stopping_is_rejected() {
     let (identity, _public, mut runtime) = usable_client_runtime(11);
     runtime.request_shutdown();
     let leases = runtime.inbound_lease_sources(NOW_SECONDS);
-    let record = build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
-        .expect("client-signed LS2");
+    let record =
+        build_signed_lease_set2_classical(&identity, &leases, NOW_SECONDS.try_into().unwrap())
+            .expect("client-signed LS2");
     let error = runtime
         .install_client_lease_set2(record, capability_for(&identity), NOW_SECONDS)
         .expect_err("stopping install rejected");
