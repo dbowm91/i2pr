@@ -194,6 +194,8 @@ pub struct RouterInfoPublicationTask {
     pub ssu2_external_ipv4: Option<std::net::Ipv4Addr>,
     /// Identity-bound NTCP2 keys the published address must carry.
     pub ntcp2_transport: Option<std::sync::Arc<i2pr_storage::Ntcp2TransportIdentityMaterial>>,
+    /// Router state directory for lazy NTCP2 transport identity load.
+    pub data_dir: std::path::PathBuf,
     /// Inspection plane the running router publishes snapshots into.
     pub inspection: std::sync::Arc<crate::i2pcontrol_inspection::InspectionHandles>,
     /// Cleared when the router is shutting down. A cleared flag skips a new
@@ -257,7 +259,8 @@ pub(crate) async fn run_router_info_publication_task(
         publication_ntcp2_scope,
         ntcp2_withhold_placeholder,
         ssu2_external_ipv4,
-        ntcp2_transport,
+        mut ntcp2_transport,
+        data_dir,
         inspection,
         ntcp2_scope,
         admit_new_sessions,
@@ -307,6 +310,18 @@ pub(crate) async fn run_router_info_publication_task(
                 let now_ms = wall_clock_ms();
                 if publication_owner.is_due(now_ms) {
                     let composed_endpoint = *composed_ntcp2_endpoint.borrow();
+                    if ntcp2_transport.is_none() && composed_endpoint.is_some() {
+                        if let Ok(router_hash) = bundle.identity().hash() {
+                            ntcp2_transport =
+                                i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
+                                    .load_or_generate(
+                                        *router_hash.as_bytes(),
+                                        &mut i2pr_crypto::OsRng,
+                                    )
+                                    .ok()
+                                    .map(std::sync::Arc::new);
+                        }
+                    }
                     let prior_record = handle.service().installed_local_router_info();
                     let declared_external_suppressed =
                         handle.service().declared_external_session_suppressed();
