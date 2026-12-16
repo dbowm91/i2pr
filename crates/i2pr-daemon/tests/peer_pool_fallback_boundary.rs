@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "db4d20b82b3646f799a07130e8746fe4dc314b609083542fee36f67fbeb46d8c",
+        "f96d60d25b4c20ef7bf9aead5203131aaedabfb96f67ccce53ea9bcfb0f74794",
     ),
     (
         PLAN503_GUARD,

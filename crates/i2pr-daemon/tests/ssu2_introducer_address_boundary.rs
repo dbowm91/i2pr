@@ -421,8 +421,15 @@ fn check_the_handshake_marker_names_the_specification_options(
 fn check_the_netdb_direct_rule_is_unchanged(role: &str, local: &str) -> Result<(), String> {
     let role_code = code_view(role);
     let direct = required_item_body(&role_code, "pub fn is_qualified_ssu2_address")?;
+    if !direct.contains("has_ssu2_option_vocabulary") {
+        return Err(
+            "the netdb's direct qualification rule must delegate option vocabulary to has_ssu2_option_vocabulary"
+                .to_owned(),
+        );
+    }
+    let vocabulary = required_item_body(&role_code, "fn has_ssu2_option_vocabulary")?;
     let allow_set = "\"host\"|\"port\"|\"mtu\"|\"v\"|\"caps\"|\"s\"|\"i\"";
-    if !squeezed(&direct).contains(&squeezed(allow_set)) {
+    if !squeezed(&vocabulary).contains(&squeezed(allow_set)) {
         return Err(
             "the netdb's direct qualification rule must keep its own option allow-set".to_owned(),
         );
@@ -443,7 +450,14 @@ fn check_the_netdb_direct_rule_is_unchanged(role: &str, local: &str) -> Result<(
 
 fn check_the_netdb_introducer_rule_forbids_an_endpoint(role: &str) -> Result<(), String> {
     let code = code_view(role);
-    let rule = required_item_body(&code, "pub fn is_qualified_ssu2_introducer_address")?;
+    let introducer = required_item_body(&code, "pub fn is_qualified_ssu2_introducer_address")?;
+    if !introducer.contains("parse_ssu2_introducer_fields") {
+        return Err(
+            "the netdb's introducer rule must delegate field parsing to parse_ssu2_introducer_fields"
+                .to_owned(),
+        );
+    }
+    let rule = required_item_body(&code, "fn parse_ssu2_introducer_fields")?;
     let squeezed_rule = squeezed(&rule);
     for required in ["get(\"host\").is_some()", "get(\"port\").is_some()"] {
         if !squeezed_rule.contains(&squeezed(required)) {
@@ -688,7 +702,7 @@ fn probe_09_the_netdb_direct_rule_is_unchanged_fires() {
 #[test]
 fn probe_10_the_netdb_introducer_rule_forbids_an_endpoint_fires() {
     let mutated = source_of(ROLE_MODULE).replace(
-        "    if options.get(\"host\").is_some() || options.get(\"port\").is_some() {\n        return false;\n    }\n",
+        "    if options.get(\"host\").is_some() || options.get(\"port\").is_some() {\n        return None;\n    }\n",
         "",
     );
     assert!(

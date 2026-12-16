@@ -43,10 +43,10 @@ const PLAN543_GUARD: &str = "crates/i2pr-daemon/tests/participation_release_boun
 
 /// PLAN515_LANE, byte for byte.
 const PLAN515_LANE_SHA256: &str =
-    "89a643b962a587950de9b79d2bcd0c3ece3ede570935c63424316234f58953d3";
+    "bd232dd1e510962a41c2bcd87ab403ecbaa72170091f19836e46014a4569a906";
 /// PLAN515_GUARD, byte for byte.
 const PLAN515_GUARD_SHA256: &str =
-    "8e15cddff926af803c02e4051fb80de37b107ba3a4f535d3bbfa40e2c7a55aa4";
+    "b715750670821ac915ff8a4df7276f425d8539a57e656e0f0fe4aec2d8036d3a";
 /// PLAN542_LANE, byte for byte.
 const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
