@@ -173,6 +173,9 @@ pub struct OutboundDeliveryPlan {
     /// Outbound tunnel cell(s) the runtime must dispatch through the
     /// transport adapter.
     pub cells: Vec<OBGWRouterDelivery>,
+    /// The streaming clove was left out of this New Session and must
+    /// ride the first Existing Session message.
+    pub application_deferred: bool,
 }
 
 /// One encrypted outbound payload. The routing layer exposes the raw
@@ -430,6 +433,7 @@ pub struct DestinationRouting {
 struct RemoteState {
     validated: ValidatedLeaseSet2,
     static_public: [u8; 32],
+    hybrid: bool,
 }
 
 impl DestinationRouting {
@@ -530,11 +534,17 @@ impl DestinationRouting {
                             maximum: self.config.max_active_remotes,
                         });
                     }
+                    let hybrid = lease_set2
+                        .lease_set2()
+                        .usable_x25519_key()
+                        .ok()
+                        .is_some_and(|key| key.key_type().code() == 6);
                     self.active_remotes.insert(
                         destination_hash,
                         RemoteState {
                             validated: *lease_set2,
                             static_public,
+                            hybrid,
                         },
                     );
                     Ok(LookupIngestOutcome::Success {
@@ -638,11 +648,17 @@ impl DestinationRouting {
                 maximum: self.config.max_active_remotes,
             });
         }
+        let hybrid = validated
+            .lease_set2()
+            .usable_x25519_key()
+            .ok()
+            .is_some_and(|key| key.key_type().code() == 6);
         self.active_remotes.insert(
             destination_hash,
             RemoteState {
                 validated,
                 static_public,
+                hybrid,
             },
         );
         Ok(destination_hash)
@@ -681,6 +697,13 @@ impl DestinationRouting {
 
     /// Returns the static X25519 public key for a previously
     /// resolved remote destination.
+    /// Whether the resolved remote LeaseSet selected ML-KEM-768.
+    pub fn remote_prefers_hybrid(&self, remote: DestinationHash) -> bool {
+        self.active_remotes
+            .get(&remote)
+            .is_some_and(|state| state.hybrid)
+    }
+
     pub fn remote_static_public_key(&self, remote: DestinationHash) -> Result<[u8; 32], SendError> {
         self.active_remotes
             .get(&remote)
@@ -956,8 +979,23 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
     // so a fresh bound New Session always bundles the local
     // destination's current Standard LeaseSet2 while replies and
     // Existing Session traffic stay lean.
+    let hybrid = routing.remote_prefers_hybrid(remote_hash);
+    session.prefer_hybrid_for(&remote_static, hybrid);
     let form = session.planned_outbound_form(&remote_static, now_seconds);
+    let application_deferred = hybrid && matches!(form, PlannedOutboundForm::BoundNewSession);
     let payload_bytes = match form {
+        PlannedOutboundForm::BoundNewSession if application_deferred => {
+            let Some(ls2) = request.bundled_lease_set2() else {
+                return Err(SendError::MissingBundledLeaseSet2);
+            };
+            let database_store_bytes = encode_database_store_clove(ls2)?;
+            let database_store_clove = GarlicCloveBlock {
+                delivery: GarlicDelivery::Destination(*remote_hash.as_bytes()),
+                message: database_store_bytes,
+            };
+            encode_hybrid_new_session(now_seconds, &database_store_clove)
+                .map_err(SendError::Payload)?
+        }
         PlannedOutboundForm::BoundNewSession => {
             let Some(ls2) = request.bundled_lease_set2() else {
                 return Err(SendError::MissingBundledLeaseSet2);
@@ -988,6 +1026,7 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
         now_seconds,
         now_ms,
         rng,
+        application_deferred,
     )
 }
 
@@ -1062,6 +1101,7 @@ pub fn compose_bundled_reply_delivery<R: CryptoRng + RngCore>(
         now_seconds,
         now_ms,
         rng,
+        false,
     )
     .map_err(BundleError::from)
 }
@@ -1110,6 +1150,7 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
     now_seconds: u32,
     now_ms: u64,
     rng: &mut R,
+    application_deferred: bool,
 ) -> Result<OutboundDeliveryPlan, SendError> {
     let mut outbound_message = session
         .encrypt_to_remote(
@@ -1176,6 +1217,7 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
         encrypted_message: encrypted,
         garlic_i2np_bytes,
         cells,
+        application_deferred,
     })
 }
 
@@ -1266,7 +1308,19 @@ fn encode_encrypted_outbound(message: &mut EciesOutboundMessage) -> EncryptedOut
                 message: bytes.unwrap_or_default(),
             }
         }
+        EciesOutboundMessage::HybridNewSession { message } => {
+            let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
+            EncryptedOutbound::NewSession {
+                message: bytes.unwrap_or_default(),
+            }
+        }
         EciesOutboundMessage::NewSessionReply(message) => {
+            let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
+            EncryptedOutbound::NewSessionReply {
+                message: bytes.unwrap_or_default(),
+            }
+        }
+        EciesOutboundMessage::HybridNewSessionReply(message) => {
             let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
             EncryptedOutbound::NewSessionReply {
                 message: bytes.unwrap_or_default(),
@@ -1305,6 +1359,24 @@ fn encode_database_store_clove(ls2: &LeaseSet2) -> Result<Vec<u8>, SendError> {
     envelope
         .encode_short_transport_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .map_err(SendError::DataCodec)
+}
+
+fn encode_hybrid_new_session(
+    now_seconds: u32,
+    database_store_clove: &GarlicCloveBlock,
+) -> Result<Vec<u8>, EciesPayloadError> {
+    let mut sequence = i2pr_proto::EciesPayloadSequence::empty();
+    sequence
+        .push(i2pr_proto::EciesPayloadBlock::DateTime(now_seconds))
+        .map_err(EciesPayloadError::Codec)?;
+    sequence
+        .push(i2pr_proto::EciesPayloadBlock::GarlicClove(
+            database_store_clove.clone(),
+        ))
+        .map_err(EciesPayloadError::Codec)?;
+    sequence
+        .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, true)
+        .map_err(EciesPayloadError::Codec)
 }
 
 fn encode_two_clove_new_session(

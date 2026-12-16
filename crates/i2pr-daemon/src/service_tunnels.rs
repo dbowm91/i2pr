@@ -5654,9 +5654,12 @@ impl ServiceTunnelManager {
             })?;
         let lease_set_encryption_matches = match group_spec.crypto.lease_set_encryption {
             i2pr_service_tunnels::DestinationLeaseSetEncryptionPolicy::X25519 => {
-                product.lease_set2.encryption_keys().len() == 1
-                    && product.lease_set2.encryption_keys()[0].key_type().code() == 4
+                product.lease_set2.encryption_keys().len() == 2
+                    && product.lease_set2.encryption_keys()[0].key_type().code() == 6
+                    && product.lease_set2.encryption_keys()[1].key_type().code() == 4
                     && product.lease_set2.encryption_keys()[0].as_bytes()
+                        == identity.static_public_bytes()
+                    && product.lease_set2.encryption_keys()[1].as_bytes()
                         == identity.static_public_bytes()
             }
         };

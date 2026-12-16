@@ -1474,6 +1474,8 @@ fn plan132_ecies_session_layer_rejects_consumed_tag_directly() {
         .expect("bob reply");
     let reply_bytes = reply
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("encode reply");
 

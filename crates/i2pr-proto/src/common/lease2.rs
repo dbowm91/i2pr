@@ -148,7 +148,9 @@ pub enum LeaseSet2KeySelectionError {
     /// The LS2 carries more than one X25519 key and the local policy
     /// rejects duplicates without an explicit deterministic selector.
     DuplicateX25519,
-    /// The LS2 carries no X25519 key of the requested length.
+    /// The LS2 carries more than one ML-KEM-768 hybrid key.
+    DuplicateMlKem768,
+    /// The LS2 carries no X25519 or ML-KEM-768 key of the requested length.
     X25519NotFound,
 }
 
@@ -158,6 +160,9 @@ impl fmt::Display for LeaseSet2KeySelectionError {
             Self::NoKeys => formatter.write_str("LeaseSet2 carries no encryption keys"),
             Self::DuplicateX25519 => {
                 formatter.write_str("LeaseSet2 carries more than one X25519 encryption key")
+            }
+            Self::DuplicateMlKem768 => {
+                formatter.write_str("LeaseSet2 carries more than one ML-KEM-768 encryption key")
             }
             Self::X25519NotFound => {
                 formatter.write_str("LeaseSet2 carries no usable X25519 encryption key")
@@ -715,34 +720,48 @@ impl LeaseSet2 {
         &self.leases
     }
 
-    /// Returns the first usable X25519 encryption key, if any.
+    /// Returns the session static key, preferring ML-KEM-768 hybrid
+    /// (type 6) over classical X25519 (type 4).
     ///
-    /// The selector is deterministic: when more than one X25519 key is
-    /// present the LS2 is rejected for duplicate X25519 under the
-    /// ordinary supported policy.
+    /// Both types carry the same 32-byte X25519 static key. Two type-4
+    /// keys are `DuplicateX25519`. Two type-6 keys are
+    /// `DuplicateMlKem768`. A type-6-only LeaseSet is usable. A
+    /// type-4-only LeaseSet still selects type 4.
     pub fn usable_x25519_key(&self) -> Result<&LeaseSet2EncryptionKey, LeaseSet2KeySelectionError> {
         if self.encryption_keys.is_empty() {
             return Err(LeaseSet2KeySelectionError::NoKeys);
         }
-        let mut x25519_count = 0;
-        let mut usable: Option<&LeaseSet2EncryptionKey> = None;
+        let mut type4_count = 0_usize;
+        let mut type6_count = 0_usize;
+        let mut type4: Option<&LeaseSet2EncryptionKey> = None;
+        let mut type6: Option<&LeaseSet2EncryptionKey> = None;
         for key in &self.encryption_keys {
-            if key.key_type() == crate::CryptoKeyType::X25519 {
-                x25519_count += 1;
-                if key.as_bytes().len()
-                    == crate::CryptoKeyType::X25519.public_key_len().unwrap_or(32)
-                {
-                    usable = Some(key);
+            let expected = key.key_type().public_key_len().unwrap_or(0);
+            if key.as_bytes().len() != expected {
+                continue;
+            }
+            match key.key_type() {
+                crate::CryptoKeyType::X25519 => {
+                    type4_count += 1;
+                    type4 = Some(key);
                 }
+                crate::CryptoKeyType::MlKem768X25519 => {
+                    type6_count += 1;
+                    type6 = Some(key);
+                }
+                _ => {}
             }
         }
-        if x25519_count == 0 {
-            return Err(LeaseSet2KeySelectionError::X25519NotFound);
-        }
-        if x25519_count > 1 {
+        if type4_count > 1 {
             return Err(LeaseSet2KeySelectionError::DuplicateX25519);
         }
-        usable.ok_or(LeaseSet2KeySelectionError::X25519NotFound)
+        if type6_count > 1 {
+            return Err(LeaseSet2KeySelectionError::DuplicateMlKem768);
+        }
+        if let Some(key) = type6 {
+            return Ok(key);
+        }
+        type4.ok_or(LeaseSet2KeySelectionError::X25519NotFound)
     }
 
     /// Computes the SHA-256 of the canonical destination encoding
@@ -1512,6 +1531,54 @@ mod tests {
         assert!(matches!(
             ls2.usable_x25519_key(),
             Err(LeaseSet2KeySelectionError::X25519NotFound)
+        ));
+    }
+
+    #[test]
+    fn hybrid_type6_is_preferred_and_type6_only_is_usable() {
+        fn with_keys(keys: Vec<LeaseSet2EncryptionKey>) -> LeaseSet2 {
+            let header = LeaseSet2Header::new(
+                ed_destination(),
+                1_000,
+                600,
+                LeaseSet2Flags::from_raw(0),
+            )
+            .unwrap();
+            let placeholder =
+                crate::SignatureValue::new(crate::SigningKeyType::EdDsaSha512Ed25519, vec![0u8; 64])
+                    .unwrap();
+            LeaseSet2::new(header, Mapping::empty(), keys, vec![build_lease2()], placeholder)
+                .unwrap()
+        }
+        let static_key = vec![0x55_u8; 32];
+        let type6 = LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, static_key.clone())
+            .unwrap();
+        let type4 = LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, static_key).unwrap();
+        assert_eq!(
+            with_keys(vec![type6.clone()])
+                .usable_x25519_key()
+                .expect("type 6 only")
+                .key_type(),
+            CryptoKeyType::MlKem768X25519
+        );
+        assert_eq!(
+            with_keys(vec![type6, type4.clone()])
+                .usable_x25519_key()
+                .expect("6 then 4")
+                .key_type(),
+            CryptoKeyType::MlKem768X25519
+        );
+        assert_eq!(
+            with_keys(vec![type4]).usable_x25519_key().expect("type 4").key_type(),
+            CryptoKeyType::X25519
+        );
+        assert!(matches!(
+            with_keys(vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x11; 32]).unwrap(),
+                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x22; 32]).unwrap(),
+            ])
+            .usable_x25519_key(),
+            Err(LeaseSet2KeySelectionError::DuplicateX25519)
         ));
     }
 

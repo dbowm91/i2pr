@@ -546,6 +546,12 @@ fn encoded_wire(outbound: &EciesOutboundMessage) -> Vec<u8> {
         EciesOutboundMessage::Existing(message) => message
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode es"),
+        EciesOutboundMessage::HybridNewSession { message } => message
+            .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("encode hybrid ns"),
+        EciesOutboundMessage::HybridNewSessionReply(message) => message
+            .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("encode hybrid nsr"),
     }
 }
 

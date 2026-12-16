@@ -6,6 +6,19 @@
 
 /// The I2P-specific Noise protocol name used for the initial symmetric state.
 pub const PROTOCOL_NAME: &[u8] = b"Noise_XKaesobfse+hs2+hs3_25519_ChaChaPoly_SHA256";
+/// Proposal 169 NTCP2 hybrid ML-KEM-768 protocol name.
+pub const HYBRID_PROTOCOL_NAME: &[u8] =
+    b"Noise_XKhfsaesobfse+hs2+hs3_25519+MLKEM768_ChaChaPoly_SHA256";
+/// ML-KEM-768 encapsulation key ChaCha frame (`1184 + 16`).
+pub const HANDSHAKE_KEM_ENCAP_FRAME_LENGTH: usize = 1184 + AUTH_TAG_LENGTH;
+/// ML-KEM-768 ciphertext ChaCha frame in SessionCreated (`1088 + 16`).
+pub const HANDSHAKE_KEM_CIPHERTEXT_FRAME_LENGTH: usize = 1088 + AUTH_TAG_LENGTH;
+/// Minimum SessionRequest / SessionCreated without padding (hybrid).
+pub const MIN_HYBRID_HANDSHAKE_MESSAGE_LENGTH: usize = HANDSHAKE_EPHEMERAL_LENGTH
+    + HANDSHAKE_KEM_ENCAP_FRAME_LENGTH
+    + HANDSHAKE_OPTIONS_FRAME_LENGTH;
+/// Ephemeral X25519 MSB marking hybrid before AES obfuscation.
+pub const HYBRID_EPHEMERAL_MSB: u8 = 0x80;
 /// NTCP2 has no additional Noise prologue beyond the protocol name.
 pub const PROLOGUE: &[u8] = b"";
 

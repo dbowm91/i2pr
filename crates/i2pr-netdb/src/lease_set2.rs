@@ -288,7 +288,8 @@ impl ValidatedLeaseSet2 {
                     | i2pr_proto::LeaseSet2KeySelectionError::X25519NotFound => {
                         LeaseSet2ValidationError::NoUsableX25519
                     }
-                    i2pr_proto::LeaseSet2KeySelectionError::DuplicateX25519 => {
+                    i2pr_proto::LeaseSet2KeySelectionError::DuplicateX25519
+                    | i2pr_proto::LeaseSet2KeySelectionError::DuplicateMlKem768 => {
                         LeaseSet2ValidationError::DuplicateX25519
                     }
                 });

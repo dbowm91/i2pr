@@ -129,16 +129,17 @@ fn plan_126_corrected_deterministic_local_trajectory() {
         &mut rng,
     )
     .expect("seal nsr");
-    assert_eq!(sealed_reply.message.tag.len(), SESSION_TAG_LENGTH);
+    let sealed_message = &sealed_reply.message;
+    assert_eq!(sealed_message.tag.len(), SESSION_TAG_LENGTH);
 
     // Step 4: The reply tag must be present in Alice's pending
     // window; accepting the reply installs both of her directional
     // tag sets from the Noise split.
     let mut pending_window = sender.reply_tag_set().expect("pending window");
     let matched = pending_window.next_entry().expect("window entry");
-    assert_eq!(matched.tag, sealed_reply.message.tag);
+    assert_eq!(matched.tag, sealed_message.tag);
 
-    let opened_reply = open_new_session_reply(&sender, &alice_static_secret, &sealed_reply.message)
+    let opened_reply = open_new_session_reply(&sender, &alice_static_secret, sealed_message)
         .expect("alice open nsr");
     assert_eq!(opened_reply.payload, bob_payload);
 

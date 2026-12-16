@@ -48,6 +48,7 @@ pub use zeroize::Zeroizing;
 
 pub mod chacha;
 pub mod ecies;
+mod mlkem;
 pub mod hkdf;
 pub mod red25519;
 pub mod red25519_deployed;
@@ -58,15 +59,27 @@ pub use chacha::{
 };
 pub use ecies::{
     BOUND_NEW_SESSION_MIN_LENGTH, BoundNewSessionMessage, BoundNewSessionSender,
-    ECIES_NOISE_PROTOCOL_NAME, EXISTING_SESSION_MIN_LENGTH, EciesEphemeralKeypair,
+    ECIES_HYBRID_MLKEM768_PROTOCOL_NAME, ECIES_NOISE_PROTOCOL_NAME, EXISTING_SESSION_MIN_LENGTH,
+    EciesEphemeralKeypair, HybridBoundNewSessionMessage, HybridBoundNewSessionSender,
+    HybridNewSessionReplyMessage, HybridNewSessionResponder, HYBRID_NEW_SESSION_CLASSIFY_MIN,
+    HYBRID_NEW_SESSION_MIN_LENGTH, HYBRID_NEW_SESSION_REPLY_MIN_LENGTH,
     EciesEphemeralRepresentative, EciesEphemeralSecret, EciesError, EciesTagSet, EciesTagSetEntry,
     ExistingSessionMessage, MAX_NEW_SESSION_CIPHERTEXT, NEW_SESSION_REPLY_MIN_LENGTH,
-    NewSessionReplyMessage, NewSessionResponder, OpenedBoundNewSession, OpenedNewSessionReply,
+    NewSessionReplyMessage, NewSessionResponder, OpenedBoundNewSession,
+    OpenedHybridBoundNewSession, OpenedHybridNewSessionReply, OpenedNewSessionReply,
     REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH, STATIC_PUBLIC_LENGTH, SealedNewSessionReply,
-    decode_representative, open_bound_new_session, open_existing_session, open_new_session_reply,
-    seal_bound_new_session, seal_existing_session, seal_new_session_reply,
+    SealedHybridNewSessionReply, decode_representative, hybrid_new_session_candidate,
+    open_bound_new_session, open_bound_new_session_hybrid, open_existing_session,
+    open_new_session_reply, open_new_session_reply_hybrid, seal_bound_new_session,
+    seal_bound_new_session_hybrid, seal_existing_session, seal_new_session_reply,
+    seal_new_session_reply_hybrid,
 };
 pub use hkdf::{HkdfError, MAX_HKDF_OUTPUT_LEN, hkdf_sha256_32, hkdf_sha256_extract_and_expand};
+pub use mlkem::{
+    MLKEM768_CIPHERTEXT_LEN, MLKEM768_ENCAP_KEY_LEN, MLKEM768_SHARED_SECRET_LEN, MlKem768DecapsulationKey,
+    MlKem768Encapsulation, MlKem768Keypair, MlKemError, decapsulate_mlkem768, encapsulate_mlkem768,
+    generate_mlkem768,
+};
 pub use red25519::{
     ALPHA_HKDF_INFO, ALPHA_SALT_PERSONALIZATION, BLINDED_SIGNING_KEY_TYPE, BLINDING_DAY_LENGTH,
     BlindedPrivateScalar, BlindingDay, BlindingScalar, ED25519_SIGNING_KEY_TYPE, HASH_LENGTH,

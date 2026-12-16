@@ -505,25 +505,48 @@ impl DestinationDispatcher {
         let classified = session.classify(&bytes);
         match classified {
             ClassifiedInbound::NewSessionReply => {
-                let reply_parsed = match i2pr_crypto::NewSessionReplyMessage::decode(
-                    &bytes,
-                    MAX_I2NP_PAYLOAD_SIZE,
-                ) {
-                    Ok(m) => m,
-                    Err(error) => {
-                        return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            error.into(),
-                        ));
-                    }
+                let mut tag = [0_u8; 8];
+                if bytes.len() >= 8 {
+                    tag.copy_from_slice(&bytes[..8]);
+                }
+                let accepted = if session.pending_reply_is_hybrid(&tag) {
+                    let reply_parsed = match i2pr_crypto::HybridNewSessionReplyMessage::decode(
+                        &bytes,
+                        MAX_I2NP_PAYLOAD_SIZE,
+                    ) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
+                                error.into(),
+                            ));
+                        }
+                    };
+                    session.accept_hybrid_new_session_reply(
+                        local_id,
+                        local_static_secret,
+                        &reply_parsed,
+                        now_seconds,
+                    )
+                } else {
+                    let reply_parsed = match i2pr_crypto::NewSessionReplyMessage::decode(
+                        &bytes,
+                        MAX_I2NP_PAYLOAD_SIZE,
+                    ) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            return InboundDispatchOutcome::Rejected(
+                                InboundDispatchError::Codec(error.into()),
+                            );
+                        }
+                    };
+                    session.accept_new_session_reply(
+                        local_id,
+                        local_static_secret,
+                        &reply_parsed,
+                        now_seconds,
+                    )
                 };
-                // The reply tag selects the pending handshake; no
-                // caller-supplied remote identity is consulted.
-                let accepted = match session.accept_new_session_reply(
-                    local_id,
-                    local_static_secret,
-                    &reply_parsed,
-                    now_seconds,
-                ) {
+                let accepted = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
@@ -574,28 +597,18 @@ impl DestinationDispatcher {
                 }
             }
             ClassifiedInbound::CandidateNewSession | ClassifiedInbound::Unknown(_) => {
-                let parsed = match i2pr_crypto::BoundNewSessionMessage::decode(
-                    &bytes,
-                    MAX_I2NP_PAYLOAD_SIZE,
-                ) {
-                    Ok(m) => m,
-                    Err(_) => {
-                        return InboundDispatchOutcome::Rejected(match classified {
-                            ClassifiedInbound::Unknown(ClassifiedUnknown::TooShort {
-                                actual,
-                                minimum,
-                            }) => InboundDispatchError::EnvelopeTooShort { actual, minimum },
-                            _ => InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
-                                "unclassified garlic envelope rejected".to_owned(),
-                            )),
-                        });
-                    }
-                };
-                let accepted = match session.accept_new_session(
+                if let ClassifiedInbound::Unknown(ClassifiedUnknown::TooShort { actual, minimum }) =
+                    classified
+                {
+                    return InboundDispatchOutcome::Rejected(
+                        InboundDispatchError::EnvelopeTooShort { actual, minimum },
+                    );
+                }
+                let accepted = match session.accept_new_session_bytes(
                     local_id,
                     local_static_secret,
                     local_static_public,
-                    &parsed,
+                    &bytes,
                     now_seconds,
                 ) {
                     Ok(accepted) => accepted,
@@ -672,7 +685,13 @@ impl DestinationDispatcher {
         // local owner, and the sender identity stays separate
         //.
         let clove_count = cloves.clove_count;
-        self.route_application_clove(local_id, &cloves.application_clove)?;
+        let has_application_data = cloves
+            .application_cloves
+            .iter()
+            .any(|clove| extract_lease_set2_from_clove(clove).is_none());
+        if has_application_data {
+            self.route_application_clove(local_id, &cloves.application_clove)?;
+        }
         Ok(InboundDispatchOutcome::NewSessionProcessed {
             local_destination: local_id,
             remote_destination_hash,

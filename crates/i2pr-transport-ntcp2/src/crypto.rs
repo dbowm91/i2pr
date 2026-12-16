@@ -12,7 +12,11 @@
 use aes::{Aes256, cipher::BlockDecrypt, cipher::BlockEncrypt, cipher::KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, aead::Aead};
 use hmac::{Hmac, Mac};
-use i2pr_crypto::{X25519SharedSecret, constant_time_eq, sha256};
+use i2pr_crypto::{
+    MlKem768DecapsulationKey, MlKem768Keypair, MlKemError, X25519SharedSecret, constant_time_eq,
+    decapsulate_mlkem768, encapsulate_mlkem768, generate_mlkem768, sha256,
+};
+use i2pr_crypto::TryCryptoRng;
 use sha2::Sha256;
 use siphasher::sip::SipHasher24;
 use std::hash::Hasher;
@@ -44,6 +48,21 @@ impl PublicKeyBytes {
     /// Borrows the little-endian wire representation.
     pub const fn as_bytes(&self) -> &[u8; constants::KEY_LENGTH] {
         &self.0
+    }
+
+    /// Marks this ephemeral as hybrid before AES obfuscation.
+    pub fn mark_hybrid(&mut self) {
+        self.0[constants::KEY_LENGTH - 1] |= constants::HYBRID_EPHEMERAL_MSB;
+    }
+
+    /// Returns whether the hybrid MSB is set after de-obfuscation.
+    pub const fn hybrid_marked(&self) -> bool {
+        self.0[constants::KEY_LENGTH - 1] & constants::HYBRID_EPHEMERAL_MSB != 0
+    }
+
+    /// Clears the hybrid MSB so the key must not enter classical DH.
+    pub fn clear_hybrid_mark(&mut self) {
+        self.0[constants::KEY_LENGTH - 1] &= !constants::HYBRID_EPHEMERAL_MSB;
     }
 }
 
@@ -420,7 +439,20 @@ pub struct Transcript {
 impl Transcript {
     /// Initializes the symmetric state and binds the responder static key.
     pub fn new(role: Role, responder_static: PublicKeyBytes) -> Self {
-        let protocol_hash = protocol_name_hash();
+        Self::new_with_protocol(role, responder_static, constants::PROTOCOL_NAME)
+    }
+
+    /// Initializes hybrid ML-KEM-768 symmetric state.
+    pub fn new_hybrid(role: Role, responder_static: PublicKeyBytes) -> Self {
+        Self::new_with_protocol(role, responder_static, constants::HYBRID_PROTOCOL_NAME)
+    }
+
+    fn new_with_protocol(
+        role: Role,
+        responder_static: PublicKeyBytes,
+        protocol_name: &[u8],
+    ) -> Self {
+        let protocol_hash = sha256(protocol_name).as_bytes().to_owned();
         let mut hash = protocol_hash;
         hash = sha256_concat(&hash, constants::PROLOGUE);
         hash = sha256_concat(&hash, responder_static.as_bytes());
@@ -478,6 +510,116 @@ impl Transcript {
             _ => unreachable!("stage checked above"),
         };
         Ok(self)
+    }
+
+    /// Hybrid initiator SessionRequest: `es`, encrypted encap (`n=0`), encrypted options (`n=1`).
+    pub fn session_request_hybrid(
+        self,
+        ephemeral_public: PublicKeyBytes,
+        shared_secret: X25519SharedSecret,
+        keypair: &MlKem768Keypair,
+        options: &[u8],
+    ) -> Result<(Self, Vec<u8>, Vec<u8>), Ntcp2CryptoError> {
+        let encap_key = &keypair.encapsulation_key;
+        if self.role != Role::Initiator || self.stage != TranscriptStage::Initial {
+            return Err(if self.role != Role::Initiator {
+                Ntcp2CryptoError::WrongRole
+            } else {
+                Ntcp2CryptoError::InvalidState
+            });
+        }
+        let state = self
+            .mix_ephemeral(ephemeral_public)
+            .mix_key(shared_secret)?;
+        let (state, encap_section) = state.encrypt_and_hash(encap_key)?;
+        let (mut state, options_section) = state.encrypt_and_hash(options)?;
+        state.stage = TranscriptStage::Message1Complete;
+        Ok((state, encap_section, options_section))
+    }
+
+    /// Hybrid responder SessionRequest.
+    pub fn accept_session_request_hybrid(
+        self,
+        ephemeral_public: PublicKeyBytes,
+        shared_secret: X25519SharedSecret,
+        encap_section: &[u8],
+        options_section: &[u8],
+    ) -> Result<(Self, Vec<u8>, Vec<u8>), Ntcp2CryptoError> {
+        if self.role != Role::Responder || self.stage != TranscriptStage::Initial {
+            return Err(if self.role != Role::Responder {
+                Ntcp2CryptoError::WrongRole
+            } else {
+                Ntcp2CryptoError::InvalidState
+            });
+        }
+        let state = self
+            .mix_ephemeral(ephemeral_public)
+            .mix_key(shared_secret)?;
+        let (state, _encap) = state.decrypt_and_hash(encap_section)?;
+        let (mut state, options) = state.decrypt_and_hash(options_section)?;
+        state.stage = TranscriptStage::Message1Complete;
+        Ok((state, _encap, options))
+    }
+
+    /// Hybrid responder SessionCreated.
+    pub fn session_created_hybrid<R: TryCryptoRng + ?Sized>(
+        self,
+        ephemeral_public: PublicKeyBytes,
+        shared_secret: X25519SharedSecret,
+        encapsulation_key: &[u8],
+        options: &[u8],
+        rng: &mut R,
+    ) -> Result<(Self, Vec<u8>, Vec<u8>), Ntcp2CryptoError> {
+        if self.role != Role::Responder || self.stage != TranscriptStage::Message1Padded {
+            return Err(if self.role != Role::Responder {
+                Ntcp2CryptoError::WrongRole
+            } else {
+                Ntcp2CryptoError::InvalidState
+            });
+        }
+        let encap_array = encapsulation_key
+            .try_into()
+            .map_err(|_| Ntcp2CryptoError::FieldTooLarge)?;
+        let encapsulated = encapsulate_mlkem768(&encap_array, rng).map_err(map_mlkem)?;
+        let state = self
+            .mix_ephemeral(ephemeral_public)
+            .mix_key(shared_secret)?;
+        let (state, kem_section) = state.encrypt_and_hash(&encapsulated.ciphertext)?;
+        let state = state.mix_key_bytes(encapsulated.shared_secret.as_slice())?;
+        let (mut state, options_section) = state.encrypt_and_hash(options)?;
+        state.stage = TranscriptStage::Message2Complete;
+        Ok((state, kem_section, options_section))
+    }
+
+    /// Hybrid initiator SessionCreated.
+    pub fn accept_session_created_hybrid(
+        self,
+        ephemeral_public: PublicKeyBytes,
+        shared_secret: X25519SharedSecret,
+        kem_section: &[u8],
+        options_section: &[u8],
+        decapsulation_key: &MlKem768DecapsulationKey,
+    ) -> Result<(Self, Vec<u8>), Ntcp2CryptoError> {
+        if self.role != Role::Initiator || self.stage != TranscriptStage::Message1Padded {
+            return Err(if self.role != Role::Initiator {
+                Ntcp2CryptoError::WrongRole
+            } else {
+                Ntcp2CryptoError::InvalidState
+            });
+        }
+        let state = self
+            .mix_ephemeral(ephemeral_public)
+            .mix_key(shared_secret)?;
+        let (state, kem_ct) = state.decrypt_and_hash(kem_section)?;
+        let kem_array = kem_ct
+            .as_slice()
+            .try_into()
+            .map_err(|_| Ntcp2CryptoError::FieldTooLarge)?;
+        let kem_shared = decapsulate_mlkem768(decapsulation_key, &kem_array).map_err(map_mlkem)?;
+        let state = state.mix_key_bytes(kem_shared.as_slice())?;
+        let (mut state, options) = state.decrypt_and_hash(options_section)?;
+        state.stage = TranscriptStage::Message2Complete;
+        Ok((state, options))
     }
 
     /// Performs the initiator's SessionRequest cryptographic portion.
@@ -762,8 +904,8 @@ impl Transcript {
         self
     }
 
-    fn mix_key(mut self, shared_secret: X25519SharedSecret) -> Result<Self, Ntcp2CryptoError> {
-        let temp_key = hmac_sha256(&self.chaining_key.0, shared_secret.as_bytes())?;
+    fn mix_key_bytes(mut self, shared_secret: &[u8]) -> Result<Self, Ntcp2CryptoError> {
+        let temp_key = hmac_sha256(&self.chaining_key.0, shared_secret)?;
         let next_chain = hmac_sha256(&temp_key, &[1])?;
         let mut cipher_input = Vec::with_capacity(constants::HASH_LENGTH + 1);
         cipher_input.extend_from_slice(&next_chain);
@@ -772,6 +914,10 @@ impl Transcript {
         self.chaining_key = ChainKey(next_chain);
         self.cipher = Some(CipherState::new(AeadKey::from_bytes(cipher_key)));
         Ok(self)
+    }
+
+    fn mix_key(self, shared_secret: X25519SharedSecret) -> Result<Self, Ntcp2CryptoError> {
+        self.mix_key_bytes(shared_secret.as_bytes())
     }
 
     fn encrypt_and_hash(mut self, plaintext: &[u8]) -> Result<(Self, Vec<u8>), Ntcp2CryptoError> {
@@ -786,6 +932,13 @@ impl Transcript {
         let plaintext = cipher.open(ciphertext, &self.hash.0)?;
         self.hash = TranscriptHash(sha256_concat(&self.hash.0, ciphertext));
         Ok((self, plaintext))
+    }
+}
+
+fn map_mlkem(error: MlKemError) -> Ntcp2CryptoError {
+    match error {
+        MlKemError::RandomnessUnavailable => Ntcp2CryptoError::KdfInput,
+        MlKemError::RejectedKey | MlKemError::Length => Ntcp2CryptoError::EncryptionFailed,
     }
 }
 
@@ -954,6 +1107,73 @@ mod tests {
             bob_split.receive().open(&frame, &[]).expect("open data"),
             b"data"
         );
+    }
+
+    #[test]
+    fn hybrid_transcript_round_trips_session_request_and_created() {
+        use i2pr_crypto::OsRng;
+
+        let responder = X25519PrivateKey::from_bytes([0x42_u8; 32]);
+        let initiator = X25519PrivateKey::from_bytes([0x24_u8; 32]);
+        let initiator_ephemeral = X25519PrivateKey::from_bytes([0x13_u8; 32]);
+        let responder_ephemeral = X25519PrivateKey::from_bytes([0x31_u8; 32]);
+        let responder_public = PublicKeyBytes::new(responder.public_bytes()).expect("Bob public");
+        let x_public = PublicKeyBytes::new(initiator_ephemeral.public_bytes()).expect("X public");
+        let y_public = PublicKeyBytes::new(responder_ephemeral.public_bytes()).expect("Y public");
+        let es_a = initiator_ephemeral
+            .diffie_hellman(&responder.public_bytes())
+            .expect("es");
+        let es_b = responder
+            .diffie_hellman(&initiator_ephemeral.public_bytes())
+            .expect("es");
+        let mut rng = OsRng;
+        let kem_keypair = generate_mlkem768(&mut rng).expect("kem keygen");
+        let options = [0x11_u8; constants::OPTION_BLOCK_LENGTH];
+        let (alice, encap_section, opt_section) = Transcript::new_hybrid(Role::Initiator, responder_public)
+            .session_request_hybrid(x_public, es_a, &kem_keypair, &options)
+            .expect("hybrid request");
+        let (bob, encap_plain, request_plain) = Transcript::new_hybrid(Role::Responder, responder_public)
+            .accept_session_request_hybrid(x_public, es_b, &encap_section, &opt_section)
+            .expect("accept hybrid request");
+        assert_eq!(request_plain.as_slice(), &options);
+        assert_eq!(encap_plain.as_slice(), kem_keypair.encapsulation_key.as_slice());
+        let alice = alice
+            .mix_padding(&[0xaa, 0xbb])
+            .expect("request padding");
+        let bob = bob
+            .mix_padding(&[0xaa, 0xbb])
+            .expect("request padding");
+        let ee_a = initiator_ephemeral
+            .diffie_hellman(&responder_ephemeral.public_bytes())
+            .expect("ee");
+        let ee_b = responder_ephemeral
+            .diffie_hellman(&initiator_ephemeral.public_bytes())
+            .expect("ee");
+        let created_opts = [0x22_u8; constants::OPTION_BLOCK_LENGTH];
+        let (bob, kem_section, created_opt_section) = bob
+            .session_created_hybrid(y_public, ee_b, encap_plain.as_slice(), &created_opts, &mut rng)
+            .expect("hybrid created");
+        let (alice, created_plain) = alice
+            .accept_session_created_hybrid(
+                y_public,
+                ee_a,
+                &kem_section,
+                &created_opt_section,
+                &kem_keypair.decapsulation_key,
+            )
+            .expect("accept hybrid created");
+        assert_eq!(created_plain.as_slice(), &created_opts);
+        assert_eq!(alice.evidence_hash(), bob.evidence_hash());
+    }
+
+    #[test]
+    fn hybrid_ephemeral_msb_helpers() {
+        let mut key = PublicKeyBytes::from_bytes_for_test([0x20; 32]);
+        assert!(!key.hybrid_marked());
+        key.mark_hybrid();
+        assert!(key.hybrid_marked());
+        key.clear_hybrid_mark();
+        assert!(!key.hybrid_marked());
     }
 
     #[test]
