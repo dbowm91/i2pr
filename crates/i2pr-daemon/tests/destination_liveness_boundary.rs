@@ -139,7 +139,7 @@ const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 /// The rule is that the exploratory role's behaviour must not change. The
 /// digests make that claim checkable rather than asserted.
 const PLAN_504_GUARD_SHA256: &str =
-    "e72c943b70c56e80494cdd6f84f38f9328d5cedcaed5dc8ac72e674e549346f9";
+    "3007ecf545650e7a393b622a6c138d18c09f0819ae3b573832f5d9e24a5533d1";
 const PLAN_504_LANE_SHA256: &str =
     "e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f";
 

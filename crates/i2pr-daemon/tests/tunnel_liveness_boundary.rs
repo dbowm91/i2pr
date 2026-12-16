@@ -94,10 +94,24 @@ use std::path::{Path, PathBuf};
 /// Every one of them must route through the liveness seam: a `DeliveryStatus`
 /// that arrives on one of these paths and never reaches the scheduler is a
 /// response the router cannot attribute to the probe that caused it.
-const LIVE_INBOUND_ROUTING_FUNCTIONS: &[&str] = &[
-    "process_inbound",
-    "await_destination_build_install",
-    "provision_all_service_router_material",
+/// Live inbound-routing sites: `(module path, function name)`.
+const LIVE_INBOUND_ROUTING_SITES: &[(&str, &str)] = &[
+    (
+        "crates/i2pr-daemon/src/service_product.rs",
+        "process_inbound",
+    ),
+    (
+        "crates/i2pr-daemon/src/service_product.rs",
+        "await_destination_build_install",
+    ),
+    (
+        "crates/i2pr-daemon/src/service_product/provision.rs",
+        "install_inbound_generation",
+    ),
+    (
+        "crates/i2pr-daemon/src/service_product/provision.rs",
+        "submit_pending_outbound",
+    ),
 ];
 
 /// The two spellings of the liveness seam.
@@ -319,12 +333,12 @@ fn the_live_composition_constructs_the_liveness_scheduler() {
 /// Rule 2: the live inbound path routes through the liveness seam.
 #[test]
 fn the_live_inbound_path_routes_through_the_liveness_seam() {
-    let source = source_of("crates/i2pr-daemon/src/service_product.rs");
-    for function in LIVE_INBOUND_ROUTING_FUNCTIONS {
+    for (module, function) in LIVE_INBOUND_ROUTING_SITES {
+        let source = source_of(module);
         assert_eq!(
             check_body_contains_any(&source, function, LIVENESS_SEAM_CALLS),
             None,
-            "`fn {function}` must route inbound messages through the liveness seam"
+            "`{module}::fn {function}` must route inbound messages through the liveness seam"
         );
     }
 }
