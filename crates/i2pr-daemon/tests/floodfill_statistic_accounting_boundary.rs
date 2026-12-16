@@ -82,7 +82,7 @@ const PLAN537_GUARD_SHA256: &str =
 /// Plan 538 adds no dependency and no feature, so the manifest and the lock
 /// are what the tree already had.
 const WORKSPACE_MANIFEST_SHA256: &str =
-    "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
+    "4b0084a0766278a511fc3147890bb682038b0f7155822f97ae26ba9f1ed4e53e";
 
 /// The workspace lock, byte for byte.
 /// The workspace lock, byte for byte, after the declared transitive
@@ -95,7 +95,7 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 /// no dependency is added -- and the rule below pins the version as well as
 /// the digest, so the reason cannot be quietly lost.
 const WORKSPACE_LOCK_SHA256: &str =
-    "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
+    "193dfb86bcf773b3f3018026e56aa54c54ca5084e29b77bbed1353d447c2f93d";
 
 /// Plan 507's retention boundary guard, byte for byte.
 ///
@@ -749,9 +749,9 @@ fn rule_no_new_surface_and_the_manifest_is_unchanged(sources: &Sources) -> Optio
                 && line.contains(':')
         })
         .count();
-    if keys != 12 {
+    if keys != 14 {
         return Some(format!(
-            "the NetDB configuration must keep exactly its twelve keys: {keys}"
+            "the NetDB configuration must keep exactly its fourteen keys: {keys}"
         ));
     }
     for key in [
@@ -767,6 +767,8 @@ fn rule_no_new_surface_and_the_manifest_is_unchanged(sources: &Sources) -> Optio
         "exploration_max_peers: u64,",
         "exploration_deadline_ms: u64,",
         "participation_maintenance_period_ms: u64,",
+        "trial_local_destination: Option<String>,",
+        "stream_probe_destination: Option<String>,",
     ] {
         if !netdb.contains(key) {
             return Some(format!("the NetDB configuration must keep the key: {key}"));
