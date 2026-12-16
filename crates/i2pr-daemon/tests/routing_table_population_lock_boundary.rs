@@ -614,7 +614,7 @@ fn rule_the_existing_surfaces_are_untouched(sources: &Sources) -> Option<String>
 fn rule_no_new_surface_and_the_population_rides_the_existing_tick(
     sources: &Sources,
 ) -> Option<String> {
-    // The NetDB configuration keeps exactly its twelve keys.
+    // The NetDB configuration keeps exactly its fourteen keys.
     let config = code_view(&sources.daemon_config);
     let Some(netdb) = item_body(&config, "struct RawNetDbConfig") else {
         return Some("the NetDB configuration surface is absent".to_owned());
@@ -631,10 +631,30 @@ fn rule_no_new_surface_and_the_population_rides_the_existing_tick(
                 && line.contains(':')
         })
         .count();
-    if keys != 12 {
+    if keys != 14 {
         return Some(format!(
-            "the NetDB configuration must keep exactly its twelve keys: {keys}"
+            "the NetDB configuration must keep exactly its fourteen keys: {keys}"
         ));
+    }
+    for key in [
+        "enabled: bool,",
+        "max_records: u64,",
+        "max_encoded_bytes: u64,",
+        "min_router_infos: u64,",
+        "min_floodfill_advertisers: u64,",
+        "routing_table_enabled: bool,",
+        "routing_table_max_entries: u64,",
+        "routing_table_max_bucket_size: u64,",
+        "exploration_enabled: bool,",
+        "exploration_max_peers: u64,",
+        "exploration_deadline_ms: u64,",
+        "participation_maintenance_period_ms: u64,",
+        "trial_local_destination: Option<String>,",
+        "stream_probe_destination: Option<String>,",
+    ] {
+        if !netdb.contains(key) {
+            return Some(format!("the NetDB configuration must keep the key: {key}"));
+        }
     }
 
     // The population's **own** code gains no infrastructure.  The
