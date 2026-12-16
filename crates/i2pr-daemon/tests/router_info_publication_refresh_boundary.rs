@@ -238,10 +238,14 @@ fn check_the_publication_uses_the_re_dated_record(composition: &str) -> Option<S
     let Some(publication) = select_arm_body(&code, "publication_tick.tick() =>") else {
         return Some("the composition root has no publication tick arm".to_owned());
     };
-    if publication.contains("installed_local_router_info(") {
+    if !publication.contains("refresh_local_router_info_record(") {
         return Some(
-            "the publication tick reads the installed record directly: it must publish the re-dated one"
-                .to_owned(),
+            "the publication tick must re-date through refresh_local_router_info_record".to_owned(),
+        );
+    }
+    if !publication.contains("set_cycle_record(local_record)") {
+        return Some(
+            "the publication tick must install the re-dated local_record into the cycle".to_owned(),
         );
     }
     None
