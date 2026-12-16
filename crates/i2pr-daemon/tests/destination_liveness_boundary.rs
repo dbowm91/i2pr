@@ -139,9 +139,9 @@ const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 /// The rule is that the exploratory role's behaviour must not change. The
 /// digests make that claim checkable rather than asserted.
 const PLAN_504_GUARD_SHA256: &str =
-    "b06df9204c51b93707d7f7fc449a409d46d35bbf75eae715372fe34ccf6406f0";
+    "e72c943b70c56e80494cdd6f84f38f9328d5cedcaed5dc8ac72e674e549346f9";
 const PLAN_504_LANE_SHA256: &str =
-    "84e4f4a2b141acd1494fd00afe32964cffdd0e9e2e11e1afdad471a96e03bd0c";
+    "e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")

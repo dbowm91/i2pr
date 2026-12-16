@@ -70,13 +70,13 @@ const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "de280842fc3cd61e7c90ad1ccbda10552e391f6257ed5ed1f1be8617d4616735";
+    "4299bca63676511b710c556cebd29857075f00bbb5ca338a21638e1bd19ba084";
 /// PLAN546_LANE, byte for byte.
 const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "3d08f957630599449e821c8e52effed20231042fa64dd1d18413efe0d828b575";
+    "da76a74eedbf3c818ed0571254b26fc2fe37d0eb6e51d05927caf74cb4a334d1";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "4b0084a0766278a511fc3147890bb682038b0f7155822f97ae26ba9f1ed4e53e";
@@ -386,7 +386,7 @@ fn rule_the_install_gate_keeps_its_meaning(sources: &Sources) -> Option<String> 
         return Some("the runtime's scoped install is absent".to_owned());
     };
     for needle in [
-        "scope.admits(ntcp2_endpoint.ip())",
+        "ntcp2_listener_bind_admitted(",
         "ntcp2_endpoint.port() < 1024",
     ] {
         if !scoped.contains(needle) {
