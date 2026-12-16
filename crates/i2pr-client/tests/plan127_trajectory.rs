@@ -31,8 +31,8 @@ use i2pr_client::{
     DestinationOutboundRole, DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool,
     EciesOutboundMessage, EciesSessionConfig, EciesSessionManager, EncryptedOutbound,
     InboundDispatchError, InboundDispatchOutcome, MAX_ACTIVE_REMOTES, MAX_INBOUND_PENDING_MESSAGES,
-    OutboundDeliveryPlan, OutboundRequest, PlannedOutboundForm, SendError, build_signed_lease_set2,
-    compose_outbound_delivery, encode_new_session_payload,
+    OutboundDeliveryPlan, OutboundRequest, PlannedOutboundForm, SendError,
+    build_signed_lease_set2_classical, compose_outbound_delivery, encode_new_session_payload,
 };
 use i2pr_crypto::{ExistingSessionMessage, X25519_KEY_LENGTH};
 use i2pr_netdb::{DestinationHash, ValidatedLeaseSet2};
@@ -216,8 +216,8 @@ impl Side {
         )
         .expect("outbound registered");
         let lease_sources = pool.inbound_lease_sources(u64::from(NOW_SECONDS));
-        let lease_set2 =
-            build_signed_lease_set2(&identity, &lease_sources, NOW_SECONDS).expect("signed ls2");
+        let lease_set2 = build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
+            .expect("signed ls2");
 
         let mut dispatcher = DestinationDispatcher::new();
         dispatcher
@@ -403,22 +403,32 @@ fn seam_deliver(sender: &Side, receiver: &mut Side, plan: &OutboundDeliveryPlan)
     // schedule; the harness refreshes them per delivery.
     receiver.inbound = InboundChain::new(receiver.seed);
     let mut rng = ChaCha8Rng::seed_from_u64(0x51EA);
-    let ibgw_out = receiver
+    let cells = receiver
         .inbound
         .ibgw
-        .process(&gateway_msg, &mut rng, 0)
-        .expect("ibgw process");
-    let participant_cell = receiver
-        .inbound
-        .participant
-        .process(&hop_router_hash(receiver.seed, 1), &ibgw_out.cell, 0)
-        .expect("inbound participant forward");
-    receiver
-        .inbound
-        .endpoint
-        .process(&hop_router_hash(receiver.seed, 2), &participant_cell, 0)
-        .expect("local endpoint process")
-        .expect("endpoint recovered the Garlic carrier")
+        .process_cells(&gateway_msg, &mut rng, 0)
+        .expect("ibgw multi-cell forward");
+    let mut recovered = None;
+    for cell in cells {
+        let participant_cell = receiver
+            .inbound
+            .participant
+            .process(&hop_router_hash(receiver.seed, 1), &cell.cell, 0)
+            .expect("inbound participant forward");
+        if let Some(message) = receiver
+            .inbound
+            .endpoint
+            .process(&hop_router_hash(receiver.seed, 2), &participant_cell, 0)
+            .expect("local endpoint process")
+        {
+            assert!(
+                recovered.is_none(),
+                "the reassembler must complete exactly once per delivery"
+            );
+            recovered = Some(message);
+        }
+    }
+    recovered.expect("endpoint recovered the Garlic carrier")
 }
 
 /// Decodes the recovered Garlic-carrier bytes into the envelope the
@@ -1147,7 +1157,9 @@ fn plan_127_nsr_wrong_tag_rejected() {
     assert!(
         matches!(
             error,
-            InboundDispatchError::Codec(_) | InboundDispatchError::EnvelopeTooShort { .. }
+            InboundDispatchError::Codec(_)
+                | InboundDispatchError::EnvelopeTooShort { .. }
+                | InboundDispatchError::Session(_)
         ),
         "expected bounded rejection for wrong-tag NSR, got {error:?}"
     );
