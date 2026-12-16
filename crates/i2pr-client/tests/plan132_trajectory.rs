@@ -31,7 +31,7 @@ use i2pr_client::{
     DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool, EciesOutboundMessage,
     EciesSessionConfig, EciesSessionError, EciesSessionManager, InboundDispatchError,
     InboundDispatchOutcome, InboundStreamingOutcome, OutboundDeliveryPlan,
-    StreamingDestinationAdapter, build_signed_lease_set2, encode_garlic_clove_payload,
+    StreamingDestinationAdapter, build_signed_lease_set2_classical, encode_garlic_clove_payload,
 };
 use i2pr_crypto::{BoundNewSessionMessage, ExistingSessionMessage, NewSessionReplyMessage};
 use i2pr_netdb::ValidatedLeaseSet2;
@@ -213,8 +213,8 @@ impl Side {
         )
         .expect("outbound registered");
         let lease_sources = pool.inbound_lease_sources(u64::from(NOW_SECONDS));
-        let lease_set2 =
-            build_signed_lease_set2(&identity, &lease_sources, NOW_SECONDS).expect("signed ls2");
+        let lease_set2 = build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
+            .expect("signed ls2");
 
         let mut dispatcher = DestinationDispatcher::new();
         dispatcher
@@ -501,6 +501,15 @@ fn establish_stream(
     (a_conn, b_conn)
 }
 
+fn deliver_composed_plan(sender: &Side, receiver: &mut Side, plan: &OutboundDeliveryPlan) {
+    let actions = obep_actions(sender, plan);
+    let recovered = feed_action(receiver, &actions[0]);
+    let envelope =
+        I2npMessage::decode_standard(&recovered, MAX_I2NP_PAYLOAD_SIZE).expect("decode carrier");
+    assert!(matches!(envelope.body(), I2npBody::Garlic(_)));
+    let _ = receiver.dispatch(&envelope);
+}
+
 fn pipe_through_stack(
     sender: &mut Side,
     receiver: &mut Side,
@@ -511,12 +520,14 @@ fn pipe_through_stack(
     let plan = sender
         .send_via_adapter(request, rng_seed, now_ms)
         .expect("outbound adapter composition");
-    let actions = obep_actions(sender, &plan);
-    let recovered = feed_action(receiver, &actions[0]);
-    let envelope =
-        I2npMessage::decode_standard(&recovered, MAX_I2NP_PAYLOAD_SIZE).expect("decode carrier");
-    assert!(matches!(envelope.body(), I2npBody::Garlic(_)));
-    let _ = receiver.dispatch(&envelope);
+    deliver_composed_plan(sender, receiver, &plan);
+    if plan.application_deferred {
+        let followup = sender
+            .send_via_adapter(request, rng_seed.wrapping_add(0x1000_0000), now_ms)
+            .expect("deferred existing-session compose");
+        assert!(!followup.application_deferred);
+        deliver_composed_plan(sender, receiver, &followup);
+    }
     receiver
         .receive_next_payload(&sender.hash_bytes(), now_ms)
         .expect("inbound adapter protocol-6 dispatch")
