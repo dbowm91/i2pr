@@ -214,6 +214,9 @@ struct RawNtcp2Config {
     /// published.
     #[serde(default = "default_ntcp2_publish_bound_address")]
     publish_bound_address: bool,
+    /// Operator opt-in for Proposal 169 NTCP2 hybrid ML-KEM-768 (`pq=4`).
+    #[serde(default = "default_ntcp2_pq_hybrid_enabled")]
+    pq_hybrid_enabled: bool,
     #[serde(default = "default_ntcp2_connect_timeout_ms")]
     connect_timeout_ms: u64,
     #[serde(default = "default_ntcp2_handshake_timeout_ms")]
@@ -246,6 +249,7 @@ impl Default for RawNtcp2Config {
             public_bind: default_ntcp2_public_bind(),
             public_dial: default_ntcp2_public_dial(),
             publish_bound_address: default_ntcp2_publish_bound_address(),
+            pq_hybrid_enabled: default_ntcp2_pq_hybrid_enabled(),
             connect_timeout_ms: default_ntcp2_connect_timeout_ms(),
             handshake_timeout_ms: default_ntcp2_handshake_timeout_ms(),
             read_idle_timeout_ms: default_ntcp2_read_idle_timeout_ms(),
@@ -1205,6 +1209,10 @@ const fn default_ntcp2_public_dial() -> bool {
 /// separate from the bind and dial authorities. It says the host is
 /// reachable at the bound NTCP2 address, so it is off by default and is
 /// refused unless the bind authority is already present.
+const fn default_ntcp2_pq_hybrid_enabled() -> bool {
+    false
+}
+
 const fn default_ntcp2_publish_bound_address() -> bool {
     false
 }
@@ -1947,6 +1955,8 @@ pub struct Ntcp2Config {
     /// either transport, or `ssu2.external_ipv4` — it is also refused when
     /// the bind is not a globally routable unicast address.
     pub publish_bound_address: bool,
+    /// Operator opt-in for NTCP2 hybrid ML-KEM-768 handshakes and `pq=4` publication.
+    pub pq_hybrid_enabled: bool,
     /// TCP connect timeout.
     pub connect_timeout: Duration,
     /// Total handshake timeout.
@@ -4397,6 +4407,12 @@ fn normalize_ntcp2(
             reason: "exceeds maximum prefix width",
         });
     }
+    if raw.pq_hybrid_enabled && qualification_profile == Ntcp2QualificationProfile::Disabled {
+        return Err(ConfigError::Semantic {
+            field: "transport.ntcp2.pq_hybrid_enabled",
+            reason: "hybrid PQ requires enabled = true",
+        });
+    }
 
     Ok(Ntcp2Config {
         enabled: raw.enabled,
@@ -4406,6 +4422,7 @@ fn normalize_ntcp2(
         public_bind: raw.public_bind,
         public_dial: raw.public_dial,
         publish_bound_address: raw.publish_bound_address,
+        pq_hybrid_enabled: raw.pq_hybrid_enabled,
         connect_timeout,
         handshake_timeout,
         read_idle_timeout,

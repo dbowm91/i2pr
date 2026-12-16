@@ -66,6 +66,7 @@ fn the_public_path_encodes_the_declared_external_host() {
         PublishedNtcp2HostPolicy::PublicDeclaredExternal {
             external_ipv4: Some(EXTERNAL_HOST),
         },
+        false,
     )
     .expect("address outcome") else {
         panic!("expected a published address");
@@ -95,10 +96,32 @@ fn the_public_path_without_external_encodes_no_host() {
             PublishedNtcp2HostPolicy::PublicDeclaredExternal {
                 external_ipv4: None
             },
+            false,
         )
         .expect("withhold outcome"),
         PublishedNtcp2Outcome::Withheld
     );
+}
+
+#[test]
+fn pq_hybrid_opt_in_emits_pq_four() {
+    let Keys {
+        router_hash,
+        transport,
+        ..
+    } = keys();
+    let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 10, 25)), 44_321);
+    let PublishedNtcp2Outcome::Address(address) = published_ntcp2_address(
+        bind,
+        &router_hash,
+        &transport,
+        PublishedNtcp2HostPolicy::BoundEndpoint,
+        true,
+    )
+    .expect("pq hybrid address") else {
+        panic!("expected a published address");
+    };
+    assert_eq!(address.options().get("pq"), Some("4"));
 }
 
 #[test]
@@ -114,6 +137,7 @@ fn the_private_lan_path_encodes_the_rfc1918_bind() {
         &router_hash,
         &transport,
         PublishedNtcp2HostPolicy::BoundEndpoint,
+        false,
     )
     .expect("private-LAN address") else {
         panic!("expected a published address");

@@ -19,5 +19,6 @@ pub mod state_machine;
 
 pub use address::{
     ConfiguredListenAddress, Ntcp2AddressError, Ntcp2AddressMaterial, Ntcp2Capabilities,
-    Ntcp2Endpoint, Ntcp2ObfuscationIv, Ntcp2RouterAddress, Ntcp2TransportStyle, ResolvedDialTarget,
+    Ntcp2Endpoint, Ntcp2ObfuscationIv, Ntcp2PqCapabilities, Ntcp2PqKem, Ntcp2RouterAddress,
+    Ntcp2TransportStyle, ResolvedDialTarget,
 };

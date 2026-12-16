@@ -791,13 +791,20 @@ fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
         return false;
     }
     let options = address.options();
-    if options.entries().len() != 5 {
+    let entry_count = options.entries().len();
+    if entry_count != 5 && entry_count != 6 {
         return false;
     }
     for key in ["host", "port", "v", "s", "i"] {
         if options.get(key).is_none() {
             return false;
         }
+    }
+    if entry_count == 6 && options.get("pq") != Some("4") {
+        return false;
+    }
+    if entry_count == 5 && options.get("pq").is_some() {
+        return false;
     }
     let Some(host) = options.get("host") else {
         return false;

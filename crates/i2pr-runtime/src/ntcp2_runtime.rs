@@ -72,6 +72,7 @@ fn ntcp2_handshake_failure_stage(error: &HandshakeDriverError) -> &'static str {
             HandshakeError::DeadlineExpired => "deadline",
             HandshakeError::Disconnected => "disconnected",
             HandshakeError::LocalPolicyDenied => "local_policy",
+            HandshakeError::HybridDisabled => "hybrid_disabled",
             HandshakeError::Codec(_) => "codec",
             HandshakeError::Crypto(_) => "crypto",
         },
@@ -363,6 +364,10 @@ pub struct Ntcp2RuntimeConfig {
     pub deadlines: Ntcp2RuntimeDeadlines,
     /// Subnet accounting policy.
     pub prefixes: IpPrefixPolicy,
+    /// Operator opt-in for Proposal 169 NTCP2 hybrid ML-KEM-768.
+    ///
+    /// When false, handshakes stay classical and inbound hybrid MSB is refused.
+    pub pq_hybrid_enabled: bool,
 }
 
 /// Borrowed local responder material for one controlled inbound handshake.
@@ -2283,15 +2288,27 @@ impl Ntcp2RuntimeService {
         let ephemeral = X25519PrivateKey::generate(&mut i2pr_crypto::OsRng)
             .map_err(i2pr_transport_ntcp2::handshake::HandshakeError::from)
             .map_err(HandshakeDriverError::Protocol)?;
-        let responder = ResponderState::new(
-            local_static,
-            ephemeral,
-            None,
-            identity.router_hash,
-            identity.obfuscation_iv,
-            identity.network_id,
-            ClockSkewPolicy::default_compatibility(),
-        )
+        let responder = if self.config.pq_hybrid_enabled {
+            ResponderState::new_hybrid_acceptor(
+                local_static,
+                ephemeral,
+                None,
+                identity.router_hash,
+                identity.obfuscation_iv,
+                identity.network_id,
+                ClockSkewPolicy::default_compatibility(),
+            )
+        } else {
+            ResponderState::new(
+                local_static,
+                ephemeral,
+                None,
+                identity.router_hash,
+                identity.obfuscation_iv,
+                identity.network_id,
+                ClockSkewPolicy::default_compatibility(),
+            )
+        }
         .map_err(HandshakeDriverError::Protocol)?;
         let config = HandshakeDriverConfig {
             deadlines: self.config.deadlines,
@@ -2477,16 +2494,29 @@ impl Ntcp2RuntimeService {
                 return Err(DialOutcome::Failed);
             }
         };
-        let state = match InitiatorState::new(
-            local_static,
-            ephemeral,
-            target.expected_static_public_key(),
-            Some(RouterHash::from_bytes(expected_peer_hash)),
-            expected_peer_hash,
-            *target.obfuscation_iv().as_bytes(),
-            network_id,
-            ClockSkewPolicy::default_compatibility(),
-        ) {
+        let state = match if self.config.pq_hybrid_enabled && target.peer_offers_mlkem768() {
+            InitiatorState::new_hybrid_outbound(
+                local_static,
+                ephemeral,
+                target.expected_static_public_key(),
+                Some(RouterHash::from_bytes(expected_peer_hash)),
+                expected_peer_hash,
+                *target.obfuscation_iv().as_bytes(),
+                network_id,
+                ClockSkewPolicy::default_compatibility(),
+            )
+        } else {
+            InitiatorState::new(
+                local_static,
+                ephemeral,
+                target.expected_static_public_key(),
+                Some(RouterHash::from_bytes(expected_peer_hash)),
+                expected_peer_hash,
+                *target.obfuscation_iv().as_bytes(),
+                network_id,
+                ClockSkewPolicy::default_compatibility(),
+            )
+        } {
             Ok(state) => state,
             Err(_) => {
                 tracing::info!(

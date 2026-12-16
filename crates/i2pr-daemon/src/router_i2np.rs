@@ -3048,6 +3048,7 @@ pub fn published_ntcp2_address(
     router_hash: &[u8; 32],
     transport: &Ntcp2TransportIdentityMaterial,
     host_policy: PublishedNtcp2HostPolicy,
+    emit_pq_hybrid: bool,
 ) -> Result<PublishedNtcp2Outcome, Ssu2ServiceError> {
     if bind_endpoint.port() < 1024 {
         return Err(Ssu2ServiceError::ControlledProfile(
@@ -3086,7 +3087,7 @@ pub fn published_ntcp2_address(
             (external.to_string(), bind_endpoint.port().to_string())
         }
     };
-    let options = Mapping::from_entries(vec![
+    let mut option_entries = vec![
         ("host".to_owned(), host),
         ("port".to_owned(), port),
         ("v".to_owned(), "2".to_owned()),
@@ -3095,8 +3096,11 @@ pub fn published_ntcp2_address(
             i2p_b64_encode(&transport.transport().key().public_bytes()),
         ),
         ("i".to_owned(), i2p_b64_encode(transport.transport().iv())),
-    ])
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    ];
+    if emit_pq_hybrid {
+        option_entries.insert(3, ("pq".to_owned(), "4".to_owned()));
+    }
+    let options = Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let address = RouterAddress::new(
         10,
         Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
@@ -3175,6 +3179,7 @@ pub fn attach_public_ntcp2_address(
         PublishedNtcp2HostPolicy::PublicDeclaredExternal {
             external_ipv4: Some(external_ipv4),
         },
+        false,
     )? {
         PublishedNtcp2Outcome::Address(address) => address,
         PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
@@ -3244,6 +3249,7 @@ pub(crate) fn install_public_ntcp2_dual_record(
         PublishedNtcp2HostPolicy::PublicDeclaredExternal {
             external_ipv4: Some(external_ipv4),
         },
+        false,
     )? {
         PublishedNtcp2Outcome::Address(address) => address,
         PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
@@ -3286,6 +3292,7 @@ pub(crate) fn ntcp2_composed_publication_handoff<'a>(
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
     ssu2_external_ipv4: Option<std::net::Ipv4Addr>,
     ntcp2_publish_granted: bool,
+    emit_pq_hybrid: bool,
     withhold_placeholder: &'a RouterAddress,
     router_hash: &[u8; 32],
     transport: &Ntcp2TransportIdentityMaterial,
@@ -3299,7 +3306,7 @@ pub(crate) fn ntcp2_composed_publication_handoff<'a>(
         });
     }
     let host_policy = published_ntcp2_host_policy(publication_ntcp2_scope, ssu2_external_ipv4);
-    match published_ntcp2_address(bind_endpoint, router_hash, transport, host_policy) {
+    match published_ntcp2_address(bind_endpoint, router_hash, transport, host_policy, emit_pq_hybrid) {
         Ok(PublishedNtcp2Outcome::Address(address)) => {
             *storage = Some(address);
             Some(crate::self_publication::Ntcp2Publication {

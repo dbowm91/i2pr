@@ -209,6 +209,8 @@ pub struct RouterInfoPublicationTask {
     pub capacity_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     /// Operator share passed to the capacity eligibility gate each tick.
     pub bandwidth_share_percent: u8,
+    /// Operator opt-in for publishing `pq=4` on the NTCP2 address.
+    pub ntcp2_pq_hybrid_enabled: bool,
 }
 
 impl std::fmt::Debug for RouterInfoPublicationTask {
@@ -261,6 +263,7 @@ pub(crate) async fn run_router_info_publication_task(
         admit_new_sessions,
         capacity_bandwidth,
         bandwidth_share_percent,
+        ntcp2_pq_hybrid_enabled,
     } = task;
     let mut publication_tick = tokio::time::interval(std::time::Duration::from_millis(
         crate::router_info_publication::PUBLICATION_INITIAL_INTERVAL_MS,
@@ -329,6 +332,7 @@ pub(crate) async fn run_router_info_publication_task(
                             publication_ntcp2_scope,
                             ssu2_external_ipv4,
                             self_publication.ntcp2_publish_granted(),
+                            ntcp2_pq_hybrid_enabled,
                             &ntcp2_withhold_placeholder,
                             &router_hash,
                             transport,

@@ -3262,6 +3262,7 @@ fn register_ntcp2_service(
                 "normalized NTCP2 admission prefixes are invalid".to_owned(),
             )
         })?,
+        pq_hybrid_enabled: config.pq_hybrid_enabled,
     };
     let spec = service_spec(
         NTCP2_SERVICE_NAME,
@@ -4031,6 +4032,7 @@ fn register_ssu2_service(
         transit_bandwidth_config: config.bandwidth,
         ntcp2_max_active_links: config.transport.ntcp2.max_active_links,
         ntcp2_publish_bound_address: config.transport.ntcp2.publish_bound_address,
+        ntcp2_pq_hybrid_enabled: config.transport.ntcp2.pq_hybrid_enabled,
         ntcp2_endpoint_scope: match config.transport.ntcp2.qualification_profile {
             crate::config::Ntcp2QualificationProfile::PrivateLanQualification => {
                 i2pr_runtime::Ntcp2DialScope::PrivateLan

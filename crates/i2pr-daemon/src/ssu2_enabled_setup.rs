@@ -46,6 +46,8 @@ pub(crate) struct Ssu2ServiceState {
     /// socket behind it would be a false claim. The seam for a composition
     /// that does bind one is `SelfPublicationOwner::refresh_ntcp2`.
     pub(crate) ntcp2_publish_bound_address: bool,
+    /// Operator opt-in for NTCP2 hybrid ML-KEM-768 (`pq=4`).
+    pub(crate) ntcp2_pq_hybrid_enabled: bool,
     /// Scope the separately bound NTCP2 endpoint is allowed to live in.
     /// The controlled floodfill profile keeps loopback; the guarded operator
     /// profile carries the RFC1918 scope. The two are mutually exclusive:
@@ -144,6 +146,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         transit_bandwidth_config,
         ntcp2_max_active_links,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         ntcp2_endpoint_scope,
         controlled_ntcp2_endpoint,
         composed_ntcp2_endpoint,
@@ -344,6 +347,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         live_bootstrap: &live_bootstrap,
         ssu2_config: &ssu2_config,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         controlled_ntcp2_endpoint,
         composed_ntcp2_endpoint,
         publication_ntcp2_scope,
@@ -508,6 +512,7 @@ struct RouterInfoPublicationSpawn<'a> {
     live_bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     ssu2_config: &'a crate::config::Ssu2Config,
     ntcp2_publish_bound_address: bool,
+    ntcp2_pq_hybrid_enabled: bool,
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
     composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
@@ -540,6 +545,7 @@ async fn spawn_router_info_publication(
         live_bootstrap,
         ssu2_config,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         controlled_ntcp2_endpoint,
         composed_ntcp2_endpoint,
         publication_ntcp2_scope,
@@ -618,6 +624,7 @@ async fn spawn_router_info_publication(
         admit_new_sessions,
         capacity_bandwidth,
         bandwidth_share_percent,
+        ntcp2_pq_hybrid_enabled,
     };
     if children
         .spawn(move |cancellation| async move {
