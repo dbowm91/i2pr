@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use i2pr_crypto::X25519PrivateKey;
+use i2pr_crypto::{MlKem768Keypair, OsRng, X25519PrivateKey, generate_mlkem768};
 use i2pr_proto::Hash;
 
 use crate::constants;
@@ -22,6 +22,15 @@ use crate::handshake::{
     ReplayToken, SessionConfirmed, SessionCreated, SessionCreatedOptions, SessionRequest,
     SessionRequestOptions, validate_router_info,
 };
+
+/// Whether this handshake uses Proposal 169 hybrid ML-KEM-768.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+pub struct HandshakeProfile {
+    /// Initiator dials with hybrid when the peer publishes `pq=4` and policy allows.
+    pub outbound_hybrid: bool,
+    /// Responder accepts MSB-marked ephemerals and completes hybrid.
+    pub accept_hybrid: bool,
+}
 
 /// The kind of padding requested from the runtime policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -285,6 +294,88 @@ fn public_key(key: &X25519PrivateKey) -> Result<PublicKeyBytes, HandshakeError> 
     PublicKeyBytes::new(key.public_bytes()).map_err(|_| HandshakeError::DeobfuscationFailure)
 }
 
+fn responder_after_session_request(
+    common: ResponderCommon,
+    obfuscation: AesObfuscationState,
+    request: SessionRequest,
+    initiator_ephemeral: PublicKeyBytes,
+    hybrid: bool,
+) -> Result<HandshakeTransition<ResponderState>, HandshakeError> {
+    let shared = common
+        .local_static
+        .diffie_hellman(initiator_ephemeral.as_bytes())
+        .map_err(HandshakeError::from)?;
+    let transcript = if hybrid {
+        Transcript::new_hybrid(Role::Responder, common.local_static_public)
+    } else {
+        Transcript::new(Role::Responder, common.local_static_public)
+    };
+    let (transcript, hybrid_encap_key, plaintext) = if hybrid {
+        let encap_section = request
+            .encrypted_kem_encap()
+            .ok_or(HandshakeError::InvalidFixedLength)?;
+        let (transcript, encap_plain, plain) = transcript
+            .accept_session_request_hybrid(
+                initiator_ephemeral,
+                shared,
+                encap_section,
+                request.encrypted_options(),
+            )
+            .map_err(map_crypto)?;
+        (transcript, Some(encap_plain), plain)
+    } else {
+        let (transcript, plain) = transcript
+            .accept_session_request(
+                initiator_ephemeral,
+                shared,
+                request.encrypted_options(),
+            )
+            .map_err(map_crypto)?;
+        (transcript, None, plain)
+    };
+    let options = SessionRequestOptions::decode(&plaintext)?;
+    if options.network_id != common.network_id {
+        return Err(HandshakeError::WrongNetwork);
+    }
+    let expected_padding_length = usize::from(options.padding_length);
+    if expected_padding_length == 0 {
+        let transcript = transcript.mix_padding(&[]).map_err(map_crypto)?;
+        Ok(transition(
+            ResponderState {
+                phase: ResponderPhase::NeedPeerTimestamp {
+                    common,
+                    obfuscation,
+                    request_padding: Vec::new(),
+                    request_options: options,
+                    initiator_ephemeral,
+                    transcript,
+                    hybrid_encap_key,
+                },
+            },
+            vec![HandshakeAction::RequestTimestamp {
+                purpose: TimestampPurpose::PeerValidation,
+            }],
+        ))
+    } else {
+        Ok(transition(
+            ResponderState {
+                phase: ResponderPhase::AwaitRequestPadding {
+                    common,
+                    obfuscation,
+                    request_options: options,
+                    initiator_ephemeral,
+                    transcript,
+                    expected_padding_length,
+                    hybrid_encap_key,
+                },
+            },
+            vec![HandshakeAction::ReadExact {
+                length: expected_padding_length,
+            }],
+        ))
+    }
+}
+
 fn map_crypto(error: Ntcp2CryptoError) -> HandshakeError {
     match error {
         Ntcp2CryptoError::InvalidPublicKey => HandshakeError::DeobfuscationFailure,
@@ -327,6 +418,7 @@ struct InitiatorCommon {
     expected_peer_hash: Option<Hash>,
     network_id: u8,
     skew: ClockSkewPolicy,
+    profile: HandshakeProfile,
 }
 
 enum InitiatorPhase {
@@ -363,6 +455,7 @@ enum InitiatorPhase {
         confirmed_plaintext: Vec<u8>,
         request_padding_length: usize,
         expected_part2_length: usize,
+        hybrid_kem: Option<Box<MlKem768Keypair>>,
     },
     AwaitCreatedPadding {
         common: InitiatorCommon,
@@ -416,7 +509,63 @@ impl InitiatorState {
         network_id: u8,
         skew: ClockSkewPolicy,
     ) -> Result<Self, HandshakeError> {
-        let transcript = Transcript::new(Role::Initiator, responder_static);
+        Self::with_profile(
+            local_static,
+            ephemeral,
+            responder_static,
+            expected_peer_hash,
+            responder_router_hash,
+            obfuscation_iv,
+            network_id,
+            skew,
+            HandshakeProfile::default(),
+        )
+    }
+
+    /// Creates an initiator configured for hybrid ML-KEM-768 outbound.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_hybrid_outbound(
+        local_static: X25519PrivateKey,
+        ephemeral: X25519PrivateKey,
+        responder_static: PublicKeyBytes,
+        expected_peer_hash: Option<Hash>,
+        responder_router_hash: [u8; 32],
+        obfuscation_iv: [u8; 16],
+        network_id: u8,
+        skew: ClockSkewPolicy,
+    ) -> Result<Self, HandshakeError> {
+        Self::with_profile(
+            local_static,
+            ephemeral,
+            responder_static,
+            expected_peer_hash,
+            responder_router_hash,
+            obfuscation_iv,
+            network_id,
+            skew,
+            HandshakeProfile {
+                outbound_hybrid: true,
+                accept_hybrid: false,
+            },
+        )
+    }
+
+    fn with_profile(
+        local_static: X25519PrivateKey,
+        ephemeral: X25519PrivateKey,
+        responder_static: PublicKeyBytes,
+        expected_peer_hash: Option<Hash>,
+        responder_router_hash: [u8; 32],
+        obfuscation_iv: [u8; 16],
+        network_id: u8,
+        skew: ClockSkewPolicy,
+        profile: HandshakeProfile,
+    ) -> Result<Self, HandshakeError> {
+        let transcript = if profile.outbound_hybrid {
+            Transcript::new_hybrid(Role::Initiator, responder_static)
+        } else {
+            Transcript::new(Role::Initiator, responder_static)
+        };
         Ok(Self {
             phase: InitiatorPhase::NeedRouterInfo {
                 common: InitiatorCommon {
@@ -426,6 +575,7 @@ impl InitiatorState {
                     expected_peer_hash,
                     network_id,
                     skew,
+                    profile,
                 },
                 obfuscation: AesObfuscationState::new(responder_router_hash, obfuscation_iv),
                 transcript,
@@ -588,21 +738,51 @@ impl InitiatorState {
                     expected_part2_length,
                     timestamp,
                 )?;
-                let ephemeral = public_key(&common.ephemeral)?;
+                let mut ephemeral = public_key(&common.ephemeral)?;
                 let shared = common
                     .ephemeral
                     .diffie_hellman(common.responder_static.as_bytes())
                     .map_err(HandshakeError::from)?;
-                let (transcript, encrypted_options) = transcript
-                    .session_request(ephemeral, shared, &options.encode())
-                    .map_err(map_crypto)?;
-                let encrypted_ephemeral = obfuscation.encrypt(&ephemeral);
-                let request = SessionRequest::new(
-                    *encrypted_ephemeral.as_bytes(),
-                    encrypted_options,
-                    request_padding,
-                )?;
+                let (transcript, request, hybrid_kem) = if common.profile.outbound_hybrid {
+                    let mut rng = OsRng;
+                    let kem_keypair = generate_mlkem768(&mut rng).map_err(|_| {
+                        HandshakeError::LocalPolicyDenied
+                    })?;
+                    let (transcript, encap_section, encrypted_options) = transcript
+                        .session_request_hybrid(
+                            ephemeral,
+                            shared,
+                            &kem_keypair,
+                            &options.encode(),
+                        )
+                        .map_err(map_crypto)?;
+                    ephemeral.mark_hybrid();
+                    let encrypted_ephemeral = obfuscation.encrypt(&ephemeral);
+                    let request = SessionRequest::new_hybrid(
+                        *encrypted_ephemeral.as_bytes(),
+                        encap_section,
+                        encrypted_options,
+                        request_padding,
+                    )?;
+                    (transcript, request, Some(Box::new(kem_keypair)))
+                } else {
+                    let (transcript, encrypted_options) = transcript
+                        .session_request(ephemeral, shared, &options.encode())
+                        .map_err(map_crypto)?;
+                    let encrypted_ephemeral = obfuscation.encrypt(&ephemeral);
+                    let request = SessionRequest::new(
+                        *encrypted_ephemeral.as_bytes(),
+                        encrypted_options,
+                        request_padding,
+                    )?;
+                    (transcript, request, None)
+                };
                 let request_bytes = HandshakeBytes::new(request.encode())?;
+                let read_created = if hybrid_kem.is_some() {
+                    constants::MIN_HYBRID_SESSION_CREATED_LENGTH
+                } else {
+                    constants::MIN_HANDSHAKE_MESSAGE_LENGTH
+                };
                 let next = Self {
                     phase: InitiatorPhase::AwaitCreated {
                         common,
@@ -613,15 +793,14 @@ impl InitiatorState {
                         confirmed_plaintext,
                         request_padding_length: request.padding().len(),
                         expected_part2_length,
+                        hybrid_kem,
                     },
                 };
                 Ok(transition(
                     next,
                     vec![
                         HandshakeAction::Write(request_bytes),
-                        HandshakeAction::ReadExact {
-                            length: constants::MIN_HANDSHAKE_MESSAGE_LENGTH,
-                        },
+                        HandshakeAction::ReadExact { length: read_created },
                     ],
                 ))
             }
@@ -633,14 +812,24 @@ impl InitiatorState {
                     confirmed_plaintext,
                     request_padding_length,
                     expected_part2_length,
+                    hybrid_kem,
                 },
                 HandshakeInput::Bytes(bytes),
             ) => {
-                if bytes.len() != constants::MIN_HANDSHAKE_MESSAGE_LENGTH {
+                let hybrid = hybrid_kem.is_some();
+                let min_created = if hybrid {
+                    constants::MIN_HYBRID_SESSION_CREATED_LENGTH
+                } else {
+                    constants::MIN_HANDSHAKE_MESSAGE_LENGTH
+                };
+                if bytes.len() != min_created {
                     return Err(HandshakeError::InvalidFixedLength);
                 }
-                let created =
-                    SessionCreated::decode(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?;
+                let created = if hybrid {
+                    SessionCreated::decode_hybrid(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?
+                } else {
+                    SessionCreated::decode_classical(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?
+                };
                 let encrypted_ephemeral =
                     PublicKeyBytes::from_bytes_for_test(*created.encrypted_ephemeral());
                 let responder_ephemeral = obfuscation
@@ -650,13 +839,27 @@ impl InitiatorState {
                     .ephemeral
                     .diffie_hellman(responder_ephemeral.as_bytes())
                     .map_err(HandshakeError::from)?;
-                let (transcript, plaintext) = transcript
-                    .accept_session_created(
-                        responder_ephemeral,
-                        shared,
-                        created.encrypted_options(),
-                    )
-                    .map_err(map_crypto)?;
+                let (transcript, plaintext) = if let (Some(kem), Some(kem_section)) =
+                    (hybrid_kem.as_ref(), created.encrypted_kem_ciphertext())
+                {
+                    transcript
+                        .accept_session_created_hybrid(
+                            responder_ephemeral,
+                            shared,
+                            kem_section,
+                            created.encrypted_options(),
+                            &kem.decapsulation_key,
+                        )
+                        .map_err(map_crypto)?
+                } else {
+                    transcript
+                        .accept_session_created(
+                            responder_ephemeral,
+                            shared,
+                            created.encrypted_options(),
+                        )
+                        .map_err(map_crypto)?
+                };
                 let options = SessionCreatedOptions::decode(&plaintext)?;
                 let expected_padding_length = usize::from(options.padding_length);
                 let replay_token = ReplayToken::from_ephemeral_bytes(created.encrypted_ephemeral());
@@ -839,6 +1042,7 @@ struct ResponderCommon {
     expected_peer_hash: Option<Hash>,
     network_id: u8,
     skew: ClockSkewPolicy,
+    profile: HandshakeProfile,
 }
 
 enum ResponderPhase {
@@ -849,7 +1053,13 @@ enum ResponderPhase {
     AwaitReplay {
         common: ResponderCommon,
         obfuscation: AesObfuscationState,
-        request: SessionRequest,
+        request_prefix: Vec<u8>,
+    },
+    AwaitHybridRequestBody {
+        common: ResponderCommon,
+        obfuscation: AesObfuscationState,
+        request_prefix: Vec<u8>,
+        initiator_ephemeral: PublicKeyBytes,
     },
     AwaitRequestPadding {
         common: ResponderCommon,
@@ -858,6 +1068,7 @@ enum ResponderPhase {
         initiator_ephemeral: PublicKeyBytes,
         transcript: Transcript,
         expected_padding_length: usize,
+        hybrid_encap_key: Option<Vec<u8>>,
     },
     NeedPeerTimestamp {
         common: ResponderCommon,
@@ -866,6 +1077,7 @@ enum ResponderPhase {
         request_options: SessionRequestOptions,
         initiator_ephemeral: PublicKeyBytes,
         transcript: Transcript,
+        hybrid_encap_key: Option<Vec<u8>>,
     },
     NeedCreatedPadding {
         common: ResponderCommon,
@@ -875,6 +1087,7 @@ enum ResponderPhase {
         initiator_ephemeral: PublicKeyBytes,
         transcript: Transcript,
         timestamp: u64,
+        hybrid_encap_key: Option<Vec<u8>>,
     },
     AwaitConfirmed {
         common: ResponderCommon,
@@ -904,6 +1117,54 @@ impl ResponderState {
         skew: ClockSkewPolicy,
     ) -> Result<Self, HandshakeError> {
         let local_static_public = public_key(&local_static)?;
+        Self::with_profile(
+            local_static,
+            ephemeral,
+            expected_peer_hash,
+            local_router_hash,
+            obfuscation_iv,
+            network_id,
+            skew,
+            HandshakeProfile::default(),
+        )
+    }
+
+    /// Creates a responder that accepts hybrid ML-KEM-768 SessionRequests.
+    pub fn new_hybrid_acceptor(
+        local_static: X25519PrivateKey,
+        ephemeral: X25519PrivateKey,
+        expected_peer_hash: Option<Hash>,
+        local_router_hash: [u8; 32],
+        obfuscation_iv: [u8; 16],
+        network_id: u8,
+        skew: ClockSkewPolicy,
+    ) -> Result<Self, HandshakeError> {
+        Self::with_profile(
+            local_static,
+            ephemeral,
+            expected_peer_hash,
+            local_router_hash,
+            obfuscation_iv,
+            network_id,
+            skew,
+            HandshakeProfile {
+                outbound_hybrid: false,
+                accept_hybrid: true,
+            },
+        )
+    }
+
+    fn with_profile(
+        local_static: X25519PrivateKey,
+        ephemeral: X25519PrivateKey,
+        expected_peer_hash: Option<Hash>,
+        local_router_hash: [u8; 32],
+        obfuscation_iv: [u8; 16],
+        network_id: u8,
+        skew: ClockSkewPolicy,
+        profile: HandshakeProfile,
+    ) -> Result<Self, HandshakeError> {
+        let local_static_public = public_key(&local_static)?;
         Ok(Self {
             phase: ResponderPhase::NeedRequest {
                 common: ResponderCommon {
@@ -913,6 +1174,7 @@ impl ResponderState {
                     expected_peer_hash,
                     network_id,
                     skew,
+                    profile,
                 },
                 obfuscation: AesObfuscationState::new(local_router_hash, obfuscation_iv),
             },
@@ -985,16 +1247,18 @@ impl ResponderState {
                 if bytes.len() != constants::MIN_HANDSHAKE_MESSAGE_LENGTH {
                     return Err(HandshakeError::InvalidFixedLength);
                 }
-                let request =
-                    SessionRequest::decode(&bytes, constants::MAX_HANDSHAKE_MESSAGE_LENGTH)?;
-                let token = ReplayToken::from_ephemeral_bytes(request.encrypted_ephemeral());
+                let token = ReplayToken::from_ephemeral_bytes(
+                    bytes
+                        .get(..constants::KEY_LENGTH)
+                        .ok_or(HandshakeError::Truncated)?,
+                );
                 let retention = common.skew.replay_retention();
                 Ok(transition(
                     Self {
                         phase: ResponderPhase::AwaitReplay {
                             common,
                             obfuscation,
-                            request,
+                            request_prefix: bytes,
                         },
                     },
                     vec![HandshakeAction::RequestReplay { token, retention }],
@@ -1004,67 +1268,75 @@ impl ResponderState {
                 ResponderPhase::AwaitReplay {
                     common,
                     mut obfuscation,
-                    request,
+                    request_prefix,
                 },
                 HandshakeInput::Replay(decision),
             ) => {
                 replay_result(decision)?;
-                let encrypted_ephemeral =
-                    PublicKeyBytes::from_bytes_for_test(*request.encrypted_ephemeral());
-                let initiator_ephemeral = obfuscation
+                let mut ephemeral_bytes = [0_u8; constants::KEY_LENGTH];
+                ephemeral_bytes.copy_from_slice(
+                    request_prefix
+                        .get(..constants::KEY_LENGTH)
+                        .ok_or(HandshakeError::Truncated)?,
+                );
+                let encrypted_ephemeral = PublicKeyBytes::from_bytes_for_test(ephemeral_bytes);
+                let mut initiator_ephemeral = obfuscation
                     .decrypt(&encrypted_ephemeral)
                     .map_err(map_crypto)?;
-                let shared = common
-                    .local_static
-                    .diffie_hellman(initiator_ephemeral.as_bytes())
-                    .map_err(HandshakeError::from)?;
-                let transcript = Transcript::new(Role::Responder, common.local_static_public);
-                let (transcript, plaintext) = transcript
-                    .accept_session_request(
-                        initiator_ephemeral,
-                        shared,
-                        request.encrypted_options(),
-                    )
-                    .map_err(map_crypto)?;
-                let options = SessionRequestOptions::decode(&plaintext)?;
-                if options.network_id != common.network_id {
-                    return Err(HandshakeError::WrongNetwork);
+                let hybrid_inbound = initiator_ephemeral.hybrid_marked();
+                if hybrid_inbound && !common.profile.accept_hybrid {
+                    return Err(HandshakeError::HybridDisabled);
                 }
-                let expected_padding_length = usize::from(options.padding_length);
-                if expected_padding_length == 0 {
-                    let transcript = transcript.mix_padding(&[]).map_err(map_crypto)?;
-                    Ok(transition(
+                if hybrid_inbound {
+                    initiator_ephemeral.clear_hybrid_mark();
+                    return Ok(transition(
                         Self {
-                            phase: ResponderPhase::NeedPeerTimestamp {
+                            phase: ResponderPhase::AwaitHybridRequestBody {
                                 common,
                                 obfuscation,
-                                request_padding: Vec::new(),
-                                request_options: options,
+                                request_prefix,
                                 initiator_ephemeral,
-                                transcript,
-                            },
-                        },
-                        vec![HandshakeAction::RequestTimestamp {
-                            purpose: TimestampPurpose::PeerValidation,
-                        }],
-                    ))
-                } else {
-                    Ok(transition(
-                        Self {
-                            phase: ResponderPhase::AwaitRequestPadding {
-                                common,
-                                obfuscation,
-                                request_options: options,
-                                initiator_ephemeral,
-                                transcript,
-                                expected_padding_length,
                             },
                         },
                         vec![HandshakeAction::ReadExact {
-                            length: expected_padding_length,
+                            length: constants::MIN_HYBRID_SESSION_REQUEST_LENGTH
+                                - constants::MIN_HANDSHAKE_MESSAGE_LENGTH,
                         }],
-                    ))
+                    ));
                 }
+                let request = SessionRequest::decode_classical(
+                    &request_prefix,
+                    constants::MAX_HANDSHAKE_MESSAGE_LENGTH,
+                )?;
+                responder_after_session_request(
+                    common,
+                    obfuscation,
+                    request,
+                    initiator_ephemeral,
+                    false,
+                )
+            }
+            (
+                ResponderPhase::AwaitHybridRequestBody {
+                    common,
+                    obfuscation,
+                    mut request_prefix,
+                    initiator_ephemeral,
+                },
+                HandshakeInput::Bytes(tail),
+            ) => {
+                request_prefix.extend_from_slice(&tail);
+                let request = SessionRequest::decode_hybrid(
+                    &request_prefix,
+                    constants::MAX_HANDSHAKE_MESSAGE_LENGTH,
+                )?;
+                responder_after_session_request(
+                    common,
+                    obfuscation,
+                    request,
+                    initiator_ephemeral,
+                    true,
+                )
             }
             (
                 ResponderPhase::AwaitRequestPadding {
@@ -1074,6 +1346,7 @@ impl ResponderState {
                     initiator_ephemeral,
                     transcript,
                     expected_padding_length,
+                    hybrid_encap_key,
                 },
                 HandshakeInput::Bytes(padding),
             ) => {
@@ -1088,6 +1361,7 @@ impl ResponderState {
                             request_options,
                             initiator_ephemeral,
                             transcript,
+                            hybrid_encap_key,
                         },
                     },
                     vec![HandshakeAction::RequestTimestamp {
@@ -1103,6 +1377,7 @@ impl ResponderState {
                     request_options,
                     initiator_ephemeral,
                     transcript,
+                    hybrid_encap_key,
                 },
                 HandshakeInput::Timestamp(local_timestamp),
             ) => {
@@ -1119,6 +1394,7 @@ impl ResponderState {
                             initiator_ephemeral,
                             transcript,
                             timestamp: local_timestamp,
+                            hybrid_encap_key,
                         },
                     },
                     vec![HandshakeAction::RequestPadding {
@@ -1136,6 +1412,7 @@ impl ResponderState {
                     initiator_ephemeral,
                     transcript,
                     timestamp,
+                    hybrid_encap_key,
                 },
                 HandshakeInput::Padding(created_padding),
             ) => {
@@ -1148,18 +1425,43 @@ impl ResponderState {
                     .diffie_hellman(initiator_ephemeral.as_bytes())
                     .map_err(HandshakeError::from)?;
                 let options = SessionCreatedOptions::new(created_padding.len(), timestamp)?;
-                let (transcript, encrypted_options) = transcript
-                    .session_created(responder_ephemeral, shared, &options.encode())
-                    .map_err(map_crypto)?;
-                let transcript = transcript
-                    .mix_padding(&created_padding)
-                    .map_err(map_crypto)?;
-                let encrypted_ephemeral = obfuscation.encrypt(&responder_ephemeral);
-                let created = SessionCreated::new(
-                    *encrypted_ephemeral.as_bytes(),
-                    encrypted_options,
-                    created_padding,
-                )?;
+                let (transcript, created) = if let Some(encap_key) = hybrid_encap_key {
+                    let mut rng = OsRng;
+                    let (transcript, kem_section, encrypted_options) = transcript
+                        .session_created_hybrid(
+                            responder_ephemeral,
+                            shared,
+                            &encap_key,
+                            &options.encode(),
+                            &mut rng,
+                        )
+                        .map_err(map_crypto)?;
+                    let transcript = transcript
+                        .mix_padding(&created_padding)
+                        .map_err(map_crypto)?;
+                    let encrypted_ephemeral = obfuscation.encrypt(&responder_ephemeral);
+                    let created = SessionCreated::new_hybrid(
+                        *encrypted_ephemeral.as_bytes(),
+                        kem_section,
+                        encrypted_options,
+                        created_padding,
+                    )?;
+                    (transcript, created)
+                } else {
+                    let (transcript, encrypted_options) = transcript
+                        .session_created(responder_ephemeral, shared, &options.encode())
+                        .map_err(map_crypto)?;
+                    let transcript = transcript
+                        .mix_padding(&created_padding)
+                        .map_err(map_crypto)?;
+                    let encrypted_ephemeral = obfuscation.encrypt(&responder_ephemeral);
+                    let created = SessionCreated::new(
+                        *encrypted_ephemeral.as_bytes(),
+                        encrypted_options,
+                        created_padding,
+                    )?;
+                    (transcript, created)
+                };
                 let expected_part2_length =
                     usize::from(request_options.session_confirmed_part2_length);
                 let created_bytes = HandshakeBytes::new(created.encode())?;
@@ -1252,6 +1554,7 @@ fn responder_phase_label(phase: &ResponderPhase) -> &'static str {
     match phase {
         ResponderPhase::NeedRequest { .. } => "need_request",
         ResponderPhase::AwaitReplay { .. } => "await_replay",
+        ResponderPhase::AwaitHybridRequestBody { .. } => "await_hybrid_request_body",
         ResponderPhase::AwaitRequestPadding { .. } => "await_request_padding",
         ResponderPhase::NeedPeerTimestamp { .. } => "need_peer_timestamp",
         ResponderPhase::NeedCreatedPadding { .. } => "need_created_padding",

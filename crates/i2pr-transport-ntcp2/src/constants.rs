@@ -13,9 +13,13 @@ pub const HYBRID_PROTOCOL_NAME: &[u8] =
 pub const HANDSHAKE_KEM_ENCAP_FRAME_LENGTH: usize = 1184 + AUTH_TAG_LENGTH;
 /// ML-KEM-768 ciphertext ChaCha frame in SessionCreated (`1088 + 16`).
 pub const HANDSHAKE_KEM_CIPHERTEXT_FRAME_LENGTH: usize = 1088 + AUTH_TAG_LENGTH;
-/// Minimum SessionRequest / SessionCreated without padding (hybrid).
-pub const MIN_HYBRID_HANDSHAKE_MESSAGE_LENGTH: usize = HANDSHAKE_EPHEMERAL_LENGTH
+/// Minimum hybrid SessionRequest without padding.
+pub const MIN_HYBRID_SESSION_REQUEST_LENGTH: usize = HANDSHAKE_EPHEMERAL_LENGTH
     + HANDSHAKE_KEM_ENCAP_FRAME_LENGTH
+    + HANDSHAKE_OPTIONS_FRAME_LENGTH;
+/// Minimum hybrid SessionCreated without padding.
+pub const MIN_HYBRID_SESSION_CREATED_LENGTH: usize = HANDSHAKE_EPHEMERAL_LENGTH
+    + HANDSHAKE_KEM_CIPHERTEXT_FRAME_LENGTH
     + HANDSHAKE_OPTIONS_FRAME_LENGTH;
 /// Ephemeral X25519 MSB marking hybrid before AES obfuscation.
 pub const HYBRID_EPHEMERAL_MSB: u8 = 0x80;

@@ -1,6 +1,9 @@
 use i2pr_crypto::{OsRng, RouterIdentityBundle, X25519PrivateKey};
 use i2pr_proto::{Date, Mapping, RouterAddress};
-use i2pr_transport_ntcp2::constants::MIN_HANDSHAKE_MESSAGE_LENGTH;
+use i2pr_transport_ntcp2::constants::{
+    MIN_HANDSHAKE_MESSAGE_LENGTH, MIN_HYBRID_SESSION_CREATED_LENGTH,
+    MIN_HYBRID_SESSION_REQUEST_LENGTH,
+};
 use i2pr_transport_ntcp2::crypto::{PublicKeyBytes, Role};
 use i2pr_transport_ntcp2::handshake::{
     ClockSkewPolicy, HandshakeError, ReplayDecision, SessionConfirmed, validate_router_info,
@@ -245,6 +248,148 @@ fn deterministic_initiator_and_responder_complete_with_matching_data_keys() {
             .open(&frame, &[])
             .expect("open data"),
         b"deterministic-data"
+    );
+}
+
+#[test]
+fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys() {
+    let alice_identity = RouterIdentityBundle::from_private_bytes([1; 32], [2; 32], &mut OsRng)
+        .expect("Alice identity");
+    let bob_identity = RouterIdentityBundle::from_private_bytes([3; 32], [4; 32], &mut OsRng)
+        .expect("Bob identity");
+    let alice_static = X25519PrivateKey::from_bytes([0x24; 32]);
+    let bob_static = X25519PrivateKey::from_bytes([0x42; 32]);
+    let alice_ephemeral = X25519PrivateKey::from_bytes([0x13; 32]);
+    let bob_ephemeral = X25519PrivateKey::from_bytes([0x31; 32]);
+    let alice_info = router_info(&alice_identity, alice_static.public_bytes());
+    let bob_hash = bob_identity.identity().hash().expect("Bob hash");
+    let alice_hash = alice_identity.identity().hash().expect("Alice hash");
+    let bob_public = PublicKeyBytes::new(bob_static.public_bytes()).expect("Bob public");
+    let skew = ClockSkewPolicy::default_compatibility();
+
+    let initiator = InitiatorState::new_hybrid_outbound(
+        alice_static,
+        alice_ephemeral,
+        bob_public,
+        Some(bob_hash),
+        *bob_hash.as_bytes(),
+        [0x55; 16],
+        2,
+        skew,
+    )
+    .expect("hybrid initiator");
+    let step = initiator.start().expect("initiator start");
+    let step = step
+        .state
+        .transition(HandshakeInput::RouterInfo(alice_info))
+        .expect("local RouterInfo");
+    let step = step
+        .state
+        .transition(HandshakeInput::Timestamp(1_000))
+        .expect("request timestamp");
+    let step = step
+        .state
+        .transition(HandshakeInput::Padding(vec![0xaa; 3]))
+        .expect("request padding");
+    let step = step
+        .state
+        .transition(HandshakeInput::Padding(vec![0xbb; 5]))
+        .expect("confirmed padding");
+    let request = write_bytes(step.actions);
+    let initiator_after_request = step.state;
+
+    let responder = ResponderState::new_hybrid_acceptor(
+        bob_static,
+        bob_ephemeral,
+        Some(alice_hash),
+        *bob_hash.as_bytes(),
+        [0x55; 16],
+        2,
+        skew,
+    )
+    .expect("hybrid responder");
+    let step = responder.start().expect("responder start");
+    let step = step
+        .state
+        .transition(HandshakeInput::Bytes(
+            request[..MIN_HANDSHAKE_MESSAGE_LENGTH].to_vec(),
+        ))
+        .expect("request prefix read");
+    let step = step
+        .state
+        .transition(HandshakeInput::Replay(ReplayDecision::Fresh))
+        .expect("request replay");
+    let hybrid_body_len = MIN_HYBRID_SESSION_REQUEST_LENGTH - MIN_HANDSHAKE_MESSAGE_LENGTH;
+    let step = step
+        .state
+        .transition(HandshakeInput::Bytes(
+            request[MIN_HANDSHAKE_MESSAGE_LENGTH..MIN_HYBRID_SESSION_REQUEST_LENGTH].to_vec(),
+        ))
+        .expect("hybrid request body read");
+    assert_eq!(hybrid_body_len + MIN_HANDSHAKE_MESSAGE_LENGTH, MIN_HYBRID_SESSION_REQUEST_LENGTH);
+    let step = step
+        .state
+        .transition(HandshakeInput::Bytes(
+            request[MIN_HYBRID_SESSION_REQUEST_LENGTH..].to_vec(),
+        ))
+        .expect("request padding read");
+    let step = step
+        .state
+        .transition(HandshakeInput::Timestamp(1_000))
+        .expect("peer timestamp");
+    let step = step
+        .state
+        .transition(HandshakeInput::Padding(vec![0xcc; 7]))
+        .expect("created padding");
+    let created = write_bytes(step.actions);
+    let responder_after_created = step.state;
+
+    let step = initiator_after_request
+        .transition(HandshakeInput::Bytes(
+            created[..MIN_HYBRID_SESSION_CREATED_LENGTH].to_vec(),
+        ))
+        .expect("hybrid created read");
+    let step = step
+        .state
+        .transition(HandshakeInput::Bytes(
+            created[MIN_HYBRID_SESSION_CREATED_LENGTH..].to_vec(),
+        ))
+        .expect("created padding read");
+    let step = step
+        .state
+        .transition(HandshakeInput::Timestamp(1_000))
+        .expect("created timestamp");
+    let step = step
+        .state
+        .transition(HandshakeInput::Replay(ReplayDecision::Fresh))
+        .expect("created replay");
+    let (confirmed, initiator_result) = write_and_authenticated(step.actions);
+    let responder_result = authenticated(
+        responder_after_created
+            .transition(HandshakeInput::Bytes(confirmed))
+            .expect("confirmed read")
+            .actions,
+    );
+
+    assert_eq!(initiator_result.role(), Role::Initiator);
+    assert_eq!(responder_result.role(), Role::Responder);
+    assert_eq!(initiator_result.peer().router_hash, bob_hash);
+    assert_eq!(responder_result.peer().router_hash, alice_hash);
+
+    let mut initiator_keys = initiator_result;
+    let mut responder_keys = responder_result;
+    let frame = initiator_keys
+        .split_keys()
+        .transmit()
+        .seal(b"deterministic-hybrid-data", &[])
+        .expect("seal data");
+    assert_eq!(
+        responder_keys
+            .split_keys()
+            .receive()
+            .open(&frame, &[])
+            .expect("open data"),
+        b"deterministic-hybrid-data"
     );
 }
 

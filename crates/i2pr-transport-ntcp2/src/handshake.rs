@@ -94,6 +94,9 @@ pub enum HandshakeError {
     /// A local bound, source, or policy denied progress.
     #[error("local NTCP2 handshake policy or resource denial")]
     LocalPolicyDenied,
+    /// A hybrid-marked ephemeral arrived while the local peer did not opt in.
+    #[error("NTCP2 hybrid handshake disabled locally")]
+    HybridDisabled,
     /// A lower-level structural decoder rejected the input.
     #[error("NTCP2 handshake codec rejected input")]
     Codec(#[from] CodecError),
@@ -305,6 +308,7 @@ impl SessionCreatedOptions {
 #[derive(Clone, Eq, PartialEq)]
 pub struct SessionRequest {
     encrypted_ephemeral: [u8; constants::KEY_LENGTH],
+    encrypted_kem_encap: Option<Vec<u8>>,
     encrypted_options: Vec<u8>,
     padding: Vec<u8>,
 }
@@ -334,6 +338,7 @@ impl SessionRequest {
         }
         let message = Self {
             encrypted_ephemeral,
+            encrypted_kem_encap: None,
             encrypted_options,
             padding,
         };
@@ -343,8 +348,36 @@ impl SessionRequest {
         Ok(message)
     }
 
-    /// Decodes one complete SessionRequest and rejects trailing bytes.
-    pub fn decode(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+    /// Creates a hybrid ML-KEM-768 SessionRequest.
+    pub fn new_hybrid(
+        encrypted_ephemeral: [u8; constants::KEY_LENGTH],
+        encrypted_kem_encap: Vec<u8>,
+        encrypted_options: Vec<u8>,
+        padding: Vec<u8>,
+    ) -> Result<Self, HandshakeError> {
+        if encrypted_kem_encap.len() != constants::HANDSHAKE_KEM_ENCAP_FRAME_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        if encrypted_options.len() != constants::HANDSHAKE_OPTIONS_FRAME_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        if padding.len() > constants::MAX_SESSION_REQUEST_PADDING {
+            return Err(HandshakeError::ExcessivePadding);
+        }
+        let message = Self {
+            encrypted_ephemeral,
+            encrypted_kem_encap: Some(encrypted_kem_encap),
+            encrypted_options,
+            padding,
+        };
+        if message.encoded_len() > constants::MAX_HANDSHAKE_MESSAGE_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        Ok(message)
+    }
+
+    /// Decodes one complete classical SessionRequest.
+    pub fn decode_classical(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
         if input.len() < constants::MIN_HANDSHAKE_MESSAGE_LENGTH {
             return Err(HandshakeError::Truncated);
         }
@@ -366,10 +399,66 @@ impl SessionRequest {
         Self::new(encrypted_ephemeral, encrypted_options, padding)
     }
 
+    /// Decodes one complete hybrid SessionRequest.
+    pub fn decode_hybrid(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+        if input.len() < constants::MIN_HYBRID_SESSION_REQUEST_LENGTH {
+            return Err(HandshakeError::Truncated);
+        }
+        if input.len() > maximum || input.len() > constants::MAX_HANDSHAKE_MESSAGE_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        let mut offset = 0;
+        let encrypted_ephemeral = take(input, &mut offset)?;
+        let encrypted_kem_encap = checked_range(
+            input,
+            &mut offset,
+            constants::HANDSHAKE_KEM_ENCAP_FRAME_LENGTH,
+        )?
+        .to_vec();
+        let encrypted_options = checked_range(
+            input,
+            &mut offset,
+            constants::HANDSHAKE_OPTIONS_FRAME_LENGTH,
+        )?
+        .to_vec();
+        let padding = input
+            .get(offset..)
+            .ok_or(HandshakeError::Truncated)?
+            .to_vec();
+        Self::new_hybrid(
+            encrypted_ephemeral,
+            encrypted_kem_encap,
+            encrypted_options,
+            padding,
+        )
+    }
+
+    /// Decodes one complete SessionRequest and rejects trailing bytes.
+    pub fn decode(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+        if input.len() >= constants::MIN_HYBRID_SESSION_REQUEST_LENGTH {
+            Self::decode_hybrid(input, maximum)
+        } else {
+            Self::decode_classical(input, maximum)
+        }
+    }
+
+    /// Returns whether this SessionRequest carries hybrid KEM material.
+    pub const fn is_hybrid(&self) -> bool {
+        self.encrypted_kem_encap.is_some()
+    }
+
+    /// Returns the encrypted ML-KEM encapsulation section when hybrid.
+    pub fn encrypted_kem_encap(&self) -> Option<&[u8]> {
+        self.encrypted_kem_encap.as_deref()
+    }
+
     /// Encodes the exact message bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut output = Vec::with_capacity(self.encoded_len());
         output.extend_from_slice(&self.encrypted_ephemeral);
+        if let Some(section) = &self.encrypted_kem_encap {
+            output.extend_from_slice(section);
+        }
         output.extend_from_slice(&self.encrypted_options);
         output.extend_from_slice(&self.padding);
         output
@@ -377,7 +466,13 @@ impl SessionRequest {
 
     /// Returns the complete encoded length without allocating.
     pub fn encoded_len(&self) -> usize {
-        constants::HANDSHAKE_EPHEMERAL_LENGTH + self.encrypted_options.len() + self.padding.len()
+        constants::HANDSHAKE_EPHEMERAL_LENGTH
+            + self
+                .encrypted_kem_encap
+                .as_ref()
+                .map_or(0, Vec::len)
+            + self.encrypted_options.len()
+            + self.padding.len()
     }
 
     /// Returns the obfuscated ephemeral bytes used by the AES state.
@@ -400,6 +495,7 @@ impl SessionRequest {
 #[derive(Clone, Eq, PartialEq)]
 pub struct SessionCreated {
     encrypted_ephemeral: [u8; constants::KEY_LENGTH],
+    encrypted_kem_ciphertext: Option<Vec<u8>>,
     encrypted_options: Vec<u8>,
     padding: Vec<u8>,
 }
@@ -429,6 +525,7 @@ impl SessionCreated {
         }
         let message = Self {
             encrypted_ephemeral,
+            encrypted_kem_ciphertext: None,
             encrypted_options,
             padding,
         };
@@ -438,8 +535,36 @@ impl SessionCreated {
         Ok(message)
     }
 
-    /// Decodes one complete SessionCreated and rejects trailing bytes.
-    pub fn decode(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+    /// Creates a hybrid SessionCreated message.
+    pub fn new_hybrid(
+        encrypted_ephemeral: [u8; constants::KEY_LENGTH],
+        encrypted_kem_ciphertext: Vec<u8>,
+        encrypted_options: Vec<u8>,
+        padding: Vec<u8>,
+    ) -> Result<Self, HandshakeError> {
+        if encrypted_kem_ciphertext.len() != constants::HANDSHAKE_KEM_CIPHERTEXT_FRAME_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        if encrypted_options.len() != constants::HANDSHAKE_OPTIONS_FRAME_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        if padding.len() > constants::MAX_SESSION_CREATED_PADDING {
+            return Err(HandshakeError::ExcessivePadding);
+        }
+        let message = Self {
+            encrypted_ephemeral,
+            encrypted_kem_ciphertext: Some(encrypted_kem_ciphertext),
+            encrypted_options,
+            padding,
+        };
+        if message.encoded_len() > constants::MAX_HANDSHAKE_MESSAGE_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        Ok(message)
+    }
+
+    /// Decodes one complete classical SessionCreated.
+    pub fn decode_classical(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
         if input.len() < constants::MIN_HANDSHAKE_MESSAGE_LENGTH {
             return Err(HandshakeError::Truncated);
         }
@@ -461,10 +586,64 @@ impl SessionCreated {
         Self::new(encrypted_ephemeral, encrypted_options, padding)
     }
 
+    /// Decodes one complete hybrid SessionCreated.
+    pub fn decode_hybrid(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+        if input.len() < constants::MIN_HYBRID_SESSION_CREATED_LENGTH {
+            return Err(HandshakeError::Truncated);
+        }
+        if input.len() > maximum || input.len() > constants::MAX_HANDSHAKE_MESSAGE_LENGTH {
+            return Err(HandshakeError::InvalidFixedLength);
+        }
+        let mut offset = 0;
+        let encrypted_ephemeral = take(input, &mut offset)?;
+        let encrypted_kem_ciphertext = checked_range(
+            input,
+            &mut offset,
+            constants::HANDSHAKE_KEM_CIPHERTEXT_FRAME_LENGTH,
+        )?
+        .to_vec();
+        let encrypted_options = checked_range(
+            input,
+            &mut offset,
+            constants::HANDSHAKE_OPTIONS_FRAME_LENGTH,
+        )?
+        .to_vec();
+        let padding = input
+            .get(offset..)
+            .ok_or(HandshakeError::Truncated)?
+            .to_vec();
+        Self::new_hybrid(
+            encrypted_ephemeral,
+            encrypted_kem_ciphertext,
+            encrypted_options,
+            padding,
+        )
+    }
+
+    /// Decodes one complete SessionCreated and rejects trailing bytes.
+    pub fn decode(input: &[u8], maximum: usize) -> Result<Self, HandshakeError> {
+        if input.len() >= constants::MIN_HYBRID_SESSION_CREATED_LENGTH {
+            Self::decode_hybrid(input, maximum)
+        } else {
+            Self::decode_classical(input, maximum)
+        }
+    }
+
+    pub const fn is_hybrid(&self) -> bool {
+        self.encrypted_kem_ciphertext.is_some()
+    }
+
+    pub fn encrypted_kem_ciphertext(&self) -> Option<&[u8]> {
+        self.encrypted_kem_ciphertext.as_deref()
+    }
+
     /// Encodes the exact message bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut output = Vec::with_capacity(self.encoded_len());
         output.extend_from_slice(&self.encrypted_ephemeral);
+        if let Some(section) = &self.encrypted_kem_ciphertext {
+            output.extend_from_slice(section);
+        }
         output.extend_from_slice(&self.encrypted_options);
         output.extend_from_slice(&self.padding);
         output
@@ -472,7 +651,13 @@ impl SessionCreated {
 
     /// Returns the complete encoded length without allocating.
     pub fn encoded_len(&self) -> usize {
-        constants::HANDSHAKE_EPHEMERAL_LENGTH + self.encrypted_options.len() + self.padding.len()
+        constants::HANDSHAKE_EPHEMERAL_LENGTH
+            + self
+                .encrypted_kem_ciphertext
+                .as_ref()
+                .map_or(0, Vec::len)
+            + self.encrypted_options.len()
+            + self.padding.len()
     }
 
     /// Returns the obfuscated ephemeral bytes used by the AES state.
