@@ -59,17 +59,24 @@ fn check_admission_uses_the_transport_parser(admission: &str) -> Option<String> 
     if body.contains("is_qualified_ssu2_address") {
         return Some("admission must not apply the publication qualifier".to_owned());
     }
-    if !body.contains("Ssu2RouterAddress::parse") {
-        return Some("admission must parse with the transport SSU2 address parser".to_owned());
-    }
-    if !body.contains("endpoint()") {
-        return Some("admission must require a direct endpoint".to_owned());
+    if !body.contains("record_has_direct_ssu2") {
+        return Some(
+            "admission must delegate direct-endpoint detection to record_has_direct_ssu2"
+                .to_owned(),
+        );
     }
     if !body.contains("skipped_no_ssu2") {
         return Some("a peer with no dialable SSU2 address must be counted".to_owned());
     }
     if body.contains("ControlledProfile") {
         return Some("the skip must not be a profile refusal".to_owned());
+    }
+    let direct = function_body(admission, "pub fn record_has_direct_ssu2(")?;
+    if !direct.contains("Ssu2RouterAddress::parse") {
+        return Some("admission must parse with the transport SSU2 address parser".to_owned());
+    }
+    if !direct.contains("endpoint()") {
+        return Some("admission must require a direct endpoint".to_owned());
     }
     None
 }
@@ -211,6 +218,9 @@ pub fn admit_ssu2_dial_targets() {
     let skipped_no_ssu2 = 0;
     let _ = skipped_no_ssu2;
 }
+pub fn record_has_direct_ssu2() {
+    return false;
+}
 ";
     assert!(check_admission_uses_the_transport_parser(violating).is_some());
 }
@@ -219,10 +229,13 @@ pub fn admit_ssu2_dial_targets() {
 fn the_guard_reports_an_admission_that_uses_the_publication_qualifier() {
     let violating = "\
 pub fn admit_ssu2_dial_targets() {
-    let _ = Ssu2RouterAddress::parse();
-    let _ = parsed.endpoint();
+    record_has_direct_ssu2();
     let skipped_no_ssu2 = 0;
     let _ = is_qualified_ssu2_address();
+}
+pub fn record_has_direct_ssu2() {
+    let _ = Ssu2RouterAddress::parse();
+    endpoint()
 }
 ";
     assert!(check_admission_uses_the_transport_parser(violating).is_some());
