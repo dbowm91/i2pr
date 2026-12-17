@@ -17,7 +17,7 @@
 //! Milestone 8 source refresh in `specs/SOURCES.md` (I2P website
 //! commit `88596022920bdf99f27db27688faf4f204792fcd`; SSU2 page
 //! `Completed`, accurate for 0.9.69). Classical SSU2 v2 is the
-//! target; PQ-hybrid v3/v4 long-header handshakes are opt-in (Plan 595)
+//! target; PQ-hybrid v3/v4 long-header handshakes are opt-in when enabled
 //! and SSU1 remains unsupported. No socket/runtime or router-to-router
 //! interoperability is claimed by this crate.
 
