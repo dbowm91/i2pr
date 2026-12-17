@@ -17,8 +17,9 @@ use thiserror::Error;
 
 use crate::router_info::{RouterHash, RouterInfoValidationError, ValidatedRouterInfo, router_hash};
 use crate::{
-    FloodfillAdvertisementPermit, LoopbackReachabilityProof, is_qualified_ssu2_address,
-    is_qualified_ssu2_introducer_address, is_qualified_ssu2_relay_role_address,
+    FloodfillAdvertisementPermit, LoopbackReachabilityProof, PeerTestReachabilityProof,
+    is_qualified_ssu2_address, is_qualified_ssu2_introducer_address,
+    is_qualified_ssu2_relay_role_address,
 };
 
 /// Conservative Java-compatible bandwidth tier derived from configured
@@ -433,6 +434,55 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
     }
 
+    /// Builds the published dual-transport record with `R` beside the
+    /// enforced capacity tier (`RN`, `RO`, ...).
+    ///
+    /// Admission repeats the bandwidth builder's checks: the SSU2 address
+    /// is qualified, the NTCP2 address is publishable, the two hosts share
+    /// one family, and the public host is globally routable. Caller `caps`
+    /// is stripped and cannot name a forbidden letter; `R` is appended
+    /// only here, only beside the opaque [`PeerTestReachabilityProof`] and
+    /// a class, and any `f` is refused. `validate_options` and every
+    /// existing builder stay unchanged.
+    pub fn build_with_published_dual_transport_reachable_bandwidth_class(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+        _proof: &PeerTestReachabilityProof,
+        class: BandwidthClass,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        Self::validate_options(&options)?;
+        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        if ssu2.options().get("host").map(|host| host.contains(':'))
+            != ntcp2.options().get("host").map(|host| host.contains(':'))
+        {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        if !published_dual_transport_public_hosts_valid(&ssu2, &ntcp2) {
+            return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
+        }
+        let mut entries: Vec<_> = options
+            .entries()
+            .iter()
+            .map(|entry| (entry.key().to_owned(), entry.value().to_owned()))
+            .filter(|(key, _)| key != "caps")
+            .collect();
+        let mut tiered_caps = options.get("caps").unwrap_or("").to_owned();
+        tiered_caps.push('R');
+        tiered_caps.push(class.as_capability());
+        if tiered_caps.bytes().any(|byte| byte == b'f') {
+            return Err(LocalRouterInfoError::InvalidMapping { context: "caps" });
+        }
+        entries.push(("caps".to_owned(), tiered_caps));
+        let options = Mapping::from_entries(entries)
+            .map_err(|_| LocalRouterInfoError::InvalidMapping { context: "caps" })?;
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
+    }
+
     /// Builds a floodfill RouterInfo only from an opaque active-role permit and a qualified SSU2
     /// address. Ordinary `build` remains unable to produce `caps=f`.
     pub fn build_floodfill(
@@ -769,7 +819,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
 
 /// Whether `address` is an NTCP2 address the **publishable** form may carry.
 ///
-/// This is the sibling of [`is_controlled_loopback_ntcp2_address`]
+/// This is the sibling of `is_controlled_loopback_ntcp2_address`
 /// and deliberately not a widening of it: the controlled rule admits two
 /// canonical loopback literals and nothing else, because its record never
 /// travels. This rule admits any host literal, because the record does travel,
@@ -786,18 +836,25 @@ impl<'a> LocalRouterInfoBuilder<'a> {
 /// specification's NTCP2 order. Anything else — a capability letter, a
 /// bandwidth class, an introducer group — is a claim this record cannot
 /// justify and is refused rather than dropped.
-fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
+pub fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
     if address.transport_style() != "NTCP2" || address.options().get("v") != Some("2") {
         return false;
     }
     let options = address.options();
-    if options.entries().len() != 5 {
+    let entry_count = options.entries().len();
+    if entry_count != 5 && entry_count != 6 {
         return false;
     }
     for key in ["host", "port", "v", "s", "i"] {
         if options.get(key).is_none() {
             return false;
         }
+    }
+    if entry_count == 6 && options.get("pq") != Some("4") {
+        return false;
+    }
+    if entry_count == 5 && options.get("pq").is_some() {
+        return false;
     }
     let Some(host) = options.get("host") else {
         return false;
@@ -1830,5 +1887,97 @@ mod tests {
             builder.build(Date::from_millis(104), smuggled),
             Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
         ));
+    }
+
+    #[test]
+    fn public_reachable_bandwidth_builder_emits_r_beside_class() {
+        let signer = bundle(0x5905);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let proof = PeerTestReachabilityProof::attest_public_peer_test();
+        let local = builder
+            .build_with_published_dual_transport_reachable_bandwidth_class(
+                Date::from_millis(105),
+                controlled_router_options().unwrap(),
+                public_qualified_ssu2_test_address(),
+                public_published_ntcp2_test_address(),
+                &proof,
+                BandwidthClass::N,
+            )
+            .expect("the reachable classed record builds");
+        assert_eq!(local.router_info().options().get("caps"), Some("RN"));
+        assert_eq!(
+            local.router_info().options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
+        assert_eq!(local.router_info().addresses().len(), 2);
+        i2pr_crypto::verify_router_info(local.router_info()).unwrap();
+    }
+
+    #[test]
+    fn public_reachable_bandwidth_builder_refuses_smuggled_letters_and_loopback() {
+        let signer = bundle(0x5906);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let proof = PeerTestReachabilityProof::attest_public_peer_test();
+        for smuggled in ["R", "f", "fR", "O"] {
+            let options = Mapping::from_entries(vec![
+                ("router.version".into(), CONTROLLED_ROUTER_VERSION.into()),
+                ("netId".into(), "2".into()),
+                ("caps".into(), smuggled.into()),
+            ])
+            .unwrap();
+            assert!(
+                matches!(
+                    builder.build_with_published_dual_transport_reachable_bandwidth_class(
+                        Date::from_millis(106),
+                        options,
+                        public_qualified_ssu2_test_address(),
+                        public_published_ntcp2_test_address(),
+                        &proof,
+                        BandwidthClass::N,
+                    ),
+                    Err(LocalRouterInfoError::InvalidMapping { context: "caps" })
+                ),
+                "reachable builder must reject caps={smuggled}"
+            );
+        }
+        assert_eq!(
+            builder
+                .build_with_published_dual_transport_reachable_bandwidth_class(
+                    Date::from_millis(107),
+                    controlled_router_options().unwrap(),
+                    qualified_ssu2_test_address(),
+                    qualified_ntcp2_test_address(),
+                    &proof,
+                    BandwidthClass::N,
+                )
+                .unwrap_err(),
+            LocalRouterInfoError::InvalidPublishedTransportAddresses
+        );
+    }
+
+    #[test]
+    fn public_classless_dual_builder_never_emits_r() {
+        let signer = bundle(0x5907);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        let local = builder
+            .build_with_published_dual_transport_addresses(
+                Date::from_millis(108),
+                controlled_router_options().unwrap(),
+                public_qualified_ssu2_test_address(),
+                public_published_ntcp2_test_address(),
+            )
+            .expect("the classless dual record builds");
+        assert!(
+            local
+                .router_info()
+                .options()
+                .get("caps")
+                .is_none_or(str::is_empty),
+            "a classless record must never carry R"
+        );
+        assert_eq!(
+            local.router_info().options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
     }
 }

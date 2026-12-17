@@ -27,7 +27,8 @@ use i2pr_client::{
     DestinationConfig, DestinationDispatcher, DestinationIdentity, DestinationOutboundRole,
     DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool, EciesSessionConfig,
     EciesSessionManager, EncryptedOutbound, InboundDispatchOutcome as ClientDispatchOutcome,
-    OutboundDeliveryPlan, OutboundRequest, build_signed_lease_set2, compose_outbound_delivery,
+    OutboundDeliveryPlan, OutboundRequest, build_signed_lease_set2_classical,
+    compose_outbound_delivery,
 };
 use i2pr_daemon::destination_tunnels::{
     DestinationTunnelCoordinator, DestinationTunnelError, LeaseStoreIngestOutcome,
@@ -327,8 +328,8 @@ impl Side {
         )
         .expect("outbound registered");
         let lease_sources = pool.inbound_lease_sources(u64::from(NOW_SECONDS));
-        let lease_set2 =
-            build_signed_lease_set2(&identity, &lease_sources, NOW_SECONDS).expect("signed ls2");
+        let lease_set2 = build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
+            .expect("signed ls2");
         let mut dispatcher = DestinationDispatcher::new();
         dispatcher
             .register_destination(identity.id())

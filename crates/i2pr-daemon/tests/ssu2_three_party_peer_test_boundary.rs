@@ -399,7 +399,7 @@ fn rule_r04_narrow_runtime_authority(sources: &Sources) -> Option<String> {
         "on_in_session_block",
         "on_out_of_session_block",
         "answer_observation",
-        "select_helpers",
+        "select_bob",
         "select_third_peer",
         "register_signer",
         "established_peers",
@@ -482,15 +482,17 @@ fn rule_r06_validated_helpers_and_signers(sources: &Sources) -> Option<String> {
             "Charlie must skip Alice and resolve through the validated target lookup",
         );
     }
-    let Some(helpers) = function_body(&sources.driver, "select_helpers") else {
-        return violation("R06", "select_helpers must remain explicit");
+    let Some(bob) = function_body(&sources.driver, "select_bob") else {
+        return violation("R06", "select_bob must remain explicit");
     };
-    if !helpers.contains("if charlie == bob {\n                    continue;")
-        || !helpers.contains("resolve_target(Some(bootstrap), charlie)")
+    if !bob.contains("established_peers(service, local_hash).into_iter().next()")
+        || bob.contains("charlie")
+        || bob.contains("alice_hash")
+        || bob.contains("resolve_target")
     {
         return violation(
             "R06",
-            "the helper selector must not reuse Bob as Charlie and must resolve Charlie",
+            "Alice must pre-pick only Bob from established peers and no Charlie",
         );
     }
     let Some(target) = function_body(&sources.driver, "resolve_target") else {
@@ -731,7 +733,7 @@ const RULES: [Rule; 10] = [
     Rule {
         id: "R06",
         name: "validated-distinct-helpers",
-        pins: "Charlie skips Alice/Bob; helper targets and signer from validated records",
+        pins: "Alice pre-picks only Bob; Bob's Charlie skips Alice; targets and signer from validated records",
         check: rule_r06_validated_helpers_and_signers,
     },
     Rule {

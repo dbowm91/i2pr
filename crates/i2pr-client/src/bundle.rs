@@ -311,7 +311,7 @@ mod tests {
             .accept_new_session_reply(
                 corners.alice.id(),
                 corners.alice.static_secret_bytes(),
-                &reply.message,
+                reply.message.as_ref().expect("classical reply"),
                 corners.now_seconds,
             )
             .expect("alice accepts reply");
@@ -361,6 +361,8 @@ mod tests {
             .expect("seal bundled reply");
         let reply_bytes = reply
             .message
+            .as_ref()
+            .expect("classical reply")
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode reply");
         let envelope = I2npMessage::new_standard(

@@ -123,10 +123,20 @@ fn keys() -> Keys {
 /// Builds a service bound to a real loopback socket, so the endpoint under
 /// test is a socket this router actually holds.
 async fn start(keys: &Keys, peer_test: bool) -> (Ssu2RuntimeService, ChildScope) {
-    let config = Ssu2RuntimeConfig {
-        peer_test,
-        ..Ssu2RuntimeConfig::default()
-    };
+    start_with_config(
+        keys,
+        Ssu2RuntimeConfig {
+            peer_test,
+            ..Ssu2RuntimeConfig::default()
+        },
+    )
+    .await
+}
+
+async fn start_with_config(
+    keys: &Keys,
+    config: Ssu2RuntimeConfig,
+) -> (Ssu2RuntimeService, ChildScope) {
     let service = Ssu2RuntimeService::new(
         config,
         Ssu2IdentityMaterial {
@@ -208,7 +218,7 @@ fn start_alice(service: &Ssu2RuntimeService, keys: &Keys, nonce: u32) -> Ssu2End
             PeerTestRole::Alice,
             keys.hash_bytes,
             BOB_HASH,
-            CHARLIE_HASH,
+            None,
             alice_endpoint,
         )
         .expect("start");
@@ -377,7 +387,7 @@ async fn the_operator_gate_refuses_every_production_call_when_off() {
             PeerTestRole::Alice,
             gated_hash,
             BOB_HASH,
-            CHARLIE_HASH,
+            None,
             alice_endpoint,
         ),
         Err(ProductionPeerTestError::NotPermitted)
@@ -502,4 +512,151 @@ async fn a_helper_verifies_the_requester_before_attesting() {
         ),
         "an unsigned Msg 2 is not an attestable request"
     );
+}
+
+/// Alice may attest the socket she is bound to or the operator declared
+/// external endpoint; any other endpoint is a binding mismatch.
+#[tokio::test(start_paused = true)]
+async fn declared_external_endpoint_is_accepted_and_foreign_is_refused() {
+    let keys = keys();
+    let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+    let (service, _scope) = start_with_config(
+        &keys,
+        Ssu2RuntimeConfig {
+            peer_test: true,
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            ..Ssu2RuntimeConfig::default()
+        },
+    )
+    .await;
+    let declared =
+        Ssu2Endpoint::new(std::net::IpAddr::V4(external), 17_654).expect("declared endpoint");
+    assert_eq!(
+        service.declared_external_peer_test_endpoint(),
+        Some(declared)
+    );
+    let bound = service
+        .bound_peer_test_endpoint(AddressFamily::Ipv4)
+        .expect("bound endpoint");
+    service
+        .start_peer_test(
+            0x5600_0001,
+            PeerTestRole::Alice,
+            keys.hash_bytes,
+            BOB_HASH,
+            None,
+            declared,
+        )
+        .expect("the declared external endpoint is accepted");
+    service
+        .start_peer_test(
+            0x5600_0002,
+            PeerTestRole::Alice,
+            keys.hash_bytes,
+            BOB_HASH,
+            None,
+            bound,
+        )
+        .expect("the bound endpoint is accepted");
+    let foreign = Ssu2Endpoint::new(
+        std::net::IpAddr::V4(std::net::Ipv4Addr::new(9, 9, 9, 9)),
+        17_654,
+    )
+    .expect("foreign endpoint");
+    assert!(matches!(
+        service.start_peer_test(
+            0x5600_0003,
+            PeerTestRole::Alice,
+            keys.hash_bytes,
+            BOB_HASH,
+            None,
+            foreign,
+        ),
+        Err(ProductionPeerTestError::BindingMismatch)
+    ));
+    assert!(!service.owns_peer_test(0x5600_0003));
+    assert!(service.owns_peer_test(0x5600_0001));
+    assert!(service.owns_peer_test(0x5600_0002));
+}
+
+/// The optional Charlie binding is enforced per role: Alice carries none,
+/// Bob carries the Charlie he selected, and Charlie names this router.
+#[tokio::test(start_paused = true)]
+async fn optional_charlie_role_bindings_fail_closed() {
+    let keys = keys();
+    let (service, _scope) = start(&keys, true).await;
+    let alice_endpoint = service
+        .bound_peer_test_endpoint(AddressFamily::Ipv4)
+        .expect("bound endpoint");
+    let local = keys.hash_bytes;
+    let other = [0x0B; 32];
+    assert!(matches!(
+        service.start_peer_test(
+            0x5600_0010,
+            PeerTestRole::Alice,
+            local,
+            BOB_HASH,
+            Some(CHARLIE_HASH),
+            alice_endpoint,
+        ),
+        Err(ProductionPeerTestError::BindingMismatch)
+    ));
+    assert!(matches!(
+        service.start_peer_test(
+            0x5600_0011,
+            PeerTestRole::Bob,
+            other,
+            local,
+            None,
+            alice_endpoint,
+        ),
+        Err(ProductionPeerTestError::BindingMismatch)
+    ));
+    assert!(matches!(
+        service.start_peer_test(
+            0x5600_0012,
+            PeerTestRole::Charlie,
+            other,
+            BOB_HASH,
+            None,
+            alice_endpoint,
+        ),
+        Err(ProductionPeerTestError::BindingMismatch)
+    ));
+    assert!(matches!(
+        service.start_peer_test(
+            0x5600_0013,
+            PeerTestRole::Charlie,
+            other,
+            BOB_HASH,
+            Some(CHARLIE_HASH),
+            alice_endpoint,
+        ),
+        Err(ProductionPeerTestError::BindingMismatch)
+    ));
+    assert!(!service.owns_peer_test(0x5600_0010));
+    assert!(!service.owns_peer_test(0x5600_0011));
+    assert!(!service.owns_peer_test(0x5600_0012));
+    assert!(!service.owns_peer_test(0x5600_0013));
+    service
+        .start_peer_test(
+            0x5600_0014,
+            PeerTestRole::Bob,
+            other,
+            local,
+            Some(CHARLIE_HASH),
+            alice_endpoint,
+        )
+        .expect("Bob with a selected Charlie is accepted");
+    service
+        .start_peer_test(
+            0x5600_0015,
+            PeerTestRole::Charlie,
+            other,
+            BOB_HASH,
+            Some(local),
+            alice_endpoint,
+        )
+        .expect("Charlie naming this router is accepted");
 }

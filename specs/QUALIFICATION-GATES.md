@@ -212,8 +212,12 @@ never profiled, never selected, poll exhausted.
 > the `R` capability, so a RouterInfo without `R` never gets a profile at
 > all. In the authorized lab `R` is a *true* statement — the socket really is
 > bound and really is reachable at the advertised endpoint — so it is set
-> under the lab profile and **only** under the lab profile. It is never
-> forged, and it is never set on a public bind.
+> under the lab profile. On an ordinary public dual-transport record it is
+> set only under ADR 0050's evidence gate: a fresh class-3 three-party SSU2
+> peer test has confirmed the exact published external endpoint and the
+> derived bandwidth class is present, so the caps is `RN` and never `R`
+> alone. It is never forged, is never inferred from configuration, and is
+> never set on a public bind without that confirmation.
 
 ---
 
@@ -234,11 +238,14 @@ field is a decision, not a default. The checker holds this table too, and
 | `published address` | `the bound RFC1918 endpoint` | An honest statement about the lab: the socket really is bound and really is reachable there. | i2pd, java-i2p |
 
 **Reachability is never inferred from configuration.** `R` is set only when
-the bound socket is real and the peer has confirmed the path.
+the peer test has confirmed the path at the exact endpoint the record names:
+the bound socket in the authorized lab, or the configured external endpoint
+on the ordinary public dual-transport record under ADR 0050.
 
 **The profile is scoped to the lab.** It never authorizes publication,
 public reachability, a support-inventory claim, or a floodfill capability
-claim outside the authorized subnet.
+claim outside the authorized subnet. The ordinary public dual-transport
+record's evidence-gated `R` is ADR 0050's path, not this profile.
 
 ---
 

@@ -1,6 +1,6 @@
 # Plan 587 — a shipped indexer page, retrieved from inside I2P
 
-**Status:** ready. Plan 589 passed on the trial data directory. Plan 591 passed.
+**Status:** blocked — `blocked-not-integrating`. Closure: `plans/closure/network-participation/587-status.md`. Plan 589 passed on the trial data directory. Plan 591 passed.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-09. Reframed the same day: the far end is a subscription Java I2P 2.13.0 ships, not a destination the operator invents for the run. Blocked 2026-12-11 until the router integrates and a stream survives a dropped tunnel. Ready 2026-12-11: Plan 589 passed.
 **Depends on:** Plan 586 passed. Plan 589 passed, on the same data directory. Plan 591 passed, so a tunnel drop retries inside the fetch. The address book and Streaming already have local owners. Plan 577 is not a dependency. Plan 435 stays blocked. Plan 590 is not a dependency. Transit stays off.

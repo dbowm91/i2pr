@@ -8,12 +8,16 @@
 
 /// The SSU2 protocol version implemented by this crate (classical v2).
 pub const SSU2_VERSION: u8 = 2;
+/// Long-header version for ML-KEM-512 hybrid handshakes (Proposal 169).
+pub const SSU2_VERSION_HYBRID_MLKEM512: u8 = 3;
+/// Long-header version for ML-KEM-768 hybrid handshakes (Proposal 169).
+pub const SSU2_VERSION_HYBRID_MLKEM768: u8 = 4;
 /// The production I2P network ID required in every long header.
 pub const SSU2_NETWORK_ID: u8 = 2;
 
-/// PQ-hybrid SSU2 versions are deferred compatibility-watch debt, not
-/// malformed v2. They are classified as unsupported, never parsed.
-pub const SSU2_DEFERRED_VERSIONS: [u8; 2] = [3, 4];
+/// PQ-hybrid long-header versions carried on SessionRequest/Created only.
+pub const SSU2_HANDSHAKE_HYBRID_VERSIONS: [u8; 2] =
+    [SSU2_VERSION_HYBRID_MLKEM512, SSU2_VERSION_HYBRID_MLKEM768];
 
 /// The I2P-specific Noise protocol name for the initial KDF state.
 /// Recorded here so later handshake plans avoid a magic literal; no
@@ -21,6 +25,55 @@ pub const SSU2_DEFERRED_VERSIONS: [u8; 2] = [3, 4];
 pub const NOISE_PROTOCOL_NAME: &[u8] = b"Noise_XKchaobfse+hs1+hs2+hs3_25519_ChaChaPoly_SHA256";
 /// Expected length of [`NOISE_PROTOCOL_NAME`] in bytes.
 pub const NOISE_PROTOCOL_NAME_LENGTH: usize = 52;
+/// Proposal 169 SSU2 hybrid ML-KEM-512 protocol name.
+pub const NOISE_HYBRID_MLKEM512_PROTOCOL_NAME: &[u8] =
+    b"Noise_XKhfschaobfse+hs1+hs2+hs3_25519+MLKEM512_ChaChaPoly_SHA256";
+/// Proposal 169 SSU2 hybrid ML-KEM-768 protocol name.
+pub const NOISE_HYBRID_MLKEM768_PROTOCOL_NAME: &[u8] =
+    b"Noise_XKhfschaobfse+hs1+hs2+hs3_25519+MLKEM768_ChaChaPoly_SHA256";
+
+/// Minimum local/peer MTU (IPv4) required to send a version-4 handshake.
+pub const MIN_MLKEM768_MTU_IPV4: u16 = 1318;
+/// Minimum local/peer MTU (IPv6) required to send a version-4 handshake.
+pub const MIN_MLKEM768_MTU_IPV6: u16 = 1338;
+
+/// ML-KEM-512 encapsulation key AEAD frame (`800 + 16`).
+pub const HANDSHAKE_KEM512_ENCAP_FRAME_LENGTH: usize =
+    i2pr_crypto::MLKEM512_ENCAP_KEY_LEN + AUTH_TAG_LENGTH;
+/// ML-KEM-512 ciphertext AEAD frame in SessionCreated (`768 + 16`).
+pub const HANDSHAKE_KEM512_CIPHERTEXT_FRAME_LENGTH: usize =
+    i2pr_crypto::MLKEM512_CIPHERTEXT_LEN + AUTH_TAG_LENGTH;
+/// ML-KEM-768 encapsulation key AEAD frame (`1184 + 16`).
+pub const HANDSHAKE_KEM768_ENCAP_FRAME_LENGTH: usize =
+    i2pr_crypto::MLKEM768_ENCAP_KEY_LEN + AUTH_TAG_LENGTH;
+/// ML-KEM-768 ciphertext AEAD frame in SessionCreated (`1088 + 16`).
+pub const HANDSHAKE_KEM768_CIPHERTEXT_FRAME_LENGTH: usize =
+    i2pr_crypto::MLKEM768_CIPHERTEXT_LEN + AUTH_TAG_LENGTH;
+
+/// Minimum hybrid SessionRequest ciphertext (concatenated AEAD sections).
+pub const MIN_HYBRID512_SESSION_REQUEST_CIPHERTEXT_LENGTH: usize =
+    HANDSHAKE_KEM512_ENCAP_FRAME_LENGTH + MIN_POST_HEADER_BYTES;
+/// Minimum hybrid SessionCreated ciphertext (concatenated AEAD sections).
+pub const MIN_HYBRID512_SESSION_CREATED_CIPHERTEXT_LENGTH: usize =
+    HANDSHAKE_KEM512_CIPHERTEXT_FRAME_LENGTH + MIN_POST_HEADER_BYTES;
+/// Minimum hybrid SessionRequest ciphertext for ML-KEM-768.
+pub const MIN_HYBRID768_SESSION_REQUEST_CIPHERTEXT_LENGTH: usize =
+    HANDSHAKE_KEM768_ENCAP_FRAME_LENGTH + MIN_POST_HEADER_BYTES;
+/// Minimum hybrid SessionCreated ciphertext for ML-KEM-768.
+pub const MIN_HYBRID768_SESSION_CREATED_CIPHERTEXT_LENGTH: usize =
+    HANDSHAKE_KEM768_CIPHERTEXT_FRAME_LENGTH + MIN_POST_HEADER_BYTES;
+
+/// Returns whether `version` may appear on a long header for `message_type`.
+pub const fn long_header_version_allowed(message_type: u8, version: u8) -> bool {
+    match message_type {
+        MESSAGE_SESSION_REQUEST | MESSAGE_SESSION_CREATED => {
+            version == SSU2_VERSION
+                || version == SSU2_VERSION_HYBRID_MLKEM512
+                || version == SSU2_VERSION_HYBRID_MLKEM768
+        }
+        _ => version == SSU2_VERSION,
+    }
+}
 
 /// X25519 static/intro/ephemeral key length in bytes (RFC 7748).
 pub const KEY_LENGTH: usize = 32;
@@ -364,6 +417,8 @@ mod tests {
             NOISE_PROTOCOL_NAME,
             b"Noise_XKchaobfse+hs1+hs2+hs3_25519_ChaChaPoly_SHA256"
         );
+        assert_eq!(NOISE_HYBRID_MLKEM512_PROTOCOL_NAME.len(), 64);
+        assert_eq!(NOISE_HYBRID_MLKEM768_PROTOCOL_NAME.len(), 64);
     }
 
     #[test]

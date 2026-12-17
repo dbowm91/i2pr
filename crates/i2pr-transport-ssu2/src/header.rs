@@ -176,6 +176,7 @@ pub struct LongHeader {
     dst_conn_id: u64,
     packet_number: u32,
     message_type: MessageType,
+    wire_version: u8,
     src_conn_id: u64,
     token: u64,
 }
@@ -191,8 +192,30 @@ impl LongHeader {
         src_conn_id: u64,
         token: u64,
     ) -> Result<Self, HeaderError> {
+        Self::new_with_version(
+            dst_conn_id,
+            packet_number,
+            message_type,
+            constants::SSU2_VERSION,
+            src_conn_id,
+            token,
+        )
+    }
+
+    /// Constructs a long header with an explicit wire version byte (`2`/`3`/`4`).
+    pub fn new_with_version(
+        dst_conn_id: u64,
+        packet_number: u32,
+        message_type: MessageType,
+        wire_version: u8,
+        src_conn_id: u64,
+        token: u64,
+    ) -> Result<Self, HeaderError> {
         if !message_type.is_long_header() {
             return Err(HeaderError::WrongHeaderForm);
+        }
+        if !constants::long_header_version_allowed(message_type.as_u8(), wire_version) {
+            return Err(HeaderError::UnsupportedVersion);
         }
         if src_conn_id == dst_conn_id {
             return Err(HeaderError::IdenticalConnectionIds);
@@ -201,6 +224,7 @@ impl LongHeader {
             dst_conn_id,
             packet_number,
             message_type,
+            wire_version,
             src_conn_id,
             token,
         })
@@ -218,7 +242,7 @@ impl LongHeader {
         if !message_type.is_long_header() {
             return Err(HeaderError::WrongHeaderForm);
         }
-        if input[13] != constants::SSU2_VERSION {
+        if !constants::long_header_version_allowed(input[12], input[13]) {
             return Err(HeaderError::UnsupportedVersion);
         }
         if input[14] != constants::SSU2_NETWORK_ID {
@@ -231,6 +255,7 @@ impl LongHeader {
             dst_conn_id: u64::from_be_bytes(input[0..8].try_into().expect("length checked")),
             packet_number: u32::from_be_bytes(input[8..12].try_into().expect("length checked")),
             message_type,
+            wire_version: input[13],
             src_conn_id: u64::from_be_bytes(input[16..24].try_into().expect("length checked")),
             token: u64::from_be_bytes(input[24..32].try_into().expect("length checked")),
         };
@@ -246,7 +271,7 @@ impl LongHeader {
         output[0..8].copy_from_slice(&self.dst_conn_id.to_be_bytes());
         output[8..12].copy_from_slice(&self.packet_number.to_be_bytes());
         output[12] = self.message_type.as_u8();
-        output[13] = constants::SSU2_VERSION;
+        output[13] = self.wire_version;
         output[14] = constants::SSU2_NETWORK_ID;
         output[15] = 0;
         output[16..24].copy_from_slice(&self.src_conn_id.to_be_bytes());
@@ -267,6 +292,11 @@ impl LongHeader {
     /// Returns the message type.
     pub const fn message_type(self) -> MessageType {
         self.message_type
+    }
+
+    /// Returns the wire protocol version byte (`2` classical, `3`/`4` hybrid).
+    pub const fn wire_version(self) -> u8 {
+        self.wire_version
     }
 
     /// Returns the source connection ID.
@@ -494,11 +524,15 @@ mod tests {
         let header = LongHeader::new(1, 2, MessageType::SessionRequest, 3, 0).expect("header");
         let mut encoded = header.encode();
 
-        encoded[13] = 3;
+        encoded[13] = 5;
         assert_eq!(
             LongHeader::decode(&encoded),
             Err(HeaderError::UnsupportedVersion)
         );
+        encoded[13] = 3;
+        let hybrid = LongHeader::new_with_version(1, 2, MessageType::SessionRequest, 3, 3, 0)
+            .expect("hybrid header");
+        assert_eq!(LongHeader::decode(&encoded), Ok(hybrid));
         encoded[13] = 2;
         encoded[14] = 7;
         assert_eq!(

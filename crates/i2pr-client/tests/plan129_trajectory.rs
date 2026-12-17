@@ -43,7 +43,7 @@ use i2pr_client::{
     DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool, EciesSessionConfig,
     EciesSessionManager, InboundDispatchError, InboundDispatchOutcome, InboundStreamingOutcome,
     MAX_STREAMING_ADAPTER_PAYLOAD_BYTES, OutboundDeliveryPlan, PlannedOutboundForm,
-    StreamingAdapterError, StreamingDestinationAdapter, build_signed_lease_set2,
+    StreamingAdapterError, StreamingDestinationAdapter, build_signed_lease_set2_classical,
 };
 use i2pr_crypto::X25519_KEY_LENGTH;
 use i2pr_netdb::ValidatedLeaseSet2;
@@ -245,8 +245,8 @@ impl Side {
         )
         .expect("outbound registered");
         let lease_sources = pool.inbound_lease_sources(u64::from(NOW_SECONDS));
-        let lease_set2 =
-            build_signed_lease_set2(&identity, &lease_sources, NOW_SECONDS).expect("signed ls2");
+        let lease_set2 = build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
+            .expect("signed ls2");
 
         let mut dispatcher = DestinationDispatcher::new();
         dispatcher
@@ -485,6 +485,13 @@ fn expect_processed_ok(outcome: InboundDispatchOutcome) -> InboundDispatchOutcom
     outcome
 }
 
+fn deliver_composed_plan(sender: &Side, receiver: &mut Side, plan: &OutboundDeliveryPlan) {
+    let actions = obep_actions(sender, plan);
+    let recovered = feed_action(receiver, &actions[0]);
+    let envelope = recovered_envelope(recovered);
+    expect_processed_ok(receiver.dispatch(&envelope));
+}
+
 /// Delivers one composed plan across the full integrated stack:
 /// adapter -> tunnels -> OBEP -> seam -> inbound chain -> dispatcher
 /// -> inbound adapter -> streaming manager. Returns the emitted plan
@@ -499,10 +506,17 @@ fn pipe(
     let plan = sender
         .send_via_adapter(request, rng_seed, now_ms)
         .expect("outbound adapter composition");
-    let actions = obep_actions(sender, &plan);
-    let recovered = feed_action(receiver, &actions[0]);
-    let envelope = recovered_envelope(recovered);
-    expect_processed_ok(receiver.dispatch(&envelope));
+    deliver_composed_plan(sender, receiver, &plan);
+    if plan.application_deferred {
+        let followup = sender
+            .send_via_adapter(request, rng_seed.wrapping_add(0x1000_0000), now_ms)
+            .expect("deferred existing-session compose");
+        assert!(
+            !followup.application_deferred,
+            "the follow-up send must carry the streaming clove"
+        );
+        deliver_composed_plan(sender, receiver, &followup);
+    }
     let outcome = receiver
         .receive_next_payload(&sender.hash_bytes(), now_ms)
         .expect("inbound adapter protocol-6 dispatch");

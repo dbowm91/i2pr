@@ -1,6 +1,6 @@
 # Plan 574 — demonstrate that the router joined the public network
 
-**Status:** registered.
+**Status:** passed. Closure: `plans/closure/network-participation/574-status.md`.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-08.
 **Depends on:** ADR 0046. Plan 570 is closed (a reseeded floodfill is a dial candidate). Plan 573 is closed (the public-dial path and the observed-address candidate). Plans 571 and 572 stay blocked on their own measurements and are **not** hard dependencies. Plan 549 stays the path-sustain owner of Plan 572 and is not a hard dependency of this plan.

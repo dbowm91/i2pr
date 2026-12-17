@@ -117,9 +117,26 @@ Ten lookup-free minutes inside the budget stop the run as
 `integration-not-established`. An hour after the gate with no inbound
 NTCP2 build is `no-unsolicited-build` — a blocked result, not a driver
 defect, and not a reason to rehearse the window. The evidence file
-records `integration_gate_kind=store-independent` with `gate_facts=6`,
-and a `bandwidth_letter` appears only beside
-`public_ntcp2_class_install=1`.
+records `integration_gate_kind=store-independent` with `gate_facts=6`.
+`public_ntcp2_install_branch` is `classed`, `classless`, or `absent` from
+the `public_ntcp2_address_installed` line logged before shutdown;
+`public_ntcp2_class_install=1` and `public_ntcp2_install_class=<letter>`
+appear only for an observed classed install whose letter matches the derived
+bandwidth eligibility, and a `bandwidth_letter` appears only beside
+`public_ntcp2_class_install=1`. A refusal names the failing install check
+and branch instead of collapsing to `InvalidIdentity`.
+
+The cache loader validates every persisted RouterInfo against the 24-hour
+`DEFAULT_MAX_AGE`; records older than that are counted invalid and are not
+part of `post_load_cache_count`. On 2026-12-14 the store-independent window
+loaded 0 from 1,455 persisted files left by earlier days and reseeded 77, so
+the 500-record floor failed; its run persisted 311 fresh records, which the
+next start loaded. A bounded preceding warm-up start on the same identity may
+refresh and persist fresh records before a separate fresh gate start, with one
+process at a time, ports free, and the identity file unchanged; the warm-up is
+never the gate and its counts are precondition only. A clean preflight records
+the publication outcome, reachability state, classed dual-transport install,
+and inbound NTCP2 path readiness.
 
 ## The integration replay
 
@@ -217,3 +234,21 @@ arrived, so no unsolicited build was accepted and no tunnel cell was
 forwarded. The creator would have to be a router already on the
 network. A quiet window is a blocked result. No second router was
 started to send the build. The run does not advertise NTCP2.
+
+## Classed install observation on 2026-12-14
+
+`tests/integration/network-participation/run-classed-install-observation.sh`
+ran one bounded process on the trial data directory with an uncommitted
+overlay adding `[bandwidth]` at 131072 B/s each way with
+`share_percent = 100`. The committed trial file stayed unchanged, both
+`publish_bound_address` keys and `ssu2.advertise` stayed false, and the
+compiled defaults stayed off. The publication tick at 18:48:47Z installed the
+classed dual-transport record and logged
+`transition="public_ntcp2_address_installed" branch="classed" class_letter=N`.
+The process was stopped cleanly after the observation, identity `2ec1012d`
+stayed unchanged, and TCP and UDP 17654 were free afterwards. The sanitized
+record is `ntcp2-classed-install-2026-12-14.txt`, accepted by
+`scripts/check-public-join-classed-install-evidence.sh`. The record carries no
+`caps=f`, `router.version` stays `0.9.62`, and this is not an
+advertisement, not a transit window, and not a bandwidth-letter claim for a
+transit run.

@@ -36,6 +36,53 @@ const PORT_OPTION: &str = "port";
 const VERSION_OPTION: &str = "v";
 const CAPS_OPTION: &str = "caps";
 const PQ_OPTION: &str = "pq";
+const MLKEM768_PQ_CODE: u8 = 4;
+
+/// A parsed Proposal 169 PQ KEM scheme advertised on an NTCP2 address.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Ntcp2PqKem {
+    /// ML-KEM-768 hybrid (`pq=4`).
+    MlKem768,
+    /// A scheme this router does not negotiate; tolerated for interop parsing.
+    Unknown(u8),
+}
+
+impl Ntcp2PqKem {
+    const fn from_code(code: u8) -> Self {
+        if code == MLKEM768_PQ_CODE {
+            Self::MlKem768
+        } else {
+            Self::Unknown(code)
+        }
+    }
+}
+
+/// Typed `pq` capability list from a peer RouterAddress.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ntcp2PqCapabilities {
+    schemes: Vec<Ntcp2PqKem>,
+}
+
+impl Ntcp2PqCapabilities {
+    /// Returns an empty capability set (classical-only dial semantics).
+    pub fn empty() -> Self {
+        Self {
+            schemes: Vec::new(),
+        }
+    }
+
+    /// Returns whether ML-KEM-768 hybrid (`pq=4`) is advertised.
+    pub fn offers_mlkem768(&self) -> bool {
+        self.schemes
+            .iter()
+            .any(|scheme| matches!(scheme, Ntcp2PqKem::MlKem768))
+    }
+
+    /// Returns the parsed schemes in wire order.
+    pub fn schemes(&self) -> &[Ntcp2PqKem] {
+        &self.schemes
+    }
+}
 
 /// A bounded failure while parsing or constructing NTCP2 address data.
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -263,6 +310,7 @@ pub struct Ntcp2RouterAddress {
     static_public_key: PublicKeyBytes,
     obfuscation_iv: Option<Ntcp2ObfuscationIv>,
     capabilities: Ntcp2Capabilities,
+    pq_capabilities: Ntcp2PqCapabilities,
 }
 
 impl Ntcp2RouterAddress {
@@ -363,6 +411,16 @@ impl Ntcp2RouterAddress {
         self.capabilities
     }
 
+    /// Returns the parsed `pq` schemes when present.
+    pub fn pq_capabilities(&self) -> &Ntcp2PqCapabilities {
+        &self.pq_capabilities
+    }
+
+    /// Returns whether the peer advertises NTCP2 hybrid ML-KEM-768.
+    pub fn offers_mlkem768(&self) -> bool {
+        self.pq_capabilities.offers_mlkem768()
+    }
+
     /// Converts this address into a configured literal listener.
     pub fn configured_listen(&self) -> Result<ConfiguredListenAddress, Ntcp2AddressError> {
         let endpoint = self.endpoint.ok_or(Ntcp2AddressError::MissingEndpoint)?;
@@ -389,9 +447,10 @@ impl Ntcp2RouterAddress {
         let iv = self
             .obfuscation_iv
             .ok_or(Ntcp2AddressError::MissingOption { option: IV_OPTION })?;
-        ResolvedDialTarget::new(
+        ResolvedDialTarget::with_pq_offer(
             resolved,
             Ntcp2AddressMaterial::from_parts(self.static_public_key, iv),
+            self.offers_mlkem768(),
         )
     }
 
@@ -452,6 +511,11 @@ impl Ntcp2RouterAddress {
                 .map(parse_capabilities)
                 .transpose()?
                 .unwrap_or_else(Ntcp2Capabilities::empty),
+            pq_capabilities: options
+                .pq
+                .map(parse_pq_option)
+                .transpose()?
+                .unwrap_or_else(Ntcp2PqCapabilities::empty),
         })
     }
 }
@@ -601,6 +665,7 @@ impl fmt::Debug for ConfiguredListenAddress {
 pub struct ResolvedDialTarget {
     endpoint: Ntcp2Endpoint,
     expected_peer_material: Ntcp2AddressMaterial,
+    peer_offers_mlkem768: bool,
 }
 
 impl ResolvedDialTarget {
@@ -610,10 +675,20 @@ impl ResolvedDialTarget {
         endpoint: Ntcp2Endpoint,
         expected_peer_material: Ntcp2AddressMaterial,
     ) -> Result<Self, Ntcp2AddressError> {
+        Self::with_pq_offer(endpoint, expected_peer_material, false)
+    }
+
+    /// Constructs a resolved dial target and records peer `pq=4` advertisement.
+    pub fn with_pq_offer(
+        endpoint: Ntcp2Endpoint,
+        expected_peer_material: Ntcp2AddressMaterial,
+        peer_offers_mlkem768: bool,
+    ) -> Result<Self, Ntcp2AddressError> {
         validate_port(endpoint.port())?;
         Ok(Self {
             endpoint,
             expected_peer_material,
+            peer_offers_mlkem768,
         })
     }
 
@@ -672,6 +747,11 @@ impl ResolvedDialTarget {
     pub fn obfuscation_iv(&self) -> &Ntcp2ObfuscationIv {
         self.expected_peer_material.obfuscation_iv()
     }
+
+    /// Returns whether the peer's RouterAddress advertised `pq=4`.
+    pub const fn peer_offers_mlkem768(self) -> bool {
+        self.peer_offers_mlkem768
+    }
 }
 
 impl fmt::Debug for ResolvedDialTarget {
@@ -693,6 +773,7 @@ struct ParsedOptions<'a> {
     obfuscation_iv: Option<&'a str>,
     version: Option<&'a str>,
     capabilities: Option<&'a str>,
+    pq: Option<&'a str>,
 }
 
 impl<'a> ParsedOptions<'a> {
@@ -711,11 +792,7 @@ impl<'a> ParsedOptions<'a> {
                 IV_OPTION => store(&mut parsed.obfuscation_iv, value, IV_OPTION)?,
                 VERSION_OPTION => store(&mut parsed.version, value, VERSION_OPTION)?,
                 CAPS_OPTION => store(&mut parsed.capabilities, value, CAPS_OPTION)?,
-                // The ``pq`` option carries the I2P padding-queue protocol
-                // version; i2pr does not negotiate padding but other
-                // routers (notably I2P 2.12.0+) publish it, so accept and
-                // ignore it rather than rejecting the whole address.
-                PQ_OPTION => continue,
+                PQ_OPTION => store(&mut parsed.pq, value, PQ_OPTION)?,
                 _ => return Err(Ntcp2AddressError::UnknownOption),
             }
         }
@@ -828,6 +905,28 @@ fn i2p_base64_digit(byte: u8) -> Option<u8> {
         b'~' => Some(63),
         _ => None,
     }
+}
+
+fn parse_pq_option(value: &str) -> Result<Ntcp2PqCapabilities, Ntcp2AddressError> {
+    if value.is_empty() {
+        return Ok(Ntcp2PqCapabilities::empty());
+    }
+    let mut schemes = Vec::new();
+    for segment in value.split(',') {
+        if segment.is_empty()
+            || segment.len() > 3
+            || !segment.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(Ntcp2AddressError::InvalidOptionValue { option: PQ_OPTION });
+        }
+        let code = segment
+            .parse::<u16>()
+            .map_err(|_| Ntcp2AddressError::InvalidOptionValue { option: PQ_OPTION })?;
+        let code = u8::try_from(code)
+            .map_err(|_| Ntcp2AddressError::InvalidOptionValue { option: PQ_OPTION })?;
+        schemes.push(Ntcp2PqKem::from_code(code));
+    }
+    Ok(Ntcp2PqCapabilities { schemes })
 }
 
 fn parse_capabilities(value: &str) -> Result<Ntcp2Capabilities, Ntcp2AddressError> {
@@ -987,6 +1086,21 @@ mod tests {
             "127.0.0.1".parse::<IpAddr>().unwrap()
         );
         assert_eq!(dial.expected_static_public_key().as_bytes(), &KEY);
+    }
+
+    #[test]
+    fn parses_pq_option_and_detects_mlkem768() {
+        let mut entries = complete_entries();
+        entries.push((PQ_OPTION, "4".to_owned()));
+        let parsed = Ntcp2RouterAddress::from_option_entries("NTCP2", &borrowed(&entries))
+            .expect("pq address");
+        assert!(parsed.offers_mlkem768());
+        assert_eq!(parsed.pq_capabilities().schemes(), [Ntcp2PqKem::MlKem768]);
+
+        entries.pop();
+        let classical = Ntcp2RouterAddress::from_option_entries("NTCP2", &borrowed(&entries))
+            .expect("classical");
+        assert!(!classical.offers_mlkem768());
     }
 
     #[test]

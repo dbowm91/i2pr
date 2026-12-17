@@ -42,6 +42,11 @@ Related ADRs:
   is the preferred transport. The other party is a router already on the
   public network. Operating a second router is not the proof. Plan 577
   does not gate this.
+- `docs/adr/0050-peer-test-confirmed-public-reachability.md` — a fresh
+  three-party SSU2 peer test that confirms the exact published external
+  endpoint may carry router-level `R` beside the derived bandwidth class
+  (`caps=RN`, never `R` alone). ADR 0030's public-`R` ban and ADR 0043
+  D3 R3 are amended for `R` only; the `f` permit and the class gate stand.
 - `docs/adr/0028-emissary-implementation-neutrality.md` — Emissary source is
   excluded from reuse on this branch and is a post-freeze behavioral oracle
   only.
@@ -166,22 +171,45 @@ refactor" rule).
 - **No clearnet path.** The outproxy boundary (Proposal 170) is unchanged;
   no phase may add a direct socket, resolver, TLS client, plugin load, or
   process spawn.
-- **No SSU1** and **no ML-KEM** in the transport posture. SSU2
-  (classical X25519) stays. On the public opt-in, NTCP2 is the preferred
+- **No SSU1**, and **no ML-KEM in this roadmap's transport posture**.
+  SSU2 on this line stays classical X25519. Hybrid ML-KEM is not a
+  correction of Plans 574–592; Plans 605–607 own it and do not run inside
+  a public-join window. On the public opt-in, NTCP2 is the preferred
   transport under ADR 0049: a peer that publishes it is delivered there
   first. Full two-family NTCP2 qualification stays Plan 435. Opt-in
   either-transport participation is ADR 0048 and Plans 578–582.
-  NTCP2-first live participation is Plans 583–592 and their successor
-  Plan 595, with corrective Plan 593 passed: it makes the closed records and the 589 evidence agree;
-  Plan 594 passed, taking the line's tree to a green workspace clippy floor
-  without widening a contract. Plan 595, the blocked transit window's successor,
-  counts six facts the process produced rather than floodfills the store already
-  holds. Two correctives to Plan 592 are ready: Plan 596 installs the classed
-  dual-transport record and names the failing check, and Plan 597 ends transit
-  build admission at graceful shutdown and labels the ingress tier. Four parity
-  plans are registered: Plan 598 public NAT hole-punching, Plan 599 IPv6 SSU2
-  independent interoperability, Plan 600 a public NTCP2-only peer, and Plan 601
-  classic long and variable tunnel-build records.
+  NTCP2-first live participation is Plans 583–592 with corrective Plan 593
+  passed: it makes the closed records and the 589 evidence agree; Plan 594
+  passed, taking the line's tree to a green workspace clippy floor without
+  widening a contract. Plan 595, the blocked transit window's successor, counts
+  six facts the process produced rather than floodfills the store already
+  holds; its 2026-12-14 run failed the loaded-cache baseline, the first
+  routing-table tick floor, and inbound NTCP2 promotions, so it closed blocked
+  at `integration-not-established`. Plan 602 then fixed the publication-start
+  race that could skip the classed dual-transport NTCP2 install and held five
+  of six facts on 2026-12-14 (fresh cache 692, 8 exploratory tunnels, 423
+  lookups, routing table 54→76), but the inbound NTCP2 promotion count was 1
+  below 5, so it closed blocked at `integration-not-established` with 795
+  records at shutdown. Plan 603 ran its fresh gate on the 802-record store and
+  held five of six facts on 2026-12-14/15 (cache 802, 6 exploratory tunnels,
+  387 lookups, routing table 55→75), but inbound NTCP2 promotions were 0 below
+  5, so it closed blocked at `integration-not-established` with 908 records at
+  shutdown. Plan 604 is registered as its successor on four proven
+  source-level deltas: the runtime refuses the declared external endpoint
+  while the daemon test asserts it, the three-party start refusal is silent,
+  Alice pre-selects a Charlie Bob does not use, and the ordinary dual
+  record has no path to carry `R`. ADR 0050 allows router-level `R` only
+  from a fresh class-3 peer-test confirmation of the exact published
+  external endpoint and the derived bandwidth class (`caps=RN`, never `R`
+  alone), so the letter the test earns has a wire path; the live gate still
+  waits on external peers.
+  Plans 596 and 597 passed as correctives to Plan 592: Plan 596 installs the
+  classed dual-transport record with a named failing check and branch (live
+  class `N`), and Plan 597 ends transit build admission at graceful shutdown
+  and labels the ingress tier. Four parity plans are registered: Plan 598
+  public NAT hole-punching, Plan 599 IPv6 SSU2 independent interoperability,
+  Plan 600 a public NTCP2-only peer, and Plan 601 classic long and variable
+  tunnel-build records.
   A live indexer or transit window waits until the router has integrated,
   and an idle exploration stops the process. Operating a second
   router is not how those plans prove interoperability.
@@ -408,7 +436,10 @@ a default or advertises anything; ADR 0043 D5 makes advertisement a permit that 
 570 + 550       → 573 (passed: direct-host publication waits for a peer-test
                              confirmation; ADR 0045; that wait does not gate
                              sessions or other I2NP)
-570 + 573       → 574 (registered: demonstrate the join; ADR 0046)
+570 + 573       → 574 (passed: the 2026-12-14 join run; ADR 0046;
+                             802 routers, 353 floodfill advertisers, SSU2 session to
+                             peer 34c158da, participant DatabaseLookup before
+                             graceful shutdown)
 573             → 575 (passed: SessionConfirmed names the public address
                              or no host; ADR 0047)
 575             → 576 (passed: a public peer answered the lookup)
@@ -421,22 +452,33 @@ already on the public network. Operating a second router does not pass.
 583 (passed) and 584 (passed; inbound ShortTunnelBuild, transit stayed off)
 583 → 585 (passed; exploratory tunnel, first hop NTCP2, peer that also publishes SSU2)
 585 → 586 (passed; destination LeaseSet stored and fetched on NTCP2)
-586 → 587 (ready; Plan 589 passed and Plan 591 passed, so a tunnel drop retries)
+586 → 587 (blocked at not-integrating; Plan 589 passed and Plan 591 passed,
+               so a tunnel drop retries; the 2026-12-14 valid attempt hit the
+               five-minute early stop with one outbound tunnel and zero lookups)
 584 → 588 (blocked; 30 minutes, exploration off, classless record,
               no inbound NTCP2 build; that window is not repeated)
 589 (passed; persistent identity, reloaded netdb, exploratory
               growth of at least 3 floodfills; idle exploration stops)
 590 (passed; the public record carries the bandwidth letter; no caps=f)
 591 (passed; a stream resends on a replacement lease, at most 3 times)
-589 + 591 → 587
+589 + 591 → 587 (blocked at not-integrating; no source defect proven)
 584 + 589 + 590 → 592 (blocked at exploration-slow; the 589 gate did not hold)
-592 (blocked) → 595 (in-progress; the gate counts six facts the process produced,
-               not floodfill growth)
+592 (blocked) → 595 (blocked at integration-not-established; three of six gate
+               facts failed at the 30-minute budget)
+595 (blocked) → 602 (blocked at integration-not-established; publication race
+               fixed, five facts held, inbound 1 below 5)
+602 (blocked) → 603 (blocked at integration-not-established; fresh gate on
+               the grown 802-record classed store held cache 802, 6 tunnels,
+               387 lookups, table 55→75, but inbound promotions 0 below 5;
+               908 records at shutdown)
+603 (blocked) → 604 (registered; peer-test confirmation of the declared
+               external endpoint, Bob-selected Charlie, silent-refusal
+               observability, and evidence-gated reachable R under ADR 0050)
 589 + 590 + 591 → 593 (passed; corrective: the records and the evidence agree)
 583–592         → 594 (passed; corrective: the handoff floor, no widened contract)
-590 + 592 + 594 → 596 (ready; corrective: the public record installs its classed
+590 + 592 + 594 → 596 (passed; corrective: the public record installs its classed
                dual-transport NTCP2 address and names the failing check)
-592 (blocked)   → 597 (ready; corrective: graceful shutdown stops transit build
+592 (blocked)   → 597 (passed; corrective: graceful shutdown stops transit build
                admission; the log tier names the ingress transport)
 574 + 523–537 + 550 → 598 (registered; public NAT hole-punching parity; awaits a
                firewalled public host)
@@ -448,7 +490,7 @@ already on the public network. Operating a second router does not pass.
                tunnel-build records; no crypto invention)
 ```
 
-Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–594. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–594. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is ready. Plan 592 is blocked at exploration-slow, does not repeat Plan 588, and left the record classless because its classed install was refused with a lossy reason. Plan 595 is the registered store-independent successor: it counts six facts the process itself produced and claims no letter. The 2026-12-12 audit of `197f59e4` registered two correctives: Plan 593 passed, making the 588–591 records and the 589 evidence agree, with a committed two-process driver, the §4.2 shutdown comparator, and `new_floodfills` equal to the distinct stored prefixes, and the shutdown count already existed as `integration_store_count`, so no production field was added; Plan 594 passed, taking the line's tree to a green workspace clippy floor and closing the `O` hole in the published `caps` authority without widening a builder contract. Neither replaces 587 or 592, and neither changes a status token. The follow-up registration of 2026-12-14 adds two correctives to Plan 592's findings and four parity plans. Plan 596 is ready: the classed dual-transport NTCP2 install fails with a lossy `InvalidIdentity` because the live operator-bind SSU2 address does not meet `is_qualified_ssu2_address` (family caps and `mtu`), and the corrective qualifies the record while keeping every qualification rule intact and naming the failing check and branch. Plan 597 is ready: graceful shutdown clears the shared admission flag but the transit owner never reads it, so the corrective refuses new builds with a typed shutdown reason after `request_graceful`, keeps established transit forwarding until cancellation, and labels the log tier from the ingress transport. Plan 598 owns public NAT hole-punching from an operator-authorized firewalled host; Plan 599 owns IPv6 SSU2 independent interoperability against pinned i2pd 2.61.0 without a public IPv6 claim; Plan 600 owns a public NTCP2-only peer; Plan 601 owns classic long and variable tunnel-build records after a pinned-source audit. Plans 596 and 597 are ready; Plans 598–601 are registered and none changes a status token or claims advertisement.
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 passed on 2026-12-14 (802 routers and 353 floodfill advertisers at baseline, SSU2 session peer `34c158da`, participant DatabaseLookup handed before graceful shutdown) and does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–594. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–594. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is blocked at not-integrating after its 2026-12-14 valid attempt stopped at the Plan 589 five-minute early stop (one outbound exploratory tunnel, zero exploratory lookups sent, gate never opened, page not retrieved; the first full pair installed only during drain at 22:52:51Z and is excluded; clean shutdown at 23:01:08Z, identity `2ec1012d` unchanged, 802 records, ports free; no source defect proven, no successor registered, no unchanged replay). Plan 592 is blocked at exploration-slow, does not repeat Plan 588, and left the record classless because its classed install was refused with a lossy reason. Plan 595 is the blocked store-independent successor: its 2026-12-14 run measured six facts with three failures at the 30-minute budget (loaded cache 77 below 500, first routing-table tick 25 below 40, inbound NTCP2 promotions 0 below 5), so no hour ran; Plan 602 fixed the publication-start race that could skip the classed NTCP2 install and held five of six facts on 2026-12-14 (cache 692, 8 exploratory tunnels, 423 lookups, routing table 54→76) but closed blocked at `integration-not-established` with 1 inbound promotion below 5 and 795 records at shutdown; Plan 603 ran its fresh gate on the 802-record store and held five of six gate facts (cache 802, 6 exploratory tunnels, 387 lookups, routing table 55→75) but inbound NTCP2 promotions were 0 below floor 5, so it closed blocked at `integration-not-established` with 908 records at shutdown; Plan 604 is registered as its successor on the proven source-level deltas (declared external endpoint, Bob-selected Charlie, silent refusal, evidence-gated `R` publication; ADR 0050). The 2026-12-12 audit of `197f59e4` registered two correctives: Plan 593 passed, making the 588–591 records and the 589 evidence agree, with a committed two-process driver, the §4.2 shutdown comparator, and `new_floodfills` equal to the distinct stored prefixes, and the shutdown count already existed as `integration_store_count`, so no production field was added; Plan 594 passed, taking the line's tree to a green workspace clippy floor and closing the `O` hole in the published `caps` authority without widening a builder contract. Neither replaces 587 or 592, and neither changes a status token. The follow-up registration of 2026-12-14 adds two correctives to Plan 592's findings and four parity plans. Plan 596 passed: the classed dual-transport NTCP2 install derives a qualified SSU2 published address and names the failing check and branch, with a bounded live observation installing class `N` on 2026-12-14. Plan 597 passed: graceful shutdown clears the shared admission flag and the transit owner refuses new builds with a typed shutdown reason while keeping established transit forwarding until cancellation, and the log tier names the ingress transport. Plan 598 owns public NAT hole-punching from an operator-authorized firewalled host; Plan 599 owns IPv6 SSU2 independent interoperability against pinned i2pd 2.61.0 without a public IPv6 claim; Plan 600 owns a public NTCP2-only peer; Plan 601 owns classic long and variable tunnel-build records after a pinned-source audit. Plans 596 and 597 passed; Plan 602 is ready as 595's successor; Plans 598–601 are registered, as is Plan 604 for 603's source-level deltas and ADR 0050's evidence-gated public `R`; none changes an existing status token or claims advertisement.
 
 
 ## 7. Milestones
@@ -527,13 +569,13 @@ Filenames keep global i2pr numbers.
 | 571 | blocked | `blocked-session-not-measured` | `plans/implementation/network-participation/571-one-ssu2-session-to-a-public-floodfill.md` | `plans/closure/network-participation/571-status.md` | Capability. ADR 0043 R1 is not measured. Plan 570 is closed. The ignored lane fails closed without `I2PR_PUBLIC_JOIN_R1_CONFIG` and `I2PR_PUBLIC_JOIN_R1_EVIDENCE`. No session and no correlated lookup. This blocked close does not unblock Plan 572. Routine CI does not send the traffic. |
 | 572 | blocked | `blocked-delivery-status-not-measured` | `plans/implementation/network-participation/572-publish-a-globally-routable-address.md` | `plans/closure/network-participation/572-status.md` | Capability. ADR 0043 R2-public is not measured. Plan 549 is still registered and Plan 571 did not pass. The ignored lane fails closed without its environment, and `scripts/check-public-join-r2-evidence.sh` rejects an R2-LAN file. A pass would not unblock Plans 493 or 494. |
 | 573 | closed | `passed-public-path-waits-for-a-confirmed-address` | `plans/implementation/network-participation/573-the-public-path-publishes-and-grows-sessions-like-i2pd.md` | `plans/closure/network-participation/573-status.md` | Infrastructure. ADR 0045. A globally routable handshake address against a non-routable bind is a candidate. A confirming peer test installs it. The publisher uses the operator's dial grant and waits 10 seconds while the record has no publishable direct host. A failed dial is deferred. Floodfill stays deferred. The corrected trial sent no store and did not enter `Firewalled`. Does not measure R1 or R2 and does not unblock Plans 493 or 494. The wait governs the direct host. It is not the join. |
-| 574 | registered | `registered-demonstrate-the-router-joined` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | | Capability. ADR 0046. The join is a netdb of public routers, a live SSU2 session to one of them, and ordinary participant I2NP on that session, measured before shutdown. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. The 2026-12-08 trial is not a pass. A later run handed the lookup and got no answer because SessionConfirmed named the LAN bind; that defect is Plan 575 and that oracle is Plan 576, which later passed. Floodfill stays deferred. **Advertises nothing.** |
+| 574 | closed | `passed-demonstrate-the-router-joined-the-public-network` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | `plans/closure/network-participation/574-status.md` | Capability. ADR 0046. One authorized 2026-12-14 run on the public-trial data directory: 802 routers and 353 floodfill advertisers at baseline, SSU2 session to peer `34c158da` established, participant DatabaseLookup handed before shutdown (the peer answered DatabaseStore, counted but not required), clean shutdown at 23:12:17Z, identity `2ec1012d` unchanged, ports free. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. Evidence `docs/operations/public-trial/public-join-membership-2026-12-14.txt`. **Advertises nothing.** |
 | 575 | passed | `passed-sessionconfirmed-names-the-address-peers-see` | `plans/implementation/network-participation/575-sessionconfirmed-names-the-address-peers-see.md` | `plans/closure/network-participation/575-status.md` | Infrastructure. ADR 0047. A public bind that is not globally routable is not the SSU2 host. `ssu2.external_ipv4` is the forwarded IPv4; this host's reading on 2026-12-08 is `96.236.59.180`, and the port stays `17654`. With the key absent, the record is i2pd's unpublished address. A firewalled peer test clears a declared host. No live peer. **Advertises nothing.** |
 | 576 | passed | `passed-a-public-peer-accepts-the-session-and-answers` | `plans/implementation/network-participation/576-a-public-peer-accepts-the-session-and-answers.md` | `plans/closure/network-participation/576-status.md` | Capability. One authorized run on 2026-12-08. Peer prefix `7b5e95d6` answered lookup id `1244270` with DatabaseStore and ACKed that id. The local SessionConfirmed line is not acceptance. Does not measure R1 or R2-public and does not close Plan 574. **Advertises nothing.** |
 | 577 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/577-a-confirmed-peer-test-publishes-the-external-host.md` | `plans/closure/network-participation/577-status.md` | Capability. The peer-test request names `ssu2.external_ipv4` when that key is set, and a matching global observation installs it. The 2026-12-09 runs never logged `confirmed_external_installed`. No publish evidence file. Does not close Plan 572 or Plan 574. Does not block Plans 583–588. **Advertises nothing.** |
 | 585 | passed | `passed-exploratory-tunnel-first-hop-on-ntcp2` | `plans/implementation/network-participation/585-an-exploratory-tunnel-goes-out-on-ntcp2.md` | `plans/closure/network-participation/585-status.md` | Capability. ADR 0049. One 2026-12-09 run. Peer `9ecf3154` accepted the first hop on NTCP2 and the tunnel installed. The peer also publishes SSU2. `exploration_enabled` stays default-off. **Advertises nothing.** |
 | 586 | passed | `passed-destination-leaseset-returns-over-ntcp2` | `plans/implementation/network-participation/586-a-destination-leaseset-returns-over-ntcp2.md` | `plans/closure/network-participation/586-status.md` | Capability, closed. One manual run on 2026-12-09. Store first hop `a525c37a` on NTCP2. Fetch floodfill `b95aca60`. Destination prefix `a2133502`. Floodfill participation stayed off. **Advertises nothing.** |
-| 587 | ready | `ready-a-shipped-indexer-page` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability, ready. Plan 589 passed and Plan 591 passed. The page is still `notbob.i2p` or `i2p-projekt.i2p` through an NTCP2 tunnel. The lookup starts after that process shows the integration gate. A finished walk of search replies for that hash is `page-not-retrieved`. A matching classic LeaseSet counts. A tunnel drop retries. Transit stays off. **Advertises nothing.** |
+| 587 | blocked | `blocked-not-integrating` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | `plans/closure/network-participation/587-status.md` | Capability. Blocked at the Plan 589 §4.4 five-minute early stop on the 2026-12-14 valid attempt (`run-indexer-587c`): identity `2ec1012d`, 802-record baseline, one outbound exploratory tunnel, zero exploratory lookups sent (86 `no-reply-path` refusals), zero inbound tunnels and zero new floodfills before stop; gate never opened, `gate_open=0`, `page_retrieved=0`; first full pair installed only during drain at 22:52:51Z and is excluded. Clean shutdown at 23:01:08Z, 802 records, identity unchanged, ports free. Missing prerequisite is public-peer build responsiveness inside the Plan 589 window; no source defect proven, no successor registered. Plan 589 and Plan 591 passed; transit stays off. **Advertises nothing.** |
 | 588 | blocked | `blocked-no-unsolicited-build` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | `plans/closure/network-participation/588-status.md` | Capability. One 30-minute run on 2026-12-09 with participation on, exploration off, and no bandwidth letter on the public record. No inbound NTCP2 session. The 05:28Z ShortTunnelBuild is Plan 584. This window is not repeated. Plan 592 is the next one. Starting a router to send the build is a stop. **Advertises nothing.** |
 | 589 | closed | `passed-the-router-integrates-before-a-live-window` | `plans/implementation/network-participation/589-the-router-integrates-before-a-live-window.md` | `plans/closure/network-participation/589-status.md` | Capability, closed. One passing run on 2026-12-11, after two windows that stopped `exploration-not-growing`; the passing run is the third window on that data directory. The reload proof is the 2026-12-12 replay: identity `2ec1012d`, store 1018 at the first clean shutdown and 1018 at the second cache load, 22 new floodfills, exploratory tunnel up. Exploration stays default-off in the committed trial file. **Advertises nothing.** |
 | 590 | closed | `passed-public-record-carries-the-bandwidth-letter` | `plans/implementation/network-participation/590-the-public-record-carries-the-bandwidth-letter.md` | `plans/closure/network-participation/590-status.md` | Infrastructure, closed. No socket. The publication tick installs the derived bandwidth letter on `ssu2.external_ipv4`. No `caps=f`. Loopback builders stay loopback-only. `router.version` stays `0.9.62`. **Advertises nothing.** |
@@ -542,13 +584,16 @@ Filenames keep global i2pr numbers.
 | 593 | closed | `passed-closure-records-and-evidence-agree` | `plans/implementation/network-participation/593-the-closure-records-and-their-evidence-must-agree.md` | `plans/closure/network-participation/593-status.md` | Infrastructure, closed. Corrective to 588–591: the 589 evidence proves the reload against the first process's count at clean shutdown (`first_shutdown_records=1018`, `second_cache_loaded_records=1018`, `post_load_second=1018`), `new_floodfills=22` equals 22 distinct stored prefixes, the publication target is recorded separately, the two-process driver lands at `tests/integration/network-participation/run-integration-replay.sh` with this closure, and the records state what the closing commit established. The shutdown count already existed as `integration_store_count`; no production field was added. No status token changed. **Advertises nothing.** |
 | 594 | closed | `passed-handoff-floor-without-widening-a-contract` | `plans/implementation/network-participation/594-the-line-meets-the-handoff-floor-without-widening-a-contract.md` | `plans/closure/network-participation/594-status.md` | Infrastructure, closed. Workspace `clippy -D warnings` exits 0 with no crate-level allow and four item-scoped ones, `caps=O` is refused on both builders with the floodfill `caps="fN"` composition unchanged, and the routing pin is documented as sticky with a test that fails against a one-shot pin. One production behavior change, and it narrows. **Advertises nothing.** |
 
-| 595 | in-progress | `in-progress-store-independent-gate-landed-live-window-pending` | `plans/implementation/network-participation/595-an-unsolicited-transit-tunnel-after-a-store-independent-integration-gate.md` | | Capability, in progress. Successor to the blocked Plan 592: the only change is the gate. It holds on six facts the process produced inside 30 minutes — a loaded identity not replaced, a cache of at least 500, at least 3 exploratory tunnel installs, at least 60 exploratory lookups, a routing table at least five above its first post-baseline tick with a floor of 40, and at least 5 inbound NTCP2 promotions — then one hour. Plan 592 measured 198/8/13/70 and 1 new floodfill on a store holding 580 floodfill advertisers of 1,201. No letter is claimed; the dual-transport install's failure stays with its own corrective. **Advertises nothing.** |
-| 596 | ready | `ready-public-record-installs-classed-dual-transport-ntcp2` | `plans/implementation/network-participation/596-the-public-record-installs-its-classed-dual-transport-ntcp2-address.md` | | Infrastructure, ready. Corrective to Plan 592 High. Installs one signed classed dual-transport record whose SSU2 address passes `is_qualified_ssu2_address` and whose NTCP2 address passes `is_published_ntcp2_address`; each refusal names the failing check and the branch (`classed`/`classless`) instead of `InvalidIdentity`. The driver and checker require an observed classed install line before claiming a letter. Qualification rules, global-host checks, `caps=f` refusal, and `router.version` stay unchanged. **Advertises nothing.** |
-| 597 | ready | `ready-shutdown-stops-admitting-transit-builds` | `plans/implementation/network-participation/597-shutdown-stops-admitting-transit-builds.md` | | Infrastructure, ready. Corrective to Plan 592 Medium/Low. Graceful shutdown clears the shared admission flag and the transit owner reads it: new builds are refused with a typed shutdown reason and counted, established transit tunnels keep retirement and forwarding until cancellation, and each transit-owner log line names its ingress transport tier (`ssu2-transit`/`ntcp2-transit`). No live run claimed. **Advertises nothing.** |
-| 598 | registered | `registered-public-nat-hole-punching-parity` | `plans/implementation/network-participation/598-public-nat-hole-punching-parity.md` | | Capability. Awaits an operator-authorized firewalled public host and Plan 574's join record. Proves an introduced SSU2 session via RelayIntro/hole-punch without publishing a direct host, reusing Plans 523–537 and 550; a direct session or the port-forwarded trial host is not evidence. **Advertises nothing.** |
+| 595 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/595-an-unsolicited-transit-tunnel-after-a-store-independent-integration-gate.md` | `plans/closure/network-participation/595-status.md` | Capability, blocked. One 30-minute store-independent gate run on 2026-12-14 with identity `2ec1012d`: identity unchanged, 6 exploratory tunnels and 159 lookups inside the budget, but loaded cache 0 then 77 (floor 500), first routing-table tick 25 (floor 40), and inbound NTCP2 promotions 0 (floor 5). No hour started, no transit window ran; clean shutdown at 18:23:43Z and ports free. Successor: Plan 602. **Advertises nothing.** |
+| 596 | closed | `passed-the-public-record-installs-its-classed-dual-transport-ntcp2-address` | `plans/implementation/network-participation/596-the-public-record-installs-its-classed-dual-transport-ntcp2-address.md` | `plans/closure/network-participation/596-status.md` | Infrastructure, closed. Corrective to Plan 592 High. Derives a qualified SSU2 published address from the declared-external operator-bind base and names the failing check and branch instead of `InvalidIdentity`. The bounded 2026-12-14 live observation logged `transition="public_ntcp2_address_installed" branch="classed" class_letter=N`, shut down cleanly, kept identity `2ec1012d` unchanged, and freed ports; evidence `docs/operations/public-trial/ntcp2-classed-install-2026-12-14.txt`. Qualification rules, global-host checks, `caps=f` refusal, and `router.version` unchanged. **Advertises nothing.** |
+| 597 | closed | `passed-shutdown-stops-admitting-transit-builds` | `plans/implementation/network-participation/597-shutdown-stops-admitting-transit-builds.md` | `plans/closure/network-participation/597-status.md` | Infrastructure, closed. Corrective to Plan 592 Medium/Low. Graceful shutdown clears the shared admission flag and the transit owner refuses new builds with `refusal_reason=shutting-down`, counted, while established transit tunnels keep retirement and forwarding until cancellation; each transit-owner log line names its ingress transport tier (`ssu2-transit`/`ntcp2-transit`, neutral when unspecified). Deterministic tests and self-tests pass; no live run claimed. **Advertises nothing.** |
+| 598 | registered | `registered-public-nat-hole-punching-parity` | `plans/implementation/network-participation/598-public-nat-hole-punching-parity.md` | | Capability. Awaits an operator-authorized firewalled public host; Plan 574's join record passed on 2026-12-14. Proves an introduced SSU2 session via RelayIntro/hole-punch without publishing a direct host, reusing Plans 523–537 and 550; a direct session or the port-forwarded trial host is not evidence. **Advertises nothing.** |
 | 599 | registered | `registered-ipv6-ssu2-independent-interoperability` | `plans/implementation/network-participation/599-ipv6-ssu2-independent-interoperability.md` | | Capability. Awaits an IPv6-capable lab lane host. One independent SSU2 session over IPv6 against exact-pinned i2pd 2.61.0 with no IPv4 fallback, closing `ssu2_ipv6_interop` at the independent-interop level without a public IPv6 addressability claim. **Advertises nothing.** |
 | 600 | registered | `registered-a-public-ntcp2-only-peer` | `plans/implementation/network-participation/600-a-public-ntcp2-only-peer.md` | | Capability. Awaits a live public router that publishes only NTCP2 (or a recorded blocked scan). Shows or repairs NTCP2-only peer selection, authentication, and one participant exchange while the SSU2 pool keeps counting it `skipped_no_ssu2`; no second router or fabricated peer. **Advertises nothing.** |
 | 601 | registered | `registered-classic-long-and-variable-tunnel-build-records` | `plans/implementation/network-participation/601-classic-long-and-variable-tunnel-build-records.md` | | Capability. Awaits the pinned-source audit of 528-byte classic build-record cryptography. Removes the opaque `DeferredBuildRecords` treatment of I2NP types 21–24 at parity with `ShortTunnelBuild`, or records a typed counted refusal and registers the crypto successor; no crypto invention. **Advertises nothing.** |
+| 602 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/602-loaded-cache-and-inbound-ntcp2-links-before-the-transit-window.md` | `plans/closure/network-participation/602-status.md` | Capability. Successor to blocked Plan 595. WP1 attributed the zero load to the 24-hour `DEFAULT_MAX_AGE` freshness rule with a deterministic loader test; WP2 found and fixed the publication-start race with a bounded composed-NTCP2 wait and preserved base record; the 2026-12-14 602c gate run loaded 692 fresh records, installed 8 exploratory tunnels, sent 423 lookups, grew the routing table 54→76, and logged the classed install, but inbound NTCP2 promotions were 1 below floor 5 (the second arrived after graceful shutdown and is excluded). Clean shutdown at 21:57:28Z with 795 records, identity `2ec1012d` unchanged, ports free. Successor: Plan 603. **Advertises nothing.** |
+| 603 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/603-a-fresh-gate-on-the-grown-classed-store.md` | `plans/closure/network-participation/603-status.md` | Capability. Successor to blocked Plan 602. One fresh 30-minute store-independent gate run on identity `2ec1012d` (fresh baseline 802, classed dual-transport install and publication accepted and acknowledged) held cache, 6 exploratory tunnels, 387 lookups, routing table 55→75 and identity, but inbound NTCP2 promotions were 0 against floor 5. No hour started or transit window ran; clean shutdown at 2026-12-15T00:00:39Z with 908 records, identity unchanged, ports free. Missing prerequisite for that gate is external public-peer inbound NTCP2 dial demand; no local source defect proven, no identical replay registered. Successor: Plan 604, registered on the proven source-level deltas (declared external endpoint, Bob-selected Charlie, silent refusal, evidence-gated `R`; ADR 0050). **Advertises nothing.** |
+| 604 | registered | `registered-peer-test-confirmation-and-reachable-capability` | `plans/implementation/network-participation/604-peer-test-confirmation-and-reachable-capability.md` | | Capability, registered. Successor to blocked Plan 603 on four proven source-level deltas: the runtime refuses the declared external endpoint while the daemon test asserts it, the three-party start refusal is silent, Alice pre-selects a Charlie Bob does not use, and the ordinary dual record has no path to carry `R`. ADR 0050 permits router-level `R` only from a fresh class-3 peer-test confirmation of the exact published external endpoint plus the derived bandwidth class (`caps=RN`, never `R` alone), minted once in the publication task and withdrawn when the evidence lapses. The six-fact gate, 30-minute budget and floors stay unchanged; the live gate still waits on external peers. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 
@@ -711,15 +756,32 @@ stored prefixes; the shutdown count already existed as `integration_store_count`
 so no production field was added. Plan 594 passed, and it took the line's tree
 to a green workspace clippy floor and closed the `O` hole in the published
 `caps` authority, with one production behavior change that narrowed rather
-than widened. Plan 587 remains the registered ready window and Plan 592 is blocked at exploration-slow, Plan 588
+than widened. Plan 587 is blocked at not-integrating after its 2026-12-14 early integration stop (one outbound exploratory tunnel, zero lookups sent, gate never opened) and Plan 592 is blocked at exploration-slow, Plan 588
 remains blocked at `no-unsolicited-build`, and neither corrective changes a
-token outside its own row. The 2026-12-14 follow-up registration adds two ready
+token outside its own row. The 2026-12-14 follow-up registration adds two
 correctives to Plan 592: Plan 596 installs the classed dual-transport NTCP2
 record with a named failing check and branch, and Plan 597 ends new transit
-build admission at graceful shutdown and labels the ingress tier. Plans 598–601
-are registered parity work: public NAT hole-punching, IPv6 SSU2 independent
-interoperability, a public NTCP2-only peer, and classic long and variable
-tunnel-build records. None changes a status token or advertises anything.
+build admission at graceful shutdown and labels the ingress tier; both passed.
+Plan 595 ran its one store-independent window and closed blocked at
+`integration-not-established` (loaded cache 77 below 500, first routing-table
+tick 25 below 40, inbound promotions 0 below 5); Plan 602 ran the next bounded
+gate, fixed the classed-publication start race, held cache 692, 8 tunnels, 423
+lookups, and table 54→76 but closed blocked at `integration-not-established`
+with 1 inbound promotion below 5 and 795 records at shutdown; Plan 603 held
+five of six facts on the now-802-record fresh store (6 tunnels, 387 lookups,
+table 55→75) but closed blocked at `integration-not-established` with 0
+inbound promotions below 5 and 908 records at shutdown. Plan 604 is
+registered as 603's successor on four proven source-level deltas: the declared
+external endpoint, the Bob-selected Charlie, the silent start refusal, and the
+ordinary dual record's missing `R` path. ADR 0050 permits router-level `R`
+only from a fresh class-3 peer-test confirmation of the exact published
+external endpoint and the derived bandwidth class (`caps=RN`, never `R` alone),
+minted once in the publication task and withdrawn when the evidence lapses;
+the six-fact gate and 30-minute budget are unchanged, and the live gate still
+waits on external peers. Plans 598–601 are registered parity work: public NAT
+hole-punching, IPv6 SSU2 independent interoperability, a public NTCP2-only
+peer, and classic long and variable tunnel-build records. None changes a status
+token or advertises anything.
 
 **The qualification gate is itself a plan-of-record.** Plan 495
 (`plans/closure/core-router-recovery/495-status.md`, `passed-peer-eligibility-gate-and-first-failure-owner`;

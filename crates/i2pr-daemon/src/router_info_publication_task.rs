@@ -229,6 +229,8 @@ pub struct RouterInfoPublicationTask {
     pub capacity_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     /// Operator share passed to the capacity eligibility gate each tick.
     pub bandwidth_share_percent: u8,
+    /// Operator opt-in for publishing `pq=4` on the NTCP2 address.
+    pub ntcp2_pq_hybrid_enabled: bool,
 }
 
 impl std::fmt::Debug for RouterInfoPublicationTask {
@@ -283,6 +285,7 @@ pub(crate) async fn run_router_info_publication_task(
         admit_new_sessions,
         capacity_bandwidth,
         bandwidth_share_percent,
+        ntcp2_pq_hybrid_enabled,
     } = task;
     let mut publication_tick = tokio::time::interval(std::time::Duration::from_millis(
         crate::router_info_publication::PUBLICATION_INITIAL_INTERVAL_MS,
@@ -327,19 +330,17 @@ pub(crate) async fn run_router_info_publication_task(
                 let now_ms = wall_clock_ms();
                 if publication_owner.is_due(now_ms) {
                     let composed_endpoint = *composed_ntcp2_endpoint.borrow();
-                    if ntcp2_transport.is_none()
-                        && composed_endpoint.is_some()
-                        && let Ok(router_hash) = bundle.identity().hash()
-                    {
-                        ntcp2_transport =
-                            i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
-                                .load_or_generate(
-                                    *router_hash.as_bytes(),
-                                    &mut i2pr_crypto::OsRng,
-                                )
-                                .ok()
-                                .map(std::sync::Arc::new);
-                    }
+                    if ntcp2_transport.is_none() && composed_endpoint.is_some()
+                        && let Ok(router_hash) = bundle.identity().hash() {
+                            ntcp2_transport =
+                                i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
+                                    .load_or_generate(
+                                        *router_hash.as_bytes(),
+                                        &mut i2pr_crypto::OsRng,
+                                    )
+                                    .ok()
+                                    .map(std::sync::Arc::new);
+                        }
                     let declared_external_suppressed =
                         handle.service().declared_external_session_suppressed();
                     let public_ntcp2_install_expected = !declared_external_suppressed
@@ -394,6 +395,7 @@ pub(crate) async fn run_router_info_publication_task(
                             publication_ntcp2_scope,
                             ssu2_external_ipv4,
                             self_publication.ntcp2_publish_granted(),
+                            ntcp2_pq_hybrid_enabled,
                             &ntcp2_withhold_placeholder,
                             &router_hash,
                             transport,
@@ -463,6 +465,13 @@ pub(crate) async fn run_router_info_publication_task(
                                 .then(|| base_router_info.clone())
                             });
                         if let Some(base) = base {
+                            // Reachability is minted only from the runtime's
+                            // sealed proof carrier, which itself exists only
+                            // while fresh class-3 peer-test evidence supports
+                            // direct reachability. No caller supplies a
+                            // reachability claim.
+                            let reachability_proof =
+                                mint_peer_test_reachability_proof(handle.service());
                             match crate::router_i2np::install_public_ntcp2_dual_record(
                                 &bundle,
                                 &base,
@@ -472,31 +481,50 @@ pub(crate) async fn run_router_info_publication_task(
                                 now_ms,
                                 capacity_bandwidth.as_ref(),
                                 bandwidth_share_percent,
+                                reachability_proof.as_ref(),
                             ) {
-                                Ok(updated) => {
+                                Ok(installed) => {
+                                    let branch = installed.branch.as_str();
                                     match handle.service().install_scoped_dual_router_info(
-                                        updated.clone(),
+                                        installed.encoded.clone(),
                                         now_ms,
                                         endpoint,
                                         publication_ntcp2_scope,
                                     ) {
                                         Ok(()) => {
                                             if let Ok(info_b64) =
-                                                i2pr_netdb::encode_router_info(&updated)
+                                                i2pr_netdb::encode_router_info(&installed.encoded)
                                             {
                                                 let _ = inspection.publish_local_router_info_b64(
                                                     info_b64.trim_end_matches('='),
                                                 );
                                             }
-                                            tracing::info!(
-                                                transition = "public_ntcp2_address_installed",
-                                                "the published RouterInfo names the declared external host on NTCP2"
-                                            );
-                                            local_record = Some(updated);
+                                            match installed.class {
+                                                Some(class) => {
+                                                    tracing::info!(
+                                                        transition = "public_ntcp2_address_installed",
+                                                        branch = branch,
+                                                        class_letter = %class.as_capability(),
+                                                        reachable = installed.reachable,
+                                                        "the published RouterInfo names the declared external host on NTCP2"
+                                                    );
+                                                }
+                                                None => {
+                                                    tracing::info!(
+                                                        transition = "public_ntcp2_address_installed",
+                                                        branch = branch,
+                                                        reachable = installed.reachable,
+                                                        "the published RouterInfo names the declared external host on NTCP2"
+                                                    );
+                                                }
+                                            }
+                                            local_record = Some(installed.encoded);
                                         }
                                         Err(error) => {
                                             tracing::warn!(
-                                                reason = ?error,
+                                                reason = "runtime-install",
+                                                check = ?error,
+                                                branch = branch,
                                                 "the public NTCP2 address was not installed"
                                             );
                                         }
@@ -504,7 +532,8 @@ pub(crate) async fn run_router_info_publication_task(
                                 }
                                 Err(error) => {
                                     tracing::warn!(
-                                        reason = ?error,
+                                        reason = error.check.as_str(),
+                                        branch = error.branch.as_str(),
                                         "the public NTCP2 address could not be built"
                                     );
                                 }
@@ -583,4 +612,386 @@ pub(crate) async fn run_router_info_publication_task(
         }
     }
     Ok(())
+}
+
+/// Mints the sealed reachability proof from the runtime's own evidence.
+///
+/// The runtime owns the peer-test evidence, and this is the only site that
+/// turns it into the sealed proof. The proof's type is sealed in the netdb
+/// crate, so no caller can construct one or hand in a reachability claim of
+/// its own.
+fn mint_peer_test_reachability_proof(
+    service: &i2pr_runtime::Ssu2RuntimeService,
+) -> Option<i2pr_netdb::PeerTestReachabilityProof> {
+    service
+        .public_peer_test_reachability()
+        .map(|_| i2pr_netdb::PeerTestReachabilityProof::attest_public_peer_test())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use i2pr_crypto::RouterIdentityBundle;
+    use i2pr_proto::RouterInfo;
+    use rand_core::{OsRng, SeedableRng};
+
+    fn installed_has_public_ntcp2(service: &i2pr_runtime::Ssu2RuntimeService) -> Option<bool> {
+        let encoded = service.installed_local_router_info()?;
+        let info =
+            RouterInfo::decode(&encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE).expect("decode");
+        let ntcp2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "NTCP2");
+        Some(ntcp2.is_some_and(|address| {
+            i2pr_netdb::is_published_ntcp2_address(address)
+                && info
+                    .options()
+                    .get("caps")
+                    .is_some_and(|caps| caps.contains('N'))
+        }))
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn delayed_ntcp2_endpoint_still_installs_the_classed_record() {
+        let config = crate::config::Config::parse(
+            "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 17654\npublic_bind = true\nexternal_ipv4 = \"8.8.8.8\"\n",
+        )
+        .expect("config");
+        let mut rng = OsRng;
+        let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        let endpoint: SocketAddr = "192.168.182.143:17654".parse().expect("endpoint");
+        let ssu2_transport =
+            i2pr_storage::Ssu2TransportIdentityMaterial::generate(router_hash, &mut rng)
+                .expect("ssu2 transport");
+        let identity = crate::router_i2np::generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &ssu2_transport,
+            crate::router_i2np::OperatorBindSessionParams {
+                external_ipv4: Some(external),
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("operator bind identity");
+        let base = identity.router_info.clone();
+        let service =
+            crate::router_i2np::Ssu2DaemonService::new(&config.ssu2, identity).expect("service");
+        let now_ms = wall_clock_ms();
+        service
+            .service()
+            .install_local_router_info(base.clone(), now_ms)
+            .expect("base record installed");
+        let observed_service = service.service().clone();
+        let handle = crate::router_i2np::Ssu2PublicationHandle::for_test(service.service().clone());
+        let directory = tempfile::tempdir().expect("temp data dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let ntcp2_transport = Arc::new(
+            i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(directory.path())
+                .load_or_generate(router_hash, &mut rng)
+                .expect("ntcp2 transport"),
+        );
+        let (composed_tx, composed_rx) = tokio::sync::watch::channel(None::<SocketAddr>);
+        let (_handoff, inbox) =
+            publication_acknowledgement_channel(PUBLICATION_ACKNOWLEDGEMENT_CAPACITY);
+        let governor =
+            i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+                inbound_bytes_per_second: 512 * 1024,
+                outbound_bytes_per_second: 256 * 1024,
+                burst_bytes: 16 * 1024,
+                control_reserve_percent: 10,
+                max_pending_requests: 16,
+                max_pending_per_peer: 2,
+            })
+            .expect("governor");
+        let task = RouterInfoPublicationTask {
+            publication_owner: crate::router_info_publication::RouterInfoPublicationOwner::new(
+                i2pr_netdb::RouterHash::from_bytes(router_hash),
+                crate::router_info_publication::PUBLICATION_INTERVAL_MS,
+            ),
+            handle,
+            bundle: Arc::new(bundle),
+            bootstrap: None,
+            rng: rand_chacha::ChaCha8Rng::seed_from_u64(7),
+            inbox,
+            dial_timeout: Duration::from_millis(100),
+            qualification_profile: config.ssu2.qualification_profile,
+            public_dial: false,
+            publish_bound_address: false,
+            self_publication: crate::self_publication::SelfPublicationOwner::new_with_ntcp2(
+                false, false,
+            ),
+            self_publication_counters: Arc::new(std::sync::Mutex::new(
+                crate::self_publication::SelfPublicationCounterSnapshot::default(),
+            )),
+            ntcp2_endpoint: Some(endpoint),
+            composed_ntcp2_endpoint: composed_rx,
+            publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope::Public,
+            ntcp2_withhold_placeholder: crate::router_i2np::ntcp2_composition_withhold_placeholder(
+                0,
+            ),
+            ssu2_external_ipv4: Some(external),
+            base_router_info: base,
+            ntcp2_transport: Some(ntcp2_transport),
+            data_dir: directory.path().to_path_buf(),
+            inspection: Arc::new(crate::InspectionHandles::from_config(&config)),
+            admit_new_sessions: Arc::new(AtomicBool::new(true)),
+            ntcp2_scope: i2pr_runtime::Ntcp2DialScope::Public,
+            capacity_bandwidth: Some(governor),
+            bandwidth_share_percent: 50,
+            ntcp2_pq_hybrid_enabled: false,
+        };
+        let cancellation = i2pr_runtime::CancellationToken::new();
+        let task_token = cancellation.clone();
+        let join = tokio::spawn(run_router_info_publication_task(task, task_token));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(
+            installed_has_public_ntcp2(&observed_service),
+            Some(false),
+            "the first publication check must not install a classed record before the endpoint is present"
+        );
+        composed_tx.send(Some(endpoint)).expect("composed endpoint");
+        tokio::time::advance(Duration::from_millis(
+            crate::router_info_publication::PUBLICATION_INITIAL_INTERVAL_MS + 100,
+        ))
+        .await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            installed_has_public_ntcp2(&observed_service),
+            Some(true),
+            "the classed NTCP2 record must install once the composed endpoint arrives"
+        );
+        cancellation.cancel(i2pr_runtime::CancellationReason::TestHarnessTeardown);
+        let _ = join.await;
+    }
+
+    /// Builds the declared-external base record and the independent NTCP2
+    /// material the public dual install reads.
+    fn public_reachability_fixture() -> (
+        crate::router_i2np::Ssu2DaemonService,
+        RouterIdentityBundle,
+        Vec<u8>,
+        std::net::Ipv4Addr,
+        SocketAddr,
+        i2pr_storage::Ntcp2TransportIdentityMaterial,
+    ) {
+        let config = crate::config::Config::parse(
+            "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 17654\npublic_bind = true\nexternal_ipv4 = \"8.8.8.8\"\npeer_test = true\n",
+        )
+        .expect("config");
+        let mut rng = OsRng;
+        let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        let bind: SocketAddr = "192.168.182.143:17654".parse().expect("bind");
+        let ssu2_transport =
+            i2pr_storage::Ssu2TransportIdentityMaterial::generate(router_hash, &mut rng)
+                .expect("ssu2 transport");
+        let identity = crate::router_i2np::generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &ssu2_transport,
+            crate::router_i2np::OperatorBindSessionParams {
+                external_ipv4: Some(external),
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("operator bind identity");
+        let base = identity.router_info.clone();
+        let service =
+            crate::router_i2np::Ssu2DaemonService::new(&config.ssu2, identity).expect("service");
+        let directory = tempfile::tempdir().expect("temp data dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let ntcp2_transport =
+            i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(directory.path())
+                .load_or_generate(router_hash, &mut rng)
+                .expect("ntcp2 transport");
+        (service, bundle, base, external, bind, ntcp2_transport)
+    }
+
+    /// Records the three independent corroboration classes the public gate
+    /// requires: the bound socket's own explicit-bind fact, a peer
+    /// observation at the declared endpoint, and a confirming peer test.
+    ///
+    /// The bind is a real loopback socket on an ephemeral port, so the
+    /// explicit-bind class is earned by the bind path itself rather than
+    /// recorded by hand.
+    async fn prime_public_peer_test_evidence(
+        service: &i2pr_runtime::Ssu2RuntimeService,
+        external: std::net::Ipv4Addr,
+    ) {
+        let token = i2pr_runtime::CancellationToken::new();
+        let scope = i2pr_runtime::ChildScope::for_test(
+            &token,
+            i2pr_runtime::ChildFailurePolicy::FailParent,
+        );
+        let _handle = service
+            .start(
+                &scope,
+                i2pr_runtime::Ssu2SocketConfig {
+                    ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
+                    ipv6: None,
+                },
+            )
+            .await
+            .expect("bind");
+        let declared = SocketAddr::from((external, 17_654));
+        service.qualification_override_bound_v4(declared);
+        let endpoint = i2pr_runtime::Ssu2Endpoint::new(std::net::IpAddr::V4(external), 17_654)
+            .expect("endpoint");
+        service.note_observed_external_address(endpoint);
+        service.note_peer_test_outcome(
+            i2pr_runtime::PeerTestOutcome::DirectReachabilityConfirmed {
+                family: i2pr_transport::AddressFamily::Ipv4,
+                observed: endpoint,
+                evidence_peers: 2,
+            },
+        );
+        assert_eq!(
+            service.confirmed_external_address(),
+            Some(std::net::IpAddr::V4(external))
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sealed_proof_pairs_reachability_with_the_derived_class_and_withdraws_on_shutdown() {
+        let (service, bundle, base, external, bind, ntcp2_transport) =
+            public_reachability_fixture();
+        let runtime = service.service();
+        assert!(
+            mint_peer_test_reachability_proof(runtime).is_none(),
+            "no runtime evidence means no proof"
+        );
+        prime_public_peer_test_evidence(runtime, external).await;
+        let proof = mint_peer_test_reachability_proof(runtime)
+            .expect("fresh peer-test evidence mints the proof");
+        let governor =
+            i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+                inbound_bytes_per_second: 512 * 1024,
+                outbound_bytes_per_second: 256 * 1024,
+                burst_bytes: 16 * 1024,
+                control_reserve_percent: 10,
+                max_pending_requests: 16,
+                max_pending_per_peer: 2,
+            })
+            .expect("governor");
+        let now_ms = wall_clock_ms();
+
+        let reachable = crate::router_i2np::install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_transport,
+            now_ms,
+            Some(&governor),
+            50,
+            Some(&proof),
+        )
+        .expect("reachable install");
+        assert!(reachable.reachable);
+        assert_eq!(
+            reachable.branch,
+            crate::router_i2np::PublicDualRecordBranch::Classed
+        );
+        assert_eq!(reachable.class, Some(i2pr_netdb::BandwidthClass::N));
+        let info = RouterInfo::decode(&reachable.encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("decode reachable");
+        assert_eq!(
+            info.options().get("caps"),
+            Some("RN"),
+            "the sealed proof pairs R with the derived class, never alone"
+        );
+        assert_eq!(
+            info.options().get("router.version"),
+            Some(i2pr_netdb::CONTROLLED_ROUTER_VERSION)
+        );
+
+        let classless = crate::router_i2np::install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_transport,
+            now_ms,
+            None,
+            50,
+            Some(&proof),
+        )
+        .expect("classless install");
+        assert_eq!(
+            classless.branch,
+            crate::router_i2np::PublicDualRecordBranch::Classless
+        );
+        assert_eq!(classless.class, None);
+        assert!(
+            !classless.reachable,
+            "a classless record never carries reachability even with the proof"
+        );
+        let info = RouterInfo::decode(&classless.encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("decode classless");
+        assert!(
+            info.options()
+                .get("caps")
+                .is_none_or(|caps| !caps.contains('R')),
+            "a classless record must not carry R"
+        );
+
+        runtime.shutdown();
+        assert!(
+            mint_peer_test_reachability_proof(runtime).is_none(),
+            "shutdown withdraws the runtime evidence"
+        );
+        let withdrawn = crate::router_i2np::install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_transport,
+            now_ms,
+            Some(&governor),
+            50,
+            None,
+        )
+        .expect("withdrawn install");
+        assert_eq!(
+            withdrawn.branch,
+            crate::router_i2np::PublicDualRecordBranch::Classed
+        );
+        assert!(!withdrawn.reachable);
+        let info = RouterInfo::decode(&withdrawn.encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("decode withdrawn");
+        assert_eq!(
+            info.options().get("caps"),
+            Some("N"),
+            "without the proof the classed record carries only N"
+        );
+        assert_eq!(
+            info.options().get("router.version"),
+            Some(i2pr_netdb::CONTROLLED_ROUTER_VERSION)
+        );
+    }
 }

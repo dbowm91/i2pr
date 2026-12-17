@@ -1654,6 +1654,34 @@ impl DestinationTunnelCoordinator {
         Ok(())
     }
 
+    /// Completes one pending ordinary LeaseSet lookup when a classic
+    /// LeaseSet for its destination arrives.
+    ///
+    /// A classic LeaseSet identifies the destination but carries no ECIES
+    /// lease, so it is not installed in the LeaseSet2 cache. The pending
+    /// lookup and its retained reply path are released so the walk stops;
+    /// a mismatched destination or unknown request id fails closed.
+    pub fn complete_classic_lease_lookup(
+        &mut self,
+        request_id: u64,
+        destination: DestinationHash,
+    ) -> Result<(), DestinationTunnelError> {
+        let pending = self
+            .pending
+            .get(&request_id)
+            .ok_or(DestinationTunnelError::UnknownLookup)?;
+        if pending.destination != Some(destination) {
+            self.counters.mismatched_rejected = self.counters.mismatched_rejected.saturating_add(1);
+            return Err(DestinationTunnelError::LookupEngine(
+                "classic leaseset destination mismatch".to_owned(),
+            ));
+        }
+        self.pending.remove(&request_id);
+        self.retained_paths.remove(&request_id);
+        self.seam.cancel_lease_set2_lookup();
+        Ok(())
+    }
+
     /// Reports whether one pending lookup has reached its deadline.
     pub fn lookup_deadline_reached(&self, request_id: u64) -> bool {
         self.pending

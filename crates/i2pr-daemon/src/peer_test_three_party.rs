@@ -107,6 +107,22 @@ pub struct ThreePartyCounters {
     pub refused_signature: u64,
     /// Inbound blocks that correlated with no live test of this driver.
     pub unknown_blocks: u64,
+    /// Alice starts refused because the operator disabled `ssu2.peer_test`.
+    pub refused_not_permitted: u64,
+    /// Alice starts refused because the service was shutting down.
+    pub refused_unavailable: u64,
+    /// Alice starts refused because the role, hash or endpoint did not bind.
+    pub refused_binding_mismatch: u64,
+    /// Alice starts refused by a table, quota or staging bound.
+    pub refused_resource_denied: u64,
+    /// Alice starts refused for any other typed reason.
+    pub refused_start_refused: u64,
+    /// Msg 5/7 received before the signed Msg 4 bound a Charlie.
+    pub refused_charlie_unbound: u64,
+    /// Msg 4 named a Charlie with no validated record.
+    pub refused_charlie_record: u64,
+    /// Msg 4's carried signature did not verify under Charlie's key.
+    pub refused_charlie_signature: u64,
 }
 
 /// One exchange this driver is tracking.
@@ -120,7 +136,9 @@ struct LiveTest {
     nonce: u32,
     alice_hash: [u8; 32],
     bob_hash: [u8; 32],
-    charlie_hash: [u8; 32],
+    /// The Charlie bound by the signed Msg 4 (Alice), or the selected
+    /// helper at start (Bob, Charlie). `None` for Alice until Msg 4.
+    charlie_hash: Option<[u8; 32]>,
     /// The endpoint under test. The address Alice submitted in the Alice
     /// role; the endpoint Alice advertised, otherwise.
     alice_endpoint: Ssu2Endpoint,
@@ -138,6 +156,8 @@ pub struct ThreePartyPeerTest {
     live: BTreeMap<u32, LiveTest>,
     signers: BTreeMap<[u8; 32], SigningPublicKey>,
     counters: ThreePartyCounters,
+    /// The live counters cell, published through the inspection seam.
+    counters_cell: std::sync::Arc<crate::i2pcontrol_inspection::ThreePartyPeerTestCounterCell>,
 }
 
 impl std::fmt::Debug for ThreePartyPeerTest {
@@ -166,6 +186,9 @@ impl ThreePartyPeerTest {
             live: BTreeMap::new(),
             signers: BTreeMap::new(),
             counters: ThreePartyCounters::default(),
+            counters_cell: std::sync::Arc::new(
+                std::sync::Mutex::new(ThreePartyCounters::default()),
+            ),
         }
     }
 
@@ -179,11 +202,79 @@ impl ThreePartyPeerTest {
         self.counters
     }
 
+    /// The live counters cell.
+    ///
+    /// The cell carries counts and stable reason labels only: no peer, no
+    /// hash, no nonce, no address and no key.
+    pub fn counters_cell(
+        &self,
+    ) -> std::sync::Arc<crate::i2pcontrol_inspection::ThreePartyPeerTestCounterCell> {
+        std::sync::Arc::clone(&self.counters_cell)
+    }
+
+    /// Records one typed Alice start refusal and returns its stable reason.
+    fn record_start_refusal(
+        &mut self,
+        error: i2pr_runtime::ProductionPeerTestError,
+    ) -> &'static str {
+        match error {
+            i2pr_runtime::ProductionPeerTestError::NotPermitted => {
+                self.counters.refused_not_permitted =
+                    self.counters.refused_not_permitted.saturating_add(1);
+                "not_permitted"
+            }
+            i2pr_runtime::ProductionPeerTestError::Unavailable => {
+                self.counters.refused_unavailable =
+                    self.counters.refused_unavailable.saturating_add(1);
+                "unavailable"
+            }
+            i2pr_runtime::ProductionPeerTestError::BindingMismatch => {
+                self.counters.refused_binding_mismatch =
+                    self.counters.refused_binding_mismatch.saturating_add(1);
+                "binding_mismatch"
+            }
+            i2pr_runtime::ProductionPeerTestError::ResourceDenied => {
+                self.counters.refused_resource_denied =
+                    self.counters.refused_resource_denied.saturating_add(1);
+                "resource_denied"
+            }
+            _ => {
+                self.counters.refused_start_refused =
+                    self.counters.refused_start_refused.saturating_add(1);
+                "start_refused"
+            }
+        }
+    }
+
+    /// Publishes the authoring counters into the live cell.
+    ///
+    /// A poisoned lock is a gap, never a zero: the cell keeps its last
+    /// published snapshot.
+    fn publish_counters(&self) {
+        if let Ok(mut cell) = self.counters_cell.lock() {
+            *cell = self.counters;
+        }
+    }
+
     /// Drives one attempt on the daemon's existing tick.
     ///
     /// The method never awaits and never blocks: it starts at most one exchange
     /// and refuses with a counted reason when the network cannot run one.
     pub fn drive(
+        &mut self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        token: &CancellationToken,
+        now_secs: u64,
+        now_ms: u64,
+    ) {
+        self.drive_once(bundle, service, bootstrap, token, now_secs, now_ms);
+        self.publish_counters();
+    }
+
+    /// One attempt, before the counters cell is refreshed.
+    fn drive_once(
         &mut self,
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
@@ -217,8 +308,9 @@ impl ThreePartyPeerTest {
             return;
         };
         let local_hash = *local_identity.as_bytes();
-        let Some((bob_hash, charlie_hash)) = self.select_helpers(service, bootstrap, &local_hash)
-        else {
+        // Alice needs one helper, not two: Bob selects Charlie in his own
+        // established set and the signed Msg 4 names that Charlie.
+        let Some(bob_hash) = self.select_bob(service, &local_hash) else {
             // No third peer: a legitimate Inconclusive. Nothing is dialled that
             // nobody published, and no message is invented.
             tracing::info!(
@@ -237,18 +329,21 @@ impl ThreePartyPeerTest {
             return;
         };
         let timestamp = now_secs.min(u64::from(u32::MAX)) as u32;
-        if service
-            .start_peer_test(
-                nonce,
-                PeerTestRole::Alice,
-                local_hash,
-                bob_hash,
-                charlie_hash,
-                alice_endpoint,
-            )
-            .is_err()
-        {
-            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+        if let Err(error) = service.start_peer_test(
+            nonce,
+            PeerTestRole::Alice,
+            local_hash,
+            bob_hash,
+            None,
+            alice_endpoint,
+        ) {
+            let reason = self.record_start_refusal(error);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = reason,
+                role = "alice",
+                "the router could not start its own three-party peer test"
+            );
             self.next_at_ms = now_ms.saturating_add(THREE_PARTY_RETRY_MS);
             return;
         }
@@ -278,13 +373,14 @@ impl ThreePartyPeerTest {
                 nonce,
                 alice_hash: local_hash,
                 bob_hash,
-                charlie_hash,
+                charlie_hash: None,
                 alice_endpoint,
                 timestamp,
             },
         );
+        // Alice knows only Bob: Charlie's key arrives with the signed
+        // Msg 4 and is resolved from that Charlie's validated record.
         self.register_signer(service, bootstrap, bob_hash);
-        self.register_signer(service, bootstrap, charlie_hash);
         self.counters.started_as_alice = self.counters.started_as_alice.saturating_add(1);
         self.next_at_ms = now_ms.saturating_add(THREE_PARTY_INTERVAL_MS);
         let address = if service
@@ -311,6 +407,30 @@ impl ThreePartyPeerTest {
     /// nothing is counted and dropped.
     #[allow(clippy::too_many_arguments)]
     pub fn on_in_session_block(
+        &mut self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        sender_hash: [u8; 32],
+        source: SocketAddr,
+        block: &PeerTestBlock,
+        now_secs: u64,
+    ) {
+        self.on_in_session_block_once(
+            bundle,
+            service,
+            bootstrap,
+            sender_hash,
+            source,
+            block,
+            now_secs,
+        );
+        self.publish_counters();
+    }
+
+    /// One in-session block, before the counters cell is refreshed.
+    #[allow(clippy::too_many_arguments)]
+    fn on_in_session_block_once(
         &mut self,
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
@@ -358,7 +478,7 @@ impl ThreePartyPeerTest {
                         PeerTestRole::Bob,
                         sender_hash,
                         local_hash,
-                        charlie_hash,
+                        Some(charlie_hash),
                         alice_endpoint,
                     )
                     .is_err()
@@ -395,7 +515,7 @@ impl ThreePartyPeerTest {
                             nonce,
                             alice_hash: sender_hash,
                             bob_hash: local_hash,
-                            charlie_hash,
+                            charlie_hash: Some(charlie_hash),
                             alice_endpoint,
                             timestamp: block.timestamp(),
                         },
@@ -448,7 +568,7 @@ impl ThreePartyPeerTest {
                         PeerTestRole::Charlie,
                         alice_hash,
                         sender_hash,
-                        local_hash,
+                        Some(local_hash),
                         alice_endpoint,
                     )
                     .is_err()
@@ -492,7 +612,7 @@ impl ThreePartyPeerTest {
                             nonce,
                             alice_hash,
                             bob_hash: sender_hash,
-                            charlie_hash: local_hash,
+                            charlie_hash: Some(local_hash),
                             alice_endpoint,
                             timestamp: block.timestamp(),
                         },
@@ -506,18 +626,22 @@ impl ThreePartyPeerTest {
                     self.counters.unknown_blocks = self.counters.unknown_blocks.saturating_add(1);
                     return;
                 };
-                if entry.role != PeerTestRole::Bob || sender_hash != entry.charlie_hash {
+                let Some(charlie_hash) = entry.charlie_hash else {
+                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+                    return;
+                };
+                if entry.role != PeerTestRole::Bob || sender_hash != charlie_hash {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
-                let Some(charlie_key) = self.signers.get(&entry.charlie_hash).cloned() else {
+                let Some(charlie_key) = self.signers.get(&charlie_hash).cloned() else {
                     self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
                     return;
                 };
                 if service
                     .ingest_peer_test_block(
                         block,
-                        &entry.charlie_hash,
+                        &charlie_hash,
                         sender_endpoint,
                         &entry.bob_hash,
                         Some(&entry.alice_hash),
@@ -533,7 +657,7 @@ impl ThreePartyPeerTest {
                 // Msg 4 forwards Charlie's Msg 3 signature to Alice.
                 let Some(block4) = build_block(
                     4,
-                    Some(entry.charlie_hash),
+                    Some(charlie_hash),
                     nonce,
                     block.timestamp(),
                     block.endpoint(),
@@ -565,10 +689,50 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
-                let Some(charlie_key) = self.signers.get(&entry.charlie_hash).cloned() else {
-                    self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
+                // Alice learns Charlie from the signed Msg 4 itself. The
+                // signing key comes from that Charlie's validated record,
+                // never from the message that carries the signature.
+                let Some(charlie_hash) = block.router_hash().copied() else {
+                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 };
+                if charlie_hash == entry.alice_hash || charlie_hash == entry.bob_hash {
+                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+                    return;
+                }
+                let Some(charlie_key) =
+                    bootstrap.and_then(|store| validated_signer(store, &charlie_hash))
+                else {
+                    self.counters.refused_charlie_record =
+                        self.counters.refused_charlie_record.saturating_add(1);
+                    tracing::info!(
+                        transition = "three_party_peer_test_refused",
+                        reason = "no_charlie_record",
+                        role = "alice",
+                        "the peer test named a helper with no validated record"
+                    );
+                    return;
+                };
+                if service
+                    .verify_peer_test_carrier(
+                        block,
+                        &entry.bob_hash,
+                        Some(&entry.alice_hash),
+                        &charlie_key,
+                        block.signature(),
+                    )
+                    .is_err()
+                {
+                    self.counters.refused_charlie_signature =
+                        self.counters.refused_charlie_signature.saturating_add(1);
+                    tracing::info!(
+                        transition = "three_party_peer_test_refused",
+                        reason = "charlie_signature",
+                        role = "alice",
+                        "the relayed Msg 4 did not verify under the helper's key"
+                    );
+                    return;
+                }
                 if service
                     .ingest_peer_test_block(
                         block,
@@ -585,9 +749,15 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
+                if let Some(live) = self.live.get_mut(&nonce) {
+                    live.charlie_hash = Some(charlie_hash);
+                }
+                if let Some(bootstrap) = bootstrap {
+                    self.register_signer(service, bootstrap, charlie_hash);
+                }
                 // Messages 5-7 travel out of session and are addressed to
                 // Charlie's published endpoint, never to an inferred one.
-                let Some((target, intro)) = resolve_target(bootstrap, &entry.charlie_hash) else {
+                let Some((target, intro)) = resolve_target(bootstrap, &charlie_hash) else {
                     self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
                     return;
                 };
@@ -669,6 +839,21 @@ impl ThreePartyPeerTest {
         block: &PeerTestBlock,
         now_secs: u64,
     ) {
+        self.on_out_of_session_block_once(bundle, service, bootstrap, source, block, now_secs);
+        self.publish_counters();
+    }
+
+    /// One out-of-session block, before the counters cell is refreshed.
+    #[allow(clippy::too_many_arguments)]
+    fn on_out_of_session_block_once(
+        &mut self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        source: SocketAddr,
+        block: &PeerTestBlock,
+        now_secs: u64,
+    ) {
         if !self.enabled {
             return;
         }
@@ -683,13 +868,26 @@ impl ThreePartyPeerTest {
         };
         match (entry.role, block.message()) {
             (PeerTestRole::Alice, 5 | 7) => {
-                let Some(charlie_key) = self.signers.get(&entry.charlie_hash).cloned() else {
+                // Msgs 5/7 must match the Charlie the signed Msg 4 bound:
+                // no helper answer can match a test that never bound one.
+                let Some(charlie_hash) = entry.charlie_hash else {
+                    self.counters.refused_charlie_unbound =
+                        self.counters.refused_charlie_unbound.saturating_add(1);
+                    tracing::info!(
+                        transition = "three_party_peer_test_refused",
+                        reason = "charlie_unbound",
+                        role = "alice",
+                        "the peer test received an answer before Msg 4 bound a helper"
+                    );
+                    return;
+                };
+                let Some(charlie_key) = self.signers.get(&charlie_hash).cloned() else {
                     self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
                     return;
                 };
                 match service.ingest_peer_test_block(
                     block,
-                    &entry.charlie_hash,
+                    &charlie_hash,
                     sender_endpoint,
                     &entry.bob_hash,
                     Some(&entry.alice_hash),
@@ -832,25 +1030,17 @@ impl ThreePartyPeerTest {
         }
     }
 
-    /// Chooses Bob and Charlie from peers holding live sessions.
-    fn select_helpers(
+    /// Chooses one Bob from peers holding live sessions.
+    ///
+    /// Bob selects his own Charlie from his own established set; Alice
+    /// learns which one from the signed Msg 4. The first peer in the
+    /// deterministic order is used, so no Charlie is pre-picked.
+    fn select_bob(
         &mut self,
         service: &Ssu2RuntimeService,
-        bootstrap: &Mutex<Bootstrap>,
         local_hash: &[u8; 32],
-    ) -> Option<([u8; 32], [u8; 32])> {
-        let peers = established_peers(service, local_hash);
-        for bob in &peers {
-            for charlie in &peers {
-                if charlie == bob {
-                    continue;
-                }
-                if resolve_target(Some(bootstrap), charlie).is_some() {
-                    return Some((*bob, *charlie));
-                }
-            }
-        }
-        None
+    ) -> Option<[u8; 32]> {
+        established_peers(service, local_hash).into_iter().next()
     }
 
     /// Chooses Charlie for a relay this router is asked to perform.
@@ -1046,4 +1236,35 @@ fn fresh_nonce(live: &BTreeMap<u32, LiveTest>) -> Option<u32> {
 /// Reads one live test's state, for diagnostics only.
 pub fn test_state(service: &Ssu2RuntimeService, nonce: u32) -> Option<PeerTestState> {
     service.peer_test_state(nonce)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use i2pr_runtime::ProductionPeerTestError;
+
+    #[test]
+    fn start_refusals_record_typed_reason_and_counter() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let cases = [
+            (ProductionPeerTestError::NotPermitted, "not_permitted"),
+            (ProductionPeerTestError::Unavailable, "unavailable"),
+            (ProductionPeerTestError::BindingMismatch, "binding_mismatch"),
+            (ProductionPeerTestError::ResourceDenied, "resource_denied"),
+            (ProductionPeerTestError::NoSession, "start_refused"),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(driver.record_start_refusal(error), expected);
+        }
+        let counters = driver.counters();
+        assert_eq!(counters.refused_not_permitted, 1);
+        assert_eq!(counters.refused_unavailable, 1);
+        assert_eq!(counters.refused_binding_mismatch, 1);
+        assert_eq!(counters.refused_resource_denied, 1);
+        assert_eq!(counters.refused_start_refused, 1);
+        driver.publish_counters();
+        let cell = driver.counters_cell();
+        let snapshot = cell.lock().expect("counters cell");
+        assert_eq!(*snapshot, counters);
+    }
 }

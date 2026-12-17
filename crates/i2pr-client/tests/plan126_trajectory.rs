@@ -90,7 +90,9 @@ fn encoded_new_session(outbound: &i2pr_client::EciesOutboundMessage) -> Vec<u8> 
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode ns"),
         i2pr_client::EciesOutboundMessage::Existing(_)
-        | i2pr_client::EciesOutboundMessage::NewSessionReply(_) => {
+        | i2pr_client::EciesOutboundMessage::NewSessionReply(_)
+        | i2pr_client::EciesOutboundMessage::HybridNewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSessionReply(_) => {
             panic!("expected a fresh bound New Session")
         }
     }
@@ -102,6 +104,8 @@ fn encoded_existing(outbound: &i2pr_client::EciesOutboundMessage) -> Vec<u8> {
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode es"),
         i2pr_client::EciesOutboundMessage::NewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSessionReply(_)
         | i2pr_client::EciesOutboundMessage::NewSessionReply(_) => {
             panic!("expected an Existing Session message")
         }
@@ -146,6 +150,8 @@ fn established_pair(
         .expect("seal reply");
     let reply_bytes = reply
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("encode nsr");
 
@@ -220,6 +226,8 @@ fn plan_126_full_manager_lifecycle_bidirectional_exact_once() {
     assert_eq!(bob_manager.established_sessions(), 1);
     let reply_bytes = reply_outbound
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("encode nsr");
 
@@ -380,6 +388,8 @@ fn plan_126_new_session_reply_after_acceptance_is_rejected() {
         .expect("seal reply");
     let reply_bytes = reply
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("enc");
 

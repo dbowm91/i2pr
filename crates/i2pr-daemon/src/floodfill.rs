@@ -256,7 +256,8 @@ fn validated_dial_target(
             static_public,
             intro,
         )
-        .ok();
+        .ok()
+        .map(|target| target.with_peer_router_address(&parsed));
     }
     None
 }

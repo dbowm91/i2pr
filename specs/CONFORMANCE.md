@@ -5302,3 +5302,27 @@ compiled default stays NTCP2 off. Live evidence is a router already
 operating on the public network. Operating a second router is not the
 proof. `router.version` stays `0.9.62`. `specs/support.toml` does not gain
 `advertised = true`. Plan 435's matrix stays `not claimed`.
+
+### Peer-test-confirmed public reachability (ADR 0050)
+
+`docs/adr/0050-peer-test-confirmed-public-reachability.md` amends ADR 0030's
+public-`R` prohibition and ADR 0043 D3's R3 ladder for the reachability
+letter `R` only, and Plan 604 implements it. The ordinary public
+dual-transport RouterInfo may carry `R` only when all of these hold at the
+publication decision: the transport reachability snapshot is fresh and
+`Reachable`; its supporting classes include class 3 (`peer-test-result`) and
+exceed the corroboration floor of 2; `confirmed_external` equals the exact
+endpoint the record names (the configured `ssu2.external_ipv4` on `ssu2.port`,
+globally routable, with NTCP2 on the same host and port); the derived
+bandwidth class is present, so the caps is the class letter plus `R` (for
+example `RN`, never `R` alone); and `ssu2.peer_test` is enabled with the
+service not shutting down. The letter is minted through the sealed
+`PeerTestReachabilityProof` at one site in the daemon's publication task and
+withdrawn on expiry, contradiction, loss of `Reachable`, loss of class 3,
+loss of the matching `confirmed_external`, shutdown, or peer-test disable.
+Caller-supplied `R` stays refused and configuration cannot grant it.
+Address-level SSU2 caps, floodfill builders, `caps=f`, the bandwidth-class
+gate, `router.version`, and the support inventory are unchanged; stock
+selection or dialing is a source-derived expectation until a stock peer is
+observed to select the router. This does not claim the public-join gate passed
+or that the router is publicly reachable without that evidence.

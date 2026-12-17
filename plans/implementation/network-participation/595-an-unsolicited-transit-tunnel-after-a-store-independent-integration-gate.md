@@ -1,6 +1,6 @@
 # Plan 595 — an unsolicited transit tunnel after a store-independent integration gate
 
-**Status:** in-progress — `in-progress-store-independent-gate-landed-live-window-pending`.
+**Status:** blocked — `blocked-integration-not-established`. Closure: `plans/closure/network-participation/595-status.md`. Successor: Plan 602.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-13.
 **Depends on:** Plan 584 passed, so an inbound NTCP2 accept exists and it is not transit. Plan 589 passed, but its growth gate is superseded by this plan's gate and is not reused. Plan 590 passed, and its letter is deliberately not a requirement here. Plan 591 passed and is not a dependency. Plan 592 is blocked, and its closure is authoritative for the gate and for the classless record. Plan 593 and Plan 594 passed. Plan 588 stays blocked and its window is not repeated. Plan 435 stays blocked.

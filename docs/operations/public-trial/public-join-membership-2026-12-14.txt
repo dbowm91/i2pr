@@ -1,0 +1,16 @@
+tier=join
+ignore_gate=1
+netdb_routers=802
+netdb_floodfills=353
+session_established=1
+peer_hash_prefix=34c158da
+participant_i2np=DatabaseLookup
+participant_i2np_before_shutdown=1
+lookup_reply=DatabaseStore
+confirmed_address_required=0
+self_store_required=0
+correlated_self_lookup_required=0
+delivery_status_required=0
+peer_test_required=0
+sessions_after_shutdown_required=0
+local_caps_f=0

@@ -150,6 +150,52 @@ check_file() {
   grep -E -q -x 'creator_prefix=[0-9a-f]{8}' "${file}" \
     || fail "creator prefix must be 8 lowercase hex characters"
 
+  # Plan 596 section 4.6: the observed branch and class letter make the
+  # install a claim about the record the run published. A classed branch
+  # must record its class letter and match the enforced rates; a classless
+  # or absent install cannot be presented as classed, and only a classed
+  # install may carry a class letter.
+  local branch install_class class_install
+  branch="$(field_value "${file}" public_ntcp2_install_branch)"
+  install_class="$(field_value "${file}" public_ntcp2_install_class)"
+  class_install="$(field_value "${file}" public_ntcp2_class_install)"
+  case "${branch}" in
+    classed|classless|absent) ;;
+    *) fail "public_ntcp2_install_branch must be classed, classless, or absent" ;;
+  esac
+  case "${class_install}" in
+    0|1) ;;
+    *) fail "public_ntcp2_class_install must be 0 or 1" ;;
+  esac
+  if [ "${branch}" = "classed" ]; then
+    grep -E -q -x 'public_ntcp2_install_class=[KLMNOPX]' "${file}" \
+      || fail "a classed install must record its class letter"
+    [ "${class_install}" = "1" ] \
+      || fail "a classed branch must set public_ntcp2_class_install=1"
+    local bottleneck share computed
+    bottleneck="$(field_value "${file}" bandwidth_bottleneck_kib)"
+    share="$(field_value "${file}" bandwidth_share_percent)"
+    [[ "${bottleneck}" =~ ^[0-9]+$ ]] \
+      || fail "a classed install must record the limiting rate in KiB"
+    [[ "${share}" =~ ^[0-9]+$ ]] \
+      || fail "a classed install must record the share"
+    [ "${share}" -ge 1 ] && [ "${share}" -le 100 ] \
+      || fail "the share must be 1 through 100"
+    computed="$(class_letter "${bottleneck}" "${share}")"
+    [ "${install_class}" = "${computed}" ] \
+      || fail "the observed class letter must match the recorded rates"
+    if [ -n "$(field_value "${file}" bandwidth_letter)" ]; then
+      [ "${install_class}" = "$(field_value "${file}" bandwidth_letter)" ] \
+        || fail "the bandwidth letter must match the observed class letter"
+    fi
+  else
+    if grep -E -q '^public_ntcp2_install_class=' "${file}"; then
+      fail "only a classed install may record a class letter"
+    fi
+    [ "${class_install}" = "0" ] \
+      || fail "a classless install cannot be presented as classed"
+  fi
+
   # The letter is derived from the enforced rates, so the install line
   # is what makes a class a claim about the record the run published.
   # A run whose publication tick never installed the classed record
@@ -218,6 +264,8 @@ window=after-integration
 bandwidth_letter=N
 bandwidth_bottleneck_kib=128
 bandwidth_share_percent=100
+public_ntcp2_install_branch=classed
+public_ntcp2_install_class=N
 public_ntcp2_class_install=1
 peer_scope=public
 participation_default=0
@@ -292,9 +340,43 @@ EOF
   pass_fixture >"${dir}/classless.txt"
   awk '$0 == "public_ntcp2_class_install=1" {
       print "public_ntcp2_class_install=0"; next
-    } { print }' "${dir}/classless.txt" >"${dir}/classless-bad.txt"
+    }
+    $0 == "public_ntcp2_install_branch=classed" {
+      print "public_ntcp2_install_branch=classless"; next
+    }
+    $0 ~ /^public_ntcp2_install_class=/ { next }
+    { print }' "${dir}/classless.txt" >"${dir}/classless-bad.txt"
   must_reject "${dir}/classless-bad.txt" \
     "a letter without an observed classed install must be rejected"
+
+  pass_fixture >"${dir}/classless-as-classed.txt"
+  awk '$0 == "public_ntcp2_install_branch=classed" {
+      print "public_ntcp2_install_branch=classless"; next
+    } { print }' "${dir}/classless-as-classed.txt" >"${dir}/classless-as-classed-bad.txt"
+  must_reject "${dir}/classless-as-classed-bad.txt" \
+    "a classless install presented as classed must be rejected"
+
+  pass_fixture >"${dir}/classed-no-letter.txt"
+  grep -v '^public_ntcp2_install_class=' "${dir}/classed-no-letter.txt" \
+    >"${dir}/classed-no-letter-bad.txt"
+  must_reject "${dir}/classed-no-letter-bad.txt" \
+    "a classed install without its class letter must be rejected"
+
+  pass_fixture >"${dir}/observed-class-mismatch.txt"
+  awk '$0 == "public_ntcp2_install_class=N" {
+      print "public_ntcp2_install_class=K"; next
+    } { print }' "${dir}/observed-class-mismatch.txt" \
+    >"${dir}/observed-class-mismatch-bad.txt"
+  must_reject "${dir}/observed-class-mismatch-bad.txt" \
+    "an observed class that contradicts the rates must be rejected"
+
+  pass_fixture >"${dir}/install-letter-without-class.txt"
+  awk '$0 == "public_ntcp2_install_branch=classed" {
+      print "public_ntcp2_install_branch=classless"; next
+    } { print }' "${dir}/install-letter-without-class.txt" \
+    >"${dir}/install-letter-without-class-bad.txt"
+  must_reject "${dir}/install-letter-without-class-bad.txt" \
+    "a class letter on a classless install must be rejected"
 
   pass_fixture >"${dir}/window-588-fixture.txt"
   pass_fixture >"${dir}/window-588.txt"
@@ -332,6 +414,7 @@ gate_seconds=1617
 window=after-integration
 bandwidth_bottleneck_kib=128
 bandwidth_share_percent=100
+public_ntcp2_install_branch=classless
 public_ntcp2_class_install=0
 peer_scope=public
 participation_default=0
@@ -350,9 +433,19 @@ EOF
   store_fixture >"${dir}/store-letter.txt"
   awk '$0 == "public_ntcp2_class_install=0" {
       print "public_ntcp2_class_install=1"; next
+    }
+    $0 == "public_ntcp2_install_branch=classless" {
+      print "public_ntcp2_install_branch=classed"; next
     } { print }' "${dir}/store-letter.txt" >"${dir}/store-letter-1.txt"
+  printf '%s\n' 'public_ntcp2_install_class=N' >>"${dir}/store-letter-1.txt"
   printf '%s\n' 'bandwidth_letter=N' >>"${dir}/store-letter-1.txt"
   check_file "${dir}/store-letter-1.txt"
+
+  store_fixture >"${dir}/store-absent.txt"
+  awk '$0 == "public_ntcp2_install_branch=classless" {
+      print "public_ntcp2_install_branch=absent"; next
+    } { print }' "${dir}/store-absent.txt" >"${dir}/store-absent-1.txt"
+  check_file "${dir}/store-absent-1.txt"
 
   store_fixture >"${dir}/store-letter-bad.txt"
   printf '%s\n' 'bandwidth_letter=N' >>"${dir}/store-letter-bad.txt"

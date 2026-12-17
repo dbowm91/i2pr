@@ -193,6 +193,34 @@ impl std::fmt::Debug for LoopbackReachabilityProof {
     }
 }
 
+/// Opaque proof that a three-party peer test confirmed this router's
+/// declared public endpoint with fresh reachability evidence.
+///
+/// The token carries no evidence itself: only the publication task's
+/// single mint site may construct it, after the runtime's evidence gate
+/// returned `Some`, and only the reachable dual-transport builder
+/// consumes it. Unit tests may mint it to prove the builder's admission
+/// shape.
+#[derive(Clone)]
+pub struct PeerTestReachabilityProof {
+    _sealed: (),
+}
+
+impl PeerTestReachabilityProof {
+    /// Attests fresh peer-test-confirmed evidence for the declared public
+    /// endpoint. Callers outside the publication task must not call this
+    /// (boundary-script-gated).
+    pub fn attest_public_peer_test() -> Self {
+        Self { _sealed: () }
+    }
+}
+
+impl std::fmt::Debug for PeerTestReachabilityProof {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PeerTestReachabilityProof(..)")
+    }
+}
+
 /// Validates the final RouterAddress style at the typed advertisement boundary.
 /// The SSU2 address fields shared by the direct and relay-role forms.
 struct Ssu2Fields<'a> {

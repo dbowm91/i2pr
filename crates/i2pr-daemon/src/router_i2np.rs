@@ -56,8 +56,8 @@ use std::time::Duration;
 
 use i2pr_crypto::{OsRng, RouterIdentityBundle, router_identity_hash};
 use i2pr_netdb::{
-    CONTROLLED_ROUTER_VERSION, LocalRouterInfoBuilder, LookupKind, RouterHash, RouterInfoStore,
-    controlled_router_options,
+    BandwidthClass, CONTROLLED_ROUTER_VERSION, LocalRouterInfoBuilder, LookupKind, RouterHash,
+    RouterInfoStore, controlled_router_options,
 };
 use i2pr_proto::{
     Date, Hash, I2npBody, I2npHeader, I2npMessage, Mapping, MessageType, RouterAddress, RouterInfo,
@@ -903,7 +903,11 @@ fn record_has_qualified_ssu2_dial_endpoint(record: &i2pr_netdb::ValidatedRouterI
 fn participant_transport_profile_for_record(
     record: &i2pr_netdb::ValidatedRouterInfo,
     public_dial: bool,
+    ntcp2_enabled: bool,
 ) -> ParticipantTransportProfile {
+    if !ntcp2_enabled {
+        return ParticipantTransportProfile::Ssu2Only;
+    }
     if crate::ssu2_admission::admit_ntcp2_dial_target(record, public_dial).is_ok() {
         ParticipantTransportProfile::Ntcp2Qualified {
             ssu2: record_has_qualified_ssu2_dial_endpoint(record),
@@ -928,6 +932,7 @@ pub(crate) fn hand_participant_lookup(
     session_peer: RouterHash,
     public_dial: bool,
     ntcp2_lookup_capacity: usize,
+    ntcp2_enabled: bool,
 ) {
     if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
         || PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
@@ -950,7 +955,9 @@ pub(crate) fn hand_participant_lookup(
         };
         let profile = store
             .get(&session_peer)
-            .map(|record| participant_transport_profile_for_record(record, public_dial))
+            .map(|record| {
+                participant_transport_profile_for_record(record, public_dial, ntcp2_enabled)
+            })
             .unwrap_or(ParticipantTransportProfile::Ssu2Only);
         (profile, target)
     };
@@ -2333,6 +2340,7 @@ pub fn ssu2_runtime_config_from(
         // non-advertised and default-off.
         relay_requester: config.relay_requester,
         relay_target: config.relay_target,
+        pq_hybrid_enabled: config.pq_hybrid_enabled,
     };
     runtime
         .validate()
@@ -3048,6 +3056,7 @@ pub fn published_ntcp2_address(
     router_hash: &[u8; 32],
     transport: &Ntcp2TransportIdentityMaterial,
     host_policy: PublishedNtcp2HostPolicy,
+    emit_pq_hybrid: bool,
 ) -> Result<PublishedNtcp2Outcome, Ssu2ServiceError> {
     if bind_endpoint.port() < 1024 {
         return Err(Ssu2ServiceError::ControlledProfile(
@@ -3086,7 +3095,7 @@ pub fn published_ntcp2_address(
             (external.to_string(), bind_endpoint.port().to_string())
         }
     };
-    let options = Mapping::from_entries(vec![
+    let mut option_entries = vec![
         ("host".to_owned(), host),
         ("port".to_owned(), port),
         ("v".to_owned(), "2".to_owned()),
@@ -3095,8 +3104,12 @@ pub fn published_ntcp2_address(
             i2p_b64_encode(&transport.transport().key().public_bytes()),
         ),
         ("i".to_owned(), i2p_b64_encode(transport.transport().iv())),
-    ])
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    ];
+    if emit_pq_hybrid {
+        option_entries.insert(3, ("pq".to_owned(), "4".to_owned()));
+    }
+    let options =
+        Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let address = RouterAddress::new(
         10,
         Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
@@ -3175,6 +3188,7 @@ pub fn attach_public_ntcp2_address(
         PublishedNtcp2HostPolicy::PublicDeclaredExternal {
             external_ipv4: Some(external_ipv4),
         },
+        false,
     )? {
         PublishedNtcp2Outcome::Address(address) => address,
         PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
@@ -3199,40 +3213,142 @@ pub fn attach_public_ntcp2_address(
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)
 }
 
-/// Re-qualifies the session-shaped SSU2 address from a public base record
-/// into the published dual-transport form without weakening the netdb rule.
+/// Which capacity branch a public dual-transport install took.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PublicDualRecordBranch {
+    /// The eligibility gate derived a capacity class and the record carries it.
+    Classed,
+    /// No class was derived, so the record stays classless.
+    Classless,
+}
+
+impl PublicDualRecordBranch {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Classed => "classed",
+            Self::Classless => "classless",
+        }
+    }
+}
+
+/// The check that refused a public dual-transport record install.
 ///
-/// The bind-time record carries the session `caps` and no `mtu`; the netdb's
-/// published-address rule requires the host family letter and a canonical
-/// `mtu`. Host, port and keys are preserved.
+/// Every variant has one bounded, sanitized token. No variant carries a host,
+/// key, hash or payload: the log line names the check and the branch only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PublicDualRecordCheck {
+    ExternalHost,
+    BaseDecode,
+    BaseSsu2Missing,
+    IdentityHash,
+    Ssu2Unqualified,
+    Ntcp2Address,
+    RouterOptions,
+    FamilyMismatch,
+    PublicHostsInvalid,
+    MappingInvalid,
+    DualBuilder,
+    Encode,
+}
+
+impl PublicDualRecordCheck {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExternalHost => "external-host-not-global",
+            Self::BaseDecode => "base-decode",
+            Self::BaseSsu2Missing => "base-ssu2-host-missing",
+            Self::IdentityHash => "identity-hash",
+            Self::Ssu2Unqualified => "ssu2-address-unqualified",
+            Self::Ntcp2Address => "ntcp2-address",
+            Self::RouterOptions => "router-options",
+            Self::FamilyMismatch => "host-family-mismatch",
+            Self::PublicHostsInvalid => "public-hosts-invalid",
+            Self::MappingInvalid => "mapping-invalid",
+            Self::DualBuilder => "dual-builder",
+            Self::Encode => "encode",
+        }
+    }
+}
+
+/// One public dual-transport install refusal: the failing check and the branch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PublicDualRecordError {
+    pub(crate) check: PublicDualRecordCheck,
+    pub(crate) branch: PublicDualRecordBranch,
+}
+
+impl PublicDualRecordError {
+    fn new(check: PublicDualRecordCheck, branch: PublicDualRecordBranch) -> Self {
+        Self { check, branch }
+    }
+}
+
+impl std::fmt::Display for PublicDualRecordError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "check={} branch={}",
+            self.check.as_str(),
+            self.branch.as_str()
+        )
+    }
+}
+
+impl std::error::Error for PublicDualRecordError {}
+
+/// A successful public dual-transport install and the branch it took.
+#[derive(Debug)]
+pub(crate) struct PublicDualRecordInstall {
+    pub(crate) encoded: Vec<u8>,
+    pub(crate) branch: PublicDualRecordBranch,
+    pub(crate) class: Option<BandwidthClass>,
+    /// Whether the record carries the peer-test-confirmed reachability
+    /// letter `R` beside the class.
+    pub(crate) reachable: bool,
+}
+
+/// Builds the published dual record's SSU2 address from the declared-host
+/// operator-bind base.
+///
+/// The base record is the session record, which names the declared external
+/// host with its own static and intro keys but carries the session-shaped
+/// `caps` and no `mtu`. The netdb's published-address rule requires the
+/// family letter and a canonical `mtu`; this derives that qualified form from
+/// the base's host, port and keys without changing the qualification rule, the
+/// session record, or any runtime role gate.
 fn qualified_public_dual_ssu2_address(
     base: &RouterAddress,
-) -> Result<RouterAddress, Ssu2ServiceError> {
+    branch: PublicDualRecordBranch,
+) -> Result<RouterAddress, PublicDualRecordError> {
+    let unqualified = || PublicDualRecordError::new(PublicDualRecordCheck::Ssu2Unqualified, branch);
     if base.transport_style() != "SSU2" {
-        return Err(Ssu2ServiceError::InvalidIdentity);
+        return Err(PublicDualRecordError::new(
+            PublicDualRecordCheck::BaseSsu2Missing,
+            branch,
+        ));
     }
     let options = base.options();
     let host = options
         .get("host")
         .and_then(|host| host.parse::<std::net::IpAddr>().ok())
         .filter(|host| !host.is_unspecified())
-        .ok_or(Ssu2ServiceError::InvalidIdentity)?;
+        .ok_or_else(unqualified)?;
+    let family_caps = match host {
+        std::net::IpAddr::V4(_) => "4",
+        std::net::IpAddr::V6(_) => "6",
+    };
     let port = options
         .get("port")
         .and_then(|port| port.parse::<u16>().ok())
         .filter(|port| *port != 0)
-        .ok_or(Ssu2ServiceError::InvalidIdentity)?;
+        .ok_or_else(unqualified)?;
     let mtu = options
         .get("mtu")
         .and_then(|mtu| mtu.parse::<u16>().ok())
         .filter(|mtu| (1280..=9000).contains(mtu))
         .unwrap_or(i2pr_runtime::SSU2_DEFAULT_MTU);
-    let static_key = options.get("s").ok_or(Ssu2ServiceError::InvalidIdentity)?;
-    let intro_key = options.get("i").ok_or(Ssu2ServiceError::InvalidIdentity)?;
-    let family_caps = match host {
-        std::net::IpAddr::V4(_) => "4",
-        std::net::IpAddr::V6(_) => "6",
-    };
+    let static_key = options.get("s").ok_or_else(unqualified)?;
+    let intro_key = options.get("i").ok_or_else(unqualified)?;
     let entries = vec![
         ("host".to_owned(), host.to_string()),
         ("port".to_owned(), port.to_string()),
@@ -3246,13 +3362,29 @@ fn qualified_public_dual_ssu2_address(
         base.cost(),
         base.expiration(),
         "SSU2".to_owned(),
-        Mapping::from_entries(entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?,
+        Mapping::from_entries(entries).map_err(|_| unqualified())?,
     )
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    .map_err(|_| unqualified())?;
     if !i2pr_netdb::is_qualified_ssu2_address(&address) {
-        return Err(Ssu2ServiceError::InvalidIdentity);
+        return Err(unqualified());
     }
     Ok(address)
+}
+
+fn public_dual_builder_error(
+    error: i2pr_netdb::LocalRouterInfoError,
+    branch: PublicDualRecordBranch,
+) -> PublicDualRecordError {
+    let check = match error {
+        i2pr_netdb::LocalRouterInfoError::InvalidPublishedTransportAddresses => {
+            PublicDualRecordCheck::PublicHostsInvalid
+        }
+        i2pr_netdb::LocalRouterInfoError::InvalidMapping { .. } => {
+            PublicDualRecordCheck::MappingInvalid
+        }
+        _ => PublicDualRecordCheck::DualBuilder,
+    };
+    PublicDualRecordError::new(check, branch)
 }
 
 /// Installs or refreshes the public dual-transport record on the declared
@@ -3260,8 +3392,9 @@ fn qualified_public_dual_ssu2_address(
 /// the derived capacity letter; otherwise it stays classless.
 ///
 /// The base record's declared-external SSU2 address is re-qualified in the
-/// published form before it reaches the netdb builder; the qualification
-/// rules themselves are not weakened.
+/// published form (family letter and `mtu`, same host, port and keys) before
+/// it reaches the netdb builder; the qualification rules themselves are not
+/// weakened. A refusal names the failing check and the branch.
 ///
 /// Each argument is a distinct runtime authority the install reads —
 /// identity, previous record, bind, declared host, transport material,
@@ -3276,46 +3409,8 @@ pub(crate) fn install_public_ntcp2_dual_record(
     now_ms: u64,
     bandwidth: Option<&BandwidthGovernor>,
     bandwidth_share_percent: u8,
-) -> Result<Vec<u8>, Ssu2ServiceError> {
-    if !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external_ipv4)) {
-        return Err(Ssu2ServiceError::ControlledProfile(
-            "a public published NTCP2 host must be globally routable".to_owned(),
-        ));
-    }
-    let info = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-    let expected_host = external_ipv4.to_string();
-    let base_ssu2 = info
-        .addresses()
-        .iter()
-        .find(|address| {
-            address.transport_style() == "SSU2"
-                && address.options().get("host") == Some(expected_host.as_str())
-        })
-        .ok_or_else(|| {
-            Ssu2ServiceError::ControlledProfile(
-                "the base record must already name the declared external host on SSU2".to_owned(),
-            )
-        })?;
-    let ssu2 = qualified_public_dual_ssu2_address(base_ssu2)?;
-    let router_hash = bundle
-        .identity()
-        .hash()
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-    let ntcp2 = match published_ntcp2_address(
-        bind_endpoint,
-        router_hash.as_bytes(),
-        transport,
-        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
-            external_ipv4: Some(external_ipv4),
-        },
-    )? {
-        PublishedNtcp2Outcome::Address(address) => address,
-        PublishedNtcp2Outcome::Withheld => return Ok(encoded.to_vec()),
-    };
-    let options = controlled_router_options().map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-    let published = Date::from_millis(now_ms);
-    let builder = LocalRouterInfoBuilder::new(bundle);
+    reachability_proof: Option<&i2pr_netdb::PeerTestReachabilityProof>,
+) -> Result<PublicDualRecordInstall, PublicDualRecordError> {
     let capacity_class = bandwidth
         .and_then(|governor| {
             crate::bandwidth_eligibility::CapacityEligibility::issue(
@@ -3324,20 +3419,92 @@ pub(crate) fn install_public_ntcp2_dual_record(
             )
         })
         .and_then(|eligibility| eligibility.current_class(bandwidth));
-    let local = if let Some(class) = capacity_class {
-        builder
-            .build_with_published_dual_transport_bandwidth_class(
-                published, options, ssu2, ntcp2, class,
-            )
-            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?
+    let branch = if capacity_class.is_some() {
+        PublicDualRecordBranch::Classed
     } else {
-        builder
-            .build_with_published_dual_transport_addresses(published, options, ssu2, ntcp2)
-            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?
+        PublicDualRecordBranch::Classless
     };
-    local
+    let refusal = |check: PublicDualRecordCheck| PublicDualRecordError::new(check, branch);
+    if !i2pr_runtime::is_globally_routable_unicast(std::net::IpAddr::V4(external_ipv4)) {
+        return Err(refusal(PublicDualRecordCheck::ExternalHost));
+    }
+    let info = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .map_err(|_| refusal(PublicDualRecordCheck::BaseDecode))?;
+    let expected_host = external_ipv4.to_string();
+    let base_ssu2 = info
+        .addresses()
+        .iter()
+        .find(|address| {
+            address.transport_style() == "SSU2"
+                && address.options().get("host") == Some(expected_host.as_str())
+        })
+        .ok_or_else(|| refusal(PublicDualRecordCheck::BaseSsu2Missing))?;
+    let ssu2 = qualified_public_dual_ssu2_address(base_ssu2, branch)?;
+    if !i2pr_netdb::is_qualified_ssu2_address(&ssu2) {
+        return Err(refusal(PublicDualRecordCheck::Ssu2Unqualified));
+    }
+    let router_hash = bundle
+        .identity()
+        .hash()
+        .map_err(|_| refusal(PublicDualRecordCheck::IdentityHash))?;
+    let ntcp2 = match published_ntcp2_address(
+        bind_endpoint,
+        router_hash.as_bytes(),
+        transport,
+        PublishedNtcp2HostPolicy::PublicDeclaredExternal {
+            external_ipv4: Some(external_ipv4),
+        },
+        false,
+    )
+    .map_err(|_| refusal(PublicDualRecordCheck::Ntcp2Address))?
+    {
+        PublishedNtcp2Outcome::Address(address) => address,
+        PublishedNtcp2Outcome::Withheld => {
+            return Err(refusal(PublicDualRecordCheck::Ntcp2Address));
+        }
+    };
+    if !i2pr_netdb::is_published_ntcp2_address(&ntcp2) {
+        return Err(refusal(PublicDualRecordCheck::Ntcp2Address));
+    }
+    if ssu2.options().get("host").map(|host| host.contains(':'))
+        != ntcp2.options().get("host").map(|host| host.contains(':'))
+    {
+        return Err(refusal(PublicDualRecordCheck::FamilyMismatch));
+    }
+    let options =
+        controlled_router_options().map_err(|_| refusal(PublicDualRecordCheck::RouterOptions))?;
+    let published = Date::from_millis(now_ms);
+    let builder = LocalRouterInfoBuilder::new(bundle);
+    // A classless record never carries reachability: `R` stands only beside
+    // the derived bandwidth class and only with the sealed peer-test proof.
+    let (local, reachable) = match (capacity_class, reachability_proof) {
+        (Some(class), Some(proof)) => (
+            builder.build_with_published_dual_transport_reachable_bandwidth_class(
+                published, options, ssu2, ntcp2, proof, class,
+            ),
+            true,
+        ),
+        (Some(class), None) => (
+            builder.build_with_published_dual_transport_bandwidth_class(
+                published, options, ssu2, ntcp2, class,
+            ),
+            false,
+        ),
+        (None, _) => (
+            builder.build_with_published_dual_transport_addresses(published, options, ssu2, ntcp2),
+            false,
+        ),
+    };
+    let local = local.map_err(|error| public_dual_builder_error(error, branch))?;
+    let encoded = local
         .encoded(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+        .map_err(|_| refusal(PublicDualRecordCheck::Encode))?;
+    Ok(PublicDualRecordInstall {
+        encoded,
+        branch,
+        class: capacity_class,
+        reachable,
+    })
 }
 
 /// Hand-off from a composed NTCP2 listener into self-publication.
@@ -3356,6 +3523,7 @@ pub(crate) fn ntcp2_composed_publication_handoff<'a>(
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
     ssu2_external_ipv4: Option<std::net::Ipv4Addr>,
     ntcp2_publish_granted: bool,
+    emit_pq_hybrid: bool,
     withhold_placeholder: &'a RouterAddress,
     router_hash: &[u8; 32],
     transport: &Ntcp2TransportIdentityMaterial,
@@ -3369,7 +3537,13 @@ pub(crate) fn ntcp2_composed_publication_handoff<'a>(
         });
     }
     let host_policy = published_ntcp2_host_policy(publication_ntcp2_scope, ssu2_external_ipv4);
-    match published_ntcp2_address(bind_endpoint, router_hash, transport, host_policy) {
+    match published_ntcp2_address(
+        bind_endpoint,
+        router_hash,
+        transport,
+        host_policy,
+        emit_pq_hybrid,
+    ) {
         Ok(PublishedNtcp2Outcome::Address(address)) => {
             *storage = Some(address);
             Some(crate::self_publication::Ntcp2Publication {
@@ -3877,6 +4051,14 @@ pub struct Ssu2PublicationHandle {
 }
 
 impl Ssu2PublicationHandle {
+    /// Builds the publication view over an unstarted runtime service for a
+    /// local test that never opens a socket.
+    #[cfg(test)]
+    pub(crate) fn for_test(service: Ssu2RuntimeService) -> Self {
+        let delivery = RouterDeliveryService::new(service.clone());
+        Self { service, delivery }
+    }
+
     /// Returns the owning runtime service.
     pub const fn service(&self) -> &Ssu2RuntimeService {
         &self.service
@@ -4250,6 +4432,44 @@ mod tests {
         assert_ne!(ssu2, ntcp2);
         assert_ne!(ssu2, 0);
         assert_ne!(ntcp2, 0);
+    }
+
+    #[test]
+    fn participant_profile_uses_ssu2_when_ntcp2_is_disabled() {
+        use i2pr_netdb::{ValidatedRouterInfo, ValidationContext};
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let now = crate::service_product::wall_ms();
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_material,
+            now,
+            None,
+            50,
+            None,
+        )
+        .expect("classless dual install");
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode installed");
+        let record = ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(now)),
+        )
+        .expect("validate installed");
+        assert!(matches!(
+            participant_transport_profile_for_record(&record, true, true),
+            ParticipantTransportProfile::Ntcp2Qualified { .. }
+        ));
+        assert_eq!(
+            participant_transport_profile_for_record(&record, true, false),
+            ParticipantTransportProfile::Ssu2Only
+        );
     }
 
     #[tokio::test]
@@ -5859,7 +6079,7 @@ mod tests {
     fn public_bandwidth_letter_install_adds_class_when_enforcement_on() {
         let (bundle, encoded, transport, external, bind) = public_bandwidth_letter_fixture();
         let governor = capacity_governor_for_class_n();
-        let updated = install_public_ntcp2_dual_record(
+        let installed = install_public_ntcp2_dual_record(
             &bundle,
             &encoded,
             bind,
@@ -5868,10 +6088,16 @@ mod tests {
             NOW_MS,
             Some(&governor),
             50,
+            None,
         )
         .expect("install");
-        let info = RouterInfo::decode(&updated, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
-            .expect("decode");
+        assert_eq!(installed.branch, PublicDualRecordBranch::Classed);
+        assert_eq!(installed.class, Some(BandwidthClass::N));
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode");
         let caps = info.options().get("caps").expect("caps");
         assert!(caps.contains('N'));
         assert!(!caps.contains('f'));
@@ -5884,15 +6110,408 @@ mod tests {
     #[test]
     fn public_bandwidth_letter_install_stays_classless_when_governor_disabled() {
         let (bundle, encoded, transport, external, bind) = public_bandwidth_letter_fixture();
-        let updated = install_public_ntcp2_dual_record(
-            &bundle, &encoded, bind, external, &transport, NOW_MS, None, 50,
+        let installed = install_public_ntcp2_dual_record(
+            &bundle, &encoded, bind, external, &transport, NOW_MS, None, 50, None,
         )
         .expect("install");
-        let info = RouterInfo::decode(&updated, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
-            .expect("decode");
+        assert_eq!(installed.branch, PublicDualRecordBranch::Classless);
+        assert_eq!(installed.class, None);
+        assert!(!installed.reachable, "no proof means no reachability");
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode");
         assert!(
             info.options().get("caps").is_none_or(str::is_empty),
             "a disabled governor must not add a capacity letter"
         );
+    }
+
+    /// Builds the live trial's operator-bind declared-external base record:
+    /// RFC1918 SSU2 bind, global declared IPv4, `caps=B`, and no `mtu`.
+    fn live_shaped_public_dual_fixture() -> (
+        RouterIdentityBundle,
+        Vec<u8>,
+        Ntcp2TransportIdentityMaterial,
+        std::net::Ipv4Addr,
+        SocketAddr,
+    ) {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_storage::Ntcp2TransportIdentityStore;
+        let temp = tempfile::tempdir().expect("temp data dir");
+        let data_dir = temp.path().to_path_buf();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let mut rng = OsRng;
+        let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let ssu2_transport =
+            Ssu2TransportIdentityMaterial::generate(router_hash, &mut rng).expect("ssu2 transport");
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        let bind: SocketAddr = "192.168.182.143:17654".parse().expect("bind");
+        let base = generate_operator_bind_identity_with_keys(
+            &bundle,
+            "192.168.182.143",
+            17_654,
+            &ssu2_transport,
+            OperatorBindSessionParams {
+                external_ipv4: Some(external),
+                declared_external_suppressed: false,
+                introducer_service: false,
+            },
+        )
+        .expect("operator bind identity")
+        .router_info;
+        let ntcp2 = Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
+            .load_or_generate(router_hash, &mut rng)
+            .expect("NTCP2 transport");
+        (bundle, base, ntcp2, external, bind)
+    }
+
+    #[test]
+    fn public_dual_record_live_shaped_base_installs_classed() {
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let expected_host = external.to_string();
+        let base_info = RouterInfo::decode(&base, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode base");
+        let base_ssu2 = base_info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("base ssu2");
+        assert_eq!(
+            base_ssu2.options().get("host"),
+            Some(expected_host.as_str())
+        );
+        assert_eq!(base_ssu2.options().get("caps"), Some("B"));
+        assert_eq!(base_ssu2.options().get("mtu"), None);
+        let governor = capacity_governor_for_class_n();
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            Some(&governor),
+            50,
+            None,
+        )
+        .expect("live-shaped install");
+        assert_eq!(installed.branch, PublicDualRecordBranch::Classed);
+        assert_eq!(installed.class, Some(BandwidthClass::N));
+        assert!(
+            !installed.reachable,
+            "a class without the sealed proof is not reachability"
+        );
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode installed");
+        let ssu2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("installed ssu2");
+        let ntcp2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "NTCP2")
+            .expect("installed ntcp2");
+        assert!(i2pr_netdb::is_qualified_ssu2_address(ssu2));
+        assert!(i2pr_netdb::is_published_ntcp2_address(ntcp2));
+        assert_eq!(ssu2.options().get("host"), Some("8.8.8.8"));
+        assert_eq!(ssu2.options().get("port"), Some("17654"));
+        assert_eq!(ssu2.options().get("caps"), Some("4"));
+        assert_eq!(ssu2.options().get("mtu"), Some("1280"));
+        assert_eq!(ssu2.options().entries().len(), 7);
+        assert_eq!(ssu2.options().get("s"), base_ssu2.options().get("s"));
+        assert_eq!(ssu2.options().get("i"), base_ssu2.options().get("i"));
+        assert_eq!(ntcp2.options().get("host"), Some("8.8.8.8"));
+        assert_eq!(ntcp2.options().get("port"), Some("17654"));
+        let caps = info.options().get("caps").expect("caps");
+        assert_eq!(caps, "N", "the classed record without proof carries only N");
+        assert!(!caps.contains('R'));
+        assert!(!caps.contains('f'));
+        assert_eq!(
+            info.options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
+    }
+
+    #[test]
+    fn public_dual_record_live_shaped_base_installs_classless() {
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect("classless install");
+        assert_eq!(installed.branch, PublicDualRecordBranch::Classless);
+        assert_eq!(installed.class, None);
+        assert!(!installed.reachable, "the classless record carries no R");
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode installed");
+        let ssu2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("installed ssu2");
+        assert!(i2pr_netdb::is_qualified_ssu2_address(ssu2));
+        assert_eq!(ssu2.options().get("caps"), Some("4"));
+        assert_eq!(ssu2.options().get("mtu"), Some("1280"));
+        assert!(
+            info.options().get("caps").is_none_or(str::is_empty),
+            "a disabled governor must not add a capacity letter"
+        );
+    }
+
+    #[test]
+    fn public_dual_record_withdraws_r_when_the_proof_is_gone() {
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let base_info = RouterInfo::decode(&base, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode base");
+        let mut entries: Vec<_> = controlled_router_options()
+            .expect("controlled options")
+            .entries()
+            .iter()
+            .map(|entry| (entry.key().to_owned(), entry.value().to_owned()))
+            .collect();
+        entries.push(("caps".to_owned(), "RN".to_owned()));
+        let options = Mapping::from_entries(entries).expect("options with R");
+        let previous = bundle
+            .sign_router_info(
+                Date::from_millis(NOW_MS),
+                base_info.addresses().to_vec(),
+                Vec::new(),
+                options,
+            )
+            .expect("sign previous record")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode previous record");
+        let previous_info =
+            RouterInfo::decode(&previous, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+                .expect("decode previous record");
+        assert_eq!(previous_info.options().get("caps"), Some("RN"));
+        let governor = capacity_governor_for_class_n();
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &previous,
+            bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            Some(&governor),
+            50,
+            None,
+        )
+        .expect("withdrawal install");
+        assert!(
+            !installed.reachable,
+            "the install reports that R was withdrawn"
+        );
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode installed");
+        let caps = info.options().get("caps").expect("caps");
+        assert_eq!(caps, "N", "R is removed when the proof is gone");
+        assert!(!caps.contains('R'));
+        assert_eq!(
+            info.options().get("router.version"),
+            Some(CONTROLLED_ROUTER_VERSION)
+        );
+    }
+
+    #[test]
+    fn public_dual_record_refusals_name_their_check_and_branch() {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_storage::Ntcp2TransportIdentityStore;
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let governor = capacity_governor_for_class_n();
+
+        let bad_host = std::net::Ipv4Addr::new(192, 168, 1, 20);
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            bad_host,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect_err("a non-global host must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::ExternalHost);
+        assert_eq!(error.branch, PublicDualRecordBranch::Classless);
+
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            b"not a router info",
+            bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            Some(&governor),
+            50,
+            None,
+        )
+        .expect_err("malformed base must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::BaseDecode);
+        assert_eq!(error.branch, PublicDualRecordBranch::Classed);
+
+        let mismatched = std::net::Ipv4Addr::new(9, 9, 9, 9);
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            mismatched,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect_err("a base without the declared host must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::BaseSsu2Missing);
+
+        let missing_key = RouterAddress::new(
+            10,
+            Date::from_millis(NOW_MS),
+            "SSU2".to_owned(),
+            Mapping::from_entries(vec![
+                ("host".to_owned(), external.to_string()),
+                ("port".to_owned(), "17654".to_owned()),
+                ("v".to_owned(), "2".to_owned()),
+                ("caps".to_owned(), "B".to_owned()),
+                (
+                    "i".to_owned(),
+                    i2pr_netdb::encode(&[0x22; 32]).expect("intro"),
+                ),
+            ])
+            .expect("options"),
+        )
+        .expect("address");
+        let malformed_base = bundle
+            .sign_router_info(
+                Date::from_millis(NOW_MS),
+                vec![missing_key],
+                Vec::new(),
+                controlled_router_options().expect("options"),
+            )
+            .expect("sign")
+            .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode");
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            &malformed_base,
+            bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect_err("a base without a static key must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::Ssu2Unqualified);
+
+        let low_bind: SocketAddr = "192.168.182.143:80".parse().expect("low bind");
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            low_bind,
+            external,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect_err("a privileged NTCP2 port must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::Ntcp2Address);
+        let rendered = format!("{error}");
+        assert!(rendered.contains("ntcp2-address"));
+        assert!(rendered.contains("branch=classless"));
+        assert!(!rendered.contains("InvalidIdentity"));
+        assert!(!rendered.contains("8.8.8.8"));
+        assert!(!rendered.contains("192.168.182.143"));
+
+        let checks = [
+            PublicDualRecordCheck::ExternalHost,
+            PublicDualRecordCheck::BaseDecode,
+            PublicDualRecordCheck::BaseSsu2Missing,
+            PublicDualRecordCheck::IdentityHash,
+            PublicDualRecordCheck::Ssu2Unqualified,
+            PublicDualRecordCheck::Ntcp2Address,
+            PublicDualRecordCheck::RouterOptions,
+            PublicDualRecordCheck::FamilyMismatch,
+            PublicDualRecordCheck::PublicHostsInvalid,
+            PublicDualRecordCheck::MappingInvalid,
+            PublicDualRecordCheck::DualBuilder,
+            PublicDualRecordCheck::Encode,
+        ];
+        let mut tokens: Vec<&str> = checks.iter().map(|check| check.as_str()).collect();
+        for token in &tokens {
+            assert!(!token.is_empty() && token.len() <= 40);
+            assert!(
+                token.chars().all(|character| character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || character == '-'),
+                "token must be bounded and sanitized: {token}"
+            );
+        }
+        let total = tokens.len();
+        tokens.sort_unstable();
+        tokens.dedup();
+        assert_eq!(
+            tokens.len(),
+            total,
+            "every check must have a distinct reason"
+        );
+
+        let other_bundle = RouterIdentityBundle::generate(&mut OsRng).expect("second identity");
+        let temp = tempfile::tempdir().expect("temp data dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700))
+                .expect("chmod");
+        }
+        let other_hash = *other_bundle.identity().hash().expect("hash").as_bytes();
+        let other_ntcp2 = Ntcp2TransportIdentityStore::in_data_dir(temp.path())
+            .load_or_generate(other_hash, &mut OsRng)
+            .expect("other NTCP2 transport");
+        let error = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            &other_ntcp2,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect_err("a transport key bound to another identity must be refused");
+        assert_eq!(error.check, PublicDualRecordCheck::Ntcp2Address);
     }
 }

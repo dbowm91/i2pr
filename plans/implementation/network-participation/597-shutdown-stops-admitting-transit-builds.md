@@ -1,6 +1,6 @@
 # Plan 597 — shutdown stops admitting transit builds
 
-**Status:** ready. Corrective to Plan 592's Medium and Low findings.
+**Status:** passed. Closure: `plans/closure/network-participation/597-status.md`. Corrective to Plan 592's Medium and Low findings.
 **Subsystem:** network-participation. **Classification:** infrastructure.
 **Registered:** 2026-12-14.
 **Depends on:** Plan 592's closure is authoritative for the six post-SIGTERM

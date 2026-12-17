@@ -430,7 +430,7 @@ async fn peer_test_direct_over_real_udp_with_nat_rewrite() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed,
             0,
         )
@@ -593,7 +593,7 @@ async fn peer_test_mismatch_and_inconclusive_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             first,
             0,
         )
@@ -670,7 +670,7 @@ async fn peer_test_mismatch_and_inconclusive_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             first,
             300,
         )
@@ -1077,7 +1077,7 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed_a,
             0,
         )
@@ -1088,7 +1088,7 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed_b,
             0,
         )

@@ -91,6 +91,7 @@ fn the_default_configuration_installs_no_transit_owner() {
         delivery: None,
         cancellation: None,
         identity: None,
+        admit_new_sessions: None,
     };
     let owner = compose_transit_owner(&inputs).expect("the default path refuses nothing");
     assert!(
@@ -113,6 +114,7 @@ fn the_opted_in_configuration_installs_an_enabled_transit_owner() {
         delivery: Some(delivery(&bundle)),
         cancellation: Some(CancellationToken::new()),
         identity: Some(&bundle),
+        admit_new_sessions: None,
     };
     let mut owner = compose_transit_owner(&inputs)
         .expect("the opted-in path constructs an owner")

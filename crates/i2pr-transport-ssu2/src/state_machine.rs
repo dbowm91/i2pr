@@ -19,7 +19,9 @@
 
 use std::{net::SocketAddr, vec::Vec};
 
-use i2pr_crypto::X25519PrivateKey;
+use i2pr_crypto::{
+    MlKem512Keypair, MlKem768Keypair, OsRng, X25519PrivateKey, generate_mlkem512, generate_mlkem768,
+};
 use i2pr_proto::Hash;
 use thiserror::Error;
 
@@ -30,7 +32,7 @@ use crate::block::{
 use crate::constants;
 use crate::crypto::{
     IntroKey, Role, Ssu2CryptoError, Ssu2PublicKey, Ssu2SplitKeys, Ssu2Transcript,
-    session_confirmed_header_key, session_created_header_key,
+    hybrid_frame_lengths, session_confirmed_header_key, session_created_header_key,
 };
 use crate::handshake::{
     AuthenticatedPeer, ClockSkewPolicy, ConfirmedReassembly, HandshakeError, HandshakeReplayCache,
@@ -327,10 +329,38 @@ impl AuthenticatedSsu2Session {
     }
 }
 
+/// ML-KEM key material retained across SessionRequest..SessionCreated.
+enum HybridKemState {
+    /// ML-KEM-512 hybrid handshake.
+    MlKem512(Box<MlKem512Keypair>),
+    /// ML-KEM-768 hybrid handshake.
+    MlKem768(Box<MlKem768Keypair>),
+}
+
+fn transcript_for_version(
+    role: Role,
+    responder_static: Ssu2PublicKey,
+    wire_version: u8,
+) -> Result<Ssu2Transcript, StateMachineError> {
+    Ok(match wire_version {
+        constants::SSU2_VERSION => Ssu2Transcript::new(role, responder_static),
+        constants::SSU2_VERSION_HYBRID_MLKEM512 => {
+            Ssu2Transcript::new_hybrid_mlkem512(role, responder_static)
+        }
+        constants::SSU2_VERSION_HYBRID_MLKEM768 => {
+            Ssu2Transcript::new_hybrid_mlkem768(role, responder_static)
+        }
+        _ => {
+            return Err(StateMachineError::Handshake(
+                HandshakeError::LocalPolicyDenied,
+            ));
+        }
+    })
+}
+
 /// Initiator dial context: responder material from the dial target plus
 /// local policy. Noise XK requires the responder static key in advance,
-/// so the dial context always names the expected peer hash as well. No
-/// sockets or clocks are captured.
+/// so the dial context always names the expected peer hash as well.
 pub struct InitiatorConfig {
     /// Responder static key `s` (Noise pre-message).
     pub responder_static: Ssu2PublicKey,
@@ -349,6 +379,8 @@ pub struct InitiatorConfig {
     /// Request's payload. `None` sends no Address block, and the
     /// observation is then simply absent.
     pub remote_address: Option<Ssu2Endpoint>,
+    /// Long-header handshake version (`2` classical, `3`/`4` hybrid).
+    pub handshake_version: u8,
 }
 
 /// Caller-supplied secrets and wire values for one initiator attempt.
@@ -420,6 +452,7 @@ pub struct Initiator {
     started_at_ms: u64,
     deadline_at_ms: u64,
     state: InitiatorState,
+    hybrid_kem: Option<HybridKemState>,
 }
 
 impl Initiator {
@@ -454,6 +487,7 @@ impl Initiator {
             started_at_ms: now_ms,
             deadline_at_ms: now_ms.saturating_add(constants::HANDSHAKE_DEADLINE_MS),
             state: InitiatorState::AwaitRetryOrCreated,
+            hybrid_kem: None,
         };
         let actions = if token.is_some() {
             initiator.seal_request(
@@ -539,17 +573,96 @@ impl Initiator {
         let payload = encode_blocks(blocks).map_err(HandshakeError::Blocks)?;
         let ephemeral_public = Ssu2PublicKey::new(ephemeral_secret.public_bytes())?;
         let es = ephemeral_secret.diffie_hellman(self.config.responder_static.as_bytes())?;
-        let header = LongHeader::new(
+        let wire_version = self.config.handshake_version;
+        if wire_version == constants::SSU2_VERSION_HYBRID_MLKEM768
+            && !crate::address::mtu_allows_mlkem768(
+                self.config.local_mtu,
+                self.config
+                    .remote_address
+                    .map(|endpoint| endpoint.family() == i2pr_transport::AddressFamily::Ipv6)
+                    .unwrap_or(false),
+            )
+        {
+            return Err(StateMachineError::Handshake(
+                HandshakeError::LocalPolicyDenied,
+            ));
+        }
+        let header = LongHeader::new_with_version(
             self.remote_conn_id,
             packet_number,
             MessageType::SessionRequest,
+            wire_version,
             self.local_conn_id,
             self.token.unwrap_or(0),
         )
         .map_err(HandshakeError::from)?;
-        let transcript = Ssu2Transcript::new(Role::Initiator, self.config.responder_static);
-        let (transcript, ciphertext) =
-            transcript.seal_session_request(&header.encode(), ephemeral_public, es, &payload)?;
+        let header_bytes = header.encode();
+        let (transcript, ciphertext, hybrid_kem) = match wire_version {
+            constants::SSU2_VERSION => {
+                let transcript = transcript_for_version(
+                    Role::Initiator,
+                    self.config.responder_static,
+                    wire_version,
+                )?;
+                let (transcript, ciphertext) = transcript.seal_session_request(
+                    &header_bytes,
+                    ephemeral_public,
+                    es,
+                    &payload,
+                )?;
+                (transcript, ciphertext, None)
+            }
+            constants::SSU2_VERSION_HYBRID_MLKEM512 => {
+                let mut rng = OsRng;
+                let keypair = generate_mlkem512(&mut rng)
+                    .map_err(|_| StateMachineError::Handshake(HandshakeError::LocalPolicyDenied))?;
+                let transcript = transcript_for_version(
+                    Role::Initiator,
+                    self.config.responder_static,
+                    wire_version,
+                )?;
+                let (transcript, ciphertext) = transcript.seal_session_request_hybrid(
+                    &header_bytes,
+                    ephemeral_public,
+                    es,
+                    &keypair,
+                    &payload,
+                )?;
+                (
+                    transcript,
+                    ciphertext,
+                    Some(HybridKemState::MlKem512(Box::new(keypair))),
+                )
+            }
+            constants::SSU2_VERSION_HYBRID_MLKEM768 => {
+                let mut rng = OsRng;
+                let keypair = generate_mlkem768(&mut rng)
+                    .map_err(|_| StateMachineError::Handshake(HandshakeError::LocalPolicyDenied))?;
+                let transcript = transcript_for_version(
+                    Role::Initiator,
+                    self.config.responder_static,
+                    wire_version,
+                )?;
+                let (transcript, ciphertext) = transcript.seal_session_request_hybrid768(
+                    &header_bytes,
+                    ephemeral_public,
+                    es,
+                    &keypair,
+                    &payload,
+                )?;
+                (
+                    transcript,
+                    ciphertext,
+                    Some(HybridKemState::MlKem768(Box::new(keypair))),
+                )
+            }
+            _ => {
+                return Err(StateMachineError::Handshake(
+                    HandshakeError::LocalPolicyDenied,
+                ));
+            }
+        };
+        self.hybrid_kem = hybrid_kem;
         self.created_chain_key = Some(transcript.evidence_chain_key());
         let datagram = build_session_request(
             &header,
@@ -701,13 +814,57 @@ impl Initiator {
             .ok_or(StateMachineError::InvalidState)?;
         let ee = ephemeral_secret.diffie_hellman(parts.ephemeral.as_bytes())?;
         let request_ciphertext = std::mem::take(&mut self.request_ciphertext);
-        let (transcript, created_payload) = match transcript.accept_session_created(
-            &request_ciphertext,
-            &parts.header.encode(),
-            parts.ephemeral,
-            ee,
-            &parts.ciphertext,
-        ) {
+        let wire_version = parts.header.wire_version();
+        let header_bytes = parts.header.encode();
+        let created_accepted = match (wire_version, self.hybrid_kem.take()) {
+            (constants::SSU2_VERSION, None) => transcript.accept_session_created(
+                &request_ciphertext,
+                &header_bytes,
+                parts.ephemeral,
+                ee,
+                &parts.ciphertext,
+            ),
+            (constants::SSU2_VERSION_HYBRID_MLKEM512, Some(HybridKemState::MlKem512(keypair))) => {
+                let Some((_, kem_frame)) = hybrid_frame_lengths(wire_version) else {
+                    return Ok((
+                        self,
+                        vec![HandshakeAction::Terminate(
+                            TerminateReason::AuthenticationFailed,
+                        )],
+                    ));
+                };
+                transcript.accept_session_created_hybrid512(
+                    &request_ciphertext,
+                    &header_bytes,
+                    parts.ephemeral,
+                    ee,
+                    &parts.ciphertext,
+                    kem_frame,
+                    &keypair.decapsulation_key,
+                )
+            }
+            (constants::SSU2_VERSION_HYBRID_MLKEM768, Some(HybridKemState::MlKem768(keypair))) => {
+                let Some((_, kem_frame)) = hybrid_frame_lengths(wire_version) else {
+                    return Ok((
+                        self,
+                        vec![HandshakeAction::Terminate(
+                            TerminateReason::AuthenticationFailed,
+                        )],
+                    ));
+                };
+                transcript.accept_session_created_hybrid768(
+                    &request_ciphertext,
+                    &header_bytes,
+                    parts.ephemeral,
+                    ee,
+                    &parts.ciphertext,
+                    kem_frame,
+                    &keypair.decapsulation_key,
+                )
+            }
+            _ => Err(Ssu2CryptoError::InvalidState),
+        };
+        let (transcript, created_payload) = match created_accepted {
             Ok(value) => value,
             Err(_) => {
                 return Ok((
@@ -907,6 +1064,8 @@ pub struct ResponderConfig {
     pub clock: ClockSkewPolicy,
     /// Local MTU constraint recorded into the established session.
     pub local_mtu: u16,
+    /// When true, SessionRequest/Created long headers `3`/`4` are admitted.
+    pub accept_hybrid: bool,
 }
 
 /// Per-handshake responder parameters supplied by the driver when a new
@@ -956,6 +1115,8 @@ pub struct Responder {
     attempts: u8,
     deadline_at_ms: u64,
     state: ResponderState,
+    hybrid_encap_key: Option<Vec<u8>>,
+    inbound_wire_version: u8,
 }
 
 impl Responder {
@@ -976,6 +1137,8 @@ impl Responder {
             attempts: 0,
             deadline_at_ms: now_ms.saturating_add(constants::HANDSHAKE_DEADLINE_MS),
             state: ResponderState::AwaitRequest,
+            hybrid_encap_key: None,
+            inbound_wire_version: constants::SSU2_VERSION,
         }
     }
 
@@ -1152,6 +1315,13 @@ impl Responder {
                 ));
             }
         }
+        let wire_version = parts.header.wire_version();
+        if wire_version != constants::SSU2_VERSION && !self.config.accept_hybrid {
+            return Ok((
+                self,
+                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+            ));
+        }
         let es = self
             .config
             .static_secret
@@ -1161,21 +1331,49 @@ impl Responder {
                     Ssu2CryptoError::AuthenticationFailed,
                 ))
             })?;
-        let transcript = Ssu2Transcript::new(Role::Responder, self.local_static_public()?);
-        let (transcript, payload) = match transcript.accept_session_request(
-            &parts.header.encode(),
-            parts.ephemeral,
-            es,
-            &parts.ciphertext,
-        ) {
-            Ok(value) => value,
-            Err(_) => {
-                return Ok((
-                    self,
-                    vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
-                ));
+        let header_bytes = parts.header.encode();
+        let transcript =
+            transcript_for_version(Role::Responder, self.local_static_public()?, wire_version)?;
+        let (transcript, payload, hybrid_encap_key) = match hybrid_frame_lengths(wire_version) {
+            Some((encap_frame, _)) => {
+                let (transcript, encap_key, payload) = match transcript
+                    .accept_session_request_hybrid(
+                        &header_bytes,
+                        parts.ephemeral,
+                        es,
+                        &parts.ciphertext,
+                        encap_frame,
+                    ) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return Ok((
+                            self,
+                            vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+                        ));
+                    }
+                };
+                (transcript, payload, Some(encap_key))
+            }
+            None => {
+                let (transcript, payload) = match transcript.accept_session_request(
+                    &header_bytes,
+                    parts.ephemeral,
+                    es,
+                    &parts.ciphertext,
+                ) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return Ok((
+                            self,
+                            vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+                        ));
+                    }
+                };
+                (transcript, payload, None)
             }
         };
+        self.inbound_wire_version = wire_version;
+        self.hybrid_encap_key = hybrid_encap_key;
         let timestamp = match require_timestamp(&payload) {
             Ok(timestamp) => timestamp,
             Err(_) => {
@@ -1218,21 +1416,55 @@ impl Responder {
             ));
         }
         let created_payload = encode_blocks(blocks).map_err(HandshakeError::Blocks)?;
-        let created_header = LongHeader::new(
+        let created_header = LongHeader::new_with_version(
             parts.header.src_conn_id(),
             params.packet_number,
             MessageType::SessionCreated,
+            wire_version,
             params.local_conn_id,
             0,
         )
         .map_err(HandshakeError::from)?;
-        let (transcript, created_ct) = transcript.seal_session_created(
-            &parts.ciphertext,
-            &created_header.encode(),
-            responder_eph_public,
-            ee,
-            &created_payload,
-        )?;
+        let created_header_bytes = created_header.encode();
+        let (transcript, created_ct) = match (wire_version, self.hybrid_encap_key.as_deref()) {
+            (constants::SSU2_VERSION, _) => transcript.seal_session_created(
+                &parts.ciphertext,
+                &created_header_bytes,
+                responder_eph_public,
+                ee,
+                &created_payload,
+            )?,
+            (constants::SSU2_VERSION_HYBRID_MLKEM512, Some(encap_key)) => {
+                let mut rng = OsRng;
+                transcript.seal_session_created_hybrid512(
+                    &parts.ciphertext,
+                    &created_header_bytes,
+                    responder_eph_public,
+                    ee,
+                    encap_key,
+                    &created_payload,
+                    &mut rng,
+                )?
+            }
+            (constants::SSU2_VERSION_HYBRID_MLKEM768, Some(encap_key)) => {
+                let mut rng = OsRng;
+                transcript.seal_session_created_hybrid768(
+                    &parts.ciphertext,
+                    &created_header_bytes,
+                    responder_eph_public,
+                    ee,
+                    encap_key,
+                    &created_payload,
+                    &mut rng,
+                )?
+            }
+            _ => {
+                return Ok((
+                    self,
+                    vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+                ));
+            }
+        };
         self.confirmed_chain_key = Some(transcript.evidence_chain_key());
         let created_key = session_created_header_key(
             &self

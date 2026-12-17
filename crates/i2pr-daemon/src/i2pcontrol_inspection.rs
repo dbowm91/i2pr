@@ -75,6 +75,13 @@ pub type PeerReconcileCounterCell = std::sync::Mutex<crate::peer_reconcile::Peer
 /// The counters are counts only: they name no peer, address, key or payload.
 pub type PeerTestCounterCell = std::sync::Mutex<crate::peer_test::PeerTestOwnerCounters>;
 
+/// The live counters of this router's three-party peer test.
+///
+/// The counters are counts only: they name no peer, hash, nonce, address,
+/// key or payload.
+pub type ThreePartyPeerTestCounterCell =
+    std::sync::Mutex<crate::peer_test_three_party::ThreePartyCounters>;
+
 /// The live counters of this router's relay-tag requests.
 ///
 /// The counters are counts only: they name no peer, address, key or tag.
@@ -312,6 +319,10 @@ pub struct InspectionHandles {
     /// composition root. The product refreshes the cell on its
     /// tick; the counters are counts only and name no peer, address or key.
     peer_test_live: Mutex<Option<Arc<PeerTestCounterCell>>>,
+    /// Live counters of this router's three-party peer test, published by
+    /// the composition root beside the I2NP peer-test cell. The counters
+    /// are counts only and name no peer, hash, nonce, address or key.
+    three_party_peer_test_live: Mutex<Option<Arc<ThreePartyPeerTestCounterCell>>>,
     /// Live counters of this router's LOCAL transit delivery consumer,
     /// published by the composition root. A LOCAL action can be
     /// produced by any peer that reaches this router's OBEP, so the
@@ -371,6 +382,7 @@ impl InspectionHandles {
             exploratory_driver_live: Mutex::new(None),
             peer_reconcile_live: Mutex::new(None),
             peer_test_live: Mutex::new(None),
+            three_party_peer_test_live: Mutex::new(None),
             transit_local_live: Mutex::new(None),
             introducer_request_live: Mutex::new(None),
             peer_pool_live: Mutex::new(None),
@@ -826,6 +838,40 @@ impl InspectionHandles {
     /// zero.
     pub fn peer_test_counters_snapshot(&self) -> Option<crate::peer_test::PeerTestOwnerCounters> {
         let cell = self.peer_test_counters()?;
+        cell.lock().ok().map(|counters| *counters)
+    }
+
+    /// Publishes the cell the three-party driver refreshes on its own
+    /// entry points, so the running router's three-party peer-test and
+    /// refusal posture is observable through the inspection seam.
+    ///
+    /// Publishing is the composition root's privilege; the cell itself
+    /// is read-only for a reader.
+    pub fn publish_three_party_peer_test_counters(&self, cell: Arc<ThreePartyPeerTestCounterCell>) {
+        if let Ok(mut slot) = self.three_party_peer_test_live.lock() {
+            *slot = Some(cell);
+        }
+    }
+
+    /// Reads the published three-party peer-test counter cell.
+    ///
+    /// A poisoned lock or an unpublished slot is a gap, never a zero.
+    pub fn three_party_peer_test_counters(&self) -> Option<Arc<ThreePartyPeerTestCounterCell>> {
+        self.three_party_peer_test_live
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    /// Reads a point-in-time snapshot of the published three-party
+    /// peer-test counters.
+    ///
+    /// An unpublished or poisoned slot is a gap, never a fabricated
+    /// zero.
+    pub fn three_party_peer_test_counters_snapshot(
+        &self,
+    ) -> Option<crate::peer_test_three_party::ThreePartyCounters> {
+        let cell = self.three_party_peer_test_counters()?;
         cell.lock().ok().map(|counters| *counters)
     }
 
@@ -3227,5 +3273,34 @@ mod tests {
             2
         );
         assert!(format!("{handles:?}").contains("version_live: true"));
+    }
+
+    #[test]
+    fn three_party_peer_test_counters_snapshot_is_a_gap_until_published() {
+        let handles = test_handles();
+        // An unpublished cell is a gap, never a fabricated zero.
+        assert!(handles.three_party_peer_test_counters_snapshot().is_none());
+        let cell = Arc::new(std::sync::Mutex::new(
+            crate::peer_test_three_party::ThreePartyCounters::default(),
+        ));
+        handles.publish_three_party_peer_test_counters(Arc::clone(&cell));
+        let snapshot = handles
+            .three_party_peer_test_counters_snapshot()
+            .expect("the published cell is readable");
+        assert_eq!(snapshot.refused_binding_mismatch, 0);
+        // The typed refusal counters increment through the shared cell.
+        if let Ok(mut counters) = cell.lock() {
+            counters.refused_binding_mismatch = 1;
+            counters.refused_charlie_unbound = 2;
+            counters.refused_charlie_record = 3;
+            counters.refused_charlie_signature = 4;
+        }
+        let snapshot = handles
+            .three_party_peer_test_counters_snapshot()
+            .expect("the updated cell is readable");
+        assert_eq!(snapshot.refused_binding_mismatch, 1);
+        assert_eq!(snapshot.refused_charlie_unbound, 2);
+        assert_eq!(snapshot.refused_charlie_record, 3);
+        assert_eq!(snapshot.refused_charlie_signature, 4);
     }
 }

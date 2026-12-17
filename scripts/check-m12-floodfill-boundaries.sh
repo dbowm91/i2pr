@@ -120,6 +120,116 @@ printf '%s\n' "$family_surface" | rg -q '^advertised = false$' \
   || fail "type 5 must stay non-advertised: common.leaseset2-family advertised = false (Plan 346 / ADR 0032)"
 }
 
+# Plan 604 / ADR 0050: public reachability (`R`) is appended only by the
+# proof-gated builder, the sealed proof is minted only in the publication
+# task, and the public dual install passes that proof through.
+function_body() {
+  awk -v name="$2" '
+    !started && index($0, "fn " name "(") { started = 1 }
+    started {
+      print
+      line = $0
+      copy = line
+      opens = gsub(/\{/, "{", copy)
+      copy = line
+      closes = gsub(/\}/, "}", copy)
+      depth += opens - closes
+      if (opens > 0) seen_open = 1
+      if (seen_open && depth == 0) exit
+    }
+  ' "$1"
+}
+
+function_signature() {
+  awk -v name="$2" '
+    !started && index($0, "fn " name "(") { started = 1 }
+    started {
+      print
+      if ($0 ~ /\)[[:space:]]*->/ || $0 ~ /\)[[:space:]]*\{/) exit
+    }
+  ' "$1"
+}
+
+check_plan604_reachability_boundaries() {
+  local r_local="$1" r_i2np="$2" r_task="$3" r_config="$4" r_self_publication="$5" r_daemon_src="$6"
+  local signature reachable_body ordinary ordinary_body validate_body forbidden_line
+  local leaks mint_count flattened
+
+  # (1) The proof-gated builder requires both the sealed proof and a class.
+  signature="$(function_signature "$r_local" build_with_published_dual_transport_reachable_bandwidth_class)"
+  if [ -z "$signature" ] \
+    || ! printf '%s\n' "$signature" | grep -Fq '&PeerTestReachabilityProof' \
+    || ! printf '%s\n' "$signature" | grep -Fq 'BandwidthClass'; then
+    fail "the reachable builder must take both the sealed peer-test proof and a bandwidth class"
+  fi
+
+  # (2) Only the proof-gated builder appends `R`; every ordinary builder and
+  # validate_options stay free of it, and validate_options still bans caller R.
+  reachable_body="$(function_body "$r_local" build_with_published_dual_transport_reachable_bandwidth_class)"
+  if ! printf '%s\n' "$reachable_body" | grep -Fq "push('R')"; then
+    fail "the reachable builder must append R beside the class"
+  fi
+  mint_count="$({ grep -oF "push('R')" "$r_local" 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  if [ "$mint_count" != "1" ]; then
+    fail "only the reachable builder may append R"
+  fi
+  for ordinary in \
+    build \
+    build_with_ssu2_address \
+    build_with_published_dual_transport_addresses \
+    build_with_published_dual_transport_bandwidth_class; do
+    ordinary_body="$(function_body "$r_local" "$ordinary")"
+    if [ -z "$ordinary_body" ]; then
+      fail "ordinary builder $ordinary must remain explicit"
+    fi
+    if printf '%s\n' "$ordinary_body" | grep -Fq "push('R')" \
+      || printf '%s\n' "$ordinary_body" | grep -Fq "'R'" \
+      || printf '%s\n' "$ordinary_body" | grep -Fq '"R"'; then
+      fail "ordinary builder $ordinary must stay free of an appended R"
+    fi
+  done
+  validate_body="$(function_body "$r_local" validate_options)"
+  if [ -z "$validate_body" ]; then
+    fail "validate_options must remain explicit"
+  fi
+  forbidden_line="$(printf '%s\n' "$validate_body" | grep -F 'for forbidden in' || true)"
+  if ! printf '%s\n' "$forbidden_line" | grep -Fq "'R'"; then
+    fail "validate_options must keep R in its forbidden capability letters"
+  fi
+  if printf '%s\n' "$validate_body" | grep -Fq "push('R')"; then
+    fail "validate_options must never append R"
+  fi
+
+  # (3) The sealed proof is minted only in the publication task.
+  leaks="$(grep -rlF 'attest_public_peer_test' "$r_daemon_src" 2>/dev/null \
+    | grep -vF '/router_info_publication_task.rs' || true)"
+  if [ -n "$leaks" ]; then
+    fail "the peer-test reachability proof mint must stay inside the publication task"
+  fi
+  if grep -qF 'attest_public_peer_test' "$r_config" \
+    || grep -qF 'attest_public_peer_test' "$r_i2np" \
+    || grep -qF 'attest_public_peer_test' "$r_self_publication"; then
+    fail "the peer-test reachability proof mint must stay inside the publication task"
+  fi
+  mint_count="$({ grep -oF 'attest_public_peer_test' "$r_task" 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  if [ "$mint_count" != "1" ]; then
+    fail "the publication task must mint the peer-test reachability proof exactly once"
+  fi
+
+  # (4) The public dual install accepts the sealed proof and passes it through.
+  if ! grep -Fq 'reachability_proof: Option<&i2pr_netdb::PeerTestReachabilityProof>' "$r_i2np"; then
+    fail "the public dual install must accept the sealed peer-test proof"
+  fi
+  flattened="$(tr -s '[:space:]' ' ' < "$r_i2np")"
+  if ! printf '%s\n' "$flattened" | grep -Fq 'build_with_published_dual_transport_reachable_bandwidth_class( published, options, ssu2, ntcp2, proof, class, )'; then
+    fail "the public dual install must pass the proof through to the reachable builder"
+  fi
+  if grep -Fq 'PeerTestReachabilityProof::' "$r_i2np" \
+    || grep -Fq 'attest_public_peer_test' "$r_i2np"; then
+    fail "the public dual install must not construct the reachability proof"
+  fi
+}
+
 # --- self-test: every corrected type-5 assertion must actually be able to fail ------------
 #
 # A guard that has never failed is a comment. This builds a fixture tree that satisfies all
@@ -341,6 +451,200 @@ TOML
     "m12 caps=f advertisement must remain false" \
     "sed -i 's/^m12_caps_f_advertised = false$/m12_caps_f_advertised = true/' support.toml"
 
+  # Plan 604: the reachability-builder and mint-site rules each fail when
+  # inverted, so the new assertions are not comments either.
+  reachability_fixture="$(mktemp -d "${TMPDIR:-/tmp}/i2pr-m12-reachability-fixture.XXXXXX")"
+  trap 'rm -rf "${selftest_root}" "${fixture}" "${reachability_fixture}"' EXIT
+
+  write_clean_reachability_fixture() {
+    local dir="$1"
+    cat > "${dir}/local.rs" <<'RS'
+impl LocalRouterInfoBuilder {
+    fn validate_options(options: &Mapping) -> Result<(), LocalRouterInfoError> {
+        if let Some(caps) = options.get("caps") {
+            for forbidden in ['f', 'B', 'R'] {
+                if caps.bytes().any(|byte| byte == forbidden as u8) {
+                    return Err(LocalRouterInfoError::InvalidMapping { context: "caps" });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn build(&self, published: Date, options: Mapping) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        self.sign_addressed_many(published, options, Vec::new())
+    }
+
+    pub fn build_with_ssu2_address(
+        &self,
+        published: Date,
+        options: Mapping,
+        address: RouterAddress,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        self.build_with_ssu2_addresses(published, options, vec![address])
+    }
+
+    pub fn build_with_published_dual_transport_addresses(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
+    }
+
+    pub fn build_with_published_dual_transport_bandwidth_class(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+        class: BandwidthClass,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        let mut tiered_caps = options.get("caps").unwrap_or("").to_owned();
+        tiered_caps.push(class.as_capability());
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
+    }
+
+    pub fn build_with_published_dual_transport_reachable_bandwidth_class(
+        &self,
+        published: Date,
+        options: Mapping,
+        ssu2: RouterAddress,
+        ntcp2: RouterAddress,
+        _proof: &PeerTestReachabilityProof,
+        class: BandwidthClass,
+    ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
+        let mut tiered_caps = options.get("caps").unwrap_or("").to_owned();
+        tiered_caps.push('R');
+        tiered_caps.push(class.as_capability());
+        self.sign_addressed_many(published, options, vec![ssu2, ntcp2])
+    }
+}
+RS
+    cat > "${dir}/router_i2np.rs" <<'RS'
+pub(crate) fn install_public_ntcp2_dual_record(
+    bundle: &RouterIdentityBundle,
+    encoded: &[u8],
+    bind_endpoint: SocketAddr,
+    external_ipv4: std::net::Ipv4Addr,
+    transport: &Ntcp2TransportIdentityMaterial,
+    now_ms: u64,
+    bandwidth: Option<&BandwidthGovernor>,
+    bandwidth_share_percent: u8,
+    reachability_proof: Option<&i2pr_netdb::PeerTestReachabilityProof>,
+) -> Result<PublicDualRecordInstall, PublicDualRecordError> {
+    let local = match (capacity_class, reachability_proof) {
+        (Some(class), Some(proof)) => (
+            builder.build_with_published_dual_transport_reachable_bandwidth_class(
+                published, options, ssu2, ntcp2, proof, class,
+            ),
+            true,
+        ),
+        (Some(class), None) => (
+            builder.build_with_published_dual_transport_bandwidth_class(
+                published, options, ssu2, ntcp2, class,
+            ),
+            false,
+        ),
+        (None, _) => (
+            builder.build_with_published_dual_transport_addresses(published, options, ssu2, ntcp2),
+            false,
+        ),
+    };
+    Ok(PublicDualRecordInstall { encoded, reachable })
+}
+RS
+    cat > "${dir}/router_info_publication_task.rs" <<'RS'
+fn publish(handle: &Handle) {
+    let reachability_proof = handle
+        .service()
+        .public_peer_test_reachability()
+        .map(|_| i2pr_netdb::PeerTestReachabilityProof::attest_public_peer_test());
+}
+RS
+    printf '// ordinary configuration names no peer-test proof\n' > "${dir}/config.rs"
+    printf '// self publication names no peer-test proof\n' > "${dir}/self_publication.rs"
+    printf '// unrelated daemon source names no peer-test proof\n' > "${dir}/other.rs"
+  }
+
+  write_clean_reachability_fixture "${reachability_fixture}"
+
+  run_reachability_gates() {
+    local dir="$1"
+    ( check_plan604_reachability_boundaries \
+        "${dir}/local.rs" \
+        "${dir}/router_i2np.rs" \
+        "${dir}/router_info_publication_task.rs" \
+        "${dir}/config.rs" \
+        "${dir}/self_publication.rs" \
+        "${dir}" ) 2>&1
+  }
+
+  if ! clean_reachability_output="$(run_reachability_gates "${reachability_fixture}")"; then
+    echo "M12 floodfill boundaries: self-test clean reachability fixture failed its own gates:" >&2
+    printf '%s\n' "${clean_reachability_output}" >&2
+    exit 1
+  fi
+
+  reachability_failures=0
+  reachability_cases=0
+  reachability_selftest_case() {
+    local label="$1" expect="$2"
+    reachability_cases=$((reachability_cases + 1))
+    local broken output rc
+    broken="$(mktemp -d "${TMPDIR:-/tmp}/i2pr-m12-reachability-broken.XXXXXX")"
+    cp -R "${reachability_fixture}/." "${broken}/"
+    ( cd "${broken}" && eval "${3}" )
+    output="$(run_reachability_gates "${broken}")" && rc=0 || rc=$?
+    rm -rf "${broken}"
+    if [[ "${M12_SELFTEST_VERBOSE:-0}" == "1" ]]; then
+      local reason
+      reason="$(printf '%s\n' "${output}" | grep -F 'M12 floodfill boundaries: ' | head -1)"
+      printf '  self-test %-38s rc=%d  %s\n' "${label}" "${rc}" "${reason:-NO GATE FIRED}"
+    fi
+    if [[ "${rc}" -eq 0 ]]; then
+      echo "self-test ${label}: MUTATED FIXTURE PASSED -- the guard does not enforce this" >&2
+      reachability_failures=$((reachability_failures + 1))
+    elif ! printf '%s\n' "${output}" | grep -Fq "${expect}"; then
+      echo "self-test ${label}: failed for the WRONG reason; expected to see:" >&2
+      echo "    ${expect}" >&2
+      echo "    actual: ${output}" >&2
+      reachability_failures=$((reachability_failures + 1))
+    fi
+  }
+
+  reachability_selftest_case "reachability-builder-signature" \
+    "reachable builder must take both the sealed peer-test proof and a bandwidth class" \
+    "sed -i 's/_proof: &PeerTestReachabilityProof,//' local.rs"
+
+  reachability_selftest_case "reachability-ordinary-builder-appends-R" \
+    "ordinary builder build_with_published_dual_transport_bandwidth_class must stay free of an appended R" \
+    "sed -i 's/unwrap_or(\"\")/unwrap_or(\"R\")/' local.rs"
+
+  reachability_selftest_case "reachability-validate-options-drops-R-ban" \
+    "validate_options must keep R in its forbidden capability letters" \
+    "sed -i \"/for forbidden in/s/'R'/'Z'/\" local.rs"
+
+  reachability_selftest_case "reachability-mint-outside-publication-task" \
+    "mint must stay inside the publication task" \
+    "printf 'fn leak() { let _ = i2pr_netdb::PeerTestReachabilityProof::attest_public_peer_test(); }\n' >> router_i2np.rs"
+
+  reachability_selftest_case "reachability-task-mint-removed" \
+    "publication task must mint the peer-test reachability proof exactly once" \
+    "sed -i 's/attest_public_peer_test/attest_something_else/' router_info_publication_task.rs"
+
+  reachability_selftest_case "reachability-install-skips-proof" \
+    "public dual install must pass the proof through to the reachable builder" \
+    "sed -i 's/ssu2, ntcp2, proof, class,/ssu2, ntcp2, local_proof, class,/' router_i2np.rs"
+
+  if [[ "${reachability_failures}" -ne 0 ]]; then
+    echo "M12 floodfill boundaries: reachability self-test caught ${reachability_failures}/${reachability_cases} weakened gates" >&2
+    exit 1
+  fi
+  echo "M12 floodfill reachability self-test: ${reachability_cases}/${reachability_cases} negative cases each failed on their own gate"
+
   if [[ "${selftest_failures}" -ne 0 ]]; then
     echo "M12 floodfill boundaries: self-test caught ${selftest_failures}/${selftest_cases} weakened gates" >&2
     exit 1
@@ -450,5 +754,13 @@ if rg -rn --glob '!ssu2_runtime.rs' --glob '!ssu2_peer_relay.rs' 'reachability\.
   echo "corroboration recording must stay inside the runtime service owner" >&2
   exit 1
 fi
+
+check_plan604_reachability_boundaries \
+  "$netdb/local.rs" \
+  "$root/crates/i2pr-daemon/src/router_i2np.rs" \
+  "$root/crates/i2pr-daemon/src/router_info_publication_task.rs" \
+  "$root/crates/i2pr-daemon/src/config.rs" \
+  "$root/crates/i2pr-daemon/src/self_publication.rs" \
+  "$root/crates/i2pr-daemon/src"
 
 echo "M12 floodfill boundaries passed"

@@ -111,6 +111,8 @@ pub enum TransitRefusalReason {
     /// No enforced bandwidth permit is held, so the share limit could not
     /// be enforced.
     NoEnforcedPermit,
+    /// The router is shutting down and no longer admits new transit work.
+    ShuttingDown,
 }
 
 impl TransitRefusalReason {
@@ -123,6 +125,7 @@ impl TransitRefusalReason {
             Self::PeerParticipationCap => "peer-participation-cap",
             Self::ShareLimitExceeded => "share-limit-exceeded",
             Self::NoEnforcedPermit => "no-enforced-permit",
+            Self::ShuttingDown => "shutting-down",
         }
     }
 }
@@ -165,6 +168,8 @@ pub struct TransitRefusalCounts {
     pub share_limit_exceeded: u64,
     /// Requests refused because no enforced permit was held.
     pub no_enforced_permit: u64,
+    /// Requests refused because shutdown stopped transit admission.
+    pub shutting_down: u64,
 }
 
 impl TransitRefusalCounts {
@@ -177,6 +182,7 @@ impl TransitRefusalCounts {
             TransitRefusalReason::PeerParticipationCap => &mut self.peer_participation_cap,
             TransitRefusalReason::ShareLimitExceeded => &mut self.share_limit_exceeded,
             TransitRefusalReason::NoEnforcedPermit => &mut self.no_enforced_permit,
+            TransitRefusalReason::ShuttingDown => &mut self.shutting_down,
         };
         *counter = counter.saturating_add(1);
     }
@@ -190,6 +196,7 @@ impl TransitRefusalCounts {
             TransitRefusalReason::PeerParticipationCap => self.peer_participation_cap,
             TransitRefusalReason::ShareLimitExceeded => self.share_limit_exceeded,
             TransitRefusalReason::NoEnforcedPermit => self.no_enforced_permit,
+            TransitRefusalReason::ShuttingDown => self.shutting_down,
         }
     }
 
@@ -201,6 +208,7 @@ impl TransitRefusalCounts {
             .saturating_add(self.peer_participation_cap)
             .saturating_add(self.share_limit_exceeded)
             .saturating_add(self.no_enforced_permit)
+            .saturating_add(self.shutting_down)
     }
 }
 
@@ -932,6 +940,16 @@ mod tests {
         );
         assert_eq!(owner.refusals.total(), 2);
         assert_eq!(owner.bytes_relayed, 0);
+    }
+
+    #[test]
+    fn the_shutdown_refusal_has_its_own_label_and_counter() {
+        assert_eq!(TransitRefusalReason::ShuttingDown.label(), "shutting-down");
+        let mut counts = TransitRefusalCounts::default();
+        counts.record(TransitRefusalReason::ShuttingDown);
+        assert_eq!(counts.shutting_down, 1);
+        assert_eq!(counts.count(TransitRefusalReason::ShuttingDown), 1);
+        assert_eq!(counts.total(), 1);
     }
 
     #[test]

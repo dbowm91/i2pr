@@ -260,7 +260,7 @@ impl Ssu2PeerRelayService {
         role: PeerTestRole,
         alice_hash: [u8; 32],
         bob_hash: [u8; 32],
-        charlie_hash: [u8; 32],
+        charlie_hash: Option<[u8; 32]>,
         alice_endpoint: Ssu2Endpoint,
         now_ms: u64,
     ) -> Result<(), i2pr_transport_ssu2::PeerTestError> {
@@ -1439,7 +1439,7 @@ mod tests {
                     PeerTestRole::Alice,
                     [0xA1; 32],
                     bob,
-                    [0xC4; 32],
+                    None,
                     observed,
                     0,
                 )
@@ -1451,7 +1451,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0xFF; 32],
-                [0xC4; 32],
+                None,
                 observed,
                 0
             ),
@@ -1526,7 +1526,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0x0B; 32],
-                [0xC4; 32],
+                None,
                 endpoint(10, 40000),
                 100,
             )
@@ -1546,7 +1546,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0x0B; 32],
-                [0xC4; 32],
+                None,
                 observed,
                 0,
             )

@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use rand_chacha::ChaCha8Rng;
 
@@ -22,6 +23,7 @@ pub(crate) struct Ssu2TransitInputs<'a> {
     pub delivery: Option<crate::router_i2np::RouterDeliveryService>,
     pub cancellation: Option<i2pr_runtime::CancellationToken>,
     pub identity: Option<&'a i2pr_crypto::RouterIdentityBundle>,
+    pub admit_new_sessions: Option<Arc<AtomicBool>>,
     pub bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     pub inspection: &'a crate::i2pcontrol_inspection::InspectionHandles,
 }
@@ -48,6 +50,7 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
         delivery,
         cancellation,
         identity,
+        admit_new_sessions,
         bootstrap,
         inspection,
     } = inputs;
@@ -75,6 +78,7 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
         delivery,
         cancellation,
         identity,
+        admit_new_sessions,
     };
     // Transit participation is a **claim** about
     // this router's place in the network, so it is admitted

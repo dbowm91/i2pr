@@ -89,8 +89,9 @@ pub use els2_transcript::{
 };
 pub use floodfill_role::{
     FloodfillAdvertisementPermit, FloodfillEligibilitySnapshot, FloodfillRoleController,
-    FloodfillRoleEffect, FloodfillRoleState, LoopbackReachabilityProof, is_qualified_ssu2_address,
-    is_qualified_ssu2_introducer_address, is_qualified_ssu2_relay_role_address,
+    FloodfillRoleEffect, FloodfillRoleState, LoopbackReachabilityProof, PeerTestReachabilityProof,
+    is_qualified_ssu2_address, is_qualified_ssu2_introducer_address,
+    is_qualified_ssu2_relay_role_address,
 };
 pub use floodfill_service::{
     FloodfillAck, FloodfillIngress, FloodfillLookupEffect, FloodfillReplyIntent, FloodfillRole,
@@ -111,6 +112,7 @@ pub use lease_set2::{
 pub use local::{
     BandwidthClass, BandwidthClassError, CONTROLLED_NET_ID, CONTROLLED_ROUTER_VERSION,
     LocalRouterInfo, LocalRouterInfoBuilder, LocalRouterInfoError, controlled_router_options,
+    is_published_ntcp2_address,
 };
 pub use lookup_action::{
     DecompressionError, LOOKUP_EXCLUDED_PEER_BUDGET, LookupAction, LookupFinalState, LookupOutcome,

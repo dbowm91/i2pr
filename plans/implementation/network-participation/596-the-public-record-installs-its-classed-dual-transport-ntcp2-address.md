@@ -1,6 +1,6 @@
 # Plan 596 — the public record installs its classed dual-transport NTCP2 address
 
-**Status:** ready. Corrective to Plan 592's High finding.
+**Status:** passed. Closure: `plans/closure/network-participation/596-status.md`. Corrective to Plan 592's High finding.
 **Subsystem:** network-participation. **Classification:** infrastructure.
 **Registered:** 2026-12-14.
 **Depends on:** Plan 590 passed (the bandwidth letter builder and the

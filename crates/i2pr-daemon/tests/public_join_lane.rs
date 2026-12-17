@@ -44,6 +44,41 @@ fn r1_preflight(config: &Config) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn membership_preflight(config: &Config) -> Result<(), &'static str> {
+    if !config.ssu2.enabled {
+        return Err("ssu2 is disabled");
+    }
+    if config.ssu2.qualification_profile != Ssu2QualificationProfile::ControlledLoopback {
+        return Err("the private-LAN profile is not the public join");
+    }
+    if !config.ssu2.public_dial {
+        return Err("public_dial is false");
+    }
+    if config.ssu2.publish_bound_address {
+        return Err("the join does not publish a bound address");
+    }
+    if config.ssu2.advertise || config.floodfill.enabled {
+        return Err("the join does not advertise or serve as floodfill");
+    }
+    if !config.ssu2.peer_pool {
+        return Err("peer_pool must be enabled");
+    }
+    if !config.reseed.enabled || !config.netdb.enabled {
+        return Err("reseed and netdb must be enabled");
+    }
+    if config.transport.ntcp2.enabled {
+        return Err("NTCP2 stays off");
+    }
+    Ok(())
+}
+
+fn membership_config(dir: &std::path::Path) -> String {
+    r1_config(dir, true, "controlled_loopback", "127.0.0.1").replace(
+        "public_bind = false",
+        "public_bind = false\npeer_pool = true",
+    )
+}
+
 fn address_is_globally_routable(address: SocketAddr) -> bool {
     let hash = Hash::from_bytes([0x71; 32]);
     let static_key = Ssu2PublicKey::new([0x72; 32]).expect("static");
@@ -172,6 +207,107 @@ fn r2_preflight_refuses_publish_without_a_globally_routable_bind() {
         private_lan.is_err(),
         "public_bind on the private-LAN profile is refused at parse, before any session"
     );
+}
+
+#[test]
+fn membership_preflight_admits_only_the_ssu2_only_join_posture() {
+    let directory = tempfile::tempdir().expect("temp");
+    let base = membership_config(directory.path());
+    let admitted = Config::parse(&base).expect("membership config parses");
+    assert_eq!(membership_preflight(&admitted), Ok(()));
+    let without_pool = Config::parse(&r1_config(
+        directory.path(),
+        true,
+        "controlled_loopback",
+        "127.0.0.1",
+    ))
+    .expect("config without pool parses");
+    assert_eq!(
+        membership_preflight(&without_pool),
+        Err("peer_pool must be enabled")
+    );
+    let ntcp2 = Config::parse(&format!(
+        "{base}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"controlled_loopback\"\nbind_address = \"127.0.0.1\"\nlisten_port = 44321\n"
+    ))
+    .expect("ntcp2 config parses");
+    assert_eq!(membership_preflight(&ntcp2), Err("NTCP2 stays off"));
+    let published = Config::parse(&base.replace(
+        "publish_bound_address = false",
+        "publish_bound_address = true",
+    ))
+    .expect("published config parses");
+    assert_eq!(
+        membership_preflight(&published),
+        Err("the join does not publish a bound address")
+    );
+}
+
+#[tokio::test]
+#[ignore = "Plan 574 public join; requires I2PR_PUBLIC_JOIN_MEMBERSHIP_CONFIG and I2PR_PUBLIC_JOIN_MEMBERSHIP_EVIDENCE"]
+async fn public_join_membership_three_facts() {
+    let config_path = env_or_fail("I2PR_PUBLIC_JOIN_MEMBERSHIP_CONFIG");
+    let evidence_path = env_or_fail("I2PR_PUBLIC_JOIN_MEMBERSHIP_EVIDENCE");
+    let text = std::fs::read_to_string(&config_path).expect("read config");
+    let config = Config::parse(&text).unwrap_or_else(|error| {
+        panic!("config refused before dial: {error}");
+    });
+    membership_preflight(&config).unwrap_or_else(|reason| panic!("refused before dial: {reason}"));
+    let evidence = std::fs::read_to_string(&evidence_path).expect("read evidence");
+    let lines: Vec<&str> = evidence.lines().collect();
+    for required in [
+        "tier=join",
+        "ignore_gate=1",
+        "session_established=1",
+        "participant_i2np=DatabaseLookup",
+        "participant_i2np_before_shutdown=1",
+        "local_caps_f=0",
+    ] {
+        assert!(
+            lines.contains(&required),
+            "membership evidence lacks {required}"
+        );
+    }
+    for key in [
+        "confirmed_address_required",
+        "self_store_required",
+        "correlated_self_lookup_required",
+        "delivery_status_required",
+        "peer_test_required",
+        "sessions_after_shutdown_required",
+    ] {
+        let expected = format!("{key}=0");
+        assert!(
+            lines.contains(&expected.as_str()),
+            "membership evidence lacks {expected}"
+        );
+    }
+    let field = |name: &str| -> Option<String> {
+        lines
+            .iter()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")).map(str::to_owned))
+    };
+    let routers: u32 = field("netdb_routers")
+        .expect("netdb_routers")
+        .parse()
+        .expect("netdb_routers integer");
+    let floodfills: u32 = field("netdb_floodfills")
+        .expect("netdb_floodfills")
+        .parse()
+        .expect("netdb_floodfills integer");
+    assert!(routers >= 50);
+    assert!(floodfills >= 5);
+    let prefix = field("peer_hash_prefix").expect("peer_hash_prefix");
+    assert_eq!(prefix.len(), 8);
+    assert!(
+        prefix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    );
+    let reply = field("lookup_reply").expect("lookup_reply");
+    assert!(matches!(
+        reply.as_str(),
+        "none" | "DatabaseStore" | "DatabaseSearchReply"
+    ));
 }
 
 #[tokio::test]

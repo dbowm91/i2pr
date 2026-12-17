@@ -606,6 +606,8 @@ pub struct Ssu2RuntimeConfig {
     pub external_ipv4: Option<std::net::Ipv4Addr>,
     /// Configured SSU2 service port (`ssu2.port`).
     pub configured_ssu2_port: u16,
+    /// Opt-in SSU2 hybrid ML-KEM handshakes (default off).
+    pub pq_hybrid_enabled: bool,
 }
 
 impl Ssu2RuntimeConfig {
@@ -877,6 +879,9 @@ pub struct Ssu2DialTarget {
     address: SocketAddr,
     responder_static: Ssu2PublicKey,
     responder_intro: IntroKey,
+    peer_mtu: u16,
+    peer_offers_mlkem512: bool,
+    peer_offers_mlkem768: bool,
 }
 
 /// Dial-target validation failure (no socket activity performed).
@@ -941,7 +946,51 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
+    }
+
+    /// Records peer `pq`/MTU hints used for hybrid handshake selection.
+    pub const fn with_peer_negotiation(
+        mut self,
+        peer_mtu: u16,
+        peer_offers_mlkem512: bool,
+        peer_offers_mlkem768: bool,
+    ) -> Self {
+        self.peer_mtu = peer_mtu;
+        self.peer_offers_mlkem512 = peer_offers_mlkem512;
+        self.peer_offers_mlkem768 = peer_offers_mlkem768;
+        self
+    }
+
+    /// Records hybrid negotiation hints from a parsed peer RouterAddress.
+    pub fn with_peer_router_address(
+        self,
+        address: &i2pr_transport_ssu2::Ssu2RouterAddress,
+    ) -> Self {
+        let peer_mtu = address
+            .mtu()
+            .unwrap_or(i2pr_transport_ssu2::constants::SSU2_MIN_MTU);
+        let pq = address.pq_capabilities();
+        self.with_peer_negotiation(peer_mtu, pq.offers_mlkem512(), pq.offers_mlkem768())
+    }
+
+    /// Returns the peer-published MTU used during hybrid negotiation.
+    pub const fn peer_mtu(self) -> u16 {
+        self.peer_mtu
+    }
+
+    fn peer_pq_capabilities(self) -> i2pr_transport_ssu2::PqCapabilities {
+        let mut schemes = Vec::new();
+        if self.peer_offers_mlkem768 {
+            schemes.push(i2pr_transport_ssu2::Ssu2PqKem::MlKem768);
+        }
+        if self.peer_offers_mlkem512 {
+            schemes.push(i2pr_transport_ssu2::Ssu2PqKem::MlKem512);
+        }
+        i2pr_transport_ssu2::PqCapabilities::from_parts(schemes, String::new())
     }
 
     /// Validates a direct dial target for an explicitly configured private-LAN
@@ -973,6 +1022,9 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
     }
 
@@ -1009,6 +1061,9 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
     }
 
@@ -4027,9 +4082,13 @@ impl Ssu2RuntimeService {
         // (`libi2pd/RouterInfo.cpp:1059`).
         let (capabilities, advertises_introducer_role) = self.capabilities_for(family)?;
         let expires_secs = expiry.as_secs();
+        let mut policy = i2pr_transport_ssu2::publication::PublicationPolicy::new(true, false);
+        if self.shared.config.pq_hybrid_enabled {
+            policy = policy.with_pq_hybrid();
+        }
         let snapshot = i2pr_transport_ssu2::publication::build_publication_snapshot(
             i2pr_transport_ssu2::publication::PublicationRequest {
-                policy: i2pr_transport_ssu2::publication::PublicationPolicy::new(true, false),
+                policy,
                 static_public: X25519PrivateKey::from_bytes(self.shared.local_static)
                     .public_bytes(),
                 intro_public: *self.shared.local_intro.as_bytes(),
@@ -4354,6 +4413,13 @@ impl Ssu2RuntimeService {
             return Err(ControlledPeerTestError::AlreadyRunning);
         }
         let now_ms = monotonic_ms(&self.shared.started_at);
+        // Alice does not yet know which Charlie Bob will choose; the
+        // signed Msg 4 binds it. Bob selected his Charlie and Charlie
+        // knows its own hash.
+        let relay_charlie_hash = match role {
+            PeerTestRole::Alice => None,
+            PeerTestRole::Bob | PeerTestRole::Charlie => Some(charlie_hash),
+        };
         self.shared
             .peer_relay
             .start_peer_test(
@@ -4361,7 +4427,7 @@ impl Ssu2RuntimeService {
                 role,
                 alice_hash,
                 bob_hash,
-                charlie_hash,
+                relay_charlie_hash,
                 alice_endpoint,
                 now_ms,
             )
@@ -5600,20 +5666,20 @@ impl Ssu2RuntimeService {
                 ),
                 None => (DialPhase::Tokenless, None),
             };
-            let config = InitiatorConfig {
-                responder_static: target.responder_static(),
-                responder_intro: target.responder_intro(),
-                expected_router_hash: target.expected_router_hash(),
-                clock: ClockSkewPolicy::handshake(),
-                local_mtu: self.shared.local_mtu,
-                // The initiator reports the address at which
-                // it sees the responder, so the responder can compare
-                // that observation with its own bound socket. The
-                // value is the dial target's address -- the address
-                // this router actually uses to reach the responder --
-                // and never a configured or published value.
-                remote_address: Ssu2Endpoint::from_socket_addr(target.address()).ok(),
-            };
+            let config = self.initiator_config_for_target(target);
+            if config.handshake_version
+                == i2pr_transport_ssu2::constants::SSU2_VERSION_HYBRID_MLKEM768
+                && !i2pr_transport_ssu2::mtu_allows_mlkem768(
+                    target.peer_mtu().min(self.shared.local_mtu),
+                    matches!(target.address().ip(), std::net::IpAddr::V6(_)),
+                )
+            {
+                tracing::info!(
+                    transition = "ssu2_hybrid_dial_refused",
+                    "refused ML-KEM-768 handshake below MTU floor"
+                );
+                return Err(Ssu2DialOutcome::Failed);
+            }
             let secrets = InitiatorSecrets {
                 static_secret,
                 ephemeral_secret: ephemeral,
@@ -6908,6 +6974,34 @@ impl Ssu2RuntimeService {
 }
 
 impl Ssu2RuntimeService {
+    fn initiator_config_for_target(&self, target: Ssu2DialTarget) -> InitiatorConfig {
+        let local_ipv6 = false;
+        let peer_ipv6 = matches!(target.address().ip(), std::net::IpAddr::V6(_));
+        let local_pq = i2pr_transport_ssu2::local_pq_capabilities(
+            self.shared.config.pq_hybrid_enabled,
+            self.shared.local_mtu,
+            local_ipv6,
+        );
+        let handshake_version = i2pr_transport_ssu2::select_handshake_version(
+            self.shared.config.pq_hybrid_enabled,
+            self.shared.local_mtu,
+            local_ipv6,
+            &local_pq,
+            target.peer_mtu(),
+            peer_ipv6,
+            &target.peer_pq_capabilities(),
+        );
+        InitiatorConfig {
+            responder_static: target.responder_static(),
+            responder_intro: target.responder_intro(),
+            expected_router_hash: target.expected_router_hash(),
+            clock: ClockSkewPolicy::handshake(),
+            local_mtu: self.shared.local_mtu,
+            remote_address: Ssu2Endpoint::from_socket_addr(target.address()).ok(),
+            handshake_version,
+        }
+    }
+
     fn responder_config(&self) -> ResponderConfig {
         // The responder no longer publishes its own bound
         // address. The specification's Address block carries the
@@ -6922,6 +7016,7 @@ impl Ssu2RuntimeService {
             expected_peer_hash: None,
             clock: ClockSkewPolicy::handshake(),
             local_mtu: self.shared.local_mtu,
+            accept_hybrid: self.shared.config.pq_hybrid_enabled,
         }
     }
 
@@ -8908,16 +9003,7 @@ impl Ssu2RuntimeService {
             let packet_number = random_u32_nonzero().ok()?;
             let mut padding = [0_u8; 16];
             fill_random(&mut padding).ok()?;
-            let config = InitiatorConfig {
-                responder_static: entry.target.responder_static(),
-                responder_intro: entry.target.responder_intro(),
-                expected_router_hash: entry.target.expected_router_hash(),
-                clock: ClockSkewPolicy::handshake(),
-                local_mtu: self.shared.local_mtu,
-                // The same observation as the direct dial
-                // path, built from the same dial target.
-                remote_address: Ssu2Endpoint::from_socket_addr(entry.target.address()).ok(),
-            };
+            let config = self.initiator_config_for_target(entry.target);
             // The map key (local connection ID) is stable across the
             // fallback so in-flight responses still route.
             let local_conn_id = key;
@@ -9495,14 +9581,29 @@ impl ProductionPeerTestError {
     }
 }
 
+/// Opaque proof that the router holds fresh peer-test evidence for its
+/// declared public endpoint.
+///
+/// Constructible only inside the runtime, only by
+/// [`Ssu2RuntimeService::public_peer_test_reachability`]. The token
+/// carries no address, key, nonce or signature, and `Debug` prints no
+/// state.
+#[derive(Clone, Copy, Debug)]
+pub struct Ssu2PeerTestReachability {
+    _sealed: (),
+}
+
 impl Ssu2RuntimeService {
     /// Starts one production peer-test entry in the caller's role.
     ///
     /// The bindings are enforced, not advisory: the role's own hash must be
-    /// this router's, and an Alice test may only attest an endpoint this router
-    /// is actually bound to. Unlike the controlled path there is **no loopback
-    /// requirement**: production peers are not loopback, and the endpoint is
-    /// compared with the bound socket rather than with a lab assumption.
+    /// this router's, Bob and Charlie must carry Charlie's hash, and Alice
+    /// must carry none because the signed Msg 4 binds the Charlie Bob
+    /// selected. An Alice test may attest an endpoint this router is bound to
+    /// or the operator's declared external endpoint. Unlike the controlled
+    /// path there is **no loopback requirement**: production peers are not
+    /// loopback, and the endpoint is compared with the bound socket or the
+    /// declared external endpoint rather than with a lab assumption.
     #[allow(clippy::too_many_arguments)]
     pub fn start_peer_test(
         &self,
@@ -9510,7 +9611,7 @@ impl Ssu2RuntimeService {
         role: PeerTestRole,
         alice_hash: [u8; 32],
         bob_hash: [u8; 32],
-        charlie_hash: [u8; 32],
+        charlie_hash: Option<[u8; 32]>,
         alice_endpoint: Ssu2Endpoint,
     ) -> Result<(), ProductionPeerTestError> {
         if !self.shared.config.peer_test {
@@ -9524,21 +9625,30 @@ impl Ssu2RuntimeService {
         }
         let local_hash = *self.shared.local_peer.hash().as_bytes();
         let role_binds = match role {
-            PeerTestRole::Alice => alice_hash == local_hash,
-            PeerTestRole::Bob => bob_hash == local_hash,
-            PeerTestRole::Charlie => charlie_hash == local_hash,
+            PeerTestRole::Alice => alice_hash == local_hash && charlie_hash.is_none(),
+            PeerTestRole::Bob => bob_hash == local_hash && charlie_hash.is_some(),
+            PeerTestRole::Charlie => charlie_hash == Some(local_hash),
         };
         if !role_binds {
             return Err(ProductionPeerTestError::BindingMismatch);
         }
         if matches!(role, PeerTestRole::Alice) {
-            let bound = self
-                .shared
-                .sockets
-                .lock()
-                .map_err(|_| ProductionPeerTestError::Unavailable)?;
             let endpoint = alice_endpoint.socket_addr();
-            if Some(endpoint) != bound.v4 && Some(endpoint) != bound.v6 {
+            let bound_matches = {
+                let bound = self
+                    .shared
+                    .sockets
+                    .lock()
+                    .map_err(|_| ProductionPeerTestError::Unavailable)?;
+                Some(endpoint) == bound.v4 || Some(endpoint) == bound.v6
+            };
+            // Alice may attest the socket she is bound to or the operator's
+            // declared external endpoint; a confirming exchange reports the
+            // address the helper actually observes, and only that declared
+            // host can carry the public reachability letter.
+            let declared_matches =
+                self.declared_external_peer_test_endpoint() == Some(alice_endpoint);
+            if !bound_matches && !declared_matches {
                 return Err(ProductionPeerTestError::BindingMismatch);
             }
         }
@@ -9874,6 +9984,48 @@ impl Ssu2RuntimeService {
     pub fn declared_external_peer_test_endpoint(&self) -> Option<Ssu2Endpoint> {
         let address = self.shared.config.external_ipv4?;
         Ssu2Endpoint::new(IpAddr::V4(address), self.shared.config.configured_ssu2_port).ok()
+    }
+
+    /// Returns the evidence that gates the public reachability letter.
+    ///
+    /// The proof is present only when the router is not shut down, the SSU2
+    /// peer test is enabled, a globally routable `ssu2.external_ipv4` and a
+    /// nonzero `ssu2.port` name the declared endpoint, a peer test
+    /// confirmed exactly that endpoint, and the reachability snapshot after
+    /// expiry polling is fresh, `Reachable`, IPv4, and supported by class 3
+    /// (`peer-test-result`). A contradicting observation keeps the snapshot
+    /// out of `Reachable`, so no contradiction can carry the proof.
+    ///
+    /// This is the one constructor of [`Ssu2PeerTestReachability`]. It reads
+    /// the runtime's own state and grants nothing from configuration or from a
+    /// caller-supplied capability.
+    pub fn public_peer_test_reachability(&self) -> Option<Ssu2PeerTestReachability> {
+        if self.shared.shutdown.is_cancelled() || !self.shared.config.peer_test {
+            return None;
+        }
+        let external = self.shared.config.external_ipv4?;
+        if !address_is_globally_routable(IpAddr::V4(external)) {
+            return None;
+        }
+        if self.shared.config.configured_ssu2_port == 0 {
+            return None;
+        }
+        let declared = self.declared_external_peer_test_endpoint()?;
+        let now = self.service_now();
+        let mut state = self.shared.state.lock().ok()?;
+        if state.confirmed_external != Some(declared) {
+            return None;
+        }
+        state.reachability.poll_expiry(now);
+        let snapshot = state.reachability.snapshot(now);
+        if snapshot.state != ReachabilityState::Reachable
+            || snapshot.expires_at <= now
+            || snapshot.family != AddressFamily::Ipv4
+            || !snapshot.supporting_classes.contains(3)
+        {
+            return None;
+        }
+        Some(Ssu2PeerTestReachability { _sealed: () })
     }
 
     /// The peer-test-confirmed external address, if one is installed.
@@ -12619,5 +12771,280 @@ mod tests {
             family: AddressFamily::Ipv4,
         });
         assert!(service.confirmed_external_address().is_none());
+    }
+
+    fn public_gate_service(
+        external: Option<Ipv4Addr>,
+        peer_test: bool,
+        configured_ssu2_port: u16,
+        observation_ttl: Duration,
+    ) -> Ssu2RuntimeService {
+        let keys = make_path_keys();
+        let config = Ssu2RuntimeConfig {
+            peer_test,
+            explicit_bind_corroboration: true,
+            external_ipv4: external,
+            configured_ssu2_port,
+            reachability: Ssu2RuntimeReachability { observation_ttl },
+            ..Ssu2RuntimeConfig::default()
+        };
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        service.qualification_override_bound_v4(SocketAddr::from(([127, 0, 0, 1], 17_654)));
+        service
+    }
+
+    fn record_public_gate_evidence(service: &Ssu2RuntimeService, external: Ipv4Addr) {
+        let declared = endpoint(IpAddr::V4(external), 17_654);
+        let now = service.service_now();
+        let mut state = service.shared.state.lock().expect("state");
+        let family = AddressFamily::Ipv4;
+        state
+            .reachability
+            .record(ReachabilitySignal::LocalConfiguredBind { family }, now);
+        state.reachability.record(
+            ReachabilitySignal::AuthenticatedPeerObservedExternalAddress { family },
+            now,
+        );
+        state.reachability.record(
+            ReachabilitySignal::PeerTestResult {
+                family,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now,
+        );
+        state.confirmed_external = Some(declared);
+    }
+
+    #[test]
+    fn start_peer_test_role_and_endpoint_bindings() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 17_654));
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let service = service_with_declared_external(bind, external);
+        service.shared.sockets.lock().expect("sockets").v4 = Some(bind);
+        let local = service.local_router_hash();
+        let bob = [0xB0; 32];
+        let charlie = [0xC0; 32];
+        let declared = endpoint(IpAddr::V4(external), 17_654);
+        let bound = endpoint(IpAddr::V4(Ipv4Addr::LOCALHOST), 17_654);
+        let foreign = endpoint(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)), 17_654);
+        assert!(matches!(
+            service.start_peer_test(
+                701,
+                PeerTestRole::Alice,
+                local,
+                bob,
+                Some(charlie),
+                declared
+            ),
+            Err(ProductionPeerTestError::BindingMismatch)
+        ));
+        service
+            .start_peer_test(702, PeerTestRole::Alice, local, bob, None, declared)
+            .expect("the declared external endpoint is accepted");
+        service
+            .start_peer_test(703, PeerTestRole::Alice, local, bob, None, bound)
+            .expect("the bound endpoint is accepted");
+        assert!(matches!(
+            service.start_peer_test(704, PeerTestRole::Alice, local, bob, None, foreign),
+            Err(ProductionPeerTestError::BindingMismatch)
+        ));
+        assert!(!service.owns_peer_test(704));
+        assert!(matches!(
+            service.start_peer_test(705, PeerTestRole::Bob, local, local, None, declared),
+            Err(ProductionPeerTestError::BindingMismatch)
+        ));
+        service
+            .start_peer_test(
+                706,
+                PeerTestRole::Bob,
+                local,
+                local,
+                Some(charlie),
+                declared,
+            )
+            .expect("Bob requires the selected Charlie");
+        assert!(matches!(
+            service.start_peer_test(707, PeerTestRole::Charlie, local, bob, None, declared),
+            Err(ProductionPeerTestError::BindingMismatch)
+        ));
+        assert!(matches!(
+            service.start_peer_test(
+                708,
+                PeerTestRole::Charlie,
+                local,
+                bob,
+                Some(charlie),
+                declared
+            ),
+            Err(ProductionPeerTestError::BindingMismatch)
+        ));
+        service
+            .start_peer_test(
+                709,
+                PeerTestRole::Charlie,
+                local,
+                bob,
+                Some(local),
+                declared,
+            )
+            .expect("Charlie requires its own hash");
+    }
+
+    #[test]
+    fn public_peer_test_reachability_positive_gate_and_shutdown() {
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let service = public_gate_service(
+            Some(external),
+            true,
+            17_654,
+            i2pr_transport::DEFAULT_OBSERVATION_TTL,
+        );
+        assert!(service.public_peer_test_reachability().is_none());
+        let declared = endpoint(IpAddr::V4(external), 17_654);
+        let bound = endpoint(IpAddr::V4(Ipv4Addr::LOCALHOST), 17_654);
+        service
+            .note_explicit_bind_for_controlled_qualification()
+            .expect("explicit bind records");
+        assert_eq!(
+            service.note_observed_external_address(bound),
+            ReachabilityState::CandidateReachable
+        );
+        assert!(service.public_peer_test_reachability().is_none());
+        assert_eq!(
+            service.note_peer_test_outcome(PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed: declared,
+                evidence_peers: 2,
+            }),
+            ReachabilityState::Reachable
+        );
+        assert_eq!(
+            service.confirmed_external_address(),
+            Some(IpAddr::V4(external))
+        );
+        assert!(
+            service.public_peer_test_reachability().is_some(),
+            "fresh reachable class-3 evidence for the declared endpoint"
+        );
+        service.shutdown();
+        assert!(
+            service.public_peer_test_reachability().is_none(),
+            "shutdown withdraws the evidence"
+        );
+    }
+
+    #[test]
+    fn public_peer_test_reachability_refuses_every_missing_condition() {
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let other = Ipv4Addr::new(1, 2, 3, 4);
+        let ttl = i2pr_transport::DEFAULT_OBSERVATION_TTL;
+
+        let peer_test_off = public_gate_service(Some(external), false, 17_654, ttl);
+        record_public_gate_evidence(&peer_test_off, external);
+        assert!(
+            peer_test_off.public_peer_test_reachability().is_none(),
+            "peer_test off refuses the gate"
+        );
+
+        let no_external = public_gate_service(None, true, 17_654, ttl);
+        record_public_gate_evidence(&no_external, external);
+        assert!(
+            no_external.public_peer_test_reachability().is_none(),
+            "a missing declared external refuses the gate"
+        );
+
+        let private = Ipv4Addr::new(192, 168, 1, 20);
+        let lan_external = public_gate_service(Some(private), true, 17_654, ttl);
+        record_public_gate_evidence(&lan_external, private);
+        assert!(
+            lan_external.public_peer_test_reachability().is_none(),
+            "a non-routable declared external refuses the gate"
+        );
+
+        let no_port = public_gate_service(Some(external), true, 0, ttl);
+        record_public_gate_evidence(&no_port, external);
+        assert!(
+            no_port.public_peer_test_reachability().is_none(),
+            "a zero configured port refuses the gate"
+        );
+
+        let mismatched = public_gate_service(Some(external), true, 17_654, ttl);
+        record_public_gate_evidence(&mismatched, other);
+        assert!(
+            mismatched.public_peer_test_reachability().is_none(),
+            "a different confirmed external refuses the gate"
+        );
+
+        let candidate = public_gate_service(Some(external), true, 17_654, ttl);
+        {
+            let declared = endpoint(IpAddr::V4(external), 17_654);
+            let now = candidate.service_now();
+            let mut state = candidate.shared.state.lock().expect("state");
+            let family = AddressFamily::Ipv4;
+            state
+                .reachability
+                .record(ReachabilitySignal::LocalConfiguredBind { family }, now);
+            state.reachability.record(
+                ReachabilitySignal::AuthenticatedPeerObservedExternalAddress { family },
+                now,
+            );
+            state.confirmed_external = Some(declared);
+        }
+        assert_eq!(
+            candidate.reachability_evidence().state,
+            ReachabilityState::CandidateReachable
+        );
+        assert!(
+            candidate.public_peer_test_reachability().is_none(),
+            "candidate reachable refuses the gate"
+        );
+
+        let no_class_three = public_gate_service(Some(external), true, 17_654, ttl);
+        {
+            let declared = endpoint(IpAddr::V4(external), 17_654);
+            let now = no_class_three.service_now();
+            let mut state = no_class_three.shared.state.lock().expect("state");
+            let family = AddressFamily::Ipv4;
+            state
+                .reachability
+                .record(ReachabilitySignal::LocalConfiguredBind { family }, now);
+            state.reachability.record(
+                ReachabilitySignal::AuthenticatedPeerObservedExternalAddress { family },
+                now,
+            );
+            state
+                .reachability
+                .record(ReachabilitySignal::ValidatedPath { family }, now);
+            state.confirmed_external = Some(declared);
+        }
+        let evidence = no_class_three.reachability_evidence();
+        assert_eq!(evidence.state, ReachabilityState::Reachable);
+        assert!(!evidence.supporting_classes.contains(3));
+        assert!(
+            no_class_three.public_peer_test_reachability().is_none(),
+            "reachable without class 3 refuses the gate"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn public_peer_test_reachability_withdraws_stale_evidence() {
+        let external = Ipv4Addr::new(8, 8, 8, 8);
+        let service = public_gate_service(Some(external), true, 17_654, Duration::from_millis(100));
+        record_public_gate_evidence(&service, external);
+        assert!(service.public_peer_test_reachability().is_some());
+        tokio::time::advance(Duration::from_millis(101)).await;
+        assert!(
+            service.public_peer_test_reachability().is_none(),
+            "stale evidence withdraws the gate"
+        );
     }
 }

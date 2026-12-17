@@ -31,11 +31,17 @@
 //! canonical decode in `router_i2np` supplies every body. The owner
 //! uses the outer owner's real cancellation token, never a fresh
 //! token per dispatch.
+//!
+//! Graceful shutdown closes new-build admission through the shared lifecycle
+//! flag while established tunnels keep their existing cancellation and
+//! retirement semantics. Each transit log line's `tier` names its ingress
+//! transport family.
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use i2pr_proto::TunnelDataMessage;
@@ -76,6 +82,19 @@ impl TransitIngressTransport {
             Self::Unspecified => "unspecified",
             Self::Ntcp2 => "ntcp2",
             Self::Ssu2 => "ssu2",
+        }
+    }
+
+    /// Returns the tier label naming this ingress transport family.
+    ///
+    /// The tier never claims NTCP2 for SSU2 or unspecified ingress. An
+    /// unspecified transport uses the neutral `transit` tier, and the
+    /// `transport=` field stays authoritative.
+    pub const fn tier(self) -> &'static str {
+        match self {
+            Self::Unspecified => "transit",
+            Self::Ntcp2 => "ntcp2-transit",
+            Self::Ssu2 => "ssu2-transit",
         }
     }
 }
@@ -667,6 +686,10 @@ pub struct TransitLiveOwner<R> {
     /// The operator-opted participation posture the transit path
     /// is admitted against.
     participation: TransitParticipationBinding,
+    /// Shared lifecycle admission flag. Graceful shutdown clears it so a new
+    /// transit build is refused before any registration is allocated;
+    /// established tunnel data keeps the existing cancellation path.
+    admit_new_sessions: Arc<AtomicBool>,
 }
 
 impl<R: TryCryptoRng + Send> fmt::Debug for TransitLiveOwner<R> {
@@ -679,6 +702,10 @@ impl<R: TryCryptoRng + Send> fmt::Debug for TransitLiveOwner<R> {
             .field("creator_gateways", &self.creator_gateways.len())
             .field("has_local_sink", &self.local_sink.is_some())
             .field("participation", &self.participation)
+            .field(
+                "admit_new_sessions",
+                &self.admit_new_sessions.load(Ordering::Acquire),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -706,6 +733,7 @@ where
             creator_gateways: CreatorFacts::new(),
             local_sink: None,
             participation: TransitParticipationBinding::disabled(),
+            admit_new_sessions: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -725,6 +753,17 @@ where
         gate.enable(service);
         self.owner.gate = gate;
         self.participation = participation;
+    }
+
+    /// Installs the shared lifecycle admission flag.
+    ///
+    /// The production composition passes the service lifecycle controller's
+    /// `admit_new_sessions_flag()`: graceful shutdown clears that flag before
+    /// publishing the lifecycle command, so the next build dispatch observes
+    /// the stop without waiting for a pump tick. Tests that do not own a
+    /// lifecycle keep the default always-admit flag from [`Self::new_disabled`].
+    pub fn install_admission_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.admit_new_sessions = flag;
     }
 
     /// Returns the participation posture the transit path is admitted
@@ -1048,7 +1087,7 @@ where
         let evidence = TransitBuildEvidence::from_dispatch(&dispatch, delivery);
         if evidence.rejected {
             tracing::info!(
-                tier = "ntcp2-transit",
+                tier = ingress.transport.tier(),
                 direction = "inbound",
                 transport = ingress.transport.log_field(),
                 build_accepted = 0_u8,
@@ -1066,7 +1105,7 @@ where
 
     fn log_inbound_build_accepted(peer: &PeerId, transport: TransitIngressTransport) {
         tracing::info!(
-            tier = "ntcp2-transit",
+            tier = transport.tier(),
             direction = "inbound",
             transport = transport.log_field(),
             build_accepted = 1_u8,
@@ -1081,7 +1120,7 @@ where
         reason: TransitRefusalReason,
     ) {
         tracing::info!(
-            tier = "ntcp2-transit",
+            tier = transport.tier(),
             direction = "inbound",
             transport = transport.log_field(),
             build_accepted = 0_u8,
@@ -1093,7 +1132,7 @@ where
 
     fn log_inbound_tunnel_data_forwarded(peer: &PeerId, transport: TransitIngressTransport) {
         tracing::info!(
-            tier = "ntcp2-transit",
+            tier = transport.tier(),
             direction = "inbound",
             transport = transport.log_field(),
             tunnel_data_forwarded = 1_u8,
@@ -1250,6 +1289,16 @@ where
         peer: &PeerId,
         now_seconds: u64,
     ) -> Option<TransitRefusalReason> {
+        // Graceful shutdown closes new-build admission immediately through
+        // the shared lifecycle flag. Established tunnel data never reaches
+        // this check, so it keeps the existing cancellation and retirement
+        // semantics until the outer token is cancelled.
+        if !self.admit_new_sessions.load(Ordering::Acquire) {
+            self.participation
+                .owner_mut()
+                .record_refusal(TransitRefusalReason::ShuttingDown);
+            return Some(TransitRefusalReason::ShuttingDown);
+        }
         if !self.participation.revalidate() {
             let reason = self
                 .participation
@@ -1803,6 +1852,28 @@ mod transit_inbound_observation_tests {
 
     #[test]
     fn transit_inbound_transport_labels_map_ntcp2_and_unspecified() {
+        assert_eq!(TransitIngressTransport::Ntcp2.log_field(), "ntcp2");
+        assert_eq!(TransitIngressTransport::Ssu2.log_field(), "ssu2");
+        assert_eq!(
+            TransitIngressTransport::Unspecified.log_field(),
+            "unspecified"
+        );
+    }
+
+    #[test]
+    fn transit_inbound_tier_labels_name_the_ingress_transport() {
+        assert_eq!(TransitIngressTransport::Ntcp2.tier(), "ntcp2-transit");
+        assert_eq!(TransitIngressTransport::Ssu2.tier(), "ssu2-transit");
+        assert_eq!(TransitIngressTransport::Unspecified.tier(), "transit");
+        assert_ne!(
+            TransitIngressTransport::Ssu2.tier(),
+            TransitIngressTransport::Ntcp2.tier()
+        );
+        assert_ne!(
+            TransitIngressTransport::Unspecified.tier(),
+            TransitIngressTransport::Ntcp2.tier()
+        );
+        // The transport field stays authoritative and unchanged.
         assert_eq!(TransitIngressTransport::Ntcp2.log_field(), "ntcp2");
         assert_eq!(TransitIngressTransport::Ssu2.log_field(), "ssu2");
         assert_eq!(

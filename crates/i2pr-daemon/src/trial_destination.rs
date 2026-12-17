@@ -793,14 +793,21 @@ impl TrialDestinationRunner {
                     tracing::info!(store_type, "recovered database store");
                 }
                 let key = database_store_destination(&envelope);
-                if store_type == Some("leaseset")
-                    && self.probe_lookup_id.is_some()
-                    && key == self.probe_remote
-                {
+                if classic_leaseset_completes_probe(
+                    store_type,
+                    key,
+                    self.probe_lookup_id.is_some(),
+                    self.probe_lookup_completed,
+                    self.probe_remote,
+                ) {
                     tracing::info!(
                         store_type = "leaseset",
                         "indexer lookup matched a classic leaseset"
                     );
+                    if let (Some(lookup_id), Some(destination)) = (self.probe_lookup_id, key) {
+                        self.finish_probe_classic_ingest(lookup_id, destination)
+                            .await;
+                    }
                 }
                 if store_type == Some("leaseset2") {
                     if let TrialPhase::LookingUp { lookup_id } = self.phase
@@ -867,6 +874,18 @@ impl TrialDestinationRunner {
             coord.ingest_tunnel_lease_store(lookup_id, envelope, now_secs)
         };
         if matches!(ingest, Ok(LeaseStoreIngestOutcome::Completed { .. })) {
+            self.probe_lookup_completed = true;
+        }
+    }
+
+    async fn finish_probe_classic_ingest(&mut self, lookup_id: u64, destination: DestinationHash) {
+        let completed = {
+            let mut coord = self.destination_coordinator.lock().await;
+            coord
+                .complete_classic_lease_lookup(lookup_id, destination)
+                .is_ok()
+        };
+        if completed {
             self.probe_lookup_completed = true;
         }
     }
@@ -1564,10 +1583,25 @@ fn recovered_store_type(envelope: &I2npMessage) -> Option<&'static str> {
     })
 }
 
+fn classic_leaseset_completes_probe(
+    store_type: Option<&str>,
+    key: Option<DestinationHash>,
+    probe_lookup_active: bool,
+    probe_lookup_completed: bool,
+    probe_remote: Option<DestinationHash>,
+) -> bool {
+    store_type == Some("leaseset")
+        && probe_lookup_active
+        && !probe_lookup_completed
+        && key.is_some()
+        && key == probe_remote
+}
+
 /// Destination named by a LeaseSet2 or a classic LeaseSet.
 ///
-/// A classic LeaseSet identifies the destination. It does not carry an
-/// ECIES lease, so the stream lookup stays open until a LeaseSet2 arrives.
+/// A classic LeaseSet identifies the destination and completes a matching
+/// pending lookup. It carries no ECIES lease and is not installed in the
+/// LeaseSet2 cache, so no stream can open from it.
 fn database_store_destination(envelope: &I2npMessage) -> Option<DestinationHash> {
     let I2npBody::DatabaseStore(message) = envelope.body() else {
         return None;
@@ -1921,5 +1955,116 @@ mod tests {
             RouterInfoStoreConfig::default(),
         );
         assert!(coord.note_direct_transport_attempt().is_err());
+    }
+
+    #[test]
+    fn classic_leaseset_completes_only_the_matching_active_probe_lookup() {
+        let remote =
+            i2pr_netdb::DestinationHash::from_hash(i2pr_proto::Hash::from_bytes([0x11; 32]));
+        let other =
+            i2pr_netdb::DestinationHash::from_hash(i2pr_proto::Hash::from_bytes([0x22; 32]));
+        assert!(super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            Some(remote),
+            true,
+            false,
+            Some(remote),
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            Some(other),
+            true,
+            false,
+            Some(remote),
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset2"),
+            Some(remote),
+            true,
+            false,
+            Some(remote),
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            Some(remote),
+            true,
+            true,
+            Some(remote),
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            Some(remote),
+            false,
+            false,
+            Some(remote),
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            Some(remote),
+            true,
+            false,
+            None,
+        ));
+        assert!(!super::classic_leaseset_completes_probe(
+            Some("leaseset"),
+            None,
+            true,
+            false,
+            Some(remote),
+        ));
+    }
+
+    #[test]
+    fn classic_leaseset_envelope_reports_its_destination() {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_proto::{
+            CryptoKeyType, DatabaseStoreData, DatabaseStoreMessage, Date, Destination, Hash,
+            I2npBody, I2npMessage, Lease, LeaseSet, PublicKey, SignatureValue,
+        };
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let mut rng = ChaCha8Rng::seed_from_u64(0x587);
+        let signer = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let destination =
+            Destination::new(signer.identity().key_and_cert().clone()).expect("destination");
+        let expected =
+            i2pr_netdb::DestinationHash::from_hash(destination.hash().expect("destination hash"));
+        let encryption = PublicKey::new(CryptoKeyType::ElGamal, vec![0x55; 256]).expect("key");
+        let signing = destination.signing_key().clone();
+        let lease = Lease::new(
+            Hash::from_bytes([0x22; 32]),
+            7,
+            Date::from_millis(2_000_000),
+        );
+        let unsigned = LeaseSet::new(
+            destination.clone(),
+            encryption.clone(),
+            signing.clone(),
+            vec![lease.clone()],
+            SignatureValue::new(signing.key_type(), vec![0u8; 64]).expect("signature"),
+        )
+        .expect("unsigned leaseset");
+        let signature = signer
+            .signing_key()
+            .sign(unsigned.signed_bytes())
+            .expect("sign");
+        let classic = LeaseSet::new(destination, encryption, signing, vec![lease], signature)
+            .expect("leaseset");
+        let store = DatabaseStoreMessage {
+            key: Hash::from_bytes(*expected.as_bytes()),
+            reply_token: 0,
+            reply_tunnel_id: None,
+            reply_gateway: None,
+            data: DatabaseStoreData::LeaseSet(Box::new(classic)),
+        };
+        let envelope = I2npMessage::new_standard(
+            0x587,
+            Date::from_millis(1_000_000),
+            I2npBody::DatabaseStore(Box::new(store)),
+        )
+        .expect("envelope");
+        assert_eq!(super::recovered_store_type(&envelope), Some("leaseset"));
+        assert_eq!(super::database_store_destination(&envelope), Some(expected));
     }
 }

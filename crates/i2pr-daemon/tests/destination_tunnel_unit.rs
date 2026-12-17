@@ -449,6 +449,36 @@ fn lease_store_ingest_completes_and_caches_record() {
 }
 
 #[test]
+fn classic_leaseset_completes_the_pending_lookup_without_caching_a_lease() {
+    let mut coord = coordinator();
+    let floodfill = router_bundle(0xD018);
+    bootstrap_floodfill(&mut coord, &floodfill, NOW_MS);
+    let identity = destination_identity(0xD019);
+    let target = identity.id().as_netdb_key();
+    let (request_id, _action) = begin_lookup(&mut coord, target);
+    assert_eq!(coord.counters().pending_lookups, 1);
+    assert_eq!(coord.counters().retained_paths, 1);
+    let error = coord
+        .complete_classic_lease_lookup(request_id, destination_hash(0x99))
+        .expect_err("wrong destination must be rejected");
+    assert!(matches!(error, DestinationTunnelError::LookupEngine(_)));
+    assert_eq!(coord.counters().mismatched_rejected, 1);
+    assert_eq!(coord.counters().pending_lookups, 1);
+    assert_eq!(coord.counters().retained_paths, 1);
+    coord
+        .complete_classic_lease_lookup(request_id, target)
+        .expect("matching classic leaseset completes the lookup");
+    assert_eq!(coord.counters().pending_lookups, 0);
+    assert_eq!(coord.counters().retained_paths, 0);
+    assert_eq!(coord.counters().lookups_succeeded, 0);
+    assert!(coord.remote_lease_summary(&target).is_none());
+    let error = coord
+        .complete_classic_lease_lookup(request_id, target)
+        .expect_err("completed lookup is unknown");
+    assert_eq!(error, DestinationTunnelError::UnknownLookup);
+}
+
+#[test]
 fn mismatched_store_key_does_not_complete_lookup() {
     let mut coord = coordinator();
     let floodfill = router_bundle(0xD020);

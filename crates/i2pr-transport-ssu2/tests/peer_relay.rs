@@ -555,7 +555,7 @@ fn peer_test_msg4_traverses_session_and_invalid_inputs_are_bounded() {
             PeerTestRole::Alice,
             ALICE_HASH,
             BOB_HASH,
-            CHARLIE_HASH,
+            None,
             observed,
             NOW_MS,
         )
@@ -846,7 +846,7 @@ fn reachability_consumes_typed_outcomes_conservatively() {
             PeerTestRole::Alice,
             ALICE_HASH,
             BOB_HASH,
-            CHARLIE_HASH,
+            None,
             observed,
             NOW_MS,
         )

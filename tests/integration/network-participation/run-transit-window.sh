@@ -67,11 +67,10 @@ POST_LOAD_MESSAGE="netdb baseline captured after cache reload and reseed"
 GROWTH_MESSAGE="new floodfill RouterInfo stored after post-load baseline"
 ACCEPT_MESSAGE="unsolicited transit build accepted"
 FORWARD_MESSAGE="unsolicited transit tunnel data forwarded"
-# The publication tick's classed dual-transport install. A run whose log
-# never carries it published a classless record, so Plan 592 section 4.2
-# cannot be claimed from that run: the letter is derived from the
-# enforced rates, and this line is the only observation of the record
-# that actually carries it.
+# The publication tick's dual-transport install. Plan 596 section 4.6:
+# the letter is derived from the enforced rates, so only an install line
+# logged before shutdown whose branch is classed is a classed
+# observation. A line without branch=classed is never counted as one.
 INSTALL_MESSAGE="public_ntcp2_address_installed"
 POSTURE_REFUSAL_MESSAGE="the validated peer set is empty"
 NO_OWNER_MESSAGE="the transit data-plane owner was not installed"
@@ -230,16 +229,42 @@ shutdown_lineno() {
   if [ -n "$line" ]; then echo "$line"; else echo 0; fi
 }
 
+# Prints the line number of the first NTCP2 dual-transport install
+# line for one branch before shutdown starts, or nothing. The branch
+# token is matched exactly, so branch=classless never answers a request
+# for classed, and a line printed after the signal belongs to a record
+# the window did not publish.
+install_branch_lineno() {
+  awk -v message="$INSTALL_MESSAGE" -v limit="$3" -v branch="branch=$2" '
+    limit > 0 && NR >= limit { next }
+    index($0, message) == 0 { next }
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i == branch) { print NR; exit }
+      }
+    }
+  ' "$1"
+}
+
 # Prints the line number of the first classed NTCP2 dual-transport
 # install before shutdown starts, or nothing. The install runs inside
 # each publication tick, so its first occurrence is normally before the
-# gate; a line printed after the signal belongs to a record the window
-# did not publish, and is not counted.
+# gate; a post-shutdown line is not counted.
 install_lineno() {
-  awk -v message="$INSTALL_MESSAGE" -v limit="$2" '
-    limit > 0 && NR >= limit { next }
-    index($0, message) == 0 { next }
-    { print NR; exit }
+  install_branch_lineno "$1" classed "$2"
+}
+
+# Prints one field's value from a numbered log line, or nothing.
+field_on_line() {
+  awk -v line="$2" -v name="$3" '
+    NR == line {
+      for (i = 1; i <= NF; i++) {
+        if (index($i, name "=") == 1) {
+          print substr($i, length(name) + 2)
+          exit
+        }
+      }
+    }
   ' "$1"
 }
 
@@ -515,6 +540,9 @@ blocked_out() {
   local name="$1"
   local accepted="$2"
   local prefix="$3"
+  local install_branch="${INSTALL_BRANCH:-absent}"
+  local install_class="${INSTALL_CLASS:-}"
+  local class_install="${CLASS_INSTALL:-0}"
   local letter
   letter="$(class_letter "$BOTTLENECK_KIB" "$BANDWIDTH_SHARE_PERCENT")"
   printf 'blocked=%s\n' "$name"
@@ -523,20 +551,22 @@ blocked_out() {
   printf 'transport=ntcp2\n'
   printf 'window=after-integration\n'
   printf 'integration_gate=1\n'
-  # Plan 595 section 2: the letter is recorded only beside the
-  # observed classed install, and the install's failure stays with
-  # its own corrective, so a store window that published a
-  # classless record carries no letter at all.
+  # Plan 596 section 4.6: the letter is recorded only beside an
+  # observed classed install. A classless install stays classless and
+  # carries neither the class-install bit nor a class letter.
   if [ "$GATE_POLICY" = "store-independent" ]; then
     print_store_gate
   fi
-  if [ "$GATE_POLICY" = "floodfill-growth" ] \
-    || [ "$CLASS_INSTALL" -eq 1 ]; then
+  if [ "$class_install" -eq 1 ]; then
     printf 'bandwidth_letter=%s\n' "$letter"
   fi
   printf 'bandwidth_bottleneck_kib=%s\n' "$BOTTLENECK_KIB"
   printf 'bandwidth_share_percent=%s\n' "$BANDWIDTH_SHARE_PERCENT"
-  printf 'public_ntcp2_class_install=%s\n' "$CLASS_INSTALL"
+  printf 'public_ntcp2_install_branch=%s\n' "$install_branch"
+  if [ "$install_branch" = classed ] && [ -n "$install_class" ]; then
+    printf 'public_ntcp2_install_class=%s\n' "$install_class"
+  fi
+  printf 'public_ntcp2_class_install=%s\n' "$class_install"
   printf 'peer_scope=%s\n' "$(peer_scope)"
   printf 'participation_default=0\n'
   printf 'local_caps_f=0\n'
@@ -629,12 +659,22 @@ summarize() {
   fi
   shutdown="$(shutdown_lineno "$clean")"
 
-  # Plan 592 section 4.2 is about the record the run publishes. The
-  # letter is derived from the enforced rates, so the install line is
-  # what makes it an observation rather than a derivation.
+  # Plan 596 section 4.6: the letter is derived from the enforced
+  # rates, and only an install line logged before shutdown whose branch
+  # is classed makes a classed observation. A classless line is
+  # accepted as classless and never sets the class-install bit.
   CLASS_INSTALL=0
-  if [ -n "$(install_lineno "$clean" "$shutdown")" ]; then
+  INSTALL_BRANCH=absent
+  INSTALL_CLASS=""
+  local classed_install classless_install
+  classed_install="$(install_lineno "$clean" "$shutdown")"
+  classless_install="$(install_branch_lineno "$clean" classless "$shutdown")"
+  if [ -n "$classed_install" ]; then
     CLASS_INSTALL=1
+    INSTALL_BRANCH=classed
+    INSTALL_CLASS="$(field_on_line "$clean" "$classed_install" class_letter)"
+  elif [ -n "$classless_install" ]; then
+    INSTALL_BRANCH=classless
   fi
 
   local accept creator forward
@@ -667,16 +707,18 @@ summarize() {
     print_store_gate
   fi
   printf 'window=after-integration\n'
-  # Plan 595 section 13: a letter appears only with the observed
-  # classed install. A store window whose publication tick never
-  # installed the classed record published a classless record, and
-  # its rates imply no letter the run can claim.
-  if [ "$GATE_POLICY" = "floodfill-growth" ] \
-    || [ "$CLASS_INSTALL" -eq 1 ]; then
+  # Plan 596 section 4.6: a letter appears only with an observed
+  # classed install. A classless install is accepted as classless,
+  # never sets the class-install bit, and never carries a letter.
+  if [ "$CLASS_INSTALL" -eq 1 ]; then
     printf 'bandwidth_letter=%s\n' "$letter"
   fi
   printf 'bandwidth_bottleneck_kib=%s\n' "$BOTTLENECK_KIB"
   printf 'bandwidth_share_percent=%s\n' "$BANDWIDTH_SHARE_PERCENT"
+  printf 'public_ntcp2_install_branch=%s\n' "$INSTALL_BRANCH"
+  if [ "$INSTALL_BRANCH" = classed ] && [ -n "$INSTALL_CLASS" ]; then
+    printf 'public_ntcp2_install_class=%s\n' "$INSTALL_CLASS"
+  fi
   printf 'public_ntcp2_class_install=%s\n' "$CLASS_INSTALL"
   printf 'participation_default=0\n'
   printf 'local_caps_f=0\n'
@@ -922,7 +964,7 @@ write_logs() {
 2026-12-12T00:05:00.000000Z  INFO i2pr_daemon::bootstrap: new floodfill RouterInfo stored after post-load baseline floodfill_prefix=aaaa0001 new_floodfills=1 baseline_excluded=1
 2026-12-12T00:06:00.000000Z  INFO i2pr_daemon::bootstrap: new floodfill RouterInfo stored after post-load baseline floodfill_prefix=aaaa0002 new_floodfills=2 baseline_excluded=1
 2026-12-12T00:07:00.000000Z  INFO i2pr_daemon::bootstrap: new floodfill RouterInfo stored after post-load baseline floodfill_prefix=aaaa0003 new_floodfills=3 baseline_excluded=1
-2026-12-12T00:19:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed"
+2026-12-12T00:19:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed" branch="classed" class_letter="N"
 2026-12-12T00:20:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit build accepted tier="ntcp2-transit" direction="inbound" transport="ntcp2" build_accepted=1 peer_hash_prefix=258303d4
 2026-12-12T00:20:20.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit tunnel data forwarded tier="ntcp2-transit" direction="inbound" transport="ntcp2" tunnel_data_forwarded=1 peer_hash_prefix=258303d4
 2026-12-12T00:40:00.000000Z  INFO i2pr_daemon: netdb store count at shutdown integration_store_count=1041
@@ -982,7 +1024,7 @@ write_store_logs() {
     else
       printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=47\n' "$(store_stamp 1620)"
     fi
-    printf '2026-12-13T01:05:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed"\n'
+    printf '2026-12-13T01:05:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed" branch="classed" class_letter="N"\n'
     printf '2026-12-13T01:10:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit build accepted tier="ntcp2-transit" direction="inbound" transport="ntcp2" build_accepted=1 peer_hash_prefix=258303d4\n'
     printf '2026-12-13T01:11:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit tunnel data forwarded tier="ntcp2-transit" direction="inbound" transport="ntcp2" tunnel_data_forwarded=1 peer_hash_prefix=258303d4\n'
     printf '2026-12-13T01:30:00.000000Z  INFO i2pr_daemon: netdb store count at shutdown integration_store_count=1201\n'
@@ -1058,12 +1100,33 @@ self_test() {
     || fail "self-test: the window must be after integration"
   printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=1' \
     || fail "self-test: the classed install must be recorded"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_branch=classed' \
+    || fail "self-test: the classed branch must be recorded"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_class=N' \
+    || fail "self-test: the installed class letter must be recorded"
+
+  # Plan 596 section 4.6: a classless install line is accepted as
+  # classless, never sets the class-install bit, and carries neither a
+  # class letter nor a bandwidth letter.
+  sed 's/branch="classed" class_letter="N"/branch="classless"/' \
+    "$dir/pass.log" >"$dir/classless-install.log"
+  out="$(must_pass "a classless install" "$dir/classless-install.log")"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_branch=classless' \
+    || fail "self-test: a classless install must record its branch"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=0' \
+    || fail "self-test: a classless install must not set the class-install bit"
+  if printf '%s\n' "$out" | grep -q '^public_ntcp2_install_class='; then
+    fail "self-test: a classless install must not carry a class letter"
+  fi
+  if printf '%s\n' "$out" | grep -q '^bandwidth_letter='; then
+    fail "self-test: a classless install must not carry a bandwidth letter"
+  fi
 
   # An install printed only inside the retirement allowance belongs to a
   # record the window did not publish, so it is not counted. The bound is
   # the shutdown marker, exactly as it is for an accept.
   grep -v "$INSTALL_MESSAGE" "$dir/pass.log" \
-    | awk -v late='2026-12-12T00:39:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed"' '
+    | awk -v late='2026-12-12T00:39:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed" branch="classed" class_letter="N"' '
         $0 == "router shutdown cleanly" {
           print "2026-12-12T00:39:00.000000Z  INFO i2pr_runtime: during graceful shutdown transport_sessions=1"
           print late
@@ -1073,6 +1136,14 @@ self_test() {
   out="$(must_pass "an install after the signal" "$dir/install-late.log")"
   printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=0' \
     || fail "self-test: an install after the signal must not be counted"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_branch=absent' \
+    || fail "self-test: a post-signal install must leave the branch absent"
+  if printf '%s\n' "$out" | grep -q '^public_ntcp2_install_class='; then
+    fail "self-test: a post-signal install must not carry a class letter"
+  fi
+  if printf '%s\n' "$out" | grep -q '^bandwidth_letter='; then
+    fail "self-test: a post-signal install must not carry a bandwidth letter"
+  fi
 
   # A quiet hour is a blocked result, not a pass and not a crash.
   grep -v "$ACCEPT_MESSAGE" "$dir/pass.log" | grep -v "$FORWARD_MESSAGE" \
@@ -1178,6 +1249,25 @@ self_test() {
   fi
   printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=0' \
     || fail "self-test: the classless store window must record the missing install"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_branch=absent' \
+    || fail "self-test: a store window without an install line must record absent"
+
+  # Plan 596 section 4.6: an explicit classless install line stays
+  # classless and carries no class or bandwidth letter.
+  sed 's/branch="classed" class_letter="N"/branch="classless"/' \
+    "$dir/store-pass.log" >"$dir/store-classless-install.log"
+  out="$(must_pass "a store gate with a classless install" \
+    "$dir/store-classless-install.log")"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_branch=classless' \
+    || fail "self-test: a store classless install must record its branch"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_class_install=0' \
+    || fail "self-test: a store classless install must not set the class-install bit"
+  if printf '%s\n' "$out" | grep -q '^public_ntcp2_install_class='; then
+    fail "self-test: a store classless install must not carry a class letter"
+  fi
+  if printf '%s\n' "$out" | grep -q '^bandwidth_letter='; then
+    fail "self-test: a store classless install must not carry a bandwidth letter"
+  fi
 
   # Plan 595 section 8: a store window that accepts and forwards
   # nothing is its own blocked name, and the blocked file still

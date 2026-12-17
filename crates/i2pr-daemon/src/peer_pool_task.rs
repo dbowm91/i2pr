@@ -55,6 +55,9 @@ pub struct PeerPoolTask {
     pub public_dial: bool,
     /// NTCP2 lookup-registration ceiling shared with the authenticated link owner.
     pub ntcp2_lookup_capacity: usize,
+    /// Whether the process enabled NTCP2. With NTCP2 off, participant I2NP
+    /// uses the established SSU2 session rather than waiting for an NTCP2 dial.
+    pub ntcp2_enabled: bool,
     /// The live counter cell the composition publishes into the
     /// inspection plane.
     pub counters_cell: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell>,
@@ -92,6 +95,7 @@ pub async fn run_peer_pool_task(
         qualification_profile,
         public_dial,
         ntcp2_lookup_capacity,
+        ntcp2_enabled,
         counters_cell,
         admit_new_sessions,
     } = task;
@@ -177,6 +181,7 @@ pub async fn run_peer_pool_task(
                                     peer,
                                     public_dial,
                                     ntcp2_lookup_capacity,
+                                    ntcp2_enabled,
                                 );
                             }
                             PeerPoolDialOutcome::Established
@@ -229,6 +234,7 @@ pub(crate) fn spawn_ssu2_peer_pool(
     children: &i2pr_runtime::ChildScope,
     admit_new_sessions: Arc<AtomicBool>,
     ntcp2_lookup_capacity: usize,
+    ntcp2_enabled: bool,
 ) -> Result<(), i2pr_runtime::ServiceResult> {
     if ssu2_config.peer_pool {
         let peer_pool_counters: Arc<crate::i2pcontrol_inspection::PeerPoolCounterCell> = Arc::new(
@@ -244,6 +250,7 @@ pub(crate) fn spawn_ssu2_peer_pool(
             qualification_profile: ssu2_config.qualification_profile,
             public_dial: ssu2_config.public_dial,
             ntcp2_lookup_capacity,
+            ntcp2_enabled,
             counters_cell: peer_pool_counters,
             admit_new_sessions,
         };

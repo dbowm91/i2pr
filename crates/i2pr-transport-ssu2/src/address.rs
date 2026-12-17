@@ -255,6 +255,77 @@ impl PqCapabilities {
             .iter()
             .any(|scheme| matches!(scheme, Ssu2PqKem::MlKem512 | Ssu2PqKem::MlKem768))
     }
+
+    /// Returns whether ML-KEM-512 (`pq` scheme `3`) is listed.
+    pub fn offers_mlkem512(&self) -> bool {
+        self.schemes
+            .iter()
+            .any(|scheme| matches!(scheme, Ssu2PqKem::MlKem512))
+    }
+
+    /// Returns whether ML-KEM-768 (`pq` scheme `4`) is listed.
+    pub fn offers_mlkem768(&self) -> bool {
+        self.schemes
+            .iter()
+            .any(|scheme| matches!(scheme, Ssu2PqKem::MlKem768))
+    }
+}
+
+/// Returns whether `mtu` can carry a version-4 hybrid handshake on `ipv6`.
+pub const fn mtu_allows_mlkem768(mtu: u16, ipv6: bool) -> bool {
+    if ipv6 {
+        mtu >= constants::MIN_MLKEM768_MTU_IPV6
+    } else {
+        mtu >= constants::MIN_MLKEM768_MTU_IPV4
+    }
+}
+
+/// Local `pq` wire advertised when hybrid publication is opted in.
+pub fn pq_wire_for_mtu(mtu: u16, ipv6: bool) -> &'static str {
+    if mtu_allows_mlkem768(mtu, ipv6) {
+        "4,3"
+    } else {
+        "3"
+    }
+}
+
+/// Selects the long-header handshake version (`2`, `3`, or `4`).
+#[allow(clippy::too_many_arguments)]
+pub fn select_handshake_version(
+    hybrid_enabled: bool,
+    local_mtu: u16,
+    local_ipv6: bool,
+    local_pq: &PqCapabilities,
+    peer_mtu: u16,
+    peer_ipv6: bool,
+    peer_pq: &PqCapabilities,
+) -> u8 {
+    if !hybrid_enabled {
+        return constants::SSU2_VERSION;
+    }
+    let local_768 = mtu_allows_mlkem768(local_mtu, local_ipv6) && local_pq.offers_mlkem768();
+    let peer_768 = mtu_allows_mlkem768(peer_mtu, peer_ipv6) && peer_pq.offers_mlkem768();
+    if local_768 && peer_768 {
+        return constants::SSU2_VERSION_HYBRID_MLKEM768;
+    }
+    if local_pq.offers_mlkem512() && peer_pq.offers_mlkem512() {
+        return constants::SSU2_VERSION_HYBRID_MLKEM512;
+    }
+    constants::SSU2_VERSION
+}
+
+/// Builds local publication `pq` capabilities from opt-in policy and MTU.
+pub fn local_pq_capabilities(hybrid_enabled: bool, mtu: u16, ipv6: bool) -> PqCapabilities {
+    if !hybrid_enabled {
+        return PqCapabilities::empty();
+    }
+    let wire = pq_wire_for_mtu(mtu, ipv6);
+    let schemes = if wire.contains('4') {
+        vec![Ssu2PqKem::MlKem768, Ssu2PqKem::MlKem512]
+    } else {
+        vec![Ssu2PqKem::MlKem512]
+    };
+    PqCapabilities::from_parts(schemes, wire.to_owned())
 }
 
 /// A validated SSU2 static X25519 public key, with redacted diagnostics.
@@ -2016,5 +2087,54 @@ mod tests {
         // a re-derived wire form. Confirms the round-trip is purely
         // diagnostic and never re-encodes the parsed schemes.
         assert_ne!(parsed.pq_capabilities().as_wire(), value.as_wire());
+    }
+
+    #[test]
+    fn select_handshake_version_prefers_768_when_mtu_allows() {
+        let local = local_pq_capabilities(true, 1500, false);
+        let peer = PqCapabilities::from_parts(
+            vec![Ssu2PqKem::MlKem768, Ssu2PqKem::MlKem512],
+            "4,3".to_owned(),
+        );
+        assert_eq!(
+            select_handshake_version(true, 1500, false, &local, 1500, false, &peer),
+            constants::SSU2_VERSION_HYBRID_MLKEM768
+        );
+    }
+
+    #[test]
+    fn select_handshake_version_falls_back_to_512_on_low_mtu() {
+        let local = local_pq_capabilities(true, 1280, false);
+        let peer = PqCapabilities::from_parts(
+            vec![Ssu2PqKem::MlKem768, Ssu2PqKem::MlKem512],
+            "4,3".to_owned(),
+        );
+        assert_eq!(
+            select_handshake_version(true, 1280, false, &local, 1280, false, &peer),
+            constants::SSU2_VERSION_HYBRID_MLKEM512
+        );
+    }
+
+    #[test]
+    fn select_handshake_version_classical_when_opt_in_off() {
+        let peer = PqCapabilities::from_parts(
+            vec![Ssu2PqKem::MlKem768, Ssu2PqKem::MlKem512],
+            "4,3".to_owned(),
+        );
+        let local = PqCapabilities::empty();
+        assert_eq!(
+            select_handshake_version(false, 1500, false, &local, 1500, false, &peer),
+            constants::SSU2_VERSION
+        );
+    }
+
+    #[test]
+    fn select_handshake_version_ignores_unknown_pq_schemes() {
+        let peer = PqCapabilities::from_parts(vec![Ssu2PqKem::Unknown(5)], "5".to_owned());
+        let local = local_pq_capabilities(true, 1500, false);
+        assert_eq!(
+            select_handshake_version(true, 1500, false, &local, 1500, false, &peer),
+            constants::SSU2_VERSION
+        );
     }
 }

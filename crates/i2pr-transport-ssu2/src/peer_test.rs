@@ -528,7 +528,10 @@ struct PeerTestEntry {
     state: PeerTestState,
     alice_hash: [u8; 32],
     bob_hash: [u8; 32],
-    charlie_hash: [u8; 32],
+    /// Charlie's hash: `None` for Alice until the signed Msg 4
+    /// names the Charlie Bob selected; `Some` for Bob and Charlie at
+    /// start.
+    charlie_hash: Option<[u8; 32]>,
     /// The endpoint under test (Alice's claimed external address).
     alice_endpoint: Ssu2Endpoint,
     /// First authenticated observed endpoint (for mismatch detection).
@@ -640,12 +643,24 @@ impl PeerTestTable {
         role: PeerTestRole,
         alice_hash: [u8; 32],
         bob_hash: [u8; 32],
-        charlie_hash: [u8; 32],
+        charlie_hash: Option<[u8; 32]>,
         alice_endpoint: Ssu2Endpoint,
         now_ms: u64,
     ) -> Result<(), PeerTestError> {
         if nonce == 0 {
             return Err(PeerTestError::DuplicateNonce);
+        }
+        // Alice does not know which Charlie Bob will choose: the signed
+        // Msg 4 binds it. Bob has already picked one and Charlie knows
+        // its own hash, so both require it at start.
+        match role {
+            PeerTestRole::Alice if charlie_hash.is_some() => {
+                return Err(PeerTestError::WrongRole);
+            }
+            PeerTestRole::Bob | PeerTestRole::Charlie if charlie_hash.is_none() => {
+                return Err(PeerTestError::WrongRole);
+            }
+            _ => {}
         }
         self.expire_locked(now_ms);
         if self.entries.contains_key(&nonce) {
@@ -770,11 +785,25 @@ impl PeerTestTable {
             return Err(PeerTestError::WrongRole);
         }
         // Sender gate: the datagram sender must be the expected peer
-        // for this transition.
+        // for this transition. Alice's Msg 4 arrives from Bob and names
+        // the Charlie Bob selected; her Msgs 5/7 must match the hash
+        // that signed Msg 4 bound, so none can match before it.
         let expected_sender: &[u8; 32] = match (entry.role, block.message()) {
             (PeerTestRole::Alice, 4) => &entry.bob_hash,
-            (PeerTestRole::Alice, 5 | 7) => &entry.charlie_hash,
-            (PeerTestRole::Bob, 3) => &entry.charlie_hash,
+            (PeerTestRole::Alice, 5 | 7) => match entry.charlie_hash.as_ref() {
+                Some(charlie_hash) => charlie_hash,
+                None => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+            },
+            (PeerTestRole::Bob, 3) => match entry.charlie_hash.as_ref() {
+                Some(charlie_hash) => charlie_hash,
+                None => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+            },
             (PeerTestRole::Charlie, 6) => &entry.alice_hash,
             _ => {
                 self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
@@ -828,6 +857,28 @@ impl PeerTestTable {
                     }
                     _ => {}
                 })?;
+        }
+        // Charlie-binding gate: Alice learns the helper's identity from
+        // the signed Msg 4 alone, and only after freshness and signature
+        // verification. The hash must name a third peer, and a later
+        // Msg 4 naming another Charlie is refused.
+        if matches!((entry.role, block.message()), (PeerTestRole::Alice, 4)) {
+            let Some(charlie_hash) = block.router_hash().copied() else {
+                self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                return Err(PeerTestError::WrongRole);
+            };
+            if charlie_hash == entry.alice_hash || charlie_hash == entry.bob_hash {
+                self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                return Err(PeerTestError::WrongRole);
+            }
+            match entry.charlie_hash {
+                Some(bound) if bound != charlie_hash => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+                Some(_) => {}
+                None => entry.charlie_hash = Some(charlie_hash),
+            }
         }
         // Status-code gate: non-zero codes are explicit refusals, never
         // confirmations.
@@ -1206,6 +1257,322 @@ mod tests {
         assert_eq!(short.len(), preimage.len() - 32);
     }
 
+    fn msg4_with_hash(
+        nonce: u32,
+        timestamp: u32,
+        endpoint: Ssu2Endpoint,
+        router_hash: Option<[u8; 32]>,
+    ) -> PeerTestBlock {
+        PeerTestBlock::new(
+            4,
+            0,
+            router_hash,
+            2,
+            nonce,
+            timestamp,
+            endpoint,
+            sign_charlie_msg(4, nonce, timestamp, endpoint),
+        )
+        .expect("msg4")
+    }
+
+    #[test]
+    fn start_requires_charlie_only_for_bob_and_charlie() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        assert_eq!(
+            table.start(
+                701,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.start(
+                702,
+                PeerTestRole::Bob,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.start(
+                703,
+                PeerTestRole::Charlie,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert!(table.is_empty());
+        table
+            .start(
+                704,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("Alice starts without a Charlie");
+        table
+            .start(
+                705,
+                PeerTestRole::Bob,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            )
+            .expect("Bob starts with his selected Charlie");
+        table
+            .start(
+                706,
+                PeerTestRole::Charlie,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            )
+            .expect("Charlie starts with its own hash");
+        assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn alice_msg4_binds_charlie_and_refuses_missing_or_foreign_hash() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                711,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+
+        fn ingest_m4(
+            table: &mut PeerTestTable,
+            block: &PeerTestBlock,
+        ) -> Result<Option<PeerTestOutcome>, PeerTestError> {
+            table.ingest(
+                block,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                block.signature(),
+                1000,
+                100,
+            )
+        }
+
+        assert!(
+            PeerTestBlock::new(
+                4,
+                0,
+                None,
+                2,
+                711,
+                1000,
+                observed,
+                sign_charlie_msg(4, 711, 1000, observed),
+            )
+            .is_err(),
+            "a Msg 4 without a router hash cannot even be constructed"
+        );
+        let self_hash = msg4_with_hash(711, 1000, observed, Some(ALICE_HASH));
+        assert_eq!(
+            ingest_m4(&mut table, &self_hash),
+            Err(PeerTestError::WrongRole)
+        );
+        let bob_hash = msg4_with_hash(711, 1000, observed, Some(BOB_HASH));
+        assert_eq!(
+            ingest_m4(&mut table, &bob_hash),
+            Err(PeerTestError::WrongRole)
+        );
+        let valid = msg4(711, 1000, observed);
+        assert_eq!(ingest_m4(&mut table, &valid), Ok(None));
+        assert_eq!(
+            table.entries.get(&711).and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH)
+        );
+        let different = msg4_with_hash(711, 1000, observed, Some([0xD5; 32]));
+        assert_eq!(
+            ingest_m4(&mut table, &different),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.entries.get(&711).and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH),
+            "a later Msg 4 cannot rebind another Charlie"
+        );
+        // A bound entry still refuses a Msg 4 naming another helper, even
+        // while it is awaiting the first Msg 4 (defense in depth).
+        let mut rebound = PeerTestTable::new();
+        rebound
+            .start(
+                712,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        rebound.entries.get_mut(&712).expect("entry").charlie_hash = Some(CHARLIE_HASH);
+        let other = msg4_with_hash(712, 1000, observed, Some([0xD5; 32]));
+        assert_eq!(
+            ingest_m4(&mut rebound, &other),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            rebound
+                .entries
+                .get(&712)
+                .and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH)
+        );
+    }
+
+    #[test]
+    fn alice_msg5_and_msg7_sender_gate_uses_the_bound_charlie() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                721,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        let m5 = msg5(721, 1001, observed, true);
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Err(PeerTestError::WrongRole),
+            "no helper answer matches before Msg 4 binds one"
+        );
+        assert_eq!(
+            table.entries.get(&721).and_then(|entry| entry.charlie_hash),
+            None
+        );
+        let m4 = msg4(721, 1000, observed);
+        assert_eq!(
+            table.ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                100,
+            ),
+            Ok(None)
+        );
+        let other = [0xD5; 32];
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &other,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Err(PeerTestError::SenderMismatch)
+        );
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Ok(None)
+        );
+        let m7 = msg7(721, 1002, observed, true);
+        assert_eq!(
+            table.ingest(
+                &m7,
+                &other,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m7.signature(),
+                1002,
+                300,
+            ),
+            Err(PeerTestError::SenderMismatch)
+        );
+        let outcome = table
+            .ingest(
+                &m7,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m7.signature(),
+                1002,
+                300,
+            )
+            .expect("m7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
+            PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed,
+                evidence_peers: 2,
+            }
+        );
+    }
+
     #[test]
     fn alice_full_trajectory_confirms_direct() {
         let mut table = PeerTestTable::new();
@@ -1216,7 +1583,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1285,7 +1652,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1350,7 +1717,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 first,
                 0,
             )
@@ -1396,7 +1763,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1503,7 +1870,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1571,7 +1938,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 first,
                 0,
             )
@@ -1582,7 +1949,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 second,
                 0,
             )
@@ -1682,7 +2049,7 @@ mod tests {
                     PeerTestRole::Alice,
                     ALICE_HASH,
                     peer,
-                    CHARLIE_HASH,
+                    None,
                     observed,
                     0,
                 )
@@ -1697,7 +2064,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 peer,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0
             ),
@@ -1712,7 +2079,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1723,7 +2090,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1734,7 +2101,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0
             ),
@@ -1752,7 +2119,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1763,7 +2130,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1787,7 +2154,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1831,7 +2198,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1857,7 +2224,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1899,15 +2266,7 @@ mod tests {
         .expect("v6 bob");
         let mut table = PeerTestTable::new();
         table
-            .start(
-                601,
-                PeerTestRole::Alice,
-                ALICE_HASH,
-                BOB_HASH,
-                CHARLIE_HASH,
-                v6,
-                0,
-            )
+            .start(601, PeerTestRole::Alice, ALICE_HASH, BOB_HASH, None, v6, 0)
             .expect("start");
         let m4 = PeerTestBlock::new(
             4,
