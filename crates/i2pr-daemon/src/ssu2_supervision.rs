@@ -622,6 +622,7 @@ pub(crate) struct RouterOnlyOwner {
 
 /// One inbound queue owner for the normal daemon. The group product wraps
 /// the same SSU2 handle; it never starts another transport or receiver.
+#[allow(clippy::large_enum_variant)] // `RouterOnlyOwner` is large; `Groups` is boxed.
 pub(crate) enum NormalSsu2Owner {
     Router(RouterOnlyOwner),
     Groups(Box<crate::service_product::ServiceProduct>),

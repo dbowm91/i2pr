@@ -212,13 +212,11 @@ async fn capture_plan575_session_record(
 ) -> Option<Vec<u8>> {
     let started = std::time::Instant::now();
     while started.elapsed() < deadline {
-        if let Some(service) = inspection.ssu2_runtime_service() {
-            if let Some(encoded) = service.installed_local_router_info() {
-                if ssu2_host(&encoded).as_deref() == Some(EXTERNAL_HOST.to_string().as_str()) {
+        if let Some(service) = inspection.ssu2_runtime_service()
+            && let Some(encoded) = service.installed_local_router_info()
+                && ssu2_host(&encoded).as_deref() == Some(EXTERNAL_HOST.to_string().as_str()) {
                     return Some(encoded);
                 }
-            }
-        }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     None

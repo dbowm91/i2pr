@@ -215,6 +215,7 @@ pub async fn run_peer_pool_task(
 /// no task and generates no handshake traffic. The task is spawned under
 /// the service's own child scope, so it is owned, cancelled and joined
 /// with the service.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_ssu2_peer_pool(
     ssu2_config: &crate::config::Ssu2Config,
     inspection: &crate::i2pcontrol_inspection::InspectionHandles,

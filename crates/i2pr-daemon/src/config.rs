@@ -3495,8 +3495,7 @@ fn normalize_addressbook(
         });
     }
     if let Some(timeout) = raw.lookup_timeout_secs
-        && (timeout < i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS
-            || timeout > i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS)
+        && !(i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS..=i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS).contains(&timeout)
     {
         return Err(ConfigError::Semantic {
             field: "addressbook.lookup_timeout_secs",
@@ -3998,7 +3997,7 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
                 reason: "cannot be set under the private_lan_qualification profile",
             });
         }
-        if bind_ipv4.is_some_and(|bind| i2pr_runtime::is_globally_routable_unicast(bind)) {
+        if bind_ipv4.is_some_and(i2pr_runtime::is_globally_routable_unicast) {
             return Err(ConfigError::Semantic {
                 field: "ssu2.external_ipv4",
                 reason: "cannot be set when the SSU2 bind is already a globally routable address",

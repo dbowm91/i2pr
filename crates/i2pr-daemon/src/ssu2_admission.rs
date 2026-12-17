@@ -193,7 +193,7 @@ pub fn admit_ntcp2_dial_targets(
         let Some(record) = store.get(hash) else {
             continue;
         };
-        match admit_ntcp2_dial_target(&record, true) {
+        match admit_ntcp2_dial_target(record, true) {
             Ok(()) => admitted.push(*hash),
             Err(reason) => skips.record(reason),
         }

@@ -626,10 +626,12 @@ impl SessionCreated {
         }
     }
 
+    /// Whether this `SessionCreated` carries the hybrid KEM ciphertext section.
     pub const fn is_hybrid(&self) -> bool {
         self.encrypted_kem_ciphertext.is_some()
     }
 
+    /// ML-KEM-768 ciphertext bytes when this frame is hybrid; `None` for classical.
     pub fn encrypted_kem_ciphertext(&self) -> Option<&[u8]> {
         self.encrypted_kem_ciphertext.as_deref()
     }

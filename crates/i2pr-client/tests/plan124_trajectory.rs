@@ -561,7 +561,7 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         0,
         APPLICATION_PAYLOAD,
         NOW_MS,
-        Some(build_signed_ls2(&identity_a, A_SEED)),
+        Some(build_signed_ls2(identity_a, A_SEED)),
     )
     .expect("request");
     let plan = compose_outbound_delivery(

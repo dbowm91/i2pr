@@ -262,6 +262,7 @@ struct PairedSession {
 
 /// Retained outbound handshake, classical or hybrid.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // Hybrid variant holds ML-KEM state; classical stays stack-allocated.
 enum PendingSender {
     Classical(BoundNewSessionSender),
     Hybrid(HybridBoundNewSessionSender),
@@ -289,6 +290,7 @@ impl PendingSender {
 
 /// Retained inbound responder, classical or hybrid.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // Hybrid variant holds ML-KEM state; classical stays stack-allocated.
 enum ResponderState {
     Classical(NewSessionResponder),
     Hybrid(HybridNewSessionResponder),

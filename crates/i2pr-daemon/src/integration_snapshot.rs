@@ -32,6 +32,11 @@ impl PostLoadBaseline {
         self.hashes.len()
     }
 
+    /// Returns whether the baseline recorded no router hashes.
+    pub fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+
     /// Returns whether one router hash was present at the post-load snapshot.
     pub fn contains(&self, hash: &RouterHash) -> bool {
         self.hashes.contains(hash.as_bytes())

@@ -12177,8 +12177,10 @@ mod tests {
 
     fn service_bound_to(bind: SocketAddr, peer_test: bool) -> (Ssu2RuntimeService, PathKeys) {
         let keys = make_path_keys();
-        let mut config = Ssu2RuntimeConfig::default();
-        config.peer_test = peer_test;
+        let config = Ssu2RuntimeConfig {
+            peer_test,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(
             config,
             Ssu2IdentityMaterial {
@@ -12283,10 +12285,12 @@ mod tests {
         let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
         let external = Ipv4Addr::new(8, 8, 8, 8);
         let keys = make_path_keys();
-        let mut config = Ssu2RuntimeConfig::default();
-        config.external_ipv4 = Some(external);
-        config.configured_ssu2_port = 17_654;
-        config.publish_bound_address = false;
+        let config = Ssu2RuntimeConfig {
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            publish_bound_address: false,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(
             config,
             Ssu2IdentityMaterial {
@@ -12393,10 +12397,12 @@ mod tests {
         let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
         let external = Ipv4Addr::new(8, 8, 8, 8);
         let keys = make_path_keys();
-        let mut config = Ssu2RuntimeConfig::default();
-        config.external_ipv4 = Some(external);
-        config.configured_ssu2_port = 17_654;
-        config.peer_test = true;
+        let config = Ssu2RuntimeConfig {
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            peer_test: true,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(
             config,
             Ssu2IdentityMaterial {
@@ -12464,9 +12470,11 @@ mod tests {
         let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
         let external = Ipv4Addr::new(8, 8, 8, 8);
         let keys = make_path_keys();
-        let mut config = Ssu2RuntimeConfig::default();
-        config.external_ipv4 = Some(external);
-        config.configured_ssu2_port = 17_654;
+        let config = Ssu2RuntimeConfig {
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(
             config,
             Ssu2IdentityMaterial {
@@ -12527,10 +12535,12 @@ mod tests {
 
     fn service_with_declared_external(bind: SocketAddr, external: Ipv4Addr) -> Ssu2RuntimeService {
         let keys = make_path_keys();
-        let mut config = Ssu2RuntimeConfig::default();
-        config.peer_test = true;
-        config.external_ipv4 = Some(external);
-        config.configured_ssu2_port = bind.port();
+        let config = Ssu2RuntimeConfig {
+            peer_test: true,
+            external_ipv4: Some(external),
+            configured_ssu2_port: bind.port(),
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(
             config,
             Ssu2IdentityMaterial {

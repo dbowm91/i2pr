@@ -310,8 +310,8 @@ pub(crate) async fn run_router_info_publication_task(
                 let now_ms = wall_clock_ms();
                 if publication_owner.is_due(now_ms) {
                     let composed_endpoint = *composed_ntcp2_endpoint.borrow();
-                    if ntcp2_transport.is_none() && composed_endpoint.is_some() {
-                        if let Ok(router_hash) = bundle.identity().hash() {
+                    if ntcp2_transport.is_none() && composed_endpoint.is_some()
+                        && let Ok(router_hash) = bundle.identity().hash() {
                             ntcp2_transport =
                                 i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(&data_dir)
                                     .load_or_generate(
@@ -321,7 +321,6 @@ pub(crate) async fn run_router_info_publication_task(
                                     .ok()
                                     .map(std::sync::Arc::new);
                         }
-                    }
                     let prior_record = handle.service().installed_local_router_info();
                     let declared_external_suppressed =
                         handle.service().declared_external_session_suppressed();

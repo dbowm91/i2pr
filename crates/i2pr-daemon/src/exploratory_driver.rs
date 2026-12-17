@@ -678,8 +678,9 @@ impl ExploratoryDriver {
                 }
             }
             Ok(SubmitResult::Rejected {
-                delivery: outcome, ..
-            }) if matches!(outcome, RouterDeliveryOutcome::NoActiveSession) => {
+                delivery: RouterDeliveryOutcome::NoActiveSession,
+                ..
+            }) => {
                 // The selector asked for a dial and did not send. That is
                 // not a completed attempt, and it is not the peer's fault.
                 self.counters.session_not_ready = self.counters.session_not_ready.saturating_add(1);

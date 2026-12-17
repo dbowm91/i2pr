@@ -282,14 +282,14 @@ impl<'a> ServiceRouterProvisioning<'a> {
         let outbound_target = resolved.outbound_target;
         let need_inbound = build_index < inbound_target;
         let outbound_candidates = if build_index < outbound_target {
-            let selected = select_projected_destination_path_os(&candidates, &projection_summary)?;
+            let selected = select_projected_destination_path_os(candidates, projection_summary)?;
             record_hop_selection(self.destination_tunnels, &selected).await;
             Some(selected)
         } else {
             None
         };
         let inbound_candidates = if build_index < inbound_target {
-            let selected = select_projected_destination_path_os(&candidates, &projection_summary)?;
+            let selected = select_projected_destination_path_os(candidates, projection_summary)?;
             record_hop_selection(self.destination_tunnels, &selected).await;
             Some(selected)
         } else {
@@ -464,7 +464,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                     .coordinator
                     .submit_destination(
                         outbound,
-                        &delivery,
+                        delivery,
                         &bridge,
                         BridgeHeader::ShortTransport {
                             message_id: outer_id,
@@ -519,7 +519,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                         // attempt's identifiers stay replay-retained in
                         // the coordinator, so the exclusion sets below
                         // cannot collide with them.
-                        let retry_selected = select_destination_path_os(&candidates)?;
+                        let retry_selected = select_destination_path_os(candidates)?;
                         let mut reserved_tunnel_ids = self.coordinator.reserved_tunnel_ids();
                         reserved_tunnel_ids
                             .extend(self.allocated_startup_tunnel_ids.iter().copied());
@@ -569,10 +569,10 @@ impl<'a> ServiceRouterProvisioning<'a> {
                             ))
                         })?;
                         let retry_reply_id =
-                            fresh_message_id(&mut retry_rng, &excluded_message_ids)?;
+                            fresh_message_id(&mut retry_rng, excluded_message_ids)?;
                         excluded_message_ids.push(retry_reply_id);
                         let retry_outer_id =
-                            fresh_message_id(&mut retry_rng, &excluded_message_ids)?;
+                            fresh_message_id(&mut retry_rng, excluded_message_ids)?;
                         excluded_message_ids.push(retry_outer_id);
                         self.allocated_startup_message_ids
                             .extend([retry_reply_id, retry_outer_id]);
@@ -676,7 +676,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
             if bootstrap_outbound_role_slot.is_some()
                 && inbound_candidates.is_some()
                 && let Ok(reselected) =
-                    reselect_inbound_with_session_terminal(&candidates, self.ssu2_handle)
+                    reselect_inbound_with_session_terminal(candidates, self.ssu2_handle)
             {
                 tracing::info!(
                     session_backed = reselected.session_backed,

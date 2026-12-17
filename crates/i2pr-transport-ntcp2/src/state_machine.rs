@@ -546,6 +546,7 @@ impl InitiatorState {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_profile(
         local_static: X25519PrivateKey,
         ephemeral: X25519PrivateKey,
@@ -1148,6 +1149,7 @@ impl ResponderState {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_profile(
         local_static: X25519PrivateKey,
         ephemeral: X25519PrivateKey,

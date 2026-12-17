@@ -15,7 +15,7 @@ use hmac::{Hmac, Mac};
 use i2pr_crypto::TryCryptoRng;
 use i2pr_crypto::{
     MlKem768DecapsulationKey, MlKem768Keypair, MlKemError, X25519SharedSecret, constant_time_eq,
-    decapsulate_mlkem768, encapsulate_mlkem768, generate_mlkem768, sha256,
+    decapsulate_mlkem768, encapsulate_mlkem768, sha256,
 };
 use sha2::Sha256;
 use siphasher::sip::SipHasher24;
@@ -942,10 +942,6 @@ fn map_mlkem(error: MlKemError) -> Ntcp2CryptoError {
     }
 }
 
-fn protocol_name_hash() -> [u8; constants::HASH_LENGTH] {
-    sha256(constants::PROTOCOL_NAME).as_bytes().to_owned()
-}
-
 fn sha256_concat(
     left: &[u8; constants::HASH_LENGTH],
     right: &[u8],
@@ -1111,10 +1107,10 @@ mod tests {
 
     #[test]
     fn hybrid_transcript_round_trips_session_request_and_created() {
-        use i2pr_crypto::OsRng;
+        use i2pr_crypto::{OsRng, generate_mlkem768};
 
         let responder = X25519PrivateKey::from_bytes([0x42_u8; 32]);
-        let initiator = X25519PrivateKey::from_bytes([0x24_u8; 32]);
+        let _initiator = X25519PrivateKey::from_bytes([0x24_u8; 32]);
         let initiator_ephemeral = X25519PrivateKey::from_bytes([0x13_u8; 32]);
         let responder_ephemeral = X25519PrivateKey::from_bytes([0x31_u8; 32]);
         let responder_public = PublicKeyBytes::new(responder.public_bytes()).expect("Bob public");

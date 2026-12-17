@@ -48,7 +48,7 @@ fn keys() -> Keys {
 }
 
 fn ntcp2_host(address: &i2pr_proto::RouterAddress) -> Option<&str> {
-    address.options().get("host").map(|host| host.as_ref())
+    address.options().get("host")
 }
 
 #[test]

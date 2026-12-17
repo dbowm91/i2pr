@@ -36,7 +36,7 @@
 #[path = "support/fixtures.rs"]
 mod fixtures;
 
-use fixtures::{ephemeral_destination, temp_data_dir};
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::Path;

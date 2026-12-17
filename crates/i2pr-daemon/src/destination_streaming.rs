@@ -359,9 +359,7 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
     if !lookup_logged {
         log_stream_probe_lookup(&remote_prefix);
     }
-    let Some(validated) = delivery.cached_remote_lease(remote_hash) else {
-        return None;
-    };
+    let validated = delivery.cached_remote_lease(remote_hash)?;
     let cached_lease = validated.clone();
     let remote = match remote_destination_from_lease_set2(remote_hash, &validated) {
         Ok(remote) => remote,
@@ -402,8 +400,8 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
         bridge.with(|local_bridge| {
             local_bridge.poll_streaming_timers(streaming_now_ms());
         });
-        if let Some(failed_tunnel_id) = delivery.take_streaming_tunnel_loss(connection_id) {
-            if rebind_indexer_stream_after_tunnel_drop(
+        if let Some(failed_tunnel_id) = delivery.take_streaming_tunnel_loss(connection_id)
+            && rebind_indexer_stream_after_tunnel_drop(
                 bridge,
                 connection_id,
                 remote_hash,
@@ -415,7 +413,6 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             {
                 return None;
             }
-        }
         if !syn_ack_seen
             && bridge.with(|local_bridge| {
                 stream_probe_syn_ack_observed(
@@ -1308,7 +1305,7 @@ mod indexer_page {
         replacement_gateway: Hash,
     ) -> ValidatedLeaseSet2 {
         let leases = vec![
-            primary_lease.clone(),
+            *primary_lease,
             Lease2::new(
                 replacement_gateway,
                 replacement_tunnel,

@@ -85,9 +85,11 @@ fn keys(port: u16) -> Keys {
 
 fn service(external: Option<Ipv4Addr>, bind: SocketAddr) -> Ssu2RuntimeService {
     let material = keys(bind.port());
-    let mut config = Ssu2RuntimeConfig::default();
-    config.configured_ssu2_port = bind.port();
-    config.external_ipv4 = external;
+    let config = Ssu2RuntimeConfig {
+        configured_ssu2_port: bind.port(),
+        external_ipv4: external,
+        ..Default::default()
+    };
     let service = Ssu2RuntimeService::new(
         config,
         Ssu2IdentityMaterial {

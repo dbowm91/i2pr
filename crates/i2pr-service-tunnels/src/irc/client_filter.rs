@@ -14,8 +14,7 @@
 //!   [`ReasonRewritePolicy::ReplaceStable`];
 //! - `PRIVMSG`/`NOTICE` CTCP delimiter handling: allow `ACTION`,
 //!   drop malformed/multi-delimiter messages, drop
-//!   address-bearing `DCC`, drop other CTCP requests by default
-//!.
+//!   address-bearing `DCC`, drop other CTCP requests by default.
 //!
 //! The filter is structured around typed `Allow` / `Rewrite` / `Drop`
 //! outcomes so the daemon executor can apply accounting without

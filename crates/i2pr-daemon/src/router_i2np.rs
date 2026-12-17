@@ -1028,7 +1028,7 @@ pub(crate) fn hand_participant_lookup(
                 );
             }
             Some(RouterDeliveryTransport::Ssu2(_)) => {
-                let _ = PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
+                PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
                 let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
                 tracing::info!(
                     transport = "ssu2",
@@ -3208,6 +3208,7 @@ pub fn attach_public_ntcp2_address(
 /// Installs or refreshes the public dual-transport record on the declared
 /// external host. When bandwidth enforcement is healthy, the record carries
 /// the derived capacity letter; otherwise it stays classless.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install_public_ntcp2_dual_record(
     bundle: &RouterIdentityBundle,
     encoded: &[u8],
@@ -3288,6 +3289,7 @@ pub(crate) fn install_public_ntcp2_dual_record(
 /// counter moves and the record stays SSU2-only. When publication is granted,
 /// the builder produces the path-appropriate host or withholds without naming
 /// the bind on the public path.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ntcp2_composed_publication_handoff<'a>(
     bind_endpoint: std::net::SocketAddr,
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
@@ -5341,10 +5343,12 @@ mod tests {
             },
         )
         .expect("identity");
-        let mut runtime_config = Ssu2RuntimeConfig::default();
-        runtime_config.external_ipv4 = Some(external);
-        runtime_config.configured_ssu2_port = 17_654;
-        runtime_config.peer_test = true;
+        let runtime_config = Ssu2RuntimeConfig {
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            peer_test: true,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(runtime_config, identity).expect("service");
         service.qualification_override_bound_v4(std::net::SocketAddr::from((
             [192, 168, 182, 143],
