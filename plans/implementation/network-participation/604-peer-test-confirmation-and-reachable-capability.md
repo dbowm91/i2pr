@@ -1,6 +1,6 @@
 # Plan 604 — a starting peer test, the Charlie Bob selects, and the reachability letter the test earns
 
-**Status:** registered — `registered-peer-test-confirmation-and-reachable-capability`. **Closure:** pending.
+**Status:** blocked — `blocked-peer-test-not-confirmed`. **Closure:** `plans/closure/network-participation/604-status.md`. Successor: Plan 611.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-16.
 **Depends on:** Plan 603 is blocked at `integration-not-established`, and its closure is authoritative for the 2026-12-14 run. Plan 550's closure records the production three-party peer test, and Plan 559's closure records the 23-start private-LAN evidence. Plans 590, 594 and 596 passed (the public record's bandwidth class and classed dual-transport NTCP2 install). ADR 0050 (accepted with this plan) resolves the public reachability letter for this one evidence path. Plan 577 stays blocked at `peer-test-not-confirmed`; Plan 592 stays blocked at `blocked-exploration-slow`; Plans 595 and 602 stay blocked at `blocked-integration-not-established`; their closures are not edited. Plans 598–601 await their external prerequisites. Plans 435, 493 and 494 keep their recorded blockers.
