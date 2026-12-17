@@ -61,6 +61,7 @@ CREATOR_PUBLIC=0
 GATE_POLICY="floodfill-growth"
 STORE_GATE=""
 IDENTITY_MTIME=""
+ROUTER_PID=""
 SELF_TEST=0
 
 POST_LOAD_MESSAGE="netdb baseline captured after cache reload and reseed"
@@ -816,12 +817,44 @@ stop_now() {
   return 0
 }
 
+# Stops the child router if the driver exits unexpectedly, so a fixture
+# error can never leave the one live process orphaned.
+stop_router_on_exit() {
+  local status=$?
+  if [ -n "$ROUTER_PID" ] && process_alive "$ROUTER_PID"; then
+    stop_now "$ROUTER_PID" || true
+  fi
+  ROUTER_PID=""
+  return "$status"
+}
+trap stop_router_on_exit EXIT
+
+# Prints the 8-character creator prefix when an accepted inbound NTCP2
+# build after the gate has a forwarded cell on the same session. The
+# gate line is passed explicitly so the live hour and the summary use
+# the same accept bound.
+window_forward_creator() {
+  local log="$1"
+  local gate="$2"
+  local accept creator forward
+  accept="$(accept_lineno "$log" "$gate" 0)"
+  [ -n "$accept" ] || return 0
+  creator="$(creator_prefix "$log" "$accept")"
+  [[ "$creator" =~ ^[0-9a-f]{8}$ ]] || return 0
+  forward="$(forward_lineno "$log" 0 "$creator" "$accept")"
+  if [ -n "$forward" ] && [ "$forward" -gt "$accept" ]; then
+    printf '%s\n' "$creator"
+  fi
+}
+
 run_window() {
   local log="$1"
   echo "launching: $BINARY run --config $OVERLAY" >&2
   "$BINARY" run --config "$OVERLAY" >"$log" 2>&1 &
   local pid=$!
   local start=$SECONDS
+  local gate_line=0
+  ROUTER_PID="$pid"
 
   local deadline=$((SECONDS + STARTUP_DEADLINE_SECONDS))
   while :; do
@@ -855,9 +888,9 @@ run_window() {
     # same lines instead of trusting this clock.
     if [ "$GATE_POLICY" = "store-independent" ]; then
       STORE_GATE="$(store_gate_state "$log.clean")"
-      local state cache tunnels lookups inbound first max held_seconds gate_line
+      local state cache tunnels lookups inbound first max held_seconds store_gate_line
       local identity_load
-      read -r state cache tunnels lookups inbound first max held_seconds gate_line identity_load <<<"$STORE_GATE"
+      read -r state cache tunnels lookups inbound first max held_seconds store_gate_line identity_load <<<"$STORE_GATE"
       if [ "$state" = "idle" ]; then
         stop_now "$pid" || true
         fail "exploration-idle"
@@ -871,6 +904,7 @@ run_window() {
           stop_now "$pid" || true
           fail "the identity file was replaced while the window was running"
         fi
+        gate_line="$store_gate_line"
         gate=1
         gate_seconds=$((SECONDS - phase))
         break
@@ -913,6 +947,13 @@ run_window() {
     fi
     sleep 5
   done
+  if [ "$GATE_POLICY" = "store-independent" ]; then
+    [ "$gate_line" -gt 0 ] || fail "integration-not-established"
+  else
+    gate_line="$(gate_lineno "$log.clean")"
+    [ -n "$gate_line" ] || fail "not-integrating"
+    [ "$gate_line" -gt 0 ] || fail "not-integrating"
+  fi
   echo "gate reached after $gate_seconds seconds; the hour starts now" >&2
 
   local window_start=$SECONDS
@@ -926,17 +967,11 @@ run_window() {
       echo "window: participation was refused" >&2
       break
     fi
-    local accept creator forward
-    accept="$(accept_lineno "$log.clean")"
-    if [ -n "$accept" ]; then
-      creator="$(creator_prefix "$log.clean")"
-      if [[ "$creator" =~ ^[0-9a-f]{8}$ ]]; then
-        forward="$(forward_lineno "$log.clean" "$creator")"
-        if [ -n "$forward" ] && [ "$forward" -gt "$accept" ]; then
-          echo "window: $creator sent a build and one cell was forwarded" >&2
-          break
-        fi
-      fi
+    local creator
+    creator="$(window_forward_creator "$log.clean" "$gate_line")"
+    if [ -n "$creator" ]; then
+      echo "window: $creator sent a build and one cell was forwarded" >&2
+      break
     fi
     local elapsed=$((SECONDS - window_start))
     if [ "$elapsed" -gt 0 ] && [ $((elapsed % 60)) -eq 0 ]; then
@@ -948,6 +983,7 @@ run_window() {
   if ! stop_now "$pid"; then
     fail "the router did not finish its graceful shutdown within $DRAIN_DEADLINE_SECONDS seconds"
   fi
+  ROUTER_PID=""
   refresh "$log"
   grep -qx "$SHUTDOWN_LINE" "$log.clean" || fail "no clean shutdown"
   summarize "$log"
@@ -1086,6 +1122,16 @@ self_test() {
       || fail "self-test: $name must be FAILED: $expected"
   }
 
+  # The live hour reads the normalized log.clean, not the raw fixture.
+  hour_creator() {
+    local log="$1"
+    refresh "$log"
+    local gate
+    gate="$(gate_lineno "$log.clean")"
+    [ -n "$gate" ] || fail "self-test: the hour log must have a gate line"
+    window_forward_creator "$log.clean" "$gate"
+  }
+
   local out
   out="$(must_pass "the pass fixture" "$dir/pass.log")"
   printf '%s\n' "$out" | grep -qx 'creator_prefix=258303d4' \
@@ -1104,6 +1150,14 @@ self_test() {
     || fail "self-test: the classed branch must be recorded"
   printf '%s\n' "$out" | grep -qx 'public_ntcp2_install_class=N' \
     || fail "self-test: the installed class letter must be recorded"
+
+  # The live hour uses the same explicit gate bound as the summary. Its
+  # helper must find the post-gate accept/forward pair and reject an
+  # accept without a forward, another session's forward, and a pre-gate
+  # accept.
+  out="$(hour_creator "$dir/pass.log")"
+  [ "$out" = "258303d4" ] \
+    || fail "self-test: the hour must find the forwarded creator"
 
   # Plan 596 section 4.6: a classless install line is accepted as
   # classless, never sets the class-install bit, and carries neither a
@@ -1163,6 +1217,8 @@ self_test() {
   # An accept with no forwarded cell is its own blocked name.
   grep -v "$FORWARD_MESSAGE" "$dir/pass.log" >"$dir/no-forward.log"
   must_block "an accept without a forward" "$dir/no-forward.log" "no-tunnel-data"
+  out="$(hour_creator "$dir/no-forward.log")"
+  [ -z "$out" ] || fail "self-test: an accept without a forward must not start the hour"
 
   # A forward on another session does not answer for this accept.
   cp "$dir/no-forward.log" "$dir/other-peer.log"
@@ -1170,6 +1226,8 @@ self_test() {
     | sed 's/peer_hash_prefix=258303d4/peer_hash_prefix=99999999/' \
     >>"$dir/other-peer.log"
   must_block "a forward on another session" "$dir/other-peer.log" "no-tunnel-data"
+  out="$(hour_creator "$dir/other-peer.log")"
+  [ -z "$out" ] || fail "self-test: another session's forward must not start the hour"
 
   # A posture refusal is named, not reported as a quiet hour.
   cp "$dir/quiet.log" "$dir/refused.log"
@@ -1198,6 +1256,8 @@ self_test() {
     /baseline captured/ { print a; print b }
   ' "$dir/pre-gate.work" >"$dir/pre-gate.log"
   must_block "a pre-gate accept" "$dir/pre-gate.log" "no-unsolicited-build"
+  out="$(hour_creator "$dir/pre-gate.log")"
+  [ -z "$out" ] || fail "self-test: a pre-gate accept must not start the hour"
 
   # Plan 592 section 8: a build admitted after the signal does not count,
   # even though the daemon keeps its sessions up for the allowance.
