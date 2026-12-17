@@ -1,6 +1,6 @@
 # Plan 608 — the locked JSON parser clears the advisory gate
 
-**Status:** registered — `registered-locked-json-parser-clears-the-advisory-gate`. **Closure:** pending.
+**Status:** passed — `passed-locked-json-parser-clears-the-advisory-gate`. **Closure:** `plans/closure/workspace-foundation/608-status.md`.
 **Subsystem:** workspace-foundation. **Classification:** infrastructure + security gate.
 **Registered:** 2026-12-17.
 **Depends on:** Plan 555 passed (`plans/closure/workspace-foundation/555-status.md`) — the routine floor's advisory gate was made green by real bumps with no `ignore`. Plan 487 passed (`plans/closure/core-router-recovery/487-status.md`) — the gate was last cleared by a lockfile-only bump plus one declared transitive security update, with advisory-set drift recorded. Plan 538's closure records the declared transitive-update precedent. The routine floor `cargo deny check advisories bans sources` is the authority.
