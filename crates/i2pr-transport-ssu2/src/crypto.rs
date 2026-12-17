@@ -56,7 +56,12 @@ use chacha20::ChaCha20;
 use chacha20::cipher::{KeyInit, KeyIvInit, StreamCipher, StreamCipherSeek};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, aead::Aead};
 use hmac::{Hmac, Mac};
-use i2pr_crypto::{X25519SharedSecret, constant_time_eq, hkdf_sha256_extract_and_expand};
+use i2pr_crypto::{
+    MlKem512DecapsulationKey, MlKem512Keypair, MlKem768DecapsulationKey, MlKem768Keypair,
+    MlKemError, X25519SharedSecret, constant_time_eq, decapsulate_mlkem512, decapsulate_mlkem768,
+    encapsulate_mlkem512, encapsulate_mlkem768, hkdf_sha256_extract_and_expand,
+};
+use rand_core::TryCryptoRng;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroize;
@@ -320,7 +325,33 @@ impl Ssu2Transcript {
     /// `h = SHA256(protocol_name)`; `ck = h`; `h = SHA256(h)`
     /// (MixHash of the null prologue); `h = SHA256(h || bpk)`.
     pub fn new(role: Role, responder_static: Ssu2PublicKey) -> Self {
-        let protocol_hash = protocol_name_hash();
+        Self::new_with_protocol(role, responder_static, constants::NOISE_PROTOCOL_NAME)
+    }
+
+    /// Initializes hybrid ML-KEM-512 symmetric state.
+    pub fn new_hybrid_mlkem512(role: Role, responder_static: Ssu2PublicKey) -> Self {
+        Self::new_with_protocol(
+            role,
+            responder_static,
+            constants::NOISE_HYBRID_MLKEM512_PROTOCOL_NAME,
+        )
+    }
+
+    /// Initializes hybrid ML-KEM-768 symmetric state.
+    pub fn new_hybrid_mlkem768(role: Role, responder_static: Ssu2PublicKey) -> Self {
+        Self::new_with_protocol(
+            role,
+            responder_static,
+            constants::NOISE_HYBRID_MLKEM768_PROTOCOL_NAME,
+        )
+    }
+
+    fn new_with_protocol(
+        role: Role,
+        responder_static: Ssu2PublicKey,
+        protocol_name: &[u8],
+    ) -> Self {
+        let protocol_hash = protocol_name_hash(protocol_name);
         let hash = sha256_concat(&protocol_hash, &[]);
         let hash = sha256_concat(&hash, responder_static.as_bytes());
         Self {
@@ -364,7 +395,11 @@ impl Ssu2Transcript {
     /// Performs the Noise `MixKey` step: `HKDF(ck, input)` splits into
     /// the next chaining key and the next cipher key (nonce reset).
     fn mix_key(&mut self, shared_secret: X25519SharedSecret) -> Result<(), Ssu2CryptoError> {
-        let temp_key = hmac_sha256(&self.chaining_key.0, shared_secret.as_bytes())?;
+        self.mix_key_bytes(shared_secret.as_bytes())
+    }
+
+    fn mix_key_bytes(&mut self, shared_secret: &[u8]) -> Result<(), Ssu2CryptoError> {
+        let temp_key = hmac_sha256(&self.chaining_key.0, shared_secret)?;
         let next_chain = hmac_sha256(&temp_key, &[1])?;
         let mut cipher_input = [0_u8; HASH_LENGTH + 1];
         cipher_input[..HASH_LENGTH].copy_from_slice(&next_chain);
@@ -416,6 +451,71 @@ impl Ssu2Transcript {
         Ok((self, ciphertext))
     }
 
+    /// Initiator hybrid SessionRequest: encrypts the ML-KEM encap key then the
+    /// block payload, concatenated as one ciphertext blob on the wire.
+    pub fn seal_session_request_hybrid(
+        self,
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        es_secret: X25519SharedSecret,
+        keypair: &MlKem512Keypair,
+        payload: &[u8],
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        self.seal_session_request_hybrid_encap(
+            header,
+            ephemeral_public,
+            es_secret,
+            &keypair.encapsulation_key,
+            payload,
+        )
+    }
+
+    /// Initiator hybrid SessionRequest with ML-KEM-768.
+    pub fn seal_session_request_hybrid768(
+        self,
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        es_secret: X25519SharedSecret,
+        keypair: &MlKem768Keypair,
+        payload: &[u8],
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        self.seal_session_request_hybrid_encap(
+            header,
+            ephemeral_public,
+            es_secret,
+            &keypair.encapsulation_key,
+            payload,
+        )
+    }
+
+    fn seal_session_request_hybrid_encap(
+        mut self,
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        es_secret: X25519SharedSecret,
+        encap_key: &[u8],
+        payload: &[u8],
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        if self.role != Role::Initiator {
+            return Err(Ssu2CryptoError::WrongRole);
+        }
+        if self.stage != TranscriptStage::Initial {
+            return Err(Ssu2CryptoError::InvalidState);
+        }
+        check_payload_bounds(payload)?;
+        self.mix_hash(header);
+        self.mix_hash(ephemeral_public.as_bytes());
+        self.mix_key(es_secret)?;
+        let encap_section = self.encrypt_and_hash(encap_key)?;
+        let payload_section = self.encrypt_and_hash(payload)?;
+        let mut ciphertext =
+            Vec::with_capacity(encap_section.len().saturating_add(payload_section.len()));
+        ciphertext.extend_from_slice(&encap_section);
+        ciphertext.extend_from_slice(&payload_section);
+        self.stage = TranscriptStage::RequestSealed;
+        Ok((self, ciphertext))
+    }
+
     /// Responder: accepts SessionRequest (`e, es`).
     pub fn accept_session_request(
         mut self,
@@ -437,6 +537,35 @@ impl Ssu2Transcript {
         let plaintext = self.decrypt_and_hash(ciphertext)?;
         self.stage = TranscriptStage::RequestAccepted;
         Ok((self, plaintext))
+    }
+
+    /// Responder: accepts a hybrid SessionRequest (concatenated AEAD sections).
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_session_request_hybrid(
+        mut self,
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        es_secret: X25519SharedSecret,
+        ciphertext: &[u8],
+        encap_frame_length: usize,
+    ) -> Result<(Self, Vec<u8>, Vec<u8>), Ssu2CryptoError> {
+        if self.role != Role::Responder {
+            return Err(Ssu2CryptoError::WrongRole);
+        }
+        if self.stage != TranscriptStage::Initial {
+            return Err(Ssu2CryptoError::InvalidState);
+        }
+        if ciphertext.len() < encap_frame_length.saturating_add(constants::MIN_POST_HEADER_BYTES) {
+            return Err(Ssu2CryptoError::FieldTooLarge);
+        }
+        let (encap_section, options_section) = ciphertext.split_at(encap_frame_length);
+        self.mix_hash(header);
+        self.mix_hash(ephemeral_public.as_bytes());
+        self.mix_key(es_secret)?;
+        let encap_plain = self.decrypt_and_hash(encap_section)?;
+        let payload = self.decrypt_and_hash(options_section)?;
+        self.stage = TranscriptStage::RequestAccepted;
+        Ok((self, encap_plain, payload))
     }
 
     /// Responder: seals SessionCreated (`e, ee`). Mixes the cleartext
@@ -491,6 +620,165 @@ impl Ssu2Transcript {
         self.mix_hash(ephemeral_public.as_bytes());
         self.mix_key(ee_secret)?;
         let plaintext = self.decrypt_and_hash(ciphertext)?;
+        self.static_cipher = self.cipher.take();
+        self.stage = TranscriptStage::CreatedAccepted;
+        Ok((self, plaintext))
+    }
+
+    /// Responder hybrid SessionCreated (ML-KEM-512).
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_session_created_hybrid512<R: TryCryptoRng + ?Sized>(
+        self,
+        _request_ciphertext: &[u8],
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        ee_secret: X25519SharedSecret,
+        encapsulation_key: &[u8],
+        payload: &[u8],
+        rng: &mut R,
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        let encap_array = encapsulation_key
+            .try_into()
+            .map_err(|_| Ssu2CryptoError::FieldTooLarge)?;
+        let encapsulated = encapsulate_mlkem512(&encap_array, rng).map_err(map_mlkem)?;
+        self.seal_session_created_hybrid(
+            header,
+            ephemeral_public,
+            ee_secret,
+            &encapsulated.ciphertext,
+            encapsulated.shared_secret.as_slice(),
+            payload,
+        )
+    }
+
+    /// Responder hybrid SessionCreated (ML-KEM-768).
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_session_created_hybrid768<R: TryCryptoRng + ?Sized>(
+        self,
+        _request_ciphertext: &[u8],
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        ee_secret: X25519SharedSecret,
+        encapsulation_key: &[u8],
+        payload: &[u8],
+        rng: &mut R,
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        let encap_array = encapsulation_key
+            .try_into()
+            .map_err(|_| Ssu2CryptoError::FieldTooLarge)?;
+        let encapsulated = encapsulate_mlkem768(&encap_array, rng).map_err(map_mlkem)?;
+        self.seal_session_created_hybrid(
+            header,
+            ephemeral_public,
+            ee_secret,
+            &encapsulated.ciphertext,
+            encapsulated.shared_secret.as_slice(),
+            payload,
+        )
+    }
+
+    fn seal_session_created_hybrid(
+        mut self,
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        ee_secret: X25519SharedSecret,
+        kem_ciphertext: &[u8],
+        kem_shared: &[u8],
+        payload: &[u8],
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        if self.role != Role::Responder {
+            return Err(Ssu2CryptoError::WrongRole);
+        }
+        if self.stage != TranscriptStage::RequestAccepted {
+            return Err(Ssu2CryptoError::InvalidState);
+        }
+        check_payload_bounds(payload)?;
+        self.mix_hash(header);
+        self.mix_hash(ephemeral_public.as_bytes());
+        self.mix_key(ee_secret)?;
+        let kem_section = self.encrypt_and_hash(kem_ciphertext)?;
+        self.mix_key_bytes(kem_shared)?;
+        let payload_section = self.encrypt_and_hash(payload)?;
+        let mut ciphertext =
+            Vec::with_capacity(kem_section.len().saturating_add(payload_section.len()));
+        ciphertext.extend_from_slice(&kem_section);
+        ciphertext.extend_from_slice(&payload_section);
+        self.static_cipher = self.cipher.take();
+        self.stage = TranscriptStage::CreatedSealed;
+        Ok((self, ciphertext))
+    }
+
+    /// Initiator: accepts hybrid SessionCreated (ML-KEM-512).
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_session_created_hybrid512(
+        mut self,
+        _request_ciphertext: &[u8],
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        ee_secret: X25519SharedSecret,
+        ciphertext: &[u8],
+        kem_frame_length: usize,
+        decapsulation_key: &MlKem512DecapsulationKey,
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        if ciphertext.len() < kem_frame_length.saturating_add(constants::MIN_POST_HEADER_BYTES) {
+            return Err(Ssu2CryptoError::FieldTooLarge);
+        }
+        let (kem_section, options_section) = ciphertext.split_at(kem_frame_length);
+        if self.role != Role::Initiator {
+            return Err(Ssu2CryptoError::WrongRole);
+        }
+        if self.stage != TranscriptStage::RequestSealed {
+            return Err(Ssu2CryptoError::InvalidState);
+        }
+        self.mix_hash(header);
+        self.mix_hash(ephemeral_public.as_bytes());
+        self.mix_key(ee_secret)?;
+        let kem_plain = self.decrypt_and_hash(kem_section)?;
+        let kem_array = kem_plain
+            .as_slice()
+            .try_into()
+            .map_err(|_| Ssu2CryptoError::FieldTooLarge)?;
+        let kem_shared = decapsulate_mlkem512(decapsulation_key, &kem_array).map_err(map_mlkem)?;
+        self.mix_key_bytes(kem_shared.as_slice())?;
+        let plaintext = self.decrypt_and_hash(options_section)?;
+        self.static_cipher = self.cipher.take();
+        self.stage = TranscriptStage::CreatedAccepted;
+        Ok((self, plaintext))
+    }
+
+    /// Initiator: accepts hybrid SessionCreated (ML-KEM-768).
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_session_created_hybrid768(
+        mut self,
+        _request_ciphertext: &[u8],
+        header: &[u8; constants::LONG_HEADER_LENGTH],
+        ephemeral_public: Ssu2PublicKey,
+        ee_secret: X25519SharedSecret,
+        ciphertext: &[u8],
+        kem_frame_length: usize,
+        decapsulation_key: &MlKem768DecapsulationKey,
+    ) -> Result<(Self, Vec<u8>), Ssu2CryptoError> {
+        if ciphertext.len() < kem_frame_length.saturating_add(constants::MIN_POST_HEADER_BYTES) {
+            return Err(Ssu2CryptoError::FieldTooLarge);
+        }
+        let (kem_section, options_section) = ciphertext.split_at(kem_frame_length);
+        if self.role != Role::Initiator {
+            return Err(Ssu2CryptoError::WrongRole);
+        }
+        if self.stage != TranscriptStage::RequestSealed {
+            return Err(Ssu2CryptoError::InvalidState);
+        }
+        self.mix_hash(header);
+        self.mix_hash(ephemeral_public.as_bytes());
+        self.mix_key(ee_secret)?;
+        let kem_plain = self.decrypt_and_hash(kem_section)?;
+        let kem_array = kem_plain
+            .as_slice()
+            .try_into()
+            .map_err(|_| Ssu2CryptoError::FieldTooLarge)?;
+        let kem_shared = decapsulate_mlkem768(decapsulation_key, &kem_array).map_err(map_mlkem)?;
+        self.mix_key_bytes(kem_shared.as_slice())?;
+        let plaintext = self.decrypt_and_hash(options_section)?;
         self.static_cipher = self.cipher.take();
         self.stage = TranscriptStage::CreatedAccepted;
         Ok((self, plaintext))
@@ -971,22 +1259,44 @@ fn chacha_stream(key: &[u8; constants::KEY_LENGTH], nonce: &[u8; 12], data: &mut
 /// Returns the initial protocol hash `SHA256(protocol_name)`, which is
 /// also the initial chaining key.
 pub fn protocol_initial_hash() -> TranscriptHash {
-    TranscriptHash(protocol_name_hash())
+    TranscriptHash(protocol_name_hash(constants::NOISE_PROTOCOL_NAME))
+}
+
+/// Returns the hybrid-frame lengths for one long-header wire version.
+pub const fn hybrid_frame_lengths(wire_version: u8) -> Option<(usize, usize)> {
+    match wire_version {
+        constants::SSU2_VERSION_HYBRID_MLKEM512 => Some((
+            constants::HANDSHAKE_KEM512_ENCAP_FRAME_LENGTH,
+            constants::HANDSHAKE_KEM512_CIPHERTEXT_FRAME_LENGTH,
+        )),
+        constants::SSU2_VERSION_HYBRID_MLKEM768 => Some((
+            constants::HANDSHAKE_KEM768_ENCAP_FRAME_LENGTH,
+            constants::HANDSHAKE_KEM768_CIPHERTEXT_FRAME_LENGTH,
+        )),
+        _ => None,
+    }
 }
 
 /// Returns the full initial transcript hash after binding the responder
 /// static key: `SHA256(SHA256(SHA256(protocol_name) || bpk))` with the
 /// null-prologue mix in between.
 pub fn initial_transcript_hash(responder_static: &Ssu2PublicKey) -> TranscriptHash {
-    let protocol_hash = protocol_name_hash();
+    let protocol_hash = protocol_name_hash(constants::NOISE_PROTOCOL_NAME);
     let hash = sha256_concat(&protocol_hash, &[]);
     TranscriptHash(sha256_concat(&hash, responder_static.as_bytes()))
 }
 
-fn protocol_name_hash() -> [u8; HASH_LENGTH] {
+fn protocol_name_hash(protocol_name: &[u8]) -> [u8; HASH_LENGTH] {
     let mut hasher = Sha256::new();
-    hasher.update(constants::NOISE_PROTOCOL_NAME);
+    hasher.update(protocol_name);
     hasher.finalize().into()
+}
+
+fn map_mlkem(error: MlKemError) -> Ssu2CryptoError {
+    match error {
+        MlKemError::RandomnessUnavailable => Ssu2CryptoError::WrapperRejected,
+        MlKemError::RejectedKey | MlKemError::Length => Ssu2CryptoError::FieldTooLarge,
+    }
 }
 
 fn sha256_concat(left: &[u8; HASH_LENGTH], right: &[u8]) -> [u8; HASH_LENGTH] {
@@ -1361,5 +1671,137 @@ mod tests {
             NonceCounter::nonce_bytes(u64::MAX),
             Err(Ssu2CryptoError::NonceExhausted)
         );
+    }
+
+    #[test]
+    fn hybrid_transcript_round_trips_session_request_and_created() {
+        use i2pr_crypto::{OsRng, generate_mlkem512, generate_mlkem768};
+        let (_bob_static, bob_public) = test_keys(2);
+        let (_alice_eph, alice_eph_public) = test_keys(3);
+        let (bob_eph, bob_eph_public) = test_keys(4);
+        let request_header = [0x11_u8; constants::LONG_HEADER_LENGTH];
+        let created_header = [0x22_u8; constants::LONG_HEADER_LENGTH];
+        let request_payload = [0x31_u8; 32];
+        let created_payload = [0x32_u8; 48];
+        let es_alice = X25519PrivateKey::from_bytes(*test_keys(3).0.secret_bytes())
+            .diffie_hellman(bob_public.as_bytes())
+            .expect("es");
+        let es_bob = X25519PrivateKey::from_bytes(*test_keys(2).0.secret_bytes())
+            .diffie_hellman(alice_eph_public.as_bytes())
+            .expect("es");
+        let ee_bob = X25519PrivateKey::from_bytes(*bob_eph.secret_bytes())
+            .diffie_hellman(alice_eph_public.as_bytes())
+            .expect("ee");
+        let ee_alice = X25519PrivateKey::from_bytes(*test_keys(3).0.secret_bytes())
+            .diffie_hellman(bob_eph_public.as_bytes())
+            .expect("ee");
+
+        let mut rng = OsRng;
+        let kem512 = generate_mlkem512(&mut rng).expect("kem512");
+        let (alice, request_ct) = Ssu2Transcript::new_hybrid_mlkem512(Role::Initiator, bob_public)
+            .seal_session_request_hybrid(
+                &request_header,
+                alice_eph_public,
+                es_alice,
+                &kem512,
+                &request_payload,
+            )
+            .expect("hybrid512 request");
+        let (encap_frame, kem_frame) =
+            hybrid_frame_lengths(constants::SSU2_VERSION_HYBRID_MLKEM512).expect("frames");
+        let (bob, encap_key, opened_request) =
+            Ssu2Transcript::new_hybrid_mlkem512(Role::Responder, bob_public)
+                .accept_session_request_hybrid(
+                    &request_header,
+                    alice_eph_public,
+                    es_bob,
+                    &request_ct,
+                    encap_frame,
+                )
+                .expect("accept512");
+        assert_eq!(opened_request, request_payload);
+        let (bob, created_ct) = bob
+            .seal_session_created_hybrid512(
+                &request_ct,
+                &created_header,
+                bob_eph_public,
+                ee_bob,
+                &encap_key,
+                &created_payload,
+                &mut rng,
+            )
+            .expect("created512");
+        let (alice, opened_created) = alice
+            .accept_session_created_hybrid512(
+                &request_ct,
+                &created_header,
+                bob_eph_public,
+                ee_alice,
+                &created_ct,
+                kem_frame,
+                &kem512.decapsulation_key,
+            )
+            .expect("accept created512");
+        assert_eq!(opened_created, created_payload);
+
+        let es_alice = X25519PrivateKey::from_bytes(*test_keys(3).0.secret_bytes())
+            .diffie_hellman(bob_public.as_bytes())
+            .expect("es");
+        let es_bob = X25519PrivateKey::from_bytes(*test_keys(2).0.secret_bytes())
+            .diffie_hellman(alice_eph_public.as_bytes())
+            .expect("es");
+        let ee_bob = X25519PrivateKey::from_bytes(*bob_eph.secret_bytes())
+            .diffie_hellman(alice_eph_public.as_bytes())
+            .expect("ee");
+        let ee_alice = X25519PrivateKey::from_bytes(*test_keys(3).0.secret_bytes())
+            .diffie_hellman(bob_eph_public.as_bytes())
+            .expect("ee");
+
+        let kem768 = generate_mlkem768(&mut rng).expect("kem768");
+        let (alice, request_ct) = Ssu2Transcript::new_hybrid_mlkem768(Role::Initiator, bob_public)
+            .seal_session_request_hybrid768(
+                &request_header,
+                alice_eph_public,
+                es_alice,
+                &kem768,
+                &request_payload,
+            )
+            .expect("hybrid768 request");
+        let (encap768, kem768_frame) =
+            hybrid_frame_lengths(constants::SSU2_VERSION_HYBRID_MLKEM768).expect("frames768");
+        let (bob, encap_key, opened_request) =
+            Ssu2Transcript::new_hybrid_mlkem768(Role::Responder, bob_public)
+                .accept_session_request_hybrid(
+                    &request_header,
+                    alice_eph_public,
+                    es_bob,
+                    &request_ct,
+                    encap768,
+                )
+                .expect("accept768");
+        assert_eq!(opened_request, request_payload);
+        let (bob, created_ct) = bob
+            .seal_session_created_hybrid768(
+                &request_ct,
+                &created_header,
+                bob_eph_public,
+                ee_bob,
+                &encap_key,
+                &created_payload,
+                &mut rng,
+            )
+            .expect("created768");
+        let (alice, opened_created) = alice
+            .accept_session_created_hybrid768(
+                &request_ct,
+                &created_header,
+                bob_eph_public,
+                ee_alice,
+                &created_ct,
+                kem768_frame,
+                &kem768.decapsulation_key,
+            )
+            .expect("accept created768");
+        assert_eq!(opened_created, created_payload);
     }
 }

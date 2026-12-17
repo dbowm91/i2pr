@@ -606,6 +606,8 @@ pub struct Ssu2RuntimeConfig {
     pub external_ipv4: Option<std::net::Ipv4Addr>,
     /// Configured SSU2 service port (`ssu2.port`).
     pub configured_ssu2_port: u16,
+    /// Opt-in SSU2 hybrid ML-KEM handshakes (default off).
+    pub pq_hybrid_enabled: bool,
 }
 
 impl Ssu2RuntimeConfig {
@@ -877,6 +879,9 @@ pub struct Ssu2DialTarget {
     address: SocketAddr,
     responder_static: Ssu2PublicKey,
     responder_intro: IntroKey,
+    peer_mtu: u16,
+    peer_offers_mlkem512: bool,
+    peer_offers_mlkem768: bool,
 }
 
 /// Dial-target validation failure (no socket activity performed).
@@ -941,7 +946,51 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
+    }
+
+    /// Records peer `pq`/MTU hints used for hybrid handshake selection.
+    pub const fn with_peer_negotiation(
+        mut self,
+        peer_mtu: u16,
+        peer_offers_mlkem512: bool,
+        peer_offers_mlkem768: bool,
+    ) -> Self {
+        self.peer_mtu = peer_mtu;
+        self.peer_offers_mlkem512 = peer_offers_mlkem512;
+        self.peer_offers_mlkem768 = peer_offers_mlkem768;
+        self
+    }
+
+    /// Records hybrid negotiation hints from a parsed peer RouterAddress.
+    pub fn with_peer_router_address(
+        self,
+        address: &i2pr_transport_ssu2::Ssu2RouterAddress,
+    ) -> Self {
+        let peer_mtu = address
+            .mtu()
+            .unwrap_or(i2pr_transport_ssu2::constants::SSU2_MIN_MTU);
+        let pq = address.pq_capabilities();
+        self.with_peer_negotiation(peer_mtu, pq.offers_mlkem512(), pq.offers_mlkem768())
+    }
+
+    /// Returns the peer-published MTU used during hybrid negotiation.
+    pub const fn peer_mtu(self) -> u16 {
+        self.peer_mtu
+    }
+
+    fn peer_pq_capabilities(self) -> i2pr_transport_ssu2::PqCapabilities {
+        let mut schemes = Vec::new();
+        if self.peer_offers_mlkem768 {
+            schemes.push(i2pr_transport_ssu2::Ssu2PqKem::MlKem768);
+        }
+        if self.peer_offers_mlkem512 {
+            schemes.push(i2pr_transport_ssu2::Ssu2PqKem::MlKem512);
+        }
+        i2pr_transport_ssu2::PqCapabilities::from_parts(schemes, String::new())
     }
 
     /// Validates a direct dial target for an explicitly configured private-LAN
@@ -973,6 +1022,9 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
     }
 
@@ -1009,6 +1061,9 @@ impl Ssu2DialTarget {
             address,
             responder_static,
             responder_intro,
+            peer_mtu: i2pr_transport_ssu2::constants::SSU2_MIN_MTU,
+            peer_offers_mlkem512: false,
+            peer_offers_mlkem768: false,
         })
     }
 
@@ -4027,9 +4082,13 @@ impl Ssu2RuntimeService {
         // (`libi2pd/RouterInfo.cpp:1059`).
         let (capabilities, advertises_introducer_role) = self.capabilities_for(family)?;
         let expires_secs = expiry.as_secs();
+        let mut policy = i2pr_transport_ssu2::publication::PublicationPolicy::new(true, false);
+        if self.shared.config.pq_hybrid_enabled {
+            policy = policy.with_pq_hybrid();
+        }
         let snapshot = i2pr_transport_ssu2::publication::build_publication_snapshot(
             i2pr_transport_ssu2::publication::PublicationRequest {
-                policy: i2pr_transport_ssu2::publication::PublicationPolicy::new(true, false),
+                policy,
                 static_public: X25519PrivateKey::from_bytes(self.shared.local_static)
                     .public_bytes(),
                 intro_public: *self.shared.local_intro.as_bytes(),
@@ -5600,20 +5659,20 @@ impl Ssu2RuntimeService {
                 ),
                 None => (DialPhase::Tokenless, None),
             };
-            let config = InitiatorConfig {
-                responder_static: target.responder_static(),
-                responder_intro: target.responder_intro(),
-                expected_router_hash: target.expected_router_hash(),
-                clock: ClockSkewPolicy::handshake(),
-                local_mtu: self.shared.local_mtu,
-                // The initiator reports the address at which
-                // it sees the responder, so the responder can compare
-                // that observation with its own bound socket. The
-                // value is the dial target's address -- the address
-                // this router actually uses to reach the responder --
-                // and never a configured or published value.
-                remote_address: Ssu2Endpoint::from_socket_addr(target.address()).ok(),
-            };
+            let config = self.initiator_config_for_target(target);
+            if config.handshake_version
+                == i2pr_transport_ssu2::constants::SSU2_VERSION_HYBRID_MLKEM768
+                && !i2pr_transport_ssu2::mtu_allows_mlkem768(
+                    target.peer_mtu().min(self.shared.local_mtu),
+                    matches!(target.address().ip(), std::net::IpAddr::V6(_)),
+                )
+            {
+                tracing::info!(
+                    transition = "ssu2_hybrid_dial_refused",
+                    "refused ML-KEM-768 handshake below MTU floor"
+                );
+                return Err(Ssu2DialOutcome::Failed);
+            }
             let secrets = InitiatorSecrets {
                 static_secret,
                 ephemeral_secret: ephemeral,
@@ -6908,6 +6967,34 @@ impl Ssu2RuntimeService {
 }
 
 impl Ssu2RuntimeService {
+    fn initiator_config_for_target(&self, target: Ssu2DialTarget) -> InitiatorConfig {
+        let local_ipv6 = false;
+        let peer_ipv6 = matches!(target.address().ip(), std::net::IpAddr::V6(_));
+        let local_pq = i2pr_transport_ssu2::local_pq_capabilities(
+            self.shared.config.pq_hybrid_enabled,
+            self.shared.local_mtu,
+            local_ipv6,
+        );
+        let handshake_version = i2pr_transport_ssu2::select_handshake_version(
+            self.shared.config.pq_hybrid_enabled,
+            self.shared.local_mtu,
+            local_ipv6,
+            &local_pq,
+            target.peer_mtu(),
+            peer_ipv6,
+            &target.peer_pq_capabilities(),
+        );
+        InitiatorConfig {
+            responder_static: target.responder_static(),
+            responder_intro: target.responder_intro(),
+            expected_router_hash: target.expected_router_hash(),
+            clock: ClockSkewPolicy::handshake(),
+            local_mtu: self.shared.local_mtu,
+            remote_address: Ssu2Endpoint::from_socket_addr(target.address()).ok(),
+            handshake_version,
+        }
+    }
+
     fn responder_config(&self) -> ResponderConfig {
         // The responder no longer publishes its own bound
         // address. The specification's Address block carries the
@@ -6922,6 +7009,7 @@ impl Ssu2RuntimeService {
             expected_peer_hash: None,
             clock: ClockSkewPolicy::handshake(),
             local_mtu: self.shared.local_mtu,
+            accept_hybrid: self.shared.config.pq_hybrid_enabled,
         }
     }
 
@@ -8908,16 +8996,7 @@ impl Ssu2RuntimeService {
             let packet_number = random_u32_nonzero().ok()?;
             let mut padding = [0_u8; 16];
             fill_random(&mut padding).ok()?;
-            let config = InitiatorConfig {
-                responder_static: entry.target.responder_static(),
-                responder_intro: entry.target.responder_intro(),
-                expected_router_hash: entry.target.expected_router_hash(),
-                clock: ClockSkewPolicy::handshake(),
-                local_mtu: self.shared.local_mtu,
-                // The same observation as the direct dial
-                // path, built from the same dial target.
-                remote_address: Ssu2Endpoint::from_socket_addr(entry.target.address()).ok(),
-            };
+            let config = self.initiator_config_for_target(entry.target);
             // The map key (local connection ID) is stable across the
             // fallback so in-flight responses still route.
             let local_conn_id = key;

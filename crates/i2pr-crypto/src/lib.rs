@@ -76,9 +76,11 @@ pub use ecies::{
 };
 pub use hkdf::{HkdfError, MAX_HKDF_OUTPUT_LEN, hkdf_sha256_32, hkdf_sha256_extract_and_expand};
 pub use mlkem::{
-    MLKEM768_CIPHERTEXT_LEN, MLKEM768_ENCAP_KEY_LEN, MLKEM768_SHARED_SECRET_LEN,
+    MLKEM512_CIPHERTEXT_LEN, MLKEM512_ENCAP_KEY_LEN, MLKEM768_CIPHERTEXT_LEN,
+    MLKEM768_ENCAP_KEY_LEN, MLKEM768_SHARED_SECRET_LEN, MlKem512DecapsulationKey, MlKem512Keypair,
     MlKem768DecapsulationKey, MlKem768Encapsulation, MlKem768Keypair, MlKemError,
-    decapsulate_mlkem768, encapsulate_mlkem768, generate_mlkem768,
+    decapsulate_mlkem512, decapsulate_mlkem768, encapsulate_mlkem512, encapsulate_mlkem768,
+    generate_mlkem512, generate_mlkem768,
 };
 pub use red25519::{
     ALPHA_HKDF_INFO, ALPHA_SALT_PERSONALIZATION, BLINDED_SIGNING_KEY_TYPE, BLINDING_DAY_LENGTH,

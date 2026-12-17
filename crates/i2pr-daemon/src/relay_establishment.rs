@@ -278,6 +278,7 @@ pub fn prepare_relay_establishment(
         profile,
         public_dial,
     )
+    .map(|target| target.with_peer_router_address(&parsed))
     .map_err(|_| RelayEstablishmentRefusal::DialTargetRefused)
 }
 

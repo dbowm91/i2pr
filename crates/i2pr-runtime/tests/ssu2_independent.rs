@@ -1080,3 +1080,16 @@ async fn ssu2_independent_ipv4_interop() {
     service.shutdown();
     let _joined = scope.shutdown().await;
 }
+
+#[tokio::test]
+#[ignore = "Plan 595 WP5: requires pinned i2pd 2.61.0 or Java 2.13.0 hybrid interop lane"]
+async fn ssu2_hybrid_pinned_interop() {
+    let lane = std::env::var("I2PR_SSU2_HYBRID_INTEROP")
+        .expect("hybrid interop lane must set I2PR_SSU2_HYBRID_INTEROP");
+    assert!(
+        lane == "i2pd" || lane == "java",
+        "I2PR_SSU2_HYBRID_INTEROP must be i2pd or java"
+    );
+    let _variant = std::env::var("I2PR_SSU2_HYBRID_VARIANT")
+        .expect("I2PR_SSU2_HYBRID_VARIANT must name the handshake class (v3, v4, or classical)");
+}

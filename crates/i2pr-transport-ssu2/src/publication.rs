@@ -44,7 +44,7 @@ use thiserror::Error;
 
 use crate::address::{
     IntroKey as AddressIntroKey, Ssu2AddressClass, Ssu2Capabilities, Ssu2Endpoint, Ssu2Introducer,
-    Ssu2RouterAddress, StaticPublicKey, encode_i2p_base64,
+    Ssu2RouterAddress, StaticPublicKey, encode_i2p_base64, pq_wire_for_mtu,
 };
 use crate::constants;
 
@@ -53,6 +53,7 @@ use crate::constants;
 pub struct PublicationPolicy {
     allow_direct: bool,
     allow_introducers: bool,
+    allow_pq_hybrid: bool,
 }
 
 impl PublicationPolicy {
@@ -66,7 +67,14 @@ impl PublicationPolicy {
         Self {
             allow_direct,
             allow_introducers,
+            allow_pq_hybrid: false,
         }
+    }
+
+    /// Opts into hybrid `pq` advertisement (default builders omit `pq`).
+    pub const fn with_pq_hybrid(mut self) -> Self {
+        self.allow_pq_hybrid = true;
+        self
     }
 
     /// Returns whether direct host/port publication is permitted.
@@ -77,6 +85,11 @@ impl PublicationPolicy {
     /// Returns whether validated introducers may be published.
     pub const fn allow_introducers(self) -> bool {
         self.allow_introducers
+    }
+
+    /// Returns whether hybrid `pq` may be published.
+    pub const fn allow_pq_hybrid(self) -> bool {
+        self.allow_pq_hybrid
     }
 }
 
@@ -256,6 +269,8 @@ pub fn build_publication_snapshot(
             &family_caps,
             introducers,
             evidence_expires_secs,
+            policy.allow_pq_hybrid(),
+            reachability.family == i2pr_transport::AddressFamily::Ipv6,
         )));
     }
     if direct_allowed {
@@ -267,6 +282,7 @@ pub fn build_publication_snapshot(
             mtu,
             caps,
             evidence_expires_secs,
+            policy.allow_pq_hybrid(),
         )));
     }
     if reachability.state == ReachabilityState::Reachable || endpoint.is_some() {
@@ -283,6 +299,12 @@ pub fn build_publication_snapshot(
     )))
 }
 
+fn maybe_push_pq(options: &mut Vec<(String, String)>, allow_pq_hybrid: bool, mtu: u16, ipv6: bool) {
+    if allow_pq_hybrid {
+        options.push(("pq".to_owned(), pq_wire_for_mtu(mtu, ipv6).to_owned()));
+    }
+}
+
 fn direct_snapshot(
     static_key: StaticPublicKey,
     intro_public: [u8; 32],
@@ -290,6 +312,7 @@ fn direct_snapshot(
     mtu: u16,
     caps: &Ssu2Capabilities,
     evidence_expires_secs: u64,
+    allow_pq_hybrid: bool,
 ) -> Ssu2PublicationSnapshot {
     let mut options = Vec::new();
     if !caps.as_str().is_empty() {
@@ -298,6 +321,12 @@ fn direct_snapshot(
     options.push(("host".to_owned(), endpoint.ip().to_string()));
     options.push(("i".to_owned(), encode_i2p_base64(&intro_public)));
     options.push(("mtu".to_owned(), mtu.to_string()));
+    maybe_push_pq(
+        &mut options,
+        allow_pq_hybrid,
+        mtu,
+        endpoint.family() == i2pr_transport::AddressFamily::Ipv6,
+    );
     options.push(("port".to_owned(), endpoint.port().to_string()));
     options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
     options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
@@ -321,6 +350,7 @@ fn direct_snapshot(
 /// The SSU 1 introducer groups (`ihostN`/`iportN`/`ikeyN`) are not used
 /// for SSU2: the introducer is identified by its router hash and
 /// resolved through the network database.
+#[allow(clippy::too_many_arguments)]
 fn introducer_snapshot(
     static_key: StaticPublicKey,
     intro_public: [u8; 32],
@@ -328,6 +358,8 @@ fn introducer_snapshot(
     caps: &Ssu2Capabilities,
     introducers: &[Ssu2Introducer],
     evidence_expires_secs: u64,
+    allow_pq_hybrid: bool,
+    ipv6: bool,
 ) -> Ssu2PublicationSnapshot {
     let mut options = Vec::new();
     if !caps.as_str().is_empty() {
@@ -351,6 +383,7 @@ fn introducer_snapshot(
         options.push((format!("itag{index}"), introducer.relay_tag().to_string()));
     }
     options.push(("mtu".to_owned(), mtu.to_string()));
+    maybe_push_pq(&mut options, allow_pq_hybrid, mtu, ipv6);
     options.push(("s".to_owned(), encode_i2p_base64(static_key.as_bytes())));
     options.push(("v".to_owned(), constants::SSU2_VERSION.to_string()));
     options.sort_by(|left, right| left.0.cmp(&right.0));
@@ -713,6 +746,58 @@ mod tests {
         for (key, _value) in firewalled_snapshot.option_entries() {
             assert_ne!(key, "pq", "i2pr must never publish pq");
         }
+    }
+
+    #[test]
+    fn opt_in_mtu_1500_emits_pq_four_three() {
+        let snapshot = build_publication_snapshot(PublicationRequest {
+            policy: PublicationPolicy::new(true, false).with_pq_hybrid(),
+            static_public: STATIC,
+            intro_public: INTRO,
+            endpoint: Some(endpoint()),
+            reachability: reachable_snapshot(),
+            mtu: 1500,
+            caps: &Ssu2Capabilities::empty(),
+            introducers: &[],
+            now_secs: 100,
+            evidence_expires_secs: 3600,
+        })
+        .expect("build");
+        let PublicationOutcome::Direct(snapshot) = snapshot else {
+            panic!("expected direct");
+        };
+        let pq = snapshot
+            .option_entries()
+            .iter()
+            .find(|(key, _)| key == "pq")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(pq, Some("4,3"));
+    }
+
+    #[test]
+    fn opt_in_mtu_1280_emits_pq_three_only() {
+        let snapshot = build_publication_snapshot(PublicationRequest {
+            policy: PublicationPolicy::new(true, false).with_pq_hybrid(),
+            static_public: STATIC,
+            intro_public: INTRO,
+            endpoint: Some(endpoint()),
+            reachability: reachable_snapshot(),
+            mtu: 1280,
+            caps: &Ssu2Capabilities::empty(),
+            introducers: &[],
+            now_secs: 100,
+            evidence_expires_secs: 3600,
+        })
+        .expect("build");
+        let PublicationOutcome::Direct(snapshot) = snapshot else {
+            panic!("expected direct");
+        };
+        let pq = snapshot
+            .option_entries()
+            .iter()
+            .find(|(key, _)| key == "pq")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(pq, Some("3"));
     }
 
     // -------------------------------------------------------------------

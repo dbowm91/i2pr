@@ -174,6 +174,7 @@ fn initiator_config(world: &World) -> InitiatorConfig {
         clock: ClockSkewPolicy::handshake(),
         local_mtu: 1280,
         remote_address: Some(endpoint(BOB_SOURCE)),
+        handshake_version: i2pr_transport_ssu2::constants::SSU2_VERSION,
     }
 }
 
@@ -184,6 +185,7 @@ fn responder_config(world: &World) -> ResponderConfig {
         expected_peer_hash: Some(world.alice_hash),
         clock: ClockSkewPolicy::handshake(),
         local_mtu: 1280,
+        accept_hybrid: false,
     }
 }
 
@@ -210,16 +212,15 @@ fn established_session(actions: Vec<HandshakeAction>) -> AuthenticatedSsu2Sessio
 /// Drives the full tokenless Retry trajectory and returns both sessions.
 fn full_tokenless_handshake() -> (AuthenticatedSsu2Session, AuthenticatedSsu2Session) {
     let world = world();
-    let config = initiator_config(&world);
-    full_tokenless_handshake_with(&world, config)
+    full_tokenless_handshake_with(&world, initiator_config(&world), responder_config(&world))
 }
 
-/// Drives the full tokenless Retry trajectory with a caller-supplied
-/// initiator configuration, so a test can vary what the initiator reports
-/// about the responder without changing the trajectory.
+/// Drives the full tokenless Retry trajectory with caller-supplied
+/// initiator and responder configuration.
 fn full_tokenless_handshake_with(
     world: &World,
     config: InitiatorConfig,
+    responder_cfg: ResponderConfig,
 ) -> (AuthenticatedSsu2Session, AuthenticatedSsu2Session) {
     let alice_source = socket_addr(ALICE_SOURCE);
 
@@ -241,7 +242,7 @@ fn full_tokenless_handshake_with(
     let token_request = write_bytes(&actions).pop().expect("token request");
 
     let mut store = TokenStore::establishment();
-    let responder = Responder::new(responder_config(world), NOW_MS);
+    let responder = Responder::new(responder_cfg, NOW_MS);
     let (responder, actions) = responder
         .on_token_request(
             token_request,
@@ -329,6 +330,45 @@ fn full_tokenless_handshake_with(
 }
 
 #[test]
+fn full_hybrid_handshake_v3_reaches_matching_keys() {
+    let world = world();
+    let mut initiator = initiator_config(&world);
+    initiator.handshake_version = i2pr_transport_ssu2::constants::SSU2_VERSION_HYBRID_MLKEM512;
+    let mut responder = responder_config(&world);
+    responder.accept_hybrid = true;
+    let (mut alice, mut bob) = full_tokenless_handshake_with(&world, initiator, responder);
+    assert_keys_match(&mut alice, &mut bob);
+}
+
+#[test]
+fn full_hybrid_handshake_v4_reaches_matching_keys() {
+    let world = world();
+    let mut initiator = initiator_config(&world);
+    initiator.handshake_version = i2pr_transport_ssu2::constants::SSU2_VERSION_HYBRID_MLKEM768;
+    initiator.local_mtu = 1500;
+    let mut responder = responder_config(&world);
+    responder.accept_hybrid = true;
+    responder.local_mtu = 1500;
+    let (mut alice, mut bob) = full_tokenless_handshake_with(&world, initiator, responder);
+    assert_keys_match(&mut alice, &mut bob);
+}
+
+fn assert_keys_match(alice: &mut AuthenticatedSsu2Session, bob: &mut AuthenticatedSsu2Session) {
+    let header = [0x5a_u8; 16];
+    let probe = vec![0x44_u8; 24];
+    let sealed = alice
+        .keys()
+        .transmit()
+        .seal(0, &header, &probe)
+        .expect("seal");
+    let opened = bob
+        .keys()
+        .receive()
+        .open(0, &header, &sealed)
+        .expect("open");
+    assert_eq!(opened, probe);
+}
+
 fn full_tokenless_retry_trajectory_reaches_matching_keys() {
     let (mut alice, mut bob) = full_tokenless_handshake();
     assert_eq!(alice.local_conn_id(), 0x1111_1111_1111_1111);
@@ -495,7 +535,7 @@ fn a_session_with_no_address_block_is_established_and_records_nothing() {
     let mut config = initiator_config(&world);
     config.remote_address = None;
 
-    let (alice, bob) = full_tokenless_handshake_with(&world, config);
+    let (alice, bob) = full_tokenless_handshake_with(&world, config, responder_config(&world));
 
     assert_eq!(
         bob.observed_address(),

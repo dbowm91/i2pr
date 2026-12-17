@@ -7891,7 +7891,7 @@ pub(crate) async fn ensure_peer_session_for_record(
                 qualification_profile,
                 public_dial,
             ) {
-                Ok(target) => Some(target),
+                Ok(target) => Some(target.with_peer_router_address(&parsed)),
                 Err(error) => {
                     profile_refusal = Some(error);
                     None

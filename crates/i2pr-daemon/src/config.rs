@@ -737,6 +737,8 @@ struct RawSsu2Config {
     idle_timeout_ms: u64,
     #[serde(default = "default_ssu2_scheduler_poll_max_ms")]
     scheduler_poll_max_ms: u64,
+    #[serde(default = "default_ssu2_pq_hybrid_enabled")]
+    pq_hybrid_enabled: bool,
 }
 
 impl Default for RawSsu2Config {
@@ -769,6 +771,7 @@ impl Default for RawSsu2Config {
             handshake_timeout_ms: default_ssu2_handshake_timeout_ms(),
             idle_timeout_ms: default_ssu2_idle_timeout_ms(),
             scheduler_poll_max_ms: default_ssu2_scheduler_poll_max_ms(),
+            pq_hybrid_enabled: default_ssu2_pq_hybrid_enabled(),
         }
     }
 }
@@ -1210,6 +1213,10 @@ const fn default_ntcp2_public_dial() -> bool {
 /// reachable at the bound NTCP2 address, so it is off by default and is
 /// refused unless the bind authority is already present.
 const fn default_ntcp2_pq_hybrid_enabled() -> bool {
+    false
+}
+
+const fn default_ssu2_pq_hybrid_enabled() -> bool {
     false
 }
 
@@ -2344,6 +2351,8 @@ pub struct Ssu2Config {
     pub idle_timeout: Duration,
     /// Upper bound for one central-scheduler sleep.
     pub scheduler_poll_max: Duration,
+    /// Opt-in SSU2 hybrid ML-KEM handshakes (default off).
+    pub pq_hybrid_enabled: bool,
 }
 
 impl Ssu2Config {
@@ -3842,6 +3851,12 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             reason: "the outbound peer-session pool requires ssu2.enabled = true",
         });
     }
+    if raw.pq_hybrid_enabled && !raw.enabled {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.pq_hybrid_enabled",
+            reason: "the SSU2 hybrid handshake opt-in requires ssu2.enabled = true",
+        });
+    }
     // The keepalive's own unanswered deadline must fall
     // strictly before the session's idle timeout, or the two would
     // disagree about when a session dies. The interval is the
@@ -4124,6 +4139,7 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
         handshake_timeout: Duration::from_millis(raw.handshake_timeout_ms),
         idle_timeout: Duration::from_millis(raw.idle_timeout_ms),
         scheduler_poll_max: Duration::from_millis(raw.scheduler_poll_max_ms),
+        pq_hybrid_enabled: raw.pq_hybrid_enabled,
     })
 }
 

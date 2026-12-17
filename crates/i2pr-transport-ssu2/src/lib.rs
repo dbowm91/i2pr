@@ -17,8 +17,8 @@
 //! Milestone 8 source refresh in `specs/SOURCES.md` (I2P website
 //! commit `88596022920bdf99f27db27688faf4f204792fcd`; SSU2 page
 //! `Completed`, accurate for 0.9.69). Classical SSU2 v2 is the
-//! target; PQ-hybrid v3/v4 is deferred compatibility-watch debt and
-//! SSU1 remains unsupported. No socket/runtime or router-to-router
+//! target; PQ-hybrid v3/v4 long-header handshakes are opt-in (Plan 595)
+//! and SSU1 remains unsupported. No socket/runtime or router-to-router
 //! interoperability is claimed by this crate.
 
 #![forbid(unsafe_code)]
@@ -43,7 +43,8 @@ pub mod token;
 pub use address::{
     ConfiguredListenAddress, MAX_SSU2_PQ_SCHEMES, PqCapabilities, ResolvedDialTarget,
     Ssu2AddressClass, Ssu2AddressError, Ssu2AddressMaterial, Ssu2Capabilities, Ssu2Endpoint,
-    Ssu2Introducer, Ssu2PqKem, Ssu2RouterAddress, Ssu2TransportStyle,
+    Ssu2Introducer, Ssu2PqKem, Ssu2RouterAddress, Ssu2TransportStyle, local_pq_capabilities,
+    mtu_allows_mlkem768, pq_wire_for_mtu, select_handshake_version,
 };
 pub use block::{
     AckBlock, AddressBlock, Block, BlockError, CongestionBlock, DecodedBlock, FirstFragmentBlock,

@@ -271,6 +271,30 @@ impl PrevalidatedLongDatagram {
     }
 }
 
+const fn minimum_session_request_ciphertext_bytes(wire_version: u8) -> usize {
+    match wire_version {
+        constants::SSU2_VERSION_HYBRID_MLKEM512 => {
+            constants::MIN_HYBRID512_SESSION_REQUEST_CIPHERTEXT_LENGTH
+        }
+        constants::SSU2_VERSION_HYBRID_MLKEM768 => {
+            constants::MIN_HYBRID768_SESSION_REQUEST_CIPHERTEXT_LENGTH
+        }
+        _ => constants::MIN_POST_HEADER_BYTES,
+    }
+}
+
+const fn minimum_session_created_ciphertext_bytes(wire_version: u8) -> usize {
+    match wire_version {
+        constants::SSU2_VERSION_HYBRID_MLKEM512 => {
+            constants::MIN_HYBRID512_SESSION_CREATED_CIPHERTEXT_LENGTH
+        }
+        constants::SSU2_VERSION_HYBRID_MLKEM768 => {
+            constants::MIN_HYBRID768_SESSION_CREATED_CIPHERTEXT_LENGTH
+        }
+        _ => constants::MIN_POST_HEADER_BYTES,
+    }
+}
+
 /// Cheap prevalidation for inbound TokenRequest/SessionRequest/Retry
 /// datagrams: datagram length class, header deprotection with the local
 /// intro key, exact header decode, version/network/type checks, and the
@@ -301,7 +325,12 @@ pub fn prevalidate_long_datagram(
     let rest_length = datagram.len() - constants::LONG_HEADER_LENGTH;
     let minimum_rest = match expected_type {
         MessageType::SessionRequest => {
-            constants::HANDSHAKE_EPHEMERAL_LENGTH + constants::MIN_POST_HEADER_BYTES
+            constants::HANDSHAKE_EPHEMERAL_LENGTH
+                + minimum_session_request_ciphertext_bytes(header.wire_version())
+        }
+        MessageType::SessionCreated => {
+            constants::HANDSHAKE_EPHEMERAL_LENGTH
+                + minimum_session_created_ciphertext_bytes(header.wire_version())
         }
         _ => constants::MIN_POST_HEADER_BYTES,
     };

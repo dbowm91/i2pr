@@ -2333,6 +2333,7 @@ pub fn ssu2_runtime_config_from(
         // non-advertised and default-off.
         relay_requester: config.relay_requester,
         relay_target: config.relay_target,
+        pq_hybrid_enabled: config.pq_hybrid_enabled,
     };
     runtime
         .validate()
