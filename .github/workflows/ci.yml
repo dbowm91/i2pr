@@ -96,6 +96,14 @@ jobs:
         # The flag is accepted harmlessly by the Ubuntu runner, where PyYAML
         # is already present and pip reports it as satisfied.
         run: python3 -m pip install --break-system-packages --user --disable-pip-version-check --quiet 'PyYAML==6.0.2'
+      - name: Install Bash 5 for static guards (macOS)
+        # macOS runners ship bash 3.2 as `/bin/bash`. Guards that source
+        # `scripts/lib/guard-prologue.sh` require bash 4+ and must not be
+        # skipped on macOS — put Homebrew bash ahead of `/bin/bash` on PATH.
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
       - name: Verify the workflow-validity guard can actually run here
         # A provisioning step that silently fails would restore exactly
         # the defect this fixes: the guard would be skipped and the job
