@@ -1,6 +1,6 @@
 # Plan 610 — the ELS2 mutation table catches every declared guard regression
 
-**Status:** registered — `registered-els2-mutation-table-catches-every-declared-guard-regression`. **Closure:** pending.
+**Status:** passed — `passed-els2-mutation-table-catches-every-declared-guard-regression`. **Closure:** `plans/closure/i2pcontrol-proposal-170/610-status.md`.
 **Subsystem:** i2pcontrol-proposal-170. **Classification:** invariant corrective (guard-checker coverage).
 **Registered:** 2026-12-17.
 **Depends on:** Plan 609 implementation (the one-line replenishment anchor is restored, so the checker baseline passes and the mutation table can distinguish a real miss from a pre-existing baseline failure). Plan 393's closure records the earlier 22-detected/0-missed mutation-table result. Plan 388's closure records the guard's earlier 16-detected/0-missed result. No production behavior or live-lane dependency.
