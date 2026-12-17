@@ -174,7 +174,7 @@ CLI binary) plus four unit tests over the diagnostic formatter.
 
 | File | Lines | Responsibility | Key public types |
 | --- | --- | --- | --- |
-| `src/netdb_participation.rs` | 3 479| Plan 488 peer participation driver: feeds the Plan 488 profile store with observed peer outcomes, runs the maintenance pass on the daemon's clock, and emits sanitized receipts. **Not** wired into the router's tunnel building in this phase. **Plan 489** extends the same module with the routing-table driver: it indexes the floodfills the router learns, runs the bounded exploration job, drives the optimized lookup from the routing table, and emits sanitized routing receipts. **Not** wired into the router's tunnel building in this phase either. **Plan 497** adds the `RoutingTableConsumer` — the shared, mutex-owned handle the lookup path consults, whose `candidates(...)` answers `Table(Vec<RouterHash>)` or `Fallback(RoutingTableFallback)`, and whose `RoutingTableCounters` count every fallback by reason. **Plan 513** adds the **`NetDbDiscoverySpine`** — the bounded owner of the router's DHT discovery — with its `DiscoveryOutcome`, `DiscoveryError`, `DiscoveryDelivery`, `DiscoveryDispatch` and `NetDbDiscoveryCounters`; the spine owns no task, no timer, no listener and no socket, and the daemon's existing tick drives it. **Plan 514** adds `RoutingTableConsumer::closest_floodfill` — the table's closest-first answer, used as a **target** rather than a preference — and the spine's exploratory start asks the table for it, so the peer the request is addressed to is the closest floodfill rather than the flat store's first advertiser; a table that names none ends the request, counted under `explorations_refused_no_target` | `PeerParticipationDriver`, `PeerParticipationHandle`, `ParticipationReceipt`, `ParticipationReceiptKind`, `ProjectionLoadOutcome`, `ProfileMaintenanceExit`, `run_profile_maintenance`, `RoutingTableDriver`, `RoutingTableConfig`, `RoutingReceipt`, `RoutingReceiptKind`, `RoutingDispatch`, `RoutingLookupOutcome`, `RoutingDiscovery`, `RoutingProjectionOutcome`, `RoutingTableConsumer`, `RoutingTableCandidates`, `RoutingTableFallback`, `RoutingTableCounters` |
+| `src/netdb_participation.rs` | 3 479| Plan 488 peer participation driver: feeds the Plan 488 profile store with observed peer outcomes, runs the maintenance pass on the daemon's clock, and emits sanitized receipts. **Not** wired into the router's tunnel building in this phase. **Plan 489** extends the same module with the routing-table driver: it indexes the floodfills the router learns, runs the bounded exploration job, drives the optimized lookup from the routing table, and emits sanitized routing receipts. **Not** wired into the router's tunnel building in this phase either. **Plan 497** adds the `RoutingTableConsumer` — the shared, mutex-owned handle the lookup path consults, whose `candidates(...)` answers `Table(Vec<RouterHash>)` or `Fallback(RoutingTableFallback)`, and whose `RoutingTableCounters` count every fallback by reason. **Plan 513** adds the **`NetDbDiscoverySpine`** — the bounded owner of the router's DHT discovery — with its `DiscoveryOutcome`, `DiscoveryError`, `DiscoveryDelivery`, `DiscoveryDispatch` and `NetDbDiscoveryCounters`; the spine owns no task, no timer, no listener and no socket, and the daemon's existing tick drives it. **Plan 514** adds `RoutingTableConsumer::closest_floodfill` — the table's closest-first answer, used as a **target** rather than a preference — and the spine's exploratory start asks the table for it, so the peer the request is addressed to is the closest floodfill rather than the flat store's first advertiser; a table that names none ends the request, counted under `explorations_refused_no_target`. **Plan 611** adds the bounded requested-resolution queue (`MAX_REQUESTED_RESOLUTIONS = 8`) for a peer test's Bob-selected Charlie: `request_resolution` dedupes against the active lookup and both queues, `targeted_resolution_target` skips records the store holds, `pending_resolution_target` serves requested targets before exploration-named peers, and `clear_resolution_target` removes a target from both queues and counts it once | `PeerParticipationDriver`, `PeerParticipationHandle`, `ParticipationReceipt`, `ParticipationReceiptKind`, `ProjectionLoadOutcome`, `ProfileMaintenanceExit`, `run_profile_maintenance`, `RoutingTableDriver`, `RoutingTableConfig`, `RoutingReceipt`, `RoutingReceiptKind`, `RoutingDispatch`, `RoutingLookupOutcome`, `RoutingDiscovery`, `RoutingProjectionOutcome`, `RoutingTableConsumer`, `RoutingTableCandidates`, `RoutingTableFallback`, `RoutingTableCounters` |
 | `src/router_info_publication.rs` | 1 396 | **Plan 515** the router's **own** RouterInfo publication: the runtime-neutral schedule (a period, a due test, the counted outcomes), the **shared** selection rule -- the version-gated function, so Plan 503's API-version floor holds for every publication -- the shared `DatabaseStore` construction, and the **one** delivery path the service product's one-shot publication and the router-level refresh both use. The schedule never reads a clock: it takes `now_ms` from its caller. **Plan 516** makes the publication **confirmable**: the store message's construction moves to the correlator, so the minted correlation token reaches the wire, and the module gains the runtime-neutral confirmation seam (`confirm_publication`) and the attempt book the owner holds. A **delivery** admission and a **network acknowledgement** are counted separately. **Plan 517** adds the **cycle**: a bounded ladder of batches, the cycle's exclusion set, the reference's `1600` millisecond confirmation deadline, and the retry that follows an unacknowledged batch. The cycle is runtime-neutral -- it takes the reading from its caller through a `PublicationClock` and never reads a clock itself. **Plan 518** adds the publication's **staleness rule**: `record_is_publishable` is runtime-neutral, takes the reading from its caller, and uses the netdb's **own** acceptance window -- so a record the network would refuse is refused and counted (`refused_stale_record`) rather than published. **Plan 518** also gives the owner the **cycle's record**: the bytes every rung of the cycle publishes, set once at the cycle's start, so a rung cannot publish a different record from the one the correlator registered  **Plan 519** adds the **established-session preference** (`prefer_established_sessions`) -- the batch prefers a peer the router is already connected to, as i2pd's `IsConnected` and Java's `isEstablished` both do -- and counts the targets it skipped for want of one (`skipped_no_session`). It adds the publication's own **bounded per-attempt delivery timeout** (`PUBLICATION_DELIVERY_TIMEOUT_MS`, the reference's 90 seconds), so a hung handshake holds neither the transport's loop nor the publication's task, and a delivery that did not finish inside it is refused under its own reason (`deliveries_timed_out`) **Plan 561** adds the operator's **lab set** as a target **fallback**: it is consulted only when the version-gated floodfill selection is empty, and every listed candidate passes the same gate — so a listed peer never displaces a real floodfill, and a listed peer this router holds no record for is not a target | `RouterInfoPublicationOwner`, `RouterInfoPublicationSchedule`, `RouterInfoPublicationOutcome`, `RouterInfoPublicationCounters`, `RouterInfoPublicationPlan`, `RouterInfoPublicationCycle`, `RouterInfoPublicationStep`, `PublicationConfirmation`, `PublicationClock`, `publication_targets`, `publication_targets_excluding`, `begin_attempts`, `confirm_publication`, `publish_router_info`, `refresh_router_info`, `advance_publication_cycle` |
 | `src/router_info_publication_task.rs` | 162 | **Plan 519** the publication's **bounded acknowledgement handoff**: the transport's service loop hands the inbound `DeliveryStatus`'s message id to the publication's task over a **bounded** channel and never awaits it, so the loop is never blocked by the publication. A full channel counts the acknowledgement as **unmatched** -- the refusal Plan 516 already defines -- rather than dropping it silently, and the task folds the refusals into the publication's own counters on every wake. The module also carries the task's inputs: the owner, the transport capability, the identity, the store handle and the inbox, so the transport's loop holds **none** of the publication's state | `PublicationAcknowledgementHandoff`, `PublicationAcknowledgementInbox`, `RouterInfoPublicationTask`, `publication_acknowledgement_channel`, `PUBLICATION_ACKNOWLEDGEMENT_CAPACITY`, `PUBLICATION_LADDER_TICK_MS` |
 | `src/self_publication.rs` | 462 | **Plan 520** the owner of the router's **own** published SSU2 address: the operator's opt-in, the hand-off of the transport's address to the netdb's own qualified builder, the install, the **withdrawal** when the evidence lapses, and the count of every outcome under its own reason. It never builds a snapshot, never writes an address's options and never records a reachability signal of its own: the **transport's** `build_publication_snapshot` is the single authority on whether an endpoint may be published | `SelfPublicationOwner`, `SelfPublicationDecision`, `SelfPublicationOutcome`, `SelfPublicationCounters`, `SelfPublicationCounterSnapshot`, `StandDownReason`, `SelfPublicationFailure` |
@@ -212,7 +212,7 @@ CLI binary) plus four unit tests over the diagnostic formatter.
 | `src/ssu2_transit_setup.rs` | 172 | Private transit install: the owner and the LOCAL consumer, only when the operator opted in and the validated peer set admits participation. A refusal leaves the router running without an owner | `install_ssu2_transit`, `Ssu2TransitInputs` |
 | `src/ssu2_owner_setup.rs` | 271 | Private owner choice: the destination-group product when a group can exist, otherwise the router-only owner on the already-bound handle | `build_normal_ssu2_owner` |
 | `src/ssu2_enabled_setup.rs` | 579 | Private enabled-path setup after the bind: floodfill state, timers, the RouterInfo publication task, peer-test owners, the owner, transit, and relay roles. Readiness is signalled before the returned inputs go to the pump | `prepare_ssu2_enabled_service`, `spawn_router_info_publication`, `Ssu2ServiceState` |
-| `src/ssu2_pump.rs` | 1 054 | Private supervision pump. After readiness it owns the local receipt exporter and the central `select!` loop. Cancellation, inbound dispatch, floodfill evaluation, and the existing ticks stay in that one scope | `run_ssu2_central_pump`, `Ssu2CentralPumpInputs` |
+| `src/ssu2_pump.rs` | 1 054 | Private supervision pump. After readiness it owns the local receipt exporter and the central `select!` loop. Cancellation, inbound dispatch, floodfill evaluation, and the existing ticks stay in that one scope. **Plan 611** passes the shared discovery spine into the three-party peer-test driver's in-session handling and tick | `run_ssu2_central_pump`, `Ssu2CentralPumpInputs` |
 
 ### Destinations and the shared streaming pump
 
@@ -3501,18 +3501,30 @@ live reader and makes the router's DHT discovery a driven cycle.
 cycle on the participation owner's existing cadence:
 
 1. a RouterInfo-kind lookup that is in flight is awaited;
-2. an exploration that is in flight is awaited;
-3. a named peer an earlier exploration found is resolved;
-4. otherwise a new exploration starts.
+2. a target a peer test requested by name is resolved first, ahead of the
+   exploration's named peers and even while an exploration is in flight
+   (Plan 611);
+3. an exploration that is in flight is awaited;
+4. a named peer an earlier exploration found is resolved;
+5. otherwise a new exploration starts.
 
 The order is not arbitrary. An exploration's answer is peer **hashes**, and a
 hash the router cannot resolve is a name, not a peer, so the resolution is the
 **enabling** half and the exploration that produces names to resolve comes
 first.
 
-One request at a time, one exploration at a time, one resolution at a time. A
-request the wire never answered is **abandoned** when its deadline passes and
-**counted**; it is never retried in a loop.
+One RouterInfo-kind resolution at a time, one exploration at a time, one
+requested-resolution queue bounded at `MAX_REQUESTED_RESOLUTIONS = 8` (Plan 611).
+A requested helper target is offered before an exploration's named peers and may
+resolve beside an exploration, because the seam keeps the two lookup state
+machines separate. A request the wire never answered is **abandoned** when its
+deadline passes and **counted**; it is never retried in a loop.
+
+Plan 611's `request_resolution` never writes the store and never starts a lookup
+itself; `clear_resolution_target` removes a target from both queues when its
+lookup ends, expires, starts terminally or the referral walk drops, and counts a
+requested target once. A full requested queue or a full pending table refuses
+with a typed counted reason.
 
 ### The two deliveries
 
@@ -4854,10 +4866,21 @@ One completed confirmation records the two runtime-owned facts described in
 the runtime deep dive: class 3 for the round trip and class 1 for the observed
 endpoint. This leaves the state at `CandidateReachable`; it does not establish
 `Reachable` or by itself publish a public address. The separate Plan 521 I2NP
-peer test remains in place for a router with only one peer. The work adds no
-wire change, dependency, operator key, or advertised capability; it is
-experimental, opt-in and unadvertised, with no stock-peer interoperability or
-production-readiness claim.
+peer test remains in place for a router with only one peer. **Plan 611** adds
+the bounded deferral for a Msg 4 that names a Charlie absent from the validated
+store. The driver holds one `PendingCharlie` per live nonce, bounded by
+`THREE_PARTY_MAX_LIVE`, with the signed block and the transport entry's deadline
+(`PEER_TEST_TIMEOUT_MS`); it requests the helper through the existing
+`NetDbDiscoverySpine::request_resolution`, completes through the shared
+`complete_msg4` helper only after `validated_signer` returns a key from the live
+validated store, verifies the carried signature before ingestion, and calls the existing
+out-of-session helper for Msg 6; the runtime owns the staging and socket
+outcome. A missing discovery handle or a full
+queue is a typed counted refusal, a lookup that outlives the transport entry is
+`refused_charlie_lookup_timeout`, and the driver adds no timer, task, socket or
+wire construction. The work adds no wire change, dependency, operator key, or
+advertised capability; it is experimental, opt-in and unadvertised, with no
+stock-peer interoperability or production-readiness claim.
 
 ## Plan 557's address-scope authority and Plan 558's publication authority
 

@@ -70,6 +70,14 @@ pub const MAX_MAINTENANCE_PERIOD: Duration = Duration::from_secs(3600);
 /// spine's memory grow without bound.
 pub const MAX_PENDING_RESOLUTIONS: usize = 64;
 
+/// The maximum number of requested RouterInfo-kind resolutions the
+/// discovery spine queues.
+///
+/// A peer test asks by name for one helper's record; those requests are
+/// bounded so a stream of named helpers cannot make the queue grow without
+/// bound.
+pub const MAX_REQUESTED_RESOLUTIONS: usize = 8;
+
 /// The kind of event a receipt describes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ParticipationReceiptKind {
@@ -1358,6 +1366,14 @@ pub struct NetDbDiscoveryCounters {
     /// RouterInfo-kind lookups the wire never answered before the lookup
     /// policy's total deadline passed.
     pub resolutions_expired: u64,
+    /// Requested RouterInfo-kind resolutions the spine queued.
+    pub requested_resolutions_queued: u64,
+    /// Requested RouterInfo-kind resolutions refused because the bounded
+    /// requested queue was full.
+    pub requested_resolutions_refused_bound: u64,
+    /// Requested RouterInfo-kind resolutions cleared from the queue after
+    /// their lookup ended.
+    pub requested_resolutions_cleared: u64,
     /// Exploratory requests the routing table named **no**
     /// floodfill to ask.
     ///
@@ -1419,6 +1435,12 @@ struct NetDbDiscoveryState {
     /// until a RouterInfo-kind lookup has returned its signed record. The
     /// queue is bounded by [`MAX_PENDING_RESOLUTIONS`].
     pending_resolutions: VecDeque<RouterHash>,
+    /// The RouterInfo-kind resolutions a caller requested by name.
+    ///
+    /// These are checked before the exploration's named peers, so a peer
+    /// test's helper lookup is not queued behind an exploration. The queue
+    /// is bounded by [`MAX_REQUESTED_RESOLUTIONS`].
+    requested_resolutions: VecDeque<RouterHash>,
     /// The peer the active RouterInfo-kind lookup is resolving.
     ///
     /// One resolution at a time: the router asks one peer at a time, so the
@@ -1479,6 +1501,22 @@ impl std::fmt::Display for DiscoveryError {
 
 impl std::error::Error for DiscoveryError {}
 
+impl NetDbDiscoveryState {
+    /// Clears one resolution target from both queues and counts a
+    /// requested target once.
+    fn clear_resolution_target(&mut self, target: RouterHash) {
+        let before = self.requested_resolutions.len();
+        self.requested_resolutions.retain(|peer| *peer != target);
+        if self.requested_resolutions.len() != before {
+            self.counters.requested_resolutions_cleared = self
+                .counters
+                .requested_resolutions_cleared
+                .saturating_add(1);
+        }
+        self.pending_resolutions.retain(|peer| *peer != target);
+    }
+}
+
 impl NetDbDiscoverySpine {
     /// Constructs a spine over the shared routing table.
     pub fn new(table: Arc<RoutingTableConsumer>, policy: LookupPolicy) -> Self {
@@ -1493,6 +1531,7 @@ impl NetDbDiscoverySpine {
                 reply_path: None,
                 dispatch: None,
                 pending_resolutions: VecDeque::new(),
+                requested_resolutions: VecDeque::new(),
                 resolving: None,
                 resolving_expires_ms: 0,
             }),
@@ -1584,7 +1623,7 @@ impl NetDbDiscoverySpine {
             // queue would ask the same floodfill again and stall every
             // later name. The cycle moves on to the next name.
             if let Some(target) = guard.resolving.take() {
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
             }
             guard.resolving_expires_ms = 0;
             guard.seam.cancel();
@@ -1652,17 +1691,69 @@ impl NetDbDiscoverySpine {
             .unwrap_or(false)
     }
 
+    /// Requests one RouterInfo-kind resolution for a peer named by the
+    /// peer test.
+    ///
+    /// A requested peer is checked before the exploration's named peers, so
+    /// one helper lookup is not held behind an exploration. A target already
+    /// resolving or queued is a duplicate: it is not queued twice. A full
+    /// requested queue is refused and counted. This never writes the store
+    /// and never starts a lookup itself.
+    pub fn request_resolution(&self, target: RouterHash) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        if guard.resolving == Some(target)
+            || guard.requested_resolutions.contains(&target)
+            || guard.pending_resolutions.contains(&target)
+        {
+            return true;
+        }
+        if guard.requested_resolutions.len() >= MAX_REQUESTED_RESOLUTIONS {
+            guard.counters.requested_resolutions_refused_bound = guard
+                .counters
+                .requested_resolutions_refused_bound
+                .saturating_add(1);
+            return false;
+        }
+        guard.requested_resolutions.push_back(target);
+        guard.counters.requested_resolutions_queued = guard
+            .counters
+            .requested_resolutions_queued
+            .saturating_add(1);
+        true
+    }
+
+    /// Returns the first requested peer the store does not hold.
+    pub fn targeted_resolution_target(&self, store: &RouterInfoStore) -> Option<RouterHash> {
+        let guard = self.inner.lock().ok()?;
+        guard
+            .requested_resolutions
+            .iter()
+            .copied()
+            .find(|peer| !store.contains(peer))
+    }
+
+    /// The unresolved peers a caller requested by name.
+    pub fn requested_resolutions(&self) -> Vec<RouterHash> {
+        self.inner
+            .lock()
+            .map(|guard| guard.requested_resolutions.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
     /// Returns the named peer the router should resolve next.
     ///
-    /// The peer is one an exploration named and the router has not yet
-    /// resolved. A peer already in the store is not returned: the router
-    /// does not ask for a record it already holds.
+    /// A requested peer is checked first, then the peers an exploration
+    /// named. A peer already in the store is not returned: the router does
+    /// not ask for a record it already holds.
     pub fn pending_resolution_target(&self, store: &RouterInfoStore) -> Option<RouterHash> {
         let guard = self.inner.lock().ok()?;
         guard
-            .pending_resolutions
+            .requested_resolutions
             .iter()
             .copied()
+            .chain(guard.pending_resolutions.iter().copied())
             .find(|peer| !store.contains(peer))
     }
 
@@ -1871,7 +1962,7 @@ impl NetDbDiscoverySpine {
                 // The name cannot be asked. Leaving it at the head of the
                 // queue makes every later cycle retry the same refusal and
                 // never start an exploration.
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
                 // A start refused because a lookup is already active does
                 // not take that lookup. When this spine has no walk
                 // recorded, the leftover lookup blocks every later start.
@@ -1912,11 +2003,13 @@ impl NetDbDiscoverySpine {
         if resolved {
             guard.counters.records_ingested += 1;
             if let Some(target) = target {
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
             }
             guard.resolving = None;
         } else if !guard.seam.is_active() {
-            guard.resolving = None;
+            if let Some(target) = guard.resolving.take() {
+                guard.clear_resolution_target(target);
+            }
         }
         Ok(DiscoveryOutcome {
             resolved,
@@ -1976,7 +2069,7 @@ impl NetDbDiscoverySpine {
             }
             DiscoveryDispatch::NeedsReplyPath { .. } | DiscoveryDispatch::Terminal { .. } => {
                 guard.resolving = None;
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
                 guard.seam.cancel();
             }
         }

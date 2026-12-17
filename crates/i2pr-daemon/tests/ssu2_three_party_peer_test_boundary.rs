@@ -19,6 +19,8 @@ const RELAY: &str = "crates/i2pr-runtime/src/ssu2_peer_relay.rs";
 const DRIVER: &str = "crates/i2pr-daemon/src/peer_test_three_party.rs";
 const DAEMON_LIB: &str = "crates/i2pr-daemon/src/lib.rs";
 const PUMP_MODULE: &str = "crates/i2pr-daemon/src/ssu2_pump.rs";
+const PARTICIPATION: &str = "crates/i2pr-daemon/src/netdb_participation.rs";
+const SEAM: &str = "crates/i2pr-daemon/src/netdb_seam.rs";
 const CONFIG: &str = "crates/i2pr-daemon/src/config.rs";
 const REACHABILITY: &str = "crates/i2pr-transport/src/reachability.rs";
 const SUPPORT: &str = "specs/support.toml";
@@ -225,6 +227,9 @@ struct Sources {
     support: String,
     daemon_manifest: String,
     runtime_manifest: String,
+    participation: String,
+    seam: String,
+    pump: String,
 }
 
 impl Sources {
@@ -242,6 +247,9 @@ impl Sources {
             support: source_of(SUPPORT),
             daemon_manifest: source_of(DAEMON_MANIFEST),
             runtime_manifest: source_of(RUNTIME_MANIFEST),
+            participation: code_view(&source_of(PARTICIPATION)),
+            seam: code_view(&source_of(SEAM)),
+            pump: code_view(&source_of(PUMP_MODULE)),
         }
     }
 }
@@ -690,6 +698,334 @@ fn rule_r10_unadvertised_and_unexpanded(sources: &Sources) -> Option<String> {
     None
 }
 
+/// R11: the requested resolution queue is bounded, deduped, served
+/// before exploration-named peers, and cleared once.
+fn rule_r11_bounded_requested_queue(sources: &Sources) -> Option<String> {
+    let participation = &sources.participation;
+    if count(
+        participation,
+        "pub const MAX_REQUESTED_RESOLUTIONS: usize = 8;",
+    ) != 1
+    {
+        return violation("R11", "the requested queue must stay bounded at 8");
+    }
+    let Some(state) = struct_body(participation, "NetDbDiscoveryState") else {
+        return violation("R11", "the discovery state must remain explicit");
+    };
+    if !state.contains("requested_resolutions: VecDeque<RouterHash>,") {
+        return violation("R11", "the discovery state must hold the requested queue");
+    }
+    let Some(signature) = function_signature(participation, "request_resolution") else {
+        return violation("R11", "request_resolution must remain explicit");
+    };
+    if !signature.contains("&self,")
+        || !signature.contains("target: RouterHash")
+        || signature.contains("Store")
+    {
+        return violation(
+            "R11",
+            "request_resolution must accept a target only and cannot reach a store",
+        );
+    }
+    let Some(request) = function_body(participation, "request_resolution") else {
+        return violation("R11", "request_resolution must remain explicit");
+    };
+    for pinned in [
+        "guard.resolving == Some(target)",
+        "|| guard.requested_resolutions.contains(&target)",
+        "|| guard.pending_resolutions.contains(&target)",
+        "if guard.requested_resolutions.len() >= MAX_REQUESTED_RESOLUTIONS {",
+        "guard.counters.requested_resolutions_refused_bound = guard",
+        "guard.requested_resolutions.push_back(target);",
+        "guard.counters.requested_resolutions_queued = guard",
+    ] {
+        if !request.contains(pinned) {
+            return violation(
+                "R11",
+                "requested targets must dedupe against both queues, bound, and count",
+            );
+        }
+    }
+    let Some(targeted) = function_body(participation, "targeted_resolution_target") else {
+        return violation("R11", "targeted_resolution_target must remain explicit");
+    };
+    if !targeted.contains(".requested_resolutions")
+        || !targeted.contains(".find(|peer| !store.contains(peer))")
+    {
+        return violation("R11", "requested targets must skip peers the store holds");
+    }
+    let Some(pending) = function_body(participation, "pending_resolution_target") else {
+        return violation("R11", "pending_resolution_target must remain explicit");
+    };
+    let Some(requested_at) = pending.find(".requested_resolutions") else {
+        return violation("R11", "the requested queue must remain a named source");
+    };
+    let Some(exploration_at) = pending.find(".chain(guard.pending_resolutions.iter().copied())")
+    else {
+        return violation("R11", "the exploration queue must remain the second source");
+    };
+    if requested_at >= exploration_at {
+        return violation(
+            "R11",
+            "requested targets must precede exploration-named peers",
+        );
+    }
+    let Some(clear) = function_body(participation, "clear_resolution_target") else {
+        return violation("R11", "clear_resolution_target must remain explicit");
+    };
+    for pinned in [
+        "let before = self.requested_resolutions.len();",
+        "self.requested_resolutions.retain(|peer| *peer != target);",
+        "if self.requested_resolutions.len() != before {",
+        "self.pending_resolutions.retain(|peer| *peer != target);",
+    ] {
+        if !clear.contains(pinned) {
+            return violation(
+                "R11",
+                "clearing must remove both queues and count a requested target once",
+            );
+        }
+    }
+    if count(participation, "clear_resolution_target(") != 6
+        || count(participation, "pending_resolutions.retain(") != 1
+    {
+        return violation(
+            "R11",
+            "every cleanup site must clear both queues through the helper",
+        );
+    }
+    None
+}
+
+/// R12: one validated RouterInfo lookup engine; the deferred path writes no
+/// store and verifies the carried signature before ingestion.
+fn rule_r12_single_validated_lookup_engine(sources: &Sources) -> Option<String> {
+    if count(&sources.seam, "pub fn begin_routerinfo_lookup(") != 1 {
+        return violation("R12", "there must be exactly one RouterInfo lookup engine");
+    }
+    if count(&sources.participation, "begin_routerinfo_lookup(") != 1 {
+        return violation(
+            "R12",
+            "the discovery spine must call the one lookup engine once",
+        );
+    }
+    let Some(begin) = function_body(&sources.participation, "begin_peer_resolution") else {
+        return violation("R12", "the discovery spine must keep begin_peer_resolution");
+    };
+    if !begin.contains("guard.seam.begin_routerinfo_lookup(") {
+        return violation(
+            "R12",
+            "the discovery spine must start only the existing lookup engine",
+        );
+    }
+    if count(&sources.daemon_lib, "discovery.begin_peer_resolution(") != 1 {
+        return violation(
+            "R12",
+            "the daemon must start the spine resolution from one site",
+        );
+    }
+    for forbidden in [
+        "begin_routerinfo_lookup(",
+        "begin_peer_resolution(",
+        "begin_exploration(",
+    ] {
+        if sources.driver.contains(forbidden) {
+            return violation("R12", "the driver must not own a lookup engine");
+        }
+    }
+    let Some(pending) = function_body(&sources.driver, "process_pending_charlie") else {
+        return violation("R12", "process_pending_charlie must remain explicit");
+    };
+    if !pending.contains("bootstrap.and_then(|store| validated_signer(store, &charlie_hash))")
+        || !pending.contains("self.complete_msg4(")
+        || !pending.contains("&charlie_key,")
+    {
+        return violation(
+            "R12",
+            "the deferred completion must verify under a validated signer",
+        );
+    }
+    let Some(complete) = function_body(&sources.driver, "complete_msg4") else {
+        return violation("R12", "complete_msg4 must remain explicit");
+    };
+    let Some(verify) = complete.find("verify_peer_test_carrier(") else {
+        return violation(
+            "R12",
+            "the shared completion must verify the carried signature",
+        );
+    };
+    let Some(ingest) = complete.find("ingest_peer_test_block(") else {
+        return violation(
+            "R12",
+            "the shared completion must ingest the verified block",
+        );
+    };
+    if verify >= ingest {
+        return violation("R12", "the carried signature must verify before ingest");
+    }
+    let Some(defer) = function_signature(&sources.driver, "defer_charlie_msg4") else {
+        return violation("R12", "defer_charlie_msg4 must remain explicit");
+    };
+    if defer.contains("SigningPublicKey") || defer.contains("bootstrap") {
+        return violation(
+            "R12",
+            "the deferral must not receive a signer or the validated store",
+        );
+    }
+    for forbidden in ["block.router_identity(", "block.signing_key("] {
+        if sources.driver.contains(forbidden) {
+            return violation("R12", "the driver must never take a signer from a message");
+        }
+    }
+    None
+}
+
+/// R13: discovery rides the existing pump and tick only; the driver adds
+/// no task, timer, socket, await, or unsafe code.
+fn rule_r13_existing_pump_and_tick(sources: &Sources) -> Option<String> {
+    for forbidden in [
+        "thread::spawn",
+        "tokio::spawn",
+        "tokio::time",
+        "std::time",
+        "spawn(",
+        "sleep(",
+        "Instant::now",
+        "TcpListener",
+        "UdpSocket",
+        "unsafe",
+        "async fn",
+        ".await",
+    ] {
+        if sources.driver.contains(forbidden) {
+            return violation(
+                "R13",
+                "the driver must add no task, timer, socket, await, or unsafe code",
+            );
+        }
+    }
+    for name in [
+        "drive",
+        "drive_once",
+        "on_in_session_block",
+        "on_in_session_block_once",
+        "defer_charlie_msg4",
+    ] {
+        let Some(signature) = function_signature(&sources.driver, name) else {
+            return violation(
+                "R13",
+                "the discovery-carrying signatures must remain explicit",
+            );
+        };
+        if !signature.contains("Option<&NetDbDiscoverySpine>") {
+            return violation(
+                "R13",
+                "the driver must receive the existing discovery spine",
+            );
+        }
+    }
+    let Some(drive_once) = function_body(&sources.driver, "drive_once") else {
+        return violation("R13", "drive_once must remain explicit");
+    };
+    let Some(process_at) = drive_once.find("self.process_pending_charlie(") else {
+        return violation("R13", "the existing tick must process deferred Msg 4s");
+    };
+    let Some(gate_at) = drive_once.find("if now_ms < self.next_at_ms || !self.live.is_empty() {")
+    else {
+        return violation("R13", "the existing due gate must remain explicit");
+    };
+    if process_at >= gate_at {
+        return violation(
+            "R13",
+            "deferred Msg 4s must run before the nothing-due gate",
+        );
+    }
+    let Some(inputs) = struct_body(&sources.pump, "Ssu2CentralPumpInputs") else {
+        return violation("R13", "the pump inputs must remain explicit");
+    };
+    if !inputs
+        .contains("pub discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,")
+    {
+        return violation("R13", "the pump must receive the same discovery spine");
+    }
+    let Some(on_in_session_at) = sources.pump.find("three_party.on_in_session_block(") else {
+        return violation("R13", "the pump must keep the in-session driver call");
+    };
+    let Some(drive_at) = sources.pump.find("three_party.drive(") else {
+        return violation("R13", "the pump must keep the drive call");
+    };
+    let Some(peer_test_at) = sources.pump.find("peer_test.drive(") else {
+        return violation("R13", "the pump must keep the existing peer-test cadence");
+    };
+    if on_in_session_at >= drive_at || drive_at >= peer_test_at {
+        return violation("R13", "the pump driver calls must keep their order");
+    }
+    if !sources.pump[on_in_session_at..drive_at].contains("discovery.as_deref(),")
+        || !sources.pump[drive_at..peer_test_at].contains("discovery.as_deref(),")
+    {
+        return violation(
+            "R13",
+            "the pump must pass the spine into both existing driver calls",
+        );
+    }
+    None
+}
+
+/// R14: no wire construction is added; the deferral reuses the signed
+/// block and only the shared completion builds one Msg 6.
+fn rule_r14_no_wire_construction(sources: &Sources) -> Option<String> {
+    let driver = &sources.driver;
+    if count(driver, "build_block(") != 7 {
+        return violation(
+            "R14",
+            "the driver must keep its six existing builders plus the helper",
+        );
+    }
+    if count(driver, "PeerTestBlock::new(") != 1 || count(driver, "PeerTestBlock {") != 0 {
+        return violation(
+            "R14",
+            "blocks must be built only through the existing helper",
+        );
+    }
+    let Some(defer) = function_body(driver, "defer_charlie_msg4") else {
+        return violation("R14", "defer_charlie_msg4 must remain explicit");
+    };
+    for forbidden in [
+        "build_block(",
+        "sign(",
+        "send_peer_test_out_of_session(",
+        "PeerTestBlock::new(",
+    ] {
+        if defer.contains(forbidden) {
+            return violation("R14", "the deferral must not construct or send a new block");
+        }
+    }
+    if !defer.contains("block: block.clone(),") {
+        return violation("R14", "the deferral must retain the signed block unchanged");
+    }
+    let Some(complete) = function_body(driver, "complete_msg4") else {
+        return violation("R14", "complete_msg4 must remain explicit");
+    };
+    if count(complete, "build_block(") != 1 {
+        return violation("R14", "the shared completion must build only Msg 6");
+    }
+    let Some(build6) = complete.find("build_block(\n            6,") else {
+        return violation("R14", "the shared completion must build message 6");
+    };
+    let Some(send6) =
+        complete.find("service.send_peer_test_out_of_session(target, &intro, block6)")
+    else {
+        return violation(
+            "R14",
+            "the completion must use the existing out-of-session send",
+        );
+    };
+    if build6 >= send6 {
+        return violation("R14", "Msg 6 must be built before it is sent");
+    }
+    None
+}
+
 type RuleCheck = fn(&Sources) -> Option<String>;
 
 struct Rule {
@@ -699,7 +1035,7 @@ struct Rule {
     check: RuleCheck,
 }
 
-const RULES: [Rule; 10] = [
+const RULES: [Rule; 14] = [
     Rule {
         id: "R01",
         name: "one-owner",
@@ -759,6 +1095,30 @@ const RULES: [Rule; 10] = [
         name: "unadvertised-unexpanded",
         pins: "unadvertised inventory; no new dependency edge; version 0.9.62; one config switch",
         check: rule_r10_unadvertised_and_unexpanded,
+    },
+    Rule {
+        id: "R11",
+        name: "bounded-requested-queue",
+        pins: "requested queue bound 8; dedupe; requested-first; clear both queues once",
+        check: rule_r11_bounded_requested_queue,
+    },
+    Rule {
+        id: "R12",
+        name: "single-validated-lookup-engine",
+        pins: "one RouterInfo engine; validated signer only; verify before ingest; no store write",
+        check: rule_r12_single_validated_lookup_engine,
+    },
+    Rule {
+        id: "R13",
+        name: "existing-pump-and-tick",
+        pins: "no task/timer/socket/await/unsafe; pump passes the spine to both existing calls",
+        check: rule_r13_existing_pump_and_tick,
+    },
+    Rule {
+        id: "R14",
+        name: "no-wire-construction",
+        pins: "seven builders; deferral reuses the signed block; completion builds only Msg 6",
+        check: rule_r14_no_wire_construction,
     },
 ];
 
@@ -901,6 +1261,57 @@ fn r09_probe_catches_driver_owned_infrastructure() {
     assert!(
         rule_r09_no_new_infrastructure(&sources).is_some(),
         "R09: a driver-owned task must be reported"
+    );
+}
+
+#[test]
+fn r11_probe_catches_an_unbounded_requested_queue() {
+    let mut sources = current();
+    let bounded = "pub const MAX_REQUESTED_RESOLUTIONS: usize = 8;";
+    assert!(
+        sources.participation.contains(bounded),
+        "R11: queue bound mutation must match production text"
+    );
+    sources.participation = sources
+        .participation
+        .replace(bounded, "pub const MAX_REQUESTED_RESOLUTIONS: usize = 64;");
+    assert!(
+        rule_r11_bounded_requested_queue(&sources).is_some(),
+        "R11: an unbounded requested queue must be reported"
+    );
+}
+
+#[test]
+fn r12_probe_catches_a_second_lookup_engine() {
+    let mut sources = current();
+    sources.participation.push_str(
+        "\nguard.seam.begin_routerinfo_lookup(store, 0, target, &routing_key, None, None);\n",
+    );
+    assert!(
+        rule_r12_single_validated_lookup_engine(&sources).is_some(),
+        "R12: a second lookup engine call must be reported"
+    );
+}
+
+#[test]
+fn r13_probe_catches_driver_owned_timer() {
+    let mut sources = current();
+    sources.driver.push_str("\nstd::time::Instant::now();\n");
+    assert!(
+        rule_r13_existing_pump_and_tick(&sources).is_some(),
+        "R13: a driver-owned timer must be reported"
+    );
+}
+
+#[test]
+fn r14_probe_catches_a_new_block_builder() {
+    let mut sources = current();
+    sources
+        .driver
+        .push_str("\nlet _ = build_block(8, None, 0, 0, endpoint, Vec::new());\n");
+    assert!(
+        rule_r14_no_wire_construction(&sources).is_some(),
+        "R14: a new block construction must be reported"
     );
 }
 

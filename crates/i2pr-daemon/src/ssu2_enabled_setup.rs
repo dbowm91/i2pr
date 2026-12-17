@@ -474,6 +474,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         request_driven_lookup_probe_enabled,
         children,
         bootstrap,
+        discovery,
         local_router_info_rx,
         ntcp2_delivery,
         ntcp2_max_active_links,

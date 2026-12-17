@@ -280,8 +280,9 @@ fn surface_block(inventory: &str, key: &str) -> Option<String> {
 ///
 /// A spine that is never started from production is not live, and a start
 /// that only explores never resolves a named peer. The maintenance method
-/// may delegate to the shared starter; the two starts still have to live
-/// in that starter's own body.
+/// may delegate to the shared starter, and the starter may delegate one
+/// RouterInfo start to `start_peer_resolution`; the two starts still have
+/// to live in a body the composition root reaches.
 fn check_exploration_has_a_production_entry_point(source: &str) -> Option<String> {
     let code = code_view(source);
     let Some(body) = item_body(&code, "fn drive_discovery") else {
@@ -298,12 +299,28 @@ fn check_exploration_has_a_production_entry_point(source: &str) -> Option<String
     } else {
         body
     };
-    for call in ["begin_exploration(", "begin_peer_resolution("] {
-        if !starter.contains(call) {
-            return Some(format!(
-                "`fn drive_discovery` must contain the `{call}` call in its own body"
-            ));
-        }
+    let resolver = if starter.contains("start_peer_resolution(") {
+        let Some(helper) = item_body(&code, "fn start_peer_resolution") else {
+            return Some(
+                "`fn start_peer_resolution` must exist when `fn drive_live_discovery` delegates to it"
+                    .to_owned(),
+            );
+        };
+        helper
+    } else {
+        starter.clone()
+    };
+    if !starter.contains("begin_exploration(") {
+        return Some(
+            "`fn drive_discovery` must contain the `begin_exploration(` call in its own body"
+                .to_owned(),
+        );
+    }
+    if !resolver.contains("begin_peer_resolution(") {
+        return Some(
+            "`fn drive_discovery` must contain the `begin_peer_resolution(` call in its own body or the shared starter"
+                .to_owned(),
+        );
     }
     None
 }
@@ -773,6 +790,31 @@ fn drive_discovery(&self, now_ms: u64) {
     assert!(
         reason.is_some(),
         "a discovery entry point that starts nothing must be reported: {reason:?}"
+    );
+}
+
+/// The inverted probe for rule 1's shared starter: a composition root
+/// that delegates to a helper which never calls `begin_peer_resolution`
+/// starts no peer resolution and must be reported.
+#[test]
+fn the_guard_reports_a_start_helper_that_never_resolves() {
+    let violating = "\
+fn drive_discovery(&self, now_ms: u64) {
+    self.drive_live_discovery(now_ms);
+}
+fn drive_live_discovery(&self, now_ms: u64) {
+    self.start_peer_resolution(now_ms);
+    self.begin_exploration(now_ms);
+    let _ = now_ms;
+}
+fn start_peer_resolution(&self, now_ms: u64) {
+    let _ = now_ms;
+}
+";
+    let reason = check_exploration_has_a_production_entry_point(violating);
+    assert!(
+        reason.is_some(),
+        "a helper that starts no peer resolution must be reported: {reason:?}"
     );
 }
 

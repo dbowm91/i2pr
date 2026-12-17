@@ -49,13 +49,14 @@ use i2pr_crypto::RouterIdentityBundle;
 use i2pr_netdb::RouterHash;
 use i2pr_proto::SigningPublicKey;
 use i2pr_runtime::{
-    CancellationToken, IntroKey, MAX_PEER_TESTS_GLOBAL, PeerTestBlock, PeerTestOutcome,
-    PeerTestRole, PeerTestState, Ssu2Endpoint, Ssu2RouterAddress, Ssu2RuntimeService,
-    constants as ssu2_constants, peer_test_preimage,
+    CancellationToken, IntroKey, MAX_PEER_TESTS_GLOBAL, PEER_TEST_TIMEOUT_MS, PeerTestBlock,
+    PeerTestOutcome, PeerTestRole, PeerTestState, Ssu2Endpoint, Ssu2RouterAddress,
+    Ssu2RuntimeService, constants as ssu2_constants, peer_test_preimage,
 };
 use i2pr_transport::PeerId;
 
 use crate::bootstrap::Bootstrap;
+use crate::netdb_participation::NetDbDiscoverySpine;
 
 /// How often this router starts a three-party test.
 ///
@@ -123,6 +124,14 @@ pub struct ThreePartyCounters {
     pub refused_charlie_record: u64,
     /// Msg 4's carried signature did not verify under Charlie's key.
     pub refused_charlie_signature: u64,
+    /// Deferred Msg 4s that requested their named Charlie's record.
+    pub deferred_charlie_lookups: u64,
+    /// Deferred lookups whose Msg 4 completed after a validated record.
+    pub completed_charlie_lookups: u64,
+    /// Deferred lookups whose deadline passed before a record arrived.
+    pub refused_charlie_lookup_timeout: u64,
+    /// Deferred lookups refused because the bounded queue was full.
+    pub refused_charlie_lookup_capacity: u64,
 }
 
 /// One exchange this driver is tracking.
@@ -145,6 +154,24 @@ struct LiveTest {
     timestamp: u32,
 }
 
+/// One Msg 4 held while its named Charlie is resolved.
+///
+/// No `Debug`: the stored block names a peer and an endpoint, and a derived
+/// `Debug` is one stray `{:?}` away from putting both in a log. The driver's
+/// own `Debug` reports the pending count only.
+#[derive(Clone)]
+struct PendingCharlie {
+    /// The Charlie the signed Msg 4 named.
+    charlie_hash: [u8; 32],
+    /// The signed Msg 4, re-ingested once the validated record arrives.
+    block: PeerTestBlock,
+    /// The sender endpoint the original block arrived from, kept for the
+    /// runtime's address-family gate.
+    sender_endpoint: Ssu2Endpoint,
+    /// The transport entry's deadline, in milliseconds.
+    deadline_ms: u64,
+}
+
 /// The production three-party peer-test driver.
 ///
 /// It holds no task, no timer and no listener: the daemon's existing tick calls
@@ -154,6 +181,8 @@ pub struct ThreePartyPeerTest {
     enabled: bool,
     next_at_ms: u64,
     live: BTreeMap<u32, LiveTest>,
+    /// Msg 4s deferred for a named helper's validated record.
+    pending_charlie: BTreeMap<u32, PendingCharlie>,
     signers: BTreeMap<[u8; 32], SigningPublicKey>,
     counters: ThreePartyCounters,
     /// The live counters cell, published through the inspection seam.
@@ -167,6 +196,7 @@ impl std::fmt::Debug for ThreePartyPeerTest {
             .debug_struct("ThreePartyPeerTest")
             .field("enabled", &self.enabled)
             .field("live", &self.live.len())
+            .field("pending_charlie", &self.pending_charlie.len())
             .field("signers", &self.signers.len())
             .field("counters", &self.counters)
             .finish()
@@ -184,6 +214,7 @@ impl ThreePartyPeerTest {
             enabled,
             next_at_ms: 0,
             live: BTreeMap::new(),
+            pending_charlie: BTreeMap::new(),
             signers: BTreeMap::new(),
             counters: ThreePartyCounters::default(),
             counters_cell: std::sync::Arc::new(
@@ -265,11 +296,14 @@ impl ThreePartyPeerTest {
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
+        _discovery: Option<&NetDbDiscoverySpine>,
         token: &CancellationToken,
         now_secs: u64,
         now_ms: u64,
     ) {
-        self.drive_once(bundle, service, bootstrap, token, now_secs, now_ms);
+        self.drive_once(
+            bundle, service, bootstrap, _discovery, token, now_secs, now_ms,
+        );
         self.publish_counters();
     }
 
@@ -279,6 +313,7 @@ impl ThreePartyPeerTest {
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
+        _discovery: Option<&NetDbDiscoverySpine>,
         token: &CancellationToken,
         now_secs: u64,
         now_ms: u64,
@@ -289,6 +324,10 @@ impl ThreePartyPeerTest {
         // Reap what the runtime's own table has already released. The table is
         // the lifetime owner; this map is only a routing cache.
         self.live.retain(|nonce, _| service.owns_peer_test(*nonce));
+        // A deferred Msg 4 is completed or timed out on this tick, before
+        // the nothing-due return: a pending exchange keeps a live entry, so
+        // waiting for live to empty would never process it.
+        self.process_pending_charlie(bundle, service, bootstrap, now_secs, now_ms);
         if now_ms < self.next_at_ms || !self.live.is_empty() {
             return;
         }
@@ -399,6 +438,91 @@ impl ThreePartyPeerTest {
         );
     }
 
+    /// Completes or times out every deferred Msg 4 on the existing tick.
+    ///
+    /// The transport table's 10-second lifetime owns the exchange. A
+    /// record that arrives after the entry expired is counted as a timeout
+    /// refusal, never used to revive the exchange. No timer or task is
+    /// added: this runs inside the driver's existing drive call.
+    fn process_pending_charlie(
+        &mut self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        now_secs: u64,
+        now_ms: u64,
+    ) {
+        if self.pending_charlie.is_empty() {
+            return;
+        }
+        let nonces: Vec<u32> = self.pending_charlie.keys().copied().collect();
+        for nonce in nonces {
+            let Some(pending) = self.pending_charlie.get(&nonce) else {
+                continue;
+            };
+            let expired = now_ms >= pending.deadline_ms || !service.owns_peer_test(nonce);
+            let charlie_hash = pending.charlie_hash;
+            if expired {
+                self.pending_charlie.remove(&nonce);
+                self.counters.refused_charlie_lookup_timeout = self
+                    .counters
+                    .refused_charlie_lookup_timeout
+                    .saturating_add(1);
+                tracing::info!(
+                    transition = "three_party_peer_test_refused",
+                    reason = "charlie_lookup_timeout",
+                    role = "alice",
+                    "the deferred helper lookup expired before a validated record arrived"
+                );
+                continue;
+            }
+            let Some(entry) = self.live.get(&nonce).copied() else {
+                // The live exchange is gone; the deferral cannot complete.
+                self.pending_charlie.remove(&nonce);
+                self.counters.refused_charlie_lookup_timeout = self
+                    .counters
+                    .refused_charlie_lookup_timeout
+                    .saturating_add(1);
+                tracing::info!(
+                    transition = "three_party_peer_test_refused",
+                    reason = "charlie_lookup_timeout",
+                    role = "alice",
+                    "the deferred helper lookup lost its live exchange"
+                );
+                continue;
+            };
+            let Some(charlie_key) =
+                bootstrap.and_then(|store| validated_signer(store, &charlie_hash))
+            else {
+                continue;
+            };
+            let Some(pending) = self.pending_charlie.remove(&nonce) else {
+                continue;
+            };
+            let completed = self.complete_msg4(
+                bundle,
+                service,
+                bootstrap,
+                entry,
+                pending.sender_endpoint,
+                &pending.block,
+                pending.charlie_hash,
+                &charlie_key,
+                now_secs,
+            );
+            if completed {
+                self.counters.completed_charlie_lookups =
+                    self.counters.completed_charlie_lookups.saturating_add(1);
+                tracing::info!(
+                    transition = "three_party_peer_test_resolved",
+                    reason = "charlie_record",
+                    role = "alice",
+                    "the deferred helper lookup completed the relayed Msg 4"
+                );
+            }
+        }
+    }
+
     /// Handles one authenticated **in-session** peer-test block.
     ///
     /// The session has already authenticated the sender; this method decides
@@ -411,19 +535,23 @@ impl ThreePartyPeerTest {
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
+        discovery: Option<&NetDbDiscoverySpine>,
         sender_hash: [u8; 32],
         source: SocketAddr,
         block: &PeerTestBlock,
         now_secs: u64,
+        now_ms: u64,
     ) {
         self.on_in_session_block_once(
             bundle,
             service,
             bootstrap,
+            discovery,
             sender_hash,
             source,
             block,
             now_secs,
+            now_ms,
         );
         self.publish_counters();
     }
@@ -435,10 +563,12 @@ impl ThreePartyPeerTest {
         bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
+        discovery: Option<&NetDbDiscoverySpine>,
         sender_hash: [u8; 32],
         source: SocketAddr,
         block: &PeerTestBlock,
         now_secs: u64,
+        now_ms: u64,
     ) {
         if !self.enabled {
             return;
@@ -700,9 +830,7 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
-                let Some(charlie_key) =
-                    bootstrap.and_then(|store| validated_signer(store, &charlie_hash))
-                else {
+                let Some(bootstrap) = bootstrap else {
                     self.counters.refused_charlie_record =
                         self.counters.refused_charlie_record.saturating_add(1);
                     tracing::info!(
@@ -713,78 +841,31 @@ impl ThreePartyPeerTest {
                     );
                     return;
                 };
-                if service
-                    .verify_peer_test_carrier(
+                let Some(charlie_key) = validated_signer(bootstrap, &charlie_hash) else {
+                    let _ = self.defer_charlie_msg4(
+                        nonce,
+                        charlie_hash,
                         block,
-                        &entry.bob_hash,
-                        Some(&entry.alice_hash),
-                        &charlie_key,
-                        block.signature(),
-                    )
-                    .is_err()
-                {
-                    self.counters.refused_charlie_signature =
-                        self.counters.refused_charlie_signature.saturating_add(1);
-                    tracing::info!(
-                        transition = "three_party_peer_test_refused",
-                        reason = "charlie_signature",
-                        role = "alice",
-                        "the relayed Msg 4 did not verify under the helper's key"
+                        sender_endpoint,
+                        discovery,
+                        now_ms,
                     );
                     return;
-                }
-                if service
-                    .ingest_peer_test_block(
-                        block,
-                        &entry.bob_hash,
-                        sender_endpoint,
-                        &entry.bob_hash,
-                        Some(&entry.alice_hash),
-                        &charlie_key,
-                        block.signature(),
-                        now_secs,
-                    )
-                    .is_err()
-                {
-                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                    return;
-                }
-                if let Some(live) = self.live.get_mut(&nonce) {
-                    live.charlie_hash = Some(charlie_hash);
-                }
-                if let Some(bootstrap) = bootstrap {
-                    self.register_signer(service, bootstrap, charlie_hash);
-                }
-                // Messages 5-7 travel out of session and are addressed to
-                // Charlie's published endpoint, never to an inferred one.
-                let Some((target, intro)) = resolve_target(bootstrap, &charlie_hash) else {
-                    self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
-                    return;
                 };
-                let Some(signature) = sign(
+                let completed = self.complete_msg4(
                     bundle,
-                    6,
-                    &entry.bob_hash,
-                    None,
-                    nonce,
-                    block.timestamp(),
-                    entry.alice_endpoint,
-                ) else {
-                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                    return;
-                };
-                let Some(block6) = build_block(
-                    6,
-                    None,
-                    nonce,
-                    block.timestamp(),
-                    entry.alice_endpoint,
-                    signature,
-                ) else {
-                    self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                    return;
-                };
-                let _ = service.send_peer_test_out_of_session(target, &intro, block6);
+                    service,
+                    Some(bootstrap),
+                    entry,
+                    sender_endpoint,
+                    block,
+                    charlie_hash,
+                    &charlie_key,
+                    now_secs,
+                );
+                if completed {
+                    self.pending_charlie.remove(&nonce);
+                }
             }
             // Alice asks this router, as Charlie, to observe her.
             6 => {
@@ -990,6 +1071,163 @@ impl ThreePartyPeerTest {
         // Charlie's role ends here: both observations are on the wire.
         service.release_peer_test(entry.nonce);
         self.live.remove(&entry.nonce);
+    }
+
+    /// Defers one Msg 4 until its named Charlie's validated record
+    /// arrives.
+    ///
+    /// Returns `true` when the block was stored and the bounded lookup
+    /// requested. A missing discovery handle is the existing counted
+    /// refusal; a full queue or refused request is the typed capacity
+    /// refusal. No raw value is logged.
+    fn defer_charlie_msg4(
+        &mut self,
+        nonce: u32,
+        charlie_hash: [u8; 32],
+        block: &PeerTestBlock,
+        sender_endpoint: Ssu2Endpoint,
+        discovery: Option<&NetDbDiscoverySpine>,
+        now_ms: u64,
+    ) -> bool {
+        let Some(discovery) = discovery else {
+            self.counters.refused_charlie_record =
+                self.counters.refused_charlie_record.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "no_charlie_record",
+                role = "alice",
+                "the peer test named a helper with no validated record"
+            );
+            return false;
+        };
+        let pending_full = !self.pending_charlie.contains_key(&nonce)
+            && self.pending_charlie.len() >= THREE_PARTY_MAX_LIVE;
+        if pending_full || !discovery.request_resolution(RouterHash::from_bytes(charlie_hash)) {
+            self.counters.refused_charlie_lookup_capacity = self
+                .counters
+                .refused_charlie_lookup_capacity
+                .saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "charlie_lookup_capacity",
+                role = "alice",
+                "the deferred helper lookup was refused by the bounded queue"
+            );
+            return false;
+        }
+        self.pending_charlie.insert(
+            nonce,
+            PendingCharlie {
+                charlie_hash,
+                block: block.clone(),
+                sender_endpoint,
+                deadline_ms: now_ms.saturating_add(PEER_TEST_TIMEOUT_MS),
+            },
+        );
+        self.counters.deferred_charlie_lookups =
+            self.counters.deferred_charlie_lookups.saturating_add(1);
+        tracing::info!(
+            transition = "three_party_peer_test_deferred",
+            reason = "charlie_lookup",
+            role = "alice",
+            "the peer test deferred its relayed Msg 4 for the helper's record"
+        );
+        true
+    }
+
+    /// Completes one Msg 4 whose named Charlie's key is validated.
+    ///
+    /// Shared by the direct path and the deferred path. The signature is
+    /// verified under the validated key before the runtime ingests the
+    /// block; the runtime's gate, and every refusal counter, stay
+    /// unchanged. Returns `true` when the block was ingested and Msg 6 was
+    /// sent.
+    #[allow(clippy::too_many_arguments)]
+    fn complete_msg4(
+        &mut self,
+        bundle: &RouterIdentityBundle,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        entry: LiveTest,
+        sender_endpoint: Ssu2Endpoint,
+        block: &PeerTestBlock,
+        charlie_hash: [u8; 32],
+        charlie_key: &SigningPublicKey,
+        now_secs: u64,
+    ) -> bool {
+        if service
+            .verify_peer_test_carrier(
+                block,
+                &entry.bob_hash,
+                Some(&entry.alice_hash),
+                charlie_key,
+                block.signature(),
+            )
+            .is_err()
+        {
+            self.counters.refused_charlie_signature =
+                self.counters.refused_charlie_signature.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "charlie_signature",
+                role = "alice",
+                "the relayed Msg 4 did not verify under the helper's key"
+            );
+            return false;
+        }
+        if service
+            .ingest_peer_test_block(
+                block,
+                &entry.bob_hash,
+                sender_endpoint,
+                &entry.bob_hash,
+                Some(&entry.alice_hash),
+                charlie_key,
+                block.signature(),
+                now_secs,
+            )
+            .is_err()
+        {
+            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+            return false;
+        }
+        if let Some(live) = self.live.get_mut(&entry.nonce) {
+            live.charlie_hash = Some(charlie_hash);
+        }
+        if let Some(bootstrap) = bootstrap {
+            self.register_signer(service, bootstrap, charlie_hash);
+        }
+        // Messages 5-7 travel out of session and are addressed to
+        // Charlie's published endpoint, never to an inferred one.
+        let Some((target, intro)) = resolve_target(bootstrap, &charlie_hash) else {
+            self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
+            return false;
+        };
+        let Some(signature) = sign(
+            bundle,
+            6,
+            &entry.bob_hash,
+            None,
+            entry.nonce,
+            block.timestamp(),
+            entry.alice_endpoint,
+        ) else {
+            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+            return false;
+        };
+        let Some(block6) = build_block(
+            6,
+            None,
+            entry.nonce,
+            block.timestamp(),
+            entry.alice_endpoint,
+            signature,
+        ) else {
+            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+            return false;
+        };
+        let _ = service.send_peer_test_out_of_session(target, &intro, block6);
+        true
     }
 
     /// Counts one typed outcome and reports it without naming a peer or address.
@@ -1241,7 +1479,241 @@ pub fn test_state(service: &Ssu2RuntimeService, nonce: u32) -> Option<PeerTestSt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use i2pr_netdb::LookupPolicy;
+    use i2pr_proto::Date;
     use i2pr_runtime::ProductionPeerTestError;
+    use i2pr_runtime::Ssu2RuntimeConfig;
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use crate::netdb_participation::{
+        MAX_REQUESTED_RESOLUTIONS, RoutingTableConfig, RoutingTableConsumer, RoutingTableDriver,
+    };
+
+    const NOW_MS: u64 = 1_000;
+
+    fn test_bundle() -> RouterIdentityBundle {
+        RouterIdentityBundle::generate(&mut ChaCha8Rng::seed_from_u64(0x611))
+            .expect("deterministic test identity")
+    }
+
+    fn test_endpoint() -> Ssu2Endpoint {
+        Ssu2Endpoint::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12_345).expect("endpoint")
+    }
+
+    fn test_block(nonce: u32, charlie_hash: [u8; 32]) -> PeerTestBlock {
+        build_block(
+            4,
+            Some(charlie_hash),
+            nonce,
+            100,
+            test_endpoint(),
+            vec![1_u8; 64],
+        )
+        .expect("peer-test block")
+    }
+
+    fn test_service(bundle: &RouterIdentityBundle) -> Ssu2RuntimeService {
+        let mut rng = ChaCha8Rng::seed_from_u64(0x612);
+        let hash = *bundle.identity().hash().expect("router hash").as_bytes();
+        let transport =
+            i2pr_storage::Ssu2TransportIdentityMaterial::generate(hash, &mut rng).expect("keys");
+        let identity = crate::router_i2np::generate_controlled_identity_with_keys(
+            bundle,
+            "127.0.0.1",
+            34_567,
+            &transport,
+        )
+        .expect("controlled identity");
+        Ssu2RuntimeService::new(
+            Ssu2RuntimeConfig {
+                peer_test: true,
+                ..Ssu2RuntimeConfig::default()
+            },
+            identity,
+        )
+        .expect("runtime service")
+    }
+
+    fn test_spine() -> NetDbDiscoverySpine {
+        let local = test_bundle();
+        let driver = RoutingTableDriver::new(
+            RouterHash::from_bytes(*local.identity().hash().expect("hash").as_bytes()),
+            Date::from_millis(NOW_MS),
+            RoutingTableConfig::default(),
+        );
+        let table = std::sync::Arc::new(RoutingTableConsumer::new(driver, false));
+        NetDbDiscoverySpine::new(table, LookupPolicy::default())
+    }
+
+    #[test]
+    fn deferral_without_discovery_records_the_existing_refusal() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let charlie_hash = [0xAB; 32];
+        let block = test_block(7, charlie_hash);
+        assert!(
+            !driver.defer_charlie_msg4(7, charlie_hash, &block, test_endpoint(), None, NOW_MS,)
+        );
+        let counters = driver.counters();
+        assert_eq!(counters.refused_charlie_record, 1);
+        assert_eq!(counters.deferred_charlie_lookups, 0);
+        assert_eq!(counters.refused_charlie_lookup_capacity, 0);
+        assert!(driver.pending_charlie.is_empty());
+    }
+
+    #[test]
+    fn deferral_requests_one_lookup_and_updates_one_pending_block_per_nonce() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let spine = test_spine();
+        let first = [0xAB; 32];
+        let second = [0xCD; 32];
+        let block = test_block(7, first);
+        assert!(
+            driver.defer_charlie_msg4(7, first, &block, test_endpoint(), Some(&spine), NOW_MS,)
+        );
+        assert_eq!(driver.pending_charlie.len(), 1);
+        assert_eq!(driver.counters().deferred_charlie_lookups, 1);
+        assert_eq!(
+            spine.requested_resolutions(),
+            vec![RouterHash::from_bytes(first)]
+        );
+        assert_eq!(spine.counters().requested_resolutions_queued, 1);
+        assert_eq!(
+            driver
+                .pending_charlie
+                .get(&7)
+                .expect("pending entry")
+                .deadline_ms,
+            NOW_MS + PEER_TEST_TIMEOUT_MS
+        );
+
+        let updated = test_block(7, second);
+        assert!(driver.defer_charlie_msg4(
+            7,
+            second,
+            &updated,
+            test_endpoint(),
+            Some(&spine),
+            NOW_MS + 500,
+        ));
+        assert_eq!(driver.pending_charlie.len(), 1);
+        assert_eq!(driver.counters().deferred_charlie_lookups, 2);
+        assert_eq!(
+            driver
+                .pending_charlie
+                .get(&7)
+                .expect("pending entry")
+                .charlie_hash,
+            second
+        );
+        assert_eq!(
+            driver
+                .pending_charlie
+                .get(&7)
+                .expect("pending entry")
+                .deadline_ms,
+            NOW_MS + 500 + PEER_TEST_TIMEOUT_MS
+        );
+    }
+
+    #[test]
+    fn deferral_with_a_full_queue_is_a_typed_capacity_refusal() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let spine = test_spine();
+        let block = test_block(9, [0x99; 32]);
+        for index in 0_u8..u8::try_from(THREE_PARTY_MAX_LIVE).expect("bound") {
+            driver.pending_charlie.insert(
+                u32::from(index) + 1,
+                PendingCharlie {
+                    charlie_hash: [index; 32],
+                    block: block.clone(),
+                    sender_endpoint: test_endpoint(),
+                    deadline_ms: NOW_MS + PEER_TEST_TIMEOUT_MS,
+                },
+            );
+        }
+        assert!(!driver.defer_charlie_msg4(
+            9,
+            [0x99; 32],
+            &block,
+            test_endpoint(),
+            Some(&spine),
+            NOW_MS,
+        ));
+        assert_eq!(driver.counters().refused_charlie_lookup_capacity, 1);
+        assert_eq!(driver.counters().deferred_charlie_lookups, 0);
+        assert_eq!(driver.pending_charlie.len(), THREE_PARTY_MAX_LIVE);
+        assert!(spine.requested_resolutions().is_empty());
+
+        // The discovery spine's own bounded queue is also a capacity
+        // refusal, and it is counted by the driver.
+        let mut driver = ThreePartyPeerTest::new(true);
+        let spine = test_spine();
+        for index in 0_u8..u8::try_from(MAX_REQUESTED_RESOLUTIONS).expect("bound") {
+            let mut bytes = [0_u8; 32];
+            bytes[0] = index + 1;
+            assert!(spine.request_resolution(RouterHash::from_bytes(bytes)));
+        }
+        assert!(!driver.defer_charlie_msg4(
+            10,
+            [0x9A; 32],
+            &block,
+            test_endpoint(),
+            Some(&spine),
+            NOW_MS,
+        ));
+        assert_eq!(driver.counters().refused_charlie_lookup_capacity, 1);
+        assert_eq!(driver.counters().deferred_charlie_lookups, 0);
+        assert!(driver.pending_charlie.is_empty());
+        assert_eq!(spine.counters().requested_resolutions_refused_bound, 1);
+    }
+
+    #[test]
+    fn a_pending_entry_times_out_on_the_driver_clock() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let bundle = test_bundle();
+        let spine = test_spine();
+        let block = test_block(7, [0xAB; 32]);
+        assert!(driver.defer_charlie_msg4(
+            7,
+            [0xAB; 32],
+            &block,
+            test_endpoint(),
+            Some(&spine),
+            NOW_MS,
+        ));
+        let service = test_service(&bundle);
+        driver.process_pending_charlie(&bundle, &service, None, 2, NOW_MS + PEER_TEST_TIMEOUT_MS);
+        let counters = driver.counters();
+        assert_eq!(counters.refused_charlie_lookup_timeout, 1);
+        assert_eq!(counters.completed_charlie_lookups, 0);
+        assert!(driver.pending_charlie.is_empty());
+        driver.publish_counters();
+        let cell = driver.counters_cell();
+        let snapshot = cell.lock().expect("counters cell");
+        assert_eq!(*snapshot, counters);
+    }
+
+    #[test]
+    fn the_driver_debug_reports_pending_length_without_raw_peer_values() {
+        let mut driver = ThreePartyPeerTest::new(true);
+        let spine = test_spine();
+        let charlie_hash = [0xAB; 32];
+        let block = test_block(7, charlie_hash);
+        assert!(driver.defer_charlie_msg4(
+            7,
+            charlie_hash,
+            &block,
+            test_endpoint(),
+            Some(&spine),
+            NOW_MS,
+        ));
+        let rendered = format!("{:?}", driver);
+        assert!(rendered.contains("pending_charlie: 1"));
+        assert!(!rendered.contains(&format!("{:?}", charlie_hash)));
+        assert!(!rendered.contains("12345"));
+    }
 
     #[test]
     fn start_refusals_record_typed_reason_and_counter() {

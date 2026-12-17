@@ -2289,39 +2289,29 @@ pub(crate) fn drive_live_discovery(
     let Ok(bootstrap) = bootstrap.lock() else {
         return;
     };
-    // One request at a time: a request the wire has not answered yet
-    // is awaited, never replaced.
-    if discovery.resolution_in_flight() || discovery.exploration_in_flight() {
+    // One RouterInfo-kind resolution at a time: a request the wire has
+    // not answered yet is awaited, never replaced. An exploration is a
+    // separate state machine and may stay in flight beside it.
+    if discovery.resolution_in_flight() {
         return;
     }
     let store = bootstrap.store();
+    // A peer test's requested helper is resolved first, ahead of the
+    // exploration's named peers and even while an exploration is in
+    // flight.
+    if let Some(target) = discovery.targeted_resolution_target(store) {
+        start_peer_resolution(discovery, store, target, routing_table_len, now_ms);
+        return;
+    }
+    // An exploration in flight is awaited before another named peer is
+    // resolved or a new exploration starts.
+    if discovery.exploration_in_flight() {
+        return;
+    }
     // Resolve a named peer an earlier exploration found. The router
     // asks a floodfill it already knows for that peer's record.
     if let Some(target) = discovery.pending_resolution_target(store) {
-        let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
-            Ok(hash) => RouterHash::from_hash(hash),
-            Err(_) => return,
-        };
-        let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
-        match &dispatch {
-            crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
-            crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
-                tracing::info!(
-                    reason = "terminal",
-                    final_state = final_state.label(),
-                    routing_table_len,
-                    "RouterInfo lookup not started"
-                );
-            }
-            other => {
-                tracing::info!(
-                    reason = dispatch_reason(other),
-                    routing_table_len,
-                    "RouterInfo lookup not started"
-                );
-            }
-        }
-        discovery.set_dispatch(dispatch);
+        start_peer_resolution(discovery, store, target, routing_table_len, now_ms);
         return;
     }
     // The exploratory request is the operator's to switch.
@@ -2365,6 +2355,40 @@ pub(crate) fn drive_live_discovery(
                 routing_table_len,
                 reply_path_present = discovery.reply_path().is_some(),
                 "exploratory DatabaseLookup refused"
+            );
+        }
+    }
+    discovery.set_dispatch(dispatch);
+}
+
+/// Starts one RouterInfo-kind resolution and records its dispatch.
+fn start_peer_resolution(
+    discovery: &crate::netdb_participation::NetDbDiscoverySpine,
+    store: &RouterInfoStore,
+    target: RouterHash,
+    routing_table_len: usize,
+    now_ms: u64,
+) {
+    let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
+        Ok(hash) => RouterHash::from_hash(hash),
+        Err(_) => return,
+    };
+    let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
+    match &dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
+        crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+            tracing::info!(
+                reason = "terminal",
+                final_state = final_state.label(),
+                routing_table_len,
+                "RouterInfo lookup not started"
+            );
+        }
+        other => {
+            tracing::info!(
+                reason = dispatch_reason(other),
+                routing_table_len,
+                "RouterInfo lookup not started"
             );
         }
     }
@@ -5728,5 +5752,134 @@ mod tests {
             Some(i2pr_netdb::ProfileState::Answered),
             "the current projection must be applied"
         );
+    }
+
+    /// A peer test's requested helper resolves first, and may resolve
+    /// while an exploration is in flight; the exploration's named peer
+    /// waits behind it.
+    #[test]
+    fn drive_live_discovery_prioritises_a_requested_resolution() {
+        let config_text = format!("{PARTICIPATION_ENABLED_CONFIG}exploration_enabled = true\n");
+        let (config, participation) = participation_for(&config_text);
+        participation.discovery.set_reply_path(Some(
+            i2pr_netdb::ReplyPath::new(RouterHash::from_bytes([0x53; 32]), 0x0051_4008)
+                .expect("reply path"),
+        ));
+        let mut bootstrap =
+            bootstrap::Bootstrap::new(RouterInfoStoreConfig::default(), config.reseed.clone());
+        let floodfill = participation_floodfill(0x5140_0002);
+        let floodfill_key = floodfill.key();
+        let _ = bootstrap.store_mut().insert(floodfill.clone());
+        assert_eq!(
+            participation.routing_table.index(&floodfill),
+            Some(i2pr_netdb::TableInsertOutcome::Inserted)
+        );
+        let bootstrap = Arc::new(Mutex::new(bootstrap));
+
+        let key_for = |hash: &RouterHash| {
+            i2pr_netdb::daily_routing_key(hash, Date::from_millis(1_000))
+                .map(RouterHash::from_hash)
+                .expect("routing key")
+        };
+        let named = RouterHash::from_bytes([0x6B; 32]);
+        let requested = RouterHash::from_bytes([0x6A; 32]);
+        assert_ne!(named, floodfill_key);
+        assert_ne!(requested, floodfill_key);
+
+        let search_key = RouterHash::from_bytes([0x5E; 32]);
+        let first = {
+            let guard = bootstrap.lock().expect("bootstrap");
+            participation.discovery.begin_exploration(
+                guard.store(),
+                search_key,
+                key_for(&search_key),
+                None,
+            )
+        };
+        let asked = match first {
+            crate::netdb_participation::DiscoveryDispatch::Send { peer, .. } => peer,
+            other => panic!("the exploration must be dispatchable: {other:?}"),
+        };
+        let reply = i2pr_proto::DatabaseSearchReplyMessage {
+            key: *search_key.as_hash(),
+            peer_hashes: vec![*named.as_hash()],
+            from: *asked.as_hash(),
+        };
+        participation
+            .discovery
+            .ingest_search_reply(&reply)
+            .expect("the exploration reply is ingested");
+        assert!(
+            participation
+                .discovery
+                .pending_resolutions()
+                .contains(&named)
+        );
+        assert!(!participation.discovery.exploration_in_flight());
+
+        assert!(participation.discovery.request_resolution(requested));
+        let second_key = RouterHash::from_bytes([0x5F; 32]);
+        let second = {
+            let guard = bootstrap.lock().expect("bootstrap");
+            participation.discovery.begin_exploration(
+                guard.store(),
+                second_key,
+                key_for(&second_key),
+                None,
+            )
+        };
+        assert!(
+            matches!(
+                second,
+                crate::netdb_participation::DiscoveryDispatch::Send { .. }
+            ),
+            "the second exploration must be dispatchable: {second:?}"
+        );
+        assert!(participation.discovery.exploration_in_flight());
+        let store = bootstrap.lock().expect("bootstrap");
+        assert_eq!(
+            participation
+                .discovery
+                .pending_resolution_target(store.store()),
+            Some(requested),
+            "the requested target is offered before the exploration's named peer"
+        );
+        drop(store);
+
+        participation.drive_discovery(Some(&bootstrap), 1_000);
+        let dispatch = participation
+            .discovery
+            .take_dispatch()
+            .expect("the requested resolution must be composed");
+        let crate::netdb_participation::DiscoveryDispatch::Send { message, .. } = dispatch else {
+            panic!("the requested resolution must be dispatchable: {dispatch:?}");
+        };
+        assert_eq!(message.lookup_type, 2);
+        assert_eq!(message.key, *requested.as_hash());
+        assert!(participation.discovery.resolution_in_flight());
+        assert!(
+            participation.discovery.exploration_in_flight(),
+            "the exploration stays in flight beside the requested resolution"
+        );
+        assert!(
+            participation
+                .discovery
+                .pending_resolutions()
+                .contains(&named),
+            "the exploration's named peer is not consumed by the requested resolution"
+        );
+        assert!(
+            participation
+                .discovery
+                .requested_resolutions()
+                .contains(&requested),
+            "the requested target stays queued until its lookup ends"
+        );
+
+        // A second tick while the requested lookup is in flight starts
+        // no second resolution and leaves the exploration untouched.
+        participation.drive_discovery(Some(&bootstrap), 1_001);
+        assert!(participation.discovery.take_dispatch().is_none());
+        assert!(participation.discovery.exploration_in_flight());
     }
 }

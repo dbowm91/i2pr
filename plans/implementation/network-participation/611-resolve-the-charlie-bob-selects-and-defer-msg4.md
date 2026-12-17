@@ -1,6 +1,6 @@
 # Plan 611 — resolve the Charlie Bob selects and defer Msg 4 inside the transport lifetime
 
-**Status:** registered — `registered-resolve-bob-selected-charlie-and-defer-msg4`. **Closure:** pending.
+**Status:** blocked — `blocked-integration-not-established`. **Closure:** `plans/closure/network-participation/611-status.md`. Successor: Plan 612, registered.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-17.
 **Depends on:** Plan 604 is blocked at `blocked-peer-test-not-confirmed`, and its closure is authoritative for the 2026-12-17 run. Plan 513 passed (the live NetDB discovery spine), Plan 550's closure records the production three-party peer test, Plans 574 and 576 passed (public join and a public peer answered a participant lookup), and ADR 0050 is the forward authority for the reachability letter `R`. Plans 598–601 await their external prerequisites; Plans 435, 493 and 494 keep their recorded blockers. Plan 603, 602, 595, 592, 587 and 577 closures are not edited.

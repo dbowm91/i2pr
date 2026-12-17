@@ -141,8 +141,9 @@ pub use i2pr_transport_ssu2::{
 // can inspect/evidenced-log the parsed schemes without pulling in the
 // transport crate directly.
 pub use i2pr_transport_ssu2::{
-    IntroKey, MAX_PEER_TESTS_GLOBAL, PeerTestBlock, PeerTestOutcome, PeerTestRole, PeerTestState,
-    PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress, constants, peer_test_preimage,
+    IntroKey, MAX_PEER_TESTS_GLOBAL, PEER_TEST_TIMEOUT_MS, PeerTestBlock, PeerTestOutcome,
+    PeerTestRole, PeerTestState, PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress,
+    constants, peer_test_preimage,
 };
 pub use supervisor::{
     MAX_SHUTDOWN_DEADLINE, ShutdownOutcome, ShutdownReport, Supervisor, SupervisorConfigError,
