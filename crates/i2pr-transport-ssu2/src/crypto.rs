@@ -1720,7 +1720,7 @@ mod tests {
                 )
                 .expect("accept512");
         assert_eq!(opened_request, request_payload);
-        let (bob, created_ct) = bob
+        let (_, created_ct) = bob
             .seal_session_created_hybrid512(
                 &request_ct,
                 &created_header,
@@ -1731,7 +1731,7 @@ mod tests {
                 &mut rng,
             )
             .expect("created512");
-        let (alice, opened_created) = alice
+        let (_, opened_created) = alice
             .accept_session_created_hybrid512(
                 &request_ct,
                 &created_header,
@@ -1780,7 +1780,7 @@ mod tests {
                 )
                 .expect("accept768");
         assert_eq!(opened_request, request_payload);
-        let (bob, created_ct) = bob
+        let (_, created_ct) = bob
             .seal_session_created_hybrid768(
                 &request_ct,
                 &created_header,
@@ -1791,7 +1791,7 @@ mod tests {
                 &mut rng,
             )
             .expect("created768");
-        let (alice, opened_created) = alice
+        let (_, opened_created) = alice
             .accept_session_created_hybrid768(
                 &request_ct,
                 &created_header,

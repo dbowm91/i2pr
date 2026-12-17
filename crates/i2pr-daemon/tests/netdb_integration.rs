@@ -144,6 +144,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             handshake_timeout: std::time::Duration::from_millis(20_000),
             idle_timeout: std::time::Duration::from_millis(300_000),
             scheduler_poll_max: std::time::Duration::from_millis(200),
+            pq_hybrid_enabled: false,
         },
         i2cp: i2pr_daemon::config::I2cpConfig {
             enabled: false,

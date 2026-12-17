@@ -369,6 +369,7 @@ fn assert_keys_match(alice: &mut AuthenticatedSsu2Session, bob: &mut Authenticat
     assert_eq!(opened, probe);
 }
 
+#[test]
 fn full_tokenless_retry_trajectory_reaches_matching_keys() {
     let (mut alice, mut bob) = full_tokenless_handshake();
     assert_eq!(alice.local_conn_id(), 0x1111_1111_1111_1111);

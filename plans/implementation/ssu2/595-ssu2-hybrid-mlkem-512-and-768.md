@@ -1,6 +1,6 @@
 # Plan 595 — SSU2 hybrid ML-KEM-512 and ML-KEM-768
 
-**Status:** blocked on Plan 593.
+**Status:** in progress (product landed at `e039d001`; WP5 pinned interop open). See [`plans/closure/ssu2/595-status.md`](../../closure/ssu2/595-status.md).
 **Subsystem:** ssu2. **Classification:** capability.
 **Registered:** 2026-12-12.
 **Depends on:** Plan 593 passed, so `i2pr-crypto` wraps ML-KEM-768. This plan adds ML-KEM-512 to that wrapper, because SSU2 cannot use 1024 and must fall back when MTU forbids 768. Plans 161 and 162 stay the classical interop authority and are not reopened. Plan 197's parser tolerance stays.
