@@ -77,7 +77,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 132 | superseded | implementation-landed-evidence-superseded-by-plan133 | — | `plans/closure/destination-streaming/132-m6-final-evidence-and-transactional-closure.md`; `plans/closure/destination-streaming/132-status.md` |
 | 133 | closed | passed-milestone6-final-evidence-authority-closure. | — | `plans/closure/destination-streaming/133-m6-final-evidence-authority-closure.md`; `plans/closure/destination-streaming/133-status.md` |
 | 134 | closed | passed | — | `plans/closure/destination-streaming/134-m6-recv-window-ack-ceiling-closure.md`; `plans/closure/destination-streaming/134-status.md` |
-| 593 | active | in-progress-local-hybrid-landed-pinned-interop-open | `plans/implementation/destination-streaming/593-hybrid-mlkem768-ratchet-and-leaseset.md` | `plans/closure/destination-streaming/593-status.md` |
+| 593 | blocked | in-progress-local-hybrid-landed-pinned-interop-open | `plans/implementation/destination-streaming/593-hybrid-mlkem768-ratchet-and-leaseset.md` | `plans/closure/destination-streaming/593-status.md` |
 
 ## 8. Cross-cutting requirements
 

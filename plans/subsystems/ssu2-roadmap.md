@@ -75,7 +75,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 160 | closed | passed-m8-ssu2-v2-peer-test-and-relay-reachability | `plans/implementation/ssu2/160-m8-ssu2-peer-test-and-relay-reachability.md` | `plans/closure/ssu2/160-status.md` |
 | 161 | closed | passed-m8-ssu2-independent-ipv4-interop-and-final-closure | — | `plans/closure/ssu2/161-m8-ssu2-independent-ipv4-interop-and-final-closure.md`; `plans/closure/ssu2/161-status.md` |
 | 162 | closed | passed-m8-ssu2-external-test-lane-isolation-and-ci-restoration | `plans/implementation/ssu2/162-m8-ssu2-external-test-lane-isolation-and-ci-restoration.md` | `plans/closure/ssu2/162-status.md` |
-| 595 | active | in-progress-hybrid-product-landed-pinned-interop-open | `plans/implementation/ssu2/595-ssu2-hybrid-mlkem-512-and-768.md` | `plans/closure/ssu2/595-status.md` |
+| 595 | blocked | in-progress-hybrid-product-landed-pinned-interop-open | `plans/implementation/ssu2/595-ssu2-hybrid-mlkem-512-and-768.md` | `plans/closure/ssu2/595-status.md` |
 
 ### Operator-authorized independently addressed SSU2 qualification — Plan 472 (2026-10-12)
 
@@ -132,4 +132,4 @@ Closed: both session directions against exact-pinned i2pd 2.61.0 (Plan 161); lan
 
 ## 12. Milestone status summary
 
-Full row history is §7. Current authority: Plan 161 (independent IPv4 interop + final closure) + Plan 162 (external-test lane isolation). Plan 595 is active (hybrid product landed; WP5 pinned interop open) and does not reopen 161/162.
+Full row history is §7. Current authority: Plan 161 (independent IPv4 interop + final closure) + Plan 162 (external-test lane isolation). Plan 595 is blocked on WP5 pinned interop (hybrid product landed) and does not reopen 161/162.
