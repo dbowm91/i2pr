@@ -1,6 +1,6 @@
 # Plan 609 — the ELS2 live-lane guard sees the interleaved replenishment order
 
-**Status:** registered — `registered-els2-live-lane-guard-sees-interleaved-replenishment-order`. **Closure:** pending.
+**Status:** passed — `passed-els2-live-lane-guard-sees-interleaved-replenishment-order`. **Closure:** `plans/closure/i2pcontrol-proposal-170/609-status.md`.
 **Subsystem:** i2pcontrol-proposal-170. **Classification:** invariant corrective.
 **Registered:** 2026-12-17.
 **Depends on:** Plan 381 passed (`plans/closure/i2pcontrol-proposal-170/381-status.md`) — the live ELS2 external driver lane and its evidence checker. Plan 388 (`plans/closure/i2pcontrol-proposal-170/388-status.md`) — the interleaving fix in `destination_replenishment_order` and the bounded regression. Plan 389 (`plans/closure/i2pcontrol-proposal-170/389-status.md`) and Plan 390 (`plans/closure/i2pcontrol-proposal-170/390-status.md`) — the downstream blocked transitions are not dependencies of this static guard repair. Plan 393's closure records the checker's `--mutation-table` green before the call was reformatted.
