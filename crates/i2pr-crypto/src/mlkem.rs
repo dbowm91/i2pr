@@ -20,10 +20,10 @@ use rand_core10::{Infallible, TryRng};
 use zeroize::Zeroizing;
 
 /// ML-KEM-512 encapsulation key length (FIPS 203).
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub const MLKEM512_ENCAP_KEY_LEN: usize = 800;
 /// ML-KEM-512 ciphertext length (FIPS 203).
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub const MLKEM512_CIPHERTEXT_LEN: usize = 768;
 /// ML-KEM-768 encapsulation key length (FIPS 203).
 pub const MLKEM768_ENCAP_KEY_LEN: usize = 1184;
@@ -181,7 +181,7 @@ pub fn encapsulate_mlkem768<R: TryCryptoRng + ?Sized>(
 }
 
 /// ML-KEM-512 decapsulation key. Not cloneable. `Debug` is redacted.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub struct MlKem512DecapsulationKey {
     inner: ml_kem::ml_kem_512::DecapsulationKey,
 }
@@ -195,7 +195,7 @@ impl core::fmt::Debug for MlKem512DecapsulationKey {
 }
 
 /// A freshly generated ML-KEM-512 keypair.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub struct MlKem512Keypair {
     /// Decapsulation key retained until the peer's ciphertext arrives.
     pub decapsulation_key: MlKem512DecapsulationKey,
@@ -204,7 +204,7 @@ pub struct MlKem512Keypair {
 }
 
 /// Ciphertext plus the shared secret from ML-KEM-512 encapsulation.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub struct MlKem512Encapsulation {
     /// Ciphertext carried in the second hybrid message.
     pub ciphertext: [u8; MLKEM512_CIPHERTEXT_LEN],
@@ -213,7 +213,7 @@ pub struct MlKem512Encapsulation {
 }
 
 /// Generates an ML-KEM-512 encapsulation/decapsulation keypair.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub fn generate_mlkem512<R: TryCryptoRng + ?Sized>(
     rng: &mut R,
 ) -> Result<MlKem512Keypair, MlKemError> {
@@ -235,7 +235,7 @@ pub fn generate_mlkem512<R: TryCryptoRng + ?Sized>(
 }
 
 /// Encapsulates to an ML-KEM-512 encapsulation key.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub fn encapsulate_mlkem512<R: TryCryptoRng + ?Sized>(
     encapsulation_key: &[u8; MLKEM512_ENCAP_KEY_LEN],
     rng: &mut R,
@@ -261,7 +261,7 @@ pub fn encapsulate_mlkem512<R: TryCryptoRng + ?Sized>(
 }
 
 /// Decapsulates an ML-KEM-512 ciphertext.
-#[allow(dead_code)] // Plan 595 SSU2 hybrid staging
+#[allow(dead_code)] // Reserved for SSU2 ML-KEM-512 hybrid handshake (unused in v1).
 pub fn decapsulate_mlkem512(
     decapsulation_key: &MlKem512DecapsulationKey,
     ciphertext: &[u8; MLKEM512_CIPHERTEXT_LEN],
