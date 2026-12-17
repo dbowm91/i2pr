@@ -3495,7 +3495,8 @@ fn normalize_addressbook(
         });
     }
     if let Some(timeout) = raw.lookup_timeout_secs
-        && !(i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS..=i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS).contains(&timeout)
+        && !(i2pr_addressbook::MIN_LOOKUP_TIMEOUT_SECS..=i2pr_addressbook::MAX_LOOKUP_TIMEOUT_SECS)
+            .contains(&timeout)
     {
         return Err(ConfigError::Semantic {
             field: "addressbook.lookup_timeout_secs",

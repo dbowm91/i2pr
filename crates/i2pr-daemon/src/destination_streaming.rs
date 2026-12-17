@@ -410,9 +410,9 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
                 streaming_now_ms(),
             )
             .is_err()
-            {
-                return None;
-            }
+        {
+            return None;
+        }
         if !syn_ack_seen
             && bridge.with(|local_bridge| {
                 stream_probe_syn_ack_observed(

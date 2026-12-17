@@ -401,9 +401,10 @@ impl TrialDestinationRunner {
             && self.inbound_local_receive.is_none()
             && !self.outbound_build_submitted
             && !self.inbound_build_submitted
-            && let Some(peer) = self.build_peer {
-                self.note_skipped_build_peer(peer);
-            }
+            && let Some(peer) = self.build_peer
+        {
+            self.note_skipped_build_peer(peer);
+        }
         self.build_retry_after_ms = wall_ms().saturating_add(2_000);
     }
 
@@ -686,14 +687,15 @@ impl TrialDestinationRunner {
             .await;
         self.outbound_role = Some(outbound_role);
         if lookup.is_ok()
-            && let Some(fetch) = self.fetch_floodfill {
-                tracing::info!(
-                    fetch_floodfill_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
-                        fetch.as_bytes()
-                    ),
-                    "trial destination lookup sent again"
-                );
-            }
+            && let Some(fetch) = self.fetch_floodfill
+        {
+            tracing::info!(
+                fetch_floodfill_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                    fetch.as_bytes()
+                ),
+                "trial destination lookup sent again"
+            );
+        }
         if let Err(error) = lookup {
             tracing::warn!(
                 reason = %error,
@@ -1334,9 +1336,10 @@ pub(crate) fn spawn_indexer_fetch(
                 continue;
             };
             if !body.is_empty()
-                && let Err(error) = addressbook.ingest_body(&body) {
-                    tracing::warn!(reason = %error, "indexer page was not stored");
-                }
+                && let Err(error) = addressbook.ingest_body(&body)
+            {
+                tracing::warn!(reason = %error, "indexer page was not stored");
+            }
             break;
         }
         Ok(())
