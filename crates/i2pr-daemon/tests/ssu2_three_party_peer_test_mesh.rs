@@ -484,6 +484,14 @@ async fn three_routers_complete_one_exchange_over_udp() {
             "helping must not corroborate the helper's own reachability"
         );
     }
+    // The direct same-family path resolves a dialable target and accepts its
+    // out-of-session send, so none of the new refusals is counted.
+    let counters = routers[0].driver.counters();
+    assert_eq!(counters.refused_charlie_target, 0);
+    assert_eq!(counters.refused_charlie_send, 0);
+    assert_eq!(counters.refused_charlie_record, 0);
+    assert_eq!(counters.refused_charlie_signature, 0);
+    assert_eq!(counters.completed_charlie_lookups, 0);
     for router in routers {
         router.shutdown().await;
     }

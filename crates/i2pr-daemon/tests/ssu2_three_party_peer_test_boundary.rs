@@ -483,7 +483,7 @@ fn rule_r06_validated_helpers_and_signers(sources: &Sources) -> Option<String> {
         return violation("R06", "select_third_peer must remain explicit");
     };
     if !third.contains("if &charlie == alice_hash {\n                continue;")
-        || !third.contains("resolve_target(Some(bootstrap), &charlie)")
+        || !third.contains("resolve_target(service, Some(bootstrap), &charlie, family)")
     {
         return violation(
             "R06",
@@ -1012,16 +1012,258 @@ fn rule_r14_no_wire_construction(sources: &Sources) -> Option<String> {
     let Some(build6) = complete.find("build_block(\n            6,") else {
         return violation("R14", "the shared completion must build message 6");
     };
-    let Some(send6) =
-        complete.find("service.send_peer_test_out_of_session(target, &intro, block6)")
-    else {
+    let Some(send6) = complete.find("self.send_msg6(service, target, &intro, block6)") else {
         return violation(
             "R14",
-            "the completion must use the existing out-of-session send",
+            "the completion must use the checked out-of-session send",
         );
     };
     if build6 >= send6 {
         return violation("R14", "Msg 6 must be built before it is sent");
+    }
+    let Some(send_msg6) = function_body(driver, "send_msg6") else {
+        return violation("R14", "send_msg6 must remain explicit");
+    };
+    if count(send_msg6, "send_peer_test_out_of_session(") != 1 {
+        return violation(
+            "R14",
+            "the checked send must use the existing out-of-session send once",
+        );
+    }
+    None
+}
+
+/// R15: out-of-session targets match a bound address family and come from
+/// validated records; no matching target is a typed counted refusal.
+fn rule_r15_family_matched_targets(sources: &Sources) -> Option<String> {
+    let driver = &sources.driver;
+    let Some(signature) = function_signature(driver, "resolve_target") else {
+        return violation("R15", "resolve_target must remain explicit");
+    };
+    if !signature.contains("service: &Ssu2RuntimeService")
+        || !signature.contains("family: AddressFamily")
+    {
+        return violation(
+            "R15",
+            "resolve_target must remain bound to the narrow service and an address family",
+        );
+    }
+    let Some(target) = function_body(driver, "resolve_target") else {
+        return violation("R15", "resolve_target must remain explicit");
+    };
+    let Some(bound) = target.find("if service.bound_peer_test_endpoint(family).is_none() {") else {
+        return violation(
+            "R15",
+            "resolve_target must require a bound peer-test family",
+        );
+    };
+    let Some(lock) = target.find("let bootstrap = bootstrap?.lock().ok()?;") else {
+        return violation("R15", "resolve_target must keep its validated lookup");
+    };
+    if bound >= lock {
+        return violation(
+            "R15",
+            "the runtime family check must precede the NetDB lock",
+        );
+    }
+    let Some(family) = target.find("if parsed.family() != Some(family) {") else {
+        return violation("R15", "resolve_target must skip a mismatched family");
+    };
+    let Some(host) = target.find("let (Some(host), Some(port), Some(intro)) =") else {
+        return violation("R15", "resolve_target must require host, port and intro");
+    };
+    if family >= host {
+        return violation(
+            "R15",
+            "the family must match before host, port and intro are accepted",
+        );
+    }
+    let Some(dialable) = function_body(driver, "dialable_target") else {
+        return violation("R15", "dialable_target must remain explicit");
+    };
+    if !dialable.contains("let resolved = resolve_target(service, bootstrap, peer_hash, family);")
+        || !dialable.contains("self.counters.refused_charlie_target =")
+        || !dialable.contains("reason = \"no_dialable_target\"")
+        || !dialable.contains("if resolved.is_none() {")
+    {
+        return violation(
+            "R15",
+            "a missing target must be counted with the stable no_dialable_target reason",
+        );
+    }
+    let Some(complete) = function_body(driver, "complete_msg4") else {
+        return violation("R15", "complete_msg4 must remain explicit");
+    };
+    if !complete.contains("entry.alice_endpoint.family(),\n            \"alice\",")
+        || !complete.contains("self.dialable_target(")
+    {
+        return violation("R15", "Alice's Msg 6 must use the tested endpoint family");
+    }
+    let Some(observation) = function_body(driver, "answer_observation") else {
+        return violation("R15", "answer_observation must remain explicit");
+    };
+    if !observation.contains("observed.family(),\n            \"charlie\",")
+        || !observation.contains("self.dialable_target(")
+    {
+        return violation(
+            "R15",
+            "Charlie's Msgs 5/7 must use the observed source family",
+        );
+    }
+    let Some(selection) = function_signature(driver, "select_third_peer") else {
+        return violation("R15", "select_third_peer must remain explicit");
+    };
+    if !selection.contains("family: AddressFamily") {
+        return violation("R15", "Bob's helper selection must carry the tested family");
+    }
+    None
+}
+
+/// R16: the out-of-session Msg 6 send result is checked; only an accepted
+/// send resolves, refuses, or removes a pending lookup.
+fn rule_r16_checked_send_outcome(sources: &Sources) -> Option<String> {
+    let driver = &sources.driver;
+    if driver.contains("let _ = service.send_peer_test_out_of_session(") {
+        return violation("R16", "the Msg 6 send result must never be discarded");
+    }
+    let Some(send) = function_body(driver, "send_msg6") else {
+        return violation("R16", "send_msg6 must remain explicit");
+    };
+    let Some(check) = send.find(
+        "if service\n            .send_peer_test_out_of_session(target, intro, block6)\n            .is_err()\n        {",
+    ) else {
+        return violation("R16", "send_msg6 must check the runtime send result");
+    };
+    let Some(refused) = send.find("self.counters.refused_charlie_send =") else {
+        return violation("R16", "a refused send must count refused_charlie_send");
+    };
+    let Some(reason) = send.find("reason = \"charlie_send\",") else {
+        return violation(
+            "R16",
+            "a refused send must log the stable charlie_send reason",
+        );
+    };
+    let Some(stop) = send.find("return false;") else {
+        return violation("R16", "a refused send must not report success");
+    };
+    let Some(resolved) = send.find("transition = \"three_party_peer_test_resolved\",") else {
+        return violation("R16", "an accepted send must log the resolved transition");
+    };
+    if !(check < refused && refused < reason && reason < stop && stop < resolved) {
+        return violation(
+            "R16",
+            "only the accepted branch after the refusal may report resolved",
+        );
+    }
+    let Some(complete) = function_body(driver, "complete_msg4") else {
+        return violation("R16", "complete_msg4 must remain explicit");
+    };
+    if !complete.contains("self.send_msg6(service, target, &intro, block6)") {
+        return violation("R16", "complete_msg4 must return the checked send result");
+    }
+    let Some(pending) = function_body(driver, "process_pending_charlie") else {
+        return violation("R16", "process_pending_charlie must remain explicit");
+    };
+    if pending.contains("three_party_peer_test_resolved") {
+        return violation(
+            "R16",
+            "the deferred completion must not log resolved outside the checked send",
+        );
+    }
+    let Some(done) = pending.find("if completed {") else {
+        return violation("R16", "deferred cleanup must require the checked send");
+    };
+    let after = &pending[done..];
+    let Some(remove) = after.find("self.pending_charlie.remove(&nonce);") else {
+        return violation("R16", "deferred completion must remove its pending entry");
+    };
+    let Some(counted) = after.find("self.counters.completed_charlie_lookups =") else {
+        return violation("R16", "deferred completion must count the accepted send");
+    };
+    if remove >= counted {
+        return violation(
+            "R16",
+            "the pending entry may be removed only after the send succeeds",
+        );
+    }
+    None
+}
+
+/// R17: a peer-test datagram carries its message marker through staging so
+/// the pump counts and logs a failed `send_to` without I2NP message ids.
+fn rule_r17_pump_peer_test_failure(sources: &Sources) -> Option<String> {
+    let runtime = &sources.runtime;
+    let Some(trace) = struct_body(runtime, "TracedI2np") else {
+        return violation("R17", "TracedI2np must remain explicit");
+    };
+    if !trace.contains("peer_test_message: Option<u8>") {
+        return violation(
+            "R17",
+            "the staged trace must carry the peer-test message marker",
+        );
+    }
+    let Some(stage) = function_body(runtime, "stage_peer_test_locked") else {
+        return violation("R17", "stage_peer_test_locked must remain explicit");
+    };
+    if !stage.contains("peer_test_message: Some(message),") {
+        return violation("R17", "the peer-test stager must mark the staged datagram");
+    }
+    let Some(send) = function_body(runtime, "send_peer_test_out_of_session") else {
+        return violation("R17", "send_peer_test_out_of_session must remain explicit");
+    };
+    let Some(family) = send.find("if self.bound_peer_test_endpoint(family).is_none() {") else {
+        return violation("R17", "the out-of-session send must require a bound family");
+    };
+    let Some(stage_at) = send.find("if !stage_peer_test_locked(") else {
+        return violation(
+            "R17",
+            "the out-of-session send must stage through the marked stager",
+        );
+    };
+    if family >= stage_at {
+        return violation("R17", "the bound family must be checked before staging");
+    }
+    let Some(flush) = function_body(runtime, "flush_staged") else {
+        return violation("R17", "flush_staged must remain explicit");
+    };
+    if count(
+        flush,
+        "peer_test_message: datagram.trace.peer_test_message,",
+    ) != 1
+        || count(flush, "peer_test_message: first.peer_test_message,") != 2
+    {
+        return violation(
+            "R17",
+            "the peer-test marker must survive the pump and reorder staging",
+        );
+    }
+    let Some(failed) = flush.find("if let Some(message) = send.peer_test_message {") else {
+        return violation("R17", "the pump must observe a failed peer-test send");
+    };
+    if !flush[failed..].contains("self.note_peer_test_send_failure(message);") {
+        return violation("R17", "the peer-test failure must reach the counted logger");
+    }
+    if !flush.contains("if let Some(message) = previous.trace.peer_test_message {") {
+        return violation("R17", "the released held datagram must observe its failure");
+    }
+    let Some(note) = function_body(runtime, "note_peer_test_send_failure") else {
+        return violation("R17", "note_peer_test_send_failure must remain explicit");
+    };
+    if !note.contains(".peer_test_send_failures")
+        || !note.contains("fetch_add(1, Ordering::Relaxed)")
+        || !note.contains("transition = \"udp_peer_test_send_failed\"")
+        || !note.contains("reason = \"send_failed\"")
+    {
+        return violation(
+            "R17",
+            "the failed peer-test send must be counted with a stable reason",
+        );
+    }
+    if note.contains("message_ids") {
+        return violation(
+            "R17",
+            "the peer-test failure line must not require I2NP message ids",
+        );
     }
     None
 }
@@ -1035,7 +1277,7 @@ struct Rule {
     check: RuleCheck,
 }
 
-const RULES: [Rule; 14] = [
+const RULES: [Rule; 17] = [
     Rule {
         id: "R01",
         name: "one-owner",
@@ -1119,6 +1361,24 @@ const RULES: [Rule; 14] = [
         name: "no-wire-construction",
         pins: "seven builders; deferral reuses the signed block; completion builds only Msg 6",
         check: rule_r14_no_wire_construction,
+    },
+    Rule {
+        id: "R15",
+        name: "family-matched-targets",
+        pins: "bound family checked before the NetDB lock; mismatched families skipped; no target counted",
+        check: rule_r15_family_matched_targets,
+    },
+    Rule {
+        id: "R16",
+        name: "checked-send-outcome",
+        pins: "Msg 6 result checked; refusal counted and logged; resolved only on accepted send",
+        check: rule_r16_checked_send_outcome,
+    },
+    Rule {
+        id: "R17",
+        name: "pump-peer-test-failure",
+        pins: "peer-test marker survives staging; failed send_to counted without message ids",
+        check: rule_r17_pump_peer_test_failure,
     },
 ];
 
@@ -1312,6 +1572,57 @@ fn r14_probe_catches_a_new_block_builder() {
     assert!(
         rule_r14_no_wire_construction(&sources).is_some(),
         "R14: a new block construction must be reported"
+    );
+}
+
+#[test]
+fn r15_probe_catches_a_fixed_family_target() {
+    let mut sources = current();
+    let family = "            entry.alice_endpoint.family(),\n            \"alice\",";
+    assert!(
+        sources.driver.contains(family),
+        "R15: family mutation must match production text"
+    );
+    sources.driver = sources.driver.replace(
+        family,
+        "            AddressFamily::Ipv4,\n            \"alice\",",
+    );
+    assert!(
+        rule_r15_family_matched_targets(&sources).is_some(),
+        "R15: a fixed-family Msg 6 target must be reported"
+    );
+}
+
+#[test]
+fn r16_probe_catches_a_discarded_send_result() {
+    let mut sources = current();
+    let checked = "if service\n            .send_peer_test_out_of_session(target, intro, block6)\n            .is_err()\n        {";
+    assert!(
+        sources.driver.contains(checked),
+        "R16: send-result mutation must match production text"
+    );
+    sources.driver = sources.driver.replace(
+        checked,
+        "let _ = service.send_peer_test_out_of_session(target, intro, block6);\n        if false {",
+    );
+    assert!(
+        rule_r16_checked_send_outcome(&sources).is_some(),
+        "R16: a discarded send result must be reported"
+    );
+}
+
+#[test]
+fn r17_probe_catches_a_silent_peer_test_send_failure() {
+    let mut sources = current();
+    let observed = "                    if let Some(message) = send.peer_test_message {\n                        self.note_peer_test_send_failure(message);\n                    }\n";
+    assert!(
+        sources.runtime.contains(observed),
+        "R17: pump failure mutation must match production text"
+    );
+    sources.runtime = sources.runtime.replacen(observed, "", 1);
+    assert!(
+        rule_r17_pump_peer_test_failure(&sources).is_some(),
+        "R17: a silent failed peer-test send must be reported"
     );
 }
 

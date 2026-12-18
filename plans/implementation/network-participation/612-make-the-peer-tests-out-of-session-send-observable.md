@@ -1,6 +1,6 @@
 # Plan 612 — make the peer test's out-of-session send observable and dialable
 
-**Status:** registered — `registered-observe-peer-test-out-of-session-send`. **Closure:** pending.
+**Status:** blocked — `blocked-integration-not-established`. **Closure:** `plans/closure/network-participation/612-status.md`.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-17.
 **Depends on:** Plan 611 is blocked at `blocked-integration-not-established`, and its closure is authoritative for the 2026-12-17 run. Plan 513 passed (the live NetDB discovery spine), Plan 550's closure records the production three-party peer test, Plan 604's blocked closure and the 595/602/603 closures are not edited, and ADR 0050 is the forward authority for the reachability letter `R`. Plans 574 and 576 passed; Plans 598–601 await their external prerequisites; Plans 435, 493 and 494 keep their recorded blockers.

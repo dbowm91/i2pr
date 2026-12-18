@@ -1435,6 +1435,8 @@ pub struct Ssu2Snapshot {
     pub i2np_sent: u64,
     /// UDP datagrams transmitted.
     pub datagrams_sent: u64,
+    /// Out-of-session peer-test datagrams whose socket send failed.
+    pub peer_test_send_failures: u64,
     /// UDP datagrams received.
     pub datagrams_received: u64,
     /// Transmissions suppressed by the test-only fault policy.
@@ -1748,6 +1750,9 @@ struct TracedI2np {
     message_ids: Vec<u32>,
     fragments: Vec<i2pr_transport_ssu2::session::I2npFragmentReceipt>,
     source: Option<(PeerId, LinkId)>,
+    /// The out-of-session peer-test message number when this datagram
+    /// carries one; `None` for every other datagram.
+    peer_test_message: Option<u8>,
 }
 
 struct PendingSsu2WriteReceipt {
@@ -1969,6 +1974,7 @@ struct ServiceCounters {
     i2np_received: AtomicU64,
     i2np_sent: AtomicU64,
     datagrams_sent: AtomicU64,
+    peer_test_send_failures: AtomicU64,
     datagrams_received: AtomicU64,
     fault_drops: AtomicU64,
     inbound_queue_drops: AtomicU64,
@@ -2818,6 +2824,7 @@ impl Ssu2RuntimeService {
             i2np_received: counters.i2np_received.load(Ordering::Relaxed),
             i2np_sent: counters.i2np_sent.load(Ordering::Relaxed),
             datagrams_sent: counters.datagrams_sent.load(Ordering::Relaxed),
+            peer_test_send_failures: counters.peer_test_send_failures.load(Ordering::Relaxed),
             datagrams_received: counters.datagrams_received.load(Ordering::Relaxed),
             fault_drops: counters.fault_drops.load(Ordering::Relaxed),
             inbound_queue_drops: counters.inbound_queue_drops.load(Ordering::Relaxed),
@@ -6289,6 +6296,30 @@ fn stage_one_locked(
     )
 }
 
+/// Stages one out-of-session peer-test datagram, marking it so the pump's
+/// failed send is observable without requiring I2NP message ids.
+fn stage_peer_test_locked(
+    state: &mut ServiceState,
+    limits: &Ssu2RuntimeLimits,
+    counters: &ServiceCounters,
+    bytes: Vec<u8>,
+    addr: SocketAddr,
+    message: u8,
+) -> bool {
+    stage_class_locked(
+        state,
+        limits,
+        counters,
+        bytes,
+        addr,
+        BandwidthTrafficClass::Client,
+        TracedI2np {
+            peer_test_message: Some(message),
+            ..TracedI2np::default()
+        },
+    )
+}
+
 fn stage_traced_locked(
     state: &mut ServiceState,
     limits: &Ssu2RuntimeLimits,
@@ -6326,6 +6357,7 @@ fn stage_traced_locked(
             message_ids,
             fragments: fragments.clone(),
             source,
+            peer_test_message: None,
         },
     );
     if !accepted && !receipt_ids.is_empty() {
@@ -9910,6 +9942,15 @@ impl Ssu2RuntimeService {
         if target.port() == 0 || target.ip().is_unspecified() || target.ip().is_multicast() {
             return Err(ProductionPeerTestError::InvalidTarget);
         }
+        // The target family must have a bound peer-test endpoint: an address
+        // this router cannot bind is refused before anything is staged.
+        let family = match target {
+            SocketAddr::V4(_) => AddressFamily::Ipv4,
+            SocketAddr::V6(_) => AddressFamily::Ipv6,
+        };
+        if self.bound_peer_test_endpoint(family).is_none() {
+            return Err(ProductionPeerTestError::InvalidTarget);
+        }
         let mut state = self
             .shared
             .state
@@ -9918,19 +9959,21 @@ impl Ssu2RuntimeService {
         if !state.production_peer_tests.contains(&block.nonce()) {
             return Err(ProductionPeerTestError::WrongTransport);
         }
-        let alice_to_charlie = block.message() == 6;
+        let message = block.message();
+        let alice_to_charlie = message == 6;
         let (dest, src) = i2pr_transport_ssu2::peer_test_conn_ids(block.nonce(), alice_to_charlie);
         let packet_number =
             random_u32_nonzero().map_err(|_| ProductionPeerTestError::ResourceDenied)?;
         let datagram =
             build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
                 .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
-        if !stage_one_locked(
+        if !stage_peer_test_locked(
             &mut state,
             &self.shared.config.limits,
             &self.shared.counters,
             datagram,
             target,
+            message,
         ) {
             return Err(ProductionPeerTestError::ResourceDenied);
         }
@@ -10073,6 +10116,23 @@ impl Ssu2RuntimeService {
 }
 
 impl Ssu2RuntimeService {
+    /// Counts and logs one failed out-of-session peer-test send.
+    ///
+    /// A peer-test datagram carries no I2NP message ids, so the ordinary
+    /// message-id-gated failure line cannot see it. No raw value is logged.
+    fn note_peer_test_send_failure(&self, message: u8) {
+        self.shared
+            .counters
+            .peer_test_send_failures
+            .fetch_add(1, Ordering::Relaxed);
+        tracing::warn!(
+            peer_test_message = message,
+            transition = "udp_peer_test_send_failed",
+            reason = "send_failed",
+            "SSU2 peer-test datagram send failed"
+        );
+    }
+
     /// Pops staged datagrams for one address family, applies the
     /// test-only fault policy, and transmits them. Fault counters and
     /// send counters are the only observables; payloads are never logged.
@@ -10095,6 +10155,7 @@ impl Ssu2RuntimeService {
             message_ids: Vec<u32>,
             fragments: Vec<i2pr_transport_ssu2::session::I2npFragmentReceipt>,
             source: Option<(PeerId, LinkId)>,
+            peer_test_message: Option<u8>,
         }
         let policy = self
             .shared
@@ -10162,6 +10223,7 @@ impl Ssu2RuntimeService {
                     message_ids: datagram.trace.message_ids,
                     fragments: datagram.trace.fragments,
                     source: datagram.trace.source,
+                    peer_test_message: datagram.trace.peer_test_message,
                 });
             }
             let previous_held = state.fault_held.take();
@@ -10179,6 +10241,7 @@ impl Ssu2RuntimeService {
                             message_ids: first.message_ids,
                             fragments: first.fragments,
                             source: first.source,
+                            peer_test_message: first.peer_test_message,
                         },
                     });
                 } else {
@@ -10191,6 +10254,7 @@ impl Ssu2RuntimeService {
                         message_ids: first.message_ids,
                         fragments: first.fragments,
                         source: first.source,
+                        peer_test_message: first.peer_test_message,
                     });
                     if let Ok(mut guard) = self.shared.faults.lock()
                         && let Some(policy) = guard.as_mut()
@@ -10317,6 +10381,9 @@ impl Ssu2RuntimeService {
                             "SSU2 message send receipt"
                         );
                     }
+                    if let Some(message) = send.peer_test_message {
+                        self.note_peer_test_send_failure(message);
+                    }
                 }
             }
         }
@@ -10393,32 +10460,37 @@ impl Ssu2RuntimeService {
                     .counters
                     .datagrams_sent
                     .fetch_add(1, Ordering::Relaxed);
-            } else if admitted && !previous.trace.message_ids.is_empty() {
-                if let Some((_, link_id)) = previous.trace.source
-                    && let Ok(mut state) = self.shared.state.lock()
-                {
-                    settle_ssu2_write_receipts(
-                        &mut state,
-                        link_id,
-                        &previous.trace.fragments,
-                        false,
+            } else if admitted {
+                if let Some(message) = previous.trace.peer_test_message {
+                    self.note_peer_test_send_failure(message);
+                }
+                if !previous.trace.message_ids.is_empty() {
+                    if let Some((_, link_id)) = previous.trace.source
+                        && let Ok(mut state) = self.shared.state.lock()
+                    {
+                        settle_ssu2_write_receipts(
+                            &mut state,
+                            link_id,
+                            &previous.trace.fragments,
+                            false,
+                        );
+                    }
+                    if let (Some(observer), Some((peer, link_id))) =
+                        (&self.shared.qualification_observer, previous.trace.source)
+                    {
+                        observer.record(
+                            peer,
+                            link_id,
+                            crate::ssu2_qualification_observer::Ssu2QualificationEventKind::I2npDatagramWriteFailed,
+                            &previous.trace.message_ids,
+                        );
+                    }
+                    tracing::warn!(
+                        i2np_message_count = previous.trace.message_ids.len(),
+                        transition = "udp_send_failed",
+                        "SSU2 message send receipt"
                     );
                 }
-                if let (Some(observer), Some((peer, link_id))) =
-                    (&self.shared.qualification_observer, previous.trace.source)
-                {
-                    observer.record(
-                        peer,
-                        link_id,
-                        crate::ssu2_qualification_observer::Ssu2QualificationEventKind::I2npDatagramWriteFailed,
-                        &previous.trace.message_ids,
-                    );
-                }
-                tracing::warn!(
-                    i2np_message_count = previous.trace.message_ids.len(),
-                    transition = "udp_send_failed",
-                    "SSU2 message send receipt"
-                );
             }
             if let Ok(mut guard) = self.shared.faults.lock()
                 && let Some(policy) = guard.as_mut()
@@ -12328,9 +12400,18 @@ mod tests {
     }
 
     fn service_bound_to(bind: SocketAddr, peer_test: bool) -> (Ssu2RuntimeService, PathKeys) {
+        service_bound_to_with_limits(bind, peer_test, Ssu2RuntimeLimits::default())
+    }
+
+    fn service_bound_to_with_limits(
+        bind: SocketAddr,
+        peer_test: bool,
+        limits: Ssu2RuntimeLimits,
+    ) -> (Ssu2RuntimeService, PathKeys) {
         let keys = make_path_keys();
         let config = Ssu2RuntimeConfig {
             peer_test,
+            limits,
             ..Ssu2RuntimeConfig::default()
         };
         let service = Ssu2RuntimeService::new(
@@ -13046,5 +13127,155 @@ mod tests {
             service.public_peer_test_reachability().is_none(),
             "stale evidence withdraws the gate"
         );
+    }
+
+    fn own_peer_test_nonce(service: &Ssu2RuntimeService, nonce: u32) {
+        service
+            .shared
+            .state
+            .lock()
+            .expect("state")
+            .production_peer_tests
+            .insert(nonce);
+    }
+
+    #[test]
+    fn peer_test_out_of_session_refuses_an_unbound_target_family() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let (service, _) = service_bound_to(bind, true);
+        let block = controlled_test_block(5);
+        assert_eq!(block.message(), 5);
+        let target: SocketAddr = "[::1]:43001".parse().expect("v6 target");
+        let intro = IntroKey::new([0x44; 32]);
+        assert!(matches!(
+            service.send_peer_test_out_of_session(target, &intro, block),
+            Err(ProductionPeerTestError::InvalidTarget)
+        ));
+        let state = service.shared.state.lock().expect("state");
+        assert!(state.staged_v4.is_empty());
+        assert!(state.staged_v6.is_empty());
+        assert_eq!(state.staged_bytes, 0);
+        assert!(state.production_peer_tests.is_empty());
+    }
+
+    #[test]
+    fn peer_test_out_of_session_stages_for_a_bound_family() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let (service, _) = service_bound_to(bind, true);
+        let block = controlled_test_block(5);
+        own_peer_test_nonce(&service, block.nonce());
+        let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
+        let intro = IntroKey::new([0x55; 32]);
+        assert_eq!(
+            service.send_peer_test_out_of_session(target, &intro, block),
+            Ok(())
+        );
+        let state = service.shared.state.lock().expect("state");
+        assert_eq!(state.staged_v4.len(), 1);
+        assert!(state.staged_v6.is_empty());
+        let staged = state.staged_v4.front().expect("staged datagram");
+        assert_eq!(staged.addr, target);
+        assert_eq!(staged.trace.peer_test_message, Some(5));
+        assert_eq!(state.staged_bytes, staged.bytes.len());
+        drop(state);
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.peer_test_send_failures, 0);
+        assert_eq!(snapshot.datagrams_sent, 0);
+    }
+
+    #[test]
+    fn peer_test_out_of_session_refuses_after_shutdown() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let (service, _) = service_bound_to(bind, true);
+        service.shutdown();
+        let block = controlled_test_block(5);
+        own_peer_test_nonce(&service, block.nonce());
+        let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
+        let intro = IntroKey::new([0x66; 32]);
+        assert!(matches!(
+            service.send_peer_test_out_of_session(target, &intro, block),
+            Err(ProductionPeerTestError::Unavailable)
+        ));
+    }
+
+    #[test]
+    fn peer_test_out_of_session_refuses_a_full_staging_queue() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let limits = Ssu2RuntimeLimits {
+            max_outbound_datagrams: 1,
+            ..Ssu2RuntimeLimits::default()
+        };
+        let (service, _) = service_bound_to_with_limits(bind, true, limits);
+        let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
+        {
+            let mut state = service.shared.state.lock().expect("state");
+            let bytes = vec![0xAA; 64];
+            state.staged_bytes = bytes.len();
+            state.staged_v4.push_back(StagedDatagram {
+                bytes,
+                addr: target,
+                class: BandwidthTrafficClass::Client,
+                trace: TracedI2np::default(),
+            });
+        }
+        let block = controlled_test_block(5);
+        own_peer_test_nonce(&service, block.nonce());
+        let intro = IntroKey::new([0x77; 32]);
+        assert!(matches!(
+            service.send_peer_test_out_of_session(target, &intro, block),
+            Err(ProductionPeerTestError::ResourceDenied)
+        ));
+        let state = service.shared.state.lock().expect("state");
+        assert_eq!(state.staged_v4.len(), 1);
+        assert!(state.staged_v6.is_empty());
+        assert_eq!(state.staged_bytes, 64);
+        drop(state);
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.staging_drops, 1);
+        assert_eq!(snapshot.peer_test_send_failures, 0);
+        assert_eq!(snapshot.datagrams_sent, 0);
+    }
+
+    #[tokio::test]
+    async fn pump_counts_a_failed_peer_test_send_without_message_ids() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
+        let (service, _) = service_bound_to(bind, true);
+        let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
+        let block = controlled_test_block(5);
+        own_peer_test_nonce(&service, block.nonce());
+        let intro = IntroKey::new([0x88; 32]);
+        service
+            .send_peer_test_out_of_session(target, &intro, block)
+            .expect("staged peer test datagram");
+        // A v6 socket cannot send to the staged v4 target on this host, so
+        // the pump observes a deterministic send_to failure without a peer.
+        let socket = UdpSocket::bind("[::1]:0").await.expect("v6 loopback");
+        let cancellation = CancellationToken::new();
+        service.flush_staged(&socket, true, &cancellation).await;
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.peer_test_send_failures, 1);
+        assert_eq!(snapshot.datagrams_sent, 0);
+        let state = service.shared.state.lock().expect("state");
+        assert!(state.staged_v4.is_empty());
+        assert_eq!(state.staged_bytes, 0);
+        drop(state);
+
+        // A non-peer-test datagram whose send fails is not counted.
+        {
+            let mut state = service.shared.state.lock().expect("state");
+            let bytes = vec![0xAA; 64];
+            state.staged_bytes = bytes.len();
+            state.staged_v4.push_back(StagedDatagram {
+                bytes,
+                addr: target,
+                class: BandwidthTrafficClass::Client,
+                trace: TracedI2np::default(),
+            });
+        }
+        service.flush_staged(&socket, true, &cancellation).await;
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.peer_test_send_failures, 1);
+        assert_eq!(snapshot.datagrams_sent, 0);
+        assert_eq!(snapshot.staging_drops, 0);
     }
 }

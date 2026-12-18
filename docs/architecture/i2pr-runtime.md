@@ -1797,3 +1797,15 @@ record only the class-3 contradiction; inconclusive and rejected outcomes
 record nothing. No signal kind, class, corroboration floor or observation TTL
 changes. One completed exchange therefore reaches only the two-class
 `CandidateReachable` floor, not `Reachable` or publication eligibility.
+
+**Plan 612** makes the out-of-session send family-matched and observable.
+`send_peer_test_out_of_session` refuses with the existing typed
+invalid-target error when `bound_peer_test_endpoint(family)` is absent for the
+target's family, before taking the state lock or staging. A staged peer-test
+datagram carries its message number through the staging trace, so the pump
+counts `peer_test_send_failures` and logs `udp_peer_test_send_failed` with
+`reason=send_failed` when `send_to` fails, even though the datagram has no
+I2NP message ids; a non-peer-test datagram's failed send is unchanged. The
+driver checks the returned result, so only a runtime-accepted send logs
+resolved and counts completion. No new timer, task, socket, dependency,
+configuration key or wire change is added.

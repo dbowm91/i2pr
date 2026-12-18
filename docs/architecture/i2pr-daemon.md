@@ -4882,6 +4882,25 @@ wire construction. The work adds no wire change, dependency, operator key, or
 advertised capability; it is experimental, opt-in and unadvertised, with no
 stock-peer interoperability or production-readiness claim.
 
+**Plan 612** makes that out-of-session send family-matched and observable.
+`resolve_target` takes the tested `AddressFamily`, checks
+`Ssu2RuntimeService::bound_peer_test_endpoint(family)` before taking the NetDB
+lock, and skips an SSU2 `RouterAddress` whose `family()` differs; when no
+record supplies a dialable target, the driver counts `refused_charlie_target`
+and logs `no_dialable_target`. Alice's Msg 6 uses the entry's tested endpoint
+family, while Charlie's Msgs 5 and 7 use the observed source family.
+`send_msg6` checks the runtime's send result: a refusal counts
+`refused_charlie_send` and logs `three_party_peer_test_refused` with
+`reason=charlie_send`; only a runtime-accepted send logs
+`three_party_peer_test_resolved` and counts the deferred completion, and
+`process_pending_charlie` removes the pending entry and counts
+`completed_charlie_lookups` only on that accepted send. In the runtime,
+`send_peer_test_out_of_session` refuses a target whose family has no bound
+peer-test socket before staging, and the pump counts and logs a failed
+`send_to` for a marked peer-test datagram without requiring I2NP message ids.
+No timer, task, socket, dependency, configuration key, wire change or
+advertisement is added.
+
 ## Plan 557's address-scope authority and Plan 558's publication authority
 
 The NTCP2 transport's bind and dial scope is now an operator precondition rather

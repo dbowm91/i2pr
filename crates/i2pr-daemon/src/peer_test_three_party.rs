@@ -53,7 +53,7 @@ use i2pr_runtime::{
     PeerTestOutcome, PeerTestRole, PeerTestState, Ssu2Endpoint, Ssu2RouterAddress,
     Ssu2RuntimeService, constants as ssu2_constants, peer_test_preimage,
 };
-use i2pr_transport::PeerId;
+use i2pr_transport::{AddressFamily, PeerId};
 
 use crate::bootstrap::Bootstrap;
 use crate::netdb_participation::NetDbDiscoverySpine;
@@ -132,6 +132,11 @@ pub struct ThreePartyCounters {
     pub refused_charlie_lookup_timeout: u64,
     /// Deferred lookups refused because the bounded queue was full.
     pub refused_charlie_lookup_capacity: u64,
+    /// Out-of-session targets refused because no SSU2 address matched a
+    /// bound peer-test address family.
+    pub refused_charlie_target: u64,
+    /// Out-of-session Msg 6 sends refused by the runtime.
+    pub refused_charlie_send: u64,
 }
 
 /// One exchange this driver is tracking.
@@ -457,7 +462,7 @@ impl ThreePartyPeerTest {
         }
         let nonces: Vec<u32> = self.pending_charlie.keys().copied().collect();
         for nonce in nonces {
-            let Some(pending) = self.pending_charlie.get(&nonce) else {
+            let Some(pending) = self.pending_charlie.get(&nonce).cloned() else {
                 continue;
             };
             let expired = now_ms >= pending.deadline_ms || !service.owns_peer_test(nonce);
@@ -496,9 +501,6 @@ impl ThreePartyPeerTest {
             else {
                 continue;
             };
-            let Some(pending) = self.pending_charlie.remove(&nonce) else {
-                continue;
-            };
             let completed = self.complete_msg4(
                 bundle,
                 service,
@@ -511,14 +513,9 @@ impl ThreePartyPeerTest {
                 now_secs,
             );
             if completed {
+                self.pending_charlie.remove(&nonce);
                 self.counters.completed_charlie_lookups =
                     self.counters.completed_charlie_lookups.saturating_add(1);
-                tracing::info!(
-                    transition = "three_party_peer_test_resolved",
-                    reason = "charlie_record",
-                    role = "alice",
-                    "the deferred helper lookup completed the relayed Msg 4"
-                );
             }
         }
     }
@@ -594,14 +591,18 @@ impl ThreePartyPeerTest {
                         self.counters.refused_no_third_peer.saturating_add(1);
                     return;
                 };
-                let Some(charlie_hash) =
-                    self.select_third_peer(service, bootstrap, &local_hash, &sender_hash)
-                else {
+                let alice_endpoint = block.endpoint();
+                let Some(charlie_hash) = self.select_third_peer(
+                    service,
+                    bootstrap,
+                    &local_hash,
+                    &sender_hash,
+                    alice_endpoint.family(),
+                ) else {
                     self.counters.refused_no_third_peer =
                         self.counters.refused_no_third_peer.saturating_add(1);
                     return;
                 };
-                let alice_endpoint = block.endpoint();
                 if service
                     .start_peer_test(
                         nonce,
@@ -1031,8 +1032,13 @@ impl ThreePartyPeerTest {
         entry: &LiveTest,
         observed: Ssu2Endpoint,
     ) {
-        let Some((target, intro)) = resolve_target(bootstrap, &entry.alice_hash) else {
-            self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
+        let Some((target, intro)) = self.dialable_target(
+            service,
+            bootstrap,
+            &entry.alice_hash,
+            observed.family(),
+            "charlie",
+        ) else {
             return;
         };
         for message in [5_u8, 7_u8] {
@@ -1199,8 +1205,13 @@ impl ThreePartyPeerTest {
         }
         // Messages 5-7 travel out of session and are addressed to
         // Charlie's published endpoint, never to an inferred one.
-        let Some((target, intro)) = resolve_target(bootstrap, &charlie_hash) else {
-            self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
+        let Some((target, intro)) = self.dialable_target(
+            service,
+            bootstrap,
+            &charlie_hash,
+            entry.alice_endpoint.family(),
+            "alice",
+        ) else {
             return false;
         };
         let Some(signature) = sign(
@@ -1226,7 +1237,64 @@ impl ThreePartyPeerTest {
             self.counters.refused_role = self.counters.refused_role.saturating_add(1);
             return false;
         };
-        let _ = service.send_peer_test_out_of_session(target, &intro, block6);
+        self.send_msg6(service, target, &intro, block6)
+    }
+
+    /// Counts one typed target-selection refusal without naming a peer.
+    fn dialable_target(
+        &mut self,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        peer_hash: &[u8; 32],
+        family: AddressFamily,
+        role: &'static str,
+    ) -> Option<(SocketAddr, IntroKey)> {
+        let resolved = resolve_target(service, bootstrap, peer_hash, family);
+        if resolved.is_none() {
+            self.counters.refused_charlie_target =
+                self.counters.refused_charlie_target.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "no_dialable_target",
+                role,
+                "the peer test found no dialable SSU2 target for the bound family"
+            );
+        }
+        resolved
+    }
+
+    /// Sends Msg 6 out of session and reports the runtime outcome.
+    ///
+    /// Only a runtime-accepted send is resolved; a refusal is counted with
+    /// a stable reason and never reported as a completion. No raw value is
+    /// logged.
+    fn send_msg6(
+        &mut self,
+        service: &Ssu2RuntimeService,
+        target: SocketAddr,
+        intro: &IntroKey,
+        block6: PeerTestBlock,
+    ) -> bool {
+        if service
+            .send_peer_test_out_of_session(target, intro, block6)
+            .is_err()
+        {
+            self.counters.refused_charlie_send =
+                self.counters.refused_charlie_send.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "charlie_send",
+                role = "alice",
+                "the out-of-session Msg 6 was refused and not sent"
+            );
+            return false;
+        }
+        tracing::info!(
+            transition = "three_party_peer_test_resolved",
+            reason = "charlie_record",
+            role = "alice",
+            "the accepted out-of-session Msg 6 completed the peer test"
+        );
         true
     }
 
@@ -1288,12 +1356,13 @@ impl ThreePartyPeerTest {
         bootstrap: &Mutex<Bootstrap>,
         local_hash: &[u8; 32],
         alice_hash: &[u8; 32],
+        family: AddressFamily,
     ) -> Option<[u8; 32]> {
         for charlie in established_peers(service, local_hash) {
             if &charlie == alice_hash {
                 continue;
             }
-            if resolve_target(Some(bootstrap), &charlie).is_some() {
+            if resolve_target(service, Some(bootstrap), &charlie, family).is_some() {
                 return Some(charlie);
             }
         }
@@ -1364,14 +1433,21 @@ fn bound_endpoint(service: &Ssu2RuntimeService) -> Option<Ssu2Endpoint> {
 }
 
 /// Resolves one peer's SSU2 endpoint and introduction key from its validated
-/// record.
+/// record for a bound peer-test address family.
 fn resolve_target(
+    service: &Ssu2RuntimeService,
     bootstrap: Option<&Mutex<Bootstrap>>,
     peer_hash: &[u8; 32],
+    family: AddressFamily,
 ) -> Option<(SocketAddr, IntroKey)> {
+    // The runtime call happens before the NetDB lock: the runtime knows
+    // nothing about the NetDB, and a lock held across it would make the two
+    // orderings a deadlock waiting to happen.
+    if service.bound_peer_test_endpoint(family).is_none() {
+        return None;
+    }
     // The NetDB lock is held only for the lookup, never across a runtime
-    // call: the runtime knows nothing about the NetDB, and a lock held across
-    // it would make the two orderings a deadlock waiting to happen.
+    // call.
     let bootstrap = bootstrap?.lock().ok()?;
     let record = bootstrap.store().get(&RouterHash::from_bytes(*peer_hash))?;
     for address in record.router_info().addresses() {
@@ -1381,6 +1457,9 @@ fn resolve_target(
         let Ok(parsed) = Ssu2RouterAddress::parse(address) else {
             continue;
         };
+        if parsed.family() != Some(family) {
+            continue;
+        }
         let (Some(host), Some(port), Some(intro)) =
             (parsed.host(), parsed.port(), parsed.intro_key())
         else {
@@ -1479,14 +1558,18 @@ pub fn test_state(service: &Ssu2RuntimeService, nonce: u32) -> Option<PeerTestSt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use i2pr_netdb::LookupPolicy;
-    use i2pr_proto::Date;
-    use i2pr_runtime::ProductionPeerTestError;
-    use i2pr_runtime::Ssu2RuntimeConfig;
+    use i2pr_crypto::X25519PrivateKey;
+    use i2pr_netdb::{LookupPolicy, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
+    use i2pr_proto::{Date, Mapping, RouterAddress};
+    use i2pr_runtime::{
+        ChildFailurePolicy, ChildScope, ProductionPeerTestError, Ssu2RuntimeConfig,
+        Ssu2RuntimeLimits, Ssu2SocketConfig,
+    };
     use rand_chacha::ChaCha8Rng;
-    use rand_core::SeedableRng;
-    use std::net::{IpAddr, Ipv4Addr};
+    use rand_core::{OsRng, SeedableRng};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+    use crate::config::ReseedConfig;
     use crate::netdb_participation::{
         MAX_REQUESTED_RESOLUTIONS, RoutingTableConfig, RoutingTableConsumer, RoutingTableDriver,
     };
@@ -1738,5 +1821,423 @@ mod tests {
         let cell = driver.counters_cell();
         let snapshot = cell.lock().expect("counters cell");
         assert_eq!(*snapshot, counters);
+    }
+
+    fn test_bundle_with_seed(seed: u64) -> RouterIdentityBundle {
+        RouterIdentityBundle::generate(&mut ChaCha8Rng::seed_from_u64(seed))
+            .expect("deterministic test identity")
+    }
+
+    fn wall_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or(1_700_000_000)
+    }
+
+    fn wall_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_millis() as u64)
+            .unwrap_or(1_700_000_000_000)
+    }
+
+    fn i2p_b64_encode(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
+        let mut output = String::new();
+        for chunk in bytes.chunks(3) {
+            let mut n: u32 = 0;
+            for byte in chunk {
+                n = (n << 8) | u32::from(*byte);
+            }
+            n <<= 8 * (3 - chunk.len());
+            let digits = match chunk.len() {
+                1 => 2,
+                2 => 3,
+                _ => 4,
+            };
+            for index in 0..digits {
+                output.push(ALPHABET[((n >> (18 - 6 * index)) & 0x3f) as usize] as char);
+            }
+            for _ in digits..4 {
+                output.push('=');
+            }
+        }
+        output
+    }
+
+    fn ssu2_address(host: &str, port: u16, static_b64: &str, intro_b64: &str) -> RouterAddress {
+        router_address(
+            "SSU2",
+            &[
+                ("host", host),
+                ("port", &port.to_string()),
+                ("v", "2"),
+                ("s", static_b64),
+                ("i", intro_b64),
+            ],
+        )
+    }
+
+    fn router_address(style: &str, entries: &[(&str, &str)]) -> RouterAddress {
+        let options = Mapping::from_entries(
+            entries
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        )
+        .expect("options");
+        RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            style.to_string(),
+            options,
+        )
+        .expect("address")
+    }
+
+    fn validated_record(
+        bundle: &RouterIdentityBundle,
+        addresses: Vec<RouterAddress>,
+    ) -> ValidatedRouterInfo {
+        let now_ms = wall_ms();
+        let info = bundle
+            .sign_router_info(
+                Date::from_millis(now_ms),
+                addresses,
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign router info");
+        ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(now_ms)),
+        )
+        .expect("validated record")
+    }
+
+    fn ssu2_record(
+        bundle: &RouterIdentityBundle,
+        endpoints: &[(&str, u16)],
+    ) -> ValidatedRouterInfo {
+        let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static key");
+        let static_b64 = i2p_b64_encode(&static_key.public_bytes());
+        let intro_b64 = i2p_b64_encode(&[0x5A_u8; 32]);
+        let addresses = endpoints
+            .iter()
+            .map(|(host, port)| ssu2_address(host, *port, &static_b64, &intro_b64))
+            .collect();
+        validated_record(bundle, addresses)
+    }
+
+    fn test_bootstrap(records: Vec<ValidatedRouterInfo>) -> Mutex<Bootstrap> {
+        let mut bootstrap = Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            ReseedConfig {
+                enabled: false,
+                max_sources: 0,
+                max_su3_bytes: 0,
+                sources: Vec::new(),
+            },
+        );
+        for record in records {
+            bootstrap.store_mut().insert(record);
+        }
+        Mutex::new(bootstrap)
+    }
+
+    async fn start_bound_service(
+        bundle: &RouterIdentityBundle,
+        ipv4: Option<SocketAddr>,
+        ipv6: Option<SocketAddr>,
+        limits: Ssu2RuntimeLimits,
+    ) -> (Ssu2RuntimeService, ChildScope) {
+        let mut rng = ChaCha8Rng::seed_from_u64(0x612);
+        let hash = *bundle.identity().hash().expect("router hash").as_bytes();
+        let transport =
+            i2pr_storage::Ssu2TransportIdentityMaterial::generate(hash, &mut rng).expect("keys");
+        let identity = crate::router_i2np::generate_controlled_identity_with_keys(
+            bundle,
+            "127.0.0.1",
+            34_567,
+            &transport,
+        )
+        .expect("controlled identity");
+        let service = Ssu2RuntimeService::new(
+            Ssu2RuntimeConfig {
+                peer_test: true,
+                limits,
+                ..Ssu2RuntimeConfig::default()
+            },
+            identity,
+        )
+        .expect("runtime service");
+        let token = CancellationToken::new();
+        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+        service
+            .start(&scope, Ssu2SocketConfig { ipv4, ipv6 })
+            .await
+            .expect("bind");
+        (service, scope)
+    }
+
+    async fn shutdown_bound_service(service: Ssu2RuntimeService, scope: ChildScope) {
+        service.shutdown();
+        let report = scope.shutdown().await;
+        assert!(report.joined() >= 1, "loop task joined");
+    }
+
+    #[tokio::test]
+    async fn resolve_target_selects_the_bound_family_from_mixed_addresses() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x617);
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (v4_service, v4_scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let v4_record = ssu2_record(&charlie, &[("::1", 43_002), ("127.0.0.1", 43_001)]);
+        let v4_bootstrap = test_bootstrap(vec![v4_record]);
+        let (target, intro) = resolve_target(
+            &v4_service,
+            Some(&v4_bootstrap),
+            &charlie_hash,
+            AddressFamily::Ipv4,
+        )
+        .expect("v4 target");
+        assert_eq!(target, "127.0.0.1:43001".parse().expect("v4 endpoint"));
+        assert_eq!(*intro.as_bytes(), [0x5A_u8; 32]);
+        shutdown_bound_service(v4_service, v4_scope).await;
+
+        let bind: SocketAddr = "[::1]:0".parse().expect("v6 bind");
+        let (v6_service, v6_scope) =
+            start_bound_service(&alice, None, Some(bind), Ssu2RuntimeLimits::default()).await;
+        let v6_record = ssu2_record(&charlie, &[("127.0.0.1", 43_001), ("::1", 43_002)]);
+        let v6_bootstrap = test_bootstrap(vec![v6_record]);
+        let (target, intro) = resolve_target(
+            &v6_service,
+            Some(&v6_bootstrap),
+            &charlie_hash,
+            AddressFamily::Ipv6,
+        )
+        .expect("v6 target");
+        assert_eq!(target, "[::1]:43002".parse().expect("v6 endpoint"));
+        assert_eq!(*intro.as_bytes(), [0x5A_u8; 32]);
+        shutdown_bound_service(v6_service, v6_scope).await;
+    }
+
+    #[tokio::test]
+    async fn dialable_target_counts_every_missing_target() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x618);
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let mut driver = ThreePartyPeerTest::new(true);
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("::1", 43_002)])]);
+        assert!(
+            driver
+                .dialable_target(
+                    &service,
+                    Some(&bootstrap),
+                    &charlie_hash,
+                    AddressFamily::Ipv4,
+                    "alice",
+                )
+                .is_none()
+        );
+        assert_eq!(driver.counters().refused_charlie_target, 1);
+        // The IPv6 family is not bound on this service, so even the matching
+        // record cannot produce a target.
+        assert!(
+            driver
+                .dialable_target(
+                    &service,
+                    Some(&bootstrap),
+                    &charlie_hash,
+                    AddressFamily::Ipv6,
+                    "alice",
+                )
+                .is_none()
+        );
+        assert_eq!(driver.counters().refused_charlie_target, 2);
+        // A missing record is the same counted target refusal.
+        let empty = test_bootstrap(Vec::new());
+        assert!(
+            driver
+                .dialable_target(
+                    &service,
+                    Some(&empty),
+                    &charlie_hash,
+                    AddressFamily::Ipv4,
+                    "alice",
+                )
+                .is_none()
+        );
+        assert_eq!(driver.counters().refused_charlie_target, 3);
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[tokio::test]
+    async fn dialable_target_refuses_unusable_records() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x619);
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let mut driver = ThreePartyPeerTest::new(true);
+        let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static key");
+        let static_b64 = i2p_b64_encode(&static_key.public_bytes());
+        let cases = [
+            // No SSU2 address at all.
+            vec![router_address(
+                "NTCP2",
+                &[("host", "127.0.0.1"), ("port", "43001"), ("v", "2")],
+            )],
+            // An SSU2 address without an introduction key.
+            vec![router_address(
+                "SSU2",
+                &[
+                    ("host", "127.0.0.1"),
+                    ("port", "43001"),
+                    ("v", "2"),
+                    ("s", static_b64.as_str()),
+                ],
+            )],
+            // An SSU2 address the strict parser refuses.
+            vec![router_address(
+                "SSU2",
+                &[("host", "127.0.0.1"), ("port", "43001"), ("v", "2")],
+            )],
+        ];
+        for (index, addresses) in cases.into_iter().enumerate() {
+            let bootstrap = test_bootstrap(vec![validated_record(&charlie, addresses)]);
+            assert!(
+                driver
+                    .dialable_target(
+                        &service,
+                        Some(&bootstrap),
+                        &charlie_hash,
+                        AddressFamily::Ipv4,
+                        "alice",
+                    )
+                    .is_none(),
+                "case {index} must not resolve"
+            );
+            assert_eq!(
+                driver.counters().refused_charlie_target,
+                u64::try_from(index + 1).expect("count")
+            );
+        }
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[test]
+    fn msg6_refusal_is_counted_and_not_a_completion() {
+        let bundle = test_bundle();
+        let service = test_service(&bundle);
+        service.shutdown();
+        let mut driver = ThreePartyPeerTest::new(true);
+        let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
+        let intro = IntroKey::new([0x77; 32]);
+        let block6 =
+            build_block(6, None, 7, 100, test_endpoint(), vec![0xCD; 64]).expect("peer-test block");
+        assert!(!driver.send_msg6(&service, target, &intro, block6));
+        let counters = driver.counters();
+        assert_eq!(counters.refused_charlie_send, 1);
+        assert_eq!(counters.completed_charlie_lookups, 0);
+        assert_eq!(counters.confirmed, 0);
+        assert_eq!(counters.refused_charlie_target, 0);
+        assert_eq!(counters.refused_charlie_record, 0);
+    }
+
+    #[tokio::test]
+    async fn refused_completed_send_keeps_the_pending_lookup() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x61A);
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let bob_hash = [0x0B_u8; 32];
+        let nonce = 7_u32;
+        let now_secs = wall_secs();
+        let timestamp = u32::try_from(now_secs).expect("timestamp");
+        let limits = Ssu2RuntimeLimits {
+            max_outbound_bytes: 1,
+            ..Ssu2RuntimeLimits::default()
+        };
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) = start_bound_service(&alice, Some(bind), None, limits).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        service
+            .start_peer_test(
+                nonce,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            )
+            .expect("start peer test");
+        let signature = sign(
+            &charlie,
+            4,
+            &bob_hash,
+            Some(&alice_hash),
+            nonce,
+            timestamp,
+            alice_endpoint,
+        )
+        .expect("sign msg 4");
+        let block4 = build_block(
+            4,
+            Some(charlie_hash),
+            nonce,
+            timestamp,
+            alice_endpoint,
+            signature,
+        )
+        .expect("msg 4 block");
+        let mut driver = ThreePartyPeerTest::new(true);
+        driver.live.insert(
+            nonce,
+            LiveTest {
+                role: PeerTestRole::Alice,
+                nonce,
+                alice_hash,
+                bob_hash,
+                charlie_hash: None,
+                alice_endpoint,
+                timestamp,
+            },
+        );
+        driver.pending_charlie.insert(
+            nonce,
+            PendingCharlie {
+                charlie_hash,
+                block: block4.clone(),
+                sender_endpoint: test_endpoint(),
+                deadline_ms: NOW_MS + PEER_TEST_TIMEOUT_MS,
+            },
+        );
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_001)])]);
+        driver.process_pending_charlie(&alice, &service, Some(&bootstrap), now_secs, NOW_MS);
+        let counters = driver.counters();
+        assert_eq!(driver.pending_charlie.len(), 1);
+        assert_eq!(counters.refused_charlie_send, 1);
+        assert_eq!(counters.completed_charlie_lookups, 0);
+        assert_eq!(counters.refused_charlie_target, 0);
+        assert_eq!(counters.refused_charlie_signature, 0);
+        assert_eq!(counters.refused_role, 0);
+        assert_eq!(counters.confirmed, 0);
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.staging_drops, 1);
+        assert_eq!(snapshot.datagrams_sent, 0);
+        shutdown_bound_service(service, scope).await;
     }
 }
