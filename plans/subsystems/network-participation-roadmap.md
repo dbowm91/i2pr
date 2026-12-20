@@ -251,6 +251,21 @@ refactor" rule).
   or indexer fetch opened and `page_retrieved=0`; the source owner is
   `trial_destination.rs` build selection/delivery (Plans 613, 614 and 616
   are independent). ADR 0050's `R` gate and the six-fact gate remain
+  Plan 619 is its corrective successor and closed blocked at
+  `blocked-page-not-retrieved` (`plans/closure/network-participation/619-status.md`):
+  the corrected build peer built the destination tunnel pair and emitted
+  its signed LeaseSet2 store over an NTCP2-first hop, the Plan 589 gate
+  opened at 17:41:50Z on the 552-record baseline, both indexer page
+  fetches opened and both destination lookups were sent, and 8
+  `leaseset2` DatabaseStore responses were recovered from the public
+  network, but none was accepted as a validated streamable LeaseSet2
+  (0 classic matches, 0 Streaming probe lookups completed, 0 SYN,
+  `page_retrieved=0`); the source-identified owner is the
+  `ValidatedLeaseSet2::from_lease_set2` / Ed25519-only `verify_signature`
+  path against the two legacy-signing/ElGamal shipped destinations, with
+  validation errors silently mapped to `Continue` and no logged failing
+  stage; clean shutdown at 17:59:57Z with 490 records, identity unchanged
+  and ports free.
   unchanged, and the live gate still waits on external peers.
   Plans 596 and 597 passed as correctives to Plan 592: Plan 596 installs the
   classed dual-transport record with a named failing check and branch (live
@@ -567,6 +582,13 @@ already on the public network. Operating a second router does not pass.
 615 (passed)      → 617 (the blocked trial-destination build gap is
                   source-owned by trial_destination.rs; no new production
                   code, local indexer or clearnet replay)
+617 (blocked)     → 619 (corrective trial-destination build peer selection
+                  and delivery; closed blocked at blocked-page-not-retrieved:
+                  corrected build path emitted signed store over NTCP2 and
+                  both indexer lookups sent, 8 leaseset2 stores recovered,
+                  0 accepted streamable LeaseSet2; source-identified
+                  legacy-LeaseSet2/Ed25519-only validation owner; clean
+                  shutdown, 490 records, identity unchanged, ports free)
 616 (passed)      → independent of 613, 614 and 617 (bounded on-demand
                   transit delivery and terminal telemetry;
                   deterministic/loopback only)
@@ -679,6 +701,7 @@ Filenames keep global i2pr numbers.
 | 616 | passed | `passed-bounded-on-demand-transit-delivery-and-terminal-telemetry` | `plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md` | `plans/closure/network-participation/616-status.md` | Capability, passed. Holds both no-live-session cases in the existing `TransitAdmissionPolicy` pending ceilings with no new configuration key; adds only the two WP0 seams (bounded read-only validated-target resolver from `Bootstrap`'s store/snapshot and narrow `RouterDeliveryService` seam to the existing private `Ntcp2RouterDeliveryRegistry::request_outbound_dial`); reuses `deliver_inner`'s existing dial request without a second one; flushes on the existing pump tick/session hook; defers build rollback to a terminal non-`Accepted` outcome (forward-amending Plan 253/254) and rolls back immediately on queue/validation/dial refusal; releases on deadline/cancel/shutdown/session close; records no build-registration rollback for `TunnelData`; keeps `TransitBuildEvidence.delivery` terminal-only and corrects the honest snapshot. Deterministic/loopback proof only; preserves Plan 597; no new task, timer, socket, dependency, configuration key or outcome variant. **Advertises nothing.** |
 | 617 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/617-retrieve-a-shipped-indexer-page-after-stock-compatible-integration.md` | `plans/closure/network-participation/617-status.md` | Capability, blocked. Successor to blocked Plan 587; ran on 2026-12-20 after Plan 615's accepted ADR 0052 and passed closure (Plans 613, 614 and 616 independent). One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file, with an uncommitted overlay, outside-git seed and two shipped subscriptions; the Plan 589 gate opened at 05:41:56Z (reloaded 397-record cache, both exploratory directions, 3 post-baseline floodfills), and in budget there were 4 exploratory tunnel installs, 31 exploratory lookups (22 post-gate) and 10 new floodfills, but all 366 in-budget trial-destination build attempts were `delivery_rejected` with `delivery_family="unobserved"` and empty `delivery_links`, so the destination never reached `Publishing`/`LookingUp`, no indexer lookup or page fetch opened and `page_retrieved=0`; driver reason `page-not-retrieved` at 05:49:59Z; clean shutdown at 06:00:04Z with 453 records, identity unchanged and ports free. First missing fact is the destination tunnel pair; source owner is `trial_destination.rs` build selection/delivery; no source change, local indexer or clearnet replay; Plan 614 remains blocked at `blocked-plan613`. **Advertises nothing.** |
 | 618 | passed | `passed-public-integration-gate-and-fresh-peer-test-precedence` | `plans/implementation/network-participation/618-corrective-integration-gate-and-fresh-peer-test-precedence.md` | `plans/closure/network-participation/618-status.md` | Capability, passed. ADR 0053 makes a fresh same-family stock-confirmed peer test supersede only strictly older contradictions. The gate driver reads the last post-load baseline before bootstrap completion and counts authenticated remote NTCP2 link promotions in either direction (`gate_ntcp2_links`), preserving the Plan 589/595 cache/tunnel/lookup/table/budget floors. One bounded public gate-only window on identity `2ec1012d` and the unchanged trial file held all six facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`, `gate_ntcp2_links=67`, `gate_table_first=48`, `gate_table_max=57`, `gate_seconds=785`), observed stock `direct_reachability_confirmed` and `confirmed_external_installed`, and installed the classed dual-transport record with `class_letter=N reachable=true`; clean shutdown with 565 records, identity unchanged and ports free. Gate-only tier `ntcp2-integration`; no transit-forward claim. Plan 613 closure unchanged; Plan 614 prerequisite satisfied. **Advertises nothing.** |
+| 619 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/619-corrective-trial-destination-build-peer-delivery.md` | `plans/closure/network-participation/619-status.md` | Capability, blocked. Corrective to blocked Plan 617; chose the trial destination build peer from authenticated live sessions/validated records (NTCP2 first) with bounded dial/wait/rotation and fresh wire IDs, decoupled from the distinct store/fetch floodfill pair. One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file: the destination built its tunnel pair and emitted its signed LeaseSet2 store through NTCP2 first hop, the Plan 589 gate opened at 17:41:50Z (552-record reload baseline, 3 new floodfills), both indexer page fetches opened and both destination lookups were sent, and 8 `leaseset2` DatabaseStore responses were recovered from the public network; but none was accepted as a validated streamable LeaseSet2, so 0 classic matches, 0 Streaming probe lookups completed, 0 SYN sent and `page_retrieved=0`; driver reason `page-not-retrieved` at 17:49:52Z, clean shutdown at 17:59:57Z with 490 records, identity unchanged and ports free. First missing fact is a validated streamable LeaseSet2; source-identified owner is `ValidatedLeaseSet2::from_lease_set2`/`verify_signature` (Ed25519-only; both shipped seeds carry legacy DSA-SHA1 or ECDSA-P256 signing with ElGamal crypto) with validation errors mapped to silent `Continue` and the exact failing stage not logged; no legacy crypto added, no local indexer or replay. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 

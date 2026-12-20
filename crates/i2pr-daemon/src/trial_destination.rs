@@ -19,7 +19,8 @@ use i2pr_netdb::{
     DEFAULT_MAX_CANDIDATES_CONSIDERED, DEFAULT_MAX_SUGGESTED_HASHES,
     DEFAULT_PER_ATTEMPT_DEADLINE_MS, DEFAULT_SUGGESTED_HASH_LIMIT, DEFAULT_TOTAL_DEADLINE_MS,
     DestinationHash, LeaseSet2ValidationContext, LookupAction, LookupPolicy, RouterHash,
-    RouterInfoStoreConfig, ValidatedLeaseSet2, router_hash_from_destination,
+    RouterInfoStoreConfig, ValidatedLeaseSet2, published_version_of, router_hash_from_destination,
+    tunnel_peer_eligibility,
 };
 use i2pr_proto::{
     DatabaseStoreData, DatabaseStoreMessage, Hash, I2npBody, I2npMessage, LeaseSet2,
@@ -27,7 +28,7 @@ use i2pr_proto::{
 };
 use i2pr_runtime::{CancellationToken, ChildScope};
 use i2pr_storage::ServiceDestinationStore;
-use i2pr_transport::Deadline;
+use i2pr_transport::{Deadline, PeerId};
 use i2pr_tunnel::bridge::{BridgeHeader, ShortBuildI2npBridge};
 use i2pr_tunnel::config::ExploratoryPoolConfig;
 use i2pr_tunnel::identity::TunnelId;
@@ -68,6 +69,10 @@ const TRIAL_WIRE_ID_START: u32 = 0x5860_4000;
 const PROBE_LOOKUP_MESSAGE: u32 = 0x5860_3101;
 const MAX_PROBE_GARLIC: usize = 8;
 const MAX_SKIPPED_BUILD_PEERS: usize = 8;
+const BUILD_RETRY_DELAY_MS: u64 = 2_000;
+/// Plan 619: bounded wait for one requested build-peer dial before rotating
+/// to the next validated candidate.
+const DIAL_WAIT_TIMEOUT_MS: u64 = 30_000;
 
 /// Tunnel and message ids for one trial build attempt.
 ///
@@ -85,8 +90,22 @@ struct TrialWireIds {
 
 enum TrialSubmit {
     Submitted,
-    NotSent,
+    Rejected,
     Refused,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct DialWait {
+    peer: RouterHash,
+    deadline_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BuildPeerDecision {
+    Submit(RouterHash),
+    WaitForDial { peer: RouterHash, deadline_ms: u64 },
+    DialExpired(RouterHash),
+    NoCandidate,
 }
 
 /// Configuration for one trial destination lane.
@@ -146,6 +165,8 @@ pub(crate) struct TrialDestinationRunner {
     inbound_gateway_tunnel: Option<u32>,
     next_wire_id: u32,
     skipped_build_peers: Vec<RouterHash>,
+    /// Bounded outbound-dial wait for one validated build-peer candidate.
+    dial_wait: Option<DialWait>,
     /// Earliest time another build or publication may be attempted.
     build_retry_after_ms: u64,
     rng: ChaCha8Rng,
@@ -265,6 +286,7 @@ impl TrialDestinationRunner {
             inbound_gateway_tunnel: None,
             next_wire_id: TRIAL_WIRE_ID_START,
             skipped_build_peers: Vec::new(),
+            dial_wait: None,
             build_retry_after_ms: 0,
             rng,
             cancellation: spec.cancellation,
@@ -401,11 +423,29 @@ impl TrialDestinationRunner {
             && self.inbound_local_receive.is_none()
             && !self.outbound_build_submitted
             && !self.inbound_build_submitted
-            && let Some(peer) = self.build_peer
         {
-            self.note_skipped_build_peer(peer);
+            if let Some(peer) = self.build_peer.take() {
+                self.note_skipped_build_peer(peer);
+            }
+            self.dial_wait = None;
         }
-        self.build_retry_after_ms = wall_ms().saturating_add(2_000);
+        self.build_retry_after_ms = wall_ms().saturating_add(BUILD_RETRY_DELAY_MS);
+    }
+
+    /// Clears one direction's cached wire IDs and submitted flag after a
+    /// synchronous rejection. The other direction keeps its own IDs and
+    /// submission; the next attempt allocates a fresh five-ID set.
+    fn clear_rejected_build(&mut self, direction: BuildDirection) {
+        match direction {
+            BuildDirection::Outbound => {
+                self.outbound_build_submitted = false;
+                self.outbound_wire = None;
+            }
+            BuildDirection::Inbound => {
+                self.inbound_build_submitted = false;
+                self.inbound_wire = None;
+            }
+        }
     }
 
     fn note_skipped_build_peer(&mut self, peer: RouterHash) {
@@ -432,36 +472,114 @@ impl TrialDestinationRunner {
     }
 
     async fn try_begin_builds(&mut self, handle: &Ssu2DaemonHandle) {
-        if wall_ms() < self.build_retry_after_ms {
+        let now_ms = wall_ms();
+        if now_ms < self.build_retry_after_ms {
             return;
         }
         let delivery = handle.delivery().clone();
+        // Plan 619: the store/fetch floodfill pair is selected once,
+        // independently of the build peer, and publication/lookup keep
+        // targeting those distinct version-gated floodfills.
+        if self.store_floodfill.is_none() || self.fetch_floodfill.is_none() {
+            let mut live_floodfills: Vec<RouterHash> = delivery
+                .live_session_peers()
+                .into_iter()
+                .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
+                .collect();
+            live_floodfills.extend(
+                delivery
+                    .live_ntcp2_peers()
+                    .into_iter()
+                    .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes())),
+            );
+            live_floodfills.sort();
+            live_floodfills.dedup();
+            let pair = {
+                let coord = self.destination_coordinator.lock().await;
+                distinct_floodfill_pair(&coord, self.destination_hash, &live_floodfills)
+            };
+            let Some((store_ff, fetch_ff)) = pair else {
+                self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
+                return;
+            };
+            self.store_floodfill = Some(store_ff);
+            self.fetch_floodfill = Some(fetch_ff);
+        }
         let can_reselect = self.outbound_role.is_none()
             && self.inbound_local_receive.is_none()
             && !self.outbound_build_submitted
             && !self.inbound_build_submitted;
         let build_peer = if can_reselect {
-            let live: Vec<RouterHash> = delivery
+            // Plan 619: the one-hop build peer is an authenticated live
+            // session peer with a validated, version-eligible record,
+            // preferring NTCP2 under ADR 0049. The floodfill pair stays
+            // independent of this choice.
+            let ntcp2_live: Vec<RouterHash> = delivery
                 .live_ntcp2_peers()
                 .into_iter()
                 .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
                 .collect();
-            let pair = {
+            let session_live: Vec<RouterHash> = delivery
+                .live_session_peers()
+                .into_iter()
+                .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
+                .collect();
+            let decision = {
                 let coord = self.destination_coordinator.lock().await;
-                distinct_floodfill_pair(
+                decide_build_peer(
                     &coord,
-                    self.destination_hash,
-                    &live,
+                    &ntcp2_live,
+                    &session_live,
                     &self.skipped_build_peers,
+                    self.store_floodfill,
+                    self.fetch_floodfill,
+                    self.dial_wait.map(|wait| (wait.peer, wait.deadline_ms)),
+                    now_ms,
                 )
             };
-            let Some((store_ff, fetch_ff)) = pair else {
-                return;
-            };
-            self.store_floodfill = Some(store_ff);
-            self.fetch_floodfill = Some(fetch_ff);
-            self.build_peer = Some(store_ff);
-            store_ff
+            match decision {
+                BuildPeerDecision::Submit(peer) => {
+                    self.dial_wait = None;
+                    self.build_peer = Some(peer);
+                    peer
+                }
+                BuildPeerDecision::WaitForDial { peer, deadline_ms } => {
+                    let starting_wait = self.dial_wait.map(|wait| wait.peer) != Some(peer);
+                    self.dial_wait = Some(DialWait { peer, deadline_ms });
+                    let peer_id = PeerId::from_hash(Hash::from_bytes(*peer.as_bytes()));
+                    let requested = delivery.request_outbound_dial(peer_id);
+                    if starting_wait {
+                        tracing::info!(
+                            peer_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                                peer.as_bytes()
+                            ),
+                            dial_request_queued = requested,
+                            "trial destination waiting for an authenticated session before building"
+                        );
+                    }
+                    self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
+                    return;
+                }
+                BuildPeerDecision::DialExpired(peer) => {
+                    self.dial_wait = None;
+                    self.note_skipped_build_peer(peer);
+                    if self.build_peer == Some(peer) {
+                        self.build_peer = None;
+                    }
+                    tracing::info!(
+                        peer_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                            peer.as_bytes()
+                        ),
+                        "trial destination skipped a build peer after the bounded dial wait"
+                    );
+                    self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
+                    return;
+                }
+                BuildPeerDecision::NoCandidate => {
+                    self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
+                    return;
+                }
+            }
         } else {
             match self.build_peer {
                 Some(peer) => peer,
@@ -473,10 +591,16 @@ impl TrialDestinationRunner {
             router_encryption_key(&coord, &build_peer)
         };
         let Some(static_key) = static_key else {
+            if !self.outbound_build_submitted && !self.inbound_build_submitted {
+                self.note_skipped_build_peer(build_peer);
+                self.build_peer = None;
+            }
+            self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
             return;
         };
         let bridge = ShortBuildI2npBridge::new();
         let cancellation = self.cancellation.clone();
+        let mut rejected = false;
         if !self.outbound_build_submitted {
             let wire = self.wire_ids(BuildDirection::Outbound);
             match submit_trial_build(
@@ -492,8 +616,10 @@ impl TrialDestinationRunner {
                 &cancellation,
             ) {
                 TrialSubmit::Submitted => self.outbound_build_submitted = true,
-                TrialSubmit::NotSent => {}
-                TrialSubmit::Refused => self.outbound_wire = None,
+                TrialSubmit::Rejected | TrialSubmit::Refused => {
+                    self.clear_rejected_build(BuildDirection::Outbound);
+                    rejected = true;
+                }
             }
         }
         if !self.inbound_build_submitted {
@@ -511,15 +637,22 @@ impl TrialDestinationRunner {
                 &cancellation,
             ) {
                 TrialSubmit::Submitted => self.inbound_build_submitted = true,
-                TrialSubmit::NotSent => {}
-                TrialSubmit::Refused => self.inbound_wire = None,
+                TrialSubmit::Rejected | TrialSubmit::Refused => {
+                    self.clear_rejected_build(BuildDirection::Inbound);
+                    rejected = true;
+                }
             }
         }
         if self.outbound_build_submitted || self.inbound_build_submitted {
             self.phase = TrialPhase::BuildingTunnels;
         }
+        if rejected && !self.outbound_build_submitted && !self.inbound_build_submitted {
+            if let Some(peer) = self.build_peer.take() {
+                self.note_skipped_build_peer(peer);
+            }
+        }
         if !self.outbound_build_submitted || !self.inbound_build_submitted {
-            self.build_retry_after_ms = wall_ms().saturating_add(2_000);
+            self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
         }
     }
 
@@ -547,14 +680,7 @@ impl TrialDestinationRunner {
             None => return,
         };
         let published = u32::try_from(now_ms / 1000).unwrap_or(u32::MAX);
-        let tunnel_expires = published.saturating_add(600);
-        let lease_source = InboundLeaseSource::from_parts(
-            TunnelSlot::from_raw(0),
-            Hash::from_bytes(*build_peer.as_bytes()),
-            gateway_tunnel,
-            u64::from(tunnel_expires),
-            u64::from(tunnel_expires.saturating_sub(60)),
-        );
+        let lease_source = trial_lease_source(build_peer, gateway_tunnel, published);
         let ls2 = match build_signed_lease_set2(&self.identity, &[lease_source], published) {
             Ok(ls2) => {
                 self.signed_lease_set2 = Some(ls2.clone());
@@ -1670,7 +1796,6 @@ fn distinct_floodfill_pair(
     coord: &DestinationTunnelCoordinator,
     destination: DestinationHash,
     live: &[RouterHash],
-    skipped: &[RouterHash],
 ) -> Option<(RouterHash, RouterHash)> {
     let routing_key = router_hash_from_destination(destination);
     let selection = coord.version_gated_candidate_hashes(&destination, &routing_key);
@@ -1678,14 +1803,100 @@ fn distinct_floodfill_pair(
     if targets.len() < 2 {
         return None;
     }
+    // Prefer a live floodfill for the store role when one is in the
+    // version-gated target set, but never couple this pair to the build
+    // peer or the build-peer skip list.
     let store = targets
         .iter()
         .copied()
-        .find(|peer| live.contains(peer) && !skipped.contains(peer))
-        .or_else(|| targets.iter().copied().find(|peer| !skipped.contains(peer)))
+        .find(|peer| live.contains(peer))
         .or_else(|| targets.first().copied())?;
     let fetch = targets.iter().copied().find(|peer| *peer != store)?;
     Some((store, fetch))
+}
+
+/// Returns whether one peer has a validated record eligible for tunnel
+/// builds under the published API-version floor.
+fn build_peer_version_eligible(coord: &DestinationTunnelCoordinator, peer: &RouterHash) -> bool {
+    coord
+        .store()
+        .get(peer)
+        .is_some_and(|record| tunnel_peer_eligibility(published_version_of(record)).is_eligible())
+}
+
+fn select_live_build_peer(
+    coord: &DestinationTunnelCoordinator,
+    ntcp2_live: &[RouterHash],
+    session_live: &[RouterHash],
+    skipped: &[RouterHash],
+) -> Option<RouterHash> {
+    ntcp2_live
+        .iter()
+        .chain(session_live.iter())
+        .copied()
+        .find(|peer| !skipped.contains(peer) && build_peer_version_eligible(coord, peer))
+}
+
+fn select_dial_build_peer(
+    coord: &DestinationTunnelCoordinator,
+    store_ff: Option<RouterHash>,
+    fetch_ff: Option<RouterHash>,
+    skipped: &[RouterHash],
+) -> Option<RouterHash> {
+    let ordered = store_ff
+        .into_iter()
+        .chain(fetch_ff.into_iter())
+        .chain(coord.store().iter().map(|(hash, _)| *hash));
+    ordered
+        .into_iter()
+        .find(|peer| !skipped.contains(peer) && build_peer_version_eligible(coord, peer))
+}
+
+/// Decides whether a live build peer is ready, a bounded dial should be
+/// requested/retried, the wait expired, or no eligible candidate exists.
+fn decide_build_peer(
+    coord: &DestinationTunnelCoordinator,
+    ntcp2_live: &[RouterHash],
+    session_live: &[RouterHash],
+    skipped: &[RouterHash],
+    store_ff: Option<RouterHash>,
+    fetch_ff: Option<RouterHash>,
+    pending_dial: Option<(RouterHash, u64)>,
+    now_ms: u64,
+) -> BuildPeerDecision {
+    if let Some(peer) = select_live_build_peer(coord, ntcp2_live, session_live, skipped) {
+        return BuildPeerDecision::Submit(peer);
+    }
+    if let Some((peer, deadline_ms)) = pending_dial {
+        if now_ms >= deadline_ms {
+            return BuildPeerDecision::DialExpired(peer);
+        }
+        return BuildPeerDecision::WaitForDial { peer, deadline_ms };
+    }
+    match select_dial_build_peer(coord, store_ff, fetch_ff, skipped) {
+        Some(peer) => BuildPeerDecision::WaitForDial {
+            peer,
+            deadline_ms: now_ms.saturating_add(DIAL_WAIT_TIMEOUT_MS),
+        },
+        None => BuildPeerDecision::NoCandidate,
+    }
+}
+
+/// Builds the inbound lease source naming the selected build peer as the
+/// gateway; the gateway receive tunnel id is the inbound build's receive id.
+fn trial_lease_source(
+    build_peer: RouterHash,
+    gateway_tunnel: u32,
+    published_seconds: u32,
+) -> InboundLeaseSource {
+    let tunnel_expires = published_seconds.saturating_add(600);
+    InboundLeaseSource::from_parts(
+        TunnelSlot::from_raw(0),
+        Hash::from_bytes(*build_peer.as_bytes()),
+        gateway_tunnel,
+        u64::from(tunnel_expires),
+        u64::from(tunnel_expires.saturating_sub(60)),
+    )
 }
 
 fn next_distinct_floodfill(
@@ -1779,7 +1990,7 @@ fn submit_trial_build<R: RngCore + CryptoRng>(
         cancellation,
     ) {
         Ok(true) => TrialSubmit::Submitted,
-        Ok(false) => TrialSubmit::NotSent,
+        Ok(false) => TrialSubmit::Rejected,
         Err(error) => {
             tracing::warn!(
                 direction = ?direction,
@@ -1876,8 +2087,96 @@ fn deliver_dispatch_with_ticket(
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use crate::destination_tunnels::DestinationTunnelCoordinator;
-    use i2pr_netdb::{LookupPolicy, RouterInfoStoreConfig};
+    use i2pr_crypto::RouterIdentityBundle;
+    use i2pr_netdb::{
+        LookupPolicy, RouterHash, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext,
+    };
+    use i2pr_proto::{Date, Hash, Mapping};
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
+
+    use super::{BuildDirection, TrialDestinationRunner, TrialDestinationSpec};
+
+    fn trial_coordinator() -> DestinationTunnelCoordinator {
+        DestinationTunnelCoordinator::new(LookupPolicy::default(), RouterInfoStoreConfig::default())
+    }
+
+    fn validated_record(seed: u64, floodfill: bool, version: &str) -> ValidatedRouterInfo {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
+        let mut options = Mapping::builder();
+        options
+            .insert("router.version".to_owned(), version.to_owned())
+            .expect("router.version");
+        if floodfill {
+            options
+                .insert("caps".to_owned(), "f".to_owned())
+                .expect("caps");
+        }
+        let info = bundle
+            .sign_router_info(
+                Date::from_millis(0),
+                Vec::new(),
+                Vec::new(),
+                options.build().expect("options"),
+            )
+            .expect("signed info");
+        ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(0)),
+        )
+        .expect("validated info")
+    }
+
+    fn add_record(
+        coord: &mut DestinationTunnelCoordinator,
+        record: ValidatedRouterInfo,
+    ) -> RouterHash {
+        let key = record.key();
+        let _ = coord.insert_validated_router_info(record);
+        key
+    }
+
+    fn temp_test_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "i2pr-trial-{}-{}-{}",
+            label,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn test_runner(dir: &Path) -> TrialDestinationRunner {
+        let manager = std::sync::Arc::new(crate::addressbook::AddressBookManager::activate(
+            crate::addressbook::AddressBookSubsystemConfig::bare(false, dir.join("addressbook")),
+        ));
+        TrialDestinationRunner::new(TrialDestinationSpec {
+            service_id: "trial-lease".to_owned(),
+            data_dir: dir.to_path_buf(),
+            bootstrap: None,
+            peer_profiles: None,
+            reconcile_period_ms: 1_000,
+            exploratory_builds: false,
+            local_router_hash: Hash::from_bytes([0x11; 32]),
+            router_info_store_config: RouterInfoStoreConfig::default(),
+            cancellation: i2pr_runtime::CancellationToken::new(),
+            stream_probe_target: None,
+            addressbook: manager.shared(),
+            addressbook_manager: std::sync::Arc::clone(&manager),
+            indexer_subscriptions: Vec::new(),
+        })
+        .expect("trial runner")
+    }
 
     #[test]
     fn trial_wire_ids_are_fresh_for_each_attempt() {
@@ -2066,5 +2365,211 @@ mod tests {
         .expect("envelope");
         assert_eq!(super::recovered_store_type(&envelope), Some("leaseset"));
         assert_eq!(super::database_store_destination(&envelope), Some(expected));
+    }
+
+    #[test]
+    fn live_ntcp2_peer_outside_floodfill_targets_is_selected_for_builds() {
+        let mut coord = trial_coordinator();
+        for seed in 1..=3 {
+            add_record(&mut coord, validated_record(seed, true, "0.9.62"));
+        }
+        let build_peer = add_record(&mut coord, validated_record(99, false, "0.9.62"));
+        let destination = i2pr_netdb::DestinationHash::from_hash(Hash::from_bytes([0x42; 32]));
+        let (store, fetch) =
+            super::distinct_floodfill_pair(&coord, destination, &[]).expect("distinct pair");
+        assert_ne!(store, fetch);
+        assert!(coord.is_floodfill(&store));
+        assert!(coord.is_floodfill(&fetch));
+        assert!(!coord.is_floodfill(&build_peer));
+        assert_ne!(build_peer, store);
+        assert_ne!(build_peer, fetch);
+        let decision = super::decide_build_peer(
+            &coord,
+            &[build_peer],
+            &[build_peer],
+            &[],
+            Some(store),
+            Some(fetch),
+            None,
+            1_000,
+        );
+        assert_eq!(decision, super::BuildPeerDecision::Submit(build_peer));
+    }
+
+    #[test]
+    fn live_peer_without_a_validated_record_is_refused() {
+        let mut coord = trial_coordinator();
+        let known = add_record(&mut coord, validated_record(1, false, "0.9.62"));
+        let below_floor = add_record(&mut coord, validated_record(2, false, "0.9.61"));
+        let unknown = RouterHash::from_bytes([0xAA; 32]);
+        let decision = super::decide_build_peer(
+            &coord,
+            &[unknown, below_floor],
+            &[unknown, below_floor],
+            &[],
+            Some(known),
+            None,
+            None,
+            1_000,
+        );
+        assert_eq!(
+            decision,
+            super::BuildPeerDecision::WaitForDial {
+                peer: known,
+                deadline_ms: 1_000 + super::DIAL_WAIT_TIMEOUT_MS,
+            }
+        );
+
+        let mut only_below = trial_coordinator();
+        let below_only = add_record(&mut only_below, validated_record(7, false, "0.9.61"));
+        assert_eq!(
+            super::decide_build_peer(
+                &only_below,
+                &[below_only],
+                &[below_only],
+                &[],
+                None,
+                None,
+                None,
+                1_000,
+            ),
+            super::BuildPeerDecision::NoCandidate
+        );
+    }
+
+    #[test]
+    fn live_ntcp2_peer_is_preferred_over_another_live_session_peer() {
+        let mut coord = trial_coordinator();
+        let session_only = add_record(&mut coord, validated_record(11, false, "0.9.62"));
+        let ntcp2_peer = add_record(&mut coord, validated_record(12, false, "0.9.62"));
+        let decision = super::decide_build_peer(
+            &coord,
+            &[ntcp2_peer],
+            &[session_only, ntcp2_peer],
+            &[],
+            None,
+            None,
+            None,
+            1_000,
+        );
+        assert_eq!(decision, super::BuildPeerDecision::Submit(ntcp2_peer));
+    }
+
+    #[test]
+    fn no_live_peer_waits_for_bounded_dial_retry_and_rotation() {
+        let mut coord = trial_coordinator();
+        let store = add_record(&mut coord, validated_record(1, true, "0.9.62"));
+        let fetch = add_record(&mut coord, validated_record(2, true, "0.9.62"));
+        let now = 10_000;
+        let first =
+            super::decide_build_peer(&coord, &[], &[], &[], Some(store), Some(fetch), None, now);
+        assert_eq!(
+            first,
+            super::BuildPeerDecision::WaitForDial {
+                peer: store,
+                deadline_ms: now + super::DIAL_WAIT_TIMEOUT_MS,
+            }
+        );
+        let (peer, deadline_ms) = match first {
+            super::BuildPeerDecision::WaitForDial { peer, deadline_ms } => (peer, deadline_ms),
+            _ => panic!("expected bounded dial wait"),
+        };
+        let retry = super::decide_build_peer(
+            &coord,
+            &[],
+            &[],
+            &[],
+            Some(store),
+            Some(fetch),
+            Some((peer, deadline_ms)),
+            now + super::BUILD_RETRY_DELAY_MS,
+        );
+        assert_eq!(
+            retry,
+            super::BuildPeerDecision::WaitForDial { peer, deadline_ms }
+        );
+        let expired = super::decide_build_peer(
+            &coord,
+            &[],
+            &[],
+            &[],
+            Some(store),
+            Some(fetch),
+            Some((peer, deadline_ms)),
+            deadline_ms,
+        );
+        assert_eq!(expired, super::BuildPeerDecision::DialExpired(peer));
+        let rotated = super::decide_build_peer(
+            &coord,
+            &[],
+            &[],
+            &[peer],
+            Some(store),
+            Some(fetch),
+            None,
+            deadline_ms,
+        );
+        assert_eq!(
+            rotated,
+            super::BuildPeerDecision::WaitForDial {
+                peer: fetch,
+                deadline_ms: deadline_ms + super::DIAL_WAIT_TIMEOUT_MS,
+            }
+        );
+    }
+
+    #[test]
+    fn rejected_direction_clears_only_its_wire_and_mints_fresh_ids() {
+        let dir = temp_test_dir("wire");
+        let mut runner = test_runner(&dir);
+        let outbound = runner.wire_ids(BuildDirection::Outbound);
+        let inbound = runner.wire_ids(BuildDirection::Inbound);
+        runner.outbound_build_submitted = true;
+        runner.inbound_build_submitted = true;
+        runner.clear_rejected_build(BuildDirection::Outbound);
+        assert!(!runner.outbound_build_submitted);
+        assert!(runner.outbound_wire.is_none());
+        assert!(runner.inbound_build_submitted);
+        let kept = runner.inbound_wire.expect("inbound wire preserved");
+        assert_eq!(kept.receive, inbound.receive);
+        assert_eq!(kept.next, inbound.next);
+        assert_eq!(kept.creator, inbound.creator);
+        assert_eq!(kept.terminal_message, inbound.terminal_message);
+        assert_eq!(kept.outer_message, inbound.outer_message);
+        let fresh = runner.wire_ids(BuildDirection::Outbound);
+        assert_ne!(fresh.receive, outbound.receive);
+        assert_ne!(fresh.next, outbound.next);
+        assert_ne!(fresh.creator, outbound.creator);
+        assert_ne!(fresh.terminal_message, outbound.terminal_message);
+        assert_ne!(fresh.outer_message, outbound.outer_message);
+        assert_ne!(fresh.terminal_message, fresh.outer_message);
+
+        for id in 0..=(super::MAX_SKIPPED_BUILD_PEERS as u8) {
+            runner.note_skipped_build_peer(RouterHash::from_bytes([id; 32]));
+        }
+        assert_eq!(
+            runner.skipped_build_peers.len(),
+            super::MAX_SKIPPED_BUILD_PEERS
+        );
+        assert!(
+            !runner
+                .skipped_build_peers
+                .contains(&RouterHash::from_bytes([0; 32]))
+        );
+        assert!(runner.skipped_build_peers.contains(&RouterHash::from_bytes(
+            [super::MAX_SKIPPED_BUILD_PEERS as u8; 32]
+        )));
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gateway_lease_source_names_selected_build_peer() {
+        let build_peer = RouterHash::from_bytes([0x77; 32]);
+        let source = super::trial_lease_source(build_peer, 0x1234, 1_700_000_000);
+        assert_eq!(source.gateway(), Hash::from_bytes(*build_peer.as_bytes()));
+        assert_eq!(source.gateway_receive_tunnel_id(), 0x1234);
+        assert_eq!(source.tunnel_expires_seconds(), 1_700_000_600);
+        assert_eq!(source.advertised_expires_seconds(), 1_700_000_540);
     }
 }
