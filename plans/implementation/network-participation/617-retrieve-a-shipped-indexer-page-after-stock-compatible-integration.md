@@ -1,6 +1,6 @@
 # Plan 617 — retrieve a shipped indexer page after stock-compatible integration
 
-**Status:** blocked — `blocked-plan615`. **Predecessor:** blocked Plan 587 (a shipped indexer page, retrieved from inside I2P); this plan is its registered successor/corrective. **Successor:** none.
+**Status:** blocked — `blocked-page-not-retrieved`. Closure: `plans/closure/network-participation/617-status.md`. **Predecessor:** blocked Plan 587 (a shipped indexer page, retrieved from inside I2P); this plan is its registered successor/corrective. **Successor:** none.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-18.
 **Depends on:** Plan 615's direct-lookup ADR must be accepted and Plan 615 must close passed before this plan runs; it supplies the direct exploratory DatabaseLookup and bounded peer rotation for the no-reply-path case that Plan 587 lacked. Plan 589's integration gate and Plan 591's dropped-tunnel retry remain in force. Plan 587's implementation and checker remain the fetch owner and are not rewritten. Plans 613, 614 and 616 are independent registered plans and are not causal prerequisites of this plan. Plan 502's transit-owner closure, Plan 597's shutdown refusal, Plan 604's classed install/ADR 0050 `R` gate and Plan 612's checked send are unchanged.
