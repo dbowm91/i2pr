@@ -71,6 +71,22 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
     // A construction failure leaves the router running
     // **without** an owner: it never falls back to
     // something that implies participation.
+    // Install the bounded read-only validated-target resolver
+    // supplied by the composition root's existing `Bootstrap`
+    // `RouterInfoStore` only when participation is requested and
+    // both the delivery seam and the bootstrap handle exist.
+    if transit.participation
+        && let (Some(delivery), Some(handle)) = (delivery.as_ref(), bootstrap.as_ref())
+    {
+        let resolver = Arc::new(
+            crate::transit_composition::BootstrapValidatedTargetResolver::new(Arc::clone(handle)),
+        );
+        if !delivery.install_validated_target_resolver(resolver) {
+            tracing::warn!(
+                "the transit validated-target resolver was not installed; pending delivery stays disabled"
+            );
+        }
+    }
     let transit_inputs = crate::transit_composition::TransitCompositionInputs {
         transit,
         bandwidth,

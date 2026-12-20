@@ -121,7 +121,9 @@ use rand_core::TryCryptoRng;
 use thiserror::Error;
 use zeroize::Zeroize;
 
-use crate::router_i2np::{RouterDeliveryOutcome, RouterDeliveryService};
+use crate::router_i2np::{
+    RouterDeliveryOutcome, RouterDeliveryService, TransitTargetRefusal, ValidatedTransitTarget,
+};
 use crate::transit_volume::TransitVolumeCounters;
 
 /// Maximum record count the daemon transit composition accepts in
@@ -240,7 +242,7 @@ impl Drop for TransitHopMaterial {
 /// upstream IBGW can propagate the dispatch through the same
 /// router-delivery seam without re-deriving anything from the
 /// payload bytes.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TransitDispatch {
     /// Participant or IBGW: forward the already-transformed
     /// count-prefixed STBM body wrapped in a complete
@@ -369,6 +371,108 @@ impl TransitDispatch {
     }
 }
 
+/// Internal disposition returned by the transit delivery seams.
+///
+/// `Pending` means the already-admitted work entered the bounded
+/// pending-dispatch queue and is not terminal evidence: it carries no
+/// [`RouterDeliveryOutcome`], emits no `build_accepted=1` line and no
+/// terminal delivery logger line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransitDeliveryDisposition {
+    /// The delivery reached a terminal router-delivery outcome.
+    Terminal(RouterDeliveryOutcome),
+    /// The work is held in the bounded pending queue until the peer's
+    /// session is live or a terminal release path releases it.
+    Pending,
+}
+
+/// Bounded non-secret ingress facts attached to one admitted dispatch.
+///
+/// The tier/transport labels and ingress peer prefix are the same
+/// sanitized values the immediate ingress logs already carry; no payload
+/// bytes, keys, or host addresses cross this boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransitDeliveryContext {
+    /// Caller-supplied logical time in seconds. The pending entry's
+    /// deadline is derived from this value.
+    pub now_seconds: u64,
+    /// Sanitized tier label for terminal build logging.
+    pub tier: &'static str,
+    /// Sanitized ingress transport label for terminal logging.
+    pub transport: &'static str,
+    /// Authenticated ingress peer hash (only an 8-character prefix is
+    /// logged).
+    pub ingress_peer: Hash,
+}
+
+impl TransitDeliveryContext {
+    /// Constructs a delivery context for one admitted dispatch.
+    pub const fn new(
+        now_seconds: u64,
+        tier: &'static str,
+        transport: &'static str,
+        ingress_peer: Hash,
+    ) -> Self {
+        Self {
+            now_seconds,
+            tier,
+            transport,
+            ingress_peer,
+        }
+    }
+
+    /// Constructs the neutral context for callers with no ingress
+    /// observation (the tier is `transit`, the transport
+    /// `unspecified`).
+    pub const fn neutral(now_seconds: u64, ingress_peer: Hash) -> Self {
+        Self::new(now_seconds, "transit", "unspecified", ingress_peer)
+    }
+}
+
+/// One already-admitted dispatch held pending for a validated target.
+#[derive(Clone)]
+enum PendingTransitWork {
+    /// A routed build dispatch (accepted, code-30 rejection, or fatal-free
+    /// role-correct dispatch) held until the target session is live.
+    Build {
+        /// The already-admitted dispatch; carries no new secret material.
+        dispatch: TransitDispatch,
+    },
+    /// A routed `TunnelData` forward held until the next-hop session is
+    /// live. The cell is the already-transformed role-local wire cell.
+    TunnelData {
+        /// The already-transformed role-local wire cell.
+        cell: Box<TunnelDataMessage>,
+        /// Transport message id the envelope will carry on delivery.
+        message_id: u32,
+        /// True only for a data-plane transit forward; OBEP reply and IBGW
+        /// gateway frames never advance transit-forward volume.
+        counts_forwarded: bool,
+    },
+}
+
+/// One bounded pending-dispatch entry. The entry carries the admitted
+/// work, the validated target facts, the ingress labels and the existing
+/// 30-second delivery deadline.
+#[derive(Clone)]
+struct PendingTransitEntry {
+    /// The already-admitted work.
+    work: PendingTransitWork,
+    /// Validated target facts from the bounded resolver seam.
+    target: ValidatedTransitTarget,
+    /// Absolute logical deadline in seconds.
+    deadline_seconds: u64,
+    /// Sanitized ingress facts for terminal logging.
+    context: TransitDeliveryContext,
+}
+
+impl PendingTransitEntry {
+    /// Returns the validated target peer.
+    fn target_peer(&self) -> PeerId {
+        self.target.peer()
+    }
+}
+
 /// Role classification the daemon uses when wrapping a code-30
 /// rejection payload in the role-correct I2NP envelope. The
 /// envelope is identical to the accepted path so the upstream IBGW
@@ -458,9 +562,52 @@ pub struct TransitCounters {
     dropped_tunnel_data: u64,
     /// Expiry sweeps that drained at least one registration.
     expired_registrations: u64,
+    /// Build dispatches admitted into the bounded pending queue.
+    pending_builds_queued: u64,
+    /// `TunnelData` forwards admitted into the bounded pending queue.
+    pending_tunnel_data_queued: u64,
+    /// Pending entries flushed with a terminal `Accepted`.
+    pending_flushed_accepted: u64,
+    /// Pending entries flushed with a terminal non-`Accepted`.
+    pending_flushed_failed: u64,
+    /// Pending entries released at the 30-second deadline.
+    pending_expired: u64,
+    /// Pending entries released when their target session closed.
+    pending_session_closed: u64,
+    /// Pending entries released on cancellation or shutdown.
+    pending_cancelled: u64,
+    /// Queue attempts refused by the global or per-peer policy ceiling.
+    pending_refused_capacity: u64,
+    /// Queue attempts refused because no validated target resolved.
+    pending_refused_target: u64,
+    /// Queue attempts refused because the dial request was refused.
+    pending_refused_dial: u64,
+    /// Just-committed build registrations removed by rollback.
+    rolled_back_registrations: u64,
+    /// Terminal router-delivery outcomes indexed by variant order.
+    terminal_outcomes: [u64; 7],
 }
 
 impl TransitCounters {
+    /// Returns the outcome index for the typed terminal outcome.
+    const fn outcome_index(outcome: RouterDeliveryOutcome) -> usize {
+        match outcome {
+            RouterDeliveryOutcome::Accepted => 0,
+            RouterDeliveryOutcome::QueueFull => 1,
+            RouterDeliveryOutcome::ResourceDenied => 2,
+            RouterDeliveryOutcome::NoActiveSession => 3,
+            RouterDeliveryOutcome::TooLarge => 4,
+            RouterDeliveryOutcome::DeadlineElapsed => 5,
+            RouterDeliveryOutcome::Cancelled => 6,
+        }
+    }
+
+    /// Records one terminal router-delivery outcome.
+    fn record_terminal_outcome(&mut self, outcome: RouterDeliveryOutcome) {
+        let index = Self::outcome_index(outcome);
+        self.terminal_outcomes[index] = self.terminal_outcomes[index].saturating_add(1);
+    }
+
     /// Returns the inbound short-build ingress count.
     pub const fn inbound_short_builds(&self) -> u64 {
         self.inbound_short_builds
@@ -493,6 +640,58 @@ impl TransitCounters {
     pub const fn expired_registrations(&self) -> u64 {
         self.expired_registrations
     }
+    /// Returns the pending build-dispatch enqueue count.
+    pub const fn pending_builds_queued(&self) -> u64 {
+        self.pending_builds_queued
+    }
+    /// Returns the pending tunnel-data enqueue count.
+    pub const fn pending_tunnel_data_queued(&self) -> u64 {
+        self.pending_tunnel_data_queued
+    }
+    /// Returns the flushed pending entries that terminated `Accepted`.
+    pub const fn pending_flushed_accepted(&self) -> u64 {
+        self.pending_flushed_accepted
+    }
+    /// Returns the flushed pending entries that terminated non-`Accepted`.
+    pub const fn pending_flushed_failed(&self) -> u64 {
+        self.pending_flushed_failed
+    }
+    /// Returns the pending entries released at their deadline.
+    pub const fn pending_expired(&self) -> u64 {
+        self.pending_expired
+    }
+    /// Returns the pending entries released on session close.
+    pub const fn pending_session_closed(&self) -> u64 {
+        self.pending_session_closed
+    }
+    /// Returns the pending entries released on cancellation/shutdown.
+    pub const fn pending_cancelled(&self) -> u64 {
+        self.pending_cancelled
+    }
+    /// Returns the queue attempts refused by a policy ceiling.
+    pub const fn pending_refused_capacity(&self) -> u64 {
+        self.pending_refused_capacity
+    }
+    /// Returns the queue attempts refused by a validated-target refusal.
+    pub const fn pending_refused_target(&self) -> u64 {
+        self.pending_refused_target
+    }
+    /// Returns the queue attempts refused by a dial-request refusal.
+    pub const fn pending_refused_dial(&self) -> u64 {
+        self.pending_refused_dial
+    }
+    /// Returns the just-committed registrations removed by rollback.
+    pub const fn rolled_back_registrations(&self) -> u64 {
+        self.rolled_back_registrations
+    }
+    /// Returns the count of one typed terminal router-delivery outcome.
+    pub const fn terminal_outcome_count(&self, outcome: RouterDeliveryOutcome) -> u64 {
+        self.terminal_outcomes[Self::outcome_index(outcome)]
+    }
+    /// Returns the terminal outcome counts in variant order.
+    pub const fn terminal_outcomes(&self) -> [u64; 7] {
+        self.terminal_outcomes
+    }
 }
 
 /// Bounded non-secret transit state snapshot.
@@ -500,10 +699,10 @@ impl TransitCounters {
 /// The snapshot carries only counts and routing facts already
 /// published on the wire. No secret material, payload bytes, keys,
 /// or Noise state crosses this boundary. `transit_owned_queued_work`
-/// is architecturally zero: transit owns no independent queue —
-/// delivery flows synchronously through the bounded router-delivery
-/// seam — and the field exists so cancellation/restart evidence can
-/// prove that invariant rather than invent a counter.
+/// reports the honest number of pending-dispatch entries the transit
+/// service holds in its bounded queue (zero at baseline), and
+/// `transit_owned_queued_peers` reports the distinct peers those
+/// entries target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransitLiveStateSnapshot {
     /// Live transit registrations in the registry.
@@ -514,8 +713,10 @@ pub struct TransitLiveStateSnapshot {
     pub pending_peer_entries: usize,
     /// Entries in the daemon-owned transit peer index.
     pub peer_index_entries: usize,
-    /// Transit-owned queued work items (architecturally zero).
+    /// Transit-owned queued work items (pending-dispatch entries).
     pub transit_owned_queued_work: usize,
+    /// Distinct target peers named by the queued work items.
+    pub transit_owned_queued_peers: usize,
 }
 
 impl TransitLiveStateSnapshot {
@@ -527,6 +728,7 @@ impl TransitLiveStateSnapshot {
             pending_peer_entries: 0,
             peer_index_entries: 0,
             transit_owned_queued_work: 0,
+            transit_owned_queued_peers: 0,
         }
     }
 
@@ -537,17 +739,19 @@ impl TransitLiveStateSnapshot {
             && self.pending_peer_entries == 0
             && self.peer_index_entries == 0
             && self.transit_owned_queued_work == 0
+            && self.transit_owned_queued_peers == 0
     }
 
     /// Sanitized single-line evidence label with no secrets.
     pub fn evidence_label(&self) -> String {
         format!(
-            "active={} pending={} pending-peers={} peer-index={} queued={}",
+            "active={} pending={} pending-peers={} peer-index={} queued={} queued-peers={}",
             self.active_registrations,
             self.pending_global,
             self.pending_peer_entries,
             self.peer_index_entries,
             self.transit_owned_queued_work,
+            self.transit_owned_queued_peers,
         )
     }
 }
@@ -633,6 +837,11 @@ pub struct TransitBuildService {
     /// an actual session) but the caller records `NoActiveSession`
     /// against the registry and rolls back the registration.
     peer_index: TransitPeerIndex,
+    /// Bounded pending-dispatch queue. Entries hold already-admitted
+    /// build dispatches or `TunnelData` forwards for a validated target
+    /// while no live session exists; the global and per-peer ceilings are
+    /// the existing [`TransitAdmissionPolicy`] bounds.
+    pending: Vec<PendingTransitEntry>,
     /// Local clock input supplied by the daemon on every call.
     /// The service is runtime-neutral; it never reads wall time.
     cancelled: bool,
@@ -758,6 +967,7 @@ impl fmt::Debug for TransitBuildService {
             .field("admission_pending", &self.admission.pending())
             .field("counters", &self.counters)
             .field("peer_index_len", &self.peer_index.len())
+            .field("pending_len", &self.pending.len())
             .field("cancelled", &self.cancelled)
             .finish_non_exhaustive()
     }
@@ -786,6 +996,7 @@ impl TransitBuildService {
             counters: TransitCounters::default(),
             volume: Arc::new(Mutex::new(TransitVolumeCounters::default())),
             peer_index: TransitPeerIndex::default(),
+            pending: Vec::new(),
             cancelled: false,
         })
     }
@@ -851,6 +1062,24 @@ impl TransitBuildService {
         self.admission.pending()
     }
 
+    /// Returns the number of pending-dispatch entries the service holds.
+    pub fn pending_dispatch_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Returns the number of distinct target peers named by pending
+    /// entries.
+    pub fn pending_dispatch_peer_count(&self) -> usize {
+        let mut peers: Vec<PeerId> = self
+            .pending
+            .iter()
+            .map(PendingTransitEntry::target_peer)
+            .collect();
+        peers.sort();
+        peers.dedup();
+        peers.len()
+    }
+
     /// Returns the distinct-peer pending entry count.
     pub fn pending_peer_entries(&self) -> usize {
         self.admission.pending_peer_entries()
@@ -862,16 +1091,17 @@ impl TransitBuildService {
     }
 
     /// Returns the bounded non-secret state snapshot. Read-only and
-    /// side-effect free; `O(1)` over
-    /// already-bounded state. `transit_owned_queued_work` is
-    /// architecturally zero: transit owns no independent queue.
+    /// side-effect free; bounded by the policy pending ceilings.
+    /// `transit_owned_queued_work` reports the honest pending-dispatch
+    /// entry count rather than an architectural zero.
     pub fn live_state_snapshot(&self) -> TransitLiveStateSnapshot {
         TransitLiveStateSnapshot {
             active_registrations: self.registry.len(),
             pending_global: self.admission.pending(),
             pending_peer_entries: self.admission.pending_peer_entries(),
             peer_index_entries: self.peer_index.len(),
-            transit_owned_queued_work: 0,
+            transit_owned_queued_work: self.pending.len(),
+            transit_owned_queued_peers: self.pending_dispatch_peer_count(),
         }
     }
 
@@ -922,6 +1152,27 @@ impl TransitBuildService {
     /// at least one entry was removed.
     pub fn forget_peer_by_session(&mut self, peer: &PeerId) -> bool {
         let mut removed = false;
+        // Release every pending entry targeting the closing session's peer
+        // as a terminal `NoActiveSession` (with build-registration
+        // rollback where one exists) before dropping the peer mapping.
+        let mut index = 0;
+        let mut released = 0_u64;
+        while index < self.pending.len() {
+            if self.pending[index].target_peer() == *peer {
+                let entry = self.pending.remove(index);
+                self.complete_pending(entry, RouterDeliveryOutcome::NoActiveSession, false);
+                released = released.saturating_add(1);
+                removed = true;
+            } else {
+                index += 1;
+            }
+        }
+        if released > 0 {
+            self.counters.pending_session_closed = self
+                .counters
+                .pending_session_closed
+                .saturating_add(released);
+        }
         let key = peer.hash();
         if self.peer_index.remove(&key) {
             removed = true;
@@ -1015,19 +1266,71 @@ impl TransitBuildService {
         self.route_ibgw_gateway(tunnel_id, nested, now_ms, rng)
     }
 
-    /// Delivers one transit `TunnelData` forward cell through the
-    /// bounded router-delivery seam.
+    /// Delivers one transit `TunnelData` forward through the bounded
+    /// router-delivery seam.
+    ///
+    /// A `peer_index` miss (when no validated-target resolver seam is
+    /// installed) or a delivery `NoActiveSession` whose target resolves
+    /// and whose dial condition is accepted enters the bounded pending
+    /// queue and returns [`TransitDeliveryDisposition::Pending`]. Every
+    /// other terminal outcome is returned as
+    /// [`TransitDeliveryDisposition::Terminal`]. Forwarded volume and the
+    /// forwarded line are recorded only on terminal `Accepted` when
+    /// `counts_forwarded` is true (data-plane forwards only).
     pub fn deliver_tunnel_data_forward(
-        &self,
+        &mut self,
         next_router: &Hash,
         cell: &TunnelDataMessage,
         message_id: u32,
         cancellation: &CancellationToken,
+        context: TransitDeliveryContext,
+        counts_forwarded: bool,
+    ) -> Result<TransitDeliveryDisposition, TransitServiceError> {
+        let peer = match self.peer_index.get(next_router) {
+            Some(peer) => peer,
+            None => {
+                let work = PendingTransitWork::TunnelData {
+                    cell: Box::new(cell.clone()),
+                    message_id,
+                    counts_forwarded,
+                };
+                match self.queue_pending(*next_router, work, false, context) {
+                    Ok(Some(())) => return Ok(TransitDeliveryDisposition::Pending),
+                    Ok(None) => {
+                        self.counters
+                            .record_terminal_outcome(RouterDeliveryOutcome::NoActiveSession);
+                        return Err(TransitServiceError::NoActiveSession(*next_router));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        let outcome = self.deliver_tunnel_data_to_peer(peer, cell, message_id, cancellation)?;
+        if outcome == RouterDeliveryOutcome::NoActiveSession {
+            // `deliver_inner` already issued the bounded dial request for
+            // this delivery attempt; the queue must not issue a second one.
+            let work = PendingTransitWork::TunnelData {
+                cell: Box::new(cell.clone()),
+                message_id,
+                counts_forwarded,
+            };
+            match self.queue_pending(*next_router, work, true, context) {
+                Ok(Some(())) => return Ok(TransitDeliveryDisposition::Pending),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.record_tunnel_data_terminal(outcome, counts_forwarded, context);
+        Ok(TransitDeliveryDisposition::Terminal(outcome))
+    }
+
+    fn deliver_tunnel_data_to_peer(
+        &self,
+        peer: PeerId,
+        cell: &TunnelDataMessage,
+        message_id: u32,
+        cancellation: &CancellationToken,
     ) -> Result<RouterDeliveryOutcome, TransitServiceError> {
-        let peer = self
-            .peer_index
-            .get(next_router)
-            .ok_or(TransitServiceError::NoActiveSession(*next_router))?;
         let bytes =
             wrap_tunnel_data_envelope(cell, message_id).map_err(TransitServiceError::Dispatch)?;
         let request = crate::router_i2np::RouterDeliveryRequest::new(
@@ -1037,6 +1340,25 @@ impl TransitBuildService {
         )
         .map_err(|_| TransitServiceError::DeliveryFailed)?;
         Ok(self.router_delivery.deliver(request, cancellation))
+    }
+
+    fn record_tunnel_data_terminal(
+        &mut self,
+        outcome: RouterDeliveryOutcome,
+        counts_forwarded: bool,
+        context: TransitDeliveryContext,
+    ) {
+        self.counters.record_terminal_outcome(outcome);
+        if outcome == RouterDeliveryOutcome::Accepted && counts_forwarded {
+            self.counters.forwarded_tunnel_data =
+                self.counters.forwarded_tunnel_data.saturating_add(1);
+            self.record_transit_forward();
+            log_transit_tunnel_data_forwarded(
+                &PeerId::from_hash(context.ingress_peer),
+                context.tier,
+                context.transport,
+            );
+        }
     }
 
     /// Delivers one OBEP `ROUTER` semantic action through the
@@ -1108,6 +1430,17 @@ impl TransitBuildService {
     /// drain happens immediately on shutdown, before the SSU2
     /// owner completes.
     pub fn cancel(&mut self) {
+        // Release every pending entry as a terminal `Cancelled` before the
+        // cancelled flag stops any further delivery; a pending build rolls
+        // back its just-committed receive-tunnel registration. No entry
+        // survives cancellation and none is delivered afterwards.
+        let released = self.release_all_pending(RouterDeliveryOutcome::Cancelled);
+        if released > 0 {
+            self.counters.pending_cancelled = self
+                .counters
+                .pending_cancelled
+                .saturating_add(released as u64);
+        }
         self.cancelled = true;
         // Drain every active registration; the registry's `Drop`
         // zeroizes each removed entry's role-bound `LayerKeys`.
@@ -1132,6 +1465,23 @@ impl TransitBuildService {
     pub fn expire(&mut self, now_seconds: u64) -> usize {
         if self.cancelled {
             return 0;
+        }
+        // Release pending entries at the existing 30-second deadline with a
+        // terminal `DeadlineElapsed` (build registration rolled back on
+        // the build path only).
+        let mut index = 0;
+        let mut released = 0_u64;
+        while index < self.pending.len() {
+            if self.pending[index].deadline_seconds <= now_seconds {
+                let entry = self.pending.remove(index);
+                self.complete_pending(entry, RouterDeliveryOutcome::DeadlineElapsed, false);
+                released = released.saturating_add(1);
+            } else {
+                index += 1;
+            }
+        }
+        if released > 0 {
+            self.counters.pending_expired = self.counters.pending_expired.saturating_add(released);
         }
         let removed = self.registry.expire(now_seconds);
         let count = removed.len();
@@ -1304,13 +1654,9 @@ impl TransitBuildService {
                 next_tunnel,
                 cell: next_cell,
             }) => {
-                self.counters.forwarded_tunnel_data =
-                    self.counters.forwarded_tunnel_data.saturating_add(1);
-                // This is the only site that advances transit
-                // volume. A `Forward` is a cell relayed onward for another
-                // router; the OBEP `Deliver` arm below terminates a tunnel
-                // destined for this router and is therefore not transit.
-                self.record_transit_forward();
+                // Forwarded volume and the forwarded counter advance only on
+                // terminal `Accepted` in `deliver_tunnel_data_forward`
+                // (or a pending flush), never while the cell is pending.
                 TransitTunnelDataDispatch::Forward {
                     next_router,
                     next_tunnel,
@@ -1598,51 +1944,331 @@ impl TransitBuildService {
         if self.cancelled {
             return false;
         }
-        self.registry.remove(receive_tunnel).is_ok()
+        let removed = self.registry.remove(receive_tunnel).is_ok();
+        if removed {
+            self.counters.rolled_back_registrations =
+                self.counters.rolled_back_registrations.saturating_add(1);
+        }
+        removed
+    }
+
+    /// Attempts to queue one already-admitted dispatch for a validated
+    /// target. Returns `Ok(Some(()))` when queued, `Ok(None)` when no
+    /// resolver seam is installed (the caller keeps its existing terminal
+    /// path), and a typed counted refusal on a validated-target, capacity
+    /// or dial-request refusal. The queue never exceeds the existing
+    /// [`TransitAdmissionPolicy`] global/per-peer pending ceilings.
+    fn queue_pending(
+        &mut self,
+        router: Hash,
+        work: PendingTransitWork,
+        dial_already_requested: bool,
+        context: TransitDeliveryContext,
+    ) -> Result<Option<()>, TransitServiceError> {
+        if self.cancelled {
+            return Ok(None);
+        }
+        // Resolve only a validated RouterInfo through the bounded
+        // read-only seam; a bare hash or unknown/unvalidated record is a
+        // typed refusal, never a queued entry.
+        let Some(resolved) = self.router_delivery.resolve_validated_target(&router) else {
+            return Ok(None);
+        };
+        let target = match resolved {
+            Ok(target) if target.router() == router => target,
+            Ok(_) => {
+                self.counters.pending_refused_target =
+                    self.counters.pending_refused_target.saturating_add(1);
+                return Err(TransitServiceError::TargetRefused(
+                    TransitTargetRefusal::Unknown,
+                ));
+            }
+            Err(refusal) => {
+                self.counters.pending_refused_target =
+                    self.counters.pending_refused_target.saturating_add(1);
+                return Err(TransitServiceError::TargetRefused(refusal));
+            }
+        };
+        let max_pending = usize::from(self.policy.max_pending());
+        if self.pending.len() >= max_pending {
+            self.counters.pending_refused_capacity =
+                self.counters.pending_refused_capacity.saturating_add(1);
+            return Err(TransitServiceError::PendingFull);
+        }
+        let max_per_peer = usize::from(self.policy.max_pending_per_peer());
+        let peer_pending = self
+            .pending
+            .iter()
+            .filter(|entry| entry.target_peer() == target.peer())
+            .count();
+        if peer_pending >= max_per_peer {
+            self.counters.pending_refused_capacity =
+                self.counters.pending_refused_capacity.saturating_add(1);
+            return Err(TransitServiceError::PendingPerPeerFull);
+        }
+        // Derive `PeerId` only from the validated record and call the
+        // narrow existing bounded dial-request seam exactly once. A
+        // delivery-outcome `NoActiveSession` already issued its bounded
+        // request in `deliver_inner` and must not issue a second one.
+        if !dial_already_requested && !self.router_delivery.request_outbound_dial(target.peer()) {
+            self.counters.pending_refused_dial =
+                self.counters.pending_refused_dial.saturating_add(1);
+            return Err(TransitServiceError::DialRefused);
+        }
+        let deadline_seconds = context
+            .now_seconds
+            .saturating_add(TRANSIT_DELIVERY_TIMEOUT_SECS);
+        let build = matches!(&work, PendingTransitWork::Build { .. });
+        self.pending.push(PendingTransitEntry {
+            work,
+            target,
+            deadline_seconds,
+            context,
+        });
+        if build {
+            self.counters.pending_builds_queued =
+                self.counters.pending_builds_queued.saturating_add(1);
+        } else {
+            self.counters.pending_tunnel_data_queued =
+                self.counters.pending_tunnel_data_queued.saturating_add(1);
+        }
+        Ok(Some(()))
+    }
+
+    /// Completes one removed pending entry with its terminal outcome:
+    /// rolls a build registration back on every non-`Accepted` outcome,
+    /// emits terminal telemetry exactly once, and advances forwarded
+    /// volume only on `Accepted` for a data-plane `TunnelData` forward.
+    fn complete_pending(
+        &mut self,
+        entry: PendingTransitEntry,
+        outcome: RouterDeliveryOutcome,
+        flushed: bool,
+    ) {
+        let is_build = matches!(&entry.work, PendingTransitWork::Build { .. });
+        let rejected = matches!(
+            &entry.work,
+            PendingTransitWork::Build { dispatch } if dispatch.is_rejection()
+        );
+        let receive_tunnel = match &entry.work {
+            PendingTransitWork::Build { dispatch } => dispatch_receive_tunnel(dispatch),
+            PendingTransitWork::TunnelData { .. } => None,
+        };
+        let counts_forwarded = matches!(
+            &entry.work,
+            PendingTransitWork::TunnelData {
+                counts_forwarded: true,
+                ..
+            }
+        );
+        let context = entry.context;
+        if is_build {
+            if outcome != RouterDeliveryOutcome::Accepted
+                && let Some(receive) = receive_tunnel
+            {
+                let _ = self.rollback_receive_tunnel(receive);
+            }
+            self.counters.record_terminal_outcome(outcome);
+            log_transit_build_terminal(
+                rejected,
+                outcome,
+                &PeerId::from_hash(context.ingress_peer),
+                context.tier,
+                context.transport,
+            );
+        } else {
+            self.counters.record_terminal_outcome(outcome);
+            if outcome == RouterDeliveryOutcome::Accepted && counts_forwarded {
+                self.counters.forwarded_tunnel_data =
+                    self.counters.forwarded_tunnel_data.saturating_add(1);
+                self.record_transit_forward();
+                log_transit_tunnel_data_forwarded(
+                    &PeerId::from_hash(context.ingress_peer),
+                    context.tier,
+                    context.transport,
+                );
+            }
+        }
+        if flushed {
+            if outcome == RouterDeliveryOutcome::Accepted {
+                self.counters.pending_flushed_accepted =
+                    self.counters.pending_flushed_accepted.saturating_add(1);
+            } else {
+                self.counters.pending_flushed_failed =
+                    self.counters.pending_flushed_failed.saturating_add(1);
+            }
+        }
+    }
+
+    /// Releases every pending entry with the supplied terminal outcome
+    /// and returns the release count.
+    fn release_all_pending(&mut self, outcome: RouterDeliveryOutcome) -> usize {
+        let entries = std::mem::take(&mut self.pending);
+        let count = entries.len();
+        for entry in entries {
+            self.complete_pending(entry, outcome, false);
+        }
+        count
+    }
+
+    /// Flushes every pending entry targeting the now-live peer through the
+    /// same bounded delivery seam. Each entry leaves the queue before its
+    /// terminal outcome is observed, so an entry cannot flush twice.
+    /// Returns the number of flushed/released entries.
+    pub fn flush_pending_for_peer(
+        &mut self,
+        peer: &PeerId,
+        now_seconds: u64,
+        cancellation: &CancellationToken,
+    ) -> usize {
+        let mut handled = 0_usize;
+        let mut index = 0_usize;
+        while index < self.pending.len() {
+            if self.pending[index].target_peer() != *peer {
+                index += 1;
+                continue;
+            }
+            let entry = self.pending.remove(index);
+            if cancellation.is_cancelled() || self.cancelled {
+                self.complete_pending(entry, RouterDeliveryOutcome::Cancelled, false);
+                self.counters.pending_cancelled = self.counters.pending_cancelled.saturating_add(1);
+                handled += 1;
+                continue;
+            }
+            if entry.deadline_seconds <= now_seconds {
+                self.complete_pending(entry, RouterDeliveryOutcome::DeadlineElapsed, false);
+                self.counters.pending_expired = self.counters.pending_expired.saturating_add(1);
+                handled += 1;
+                continue;
+            }
+            let outcome = match &entry.work {
+                PendingTransitWork::Build { dispatch } => {
+                    match self.deliver_dispatch(dispatch, cancellation) {
+                        Ok(outcome) => outcome,
+                        Err(TransitServiceError::NoActiveSession(_)) => {
+                            RouterDeliveryOutcome::NoActiveSession
+                        }
+                        Err(_) => RouterDeliveryOutcome::Cancelled,
+                    }
+                }
+                PendingTransitWork::TunnelData {
+                    cell, message_id, ..
+                } => match self.deliver_tunnel_data_to_peer(
+                    entry.target.peer(),
+                    cell.as_ref(),
+                    *message_id,
+                    cancellation,
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(TransitServiceError::NoActiveSession(_)) => {
+                        RouterDeliveryOutcome::NoActiveSession
+                    }
+                    Err(_) => RouterDeliveryOutcome::Cancelled,
+                },
+            };
+            self.complete_pending(entry, outcome, true);
+            handled += 1;
+        }
+        handled
     }
 
     /// Delivers one typed dispatch and rolls back the committed
     /// registration when delivery reports any terminal non-Accepted
-    /// outcome. The wider rollback supersedes the narrow one
-    /// (which removed only the `NoActiveSession` outcome): every
-    /// terminal router-delivery disposition
-    /// ([`RouterDeliveryOutcome::QueueFull`],
-    /// [`RouterDeliveryOutcome::ResourceDenied`],
-    /// [`RouterDeliveryOutcome::NoActiveSession`],
-    /// [`RouterDeliveryOutcome::TooLarge`],
-    /// [`RouterDeliveryOutcome::DeadlineElapsed`],
-    /// [`RouterDeliveryOutcome::Cancelled`], or an I2NP message
-    /// construction error) rolls the just-committed registration
-    /// back so a failed forward never leaves a dangling
-    /// participant. Only [`RouterDeliveryOutcome::Accepted`]
-    /// leaves the registration live until its planned expiry.
+    /// outcome. A `peer_index` miss or a delivery `NoActiveSession`
+    /// whose validated target resolves and whose dial condition is
+    /// accepted enters the bounded pending queue and returns
+    /// [`TransitDeliveryDisposition::Pending`] with the registration
+    /// left live until the pending entry reaches a terminal outcome.
+    /// Every terminal non-`Accepted` outcome (including a queue,
+    /// validation or dial refusal, which rolls back immediately) removes
+    /// the just-committed registration. Only
+    /// [`RouterDeliveryOutcome::Accepted`] leaves the registration live
+    /// until its planned expiry.
     pub fn deliver_dispatch_with_rollback(
         &mut self,
         dispatch: &TransitDispatch,
         cancellation: &CancellationToken,
-    ) -> Result<RouterDeliveryOutcome, TransitServiceError> {
-        let receive_tunnel = match dispatch {
-            TransitDispatch::ForwardStbm { receive_tunnel, .. }
-            | TransitDispatch::EmitOtbrm { receive_tunnel, .. } => Some(*receive_tunnel),
-            TransitDispatch::Rejected { .. } | TransitDispatch::Fatal => None,
-        };
-        let outcome = self.deliver_dispatch(dispatch, cancellation);
-        match outcome {
-            Ok(RouterDeliveryOutcome::Accepted) => Ok(RouterDeliveryOutcome::Accepted),
-            Ok(other) => {
-                // Any non-Accepted router-delivery outcome is a
-                // terminal failure for the just-committed
-                // registration.
+        context: TransitDeliveryContext,
+    ) -> Result<TransitDeliveryDisposition, TransitServiceError> {
+        let receive_tunnel = dispatch_receive_tunnel(dispatch);
+        let target_router = dispatch_target_router(dispatch);
+        match self.deliver_dispatch(dispatch, cancellation) {
+            Ok(RouterDeliveryOutcome::Accepted) => {
+                self.counters
+                    .record_terminal_outcome(RouterDeliveryOutcome::Accepted);
+                Ok(TransitDeliveryDisposition::Terminal(
+                    RouterDeliveryOutcome::Accepted,
+                ))
+            }
+            Ok(RouterDeliveryOutcome::NoActiveSession) => {
+                // The delivery seam already issued its bounded dial
+                // request in `deliver_inner`; reuse it and never issue a
+                // second one. A resolver absence keeps the existing
+                // terminal outcome and rollback.
+                if let Some(router) = target_router {
+                    let work = PendingTransitWork::Build {
+                        dispatch: dispatch.clone(),
+                    };
+                    match self.queue_pending(router, work, true, context) {
+                        Ok(Some(())) => return Ok(TransitDeliveryDisposition::Pending),
+                        Ok(None) => {}
+                        Err(error) => {
+                            if let Some(receive) = receive_tunnel {
+                                let _ = self.rollback_receive_tunnel(receive);
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
                 if let Some(receive) = receive_tunnel {
                     let _ = self.rollback_receive_tunnel(receive);
                 }
-                Ok(other)
+                self.counters
+                    .record_terminal_outcome(RouterDeliveryOutcome::NoActiveSession);
+                Ok(TransitDeliveryDisposition::Terminal(
+                    RouterDeliveryOutcome::NoActiveSession,
+                ))
+            }
+            Ok(other) => {
+                // Any non-Accepted router-delivery outcome is a
+                // terminal failure for the just-committed registration.
+                if let Some(receive) = receive_tunnel {
+                    let _ = self.rollback_receive_tunnel(receive);
+                }
+                self.counters.record_terminal_outcome(other);
+                Ok(TransitDeliveryDisposition::Terminal(other))
+            }
+            Err(TransitServiceError::NoActiveSession(router)) => {
+                // `peer_index` miss: resolve a validated target, check
+                // the policy ceilings and call the narrow bounded
+                // dial-request seam exactly once. Resolver absence keeps
+                // the existing terminal error and rollback.
+                if !matches!(dispatch, TransitDispatch::Fatal) {
+                    let work = PendingTransitWork::Build {
+                        dispatch: dispatch.clone(),
+                    };
+                    match self.queue_pending(router, work, false, context) {
+                        Ok(Some(())) => return Ok(TransitDeliveryDisposition::Pending),
+                        Ok(None) => {}
+                        Err(error) => {
+                            if let Some(receive) = receive_tunnel {
+                                let _ = self.rollback_receive_tunnel(receive);
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                if let Some(receive) = receive_tunnel {
+                    let _ = self.rollback_receive_tunnel(receive);
+                }
+                self.counters
+                    .record_terminal_outcome(RouterDeliveryOutcome::NoActiveSession);
+                Err(TransitServiceError::NoActiveSession(router))
             }
             Err(error) => {
-                // Message-construction error or no-peer error: the
-                // dispatch decision is already made, the
-                // registration (if any) must not survive a failed
-                // forward.
+                // Message-construction error: the dispatch decision is
+                // already made, the registration (if any) must not
+                // survive a failed forward.
                 if let Some(receive) = receive_tunnel {
                     let _ = self.rollback_receive_tunnel(receive);
                 }
@@ -1693,9 +2319,11 @@ impl TransitBuildService {
         args: SelfReplyOtbrmArgs<'_>,
         rng: &mut R,
         cancellation: &CancellationToken,
-    ) -> Result<RouterDeliveryOutcome, TransitServiceError> {
+    ) -> Result<TransitDeliveryDisposition, TransitServiceError> {
         if self.cancelled {
-            return Ok(RouterDeliveryOutcome::Cancelled);
+            return Ok(TransitDeliveryDisposition::Terminal(
+                RouterDeliveryOutcome::Cancelled,
+            ));
         }
         let SelfReplyOtbrmArgs {
             receive_tunnel,
@@ -1725,13 +2353,17 @@ impl TransitBuildService {
             if let Some(receive) = receive_tunnel {
                 let _ = self.rollback_receive_tunnel(receive);
             }
-            return Ok(RouterDeliveryOutcome::Cancelled);
+            return Ok(TransitDeliveryDisposition::Terminal(
+                RouterDeliveryOutcome::Cancelled,
+            ));
         }
         // Every emitted cell travels the existing bounded router
         // seam. Partial multi-cell failure is explicit and
         // bounded; no retry. Cancellation stops subsequent cells.
+        let context = TransitDeliveryContext::neutral(now_ms / 1_000, peer.hash());
         let mut message_id = reply_tunnel.get();
         let mut first_failure: Option<RouterDeliveryOutcome> = None;
+        let mut pending = false;
         for forward in &forwards {
             if cancellation.is_cancelled() {
                 first_failure.get_or_insert(RouterDeliveryOutcome::Cancelled);
@@ -1743,10 +2375,15 @@ impl TransitBuildService {
                 &forward.cell,
                 message_id,
                 cancellation,
+                context,
+                false,
             ) {
-                Ok(RouterDeliveryOutcome::Accepted) => {}
-                Ok(other) => {
+                Ok(TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Accepted)) => {}
+                Ok(TransitDeliveryDisposition::Terminal(other)) => {
                     first_failure.get_or_insert(other);
+                }
+                Ok(TransitDeliveryDisposition::Pending) => {
+                    pending = true;
                 }
                 Err(TransitServiceError::NoActiveSession(_)) => {
                     first_failure.get_or_insert(RouterDeliveryOutcome::NoActiveSession);
@@ -1756,13 +2393,23 @@ impl TransitBuildService {
                 }
             }
         }
-        let outcome = first_failure.unwrap_or(RouterDeliveryOutcome::Accepted);
-        if outcome != RouterDeliveryOutcome::Accepted
-            && let Some(receive) = receive_tunnel
-        {
-            let _ = self.rollback_receive_tunnel(receive);
+        if let Some(outcome) = first_failure {
+            if outcome != RouterDeliveryOutcome::Accepted
+                && let Some(receive) = receive_tunnel
+            {
+                let _ = self.rollback_receive_tunnel(receive);
+            }
+            return Ok(TransitDeliveryDisposition::Terminal(outcome));
         }
-        Ok(outcome)
+        if pending {
+            // At least one reply cell is held pending: the endpoint
+            // registration stays live until the pending entry reaches a
+            // terminal outcome, and no terminal evidence is emitted now.
+            return Ok(TransitDeliveryDisposition::Pending);
+        }
+        Ok(TransitDeliveryDisposition::Terminal(
+            RouterDeliveryOutcome::Accepted,
+        ))
     }
 
     /// Translates a [`TransitBuildMessageOutcome`] into the typed
@@ -2003,6 +2650,18 @@ pub enum TransitServiceError {
     /// No active SSU2 session exists for the supplied router.
     #[error("no active SSU2 session for transit router {0:?}")]
     NoActiveSession(Hash),
+    /// The bounded pending-dispatch queue is at its global ceiling.
+    #[error("transit pending-dispatch queue is full")]
+    PendingFull,
+    /// The bounded pending-dispatch queue is at this peer's ceiling.
+    #[error("transit pending-dispatch queue is full for this peer")]
+    PendingPerPeerFull,
+    /// No validated transit target resolved for the supplied router.
+    #[error("transit target refused: {0}")]
+    TargetRefused(TransitTargetRefusal),
+    /// The existing bounded outbound dial request was refused.
+    #[error("transit outbound dial request refused")]
+    DialRefused,
 }
 
 /// Returns the slot byte the daemon first observed for the
@@ -2028,6 +2687,83 @@ fn first_observed_slot(
     // Slot 0 is a valid placeholder; the transaction locates the
     // real slot by hash prefix and the AEAD nonce travels with it.
     i2pr_tunnel::build_crypto::ValidatedRecordSlot::new(0).map_err(|_| ())
+}
+
+/// Returns the just-committed receive-tunnel id a build dispatch
+/// carries, or `None` for code-30 rejections (which install no
+/// registration) and fatal inputs.
+fn dispatch_receive_tunnel(dispatch: &TransitDispatch) -> Option<TunnelId> {
+    match dispatch {
+        TransitDispatch::ForwardStbm { receive_tunnel, .. }
+        | TransitDispatch::EmitOtbrm { receive_tunnel, .. } => Some(*receive_tunnel),
+        TransitDispatch::Rejected { .. } | TransitDispatch::Fatal => None,
+    }
+}
+
+/// Returns the authenticated next/reply router hash a build dispatch
+/// targets. The hash is only ever resolved through the bounded
+/// validated-target resolver seam; it is never trusted by itself.
+fn dispatch_target_router(dispatch: &TransitDispatch) -> Option<Hash> {
+    match dispatch {
+        TransitDispatch::ForwardStbm { next_router, .. } => Some(*next_router),
+        TransitDispatch::EmitOtbrm { reply_router, .. } => Some(*reply_router),
+        TransitDispatch::Rejected { role, .. } => match role {
+            TransitDispatchRole::ContinueStbm { next_router, .. } => Some(*next_router),
+            TransitDispatchRole::TerminateOtbrm { reply_router, .. } => Some(*reply_router),
+        },
+        TransitDispatch::Fatal => None,
+    }
+}
+
+/// Emits one sanitized terminal build ingress line naming the terminal
+/// [`RouterDeliveryOutcome`]. Used by the immediate owner path and by
+/// the service's pending flush/release paths so both observe identical
+/// terminal-only telemetry. While work is pending no call is made and
+/// no `build_accepted=1` line is emitted.
+pub(crate) fn log_transit_build_terminal(
+    rejected: bool,
+    delivery: RouterDeliveryOutcome,
+    peer: &PeerId,
+    tier: &'static str,
+    transport: &'static str,
+) {
+    let peer_hash_prefix = crate::ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes());
+    if rejected {
+        tracing::info!(
+            tier = tier,
+            direction = "inbound",
+            transport = transport,
+            build_accepted = 0_u8,
+            hop_policy_rejected = 1_u8,
+            delivery = delivery.label(),
+            peer_hash_prefix = %peer_hash_prefix,
+            "unsolicited transit build rejected at hop"
+        );
+    } else {
+        tracing::info!(
+            tier = tier,
+            direction = "inbound",
+            transport = transport,
+            build_accepted = 1_u8,
+            delivery = delivery.label(),
+            peer_hash_prefix = %peer_hash_prefix,
+            "unsolicited transit build accepted"
+        );
+    }
+}
+
+/// Emits one sanitized forwarded `TunnelData` line. Called only on
+/// terminal `Accepted` for a data-plane forward, never while pending
+/// and never on a release.
+fn log_transit_tunnel_data_forwarded(peer: &PeerId, tier: &'static str, transport: &'static str) {
+    tracing::info!(
+        tier = tier,
+        direction = "inbound",
+        transport = transport,
+        tunnel_data_forwarded = 1_u8,
+        peer_hash_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+        "unsolicited transit tunnel data forwarded"
+    );
 }
 
 /// Helper that converts an authenticated [`PeerId`] back to its
@@ -2303,6 +3039,18 @@ mod tests {
         let config = i2pr_runtime::Ssu2RuntimeConfig::default();
         let runtime = i2pr_runtime::Ssu2RuntimeService::new(config, identity).expect("runtime");
         RouterDeliveryService::new(runtime)
+    }
+
+    fn attach_live_ntcp2_peer(
+        service: &RouterDeliveryService,
+        peer: PeerId,
+    ) -> tokio::sync::mpsc::Receiver<crate::router_i2np::Ntcp2RouterDeliveryMessage> {
+        let registry = crate::router_i2np::Ntcp2RouterDeliveryRegistry::default();
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        let link_id = LinkId::new(1).expect("link");
+        assert!(registry.register(peer, link_id, sender));
+        assert!(service.attach_ntcp2_registry(registry));
+        receiver
     }
 
     fn service_for_test() -> TransitBuildService {
@@ -2785,7 +3533,10 @@ mod tests {
         let outcome = service
             .deliver_self_reply_otbrm(args, &mut rng, &token)
             .expect("self reply");
-        assert_eq!(outcome, RouterDeliveryOutcome::Cancelled);
+        assert_eq!(
+            outcome,
+            TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Cancelled)
+        );
         assert!(
             service.is_empty(),
             "endpoint registration must roll back on undeliverable self reply"
@@ -2889,7 +3640,10 @@ mod tests {
             let outcome = service
                 .deliver_self_reply_otbrm(args, &mut rng, &token)
                 .expect("self reply");
-            assert_eq!(outcome, RouterDeliveryOutcome::NoActiveSession);
+            assert_eq!(
+                outcome,
+                TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::NoActiveSession)
+            );
             assert_eq!(
                 service.active_count(),
                 1,
@@ -3165,6 +3919,26 @@ mod tests {
             }
             other => panic!("expected Forward, got {other:?}"),
         }
+        let peer = PeerId::from_hash(next_router);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let _receiver = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        let context = TransitDeliveryContext::neutral(60, dispatch_peer().hash());
+        let outcome = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &cell,
+                0x1234,
+                &CancellationToken::new(),
+                context,
+                true,
+            )
+            .expect("terminal delivery");
+        assert_eq!(
+            outcome,
+            TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Accepted)
+        );
         assert_eq!(service.counters.forwarded_tunnel_data(), 1);
     }
 
@@ -3225,6 +3999,27 @@ mod tests {
             service.route_tunnel_data(&cell, &dispatch_peer(), 60_000),
             TransitTunnelDataDispatch::Forward { .. }
         ));
+        let next_router = Hash::from_bytes([0xAA; 32]);
+        let peer = PeerId::from_hash(next_router);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let _receiver = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        let context = TransitDeliveryContext::neutral(60, dispatch_peer().hash());
+        let outcome = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &cell,
+                0x1234_5678,
+                &CancellationToken::new(),
+                context,
+                true,
+            )
+            .expect("terminal delivery");
+        assert_eq!(
+            outcome,
+            TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Accepted)
+        );
         assert_eq!(
             forwarded_bytes(),
             TRANSIT_CELL_ACCOUNTED_BYTES,
@@ -3567,8 +4362,9 @@ mod tests {
         // reports `NoActiveSession` and the rollback path removes
         // the committed registration.
         let token = CancellationToken::new();
+        let context = TransitDeliveryContext::neutral(60, dispatch_peer().hash());
         let error = service
-            .deliver_dispatch_with_rollback(&dispatch, &token)
+            .deliver_dispatch_with_rollback(&dispatch, &token, context)
             .expect_err("no session");
         assert!(matches!(error, TransitServiceError::NoActiveSession(_)));
         assert!(service.is_empty());
@@ -4237,10 +5033,1041 @@ mod tests {
         let outcome = service
             .deliver_self_reply_otbrm(args, &mut rng, &token)
             .expect("self reply");
-        assert_eq!(outcome, RouterDeliveryOutcome::Cancelled);
+        assert_eq!(
+            outcome,
+            TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Cancelled)
+        );
         assert!(
             service.is_empty(),
             "endpoint registration must roll back on undeliverable self reply"
+        );
+    }
+
+    struct FixedTargets {
+        accepted: std::collections::BTreeSet<Hash>,
+        unavailable: std::collections::BTreeSet<Hash>,
+        resolves: std::sync::atomic::AtomicUsize,
+    }
+
+    impl FixedTargets {
+        fn resolutions(&self) -> usize {
+            self.resolves.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    impl crate::router_i2np::ValidatedTransitTargetResolver for FixedTargets {
+        fn resolve(
+            &self,
+            router: &Hash,
+        ) -> Result<
+            crate::router_i2np::ValidatedTransitTarget,
+            crate::router_i2np::TransitTargetRefusal,
+        > {
+            self.resolves
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.accepted.contains(router) {
+                return Ok(crate::router_i2np::ValidatedTransitTarget::from_validated(
+                    *router,
+                ));
+            }
+            if self.unavailable.contains(router) {
+                return Err(crate::router_i2np::TransitTargetRefusal::Unavailable);
+            }
+            Err(crate::router_i2np::TransitTargetRefusal::Unknown)
+        }
+    }
+
+    fn install_targets(
+        delivery: &RouterDeliveryService,
+        accepted: &[Hash],
+        unavailable: &[Hash],
+    ) -> Arc<FixedTargets> {
+        let targets = Arc::new(FixedTargets {
+            accepted: accepted.iter().copied().collect(),
+            unavailable: unavailable.iter().copied().collect(),
+            resolves: std::sync::atomic::AtomicUsize::new(0),
+        });
+        assert!(delivery.install_validated_target_resolver(
+            Arc::clone(&targets) as Arc<dyn crate::router_i2np::ValidatedTransitTargetResolver>
+        ));
+        targets
+    }
+
+    fn attach_dial_queue(
+        delivery: &RouterDeliveryService,
+        capacity: usize,
+    ) -> (
+        tokio::sync::mpsc::Receiver<PeerId>,
+        crate::router_i2np::Ntcp2RouterDeliveryRegistry,
+    ) {
+        let registry = crate::router_i2np::Ntcp2RouterDeliveryRegistry::default();
+        let (sender, receiver) = tokio::sync::mpsc::channel(capacity);
+        assert!(registry.attach_dial_request_sender(sender));
+        assert!(delivery.attach_ntcp2_registry(registry.clone()));
+        (receiver, registry)
+    }
+
+    fn service_with_delivery(delivery: RouterDeliveryService) -> TransitBuildService {
+        let hop_material = TransitHopMaterial::new(privkey(0xA3), Hash::from_bytes([0x55; 32]));
+        let policy = TransitAdmissionPolicy::new(
+            true,
+            i2pr_tunnel::TransitMode::Accepting,
+            4,
+            2,
+            2,
+            1,
+            64,
+            None,
+        )
+        .expect("policy");
+        TransitBuildService::new(hop_material, policy, 4, delivery).expect("service")
+    }
+
+    fn stbm_for_router(
+        service: &TransitBuildService,
+        receive_tunnel: u32,
+        next_router: Hash,
+    ) -> Vec<u8> {
+        let cryptography = EciesX25519BuildCryptography::new();
+        let responder_priv = privkey(0xA3);
+        let hop_identity = *service.hop_identity();
+        let record = ShortRequestRecord::try_new(
+            TunnelId::new(receive_tunnel).expect("receive id"),
+            TunnelId::new(0x2000 + (receive_tunnel - 0x1000)).expect("next id"),
+            next_router,
+            HopRole::Participant,
+            LayerEncryptionType::Aes,
+            i2pr_proto::Date::from_millis(60_000),
+            REQUEST_EXPIRATION_SECONDS,
+            0x1234_5678 ^ receive_tunnel,
+            BuildOptions::empty(),
+        )
+        .expect("record");
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6160 ^ u64::from(receive_tunnel));
+        make_stbm_with_local_slot(
+            &cryptography,
+            &responder_priv,
+            &hop_identity,
+            &record,
+            &mut rng,
+        )
+    }
+
+    fn build_dispatch_for_peer(
+        service: &mut TransitBuildService,
+        receive_tunnel: u32,
+        next_router: Hash,
+        peer: &PeerId,
+    ) -> TransitDispatch {
+        let payload = stbm_for_router(service, receive_tunnel, next_router);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6161 + u64::from(receive_tunnel));
+        let dispatch = service.route_short_build(&payload, peer, 60, &mut rng);
+        assert!(
+            matches!(dispatch, TransitDispatch::ForwardStbm { .. }),
+            "expected ForwardStbm for receive {receive_tunnel:#x}, got {dispatch:?}"
+        );
+        dispatch
+    }
+
+    fn build_dispatch_for(
+        service: &mut TransitBuildService,
+        receive_tunnel: u32,
+        next_router: Hash,
+    ) -> TransitDispatch {
+        let peer = dispatch_peer();
+        build_dispatch_for_peer(service, receive_tunnel, next_router, &peer)
+    }
+
+    fn pending_context() -> TransitDeliveryContext {
+        TransitDeliveryContext::neutral(60, dispatch_peer().hash())
+    }
+
+    fn encode_standard_stbm(payload: &[u8], message_id: u32, expiration_ms: u64) -> Vec<u8> {
+        let count = payload[0];
+        let records = payload[1..].to_vec();
+        let deferred =
+            i2pr_proto::DeferredBuildRecords::new(count, RECORD_BYTES, records).expect("deferred");
+        let body = I2npBody::ShortTunnelBuild(deferred);
+        I2npMessage::new_standard(
+            message_id,
+            i2pr_proto::Date::from_millis(expiration_ms),
+            body,
+        )
+        .expect("message")
+        .encode_standard_to_vec(MAX_ROUTER_I2NP_BYTES)
+        .expect("encode")
+    }
+
+    fn participation_for_pending_test() -> crate::transit_participation::TransitParticipationBinding
+    {
+        use crate::transit_participation::{
+            TransitParticipationBinding, TransitParticipationOwner, TransitParticipationPolicy,
+        };
+        use i2pr_runtime::{BandwidthGovernor, BandwidthGovernorConfig};
+
+        let governor = BandwidthGovernor::new(BandwidthGovernorConfig {
+            inbound_bytes_per_second: 1024 * 1024,
+            outbound_bytes_per_second: 1024 * 1024,
+            burst_bytes: 64 * 1024,
+            control_reserve_percent: 10,
+            max_pending_requests: 16,
+            max_pending_per_peer: 2,
+        })
+        .expect("valid governor");
+        let policy = TransitParticipationPolicy::new(
+            100,
+            crate::config::MAX_TRANSIT_PARTICIPATING_TUNNELS,
+            crate::config::MAX_TRANSIT_PEER_PARTICIPATION_CAP,
+        )
+        .expect("bounded posture");
+        let owner = TransitParticipationOwner::new(policy, Some(&governor), 100).expect("posture");
+        TransitParticipationBinding::new(owner, Some(governor))
+    }
+
+    #[test]
+    fn plan616_peer_index_miss_issues_one_bounded_dial_request() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xAA; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        let targets = install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(targets.resolutions(), 1);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert!(dials.try_recv().is_err(), "exactly one dial request");
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.pending_dispatch_peer_count(), 1);
+        assert_eq!(service.counters().pending_builds_queued(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.active_registrations, 1);
+        assert_eq!(snapshot.pending_global, 0);
+        assert_eq!(snapshot.pending_peer_entries, 0);
+        assert_eq!(snapshot.transit_owned_queued_work, 1);
+        assert_eq!(snapshot.transit_owned_queued_peers, 1);
+        assert_eq!(
+            snapshot.evidence_label(),
+            "active=1 pending=0 pending-peers=0 peer-index=0 queued=1 queued-peers=1"
+        );
+    }
+
+    #[test]
+    fn plan616_delivery_no_active_session_issues_no_second_dial_request() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xAB; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        let targets = install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(targets.resolutions(), 1);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert!(dials.try_recv().is_err(), "no second dial request");
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.counters().pending_builds_queued(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.peer_index_entries, 1);
+        assert_eq!(snapshot.transit_owned_queued_work, 1);
+        assert_eq!(snapshot.transit_owned_queued_peers, 1);
+    }
+
+    #[test]
+    fn plan616_absent_resolver_seam_keeps_terminal_rollback() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xAC; 32]);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let error = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect_err("no resolver seam");
+        assert!(
+            matches!(error, TransitServiceError::NoActiveSession(router) if router == next_router)
+        );
+        assert!(
+            dials.try_recv().is_err(),
+            "no dial request without a resolver"
+        );
+        assert_eq!(service.active_count(), 0);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(service.counters().pending_refused_target(), 0);
+        assert_eq!(service.counters().pending_builds_queued(), 0);
+        assert_eq!(
+            service
+                .counters()
+                .terminal_outcome_count(RouterDeliveryOutcome::NoActiveSession),
+            1
+        );
+        assert!(service.is_empty());
+    }
+
+    #[test]
+    fn plan616_unvalidated_target_is_typed_refusal_with_immediate_rollback() {
+        for (router_byte, expected) in [
+            (0xAD_u8, TransitTargetRefusal::Unknown),
+            (0xAE_u8, TransitTargetRefusal::Unavailable),
+        ] {
+            let mut service = service_for_test();
+            let next_router = Hash::from_bytes([router_byte; 32]);
+            let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+            let targets = if expected == TransitTargetRefusal::Unknown {
+                install_targets(service.router_delivery(), &[], &[])
+            } else {
+                install_targets(service.router_delivery(), &[], &[next_router])
+            };
+            let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+            let token = CancellationToken::new();
+            let error = service
+                .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+                .expect_err("target refusal");
+            assert_eq!(error, TransitServiceError::TargetRefused(expected));
+            assert_eq!(targets.resolutions(), 1);
+            assert!(dials.try_recv().is_err(), "target refusal never dials");
+            assert_eq!(service.active_count(), 0);
+            assert_eq!(service.pending_dispatch_count(), 0);
+            assert_eq!(service.counters().pending_refused_target(), 1);
+            assert_eq!(service.counters().rolled_back_registrations(), 1);
+            assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+            assert!(service.is_empty());
+        }
+    }
+
+    #[test]
+    fn plan616_refused_dial_request_is_typed_refusal_and_rolls_back() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xAF; 32]);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 1);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let prefill = dispatch_peer();
+        assert!(service.router_delivery().request_outbound_dial(prefill));
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let error = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect_err("full dial queue");
+        assert_eq!(error, TransitServiceError::DialRefused);
+        assert_eq!(dials.try_recv().ok(), Some(prefill));
+        assert!(
+            dials.try_recv().is_err(),
+            "the refused request was not queued"
+        );
+        assert_eq!(service.active_count(), 0);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.counters().pending_refused_dial(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        assert!(service.is_empty());
+
+        let mut detached = service_for_test();
+        let next_router = Hash::from_bytes([0xB0; 32]);
+        install_targets(detached.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut detached, 0x1000, next_router);
+        let error = detached
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect_err("unattached dial queue");
+        assert_eq!(error, TransitServiceError::DialRefused);
+        assert_eq!(detached.active_count(), 0);
+        assert_eq!(detached.pending_dispatch_count(), 0);
+        assert_eq!(detached.counters().pending_refused_dial(), 1);
+        assert_eq!(detached.counters().rolled_back_registrations(), 1);
+        assert!(detached.is_empty());
+    }
+
+    #[test]
+    fn plan616_pending_per_peer_capacity_exact_and_refusal() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB1; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let token = CancellationToken::new();
+        let first = build_dispatch_for(&mut service, 0x1000, next_router);
+        let disposition = service
+            .deliver_dispatch_with_rollback(&first, &token, pending_context())
+            .expect("exact per-peer capacity");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        let second = build_dispatch_for(&mut service, 0x1001, next_router);
+        assert_eq!(service.active_count(), 2);
+        let error = service
+            .deliver_dispatch_with_rollback(&second, &token, pending_context())
+            .expect_err("per-peer cap plus one");
+        assert_eq!(error, TransitServiceError::PendingPerPeerFull);
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.pending_dispatch_peer_count(), 1);
+        assert_eq!(service.counters().pending_builds_queued(), 1);
+        assert_eq!(service.counters().pending_refused_capacity(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert!(
+            dials.try_recv().is_err(),
+            "a capacity refusal does not dial"
+        );
+    }
+
+    #[test]
+    fn plan616_pending_global_capacity_exact_two_and_refusal() {
+        let mut service = service_for_test();
+        let router_a = Hash::from_bytes([0xB2; 32]);
+        let router_b = Hash::from_bytes([0xB3; 32]);
+        let router_c = Hash::from_bytes([0xB4; 32]);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(
+            service.router_delivery(),
+            &[router_a, router_b, router_c],
+            &[],
+        );
+        let token = CancellationToken::new();
+        for (index, router) in [router_a, router_b].into_iter().enumerate() {
+            let previous = PeerId::from_hash(Hash::from_bytes([0x88 + index as u8; 32]));
+            let dispatch =
+                build_dispatch_for_peer(&mut service, 0x1000 + index as u32, router, &previous);
+            let disposition = service
+                .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+                .expect("global capacity");
+            assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        }
+        assert_eq!(service.pending_dispatch_count(), 2);
+        assert_eq!(service.pending_dispatch_peer_count(), 2);
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 2);
+        assert_eq!(snapshot.transit_owned_queued_peers, 2);
+        let third_peer = PeerId::from_hash(Hash::from_bytes([0x8A; 32]));
+        let third = build_dispatch_for_peer(&mut service, 0x1002, router_c, &third_peer);
+        assert_eq!(service.active_count(), 3);
+        let error = service
+            .deliver_dispatch_with_rollback(&third, &token, pending_context())
+            .expect_err("global cap plus one");
+        assert_eq!(error, TransitServiceError::PendingFull);
+        assert_eq!(service.active_count(), 2);
+        assert_eq!(service.pending_dispatch_count(), 2);
+        assert_eq!(service.pending_dispatch_peer_count(), 2);
+        assert_eq!(service.counters().pending_builds_queued(), 2);
+        assert_eq!(service.counters().pending_refused_capacity(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        assert_eq!(dials.try_recv().ok(), Some(PeerId::from_hash(router_a)));
+        assert_eq!(dials.try_recv().ok(), Some(PeerId::from_hash(router_b)));
+        assert!(
+            dials.try_recv().is_err(),
+            "a global capacity refusal does not dial"
+        );
+    }
+
+    #[test]
+    fn plan616_pending_build_flushes_accepted_on_live_session() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB5; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        let mut link = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let flushed = service.flush_pending_for_peer(&peer, 60, &CancellationToken::new());
+        assert_eq!(flushed, 1);
+        assert_eq!(service.counters().pending_flushed_accepted(), 1);
+        assert_eq!(service.counters().pending_flushed_failed(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [1, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert!(!service.is_empty());
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+        assert_eq!(snapshot.active_registrations, 1);
+        assert!(
+            link.try_recv().is_ok(),
+            "the flushed build is delivered once"
+        );
+        assert!(link.try_recv().is_err());
+        assert_eq!(
+            service.flush_pending_for_peer(&peer, 60, &CancellationToken::new()),
+            0,
+            "an entry cannot flush twice"
+        );
+        assert_eq!(service.counters().pending_flushed_accepted(), 1);
+    }
+
+    #[test]
+    fn plan616_flushed_queue_full_rolls_back_build_registration() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB6; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let registry = crate::router_i2np::Ntcp2RouterDeliveryRegistry::default();
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel(1);
+        assert!(registry.register(peer, LinkId::new(1).expect("link"), link_tx.clone()));
+        link_tx
+            .try_send(crate::router_i2np::Ntcp2RouterDeliveryMessage {
+                bytes: Vec::new(),
+                completion: None,
+            })
+            .expect("prefill link queue");
+        assert!(service.router_delivery().attach_ntcp2_registry(registry));
+        let flushed = service.flush_pending_for_peer(&peer, 60, &CancellationToken::new());
+        assert_eq!(flushed, 1);
+        assert_eq!(service.counters().pending_flushed_failed(), 1);
+        assert_eq!(service.counters().pending_flushed_accepted(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(
+            service
+                .counters()
+                .terminal_outcome_count(RouterDeliveryOutcome::QueueFull),
+            1
+        );
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 1, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert!(service.is_empty());
+        assert!(link_rx.try_recv().is_ok());
+        assert!(link_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn plan616_pending_expiry_sweep_releases_at_deadline() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB7; 32]);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(dials.try_recv().ok(), Some(PeerId::from_hash(next_router)));
+        assert_eq!(service.expire(89), 0);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(service.counters().pending_expired(), 0);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        let _ = service.expire(90);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.pending_dispatch_peer_count(), 0);
+        assert_eq!(service.counters().pending_expired(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(
+            service
+                .counters()
+                .terminal_outcome_count(RouterDeliveryOutcome::DeadlineElapsed),
+            1
+        );
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 0, 0, 1, 0]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert!(service.is_empty());
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+    }
+
+    #[test]
+    fn plan616_flush_at_deadline_releases_instead_of_delivering() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB8; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        let mut link = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let flushed = service.flush_pending_for_peer(&peer, 90, &CancellationToken::new());
+        assert_eq!(flushed, 1);
+        assert_eq!(service.counters().pending_expired(), 1);
+        assert_eq!(service.counters().pending_flushed_failed(), 0);
+        assert_eq!(service.counters().pending_flushed_accepted(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 0, 0, 1, 0]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert!(
+            link.try_recv().is_err(),
+            "the expired entry is never delivered"
+        );
+    }
+
+    #[test]
+    fn plan616_session_close_releases_pending_as_no_active_session() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xB9; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert!(service.forget_peer_by_session(&peer));
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.counters().pending_session_closed(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(
+            service
+                .counters()
+                .terminal_outcome_count(RouterDeliveryOutcome::NoActiveSession),
+            1
+        );
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 1, 0, 0, 0]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert!(service.is_empty());
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+    }
+
+    #[test]
+    fn plan616_cancellation_releases_pending_and_never_delivers() {
+        let mut service = service_for_test();
+        let router_a = Hash::from_bytes([0xBA; 32]);
+        let router_b = Hash::from_bytes([0xBB; 32]);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[router_a, router_b], &[]);
+        let token = CancellationToken::new();
+        for (index, router) in [router_a, router_b].into_iter().enumerate() {
+            let dispatch = build_dispatch_for(&mut service, 0x1000 + index as u32, router);
+            let disposition = service
+                .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+                .expect("queued");
+            assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        }
+        assert_eq!(service.pending_dispatch_count(), 2);
+        service.cancel();
+        assert!(service.is_cancelled());
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.pending_dispatch_peer_count(), 0);
+        assert_eq!(service.counters().pending_cancelled(), 2);
+        assert_eq!(service.counters().rolled_back_registrations(), 2);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 0, 0, 0, 2]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert!(service.is_empty());
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot, TransitLiveStateSnapshot::zero());
+
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xBC; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        let mut link = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let cancelled = CancellationToken::new();
+        assert!(cancelled.cancel(i2pr_runtime::CancellationReason::OperatorRequest));
+        let flushed = service.flush_pending_for_peer(&peer, 60, &cancelled);
+        assert_eq!(flushed, 1);
+        assert_eq!(service.counters().pending_cancelled(), 1);
+        assert_eq!(service.counters().pending_flushed_accepted(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 1);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 0, 0, 0, 1]
+        );
+        assert_eq!(service.active_count(), 0);
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert!(link.try_recv().is_err(), "cancelled flush never delivers");
+        assert!(service.is_empty());
+    }
+
+    #[test]
+    fn plan616_tunnel_data_pending_and_flush_gates_volume_on_accepted() {
+        use crate::transit_volume::TRANSIT_CELL_ACCOUNTED_BYTES;
+
+        let mut service = service_for_test();
+        let volume = service.volume_handle();
+        let forwarded_bytes = || volume.lock().expect("unpoisoned").total_forwarded_bytes();
+        let next_router = Hash::from_bytes([0xBD; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let _build = build_dispatch_for(&mut service, 0x1000, next_router);
+        let cell = TunnelDataMessage {
+            tunnel_id: 0x1000,
+            data: [0xAA; 1024],
+        };
+        let out_cell = match service.route_tunnel_data(&cell, &dispatch_peer(), 60_000) {
+            TransitTunnelDataDispatch::Forward {
+                next_router: out_router,
+                cell: out_cell,
+                ..
+            } => {
+                assert_eq!(out_router, next_router);
+                out_cell
+            }
+            other => panic!("expected Forward, got {other:?}"),
+        };
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &out_cell,
+                0x6160,
+                &token,
+                pending_context(),
+                true,
+            )
+            .expect("pending forward");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(forwarded_bytes(), 0, "pending data is not forwarded volume");
+        assert_eq!(service.counters().forwarded_tunnel_data(), 0);
+        assert_eq!(service.counters().pending_tunnel_data_queued(), 1);
+        assert_eq!(service.counters().pending_builds_queued(), 0);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert_eq!(service.live_state_snapshot().transit_owned_queued_work, 1);
+        let mut link = attach_live_ntcp2_peer(service.router_delivery(), peer);
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let flushed = service.flush_pending_for_peer(&peer, 60, &CancellationToken::new());
+        assert_eq!(flushed, 1);
+        assert_eq!(forwarded_bytes(), TRANSIT_CELL_ACCOUNTED_BYTES);
+        assert_eq!(service.counters().forwarded_tunnel_data(), 1);
+        assert_eq!(service.counters().pending_flushed_accepted(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [1, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(service.pending_dispatch_count(), 0);
+        assert_eq!(service.active_count(), 1);
+        assert!(
+            link.try_recv().is_ok(),
+            "the flushed cell is delivered once"
+        );
+        assert!(link.try_recv().is_err());
+        let snapshot = service.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+    }
+
+    #[test]
+    fn plan616_tunnel_data_release_never_counts_volume_or_rolls_back() {
+        let mut service = service_for_test();
+        let volume = service.volume_handle();
+        let forwarded_bytes = || volume.lock().expect("unpoisoned").total_forwarded_bytes();
+        let next_router = Hash::from_bytes([0xBE; 32]);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let _build = build_dispatch_for(&mut service, 0x1000, next_router);
+        let cell = TunnelDataMessage {
+            tunnel_id: 0x1000,
+            data: [0xBB; 1024],
+        };
+        let out_cell = match service.route_tunnel_data(&cell, &dispatch_peer(), 60_000) {
+            TransitTunnelDataDispatch::Forward { cell: out_cell, .. } => out_cell,
+            other => panic!("expected Forward, got {other:?}"),
+        };
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &out_cell,
+                0x6161,
+                &token,
+                pending_context(),
+                true,
+            )
+            .expect("pending forward");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        let _ = service.expire(90);
+        assert_eq!(service.counters().pending_expired(), 1);
+        assert_eq!(service.counters().pending_tunnel_data_queued(), 1);
+        assert_eq!(service.counters().pending_flushed_failed(), 0);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(forwarded_bytes(), 0);
+        assert_eq!(service.counters().forwarded_tunnel_data(), 0);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 0, 0, 1, 0]
+        );
+        assert_eq!(service.pending_dispatch_count(), 0);
+
+        let mut service = service_for_test();
+        let volume = service.volume_handle();
+        let forwarded_bytes = || volume.lock().expect("unpoisoned").total_forwarded_bytes();
+        let next_router = Hash::from_bytes([0xBF; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let _build = build_dispatch_for(&mut service, 0x1000, next_router);
+        let cell = TunnelDataMessage {
+            tunnel_id: 0x1000,
+            data: [0xCC; 1024],
+        };
+        let out_cell = match service.route_tunnel_data(&cell, &dispatch_peer(), 60_000) {
+            TransitTunnelDataDispatch::Forward { cell: out_cell, .. } => out_cell,
+            other => panic!("expected Forward, got {other:?}"),
+        };
+        let disposition = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &out_cell,
+                0x6162,
+                &token,
+                pending_context(),
+                true,
+            )
+            .expect("pending forward");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert!(service.forget_peer_by_session(&peer));
+        assert_eq!(service.counters().pending_session_closed(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(service.active_count(), 1);
+        assert_eq!(forwarded_bytes(), 0);
+        assert_eq!(service.counters().forwarded_tunnel_data(), 0);
+        assert_eq!(
+            service.counters().terminal_outcomes(),
+            [0, 0, 0, 1, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn plan616_tunnel_data_delivery_no_active_session_no_second_dial() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xC0; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let _build = build_dispatch_for(&mut service, 0x1000, next_router);
+        let cell = TunnelDataMessage {
+            tunnel_id: 0x1000,
+            data: [0xDD; 1024],
+        };
+        let out_cell = match service.route_tunnel_data(&cell, &dispatch_peer(), 60_000) {
+            TransitTunnelDataDispatch::Forward { cell: out_cell, .. } => out_cell,
+            other => panic!("expected Forward, got {other:?}"),
+        };
+        service
+            .install_peer(next_router, peer)
+            .expect("install peer");
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_tunnel_data_forward(
+                &next_router,
+                &out_cell,
+                0x6163,
+                &token,
+                pending_context(),
+                true,
+            )
+            .expect("pending forward");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert!(
+            dials.try_recv().is_err(),
+            "delivery NoActiveSession issues no second dial"
+        );
+        assert_eq!(service.pending_dispatch_count(), 1);
+        assert_eq!(service.counters().pending_tunnel_data_queued(), 1);
+        assert_eq!(service.counters().rolled_back_registrations(), 0);
+        assert_eq!(service.counters().terminal_outcomes(), [0; 7]);
+        assert_eq!(service.active_count(), 1);
+    }
+
+    #[test]
+    fn plan616_restart_starts_without_pending_work() {
+        let mut service = service_for_test();
+        let next_router = Hash::from_bytes([0xC1; 32]);
+        let (_dials, _registry) = attach_dial_queue(service.router_delivery(), 4);
+        install_targets(service.router_delivery(), &[next_router], &[]);
+        let dispatch = build_dispatch_for(&mut service, 0x1000, next_router);
+        let token = CancellationToken::new();
+        let disposition = service
+            .deliver_dispatch_with_rollback(&dispatch, &token, pending_context())
+            .expect("queued");
+        assert_eq!(disposition, TransitDeliveryDisposition::Pending);
+        assert_eq!(service.pending_dispatch_count(), 1);
+        drop(service);
+
+        let fresh = service_for_test();
+        assert_eq!(
+            fresh.live_state_snapshot(),
+            TransitLiveStateSnapshot::zero()
+        );
+        assert_eq!(fresh.pending_dispatch_count(), 0);
+        assert_eq!(fresh.pending_dispatch_peer_count(), 0);
+        assert_eq!(fresh.counters().terminal_outcomes(), [0; 7]);
+        assert_eq!(fresh.active_count(), 0);
+        assert_eq!(
+            fresh.live_state_snapshot().evidence_label(),
+            "active=0 pending=0 pending-peers=0 peer-index=0 queued=0 queued-peers=0"
+        );
+    }
+
+    #[test]
+    fn plan616_live_owner_pending_is_not_terminal_and_flushes_on_install_peer_at() {
+        use crate::transit_owner::{LiveBuildOutcome, LiveInboundOutcome, TransitLiveOwner};
+
+        let delivery = fake_router_delivery();
+        let next_router = Hash::from_bytes([0xC2; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, registry) = attach_dial_queue(&delivery, 4);
+        install_targets(&delivery, &[next_router], &[]);
+        let service = service_with_delivery(delivery.clone());
+        let payload = stbm_for_router(&service, 0x1000, next_router);
+        let mut owner = TransitLiveOwner::new_disabled(
+            delivery,
+            CancellationToken::new(),
+            ChaCha8Rng::seed_from_u64(0x6160),
+        );
+        owner.enable(service, participation_for_pending_test());
+        let bytes = encode_standard_stbm(&payload, 0x6160, 120_000);
+        let inbound = Ssu2InboundI2np {
+            link_id: LinkId::new(1).expect("link"),
+            peer: dispatch_peer(),
+            bytes,
+        };
+        let outcome = owner
+            .handle_inbound(&inbound, 60_000, 60)
+            .expect("live inbound");
+        assert_eq!(
+            outcome,
+            LiveInboundOutcome::Build(LiveBuildOutcome::Pending),
+            "pending work is not a terminal build evidence outcome"
+        );
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        assert!(dials.try_recv().is_err());
+        assert_eq!(owner.active_count(), 1);
+        let snapshot = owner.live_state_snapshot();
+        assert_eq!(snapshot.active_registrations, 1);
+        assert_eq!(snapshot.transit_owned_queued_work, 1);
+        assert_eq!(snapshot.transit_owned_queued_peers, 1);
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel(4);
+        assert!(registry.register(peer, LinkId::new(1).expect("link"), link_tx));
+        owner
+            .install_peer_at(next_router, peer, 60)
+            .expect("install peer and flush");
+        assert!(owner.has_peer(&next_router));
+        assert_eq!(owner.active_count(), 1);
+        let snapshot = owner.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+        assert_eq!(snapshot.active_registrations, 1);
+        assert!(
+            link_rx.try_recv().is_ok(),
+            "install_peer_at flushes the pending build"
+        );
+        assert!(link_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn plan616_shutdown_releases_pending_and_never_delivers() {
+        use crate::transit_owner::{LiveBuildOutcome, LiveInboundOutcome, TransitLiveOwner};
+
+        let delivery = fake_router_delivery();
+        let next_router = Hash::from_bytes([0xC3; 32]);
+        let peer = PeerId::from_hash(next_router);
+        let (mut dials, registry) = attach_dial_queue(&delivery, 4);
+        install_targets(&delivery, &[next_router], &[]);
+        let service = service_with_delivery(delivery.clone());
+        let payload = stbm_for_router(&service, 0x1000, next_router);
+        let mut owner = TransitLiveOwner::new_disabled(
+            delivery,
+            CancellationToken::new(),
+            ChaCha8Rng::seed_from_u64(0x6161),
+        );
+        owner.enable(service, participation_for_pending_test());
+        let bytes = encode_standard_stbm(&payload, 0x6161, 120_000);
+        let inbound = Ssu2InboundI2np {
+            link_id: LinkId::new(1).expect("link"),
+            peer: dispatch_peer(),
+            bytes,
+        };
+        let outcome = owner
+            .handle_inbound(&inbound, 60_000, 60)
+            .expect("live inbound");
+        assert!(matches!(
+            outcome,
+            LiveInboundOutcome::Build(LiveBuildOutcome::Pending)
+        ));
+        assert_eq!(dials.try_recv().ok(), Some(peer));
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel(4);
+        assert!(registry.register(peer, LinkId::new(1).expect("link"), link_tx));
+        owner.cancel();
+        assert!(owner.cancellation().is_cancelled());
+        let snapshot = owner.live_state_snapshot();
+        assert_eq!(snapshot.transit_owned_queued_work, 0);
+        assert_eq!(snapshot.transit_owned_queued_peers, 0);
+        assert_eq!(snapshot.active_registrations, 0);
+        assert_eq!(owner.flush_pending_for_peer_at(&peer, 60), 0);
+        assert!(
+            link_rx.try_recv().is_err(),
+            "shutdown never delivers queued work"
         );
     }
 }

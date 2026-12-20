@@ -724,7 +724,17 @@ pub(crate) async fn run_ssu2_central_pump(
                             duration.as_millis().min(u128::from(u64::MAX)) as u64
                         })
                         .unwrap_or(0);
-                    let live = owner.handle().service().active_peer_hashes();
+                    let mut live = owner.handle().service().active_peer_hashes();
+                    // A peer with a live NTCP2 link is live for the
+                    // same bounded delivery capability, so pending
+                    // transit work flushes for it on this tick too.
+                    live.extend(
+                        transit
+                            .delivery()
+                            .live_session_peers()
+                            .into_iter()
+                            .map(|peer| peer.hash()),
+                    );
                     crate::transit_composition::reconcile_transit_peers(
                         transit,
                         &mut transit_peers,

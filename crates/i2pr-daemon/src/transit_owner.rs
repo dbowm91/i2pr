@@ -57,8 +57,9 @@ use crate::router_i2np::{
     dispatch_router_i2np_with_transit_bodies, extract_inner_short_build,
 };
 use crate::transit_compose::{
-    SelfReplyOtbrmArgs, TransitBuildService, TransitDispatch, TransitDispatchRole,
-    TransitIngressGate, TransitLiveStateSnapshot, TransitServiceError, TransitTunnelDataDispatch,
+    SelfReplyOtbrmArgs, TransitBuildService, TransitDeliveryContext, TransitDeliveryDisposition,
+    TransitDispatch, TransitDispatchRole, TransitIngressGate, TransitLiveStateSnapshot,
+    TransitServiceError, TransitTunnelDataDispatch, log_transit_build_terminal,
 };
 use crate::transit_participation::{TransitParticipationBinding, TransitRefusalReason};
 use crate::transit_volume::TransitVolumeCounters;
@@ -197,18 +198,21 @@ impl TransitOwner {
         is_creator_correlated: bool,
         cancellation: &CancellationToken,
         rng: &mut R,
-    ) -> Result<RouterDeliveryOutcome, TransitOwnerError> {
+    ) -> Result<TransitDeliveryDisposition, TransitOwnerError> {
         let dispatch =
             self.gate
                 .dispatch_short_build(body, peer, now_seconds, is_creator_correlated, rng);
         let Some(dispatch) = dispatch else {
-            return Ok(RouterDeliveryOutcome::Cancelled);
+            return Ok(TransitDeliveryDisposition::Terminal(
+                RouterDeliveryOutcome::Cancelled,
+            ));
         };
+        let context = TransitDeliveryContext::neutral(now_seconds, peer.hash());
         let outcome = self
             .gate
             .service_mut()
             .ok_or(TransitServiceError::DeliveryFailed)?
-            .deliver_dispatch_with_rollback(&dispatch, cancellation)?;
+            .deliver_dispatch_with_rollback(&dispatch, cancellation, context)?;
         Ok(outcome)
     }
 
@@ -252,6 +256,11 @@ pub enum TransitDataDisposition {
     /// The participation posture refused the relay. The cell was
     /// dropped closed: the share limit is enforced, not advisory.
     ParticipationRefused(TransitRefusalReason),
+    /// Transit held the forward in the bounded pending queue because no
+    /// live session exists yet. No terminal outcome or evidence is
+    /// reported; the registration stays live until the entry flushes or
+    /// is released.
+    Pending,
     /// Transit forwarded one cell; the value carries the bounded
     /// routing facts the forward used plus the terminal delivery
     /// outcome observed on the router seam.
@@ -332,6 +341,10 @@ pub enum ObepDeliveryOutcome {
         delivered: usize,
         /// Cells that failed delivery (bounded, explicit, no retry).
         failures: usize,
+        /// Cells held in the bounded pending queue because no live
+        /// session exists yet (released on expiry, close,
+        /// cancellation or shutdown).
+        pending: usize,
         /// Reconstructed nested standard I2NP length.
         nested_len: usize,
     },
@@ -362,6 +375,11 @@ pub enum LiveBuildOutcome {
     /// refusal is typed and counted by the participation owner; the
     /// request never reached the transit data plane.
     ParticipationRefused(TransitRefusalReason),
+    /// Transit held the already-admitted dispatch in the bounded pending
+    /// queue because no live session exists yet. No terminal evidence
+    /// and no `build_accepted=1` line are emitted; the receive-tunnel
+    /// registration stays live until the entry flushes or is released.
+    Pending,
     /// Transit dispatch completed; the value is the terminal
     /// delivery outcome plus the non-secret typed build evidence
     /// observed on the router seam.
@@ -521,6 +539,10 @@ pub enum LiveGatewayOutcome {
         delivered: usize,
         /// Cells that failed delivery (bounded, explicit).
         failures: usize,
+        /// Cells held in the bounded pending queue because no live
+        /// session exists yet (released on expiry, close,
+        /// cancellation or shutdown).
+        pending: usize,
         /// Gateway tunnel id the ingress addressed.
         receive_tunnel: u32,
         /// Encoded nested standard I2NP message length the
@@ -983,7 +1005,7 @@ where
             )?),
             RouterI2npOutcome::Unsupported { .. } => {
                 if let Some(parts) = bodies.tunnel_gateway {
-                    return self.handle_gateway_inner(parts, inbound.peer, now_ms);
+                    return self.handle_gateway_inner(parts, inbound.peer, now_ms, ingress);
                 }
                 if let Some(opaque) = bodies.garlic_opaque.as_deref() {
                     return self.dispatch_router_garlic(
@@ -1059,59 +1081,58 @@ where
         ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.is_self_reply(&dispatch) {
-            return self.deliver_self_reply(dispatch, peer, now_ms);
+            return self.deliver_self_reply(dispatch, peer, now_ms, ingress);
         }
-        let delivery = {
+        let context = TransitDeliveryContext::new(
+            now_ms / 1_000,
+            ingress.transport.tier(),
+            ingress.transport.log_field(),
+            peer.hash(),
+        );
+        let disposition = {
             let (owner, cancellation) = (&mut self.owner, &self.cancellation);
             let gate = &mut owner.gate;
             let service = gate
                 .service_mut()
                 .ok_or(TransitLiveError::LocalDeliveryFailed)?;
-            match service.deliver_dispatch_with_rollback(&dispatch, cancellation) {
-                Ok(outcome) => outcome,
+            match service.deliver_dispatch_with_rollback(&dispatch, cancellation, context) {
+                Ok(disposition) => disposition,
                 // A missing peer mapping is the same
                 // terminal `NoActiveSession` the
                 // router seam reports for a closed
                 // session; the service already rolled
                 // the registration back, so the live
                 // owner propagates the terminal
-                // result instead of a service error.
+                // outcome instead of a service error.
                 Err(TransitServiceError::NoActiveSession(_)) => {
-                    RouterDeliveryOutcome::NoActiveSession
+                    TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::NoActiveSession)
                 }
                 Err(other) => {
                     return Err(TransitLiveError::Service(other));
                 }
             }
         };
+        let delivery = match disposition {
+            // Pending work emits no terminal evidence and no
+            // `build_accepted=1` line; the receive-tunnel
+            // registration stays live until the entry reaches a
+            // terminal outcome.
+            TransitDeliveryDisposition::Pending => {
+                return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Pending));
+            }
+            TransitDeliveryDisposition::Terminal(outcome) => outcome,
+        };
+        log_transit_build_terminal(
+            dispatch.is_rejection(),
+            delivery,
+            peer,
+            ingress.transport.tier(),
+            ingress.transport.log_field(),
+        );
         let evidence = TransitBuildEvidence::from_dispatch(&dispatch, delivery);
-        if evidence.rejected {
-            tracing::info!(
-                tier = ingress.transport.tier(),
-                direction = "inbound",
-                transport = ingress.transport.log_field(),
-                build_accepted = 0_u8,
-                hop_policy_rejected = 1_u8,
-                peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-                "unsolicited transit build rejected at hop"
-            );
-        } else {
-            Self::log_inbound_build_accepted(peer, ingress.transport);
-        }
         Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Dispatched(
             evidence,
         )))
-    }
-
-    fn log_inbound_build_accepted(peer: &PeerId, transport: TransitIngressTransport) {
-        tracing::info!(
-            tier = transport.tier(),
-            direction = "inbound",
-            transport = transport.log_field(),
-            build_accepted = 1_u8,
-            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-            "unsolicited transit build accepted"
-        );
     }
 
     fn log_inbound_build_refused(
@@ -1127,17 +1148,6 @@ where
             refusal_reason = reason.label(),
             peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
             "unsolicited transit build refused"
-        );
-    }
-
-    fn log_inbound_tunnel_data_forwarded(peer: &PeerId, transport: TransitIngressTransport) {
-        tracing::info!(
-            tier = transport.tier(),
-            direction = "inbound",
-            transport = transport.log_field(),
-            tunnel_data_forwarded = 1_u8,
-            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
-            "unsolicited transit tunnel data forwarded"
         );
     }
 
@@ -1176,6 +1186,7 @@ where
         dispatch: TransitDispatch,
         peer: &PeerId,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         let (receive_tunnel, reply_tunnel, reply_message_id, payload) = match &dispatch {
             TransitDispatch::EmitOtbrm {
@@ -1216,7 +1227,7 @@ where
             peer,
             now_ms,
         );
-        let delivery = {
+        let disposition = {
             let (owner, rng, cancellation) = (&mut self.owner, &mut self.rng, &self.cancellation);
             let service = owner
                 .gate
@@ -1224,6 +1235,19 @@ where
                 .ok_or(TransitLiveError::LocalDeliveryFailed)?;
             service.deliver_self_reply_otbrm(args, rng, cancellation)?
         };
+        let delivery = match disposition {
+            TransitDeliveryDisposition::Pending => {
+                return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Pending));
+            }
+            TransitDeliveryDisposition::Terminal(outcome) => outcome,
+        };
+        log_transit_build_terminal(
+            dispatch.is_rejection(),
+            delivery,
+            peer,
+            ingress.transport.tier(),
+            ingress.transport.log_field(),
+        );
         let evidence = TransitBuildEvidence::from_dispatch(&dispatch, delivery);
         Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Dispatched(
             evidence,
@@ -1396,23 +1420,33 @@ where
                     .gate
                     .service_mut()
                     .ok_or(TransitLiveError::LocalDeliveryFailed)?;
+                let context = TransitDeliveryContext::new(
+                    now_ms / 1_000,
+                    ingress.transport.tier(),
+                    ingress.transport.log_field(),
+                    peer.hash(),
+                );
                 let delivery = match service.deliver_tunnel_data_forward(
                     &next_router,
                     &next_cell,
                     message_id,
                     &self.cancellation,
+                    context,
+                    true,
                 ) {
-                    Ok(outcome) => outcome,
+                    Ok(TransitDeliveryDisposition::Pending) => {
+                        return Ok(LiveInboundOutcome::Data(TransitDataDisposition::Pending));
+                    }
+                    Ok(TransitDeliveryDisposition::Terminal(outcome)) => outcome,
                     Err(TransitServiceError::NoActiveSession(_)) => {
                         RouterDeliveryOutcome::NoActiveSession
                     }
                     Err(other) => return Err(TransitLiveError::Service(other)),
                 };
                 // The cell is already consumed, so no rollback applies
-                // to data forwards; the terminal outcome is observed.
-                if matches!(delivery, RouterDeliveryOutcome::Accepted) {
-                    Self::log_inbound_tunnel_data_forwarded(&peer, ingress.transport);
-                }
+                // to data forwards; the terminal outcome is observed
+                // and the service has already recorded terminal
+                // telemetry for it.
                 Ok(LiveInboundOutcome::Data(TransitDataDisposition::Forwarded(
                     TransitDataForwardEvidence {
                         receive_tunnel: tunnel_id,
@@ -1482,6 +1516,7 @@ where
         parts: crate::router_i2np::TransitGatewayParts,
         peer: PeerId,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.creator_gateways.contains_ms(&parts.tunnel_id, now_ms) {
             return Ok(LiveInboundOutcome::Gateway(
@@ -1517,6 +1552,7 @@ where
         // bounded; no retry. Cancellation stops subsequent cells.
         let mut delivered = 0_usize;
         let mut failures = 0_usize;
+        let mut pending = 0_usize;
         let mut message_id = parts.tunnel_id;
         for forward in &forwards {
             if self.cancellation.is_cancelled() {
@@ -1528,13 +1564,24 @@ where
                 .gate
                 .service_mut()
                 .ok_or(TransitLiveError::LocalDeliveryFailed)?;
+            let context = TransitDeliveryContext::new(
+                now_ms / 1_000,
+                ingress.transport.tier(),
+                ingress.transport.log_field(),
+                peer.hash(),
+            );
             match service.deliver_tunnel_data_forward(
                 &forward.next_router,
                 &forward.cell,
                 message_id,
                 &self.cancellation,
+                context,
+                false,
             ) {
-                Ok(RouterDeliveryOutcome::Accepted) => delivered += 1,
+                Ok(TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Accepted)) => {
+                    delivered += 1;
+                }
+                Ok(TransitDeliveryDisposition::Pending) => pending += 1,
                 Ok(_) | Err(_) => failures += 1,
             }
         }
@@ -1552,6 +1599,7 @@ where
         Ok(LiveInboundOutcome::Gateway(LiveGatewayOutcome::Delivered {
             delivered,
             failures,
+            pending,
             receive_tunnel: parts.tunnel_id,
             nested_len: parts.nested.len(),
             next_router: first.next_router,
@@ -1720,7 +1768,9 @@ where
         };
         let mut delivered = 0_usize;
         let mut failures = 0_usize;
+        let mut pending = 0_usize;
         let mut out_message_id = tunnel_id;
+        let context = TransitDeliveryContext::neutral(now_ms / 1_000, action.target_router);
         for forward in &forwards {
             if self.cancellation.is_cancelled() {
                 break;
@@ -1736,8 +1786,13 @@ where
                 &forward.cell,
                 out_message_id,
                 &self.cancellation,
+                context,
+                false,
             ) {
-                Ok(RouterDeliveryOutcome::Accepted) => delivered += 1,
+                Ok(TransitDeliveryDisposition::Terminal(RouterDeliveryOutcome::Accepted)) => {
+                    delivered += 1;
+                }
+                Ok(TransitDeliveryDisposition::Pending) => pending += 1,
                 Ok(_) | Err(_) => failures += 1,
             }
         }
@@ -1753,6 +1808,7 @@ where
             next_tunnel,
             delivered,
             failures,
+            pending,
             nested_len,
         })
     }
@@ -1772,6 +1828,36 @@ where
         service
             .install_peer(router, peer)
             .map_err(|_| TransitServiceError::DeliveryFailed)
+    }
+
+    /// Installs the live peer mapping at the supplied logical time
+    /// and flushes any pending transit work targeting that peer
+    /// through the same bounded delivery seam.
+    ///
+    /// Reconciliation calls this when the existing lifecycle reports
+    /// the peer live; a refused install leaves the index unchanged
+    /// and releases nothing.
+    pub fn install_peer_at(
+        &mut self,
+        router: i2pr_proto::Hash,
+        peer: PeerId,
+        now_seconds: u64,
+    ) -> Result<(), TransitServiceError> {
+        self.install_peer(router, peer)?;
+        self.flush_pending_for_peer_at(&peer, now_seconds);
+        Ok(())
+    }
+
+    /// Flushes pending transit work targeting the supplied peer at the
+    /// supplied logical time. Entries whose session is not live, or
+    /// whose 30-second deadline has elapsed, are released rather
+    /// than delivered.
+    pub fn flush_pending_for_peer_at(&mut self, peer: &PeerId, now_seconds: u64) -> usize {
+        let (gate, cancellation) = (&mut self.owner.gate, &self.cancellation);
+        let Some(service) = gate.service_mut() else {
+            return 0;
+        };
+        service.flush_pending_for_peer(peer, now_seconds, cancellation)
     }
 
     /// Sweeps expired registrations at the supplied logical time

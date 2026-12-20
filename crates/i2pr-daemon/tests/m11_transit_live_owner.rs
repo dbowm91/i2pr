@@ -1155,6 +1155,7 @@ fn m11_i2pr_self_tunnel_live_ibgw_ingresses_locally_unit() {
             next_tunnel,
             delivered,
             failures: _,
+            pending: _,
             nested_len,
         } => {
             assert_eq!(receive_id, 0x3000);

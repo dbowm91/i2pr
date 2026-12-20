@@ -241,6 +241,52 @@ fn derive_hop_material(
     Ok(TransitHopMaterial::new(hop_static_priv, hop_identity))
 }
 
+/// Bounded read-only validated-target resolver backed by the
+/// composition root's existing `Bootstrap` `RouterInfoStore`.
+///
+/// The resolver locks the bootstrap handle for one store read, maps
+/// the raw router hash to the NetDB key and returns a target only
+/// when the validated store retains a validated record for that
+/// exact hash. A missing record is `Unknown`; a poisoned lock is
+/// `Unavailable`. It adds no task, timer, socket or NetDB lookup.
+pub(crate) struct BootstrapValidatedTargetResolver {
+    bootstrap: Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>,
+}
+
+impl BootstrapValidatedTargetResolver {
+    /// Wraps the composition root's existing bootstrap handle.
+    pub(crate) fn new(bootstrap: Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>) -> Self {
+        Self { bootstrap }
+    }
+}
+
+impl crate::router_i2np::ValidatedTransitTargetResolver for BootstrapValidatedTargetResolver {
+    fn resolve(
+        &self,
+        router: &Hash,
+    ) -> Result<crate::router_i2np::ValidatedTransitTarget, crate::router_i2np::TransitTargetRefusal>
+    {
+        let bootstrap = self
+            .bootstrap
+            .lock()
+            .map_err(|_| crate::router_i2np::TransitTargetRefusal::Unavailable)?;
+        let key = i2pr_netdb::RouterHash::from_hash(*router);
+        let record = bootstrap
+            .store()
+            .get(&key)
+            .ok_or(crate::router_i2np::TransitTargetRefusal::Unknown)?;
+        // Only the validated store record's own hash yields the
+        // target; a bare hash that is not the record key never
+        // resolves.
+        if *record.key().as_hash() != *router {
+            return Err(crate::router_i2np::TransitTargetRefusal::Unknown);
+        }
+        Ok(crate::router_i2np::ValidatedTransitTarget::from_validated(
+            *router,
+        ))
+    }
+}
+
 /// Constructs the transit data-plane owner for the product composition.
 ///
 /// `Ok(None)` is the default posture: the operator did not opt in and
@@ -364,13 +410,21 @@ pub(crate) fn reconcile_transit_peers(
     // Install every live peer that is not already indexed. `PeerId` is a
     // newtype over the router identity hash, so the mapping is exact.
     for hash in live_hashes {
-        if !installed.insert(*hash) {
-            continue;
+        let peer = PeerId::from_hash(*hash);
+        if installed.insert(*hash) {
+            // A refused install is a counted outcome inside the
+            // service, not a reason to abort the sweep: the index
+            // stays bounded and the router keeps running. An
+            // accepted install flushes any pending work targeting
+            // the now-live peer.
+            let _ = owner.install_peer_at(*hash, peer, now_seconds);
+        } else {
+            // A live peer whose mapping was already installed still
+            // flushes pending work queued by a later
+            // `NoActiveSession` delivery; flush is idempotent and
+            // bounded by the policy pending ceilings.
+            owner.flush_pending_for_peer_at(&peer, now_seconds);
         }
-        // A refused install is a counted outcome inside the service, not
-        // a reason to abort the sweep: the index stays bounded and the
-        // router keeps running.
-        let _ = owner.install_peer(*hash, PeerId::from_hash(*hash));
     }
     // Remove every peer whose session is gone, so a later forward
     // reports `NoActiveSession` instead of dispatching to a stale peer.
@@ -926,6 +980,73 @@ data_dir = \"./state\"
                 )
             ),
             "cancellation must still stop established tunnel forwarding: {after_cancel:?}"
+        );
+    }
+
+    /// The composition-supplied resolver returns only a
+    /// validated record retained in the existing Bootstrap store. The
+    /// target derives its peer from that validated key; an unknown
+    /// hash is a typed refusal.
+    #[test]
+    fn plan616_bootstrap_resolver_returns_only_validated_store_records() {
+        use crate::config::ReseedConfig;
+        use i2pr_netdb::{RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
+        use i2pr_proto::{Date, Hash, Mapping};
+
+        let bundle = identity();
+        let info = bundle
+            .sign_router_info(
+                Date::from_millis(1),
+                Vec::new(),
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("signed RouterInfo");
+        let validated = ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(1)),
+        )
+        .expect("validated RouterInfo");
+        let validated_hash = *validated.key().as_hash();
+        let bootstrap = Arc::new(std::sync::Mutex::new(crate::bootstrap::Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            ReseedConfig {
+                enabled: false,
+                max_sources: 0,
+                max_su3_bytes: 0,
+                sources: Vec::new(),
+            },
+        )));
+        let _ = bootstrap
+            .lock()
+            .expect("bootstrap")
+            .store_mut()
+            .insert(validated);
+        let delivery = delivery(&bundle);
+        assert!(delivery.install_validated_target_resolver(Arc::new(
+            BootstrapValidatedTargetResolver::new(bootstrap)
+        )));
+        let resolved = delivery
+            .resolve_validated_target(&validated_hash)
+            .expect("resolver seam installed")
+            .expect("validated record resolves");
+        assert_eq!(resolved.router(), validated_hash);
+        assert_eq!(
+            resolved.peer(),
+            i2pr_transport::PeerId::from_hash(validated_hash)
+        );
+        let unknown = Hash::from_bytes([0x7E; 32]);
+        assert_eq!(
+            delivery
+                .resolve_validated_target(&unknown)
+                .expect("resolver seam installed")
+                .expect_err("unknown target is refused"),
+            crate::router_i2np::TransitTargetRefusal::Unknown
+        );
+        assert_eq!(
+            crate::router_i2np::TransitTargetRefusal::Unknown.label(),
+            "unknown"
         );
     }
 }

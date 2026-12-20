@@ -1,6 +1,6 @@
 # Plan 616 — bounded on-demand transit delivery and terminal telemetry
 
-**Status:** registered — ready. **Predecessor:** none. **Successor:** none; Plan 617 is independent and does not depend on this plan.
+**Status:** passed. Closure: `plans/closure/network-participation/616-status.md`. **Predecessor:** none. **Successor:** none; Plan 617 is independent and does not depend on this plan.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-18.
 **Depends on:** Plan 502's passed transit owner in the product composition, Plan 597's passed shutdown build-admission refusal, the existing bounded router-delivery seam (`RouterDeliveryService`) and the existing private bounded outbound-dial-request path (`Ntcp2RouterDeliveryRegistry::request_outbound_dial`, attached via `attach_dial_request_sender`). Plan 616 forward-amends the rollback boundary of retained Plan 253 (whose corrective completed via passed Plan 254) without rewriting either closure: a `NoActiveSession` dispatch that is queued pending rolls back its just-committed receive-tunnel registration only when the pending dispatch reaches a terminal non-`Accepted` outcome, while a queue refusal still rolls back immediately. Plan 589's six-fact gate, Plan 604's classed install/ADR 0050 `R` gate, Plan 612's checked send, Plan 614's truthful capability publication and Plan 615's direct-lookup policy remain unchanged.

@@ -49,6 +49,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::fmt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1495,6 +1496,81 @@ pub enum RouterDeliveryOutcome {
     Cancelled,
 }
 
+impl RouterDeliveryOutcome {
+    /// Returns the sanitized evidence label for this terminal outcome.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::QueueFull => "queue-full",
+            Self::ResourceDenied => "resource-denied",
+            Self::NoActiveSession => "no-active-session",
+            Self::TooLarge => "too-large",
+            Self::DeadlineElapsed => "deadline-elapsed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Typed refusal resolving a transit target through the validated store.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub enum TransitTargetRefusal {
+    /// No record exists for the target router hash.
+    #[error("transit target router is unknown")]
+    Unknown,
+    /// The stored record exists but is not validated.
+    #[error("transit target router is not validated")]
+    Unvalidated,
+    /// The validated store is unavailable to the resolver.
+    #[error("transit validated target store is unavailable")]
+    Unavailable,
+}
+
+impl TransitTargetRefusal {
+    /// Returns the sanitized evidence label for this refusal.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Unvalidated => "unvalidated",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// Validated transit target facts. Constructed only from a validated
+/// RouterInfo record; a bare hash is never accepted as a peer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ValidatedTransitTarget {
+    router: Hash,
+    peer: PeerId,
+}
+
+impl ValidatedTransitTarget {
+    /// Derives the target peer only from the validated record's key.
+    pub(crate) const fn from_validated(router: Hash) -> Self {
+        Self {
+            router,
+            peer: PeerId::from_hash(router),
+        }
+    }
+
+    /// Returns the validated router hash.
+    pub(crate) const fn router(self) -> Hash {
+        self.router
+    }
+
+    /// Returns the peer derived from the validated record.
+    pub(crate) const fn peer(self) -> PeerId {
+        self.peer
+    }
+}
+
+/// Bounded read-only validated-target resolver supplied by the
+/// composition root from the existing Bootstrap store snapshot.
+pub(crate) trait ValidatedTransitTargetResolver: Send + Sync {
+    /// Resolves one router hash to validated target facts or a typed refusal.
+    fn resolve(&self, router: &Hash) -> Result<ValidatedTransitTarget, TransitTargetRefusal>;
+}
+
 /// Process-local completion for one admitted router delivery. A positive
 /// value means the selected socket writer accepted the whole delivery; it
 /// does not assert remote receipt or protocol acceptance.
@@ -1987,10 +2063,27 @@ impl Ntcp2RouterDeliveryRegistry {
 /// delivery; per-link and runtime queue limits remain authoritative.
 /// The type lives in the daemon so tunnel/NetDB/client crates never
 /// receive a global router context.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RouterDeliveryService {
     service: Ssu2RuntimeService,
     ntcp2: Arc<Mutex<Option<Ntcp2RouterDeliveryRegistry>>>,
+    validated_targets: Arc<Mutex<Option<Arc<dyn ValidatedTransitTargetResolver>>>>,
+}
+
+impl fmt::Debug for RouterDeliveryService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let has_validated_target_resolver = self
+            .validated_targets
+            .lock()
+            .is_ok_and(|slot| slot.is_some());
+        formatter
+            .debug_struct("RouterDeliveryService")
+            .field(
+                "has_validated_target_resolver",
+                &has_validated_target_resolver,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl RouterDeliveryService {
@@ -1999,7 +2092,40 @@ impl RouterDeliveryService {
         Self {
             service,
             ntcp2: Arc::new(Mutex::new(None)),
+            validated_targets: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Installs the composition-supplied validated-target resolver seam.
+    pub(crate) fn install_validated_target_resolver(
+        &self,
+        resolver: Arc<dyn ValidatedTransitTargetResolver>,
+    ) -> bool {
+        let Ok(mut targets) = self.validated_targets.lock() else {
+            return false;
+        };
+        *targets = Some(resolver);
+        true
+    }
+
+    /// Resolves a validated transit target when the resolver seam is installed.
+    pub(crate) fn resolve_validated_target(
+        &self,
+        router: &Hash,
+    ) -> Option<Result<ValidatedTransitTarget, TransitTargetRefusal>> {
+        let resolver = {
+            let targets = self.validated_targets.lock().ok()?;
+            Arc::clone(targets.as_ref()?)
+        };
+        Some(resolver.resolve(router))
+    }
+
+    /// Requests one bounded outbound dial through the existing private
+    /// NTCP2 dial-request queue. Returns false when no queue is attached
+    /// or the bounded queue refuses the request.
+    pub(crate) fn request_outbound_dial(&self, peer: PeerId) -> bool {
+        self.with_ntcp2_registry(|registry| registry.request_outbound_dial(peer))
+            .unwrap_or(false)
     }
 
     /// Attaches the daemon-owned NTCP2 link registry for bounded fallback
