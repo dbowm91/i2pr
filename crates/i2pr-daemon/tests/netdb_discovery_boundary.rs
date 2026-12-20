@@ -75,6 +75,9 @@ const PARTICIPATION_MODULE: &str = "crates/i2pr-daemon/src/netdb_participation.r
 /// The destination-tunnel owner that owns the DSM version gate.
 const DESTINATION_TUNNELS_MODULE: &str = "crates/i2pr-daemon/src/destination_tunnels.rs";
 
+/// The SSU2 supervision owner that delivers discovery requests.
+const SUPERVISION_MODULE: &str = "crates/i2pr-daemon/src/ssu2_supervision.rs";
+
 /// The machine-readable support inventory.
 const SUPPORT_INVENTORY: &str = "specs/support.toml";
 
@@ -645,6 +648,105 @@ fn check_discovery_surface_is_not_advertised(inventory: &str) -> Option<String> 
     None
 }
 
+/// Rule 13: ADR 0052 direct lookups are typed, gated and never fall
+/// back to another peer when the live session disappeared.
+///
+/// The direct seam entry points must accept direct mode only through the
+/// engine's `accept_direct_lookup(` gate; participation must keep the
+/// reply-path default and select direct mode from the bounded
+/// live-session snapshot; the direct delivery path must send the stock
+/// typed lookup without composing an outbound tunnel; and the supervision
+/// path must return a refusal for a stock direct message before the
+/// reachable-floodfill fallback.
+fn check_direct_lookup_is_adr_gated_and_typed(
+    netdb_seam: &str,
+    product: &str,
+    participation: &str,
+    supervision: &str,
+) -> Option<String> {
+    let seam_code = code_view(netdb_seam);
+    for signature in [
+        "fn begin_routerinfo_lookup_with_direct",
+        "fn begin_exploratory_lookup_with_direct",
+    ] {
+        let Some(body) = item_body(&seam_code, signature) else {
+            return Some(format!(
+                "`{signature}` must exist in the direct-lookup seam"
+            ));
+        };
+        if !body.contains("accept_direct_lookup(") {
+            return Some(format!(
+                "`{signature}` must gate direct mode through `accept_direct_lookup(`"
+            ));
+        }
+    }
+    let product_code = code_view(product);
+    let Some(body) = item_body(&product_code, "fn deliver_discovery_direct") else {
+        return Some("`fn deliver_discovery_direct` must exist in the product surface".to_owned());
+    };
+    if !body.contains("encode_lookup_envelope_short(") {
+        return Some(
+            "`fn deliver_discovery_direct` must send the stock typed direct lookup".to_owned(),
+        );
+    }
+    if body.contains("compose_lookup_via_outbound_tunnel(") {
+        return Some(
+            "`fn deliver_discovery_direct` must not compose an outbound tunnel".to_owned(),
+        );
+    }
+    let participation_code = code_view(participation);
+    for signature in ["fn begin_peer_resolution", "fn begin_exploration_inner"] {
+        let Some(body) = item_body(&participation_code, signature) else {
+            return Some(format!("`{signature}` must exist in the discovery spine"));
+        };
+        if !body.contains("direct_lookup_mode()") || !body.contains("reply_path.is_some()") {
+            return Some(format!(
+                "`{signature}` must keep the reply-path default and select direct from its bounded snapshot"
+            ));
+        }
+    }
+    let Some(body) = item_body(&participation_code, "fn begin_peer_resolution") else {
+        return Some("`fn begin_peer_resolution` must exist in the discovery spine".to_owned());
+    };
+    if !body.contains("begin_routerinfo_lookup_with_direct(") {
+        return Some("`fn begin_peer_resolution` must reach the direct RouterInfo seam".to_owned());
+    }
+    let Some(body) = item_body(&participation_code, "fn begin_exploration_inner") else {
+        return Some("`fn begin_exploration_inner` must exist in the discovery spine".to_owned());
+    };
+    if !body.contains("begin_exploratory_lookup_with_direct(") {
+        return Some(
+            "`fn begin_exploration_inner` must reach the direct Exploratory seam".to_owned(),
+        );
+    }
+    let supervision_code = code_view(supervision);
+    let Some(body) = item_body(&supervision_code, "fn deliver_discovery_direct") else {
+        return Some("`fn deliver_discovery_direct` must exist in supervision".to_owned());
+    };
+    let stock_guard =
+        "let stock_direct = !message.delivery_flag && message.reply_tunnel_id.is_none();";
+    if !body.contains(stock_guard) {
+        return Some("the direct delivery must classify the stock direct message shape".to_owned());
+    }
+    let Some(direct_branch) = body.find("if stock_direct {") else {
+        return Some(
+            "the direct delivery must branch on the stock direct message shape".to_owned(),
+        );
+    };
+    let Some(fallback) = body.rfind("deliver_to_reachable_floodfill(") else {
+        return Some(
+            "the reply-tunnel fallback must remain explicit in the direct delivery".to_owned(),
+        );
+    };
+    if direct_branch >= fallback || !body[direct_branch..fallback].contains("return false;") {
+        return Some(
+            "a stock direct message must be refused before the reachable-floodfill fallback"
+                .to_owned(),
+        );
+    }
+    None
+}
+
 // ----------------------------------------------------------------------
 // The positive tests: each rule against the real production source.
 // ----------------------------------------------------------------------
@@ -771,9 +873,59 @@ fn the_discovery_surface_is_not_advertised() {
     );
 }
 
+#[test]
+fn direct_lookup_is_adr_gated_and_typed() {
+    let netdb_seam = source_of(NETDB_SEAM_MODULE);
+    let product = source_of(PRODUCT_MODULE);
+    let participation = source_of(PARTICIPATION_MODULE);
+    let supervision = source_of(SUPERVISION_MODULE);
+    assert_eq!(
+        check_direct_lookup_is_adr_gated_and_typed(
+            &netdb_seam,
+            &product,
+            &participation,
+            &supervision
+        ),
+        None,
+        "a direct lookup must be typed, gated and never fall back to another peer"
+    );
+}
+
 // ----------------------------------------------------------------------
 // The inverted probes: each rule must report its own violation.
 // ----------------------------------------------------------------------
+
+/// The inverted probe for rule 13: a stock direct message that still
+/// falls back to another reachable floodfill must be reported.
+#[test]
+fn the_guard_reports_a_stock_direct_fallback() {
+    let violating = "\
+fn deliver_discovery_direct(
+    &self,
+    delivery: &crate::router_i2np::RouterDeliveryService,
+    peer: i2pr_netdb::RouterHash,
+    message: &i2pr_proto::DatabaseLookupMessage,
+    now_ms: u64,
+) -> bool {
+    let bytes = encode_lookup_envelope_short(message, 1, 60).unwrap();
+    let stock_direct = !message.delivery_flag && message.reply_tunnel_id.is_none();
+    if stock_direct {
+        let _ = bytes;
+    }
+    self.deliver_to_reachable_floodfill(delivery, now_ms)
+}
+";
+    let reason = check_direct_lookup_is_adr_gated_and_typed(
+        &source_of(NETDB_SEAM_MODULE),
+        &source_of(PRODUCT_MODULE),
+        &source_of(PARTICIPATION_MODULE),
+        violating,
+    );
+    assert!(
+        reason.is_some(),
+        "a stock direct fallback must be reported: {reason:?}"
+    );
+}
 
 /// The inverted probe for rule 1: a start that names the calls only in a
 /// comment starts nothing, and must be reported.

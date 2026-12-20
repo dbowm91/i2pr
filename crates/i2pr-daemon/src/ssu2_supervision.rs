@@ -138,6 +138,14 @@ impl RouterExploratory {
         // transport. A router with no destination groups never reaches the
         // group product's discovery step.
         self.publish_discovery_reply_path(now_ms);
+        if let Some(spine) = self.discovery.as_ref() {
+            let live_sessions: Vec<i2pr_netdb::RouterHash> = delivery
+                .live_session_peers()
+                .into_iter()
+                .map(|peer| i2pr_netdb::RouterHash::from_hash(peer.hash()))
+                .collect();
+            spine.set_direct_live_sessions(&live_sessions);
+        }
         self.drive_discovery_if_due(now_ms);
         self.deliver_discovery(delivery, now_ms);
     }
@@ -250,6 +258,21 @@ impl RouterExploratory {
             outcome,
             crate::router_i2np::RouterDeliveryOutcome::NoActiveSession
         ) {
+            // A stock direct lookup (ADR 0052: `delivery_flag=false`,
+            // no reply tunnel) is a direct attempt on an established
+            // session. If the session disappeared it is a typed counted
+            // refusal; it must never fall back to another peer as though
+            // it still had a reply tunnel.
+            let stock_direct = !message.delivery_flag && message.reply_tunnel_id.is_none();
+            if stock_direct {
+                tracing::info!(
+                    reason = "no-active-session-direct",
+                    message_id,
+                    peer_hash_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),
+                    "direct DatabaseLookup delivery refused"
+                );
+                return false;
+            }
             tracing::info!(
                 reason = "no-active-session",
                 peer_hash_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),

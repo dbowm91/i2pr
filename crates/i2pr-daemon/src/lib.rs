@@ -2079,6 +2079,10 @@ impl NetDbParticipation {
             Arc::clone(&routing_table),
             i2pr_netdb::LookupPolicy::default(),
         ));
+        // ADR 0052: the spine carries the router's own hash as the
+        // direct lookup's `from=self`. Without a live-session snapshot
+        // the spine still refuses a lookup that has no reply path.
+        discovery.set_direct_self_hash(Some(local_hash));
         Self {
             profiles: crate::netdb_participation::PeerParticipationHandle::new(
                 crate::netdb_participation::PeerParticipationDriver::new(profile_store),

@@ -67,7 +67,10 @@ pub use bucket_set::{
     ROUTING_TABLE_PROJECTION_VERSION, RotationReport, RoutingTableProjectionError, TableCandidate,
     TableEntry, TableInsertOutcome,
 };
-pub use databaselookup::{DatabaseLookupBuildError, build_databaselookup};
+pub use databaselookup::{
+    DatabaseLookupBuildError, build_databaselookup, build_databaselookup_direct,
+    validate_direct_databaselookup,
+};
 pub use els2::{
     BlindedStorageKey, BlindingIdentity, BlindingSchedule, BlindingScheduleConfig, DailyBlinding,
     DecryptedEls2, ELS2_AUTH_CLIENT_LENGTH, ELS2_CREDENTIAL_PERSONALIZATION,
@@ -134,9 +137,9 @@ pub use exploration::{
     MIN_EXPLORATION_DEADLINE_MS,
 };
 pub use lookup_id::{
-    CoalescedTargets, LookupId, LookupKind, MAX_COALESCED_LOOKUPS, MAX_WAITERS_PER_LOOKUP,
-    ReplyPath, ReplyPathError, ReplyPathProvider, WaiterSet, router_hash_from_destination,
-    router_hash_from_proto_hash,
+    CoalescedTargets, DirectLookupMode, LookupId, LookupKind, MAX_COALESCED_LOOKUPS,
+    MAX_DIRECT_ELIGIBLE_PEERS, MAX_WAITERS_PER_LOOKUP, ReplyPath, ReplyPathError,
+    ReplyPathProvider, WaiterSet, router_hash_from_destination, router_hash_from_proto_hash,
 };
 pub use lookup_policy::{
     DEFAULT_MAX_CANDIDATES_CONSIDERED, DEFAULT_MAX_PEERS_PER_LOOKUP, DEFAULT_MAX_SUGGESTED_HASHES,

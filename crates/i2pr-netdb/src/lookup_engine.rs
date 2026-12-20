@@ -22,14 +22,16 @@ use i2pr_proto::{
 };
 use thiserror::Error;
 
-use crate::databaselookup::build_databaselookup;
+use crate::databaselookup::{build_databaselookup, build_databaselookup_direct};
 use crate::lease_set2::{
     DestinationHash, LeaseSet2Store, LeaseSet2ValidationContext, ValidatedLeaseSet2,
 };
 use crate::lookup_action::{
     LookupAction, LookupFinalState, MAX_DECOMPRESSED_ROUTER_INFO_BYTES, decompress_router_info,
 };
-use crate::lookup_id::{LookupId, LookupKind, ReplyPath, ReplyPathError, WaiterSet};
+use crate::lookup_id::{
+    DirectLookupMode, LookupId, LookupKind, ReplyPath, ReplyPathError, WaiterSet,
+};
 use crate::lookup_policy::LookupPolicy;
 use crate::router_info::{RouterHash, ValidatedRouterInfo, ValidationContext, router_hash};
 use crate::store::RouterInfoStore;
@@ -149,6 +151,10 @@ pub struct ActiveLookup {
     kind: LookupKind,
     target: RouterHash,
     reply_path: Option<ReplyPath>,
+    /// ADR 0052 direct mode. `Some` only after the seam accepted a
+    /// direct lookup for a `RouterInfo`/`Exploratory` lookup that has
+    /// no reply path; the reply-tunnel default leaves this `None`.
+    direct: Option<DirectLookupMode>,
     excluded: Vec<RouterHash>,
     queried: Vec<RouterHash>,
     suggestions: Vec<RouterHash>,
@@ -191,6 +197,7 @@ impl ActiveLookup {
             kind: lookup_id.kind(),
             target: lookup_id.target(),
             reply_path: None,
+            direct: None,
             excluded: vec![lookup_id.target()],
             queried: Vec::new(),
             suggestions: Vec::with_capacity(policy_max_suggested_hashes),
@@ -220,6 +227,7 @@ impl ActiveLookup {
             kind: lookup_id.kind(),
             target: lookup_id.target(),
             reply_path: Some(reply_path),
+            direct: None,
             excluded: vec![lookup_id.target()],
             queried: Vec::new(),
             suggestions: Vec::with_capacity(policy_max_suggested_hashes),
@@ -516,6 +524,49 @@ impl RouterInfoLookup {
         self.advance_active(store, routing_key)
     }
 
+    /// Accepts ADR 0052 direct mode for the active lookup.
+    ///
+    /// Direct mode is selected only when the lookup has no reply path
+    /// (the reply-tunnel path stays the default), only for
+    /// `RouterInfo`/`Exploratory` (never `LeaseSet2` or a client
+    /// lookup), and only with a non-empty router self hash. The
+    /// eligibility snapshot carries the live established direct
+    /// sessions; the engine filters rotation candidates against it
+    /// and never composes a direct attempt for a peer without one.
+    ///
+    /// Returns `false` when no lookup is active, the identity does
+    /// not match, a reply path is already stored, or the mode is
+    /// refused for the lookup's kind.
+    pub fn accept_direct_lookup(&mut self, lookup_id: LookupId, mode: DirectLookupMode) -> bool {
+        let active_id = match self.active_lookup() {
+            Some(id) => id,
+            None => return false,
+        };
+        if active_id != lookup_id {
+            return false;
+        }
+        if !lookup_id.kind().supports_direct_lookup() {
+            return false;
+        }
+        let state = match self.active.as_mut() {
+            Some(state) => state,
+            None => return false,
+        };
+        if state.reply_path.is_some() {
+            return false;
+        }
+        state.direct = Some(mode);
+        true
+    }
+
+    /// Returns `true` when the active lookup is in ADR 0052 direct
+    /// mode (no reply path, direct mode accepted).
+    pub fn is_direct_lookup(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|state| state.reply_path.is_none() && state.direct.is_some())
+    }
+
     /// Advances the active lookup after one emitted attempt went
     /// unanswered within its window. Peers already queried for this
     /// lookup are skipped by the shared advance path, so a retry
@@ -582,7 +633,7 @@ impl RouterInfoLookup {
                 }));
             }
         };
-        if state.reply_path.is_none() {
+        if state.reply_path.is_none() && state.direct.is_none() {
             self.active = Some(state);
             return StartOutcome::NeedsReplyPath(LookupAction::NeedExploratoryReplyPath {
                 lookup_id: active_id,
@@ -736,15 +787,23 @@ impl RouterInfoLookup {
             if state.queried.contains(&key) || state.excluded.contains(&key) {
                 continue;
             }
-            let path = match state.reply_path {
-                Some(path) => path,
-                None => {
-                    // Store state for the next call without
-                    // advancing the queried counter.
-                    self.active = Some(state);
-                    return AdvanceOutcome::NeedsPath;
-                }
-            };
+            // Reply-tunnel default: a stored reply path always wins.
+            // Without one, a direct lookup may only ask a peer that
+            // has a live established direct session in the ADR 0052
+            // eligibility snapshot; an ineligible peer is skipped and
+            // rotation continues to the next eligible candidate.
+            if state.reply_path.is_none()
+                && let Some(direct) = state.direct.as_ref()
+                && !direct.is_peer_eligible(&key)
+            {
+                continue;
+            }
+            if state.reply_path.is_none() && state.direct.is_none() {
+                // Store state for the next call without
+                // advancing the queried counter.
+                self.active = Some(state);
+                return AdvanceOutcome::NeedsPath;
+            }
             // The policy's per-lookup peer budget is a hard
             // ceiling on the number of attempts. The check sits *before*
             // the peer is pushed onto `queried` and *before* the attempt
@@ -776,17 +835,37 @@ impl RouterInfoLookup {
                 .chain(state.queried.iter().copied())
                 .filter(|hash| *hash != key)
                 .collect();
-            let message =
-                match build_databaselookup(&state.target, state.kind, Some(&path), &excluded) {
-                    Ok(message) => message,
-                    Err(_) => {
-                        // The body builder refused the request. We do
-                        // not advance to the next peer because the
-                        // exclusion budget is exhausted — bail closed.
-                        self.active = Some(state);
-                        return AdvanceOutcome::Terminal(LookupFinalState::PeerExhausted);
-                    }
+            let built = if let Some(path) = state.reply_path {
+                // The reply-tunnel default keeps the existing
+                // builder, the existing reply-path wire shape, and
+                // the existing exclusion budget.
+                build_databaselookup(&state.target, state.kind, Some(&path), &excluded)
+            } else {
+                let Some(direct) = state.direct.as_ref() else {
+                    self.active = Some(state);
+                    return AdvanceOutcome::NeedsPath;
                 };
+                // ADR 0052 direct fallback: stock wire shape, only
+                // for `RouterInfo`/`Exploratory`, only with the
+                // router's own hash, and still bounded by the same
+                // `256`-entry exclusion budget.
+                build_databaselookup_direct(
+                    &state.target,
+                    state.kind,
+                    &direct.self_hash(),
+                    &excluded,
+                )
+            };
+            let message = match built {
+                Ok(message) => message,
+                Err(_) => {
+                    // The body builder refused the request. We do
+                    // not advance to the next peer because the
+                    // exclusion budget is exhausted — bail closed.
+                    self.active = Some(state);
+                    return AdvanceOutcome::Terminal(LookupFinalState::PeerExhausted);
+                }
+            };
             self.active = Some(state);
             return AdvanceOutcome::Attempt(key, message);
         }
@@ -1024,6 +1103,11 @@ pub fn handle_search_reply(
             actual: lookup_id,
             expected: active_id,
         });
+    }
+    if reply.key.as_bytes() != active.target.as_bytes() {
+        // A referral for another key is stale or wrong-target: it is
+        // ignored and never merges suggestions into this lookup.
+        return Ok(ResponseOutcome::Continue);
     }
     let limit = suggested_hash_limit.min(reply.peer_hashes.len());
     for index in 0..limit {
@@ -1942,5 +2026,218 @@ mod tests {
             matches!(outcome, StartOutcome::Terminal(_)),
             "the closed list must not consult the store behind the caller's back"
         );
+    }
+
+    #[test]
+    fn direct_mode_requires_no_reply_path_and_stays_routerinfo_or_exploratory() {
+        let mut store = RouterInfoStore::default();
+        let peer = bundle(0x720);
+        store.insert(floodfill(&peer, 1));
+        let peer_key = router_hash(peer.identity()).expect("hash");
+        let self_hash = RouterHash::from_bytes([0x55u8; 32]);
+        let mode = DirectLookupMode::new(self_hash, &[peer_key]).expect("direct mode");
+        let target = RouterHash::from_bytes([0xC1u8; 32]);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x721, LookupKind::RouterInfo, target);
+        let outcome = lookup.start(&store, lookup_id, &routing_key);
+        assert!(matches!(outcome, StartOutcome::NeedsReplyPath(_)));
+        assert!(lookup.accept_direct_lookup(lookup_id, mode.clone()));
+        assert!(lookup.is_direct_lookup());
+        let action = match lookup.handle_pending_after_path(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { message, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_eq!(message.from, *self_hash.as_hash());
+        assert!(!message.delivery_flag);
+        assert_eq!(message.reply_tunnel_id, None);
+        assert_eq!(message.lookup_type, 2);
+        assert_eq!(message.reply_encryption, i2pr_proto::ReplyEncryption::None);
+
+        // Reply-tunnel default wins whenever a reply path is already stored.
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x722, LookupKind::RouterInfo, target);
+        let _ = lookup.start(&store, lookup_id, &routing_key);
+        let path = ReplyPath::new(RouterHash::from_bytes([0x77u8; 32]), 0xCAFE).expect("path");
+        assert!(lookup.accept_reply_path(lookup_id, path));
+        assert!(!lookup.accept_direct_lookup(lookup_id, mode.clone()));
+        assert!(!lookup.is_direct_lookup());
+
+        // LeaseSet2 remains reply-tunnel-only and never takes direct mode.
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x723, LookupKind::LeaseSet2, target);
+        let _ = lookup.start(&store, lookup_id, &routing_key);
+        assert!(!lookup.accept_direct_lookup(lookup_id, mode));
+        assert!(!lookup.is_direct_lookup());
+    }
+
+    #[test]
+    fn direct_mode_skips_ineligible_peers_and_rotates_with_dedup_exclusions() {
+        let mut store = RouterInfoStore::default();
+        let first = bundle(0x730);
+        let second = bundle(0x731);
+        store.insert(floodfill(&first, 1));
+        store.insert(floodfill(&second, 1));
+        let first_key = router_hash(first.identity()).expect("hash");
+        let second_key = router_hash(second.identity()).expect("hash");
+        let self_hash = RouterHash::from_bytes([0x55u8; 32]);
+        let target = RouterHash::from_bytes([0xC2u8; 32]);
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+
+        // Only the second peer has a live session: the first is skipped.
+        let only_second = DirectLookupMode::new(self_hash, &[second_key]).expect("direct mode");
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x731, LookupKind::RouterInfo, target);
+        let _ = lookup.start(&store, lookup_id, &routing_key);
+        assert!(lookup.accept_direct_lookup(lookup_id, only_second));
+        let action = match lookup.handle_pending_after_path(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup { peer, .. } = action else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_eq!(peer, second_key, "an ineligible peer must be skipped");
+
+        // Both eligible: rotation asks the other peer and excludes the tried
+        // peer exactly once.
+        let both = DirectLookupMode::new(self_hash, &[first_key, second_key]).expect("direct mode");
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x732, LookupKind::RouterInfo, target);
+        let _ = lookup.start(&store, lookup_id, &routing_key);
+        assert!(lookup.accept_direct_lookup(lookup_id, both));
+        let action = match lookup.handle_pending_after_path(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup {
+            peer: first_peer, ..
+        } = action
+        else {
+            panic!("expected SendDatabaselookup");
+        };
+
+        // A wrong-target reply is ignored and adds no suggestion.
+        let wrong = DatabaseSearchReplyMessage {
+            key: i2pr_proto::Hash::from_bytes([0xEEu8; 32]),
+            peer_hashes: vec![*RouterHash::from_bytes([0x5Au8; 32]).as_hash()],
+            from: *first_peer.as_hash(),
+        };
+        let policy = LookupPolicy::default();
+        let outcome = handle_search_reply(
+            &mut lookup,
+            lookup_id,
+            &wrong,
+            policy.max_suggested_hashes(),
+            policy.suggested_hash_limit(),
+        )
+        .expect("search reply");
+        assert_eq!(outcome, ResponseOutcome::Continue);
+        assert!(
+            lookup
+                .active
+                .as_ref()
+                .is_some_and(|active| active.suggestions.is_empty()),
+            "a wrong-target reply must not add a suggestion"
+        );
+
+        let action = match lookup.advance_after_reply(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        let LookupAction::SendDatabaselookup {
+            peer: next,
+            message,
+            ..
+        } = action
+        else {
+            panic!("expected SendDatabaselookup");
+        };
+        assert_ne!(next, first_peer, "the direct walk rotates to another peer");
+        assert_eq!(
+            next,
+            if first_peer == first_key {
+                second_key
+            } else {
+                first_key
+            }
+        );
+        assert!(!message.delivery_flag);
+        assert_eq!(message.reply_tunnel_id, None);
+        let tried = message
+            .excluded_peers
+            .iter()
+            .filter(|hash| **hash == *first_peer.as_hash())
+            .count();
+        assert_eq!(tried, 1, "the tried peer is excluded exactly once");
+    }
+
+    #[test]
+    fn cancelled_direct_lookup_releases_state_and_ignores_later_store() {
+        let mut store = RouterInfoStore::default();
+        let peer = bundle(0x740);
+        store.insert(floodfill(&peer, 1));
+        let peer_key = router_hash(peer.identity()).expect("hash");
+        let target_signer = bundle(0x741);
+        let target_validated = validate(&target_signer, 1);
+        let target = target_validated.key();
+        let self_hash = RouterHash::from_bytes([0x55u8; 32]);
+        let mode = DirectLookupMode::new(self_hash, &[peer_key]).expect("direct mode");
+        let routing_key = RouterHash::from_bytes([0x11u8; 32]);
+
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        let lookup_id = LookupId::new(0x741, LookupKind::RouterInfo, target);
+        let _ = lookup.start(&store, lookup_id, &routing_key);
+        assert!(lookup.accept_direct_lookup(lookup_id, mode.clone()));
+        let action = match lookup.handle_pending_after_path(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        assert!(matches!(action, LookupAction::SendDatabaselookup { .. }));
+        let _ = lookup.cancel();
+        assert!(lookup.active_lookup().is_none());
+        assert!(!lookup.is_direct_lookup());
+
+        let encoded = target_validated
+            .encoded(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode");
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        use std::io::Write as _;
+        encoder.write_all(&encoded).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let compressed_len = compressed.len();
+        let store_message = DatabaseStoreMessage {
+            key: i2pr_proto::Hash::from_bytes(*target.as_bytes()),
+            reply_token: 0,
+            reply_tunnel_id: None,
+            reply_gateway: None,
+            data: DatabaseStoreData::RouterInfoCompressed(
+                i2pr_proto::DeferredPayload::new(compressed, compressed_len).expect("payload"),
+            ),
+        };
+        let context = ValidationContext::new(Date::from_millis(1));
+        let outcome =
+            handle_database_store(&mut lookup, &mut store, lookup_id, &store_message, context)
+                .expect("handle");
+        assert_eq!(
+            outcome,
+            ResponseOutcome::Ignored,
+            "a post-cancel store must be ignored"
+        );
+        assert!(!lookup.is_direct_lookup());
+
+        // A fresh direct lookup can still start after the cancel.
+        let next_id = LookupId::new(0x742, LookupKind::RouterInfo, target);
+        let _ = lookup.start(&store, next_id, &routing_key);
+        assert!(lookup.accept_direct_lookup(next_id, mode));
+        let action = match lookup.handle_pending_after_path(&store, &routing_key) {
+            StartOutcome::PendingAttempt(action) => action,
+            other => panic!("expected PendingAttempt, got {other:?}"),
+        };
+        assert!(matches!(action, LookupAction::SendDatabaselookup { .. }));
     }
 }

@@ -39,6 +39,17 @@ impl LookupKind {
             Self::Exploratory => 3,
         }
     }
+
+    /// Returns whether a direct `DatabaseLookup` (no reply tunnel) is
+    /// permitted for this lookup kind under ADR 0052.
+    ///
+    /// Only `RouterInfo` (wire type `2`) and `Exploratory` (wire
+    /// type `3`) may use direct mode. `LeaseSet2` and every client
+    /// lookup stay reply-tunnel-only and never take a direct peer
+    /// fallback.
+    pub const fn supports_direct_lookup(self) -> bool {
+        matches!(self, Self::RouterInfo | Self::Exploratory)
+    }
 }
 
 /// Bounded lookup identity. The `RequestId` is caller-supplied; the
@@ -75,6 +86,79 @@ impl LookupId {
     /// Returns the target RouterHash.
     pub const fn target(&self) -> RouterHash {
         self.target
+    }
+}
+
+/// Maximum number of live-session peers a direct lookup's eligibility
+/// snapshot carries. The snapshot is a bounded view of the router's
+/// established sessions, never an unbounded channel.
+pub const MAX_DIRECT_ELIGIBLE_PEERS: usize = 256;
+
+/// ADR 0052 direct-lookup eligibility snapshot.
+///
+/// The snapshot carries the router's own hash (the direct
+/// `DatabaseLookup`'s `from = self`) and the bounded set of peers that
+/// had a live established direct session when the lookup was composed.
+///
+/// Direct mode is selected only for a lookup that has no inbound
+/// exploratory reply path and only for `RouterInfo`/`Exploratory`
+/// (see [`LookupKind::supports_direct_lookup`]). It never creates a
+/// reply path, never authorises a dial or a socket, and delivery still
+/// requires an existing established session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectLookupMode {
+    self_hash: RouterHash,
+    eligible_peers: Vec<RouterHash>,
+}
+
+impl DirectLookupMode {
+    /// Constructs a direct-lookup mode from the router's own hash and
+    /// the live-session peers.
+    ///
+    /// Returns `None` when `self_hash` is empty (all zero): a direct
+    /// lookup needs the router's own hash in `from`. Duplicate peers
+    /// are collapsed and the list is bounded by
+    /// [`MAX_DIRECT_ELIGIBLE_PEERS`].
+    pub fn new(self_hash: RouterHash, live_sessions: &[RouterHash]) -> Option<Self> {
+        if self_hash.as_bytes().iter().all(|byte| *byte == 0) {
+            return None;
+        }
+        let mut eligible_peers = Vec::new();
+        for peer in live_sessions.iter().copied() {
+            if eligible_peers.len() >= MAX_DIRECT_ELIGIBLE_PEERS {
+                break;
+            }
+            if eligible_peers.contains(&peer) {
+                continue;
+            }
+            eligible_peers.push(peer);
+        }
+        Some(Self {
+            self_hash,
+            eligible_peers,
+        })
+    }
+
+    /// Returns the router's own hash carried as `from` in a direct
+    /// `DatabaseLookup`.
+    pub const fn self_hash(&self) -> RouterHash {
+        self.self_hash
+    }
+
+    /// Returns whether the selected peer had a live established direct
+    /// session in this snapshot.
+    pub fn is_peer_eligible(&self, peer: &RouterHash) -> bool {
+        self.eligible_peers.contains(peer)
+    }
+
+    /// Returns whether the snapshot names no live session at all.
+    pub fn is_empty(&self) -> bool {
+        self.eligible_peers.is_empty()
+    }
+
+    /// Returns the bounded eligible peer list.
+    pub fn eligible_peers(&self) -> &[RouterHash] {
+        &self.eligible_peers
     }
 }
 
