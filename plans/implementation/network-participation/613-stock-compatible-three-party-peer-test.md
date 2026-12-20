@@ -1,6 +1,6 @@
 # Plan 613 — stock-compatible three-party peer test
 
-**Status:** blocked — `blocked-peer-test-confirmation-adr`. **Predecessor:** blocked Plan 612. **Successor:** Plan 614 (truthful capability publication), blocked on this closure. Plan 617 is not a successor and is not gated on this plan.
+**Status:** blocked — `blocked-integration-not-established`. Closure: `plans/closure/network-participation/613-status.md`. **Predecessor:** blocked Plan 612. **Successor:** Plan 614 (truthful capability publication), remains blocked on this closure. Plan 617 is not a successor and is not gated on this plan.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-18.
 **Depends on:** an accepted ADR from this plan is a hard prerequisite; no production implementation starts before it. Plan 612's closure is authoritative for the 2026-12-18 run, Plan 611's closure for the 2026-12-17 run, and Plan 604's closure for the 2026-12-17 run; they are not edited. Plan 589 passed (integration gate), Plan 591 passed (dropped-tunnel retry), Plan 550's closure records the production three-party peer test, Plan 577 stays blocked at `peer-test-not-confirmed`, and ADR 0049 and ADR 0050 remain the NTCP2-first and public `R` authorities. Plans 435, 493 and 494 keep their recorded blockers; Plans 598–601 await their external prerequisites.

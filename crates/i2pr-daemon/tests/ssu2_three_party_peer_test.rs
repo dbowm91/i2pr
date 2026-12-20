@@ -207,6 +207,29 @@ fn block(message: u8, nonce: u32, observed: Ssu2Endpoint, signature: Vec<u8>) ->
     .expect("block")
 }
 
+/// Records an accepted Msg 6 send without a receiver, so the stock
+/// Msg 6-before-Msg 7 gate can correlate.
+fn send_msg6(service: &Ssu2RuntimeService, keys: &Keys, nonce: u32, observed: Ssu2Endpoint) {
+    let block6 = PeerTestBlock::new(
+        6,
+        0,
+        None,
+        ssu2_constants::SSU2_VERSION,
+        nonce,
+        NOW_SECS as u32,
+        observed,
+        Vec::new(),
+    )
+    .expect("msg6");
+    service
+        .send_peer_test_out_of_session(
+            "127.0.0.1:41000".parse().expect("target"),
+            &IntroKey::new(keys.intro_bytes),
+            block6,
+        )
+        .expect("send msg6");
+}
+
 /// Starts an Alice test over the fixture and returns the nonce.
 fn start_alice(service: &Ssu2RuntimeService, keys: &Keys, nonce: u32) -> Ssu2Endpoint {
     let alice_endpoint = service
@@ -241,6 +264,7 @@ fn ingest(
             Some(&keys.hash_bytes),
             &charlie_key().public_key().expect("charlie public"),
             block.signature(),
+            None,
             NOW_SECS,
         )
         .expect("ingest")
@@ -283,6 +307,7 @@ async fn one_exchange_records_both_facts_of_a_completed_test() {
         ingest(&service, &keys, &msg5, &CHARLIE_HASH, endpoint(3, 42000)).is_none(),
         "Msg 5 corroborates but does not complete"
     );
+    send_msg6(&service, &keys, nonce, alice_endpoint);
     let msg7 = block(
         7,
         nonce,
@@ -408,6 +433,7 @@ async fn the_operator_gate_refuses_every_production_call_when_off() {
             Some(&keys.hash_bytes),
             &charlie_key().public_key().expect("charlie public"),
             msg4.signature(),
+            None,
             NOW_SECS,
         ),
         Err(ProductionPeerTestError::NotPermitted)

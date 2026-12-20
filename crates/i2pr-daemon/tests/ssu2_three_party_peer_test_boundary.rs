@@ -514,6 +514,15 @@ fn rule_r06_validated_helpers_and_signers(sources: &Sources) -> Option<String> {
             "helper targets must come from validated RouterInfo records",
         );
     }
+    if !target.contains("tunnel_peer_eligibility(published_version_of(record)).is_eligible()")
+        || !target.contains("if !parsed.capabilities().supports_peer_test() {")
+        || !target.contains("if !peer_test_endpoint_allowed(local_ip, host) {")
+    {
+        return violation(
+            "R15",
+            "helper targets must pass the stock B, version, family and endpoint eligibility",
+        );
+    }
     let Some(signer) = function_body(&sources.driver, "validated_signer") else {
         return violation("R06", "validated_signer must remain explicit");
     };
@@ -543,16 +552,16 @@ fn rule_r07_admission_before_parse(sources: &Sources) -> Option<String> {
     let Some(admission) = arm.find("check_admission(") else {
         return violation("R07", "the out-of-session arm must call check_admission");
     };
-    let Some(parse) = arm.find("parse_out_of_session_peer_test(") else {
+    let Some(parse) = arm.find("parse_out_of_session_peer_test_datagram(") else {
         return violation(
             "R07",
-            "the out-of-session arm must use the bounded peer-test parser",
+            "the out-of-session arm must use the bounded stock peer-test parser",
         );
     };
     if admission >= parse {
         return violation(
             "R07",
-            "admission must precede parse_out_of_session_peer_test",
+            "admission must precede parse_out_of_session_peer_test_datagram",
         );
     }
     None
@@ -975,10 +984,10 @@ fn rule_r13_existing_pump_and_tick(sources: &Sources) -> Option<String> {
 /// block and only the shared completion builds one Msg 6.
 fn rule_r14_no_wire_construction(sources: &Sources) -> Option<String> {
     let driver = &sources.driver;
-    if count(driver, "build_block(") != 7 {
+    if count(driver, "build_block(") != 9 {
         return violation(
             "R14",
-            "the driver must keep its six existing builders plus the helper",
+            "the driver must keep its eight stock builders plus the helper",
         );
     }
     if count(driver, "PeerTestBlock::new(") != 1 || count(driver, "PeerTestBlock {") != 0 {
@@ -1006,20 +1015,66 @@ fn rule_r14_no_wire_construction(sources: &Sources) -> Option<String> {
     let Some(complete) = function_body(driver, "complete_msg4") else {
         return violation("R14", "complete_msg4 must remain explicit");
     };
-    if count(complete, "build_block(") != 1 {
-        return violation("R14", "the shared completion must build only Msg 6");
-    }
-    let Some(build6) = complete.find("build_block(\n            6,") else {
-        return violation("R14", "the shared completion must build message 6");
-    };
-    let Some(send6) = complete.find("self.send_msg6(service, target, &intro, block6)") else {
+    if complete.contains("build_block(")
+        || complete.contains("sign(")
+        || !complete.contains("self.send_msg6_now(service, entry.nonce, now_secs);")
+        || !complete
+            .contains("live.msg6_due_ms = Some(now_ms.saturating_add(THREE_PARTY_MSG6_DELAY_MS));")
+    {
         return violation(
             "R14",
-            "the completion must use the checked out-of-session send",
+            "the completion must delegate Msg 6 or schedule the stock delay",
         );
+    }
+    let Some(immediate) = function_body(driver, "send_msg6_now") else {
+        return violation("R14", "send_msg6_now must remain explicit");
     };
-    if build6 >= send6 {
-        return violation("R14", "Msg 6 must be built before it is sent");
+    if count(immediate, "build_block(") != 1
+        || !immediate
+            .contains("build_block(6, None, nonce, timestamp, entry.alice_endpoint, Vec::new())")
+        || !immediate.contains("Vec::new()")
+        || !immediate.contains("self.send_msg6(service, target, &intro, block6)")
+    {
+        return violation(
+            "R14",
+            "the immediate send must build one fresh unsigned Msg 6",
+        );
+    }
+    let Some(delayed) = function_body(driver, "process_delayed_msg6") else {
+        return violation("R14", "process_delayed_msg6 must remain explicit");
+    };
+    if count(delayed, "build_block(") != 1
+        || !delayed
+            .contains("build_block(6, None, nonce, timestamp, entry.alice_endpoint, Vec::new())")
+        || !delayed.contains("Vec::new()")
+        || !delayed.contains("self.send_msg6(service, target, &intro, block6)")
+        || delayed.contains("sign(")
+    {
+        return violation(
+            "R14",
+            "the delayed send must build one fresh unsigned Msg 6",
+        );
+    }
+    let Some(msg5) = function_body(driver, "send_msg5_answer") else {
+        return violation("R14", "send_msg5_answer must remain explicit");
+    };
+    if !msg5.contains("build_block(\n            5,")
+        || !msg5.contains("signature.to_vec(),")
+        || !msg5.contains("send_peer_test_out_of_session(target, &intro, block5)")
+    {
+        return violation("R14", "Msg 5 must copy Charlie's signed Msg 3 data");
+    }
+    let Some(observation) = function_body(driver, "answer_observation") else {
+        return violation("R14", "answer_observation must remain explicit");
+    };
+    if !observation.contains("build_block(7, None, entry.nonce, timestamp, observed, Vec::new())")
+        || observation.contains("sign(")
+        || !observation.contains("send_peer_test_out_of_session(target, &intro, block7)")
+    {
+        return violation(
+            "R14",
+            "Msg 7 must be one fresh unsigned block sent to the observed source",
+        );
     }
     let Some(send_msg6) = function_body(driver, "send_msg6") else {
         return violation("R14", "send_msg6 must remain explicit");
@@ -1051,7 +1106,8 @@ fn rule_r15_family_matched_targets(sources: &Sources) -> Option<String> {
     let Some(target) = function_body(driver, "resolve_target") else {
         return violation("R15", "resolve_target must remain explicit");
     };
-    let Some(bound) = target.find("if service.bound_peer_test_endpoint(family).is_none() {") else {
+    let Some(bound) = target.find("let local_ip = service.bound_peer_test_endpoint(family)?.ip();")
+    else {
         return violation(
             "R15",
             "resolve_target must require a bound peer-test family",
@@ -1102,12 +1158,27 @@ fn rule_r15_family_matched_targets(sources: &Sources) -> Option<String> {
     let Some(observation) = function_body(driver, "answer_observation") else {
         return violation("R15", "answer_observation must remain explicit");
     };
-    if !observation.contains("observed.family(),\n            \"charlie\",")
-        || !observation.contains("self.dialable_target(")
+    if !observation
+        .contains("endpoint_allowed_for_peer_test(service, observed.family(), observed.ip())")
+        || !observation.contains("validated_intro(store, &entry.alice_hash, observed.family())")
+        || !observation.contains("let target = SocketAddr::new(observed.ip(), observed.port());")
+        || !observation
+            .contains("build_block(7, None, entry.nonce, timestamp, observed, Vec::new())")
+        || !observation.contains("send_peer_test_out_of_session(target, &intro, block7)")
+        || observation.contains("self.dialable_target(")
     {
         return violation(
             "R15",
-            "Charlie's Msgs 5/7 must use the observed source family",
+            "Charlie's Msg 7 must target the observed source with Alice's validated key",
+        );
+    }
+    let Some(third_body) = function_body(driver, "select_third_peer") else {
+        return violation("R15", "select_third_peer must remain explicit");
+    };
+    if !third_body.contains("self.counters.refused_helper_ineligible =") {
+        return violation(
+            "R15",
+            "an ineligible helper must be counted as a typed refusal",
         );
     }
     let Some(selection) = function_signature(driver, "select_third_peer") else {
@@ -1158,8 +1229,47 @@ fn rule_r16_checked_send_outcome(sources: &Sources) -> Option<String> {
     let Some(complete) = function_body(driver, "complete_msg4") else {
         return violation("R16", "complete_msg4 must remain explicit");
     };
-    if !complete.contains("self.send_msg6(service, target, &intro, block6)") {
-        return violation("R16", "complete_msg4 must return the checked send result");
+    if complete.contains("three_party_peer_test_resolved")
+        || complete.contains("live.msg6_sent = true")
+        || !complete.contains("self.send_msg6_now(service, entry.nonce, now_secs);")
+    {
+        return violation(
+            "R16",
+            "the completion must delegate to the checked immediate send",
+        );
+    }
+    let Some(immediate) = function_body(driver, "send_msg6_now") else {
+        return violation("R16", "send_msg6_now must remain explicit");
+    };
+    let Some(checked) = immediate.find(
+        "if !self.send_msg6(service, target, &intro, block6) {\n            return false;\n        }",
+    ) else {
+        return violation(
+            "R16",
+            "the immediate Msg 6 send must check the runtime result",
+        );
+    };
+    let Some(sent) = immediate.find("live.msg6_sent = true;") else {
+        return violation("R16", "the accepted send must record the sent state");
+    };
+    if checked >= sent || immediate.contains("three_party_peer_test_resolved") {
+        return violation(
+            "R16",
+            "only the accepted immediate send may mark Msg 6 sent and report resolved",
+        );
+    }
+    let Some(delayed) = function_body(driver, "process_delayed_msg6") else {
+        return violation("R16", "process_delayed_msg6 must remain explicit");
+    };
+    let Some(delayed_send) = delayed.find("if self.send_msg6(service, target, &intro, block6)")
+    else {
+        return violation("R16", "the delayed Msg 6 send must be checked");
+    };
+    let Some(delayed_sent) = delayed.find("live.msg6_sent = true;") else {
+        return violation("R16", "the accepted delayed send must record its state");
+    };
+    if delayed_send >= delayed_sent || delayed.contains("three_party_peer_test_resolved") {
+        return violation("R16", "only the accepted delayed send may mark Msg 6 sent");
     }
     let Some(pending) = function_body(driver, "process_pending_charlie") else {
         return violation("R16", "process_pending_charlie must remain explicit");
@@ -1171,19 +1281,19 @@ fn rule_r16_checked_send_outcome(sources: &Sources) -> Option<String> {
         );
     }
     let Some(done) = pending.find("if completed {") else {
-        return violation("R16", "deferred cleanup must require the checked send");
+        return violation("R16", "deferred cleanup must require a processed Msg 4");
     };
     let after = &pending[done..];
     let Some(remove) = after.find("self.pending_charlie.remove(&nonce);") else {
         return violation("R16", "deferred completion must remove its pending entry");
     };
     let Some(counted) = after.find("self.counters.completed_charlie_lookups =") else {
-        return violation("R16", "deferred completion must count the accepted send");
+        return violation("R16", "deferred completion must count the processed lookup");
     };
     if remove >= counted {
         return violation(
             "R16",
-            "the pending entry may be removed only after the send succeeds",
+            "the pending entry may be removed only after the Msg 4 is processed",
         );
     }
     None
@@ -1359,19 +1469,19 @@ const RULES: [Rule; 17] = [
     Rule {
         id: "R14",
         name: "no-wire-construction",
-        pins: "seven builders; deferral reuses the signed block; completion builds only Msg 6",
+        pins: "eight stock builders; deferral reuses the signed block; unsigned Msg 6/7 and copied signed Msg 5",
         check: rule_r14_no_wire_construction,
     },
     Rule {
         id: "R15",
         name: "family-matched-targets",
-        pins: "bound family checked before the NetDB lock; mismatched families skipped; no target counted",
+        pins: "stock B/version/family/endpoint eligibility; bound family before the NetDB lock; observed source Msg 7",
         check: rule_r15_family_matched_targets,
     },
     Rule {
         id: "R16",
         name: "checked-send-outcome",
-        pins: "Msg 6 result checked; refusal counted and logged; resolved only on accepted send",
+        pins: "immediate/delayed Msg 6 results checked; refusal counted and logged; resolved only on accepted send",
         check: rule_r16_checked_send_outcome,
     },
     Rule {
@@ -1487,8 +1597,7 @@ fn r06_probe_catches_a_message_supplied_signer() {
 fn r07_probe_catches_parse_before_admission() {
     let mut sources = current();
     let arm = "if self.shared.config.controlled_peer_test || self.shared.config.peer_test {";
-    let early_parse =
-        "\n            parse_out_of_session_peer_test(&mut peer_probe, &self.shared.local_intro);";
+    let early_parse = "\n            parse_out_of_session_peer_test_datagram(&mut peer_probe, &self.shared.local_intro);";
     assert!(
         sources.runtime.contains(arm),
         "R07: arm mutation must match production text"

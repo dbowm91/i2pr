@@ -840,6 +840,7 @@ pub(crate) async fn run_ssu2_central_pump(
                                     owner.handle().service(),
                                     bootstrap.as_deref(),
                                     ingress.source,
+                                    ingress.address,
                                     &ingress.block,
                                     now_secs,
                                 )

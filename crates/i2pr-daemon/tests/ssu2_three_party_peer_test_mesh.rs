@@ -144,14 +144,21 @@ impl RouterKeys {
 
     /// The published SSU2 address, naming the real bound endpoint.
     fn direct_address(&self, bound: SocketAddr) -> RouterAddress {
-        let options = Mapping::from_entries(vec![
+        self.direct_address_with_caps(bound, Some("B"))
+    }
+
+    fn direct_address_with_caps(&self, bound: SocketAddr, caps: Option<&str>) -> RouterAddress {
+        let mut entries = vec![
             ("host".to_string(), bound.ip().to_string()),
             ("port".to_string(), bound.port().to_string()),
             ("v".to_string(), "2".to_string()),
             ("s".to_string(), i2p_b64_encode(&self.static_public_bytes)),
             ("i".to_string(), i2p_b64_encode(&self.intro_bytes)),
-        ])
-        .expect("options");
+        ];
+        if let Some(caps) = caps {
+            entries.push(("caps".to_string(), caps.to_string()));
+        }
+        let options = Mapping::from_entries(entries).expect("options");
         RouterAddress::new(
             10,
             Date::from_millis(9_999_999_999_999),
@@ -170,7 +177,7 @@ fn validated_record(keys: &RouterKeys, address: RouterAddress) -> ValidatedRoute
             Date::from_millis(wall_ms()),
             vec![address],
             Vec::new(),
-            Mapping::empty(),
+            router_version_options(),
         )
         .expect("sign");
     ValidatedRouterInfo::from_router_info(
@@ -179,6 +186,12 @@ fn validated_record(keys: &RouterKeys, address: RouterAddress) -> ValidatedRoute
         ValidationContext::new(Date::from_millis(wall_ms())),
     )
     .expect("validate")
+}
+
+/// The stock peer-test version floor: a published 0.9.62 record.
+fn router_version_options() -> Mapping {
+    Mapping::from_entries(vec![("router.version".to_string(), "0.9.62".to_string())])
+        .expect("options")
 }
 
 /// One running router: its service, its own NetDB, and its own driver.
@@ -202,7 +215,7 @@ impl Router {
                 Date::from_millis(wall_ms()),
                 vec![keys.direct_address(bound)],
                 Vec::new(),
-                Mapping::empty(),
+                router_version_options(),
             )
             .expect("sign")
             .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
@@ -310,6 +323,7 @@ fn pump(
                 &router.service,
                 Some(&router.bootstrap),
                 ingress.source,
+                ingress.address,
                 &ingress.block,
                 now_secs,
             ),
@@ -819,6 +833,93 @@ async fn bob_selects_a_charlie_absent_from_alice_store_and_the_record_completes_
     assert!(
         routers[2].driver.counters().answers >= 2,
         "Charlie answered the request and sent the observation"
+    );
+    for router in routers {
+        router.shutdown().await;
+    }
+}
+
+/// Bob skips an ineligible helper, counts it and selects the next one.
+#[tokio::test]
+async fn ineligible_helper_is_skipped_and_counted_for_the_next_helper() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    populate_peer_records(&mut routers);
+    // Alice links only to Bob; Bob links to both helper candidates.
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[1], &routers[2]).await;
+    dial(&routers[1], &routers[3]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[1], &routers[2]).await;
+    wait_until_linked(&routers[1], &routers[3]).await;
+    let invalid = if *routers[2].keys.hash.as_bytes() < *routers[3].keys.hash.as_bytes() {
+        2
+    } else {
+        3
+    };
+    let valid = if invalid == 2 { 3 } else { 2 };
+    // Bob holds a validated record for the first candidate, but without B
+    // the stock helper predicate must skip it and count the refusal.
+    let without_b = validated_record(
+        &routers[invalid].keys,
+        routers[invalid]
+            .keys
+            .direct_address_with_caps(routers[invalid].bound(), None),
+    );
+    routers[1]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(without_b);
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the eligible helper was not selected: alice={:?} bob={:?} invalid={:?} valid={:?}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[invalid].driver.counters(),
+                routers[valid].driver.counters(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            None,
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for router in routers.iter_mut() {
+            drained += pump(router, now_secs, now_ms, None);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    assert_eq!(routers[0].driver.counters().confirmed, 1);
+    assert!(
+        routers[1].driver.counters().refused_helper_ineligible >= 1,
+        "Bob counted the helper without B as ineligible"
+    );
+    assert_eq!(routers[1].driver.counters().relays, 2);
+    assert_eq!(
+        routers[invalid].driver.counters().answers,
+        0,
+        "the ineligible helper was never selected"
+    );
+    assert!(
+        routers[valid].driver.counters().answers >= 2,
+        "the later eligible helper answered the request and sent the observation"
     );
     for router in routers {
         router.shutdown().await;

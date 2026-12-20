@@ -907,6 +907,9 @@ fn reachability_consumes_typed_outcomes_conservatively() {
             NOW_MS + 100,
         )
         .expect("m5");
+    alice_table
+        .note_msg6_sent(900, NOW_MS + 150)
+        .expect("msg6 sent");
     let m7 = PeerTestBlock::new(7, 0, None, 2, 900, NOW_SECS as u32 + 2, observed, {
         let preimage = peer_test_preimage(
             7,

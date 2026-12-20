@@ -442,7 +442,7 @@ impl Ssu2Transcript {
         if self.stage != TranscriptStage::Initial {
             return Err(Ssu2CryptoError::InvalidState);
         }
-        check_payload_bounds(payload)?;
+        check_handshake_payload_bounds(payload)?;
         self.mix_hash(header);
         self.mix_hash(ephemeral_public.as_bytes());
         self.mix_key(es_secret)?;
@@ -502,7 +502,7 @@ impl Ssu2Transcript {
         if self.stage != TranscriptStage::Initial {
             return Err(Ssu2CryptoError::InvalidState);
         }
-        check_payload_bounds(payload)?;
+        check_handshake_payload_bounds(payload)?;
         self.mix_hash(header);
         self.mix_hash(ephemeral_public.as_bytes());
         self.mix_key(es_secret)?;
@@ -588,7 +588,7 @@ impl Ssu2Transcript {
         if self.stage != TranscriptStage::RequestAccepted {
             return Err(Ssu2CryptoError::InvalidState);
         }
-        check_payload_bounds(payload)?;
+        check_handshake_payload_bounds(payload)?;
         self.mix_hash(header);
         self.mix_hash(ephemeral_public.as_bytes());
         self.mix_key(ee_secret)?;
@@ -692,7 +692,7 @@ impl Ssu2Transcript {
         if self.stage != TranscriptStage::RequestAccepted {
             return Err(Ssu2CryptoError::InvalidState);
         }
-        check_payload_bounds(payload)?;
+        check_handshake_payload_bounds(payload)?;
         self.mix_hash(header);
         self.mix_hash(ephemeral_public.as_bytes());
         self.mix_key(ee_secret)?;
@@ -871,7 +871,7 @@ impl Ssu2Transcript {
         if self.stage != TranscriptStage::StaticSealed {
             return Err(Ssu2CryptoError::InvalidState);
         }
-        check_payload_bounds(payload)?;
+        check_handshake_payload_bounds(payload)?;
         self.mix_key(se_secret)?;
         let ciphertext = self.encrypt_and_hash(payload)?;
         self.stage = TranscriptStage::Confirmed;
@@ -1059,7 +1059,7 @@ pub fn seal_token_payload(
     header: &[u8; constants::LONG_HEADER_LENGTH],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, Ssu2CryptoError> {
-    check_payload_bounds(plaintext)?;
+    check_token_payload_bounds(plaintext)?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(intro_key.as_bytes()));
     let nonce_bytes = NonceCounter::nonce_bytes(u64::from(packet_number))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
@@ -1081,7 +1081,7 @@ pub fn open_token_payload(
     header: &[u8; constants::LONG_HEADER_LENGTH],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, Ssu2CryptoError> {
-    check_ciphertext_bounds(ciphertext)?;
+    check_token_ciphertext_bounds(ciphertext)?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(intro_key.as_bytes()));
     let nonce_bytes = NonceCounter::nonce_bytes(u64::from(packet_number))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
@@ -1346,7 +1346,7 @@ fn labeled_32(
         .map_err(|_| Ssu2CryptoError::KdfInput)
 }
 
-fn check_payload_bounds(payload: &[u8]) -> Result<(), Ssu2CryptoError> {
+fn check_handshake_payload_bounds(payload: &[u8]) -> Result<(), Ssu2CryptoError> {
     if payload.len() < constants::MIN_HANDSHAKE_PAYLOAD_BYTES
         || payload.len() > constants::MAX_HANDSHAKE_PAYLOAD_BYTES
     {
@@ -1358,6 +1358,24 @@ fn check_payload_bounds(payload: &[u8]) -> Result<(), Ssu2CryptoError> {
 fn check_ciphertext_bounds(ciphertext: &[u8]) -> Result<(), Ssu2CryptoError> {
     if ciphertext.len() < constants::MIN_HANDSHAKE_PAYLOAD_BYTES + constants::AUTH_TAG_LENGTH
         || ciphertext.len() > constants::MAX_HANDSHAKE_PAYLOAD_BYTES + constants::AUTH_TAG_LENGTH
+    {
+        return Err(Ssu2CryptoError::FieldTooLarge);
+    }
+    Ok(())
+}
+
+fn check_token_payload_bounds(payload: &[u8]) -> Result<(), Ssu2CryptoError> {
+    if payload.len() < constants::MIN_HANDSHAKE_PAYLOAD_BYTES
+        || payload.len() > constants::MAX_TOKEN_PAYLOAD_BYTES
+    {
+        return Err(Ssu2CryptoError::FieldTooLarge);
+    }
+    Ok(())
+}
+
+fn check_token_ciphertext_bounds(ciphertext: &[u8]) -> Result<(), Ssu2CryptoError> {
+    if ciphertext.len() < constants::MIN_HANDSHAKE_PAYLOAD_BYTES + constants::AUTH_TAG_LENGTH
+        || ciphertext.len() > constants::MAX_TOKEN_PAYLOAD_BYTES + constants::AUTH_TAG_LENGTH
     {
         return Err(Ssu2CryptoError::FieldTooLarge);
     }

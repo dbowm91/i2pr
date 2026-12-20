@@ -251,6 +251,11 @@ pub const MIN_HANDSHAKE_PAYLOAD_BYTES: usize = 8;
 /// datagram (1280-MTU IPv4 budget minus long header, ephemeral key, and
 /// MAC tail).
 pub const MAX_HANDSHAKE_PAYLOAD_BYTES: usize = 1172;
+/// Maximum authenticated payload bytes in one token-phase datagram
+/// (TokenRequest, Retry, HolePunch, PeerTest): the 1472-byte IPv4
+/// datagram budget minus the long header and MAC tail.
+pub const MAX_TOKEN_PAYLOAD_BYTES: usize =
+    MAX_DATAGRAM_IPV4_LENGTH - LONG_HEADER_LENGTH - AUTH_TAG_LENGTH;
 /// Retry amplification bound: a Retry response must not exceed three
 /// times the request datagram length (spec anti-amplification rule).
 pub const RETRY_AMPLIFICATION_NUMERATOR: usize = 3;

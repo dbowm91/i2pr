@@ -82,12 +82,13 @@ pub use path::{
     PathEvent, PathValidator, ValidatedPath,
 };
 pub use peer_test::{
-    MAX_PEER_TESTS_GLOBAL, MAX_PEER_TESTS_PER_PEER, PEER_TEST_MAX_CLOCK_SKEW_SECONDS,
-    PEER_TEST_RESULT_TABLE, PEER_TEST_SIGNATURE_PROLOGUE, PEER_TEST_TIMEOUT_MS, PeerTestCounters,
-    PeerTestError, PeerTestOutcome, PeerTestResult, PeerTestResultRow, PeerTestRole, PeerTestState,
-    PeerTestTable, build_out_of_session_peer_test, check_peer_test_freshness,
-    parse_out_of_session_peer_test, peer_test_conn_ids, peer_test_preimage, peer_test_result,
-    verify_peer_test_signature,
+    MAX_PEER_TESTS_GLOBAL, MAX_PEER_TESTS_PER_PEER, MIN_OUT_OF_SESSION_PEER_TEST_PAYLOAD,
+    OutOfSessionPeerTest, PEER_TEST_MAX_CLOCK_SKEW_SECONDS, PEER_TEST_RESULT_TABLE,
+    PEER_TEST_SIGNATURE_PROLOGUE, PEER_TEST_TIMEOUT_MS, PeerTestCounters, PeerTestError,
+    PeerTestOutcome, PeerTestResult, PeerTestResultRow, PeerTestRole, PeerTestState, PeerTestTable,
+    build_out_of_session_peer_test, build_out_of_session_peer_test_to, check_peer_test_freshness,
+    parse_out_of_session_peer_test, parse_out_of_session_peer_test_datagram, peer_test_conn_ids,
+    peer_test_preimage, peer_test_result, verify_peer_test_signature,
 };
 pub use publication::{
     ORDINARY_DIRECT_MTU, PublicationError, PublicationOutcome, PublicationPolicy,

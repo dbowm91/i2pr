@@ -89,9 +89,9 @@ use i2pr_transport_ssu2::{
     PeerTestBlock, PeerTestOutcome, PeerTestRole, PeerTestState, Responder, ResponderConfig,
     ResponderParams, RetryAnswer, SessionAction, SessionConfig, SessionEvent, Ssu2AddressClass,
     Ssu2Endpoint, Ssu2PublicKey, Ssu2RouterAddress, TerminateReason, TokenStore,
-    build_out_of_session_peer_test, constants, parse_hole_punch, parse_out_of_session_peer_test,
-    parse_session_request, parse_token_request, peer_test_conn_ids, retry_response_budget,
-    verify_peer_test_signature,
+    build_out_of_session_peer_test, build_out_of_session_peer_test_to, constants, parse_hole_punch,
+    parse_out_of_session_peer_test_datagram, parse_session_request, parse_token_request,
+    peer_test_conn_ids, retry_response_budget, verify_peer_test_signature,
 };
 use rand_core::{OsRng, TryRngCore};
 use tokio::net::UdpSocket;
@@ -4600,21 +4600,40 @@ impl Ssu2RuntimeService {
             .state
             .lock()
             .map_err(|_| ControlledPeerTestError::Unavailable)?;
-        let context = state
-            .controlled_test
-            .as_ref()
-            .ok_or(ControlledPeerTestError::NoControlledTest)?;
-        let alice_to_charlie = match context.role {
+        let (role, nonce) = {
+            let context = state
+                .controlled_test
+                .as_ref()
+                .ok_or(ControlledPeerTestError::NoControlledTest)?;
+            (context.role, context.nonce)
+        };
+        let alice_to_charlie = match role {
             PeerTestRole::Alice => true,
             PeerTestRole::Charlie => false,
             PeerTestRole::Bob => return Err(ControlledPeerTestError::WrongTransport),
         };
-        let (dest, src) = peer_test_conn_ids(context.nonce, alice_to_charlie);
+        let (dest, src) = peer_test_conn_ids(nonce, alice_to_charlie);
+        let message = block.message();
         let packet_number =
             random_u32_nonzero().map_err(|_| ControlledPeerTestError::ResourceDenied)?;
-        let datagram =
-            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
+        // Msg 6's outer Address block names Charlie's destination; Msgs
+        // 5/7 use the block's own endpoint (Msg 7's is the observed
+        // source for a fresh body).
+        let datagram = if message == 6 {
+            let address = Ssu2Endpoint::from_socket_addr(target)
                 .map_err(|_| ControlledPeerTestError::InvalidTarget)?;
+            build_out_of_session_peer_test_to(
+                receiver_intro,
+                address,
+                src,
+                dest,
+                packet_number,
+                block,
+            )
+        } else {
+            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
+        }
+        .map_err(|_| ControlledPeerTestError::InvalidTarget)?;
         if !stage_one_locked(
             &mut state,
             &self.shared.config.limits,
@@ -4623,6 +4642,9 @@ impl Ssu2RuntimeService {
             target,
         ) {
             return Err(ControlledPeerTestError::ResourceDenied);
+        }
+        if message == 6 {
+            let _ = self.shared.peer_relay.note_msg6_sent(nonce, self.now_ms());
         }
         self.shared.notify.notify_one();
         Ok(())
@@ -4946,6 +4968,7 @@ impl Ssu2RuntimeService {
         &self,
         state: &mut ServiceState,
         source: SocketAddr,
+        address: Option<Ssu2Endpoint>,
         block: &PeerTestBlock,
         now_secs: u64,
         now_ms: u64,
@@ -4996,12 +5019,14 @@ impl Ssu2RuntimeService {
         } else {
             Some(&alice_hash)
         };
-        match self.shared.peer_relay.on_peer_test(
+        let observed = if block.message() == 7 { address } else { None };
+        match self.shared.peer_relay.on_peer_test_observed(
             block,
             &sender_hash,
             sender_endpoint,
             &bob_hash,
             alice_hash_for_block,
+            observed,
             now_secs,
             now_ms,
         ) {
@@ -8571,6 +8596,7 @@ impl Ssu2RuntimeService {
                             state,
                             PeerTestIngressKind::InSession { link_id, peer },
                             source,
+                            None,
                             block,
                         );
                     } else {
@@ -8989,19 +9015,22 @@ impl Ssu2RuntimeService {
                 return batch;
             }
             let mut peer_probe = bytes.to_vec();
-            if let Ok((_, block)) =
-                parse_out_of_session_peer_test(&mut peer_probe, &self.shared.local_intro)
+            if let Ok(parsed) =
+                parse_out_of_session_peer_test_datagram(&mut peer_probe, &self.shared.local_intro)
             {
+                let address = parsed.address();
+                let block = parsed.block().clone();
                 if self.shared.config.peer_test {
                     self.push_inbound_peer_test(
                         &mut state,
                         PeerTestIngressKind::OutOfSession,
                         source,
+                        address,
                         block,
                     );
                 } else {
                     self.ingest_controlled_out_of_session(
-                        &mut state, source, &block, now_secs, now_ms,
+                        &mut state, source, address, &block, now_secs, now_ms,
                     );
                 }
                 return batch;
@@ -9556,6 +9585,11 @@ pub struct Ssu2InboundPeerTest {
     /// helper has to report back: Charlie answers with this, never with the
     /// endpoint Alice claimed.
     pub source: SocketAddr,
+    /// The outer Address block endpoint, when the carrier supplied one.
+    ///
+    /// For Msg 6 this names Charlie's destination; for Msg 7 it is
+    /// Alice's observed source endpoint and is authoritative.
+    pub address: Option<Ssu2Endpoint>,
     /// The authenticated block.
     pub block: PeerTestBlock,
 }
@@ -9786,6 +9820,7 @@ impl Ssu2RuntimeService {
         alice_hash_for_3_4: Option<&[u8; 32]>,
         signer: &SigningPublicKey,
         signature: &[u8],
+        observed: Option<Ssu2Endpoint>,
         now_secs: u64,
     ) -> Result<Option<PeerTestOutcome>, ProductionPeerTestError> {
         if !self.shared.config.peer_test {
@@ -9814,6 +9849,7 @@ impl Ssu2RuntimeService {
             alice_hash_for_3_4,
             signer,
             signature,
+            observed,
             now_secs,
             now_ms,
         ) {
@@ -9960,13 +9996,30 @@ impl Ssu2RuntimeService {
             return Err(ProductionPeerTestError::WrongTransport);
         }
         let message = block.message();
+        let nonce = block.nonce();
         let alice_to_charlie = message == 6;
         let (dest, src) = i2pr_transport_ssu2::peer_test_conn_ids(block.nonce(), alice_to_charlie);
         let packet_number =
             random_u32_nonzero().map_err(|_| ProductionPeerTestError::ResourceDenied)?;
-        let datagram =
-            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
+        // Msg 6's outer Address block names Charlie's destination; into
+        // the runtime call that is the send target. Msgs 5/7 use the
+        // block endpoint (Msg 7's fresh body carries the observed
+        // source endpoint).
+        let datagram = if message == 6 {
+            let address = Ssu2Endpoint::from_socket_addr(target)
                 .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
+            build_out_of_session_peer_test_to(
+                receiver_intro,
+                address,
+                src,
+                dest,
+                packet_number,
+                block,
+            )
+        } else {
+            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
+        }
+        .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
         if !stage_peer_test_locked(
             &mut state,
             &self.shared.config.limits,
@@ -9976,6 +10029,9 @@ impl Ssu2RuntimeService {
             message,
         ) {
             return Err(ProductionPeerTestError::ResourceDenied);
+        }
+        if message == 6 {
+            let _ = self.shared.peer_relay.note_msg6_sent(nonce, self.now_ms());
         }
         self.shared.notify.notify_one();
         Ok(())
@@ -10098,6 +10154,7 @@ impl Ssu2RuntimeService {
         state: &mut ServiceState,
         ingress: PeerTestIngressKind,
         source: SocketAddr,
+        address: Option<Ssu2Endpoint>,
         block: PeerTestBlock,
     ) {
         if state.peer_test_inbox.len() >= i2pr_transport_ssu2::MAX_PEER_TESTS_GLOBAL {
@@ -10110,6 +10167,7 @@ impl Ssu2RuntimeService {
         state.peer_test_inbox.push_back(Ssu2InboundPeerTest {
             ingress,
             source,
+            address,
             block,
         });
     }
@@ -13255,10 +13313,11 @@ mod tests {
         let snapshot = service.snapshot();
         assert_eq!(snapshot.peer_test_send_failures, 1);
         assert_eq!(snapshot.datagrams_sent, 0);
-        let state = service.shared.state.lock().expect("state");
-        assert!(state.staged_v4.is_empty());
-        assert_eq!(state.staged_bytes, 0);
-        drop(state);
+        {
+            let state = service.shared.state.lock().expect("state");
+            assert!(state.staged_v4.is_empty());
+            assert_eq!(state.staged_bytes, 0);
+        }
 
         // A non-peer-test datagram whose send fails is not counted.
         {

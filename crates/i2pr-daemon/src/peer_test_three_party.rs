@@ -42,11 +42,11 @@
 //! router can help a test it cannot itself attest.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 
 use i2pr_crypto::RouterIdentityBundle;
-use i2pr_netdb::RouterHash;
+use i2pr_netdb::{RouterHash, published_version_of, tunnel_peer_eligibility};
 use i2pr_proto::SigningPublicKey;
 use i2pr_runtime::{
     CancellationToken, IntroKey, MAX_PEER_TESTS_GLOBAL, PEER_TEST_TIMEOUT_MS, PeerTestBlock,
@@ -80,6 +80,13 @@ pub const THREE_PARTY_MAX_LIVE: usize = MAX_PEER_TESTS_GLOBAL;
 /// The maximum peer signer keys this driver caches, matching the runtime's own
 /// signer registry bound.
 pub const THREE_PARTY_MAX_SIGNERS: usize = 128;
+
+/// The stock delay before Alice sends Msg 6 after an accepted Msg 4.
+///
+/// Java waits five seconds before sending Msg 6 when no Msg 5 has arrived;
+/// an accepted Msg 5 cancels the delay and sends Msg 6 immediately. This is a
+/// driver constant on the existing tick, not a new timer.
+pub const THREE_PARTY_MSG6_DELAY_MS: u64 = 5_000;
 
 /// Privacy-safe counters (counts only: no peer, hash, nonce, endpoint or key).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -137,6 +144,21 @@ pub struct ThreePartyCounters {
     pub refused_charlie_target: u64,
     /// Out-of-session Msg 6 sends refused by the runtime.
     pub refused_charlie_send: u64,
+    /// Helper candidates skipped because B, version, family or closeness
+    /// did not pass the stock eligibility rule.
+    pub refused_helper_ineligible: u64,
+    /// Out-of-session Msg 5 sends refused by the runtime.
+    pub refused_msg5_send: u64,
+    /// Out-of-session Msg 7 sends refused by the runtime.
+    pub refused_msg7_send: u64,
+    /// Observed or claimed endpoints refused by the local endpoint policy.
+    pub refused_observation_endpoint: u64,
+    /// Msg 5 answers retained before the signed Msg 4 bound a helper.
+    pub pending_msg5_stored: u64,
+    /// Delayed Msg 6 sends accepted after the stock five-second wait.
+    pub delayed_msg6_sends: u64,
+    /// Msg 5 answers discarded after Msg 6 was sent.
+    pub ignored_msg5_after_msg6: u64,
 }
 
 /// One exchange this driver is tracking.
@@ -144,7 +166,7 @@ pub struct ThreePartyCounters {
 /// No `Debug`: this names three peers, a nonce and an endpoint, and a derived
 /// `Debug` is one stray `{:?}` away from putting all of that in a log. The
 /// driver's own `Debug` reports the length instead.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LiveTest {
     role: PeerTestRole,
     nonce: u32,
@@ -156,7 +178,17 @@ struct LiveTest {
     /// The endpoint under test. The address Alice submitted in the Alice
     /// role; the endpoint Alice advertised, otherwise.
     alice_endpoint: Ssu2Endpoint,
-    timestamp: u32,
+    /// Charlie's validated destination and introduction key, bound when
+    /// Alice accepts the signed Msg 4. Msg 6 is addressed here.
+    charlie_target: Option<(SocketAddr, IntroKey)>,
+    /// One stock Msg 5 retained before Msg 4 binds the helper.
+    pending_msg5: Option<(PeerTestBlock, Ssu2Endpoint)>,
+    /// When the delayed stock Msg 6 becomes due, in milliseconds.
+    msg6_due_ms: Option<u64>,
+    /// Whether Alice's accepted Msg 6 send has been observed.
+    msg6_sent: bool,
+    /// Whether an accepted Msg 5 has already corroborated this exchange.
+    msg5_seen: bool,
 }
 
 /// One Msg 4 held while its named Charlie is resolved.
@@ -164,6 +196,16 @@ struct LiveTest {
 /// No `Debug`: the stored block names a peer and an endpoint, and a derived
 /// `Debug` is one stray `{:?}` away from putting both in a log. The driver's
 /// own `Debug` reports the pending count only.
+/// What the runtime decided about one Msg 5.
+enum Msg5Outcome {
+    /// Msg 5 was accepted; Msg 6 may be sent.
+    Accepted,
+    /// Msg 5 produced a terminal outcome and the exchange was released.
+    Terminal,
+    /// Msg 5 was refused; the exchange remains until timeout.
+    Refused,
+}
+
 #[derive(Clone)]
 struct PendingCharlie {
     /// The Charlie the signed Msg 4 named.
@@ -296,6 +338,7 @@ impl ThreePartyPeerTest {
     ///
     /// The method never awaits and never blocks: it starts at most one exchange
     /// and refuses with a counted reason when the network cannot run one.
+    #[allow(clippy::too_many_arguments)]
     pub fn drive(
         &mut self,
         bundle: &RouterIdentityBundle,
@@ -313,6 +356,7 @@ impl ThreePartyPeerTest {
     }
 
     /// One attempt, before the counters cell is refreshed.
+    #[allow(clippy::too_many_arguments)]
     fn drive_once(
         &mut self,
         bundle: &RouterIdentityBundle,
@@ -419,7 +463,11 @@ impl ThreePartyPeerTest {
                 bob_hash,
                 charlie_hash: None,
                 alice_endpoint,
-                timestamp,
+                charlie_target: None,
+                pending_msg5: None,
+                msg6_due_ms: None,
+                msg6_sent: false,
+                msg5_seen: false,
             },
         );
         // Alice knows only Bob: Charlie's key arrives with the signed
@@ -458,6 +506,7 @@ impl ThreePartyPeerTest {
         now_ms: u64,
     ) {
         if self.pending_charlie.is_empty() {
+            self.process_delayed_msg6(service, now_secs, now_ms);
             return;
         }
         let nonces: Vec<u32> = self.pending_charlie.keys().copied().collect();
@@ -481,7 +530,7 @@ impl ThreePartyPeerTest {
                 );
                 continue;
             }
-            let Some(entry) = self.live.get(&nonce).copied() else {
+            let Some(entry) = self.live.get(&nonce).cloned() else {
                 // The live exchange is gone; the deferral cannot complete.
                 self.pending_charlie.remove(&nonce);
                 self.counters.refused_charlie_lookup_timeout = self
@@ -511,11 +560,57 @@ impl ThreePartyPeerTest {
                 pending.charlie_hash,
                 &charlie_key,
                 now_secs,
+                now_ms,
             );
             if completed {
                 self.pending_charlie.remove(&nonce);
                 self.counters.completed_charlie_lookups =
                     self.counters.completed_charlie_lookups.saturating_add(1);
+            }
+        }
+        self.process_delayed_msg6(service, now_secs, now_ms);
+    }
+
+    /// Sends the stock delayed Msg 6 on the existing tick.
+    ///
+    /// Java waits five seconds after an accepted Msg 4 when no Msg 5 arrived,
+    /// then sends a fresh unsigned Msg 6; an accepted Msg 5 sends it earlier
+    /// and clears the delay. A refused send is counted once and ends the
+    /// delay without claiming completion. No timer or task is added.
+    fn process_delayed_msg6(&mut self, service: &Ssu2RuntimeService, now_secs: u64, now_ms: u64) {
+        let due: Vec<u32> = self
+            .live
+            .iter()
+            .filter(|(_, entry)| entry.msg6_due_ms.is_some_and(|at| now_ms >= at))
+            .map(|(nonce, _)| *nonce)
+            .collect();
+        for nonce in due {
+            let Some(entry) = self.live.get(&nonce).cloned() else {
+                continue;
+            };
+            if entry.role != PeerTestRole::Alice || entry.msg6_sent {
+                continue;
+            }
+            if let Some(live) = self.live.get_mut(&nonce) {
+                live.msg6_due_ms = None;
+            }
+            let Some((target, intro)) = entry.charlie_target else {
+                continue;
+            };
+            let timestamp = now_secs.min(u64::from(u32::MAX)) as u32;
+            let Some(block6) =
+                build_block(6, None, nonce, timestamp, entry.alice_endpoint, Vec::new())
+            else {
+                self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+                continue;
+            };
+            if self.send_msg6(service, target, &intro, block6)
+                && let Some(live) = self.live.get_mut(&nonce)
+            {
+                live.msg6_sent = true;
+                live.pending_msg5 = None;
+                self.counters.delayed_msg6_sends =
+                    self.counters.delayed_msg6_sends.saturating_add(1);
             }
         }
     }
@@ -648,7 +743,11 @@ impl ThreePartyPeerTest {
                             bob_hash: local_hash,
                             charlie_hash: Some(charlie_hash),
                             alice_endpoint,
-                            timestamp: block.timestamp(),
+                            charlie_target: None,
+                            pending_msg5: None,
+                            msg6_due_ms: None,
+                            msg6_sent: false,
+                            msg5_seen: false,
                         },
                     );
                 }
@@ -725,6 +824,7 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 };
+                let msg3_signature = block3.signature().to_vec();
                 if service
                     .queue_peer_test_block(PeerId::from_bytes(sender_hash), block3)
                     .is_err()
@@ -745,15 +845,29 @@ impl ThreePartyPeerTest {
                             bob_hash: sender_hash,
                             charlie_hash: Some(local_hash),
                             alice_endpoint,
-                            timestamp: block.timestamp(),
+                            charlie_target: None,
+                            pending_msg5: None,
+                            msg6_due_ms: None,
+                            msg6_sent: false,
+                            msg5_seen: false,
                         },
                     );
                 }
-                self.counters.answers = self.counters.answers.saturating_add(1);
+                if self.send_msg5_answer(
+                    service,
+                    bootstrap,
+                    &alice_hash,
+                    alice_endpoint,
+                    nonce,
+                    block.timestamp(),
+                    &msg3_signature,
+                ) {
+                    self.counters.answers = self.counters.answers.saturating_add(1);
+                }
             }
             // Charlie answers the relay.
             3 => {
-                let Some(entry) = self.live.get(&nonce).copied() else {
+                let Some(entry) = self.live.get(&nonce).cloned() else {
                     self.counters.unknown_blocks = self.counters.unknown_blocks.saturating_add(1);
                     return;
                 };
@@ -778,6 +892,7 @@ impl ThreePartyPeerTest {
                         Some(&entry.alice_hash),
                         &charlie_key,
                         block.signature(),
+                        None,
                         now_secs,
                     )
                     .is_err()
@@ -812,7 +927,7 @@ impl ThreePartyPeerTest {
             }
             // Bob relays Charlie's answer.
             4 => {
-                let Some(entry) = self.live.get(&nonce).copied() else {
+                let Some(entry) = self.live.get(&nonce).cloned() else {
                     self.counters.unknown_blocks = self.counters.unknown_blocks.saturating_add(1);
                     return;
                 };
@@ -863,6 +978,7 @@ impl ThreePartyPeerTest {
                     charlie_hash,
                     &charlie_key,
                     now_secs,
+                    now_ms,
                 );
                 if completed {
                     self.pending_charlie.remove(&nonce);
@@ -870,7 +986,7 @@ impl ThreePartyPeerTest {
             }
             // Alice asks this router, as Charlie, to observe her.
             6 => {
-                let Some(entry) = self.live.get(&nonce).copied() else {
+                let Some(entry) = self.live.get(&nonce).cloned() else {
                     self.counters.unknown_blocks = self.counters.unknown_blocks.saturating_add(1);
                     return;
                 };
@@ -891,6 +1007,7 @@ impl ThreePartyPeerTest {
                         None,
                         &alice_key,
                         block.signature(),
+                        None,
                         now_secs,
                     )
                     .is_err()
@@ -898,7 +1015,7 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
-                self.answer_observation(bundle, service, bootstrap, &entry, sender_endpoint);
+                self.answer_observation(service, bootstrap, &entry, sender_endpoint, now_secs);
             }
             _ => {
                 self.counters.refused_role = self.counters.refused_role.saturating_add(1);
@@ -918,10 +1035,13 @@ impl ThreePartyPeerTest {
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
         source: SocketAddr,
+        address: Option<Ssu2Endpoint>,
         block: &PeerTestBlock,
         now_secs: u64,
     ) {
-        self.on_out_of_session_block_once(bundle, service, bootstrap, source, block, now_secs);
+        self.on_out_of_session_block_once(
+            bundle, service, bootstrap, source, address, block, now_secs,
+        );
         self.publish_counters();
     }
 
@@ -933,14 +1053,16 @@ impl ThreePartyPeerTest {
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
         source: SocketAddr,
+        address: Option<Ssu2Endpoint>,
         block: &PeerTestBlock,
         now_secs: u64,
     ) {
+        let _ = bundle;
         if !self.enabled {
             return;
         }
         let nonce = block.nonce();
-        let Some(entry) = self.live.get(&nonce).copied() else {
+        let Some(entry) = self.live.get(&nonce).cloned() else {
             self.counters.unknown_blocks = self.counters.unknown_blocks.saturating_add(1);
             return;
         };
@@ -949,8 +1071,52 @@ impl ThreePartyPeerTest {
             return;
         };
         match (entry.role, block.message()) {
-            (PeerTestRole::Alice, 5 | 7) => {
-                // Msgs 5/7 must match the Charlie the signed Msg 4 bound:
+            (PeerTestRole::Alice, 5) => {
+                // A Msg 5 after an accepted Msg 6 is discarded unread.
+                if entry.msg6_sent {
+                    self.counters.ignored_msg5_after_msg6 =
+                        self.counters.ignored_msg5_after_msg6.saturating_add(1);
+                    return;
+                }
+                // A Msg 5 before Msg 4 is one bounded pending answer;
+                // duplicates are ignored without extending the state.
+                let Some(charlie_hash) = entry.charlie_hash else {
+                    if let Some(live) = self.live.get_mut(&nonce)
+                        && live.pending_msg5.is_none()
+                    {
+                        live.pending_msg5 = Some((block.clone(), sender_endpoint));
+                        self.counters.pending_msg5_stored =
+                            self.counters.pending_msg5_stored.saturating_add(1);
+                    }
+                    return;
+                };
+                if entry.msg5_seen {
+                    return;
+                }
+                let Some(charlie_key) = self.signers.get(&charlie_hash).cloned() else {
+                    self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
+                    return;
+                };
+                if matches!(
+                    self.ingest_msg5(
+                        service,
+                        &entry,
+                        &charlie_hash,
+                        &charlie_key,
+                        block,
+                        sender_endpoint,
+                        now_secs,
+                    ),
+                    Msg5Outcome::Accepted
+                ) {
+                    // Stock Alice cancels the five-second wait and sends
+                    // Msg 6 as soon as an accepted Msg 5 arrives after
+                    // Msg 4.
+                    self.send_msg6_now(service, nonce, now_secs);
+                }
+            }
+            (PeerTestRole::Alice, 7) => {
+                // Msg 7 must match the Charlie the signed Msg 4 bound:
                 // no helper answer can match a test that never bound one.
                 let Some(charlie_hash) = entry.charlie_hash else {
                     self.counters.refused_charlie_unbound =
@@ -967,6 +1133,25 @@ impl ThreePartyPeerTest {
                     self.counters.refused_signer = self.counters.refused_signer.saturating_add(1);
                     return;
                 };
+                // The Msg 7 outer Address block is Alice's actual source
+                // endpoint as Charlie received Msg 6; it is authoritative
+                // over the body when the body is copied signed data.
+                let observed = address.unwrap_or_else(|| block.endpoint());
+                if !endpoint_allowed_for_peer_test(
+                    service,
+                    entry.alice_endpoint.family(),
+                    observed.ip(),
+                ) {
+                    self.counters.refused_observation_endpoint =
+                        self.counters.refused_observation_endpoint.saturating_add(1);
+                    tracing::info!(
+                        transition = "three_party_peer_test_refused",
+                        reason = "observation_endpoint",
+                        role = "alice",
+                        "the observed endpoint failed the local endpoint policy"
+                    );
+                    return;
+                }
                 match service.ingest_peer_test_block(
                     block,
                     &charlie_hash,
@@ -975,6 +1160,7 @@ impl ThreePartyPeerTest {
                     Some(&entry.alice_hash),
                     &charlie_key,
                     block.signature(),
+                    Some(observed),
                     now_secs,
                 ) {
                     Ok(Some(outcome)) => {
@@ -1003,6 +1189,7 @@ impl ThreePartyPeerTest {
                         None,
                         &alice_key,
                         block.signature(),
+                        None,
                         now_secs,
                     )
                     .is_err()
@@ -1010,7 +1197,7 @@ impl ThreePartyPeerTest {
                     self.counters.refused_role = self.counters.refused_role.saturating_add(1);
                     return;
                 }
-                self.answer_observation(bundle, service, bootstrap, &entry, sender_endpoint);
+                self.answer_observation(service, bootstrap, &entry, sender_endpoint, now_secs);
             }
             _ => {
                 self.counters.refused_role = self.counters.refused_role.saturating_add(1);
@@ -1018,63 +1205,191 @@ impl ThreePartyPeerTest {
         }
     }
 
-    /// Answers Alice's observation with Msgs 5 and 7.
+    /// Feeds one Msg 5 to the runtime under the bound helper.
+    #[allow(clippy::too_many_arguments)]
+    fn ingest_msg5(
+        &mut self,
+        service: &Ssu2RuntimeService,
+        entry: &LiveTest,
+        charlie_hash: &[u8; 32],
+        charlie_key: &SigningPublicKey,
+        block: &PeerTestBlock,
+        sender_endpoint: Ssu2Endpoint,
+        now_secs: u64,
+    ) -> Msg5Outcome {
+        match service.ingest_peer_test_block(
+            block,
+            charlie_hash,
+            sender_endpoint,
+            &entry.bob_hash,
+            Some(&entry.alice_hash),
+            charlie_key,
+            block.signature(),
+            None,
+            now_secs,
+        ) {
+            Ok(Some(outcome)) => {
+                self.record_outcome(outcome);
+                service.release_peer_test(entry.nonce);
+                self.live.remove(&entry.nonce);
+                Msg5Outcome::Terminal
+            }
+            Ok(None) => {
+                if let Some(live) = self.live.get_mut(&entry.nonce) {
+                    live.msg5_seen = true;
+                    live.pending_msg5 = None;
+                    live.msg6_due_ms = None;
+                }
+                Msg5Outcome::Accepted
+            }
+            Err(_) => {
+                self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+                Msg5Outcome::Refused
+            }
+        }
+    }
+
+    /// Sends a fresh unsigned Msg 6 immediately after an accepted Msg 5.
+    fn send_msg6_now(&mut self, service: &Ssu2RuntimeService, nonce: u32, now_secs: u64) -> bool {
+        let Some(entry) = self.live.get(&nonce).cloned() else {
+            return false;
+        };
+        if entry.msg6_sent {
+            return false;
+        }
+        let Some((target, intro)) = entry.charlie_target else {
+            return false;
+        };
+        let timestamp = now_secs.min(u64::from(u32::MAX)) as u32;
+        let Some(block6) = build_block(6, None, nonce, timestamp, entry.alice_endpoint, Vec::new())
+        else {
+            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+            return false;
+        };
+        if !self.send_msg6(service, target, &intro, block6) {
+            return false;
+        }
+        if let Some(live) = self.live.get_mut(&nonce) {
+            live.msg6_sent = true;
+            live.msg6_due_ms = None;
+            live.pending_msg5 = None;
+        }
+        true
+    }
+
+    /// Sends Msg 5 with Charlie's copied signed Msg 3 data on accepted Msg 2.
+    #[allow(clippy::too_many_arguments)]
+    fn send_msg5_answer(
+        &mut self,
+        service: &Ssu2RuntimeService,
+        bootstrap: Option<&Mutex<Bootstrap>>,
+        alice_hash: &[u8; 32],
+        alice_endpoint: Ssu2Endpoint,
+        nonce: u32,
+        timestamp: u32,
+        signature: &[u8],
+    ) -> bool {
+        let Some(intro) =
+            bootstrap.and_then(|store| validated_intro(store, alice_hash, alice_endpoint.family()))
+        else {
+            self.counters.refused_msg5_send = self.counters.refused_msg5_send.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "msg5_send",
+                role = "charlie",
+                "the out-of-session Msg 5 had no validated Alice introduction key"
+            );
+            return false;
+        };
+        let Some(block5) = build_block(
+            5,
+            None,
+            nonce,
+            timestamp,
+            alice_endpoint,
+            signature.to_vec(),
+        ) else {
+            self.counters.refused_msg5_send = self.counters.refused_msg5_send.saturating_add(1);
+            return false;
+        };
+        let target = SocketAddr::new(alice_endpoint.ip(), alice_endpoint.port());
+        if service
+            .send_peer_test_out_of_session(target, &intro, block5)
+            .is_err()
+        {
+            self.counters.refused_msg5_send = self.counters.refused_msg5_send.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "msg5_send",
+                role = "charlie",
+                "the out-of-session Msg 5 was refused and not sent"
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Sends the fresh unsigned Msg 7 on an accepted Msg 6.
     ///
     /// The endpoint Charlie reports is the **datagram source**, never the
     /// endpoint Alice claimed: the whole point of the third party is that it
-    /// says what it sees. Both messages carry Charlie's signature, because an
-    /// unsigned Msg 7 can never confirm.
+    /// says what it sees. Msg 7 is a fresh unsigned body sent to the observed
+    /// source using Alice's validated introduction key.
     fn answer_observation(
         &mut self,
-        bundle: &RouterIdentityBundle,
         service: &Ssu2RuntimeService,
         bootstrap: Option<&Mutex<Bootstrap>>,
         entry: &LiveTest,
         observed: Ssu2Endpoint,
+        now_secs: u64,
     ) {
-        let Some((target, intro)) = self.dialable_target(
-            service,
-            bootstrap,
-            &entry.alice_hash,
-            observed.family(),
-            "charlie",
-        ) else {
+        if !endpoint_allowed_for_peer_test(service, observed.family(), observed.ip()) {
+            self.counters.refused_observation_endpoint =
+                self.counters.refused_observation_endpoint.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "observation_endpoint",
+                role = "charlie",
+                "the observed endpoint failed the local endpoint policy"
+            );
+            return;
+        }
+        let Some(intro) = bootstrap
+            .and_then(|store| validated_intro(store, &entry.alice_hash, observed.family()))
+        else {
+            self.counters.refused_observation_endpoint =
+                self.counters.refused_observation_endpoint.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "observation_endpoint",
+                role = "charlie",
+                "the helper had no validated Alice introduction key for the observed endpoint"
+            );
             return;
         };
-        for message in [5_u8, 7_u8] {
-            let Some(signature) = sign(
-                bundle,
-                message,
-                &entry.bob_hash,
-                Some(&entry.alice_hash),
-                entry.nonce,
-                entry.timestamp,
-                observed,
-            ) else {
-                self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                return;
-            };
-            let Some(block) = build_block(
-                message,
-                None,
-                entry.nonce,
-                entry.timestamp,
-                observed,
-                signature,
-            ) else {
-                self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                return;
-            };
-            if service
-                .send_peer_test_out_of_session(target, &intro, block)
-                .is_err()
-            {
-                self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-                return;
-            }
+        let target = SocketAddr::new(observed.ip(), observed.port());
+        let timestamp = now_secs.min(u64::from(u32::MAX)) as u32;
+        let Some(block7) = build_block(7, None, entry.nonce, timestamp, observed, Vec::new())
+        else {
+            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+            return;
+        };
+        if service
+            .send_peer_test_out_of_session(target, &intro, block7)
+            .is_err()
+        {
+            self.counters.refused_msg7_send = self.counters.refused_msg7_send.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "msg7_send",
+                role = "charlie",
+                "the out-of-session Msg 7 was refused and not sent"
+            );
+            return;
         }
         self.counters.answers = self.counters.answers.saturating_add(1);
-        // Charlie's role ends here: both observations are on the wire.
+        // Charlie's role ends here: Msg 5 went on the accepted Msg 2 and
+        // Msg 7 is on the wire.
         service.release_peer_test(entry.nonce);
         self.live.remove(&entry.nonce);
     }
@@ -1144,10 +1459,11 @@ impl ThreePartyPeerTest {
     /// Completes one Msg 4 whose named Charlie's key is validated.
     ///
     /// Shared by the direct path and the deferred path. The signature is
-    /// verified under the validated key before the runtime ingests the
-    /// block; the runtime's gate, and every refusal counter, stay
-    /// unchanged. Returns `true` when the block was ingested and Msg 6 was
-    /// sent.
+    /// verified under the validated key and the helper's destination and
+    /// eligibility are resolved before the runtime ingests the block. With a
+    /// parked Msg 5, Msg 6 is sent immediately; otherwise the stock
+    /// five-second delay is scheduled on the existing tick. Returns `true`
+    /// when the Msg 4 was processed so a deferred lookup can retire.
     #[allow(clippy::too_many_arguments)]
     fn complete_msg4(
         &mut self,
@@ -1160,7 +1476,9 @@ impl ThreePartyPeerTest {
         charlie_hash: [u8; 32],
         charlie_key: &SigningPublicKey,
         now_secs: u64,
+        now_ms: u64,
     ) -> bool {
+        let _ = bundle;
         if service
             .verify_peer_test_carrier(
                 block,
@@ -1181,30 +1499,26 @@ impl ThreePartyPeerTest {
             );
             return false;
         }
-        if service
-            .ingest_peer_test_block(
-                block,
-                &entry.bob_hash,
-                sender_endpoint,
-                &entry.bob_hash,
-                Some(&entry.alice_hash),
-                charlie_key,
-                block.signature(),
-                now_secs,
-            )
-            .is_err()
-        {
-            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
+        // The endpoint under test is the declared endpoint signed in
+        // Msg 4; a bare private, loopback or not-too-close claim is refused
+        // while the router is in the public posture.
+        if !endpoint_allowed_for_peer_test(
+            service,
+            entry.alice_endpoint.family(),
+            block.endpoint().ip(),
+        ) {
+            self.counters.refused_observation_endpoint =
+                self.counters.refused_observation_endpoint.saturating_add(1);
+            tracing::info!(
+                transition = "three_party_peer_test_refused",
+                reason = "observation_endpoint",
+                role = "alice",
+                "the signed endpoint under test failed the local endpoint policy"
+            );
             return false;
         }
-        if let Some(live) = self.live.get_mut(&entry.nonce) {
-            live.charlie_hash = Some(charlie_hash);
-        }
-        if let Some(bootstrap) = bootstrap {
-            self.register_signer(service, bootstrap, charlie_hash);
-        }
         // Messages 5-7 travel out of session and are addressed to
-        // Charlie's published endpoint, never to an inferred one.
+        // Charlie's validated published endpoint, never to an inferred one.
         let Some((target, intro)) = self.dialable_target(
             service,
             bootstrap,
@@ -1214,30 +1528,68 @@ impl ThreePartyPeerTest {
         ) else {
             return false;
         };
-        let Some(signature) = sign(
-            bundle,
-            6,
-            &entry.bob_hash,
-            None,
-            entry.nonce,
-            block.timestamp(),
-            entry.alice_endpoint,
-        ) else {
+        if service
+            .ingest_peer_test_block(
+                block,
+                &entry.bob_hash,
+                sender_endpoint,
+                &entry.bob_hash,
+                Some(&entry.alice_hash),
+                charlie_key,
+                block.signature(),
+                None,
+                now_secs,
+            )
+            .is_err()
+        {
             self.counters.refused_role = self.counters.refused_role.saturating_add(1);
             return false;
-        };
-        let Some(block6) = build_block(
-            6,
-            None,
-            entry.nonce,
-            block.timestamp(),
-            entry.alice_endpoint,
-            signature,
-        ) else {
-            self.counters.refused_role = self.counters.refused_role.saturating_add(1);
-            return false;
-        };
-        self.send_msg6(service, target, &intro, block6)
+        }
+        if let Some(live) = self.live.get_mut(&entry.nonce) {
+            live.charlie_hash = Some(charlie_hash);
+            live.charlie_target = Some((target, intro));
+        }
+        if let Some(bootstrap) = bootstrap {
+            self.register_signer(service, bootstrap, charlie_hash);
+        }
+        let pending = self
+            .live
+            .get(&entry.nonce)
+            .and_then(|live| live.pending_msg5.clone());
+        if let Some((pending_block, pending_endpoint)) = pending {
+            if let Some(live) = self.live.get_mut(&entry.nonce) {
+                live.pending_msg5 = None;
+            }
+            match self.ingest_msg5(
+                service,
+                &entry,
+                &charlie_hash,
+                charlie_key,
+                &pending_block,
+                pending_endpoint,
+                now_secs,
+            ) {
+                Msg5Outcome::Accepted => {
+                    self.send_msg6_now(service, entry.nonce, now_secs);
+                }
+                Msg5Outcome::Terminal => {}
+                Msg5Outcome::Refused => {
+                    // A refused parked answer is not corroboration: the
+                    // stock five-second wait still applies once Msg 4
+                    // exists.
+                    if let Some(live) = self.live.get_mut(&entry.nonce)
+                        && !live.msg6_sent
+                    {
+                        live.msg6_due_ms = Some(now_ms.saturating_add(THREE_PARTY_MSG6_DELAY_MS));
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some(live) = self.live.get_mut(&entry.nonce) {
+            live.msg6_due_ms = Some(now_ms.saturating_add(THREE_PARTY_MSG6_DELAY_MS));
+        }
+        true
     }
 
     /// Counts one typed target-selection refusal without naming a peer.
@@ -1365,6 +1717,8 @@ impl ThreePartyPeerTest {
             if resolve_target(service, Some(bootstrap), &charlie, family).is_some() {
                 return Some(charlie);
             }
+            self.counters.refused_helper_ineligible =
+                self.counters.refused_helper_ineligible.saturating_add(1);
         }
         None
     }
@@ -1443,13 +1797,18 @@ fn resolve_target(
     // The runtime call happens before the NetDB lock: the runtime knows
     // nothing about the NetDB, and a lock held across it would make the two
     // orderings a deadlock waiting to happen.
-    if service.bound_peer_test_endpoint(family).is_none() {
-        return None;
-    }
+    let local_ip = service.bound_peer_test_endpoint(family)?.ip();
     // The NetDB lock is held only for the lookup, never across a runtime
     // call.
     let bootstrap = bootstrap?.lock().ok()?;
     let record = bootstrap.store().get(&RouterHash::from_bytes(*peer_hash))?;
+    // Stock helper eligibility: a known validated record at or above the
+    // 0.9.62 peer-test version floor. Java picks a peer by B, version and
+    // family; i2pd additionally requires reachability. i2pr keeps no public
+    // routability predicate and applies its local endpoint posture below.
+    if !tunnel_peer_eligibility(published_version_of(record)).is_eligible() {
+        return None;
+    }
     for address in record.router_info().addresses() {
         if address.transport_style() != "SSU2" {
             continue;
@@ -1460,11 +1819,17 @@ fn resolve_target(
         if parsed.family() != Some(family) {
             continue;
         }
+        if !parsed.capabilities().supports_peer_test() {
+            continue;
+        }
         let (Some(host), Some(port), Some(intro)) =
             (parsed.host(), parsed.port(), parsed.intro_key())
         else {
             continue;
         };
+        if !peer_test_endpoint_allowed(local_ip, host) {
+            continue;
+        }
         // The address carries the published intro key bytes; the
         // out-of-session codec takes the crypto wrapper, which is a different
         // newtype over the same 32 bytes.
@@ -1474,6 +1839,58 @@ fn resolve_target(
         ));
     }
     None
+}
+
+/// Whether an observed or claimed endpoint passes the local endpoint policy.
+///
+/// The public posture refuses private, loopback, unspecified, multicast and
+/// too-close endpoints, matching Java's `isTooClose` without claiming a
+/// public-routability predicate. A loopback or private bind is the explicit
+/// local-lab posture and admits loopback/private observations so the
+/// deterministic loopback lanes exercise the stock wire shape.
+fn endpoint_allowed_for_peer_test(
+    service: &Ssu2RuntimeService,
+    family: AddressFamily,
+    remote: IpAddr,
+) -> bool {
+    let Some(local) = service.bound_peer_test_endpoint(family) else {
+        return false;
+    };
+    peer_test_endpoint_allowed(local.ip(), remote)
+}
+
+fn peer_test_endpoint_allowed(local: IpAddr, remote: IpAddr) -> bool {
+    if remote.is_unspecified() || remote.is_multicast() || local.is_ipv4() != remote.is_ipv4() {
+        return false;
+    }
+    if local_or_private_ip(local) {
+        return true;
+    }
+    if local_or_private_ip(remote) {
+        return false;
+    }
+    !too_close(local, remote)
+}
+
+fn local_or_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Java's `UDPTransport.isTooClose`: same first two IPv4 octets or same
+/// first four IPv6 octets as the local address.
+fn too_close(local: IpAddr, remote: IpAddr) -> bool {
+    match (local, remote) {
+        (IpAddr::V4(left), IpAddr::V4(right)) => left.octets()[..2] == right.octets()[..2],
+        (IpAddr::V6(left), IpAddr::V6(right)) => left.octets()[..4] == right.octets()[..4],
+        _ => false,
+    }
 }
 
 /// Resolves one peer's signing key from its validated record.
@@ -1486,6 +1903,34 @@ fn validated_signer(
     let bootstrap = bootstrap.lock().ok()?;
     let record = bootstrap.store().get(&RouterHash::from_bytes(*peer_hash))?;
     Some(record.router_info().router_identity().signing_key().clone())
+}
+
+/// Resolves one peer's introduction key from its validated record for a
+/// bound peer-test address family. Used for the tester, who is not a helper
+/// and therefore needs no B/version eligibility.
+fn validated_intro(
+    bootstrap: &Mutex<Bootstrap>,
+    peer_hash: &[u8; 32],
+    family: AddressFamily,
+) -> Option<IntroKey> {
+    let bootstrap = bootstrap.lock().ok()?;
+    let record = bootstrap.store().get(&RouterHash::from_bytes(*peer_hash))?;
+    for address in record.router_info().addresses() {
+        if address.transport_style() != "SSU2" {
+            continue;
+        }
+        let Ok(parsed) = Ssu2RouterAddress::parse(address) else {
+            continue;
+        };
+        if parsed.family() != Some(family) {
+            continue;
+        }
+        let Some(intro) = parsed.intro_key() else {
+            continue;
+        };
+        return Some(IntroKey::new(*intro.as_bytes()));
+    }
+    None
 }
 
 /// Builds one peer-test block with a zero status code.
@@ -1876,6 +2321,7 @@ mod tests {
                 ("v", "2"),
                 ("s", static_b64),
                 ("i", intro_b64),
+                ("caps", "B"),
             ],
         )
     }
@@ -1907,7 +2353,8 @@ mod tests {
                 Date::from_millis(now_ms),
                 addresses,
                 Vec::new(),
-                Mapping::empty(),
+                Mapping::from_entries(vec![("router.version".to_string(), "0.9.62".to_string())])
+                    .expect("options"),
             )
             .expect("sign router info");
         ValidatedRouterInfo::from_router_info(
@@ -2156,7 +2603,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refused_completed_send_keeps_the_pending_lookup() {
+    async fn refused_delayed_msg6_send_is_counted_and_never_confirmed() {
         let alice = test_bundle();
         let charlie = test_bundle_with_seed(0x61A);
         let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
@@ -2213,7 +2660,11 @@ mod tests {
                 bob_hash,
                 charlie_hash: None,
                 alice_endpoint,
-                timestamp,
+                charlie_target: None,
+                pending_msg5: None,
+                msg6_due_ms: None,
+                msg6_sent: false,
+                msg5_seen: false,
             },
         );
         driver.pending_charlie.insert(
@@ -2228,9 +2679,28 @@ mod tests {
         let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_001)])]);
         driver.process_pending_charlie(&alice, &service, Some(&bootstrap), now_secs, NOW_MS);
         let counters = driver.counters();
-        assert_eq!(driver.pending_charlie.len(), 1);
+        assert!(driver.pending_charlie.is_empty());
+        assert_eq!(counters.completed_charlie_lookups, 1);
+        assert_eq!(
+            counters.refused_charlie_send, 0,
+            "Msg 6 waits for the stock delay"
+        );
+        assert_eq!(counters.delayed_msg6_sends, 0);
+        assert_eq!(counters.confirmed, 0);
+        // The stock five-second delay elapses on the existing tick: the
+        // fresh unsigned Msg 6 is attempted once and its refused staging is
+        // counted without resolving.
+        driver.process_pending_charlie(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            now_secs,
+            NOW_MS + THREE_PARTY_MSG6_DELAY_MS,
+        );
+        let counters = driver.counters();
         assert_eq!(counters.refused_charlie_send, 1);
-        assert_eq!(counters.completed_charlie_lookups, 0);
+        assert_eq!(counters.delayed_msg6_sends, 0);
+        assert_eq!(counters.completed_charlie_lookups, 1);
         assert_eq!(counters.refused_charlie_target, 0);
         assert_eq!(counters.refused_charlie_signature, 0);
         assert_eq!(counters.refused_role, 0);
@@ -2238,6 +2708,800 @@ mod tests {
         let snapshot = service.snapshot();
         assert_eq!(snapshot.staging_drops, 1);
         assert_eq!(snapshot.datagrams_sent, 0);
+        shutdown_bound_service(service, scope).await;
+    }
+
+    fn ssu2_address_options(
+        host: &str,
+        port: u16,
+        static_b64: &str,
+        intro_b64: &str,
+        caps: Option<&str>,
+    ) -> RouterAddress {
+        let port = port.to_string();
+        let mut entries: Vec<(&str, &str)> = vec![
+            ("host", host),
+            ("port", &port),
+            ("v", "2"),
+            ("s", static_b64),
+            ("i", intro_b64),
+        ];
+        if let Some(caps) = caps {
+            entries.push(("caps", caps));
+        }
+        router_address("SSU2", &entries)
+    }
+
+    fn make_ssu2_record(
+        bundle: &RouterIdentityBundle,
+        host: &str,
+        port: u16,
+        caps: Option<&str>,
+        version: Option<&str>,
+    ) -> ValidatedRouterInfo {
+        let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static key");
+        let static_b64 = i2p_b64_encode(&static_key.public_bytes());
+        let intro_b64 = i2p_b64_encode(&[0x5A_u8; 32]);
+        let address = ssu2_address_options(host, port, &static_b64, &intro_b64, caps);
+        let now_ms = wall_ms();
+        let options = match version {
+            Some(version) => {
+                Mapping::from_entries(vec![("router.version".to_string(), version.to_string())])
+                    .expect("options")
+            }
+            None => Mapping::from_entries(Vec::<(String, String)>::new()).expect("options"),
+        };
+        let info = bundle
+            .sign_router_info(
+                Date::from_millis(now_ms),
+                vec![address],
+                Vec::new(),
+                options,
+            )
+            .expect("sign router info");
+        ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(now_ms)),
+        )
+        .expect("validated record")
+    }
+
+    fn charlie_signed_data(
+        charlie: &RouterIdentityBundle,
+        bob_hash: &[u8; 32],
+        alice_hash: &[u8; 32],
+        nonce: u32,
+        timestamp: u32,
+        endpoint: Ssu2Endpoint,
+    ) -> Vec<u8> {
+        sign(
+            charlie,
+            3,
+            bob_hash,
+            Some(alice_hash),
+            nonce,
+            timestamp,
+            endpoint,
+        )
+        .expect("charlie signature")
+    }
+
+    fn insert_alice_live(
+        driver: &mut ThreePartyPeerTest,
+        nonce: u32,
+        alice_hash: [u8; 32],
+        bob_hash: [u8; 32],
+        alice_endpoint: Ssu2Endpoint,
+    ) {
+        driver.live.insert(
+            nonce,
+            LiveTest {
+                role: PeerTestRole::Alice,
+                nonce,
+                alice_hash,
+                bob_hash,
+                charlie_hash: None,
+                alice_endpoint,
+                charlie_target: None,
+                pending_msg5: None,
+                msg6_due_ms: None,
+                msg6_sent: false,
+                msg5_seen: false,
+            },
+        );
+    }
+
+    fn msg4_from_charlie(
+        charlie: &RouterIdentityBundle,
+        charlie_hash: [u8; 32],
+        bob_hash: &[u8; 32],
+        alice_hash: &[u8; 32],
+        nonce: u32,
+        timestamp: u32,
+        endpoint: Ssu2Endpoint,
+    ) -> PeerTestBlock {
+        let signature =
+            charlie_signed_data(charlie, bob_hash, alice_hash, nonce, timestamp, endpoint);
+        build_block(4, Some(charlie_hash), nonce, timestamp, endpoint, signature).expect("msg4")
+    }
+
+    fn msg5_from_charlie(
+        _charlie: &RouterIdentityBundle,
+        _bob_hash: &[u8; 32],
+        _alice_hash: &[u8; 32],
+        nonce: u32,
+        timestamp: u32,
+        endpoint: Ssu2Endpoint,
+        signature: Vec<u8>,
+    ) -> PeerTestBlock {
+        build_block(5, None, nonce, timestamp, endpoint, signature).expect("msg5")
+    }
+
+    fn unsigned_msg7(nonce: u32, timestamp: u32, endpoint: Ssu2Endpoint) -> PeerTestBlock {
+        build_block(7, None, nonce, timestamp, endpoint, Vec::new()).expect("msg7")
+    }
+
+    #[tokio::test]
+    async fn pending_msg5_before_msg4_is_stored_once_and_sends_msg6_immediately() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x71B);
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bob_hash = [0x0B_u8; 32];
+        let nonce = 0x613_0101;
+        let timestamp = 1_700_000_000;
+        let now_secs = u64::from(timestamp);
+        let source: SocketAddr = "127.0.0.1:43011".parse().expect("charlie source");
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        service
+            .start_peer_test(
+                nonce,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            )
+            .expect("start alice");
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_011)])]);
+        let charlie_key = validated_signer(&bootstrap, &charlie_hash).expect("charlie key");
+        let mut driver = ThreePartyPeerTest::new(true);
+        driver.register_signer(&service, &bootstrap, charlie_hash);
+        insert_alice_live(&mut driver, nonce, alice_hash, bob_hash, alice_endpoint);
+        let signature = charlie_signed_data(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let first = msg5_from_charlie(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+            signature.clone(),
+        );
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            None,
+            &first,
+            now_secs,
+        );
+        assert_eq!(driver.counters().pending_msg5_stored, 1);
+        assert_eq!(
+            driver
+                .live
+                .get(&nonce)
+                .and_then(|live| live.pending_msg5.as_ref())
+                .map(|(block, _)| block.timestamp()),
+            Some(timestamp)
+        );
+        // A duplicate before Msg 4 is ignored without replacing the one
+        // bounded entry.
+        let duplicate = msg5_from_charlie(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp + 1,
+            alice_endpoint,
+            signature,
+        );
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            None,
+            &duplicate,
+            u64::from(timestamp + 1),
+        );
+        assert_eq!(driver.counters().pending_msg5_stored, 1);
+        assert_eq!(
+            driver
+                .live
+                .get(&nonce)
+                .and_then(|live| live.pending_msg5.as_ref())
+                .map(|(block, _)| block.timestamp()),
+            Some(timestamp)
+        );
+        let entry = driver.live.get(&nonce).cloned().expect("alice live");
+        let block4 = msg4_from_charlie(
+            &charlie,
+            charlie_hash,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let bob_endpoint =
+            Ssu2Endpoint::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 43_012).expect("bob endpoint");
+        assert!(driver.complete_msg4(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            entry,
+            bob_endpoint,
+            &block4,
+            charlie_hash,
+            &charlie_key,
+            now_secs,
+            NOW_MS,
+        ));
+        let live = driver.live.get(&nonce).expect("alice still live");
+        assert!(live.msg6_sent, "an accepted parked Msg 5 sends Msg 6 now");
+        assert!(live.msg5_seen);
+        assert!(live.pending_msg5.is_none());
+        assert_eq!(driver.counters().delayed_msg6_sends, 0);
+        assert_eq!(driver.counters().refused_charlie_send, 0);
+        // A Msg 5 after the accepted Msg 6 is discarded unread.
+        let late_signature = charlie_signed_data(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let late = msg5_from_charlie(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+            late_signature,
+        );
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            None,
+            &late,
+            now_secs,
+        );
+        assert_eq!(driver.counters().ignored_msg5_after_msg6, 1);
+        assert_eq!(driver.counters().confirmed, 0);
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[tokio::test]
+    async fn accepted_msg4_without_msg5_waits_then_sends_and_unsigned_msg7_is_ambiguous() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x71C);
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bob_hash = [0x0C_u8; 32];
+        let nonce = 0x613_0102;
+        let timestamp = 1_700_000_100;
+        let now_secs = u64::from(timestamp);
+        let source: SocketAddr = "127.0.0.1:43013".parse().expect("charlie source");
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        service
+            .start_peer_test(
+                nonce,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            )
+            .expect("start alice");
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_013)])]);
+        let charlie_key = validated_signer(&bootstrap, &charlie_hash).expect("charlie key");
+        let mut driver = ThreePartyPeerTest::new(true);
+        driver.register_signer(&service, &bootstrap, charlie_hash);
+        insert_alice_live(&mut driver, nonce, alice_hash, bob_hash, alice_endpoint);
+        let entry = driver.live.get(&nonce).cloned().expect("alice live");
+        let block4 = msg4_from_charlie(
+            &charlie,
+            charlie_hash,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let bob_endpoint =
+            Ssu2Endpoint::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 43_014).expect("bob endpoint");
+        assert!(driver.complete_msg4(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            entry,
+            bob_endpoint,
+            &block4,
+            charlie_hash,
+            &charlie_key,
+            now_secs,
+            NOW_MS,
+        ));
+        assert_eq!(
+            driver.live.get(&nonce).and_then(|live| live.msg6_due_ms),
+            Some(NOW_MS + THREE_PARTY_MSG6_DELAY_MS)
+        );
+        assert!(!driver.live.get(&nonce).expect("live").msg6_sent);
+        driver.process_delayed_msg6(&service, now_secs, NOW_MS + THREE_PARTY_MSG6_DELAY_MS - 1);
+        assert!(!driver.live.get(&nonce).expect("live").msg6_sent);
+        driver.process_delayed_msg6(&service, now_secs, NOW_MS + THREE_PARTY_MSG6_DELAY_MS);
+        assert!(driver.live.get(&nonce).expect("live").msg6_sent);
+        assert_eq!(driver.counters().delayed_msg6_sends, 1);
+        assert_eq!(driver.counters().confirmed, 0);
+        // Msg 7 after Msg 6 with no Msg 5: the stock 4 y, 5 n, 7 y row is
+        // conservatively Inconclusive and never grants R.
+        let msg7 = unsigned_msg7(nonce, timestamp, alice_endpoint);
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            Some(alice_endpoint),
+            &msg7,
+            now_secs,
+        );
+        let counters = driver.counters();
+        assert_eq!(counters.inconclusive, 1);
+        assert_eq!(counters.confirmed, 0);
+        assert!(driver.live.is_empty());
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[tokio::test]
+    async fn msg7_before_msg6_is_refused_and_endpoint_mismatch_is_contradicted() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x71D);
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bob_hash = [0x0D_u8; 32];
+        let nonce = 0x613_0103;
+        let timestamp = 1_700_000_200;
+        let now_secs = u64::from(timestamp);
+        let source: SocketAddr = "127.0.0.1:43015".parse().expect("charlie source");
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        service
+            .start_peer_test(
+                nonce,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            )
+            .expect("start alice");
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_015)])]);
+        let charlie_key = validated_signer(&bootstrap, &charlie_hash).expect("charlie key");
+        let mut driver = ThreePartyPeerTest::new(true);
+        driver.register_signer(&service, &bootstrap, charlie_hash);
+        insert_alice_live(&mut driver, nonce, alice_hash, bob_hash, alice_endpoint);
+        let entry = driver.live.get(&nonce).cloned().expect("alice live");
+        let block4 = msg4_from_charlie(
+            &charlie,
+            charlie_hash,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let bob_endpoint =
+            Ssu2Endpoint::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 43_016).expect("bob endpoint");
+        assert!(driver.complete_msg4(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            entry,
+            bob_endpoint,
+            &block4,
+            charlie_hash,
+            &charlie_key,
+            now_secs,
+            NOW_MS,
+        ));
+        let before_send = unsigned_msg7(nonce, timestamp, alice_endpoint);
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            Some(alice_endpoint),
+            &before_send,
+            now_secs,
+        );
+        assert_eq!(driver.counters().refused_role, 1);
+        assert_eq!(driver.counters().confirmed, 0);
+        assert!(driver.live.contains_key(&nonce));
+        driver.process_delayed_msg6(&service, now_secs, NOW_MS + THREE_PARTY_MSG6_DELAY_MS);
+        assert!(driver.live.get(&nonce).expect("live").msg6_sent);
+        let actual = Ssu2Endpoint::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            if alice_endpoint.port() == u16::MAX {
+                1
+            } else {
+                alice_endpoint.port() + 1
+            },
+        )
+        .expect("actual endpoint");
+        let mismatch = unsigned_msg7(nonce, timestamp, alice_endpoint);
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            Some(actual),
+            &mismatch,
+            now_secs,
+        );
+        let counters = driver.counters();
+        assert_eq!(counters.contradicted, 1);
+        assert_eq!(counters.confirmed, 0);
+        assert!(driver.live.is_empty());
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[tokio::test]
+    async fn refused_parked_msg5_still_schedules_the_stock_delay() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x71E);
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bob_hash = [0x0E_u8; 32];
+        let nonce = 0x613_0104;
+        let timestamp = 1_700_000_300;
+        let now_secs = u64::from(timestamp);
+        let source: SocketAddr = "127.0.0.1:43017".parse().expect("charlie source");
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        service
+            .start_peer_test(
+                nonce,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            )
+            .expect("start alice");
+        let bootstrap = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_017)])]);
+        let charlie_key = validated_signer(&bootstrap, &charlie_hash).expect("charlie key");
+        let mut driver = ThreePartyPeerTest::new(true);
+        driver.register_signer(&service, &bootstrap, charlie_hash);
+        insert_alice_live(&mut driver, nonce, alice_hash, bob_hash, alice_endpoint);
+        let bad = msg5_from_charlie(
+            &charlie,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+            vec![0xAA_u8; 64],
+        );
+        driver.on_out_of_session_block(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            source,
+            None,
+            &bad,
+            now_secs,
+        );
+        assert_eq!(driver.counters().pending_msg5_stored, 1);
+        let entry = driver.live.get(&nonce).cloned().expect("alice live");
+        let block4 = msg4_from_charlie(
+            &charlie,
+            charlie_hash,
+            &bob_hash,
+            &alice_hash,
+            nonce,
+            timestamp,
+            alice_endpoint,
+        );
+        let bob_endpoint =
+            Ssu2Endpoint::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 43_018).expect("bob endpoint");
+        assert!(driver.complete_msg4(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            entry,
+            bob_endpoint,
+            &block4,
+            charlie_hash,
+            &charlie_key,
+            now_secs,
+            NOW_MS,
+        ));
+        let live = driver.live.get(&nonce).expect("alice live");
+        assert!(live.pending_msg5.is_none());
+        assert_eq!(live.msg6_due_ms, Some(NOW_MS + THREE_PARTY_MSG6_DELAY_MS));
+        assert!(!live.msg6_sent);
+        assert_eq!(driver.counters().refused_role, 1);
+        driver.process_delayed_msg6(&service, now_secs, NOW_MS + THREE_PARTY_MSG6_DELAY_MS);
+        assert!(driver.live.get(&nonce).expect("live").msg6_sent);
+        assert_eq!(driver.counters().delayed_msg6_sends, 1);
+        assert_eq!(driver.counters().confirmed, 0);
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[tokio::test]
+    async fn helper_eligibility_checks_b_version_family_and_endpoint_posture() {
+        let alice = test_bundle();
+        let charlie = test_bundle_with_seed(0x71F);
+        let charlie_hash = *charlie.identity().hash().expect("charlie hash").as_bytes();
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let valid = test_bootstrap(vec![ssu2_record(&charlie, &[("127.0.0.1", 43_001)])]);
+        assert!(
+            resolve_target(&service, Some(&valid), &charlie_hash, AddressFamily::Ipv4).is_some()
+        );
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(vec![make_ssu2_record(
+                    &charlie,
+                    "127.0.0.1",
+                    43_001,
+                    None,
+                    Some("0.9.62"),
+                )])),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_none(),
+            "a helper without B is refused"
+        );
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(vec![make_ssu2_record(
+                    &charlie,
+                    "127.0.0.1",
+                    43_001,
+                    Some("B"),
+                    Some("0.9.61"),
+                )])),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_none(),
+            "a helper below 0.9.62 is refused"
+        );
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(vec![make_ssu2_record(
+                    &charlie,
+                    "127.0.0.1",
+                    43_001,
+                    Some("B"),
+                    None,
+                )])),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_none(),
+            "a helper without a version is refused"
+        );
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(vec![ssu2_record(
+                    &charlie,
+                    &[("::1", 43_001)]
+                )])),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_none(),
+            "a helper without the bound family is refused"
+        );
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(Vec::new())),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_none(),
+            "a helper without a validated record is refused"
+        );
+        // Java's pickTestPeer does not test public routability and i2pr
+        // keeps no i2pd-only IsReachableSSU gate: a known B/version/family
+        // public helper resolves without a separate reachability bit.
+        assert!(
+            resolve_target(
+                &service,
+                Some(&test_bootstrap(vec![make_ssu2_record(
+                    &charlie,
+                    "198.51.100.20",
+                    43_001,
+                    Some("B"),
+                    Some("0.9.62"),
+                )])),
+                &charlie_hash,
+                AddressFamily::Ipv4
+            )
+            .is_some()
+        );
+        let public = |last: u8| IpAddr::V4(Ipv4Addr::new(203, 0, 113, last));
+        assert!(!peer_test_endpoint_allowed(
+            public(10),
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 20))
+        ));
+        assert!(peer_test_endpoint_allowed(
+            public(10),
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20))
+        ));
+        assert!(!peer_test_endpoint_allowed(
+            public(10),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 20))
+        ));
+        assert!(peer_test_endpoint_allowed(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            public(20)
+        ));
+        assert!(!peer_test_endpoint_allowed(
+            public(10),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        ));
+        assert!(peer_test_endpoint_allowed(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        ));
+        assert!(!peer_test_endpoint_allowed(
+            public(10),
+            "2001:db8::1".parse().expect("v6")
+        ));
+        assert!(!peer_test_endpoint_allowed(
+            "2001:db8:1:2::1".parse().expect("v6"),
+            "2001:db8:1:3::2".parse().expect("v6"),
+        ));
+        assert!(peer_test_endpoint_allowed(
+            "2001:db8:1:2::1".parse().expect("v6"),
+            "2001:db9::2".parse().expect("v6"),
+        ));
+        shutdown_bound_service(service, scope).await;
+    }
+
+    #[test]
+    fn no_third_peer_refusal_is_typed_and_counted() {
+        let alice = test_bundle();
+        let service = test_service(&alice);
+        let source: SocketAddr = "127.0.0.1:43019".parse().expect("bob source");
+        let nonce = 0x613_0105;
+        let timestamp = 1_700_000_400;
+        let now_secs = u64::from(timestamp);
+        let block1 =
+            build_block(1, None, nonce, timestamp, test_endpoint(), vec![1_u8; 64]).expect("msg1");
+        let mut driver = ThreePartyPeerTest::new(true);
+        let empty = test_bootstrap(Vec::new());
+        driver.on_in_session_block(
+            &alice,
+            &service,
+            Some(&empty),
+            None,
+            [0x11_u8; 32],
+            source,
+            &block1,
+            now_secs,
+            NOW_MS,
+        );
+        assert_eq!(driver.counters().refused_no_third_peer, 1);
+        assert_eq!(driver.counters().refused_no_bound_endpoint, 0);
+        driver.on_in_session_block(
+            &alice,
+            &service,
+            None,
+            None,
+            [0x11_u8; 32],
+            source,
+            &block1,
+            now_secs,
+            NOW_MS,
+        );
+        assert_eq!(driver.counters().refused_no_third_peer, 2);
+        assert_eq!(driver.counters().relays, 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_drive_starts_nothing_and_shutdown_never_starts() {
+        let alice = test_bundle();
+        let alice_hash = *alice.identity().hash().expect("alice hash").as_bytes();
+        let bob_hash = [0x0F_u8; 32];
+        let bind: SocketAddr = "127.0.0.1:0".parse().expect("v4 bind");
+        let (service, scope) =
+            start_bound_service(&alice, Some(bind), None, Ssu2RuntimeLimits::default()).await;
+        let alice_endpoint = service
+            .bound_peer_test_endpoint(AddressFamily::Ipv4)
+            .expect("bound endpoint");
+        let bootstrap = test_bootstrap(Vec::new());
+        let mut driver = ThreePartyPeerTest::new(true);
+        let token = CancellationToken::new();
+        token.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+        driver.drive(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            None,
+            &token,
+            1_700_000_500,
+            NOW_MS,
+        );
+        assert_eq!(driver.counters().started_as_alice, 0);
+        assert_eq!(driver.counters().refused_no_third_peer, 0);
+        // The runtime's own checked start refuses after shutdown; the
+        // driver records a typed refusal and starts nothing.
+        service.shutdown();
+        assert_eq!(
+            service.start_peer_test(
+                0x613_0106,
+                PeerTestRole::Alice,
+                alice_hash,
+                bob_hash,
+                None,
+                alice_endpoint,
+            ),
+            Err(ProductionPeerTestError::Unavailable)
+        );
+        let live_token = CancellationToken::new();
+        driver.drive(
+            &alice,
+            &service,
+            Some(&bootstrap),
+            None,
+            &live_token,
+            1_700_000_500,
+            NOW_MS,
+        );
+        assert_eq!(driver.counters().started_as_alice, 0);
         shutdown_bound_service(service, scope).await;
     }
 }
