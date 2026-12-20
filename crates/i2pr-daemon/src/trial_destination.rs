@@ -70,7 +70,7 @@ const PROBE_LOOKUP_MESSAGE: u32 = 0x5860_3101;
 const MAX_PROBE_GARLIC: usize = 8;
 const MAX_SKIPPED_BUILD_PEERS: usize = 8;
 const BUILD_RETRY_DELAY_MS: u64 = 2_000;
-/// Plan 619: bounded wait for one requested build-peer dial before rotating
+/// Bounded wait for one requested build-peer dial before rotating
 /// to the next validated candidate.
 const DIAL_WAIT_TIMEOUT_MS: u64 = 30_000;
 
@@ -477,7 +477,7 @@ impl TrialDestinationRunner {
             return;
         }
         let delivery = handle.delivery().clone();
-        // Plan 619: the store/fetch floodfill pair is selected once,
+        // The store/fetch floodfill pair is selected once,
         // independently of the build peer, and publication/lookup keep
         // targeting those distinct version-gated floodfills.
         if self.store_floodfill.is_none() || self.fetch_floodfill.is_none() {
@@ -510,7 +510,7 @@ impl TrialDestinationRunner {
             && !self.outbound_build_submitted
             && !self.inbound_build_submitted;
         let build_peer = if can_reselect {
-            // Plan 619: the one-hop build peer is an authenticated live
+            // The one-hop build peer is an authenticated live
             // session peer with a validated, version-eligible record,
             // preferring NTCP2 under ADR 0049. The floodfill pair stays
             // independent of this choice.
@@ -646,10 +646,12 @@ impl TrialDestinationRunner {
         if self.outbound_build_submitted || self.inbound_build_submitted {
             self.phase = TrialPhase::BuildingTunnels;
         }
-        if rejected && !self.outbound_build_submitted && !self.inbound_build_submitted {
-            if let Some(peer) = self.build_peer.take() {
-                self.note_skipped_build_peer(peer);
-            }
+        if rejected
+            && !self.outbound_build_submitted
+            && !self.inbound_build_submitted
+            && let Some(peer) = self.build_peer.take()
+        {
+            self.note_skipped_build_peer(peer);
         }
         if !self.outbound_build_submitted || !self.inbound_build_submitted {
             self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
@@ -1845,7 +1847,7 @@ fn select_dial_build_peer(
 ) -> Option<RouterHash> {
     let ordered = store_ff
         .into_iter()
-        .chain(fetch_ff.into_iter())
+        .chain(fetch_ff)
         .chain(coord.store().iter().map(|(hash, _)| *hash));
     ordered
         .into_iter()
@@ -1854,6 +1856,7 @@ fn select_dial_build_peer(
 
 /// Decides whether a live build peer is ready, a bounded dial should be
 /// requested/retried, the wait expired, or no eligible candidate exists.
+#[allow(clippy::too_many_arguments)]
 fn decide_build_peer(
     coord: &DestinationTunnelCoordinator,
     ntcp2_live: &[RouterHash],
