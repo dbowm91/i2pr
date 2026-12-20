@@ -195,7 +195,7 @@ CLI binary) plus four unit tests over the diagnostic formatter.
 | `src/exploratory_driver.rs` | 1 778 | **Plan 505** exploratory build driver: the router names a peer through Plan 491's version-gated selection, builds a one-hop exploratory tunnel toward it through the EXISTING `rebuild_exploratory` path, and records exactly one peer-level observation per terminal outcome -- a local condition produces none, so the router never blames a peer for a fault of its own | `PeerBuildIdentity`, `PeerMaterialError`, `PeerBuildIdentityResolver`, `ProfileStorePeerResolver`, `PeerObservation`, `observation_for_outcome`, `ExploratoryDriverCounters`, `ExploratoryDriverAction`, `SelectedPeer`, `ExploratoryDriverState`, `ExploratoryDriver` |
 | `src/peer_reconcile.rs` | 933 | **Plan 506** peer-knowledge reconcile: the product-owned, bounded operation that carries the bootstrap's validated RouterInfos into the two stores the router **builds with** -- the destination coordinator's authoritative store and the peer-profile store. The three locks are taken in one order and never nested; every outcome is counted by reason and a capacity refusal is counted, never fatal; the reconcile writes peer **records**, never a selection, so Plan 491's version gate stays at selection | `PeerReconcile`, `PeerReconcileCounters`, `PeerReconcileAction`, `PeerReconcileError`, `MIN_RECONCILE_PERIOD_MS`, `MAX_RECONCILE_PERIOD_MS`, `RETENTION_WINDOW_MS` |
 | `src/destination_tunnels.rs` | 2 152 | Plan 187 destination LeaseSet2/Garlic-over-tunnels coordinator; Plan 190 typed `InboundGatewayRoute` -> `i2pr_netdb::ReplyPath` adapter; Plan 201 §G sanitized boundary observation counters | `DestinationTunnelCoordinator`, `DestinationTunnelError`, `DestinationTunnelCounters`, `DestinationTunnelPathProof`, `RemoteMaterialProof`, `RemoteLeaseSummary`, `LeaseStoreIngestOutcome`, `reply_path_for_inbound_route`, `ReplyPathDerivationError`, `note_lookup_boundary` |
-| `src/transit_compose.rs` | 4 231 | Plan 253 M11 transit composition: message-level STBM dispatch, role-specific STBM/OTBRM routing, `TunnelData` previous-peer forwarding, expiry/cancellation, delivery-failure rollback, creator-correlation bypass. **Disabled by default** (`TransitIngressGate::disabled()`) | `TransitBuildService`, `TransitIngressGate`, `TransitDispatch`, `TransitTunnelDataDispatch`, `TransitCounters`, `TransitServiceError` |
+| `src/transit_compose.rs` | 4 231 | Plan 253 M11 transit composition: message-level STBM dispatch, role-specific STBM/OTBRM routing, `TunnelData` previous-peer forwarding, expiry/cancellation, delivery-failure rollback, creator-correlation bypass. **Plan 616** adds bounded on-demand pending delivery (`TransitDeliveryContext`, `TransitDeliveryDisposition`, `flush_pending_for_peer`), the validated-target and dial-request WP0 seams, and terminal-only telemetry; it forward-amends Plan 253/254's rollback timing for a pending dispatch without rewriting either closure. **Disabled by default** (`TransitIngressGate::disabled()`) | `TransitBuildService`, `TransitIngressGate`, `TransitDispatch`, `TransitTunnelDataDispatch`, `TransitCounters`, `TransitServiceError` |
 | `src/transit_owner.rs` | 1 671 | M11 live transit owner: build/disposition evidence types, OBEP delivery, live gateway/inbound outcomes, and the controlled-disabled probe that is the composition's **no-owner fallback** (Plan 502). Plan 508 adds the `CreatorFacts` wrapper that holds the creator-correlated facts with their expiries. Plan 597 closes build admission at the shared graceful-shutdown flag and derives each log `tier` from the ingress transport (`ssu2-transit`, `ntcp2-transit`, neutral `transit`) | `TransitOwner`, `TransitLiveOwner<R>`, `TransitOwnerError`, `TransitLiveError`, `TransitDataDisposition`, `TransitDataForwardEvidence`, `ObepDeliveryOutcome`, `LiveBuildOutcome`, `LiveGatewayOutcome`, `LiveInboundOutcome`, `TransitBuildEvidence`, `controlled_transit_disabled_probe` |
 | `src/transit_composition.rs` | 668 | **Plan 502** M11 transit **product composition**: the derivation of the admission policy, hop material and participation binding from the normalized configuration, the owner's construction behind the operator's default-off `[transit] participation` opt-in, the inbound dispatch that makes the whole owner/no-owner choice internally, and the bounded peer-index reconcile against the live session set. Plan 597 threads the shared graceful-shutdown admission flag into the owner | `TransitCompositionInputs`, `TransitAdmissionDerivation`, `TransitCompositionError`, `derive_admission_policy`, `build_transit_owner`, `compose_transit_owner`, `dispatch_transit_inbound`, `reconcile_transit_peers` |
 | `src/transit_local.rs` | 336 | **Plan 554** the daemon's LOCAL OBEP delivery consumer: bounded decode of a `DatabaseStore`-carrying-`RouterInfo` into the router's **own** validated store through the same fail-closed netdb rule the reseed and floodfill paths use, plus three distinct counted refusals. No socket, task, timer or configuration key; refusals are counted, never logged per delivery | `TransitLocalConsumer`, `LocalConsumerCounters`, `LocalConsumerCounts`, `LocalRefusal`, `decode_local_router_info` |
@@ -2206,6 +2206,51 @@ pins that so the variant does not become dead code a later reader deletes.
 This changes **nothing** about the M11 posture above: transit stays default-off,
 non-advertised and unclaimed.
 
+### Bounded on-demand transit delivery and terminal telemetry (Plan 616, `src/transit_compose.rs`)
+
+Plan 616 keeps both no-live-session cases in the existing
+`TransitAdmissionPolicy` pending ceilings (`max_pending` and
+`max_pending_per_peer`) with no new configuration key: exact capacity is
+accepted and capacity plus one is a typed refusal, counted per peer and
+globally. Two `pub(crate)` seams are added to existing types, not new
+machinery: `ValidatedTransitTarget` (derived only from a validated
+record's hash; a bare hash is never a peer) with `TransitTargetRefusal`
+(`Unknown`, `Unvalidated`, `Unavailable`) and the
+`ValidatedTransitTargetResolver` trait installed on
+`RouterDeliveryService`; and `RouterDeliveryService::request_outbound_dial`,
+which wraps the existing private
+`Ntcp2RouterDeliveryRegistry::request_outbound_dial`.
+`BootstrapValidatedTargetResolver` reads the existing `Bootstrap`
+store/snapshot and `install_ssu2_transit` installs it only when
+participation is requested and both the delivery seam and bootstrap handle
+exist.
+
+A `TransitServiceError::NoActiveSession` from a `peer_index` miss queues
+one pending entry and issues exactly one bounded dial request; a delivery
+`RouterDeliveryOutcome::NoActiveSession` reuses `deliver_inner`'s existing
+request and issues no second dial. A validated target with an accepted dial
+request (or a delivery `NoActiveSession` whose request was already made)
+queues under the existing deadline and keeps the receive-tunnel registration
+live; a validation, queue or dial refusal rolls back a just-committed
+registration immediately. The pending entry flushes on the existing pump
+tick and session hook through `install_peer_at` /
+`flush_pending_for_peer_at` and the same bounded delivery seam. A pending
+dispatch rolls back its registration only when it reaches a terminal
+non-`Accepted` outcome, forward-amending Plan 253/254's rollback timing;
+`TunnelData` has no build-registration rollback and keeps the same bounds,
+flush and terminal-`Accepted` volume gating. Expiry at 30 seconds, session
+close, cancellation, graceful/hard shutdown and service cancel release
+pending work and never deliver afterwards; a restart starts with no pending
+work. `TransitBuildEvidence.delivery` stays a terminal
+`RouterDeliveryOutcome` (no `Pending` variant), no terminal evidence is
+emitted while pending, and `TransitDeliveryContext` counts pending work,
+refusals and terminal outcomes and returns to zero on release. The pump's
+live peer set includes `live_session_peers` so pending transit work
+flushes on the existing tick. No new task, timer, socket, thread, dial
+worker, tunnel, crypto primitive, dependency, configuration key,
+`unsafe` code or `RouterDeliveryOutcome` variant is added, and no live
+public transit claim is made.
+
 ### Exploratory build posture (Plan 505, `src/config.rs`)
 
 Plan 505 added the **operator-opted posture** that says whether this router
@@ -3542,6 +3587,26 @@ Plan 102's closed authority amendment forbids substituting a direct peer link
 for the exploratory-tunnel path, so a router that holds no usable outbound
 exploratory role **refuses** the RouterInfo-kind request rather than sending
 it directly. The refusal is counted.
+
+**Plan 615** adds the ADR 0052 direct exploratory lookup. The spine carries
+the router's own hash (`set_direct_self_hash`) and a bounded snapshot of
+peers with an established session (`set_direct_live_sessions`, refreshed
+on the existing tick from the transport delivery seam's
+`live_session_peers`); `begin_routerinfo_lookup_with_direct` and
+`begin_exploratory_lookup_with_direct` choose direct mode only for
+`RouterInfo`/`Exploratory` when no caller or provider reply path exists
+and the selected peer is in the live-session snapshot. Any available reply
+path keeps the outbound exploratory tunnel and reply tunnel; the
+no-reply-path trigger is i2pr's stricter local policy. The lookup engine
+holds one active lookup and the existing total deadline, accepts exactly
+`256` excluded peers (`257` is a typed refusal), releases and rotates
+only to an eligible candidate, and validates a direct reply by kind and
+target before any store or reachability change; a direct reply grants no
+reachability. `RouterExploratory` refuses a stock direct lookup whose
+session vanished with `no-active-session-direct` and never falls back to
+another peer or opens a new dial; LeaseSet2/client lookups stay
+reply-tunnel-only. No new task, timer, socket, tunnel, dependency,
+configuration key or advertisement is added.
 
 ### The table is a preference, never a replacement
 
@@ -4899,6 +4964,28 @@ family, while Charlie's Msgs 5 and 7 use the observed source family.
 peer-test socket before staging, and the pump counts and logs a failed
 `send_to` for a marked peer-test datagram without requiring I2NP message ids.
 No timer, task, socket, dependency, configuration key, wire change or
+advertisement is added.
+
+**Plan 613** accepts the stock block, body, order, result and helper rules.
+`resolve_target` requires a record from the bootstrap's validated store at
+or above the `0.9.62` peer-test version floor, a same-family SSU2 address
+whose `B` capability `supports_peer_test()`, and the local endpoint
+posture: unspecified, multicast, mismatched-family and Java's
+first-two-octet/first-four-octet `too_close` endpoints are refused, while
+a loopback or private bind admits lab observations. It keeps no
+public-routability predicate and no i2pd-only `IsReachableSSU` gate.
+Charlie sends Msg 5 on an accepted Msg 2 and Msg 7 on an accepted Msg 6;
+Alice accepts Msg 5 before Msg 4, sends Msg 6 after
+`THREE_PARTY_MSG6_DELAY_MS` (5 s) once Msg 4 exists even without
+Msg 5, discards Msg 5 after the accepted Msg 6, requires an accepted
+Msg 6 before Msg 7, and compares the Msg 7 outer observed endpoint with
+the claimed Msg 4 endpoint. The `4 y, 5 n, 7 y` row maps conservatively
+to `Inconclusive` and never grants `R`; a matching outer observed
+endpoint with Msg 5 seen can yield `DirectReachabilityConfirmed`, recorded
+only through the existing class-3/class-1 seams. Msg 6's outer Address
+names Charlie's destination endpoint; Msgs 5/7 address the block's own
+endpoint. A missing helper or no validated Charlie remains a typed
+counted refusal. No task, timer, socket, dependency, configuration key or
 advertisement is added.
 
 ## Plan 557's address-scope authority and Plan 558's publication authority

@@ -5326,3 +5326,162 @@ gate, `router.version`, and the support inventory are unchanged; stock
 selection or dialing is a source-derived expectation until a stock peer is
 observed to select the router. This does not claim the public-join gate passed
 or that the router is publicly reachable without that evidence.
+
+## The stock-compatible three-party peer test's tested subset (Plan 613)
+
+ADR 0051 (accepted 2026-12-18) decides the stock Java I2P 2.13.0 and i2pd
+2.61.0 peer-test shape. Plan 613 implements the tested subset: the
+out-of-session Msg 5/6/7 datagram carries `DateTime` first, `Address`
+next (optional for Msg 5, required for Msg 6/7), `PeerTest` next and
+optional `Padding` last, with an 8-byte minimum and no 1280-byte floor;
+unknown, duplicate, extra or out-of-order blocks and trailing bytes are
+typed refusals, and the blocks present are consumed exactly. Msgs 5–7
+accept a fresh unsigned body or a copied signed Msg 1–4 block; Msg 1–4
+signatures and signed Msg 5 data remain verified, and no reachability is
+claimed from an unsigned datagram alone.
+
+The stock order is accepted: Charlie sends Msg 5 on an accepted Msg 2 and
+Msg 7 on an accepted Msg 6; Alice accepts Msg 5 before Msg 4 in one
+bounded pending entry, sends Msg 6 after the stock delay once Msg 4 exists
+even without Msg 5, discards a Msg 5 after the accepted Msg 6, absorbs
+duplicate Msg 5/7, and requires an accepted Msg 6 before Msg 7. The Msg 7
+outer `Address` is the authoritative observed endpoint compared with
+Alice's claimed endpoint; the specification's `4 y, 5 n, 7 y` row maps
+conservatively to `Inconclusive` and never grants `R`. A
+`DirectReachabilityConfirmed` requires the correlated exchange, Msg 5
+seen and the observed endpoint matching the claim, and records only the
+existing class-3/class-1 facts.
+
+Helper eligibility requires a record from the validated store at or above
+the `0.9.62` peer-test version floor, a same-family SSU2 address
+carrying the `B` capability, and the local endpoint posture (unspecified,
+multicast, mismatched-family and too-close endpoints are refused; a
+loopback or private bind admits lab observations). i2pr keeps no
+public-routability predicate and no i2pd-only `IsReachableSSU` gate, and
+does not describe its local endpoint posture as stock.
+
+The bounded live gate did **not** pass on 2026-12-19: identity, 6
+exploratory tunnels and 369 exploratory lookups held, and the exchange
+observed `DirectReachabilityConfirmed` and `confirmed_external_installed`,
+but the cache was 0/77 below 500, the first routing-table tick was 17
+below 40 and inbound NTCP2 promotions were 0 below 5. The gate ended
+`FAILED: integration-not-established`, no `R` was earned and Plan 614
+remains blocked at `blocked-plan613`, so `B` stays unpublished and
+`C` is unchanged. This section claims only the tested deterministic
+subset, not stock-peer interoperability, a passing six-fact window or
+public readiness.
+
+Evidence: `crates/i2pr-transport-ssu2/src/peer_test.rs`,
+`crates/i2pr-transport-ssu2/tests/peer_relay.rs`,
+`crates/i2pr-runtime/src/ssu2_runtime.rs`,
+`crates/i2pr-runtime/src/ssu2_peer_relay.rs`,
+`crates/i2pr-daemon/src/peer_test_three_party.rs`,
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test.rs`,
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`, and
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`.
+The plan of record is
+`plans/implementation/network-participation/613-stock-compatible-three-party-peer-test.md`;
+its closure is `plans/closure/network-participation/613-status.md`.
+
+## Direct exploratory DatabaseLookup (Plan 615)
+
+ADR 0052 (accepted 2026-12-18) reconciles the forward policy with Plan
+102's closed amendment and Plan 513's closure without rewriting either:
+whenever an inbound exploratory reply path exists from the caller or the
+existing provider, the lookup keeps the outbound exploratory tunnel and
+reply tunnel. Direct mode is a fallback only when no reply path exists;
+that trigger is i2pr's stricter local policy and not a claim about stock
+Java's broader behavior.
+
+The tested direct shape is `from = self`, `delivery_flag = false`,
+`reply_tunnel_id = None` and `ReplyEncryption::None` for `RouterInfo`
+(wire type 2) and `Exploratory` (wire type 3) only; a missing or
+non-self `from`, a true delivery flag, a reply tunnel id, non-`None`
+reply encryption, an unsupported kind, or a malformed, oversized or
+duplicate excluded list is a typed refusal. Direct eligibility is limited
+to `RouterInfo`/`Exploratory`, a lookup with no stored reply path and a
+selected peer with a live established session in the bounded snapshot
+(`MAX_DIRECT_ELIGIBLE_PEERS = 256`); `LeaseSet2`, `EncryptedLeaseSet2`
+and client lookups stay reply-tunnel-only with no direct fallback, and no
+new dial, socket or transport task is opened.
+
+One active lookup and the existing total deadline govern rotation; failed,
+unanswered, timed-out, cancelled or no-session direct attempts release
+the active entry and rotate only to another eligible candidate.
+`excluded_peers` remains deduplicated and bounded at
+`LOOKUP_EXCLUDED_PEER_BUDGET = 256`: exactly `256` is accepted and
+`257` is a typed refusal. A direct reply is accepted only when it matches
+the active direct lookup's kind and target and passes the existing
+engine's validation before any store or reachability change; stale,
+unsolicited, wrong-target, wrong-kind, malformed, post-cancel and
+post-shutdown replies are counted or ignored and never mutate state. A
+direct reply grants no reachability and no peer-test result.
+
+Plan 615 claims no public live gate and no stock-peer direct-lookup
+interoperability; deterministic and loopback proof is its evidence. The
+later Plan 617 bounded public-trial window opened the Plan 589 gate and
+sent 31 in-budget exploratory lookups, but its trial destination
+installed no tunnel pair and no indexer fetch opened, so it closed blocked
+at `blocked-page-not-retrieved` and makes no live conformance claim.
+
+Evidence: `crates/i2pr-netdb/src/databaselookup.rs`,
+`crates/i2pr-netdb/src/lookup_id.rs`,
+`crates/i2pr-netdb/src/lookup_engine.rs`,
+`crates/i2pr-daemon/src/netdb_seam.rs`,
+`crates/i2pr-daemon/src/netdb_participation.rs`,
+`crates/i2pr-daemon/tests/netdb_discovery_live.rs`,
+`crates/i2pr-daemon/tests/netdb_discovery_boundary.rs`, and
+`crates/i2pr-daemon/tests/lookup_target_version_boundary.rs`.
+The plan of record is
+`plans/implementation/network-participation/615-direct-exploratory-database-lookups-and-peer-rotation.md`;
+its closure is `plans/closure/network-participation/615-status.md`.
+
+## Bounded on-demand transit delivery and terminal telemetry (Plan 616)
+
+Plan 616 holds both no-live-session cases in the existing
+`TransitAdmissionPolicy` pending ceilings (`max_pending` and
+`max_pending_per_peer`) with no new configuration key: exact capacity is
+accepted and capacity plus one is a typed refusal, counted per peer and
+globally. Two bounded seams are added to existing types:
+`ValidatedTransitTarget` with `TransitTargetRefusal`
+(`Unknown`, `Unvalidated`, `Unavailable`) and a read-only
+`ValidatedTransitTargetResolver` from the `Bootstrap` store snapshot;
+and `RouterDeliveryService::request_outbound_dial` wrapping the existing
+private `Ntcp2RouterDeliveryRegistry::request_outbound_dial`. A bare hash
+is never a peer, and no new task, socket or dial worker is added.
+
+A `TransitServiceError::NoActiveSession` from a `peer_index` miss
+queues one pending entry and issues exactly one bounded dial request; a
+delivery `RouterDeliveryOutcome::NoActiveSession` reuses
+`deliver_inner`'s existing request and issues no second request. A
+validated target with an accepted dial request keeps the receive-tunnel
+registration live and waits under the existing 30-second deadline, flushing
+on the existing pump tick/session hook through `install_peer_at` and
+`flush_pending_for_peer_at`. A validation, queue or dial refusal rolls
+back a just-committed registration immediately; a pending dispatch rolls
+back only on a terminal non-`Accepted` outcome, forward-amending Plan
+253/254's rollback timing without rewriting either closure. `TunnelData`
+has no build-registration rollback and keeps the same bounds, flush and
+terminal-`Accepted` volume gating. Expiry, session close, cancellation,
+graceful/hard shutdown and service cancel release pending work and never
+deliver afterwards; a restart starts with no pending work.
+`TransitBuildEvidence.delivery` stays terminal-only (no `Pending`
+variant) and no terminal evidence or forwarded volume is recorded while
+pending.
+
+This is deterministic and loopback proof only; no live transit delivery,
+forwarded-cell volume, public participation or stock-peer interoperability
+is claimed. Plan 597's shutdown admission, Plan 502's owner, Plan 604's
+classed install/`R` gate, Plan 612's checked send and Plan 589's gate are
+unchanged; `router.version` stays `0.9.62` and support-surface
+advertisement stays zero.
+
+Evidence: `crates/i2pr-daemon/src/transit_compose.rs`,
+`crates/i2pr-daemon/src/transit_composition.rs`,
+`crates/i2pr-daemon/src/transit_owner.rs`,
+`crates/i2pr-daemon/src/router_i2np.rs`,
+`crates/i2pr-daemon/src/ssu2_transit_setup.rs`, and
+`crates/i2pr-daemon/src/ssu2_pump.rs`.
+The plan of record is
+`plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md`;
+its closure is `plans/closure/network-participation/616-status.md`.

@@ -1809,3 +1809,20 @@ I2NP message ids; a non-peer-test datagram's failed send is unchanged. The
 driver checks the returned result, so only a runtime-accepted send logs
 resolved and counts completion. No new timer, task, socket, dependency,
 configuration key or wire change is added.
+
+**Plan 613** accepts the stock out-of-session body and order. The runtime
+builds Alice's Msg 6 with `build_out_of_session_peer_test_to` so the outer
+Address block names Charlie's destination endpoint, and Msgs 5/7 with
+`build_out_of_session_peer_test` from the block's own endpoint. An accepted
+Msg 6 send records `note_msg6_sent` on the peer relay table, so a later
+Msg 5 is discarded and a Msg 7 without Msg 5 reaches the conservative
+`Inconclusive` row. The inbound path parses with
+`parse_out_of_session_peer_test_datagram`, keeps the outer observed
+endpoint only for Msg 7, and passes it through `on_peer_test_observed` so
+the observed endpoint is authoritative against the claimed one. Msgs 5–7
+accept fresh unsigned or copied signed bodies inside the correlated
+exchange; Msg 1–4 signatures and signed Msg 5 data remain verified, and
+no reachability is claimed from an unsigned datagram alone. A
+stock-confirmed outcome still records only the existing class-3/class-1
+facts and never `R`; no new timer, task, socket, dependency,
+configuration key or wire change is added.
