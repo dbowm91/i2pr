@@ -79,24 +79,25 @@ check_store_gate() {
   # A case pattern rather than a pipe: grep -q closing the pipe would
   # make pipefail report awk's SIGPIPE as a rejection of a valid file.
   local field
-  for field in gate_cache gate_tunnels gate_lookups gate_inbound \
+  for field in gate_cache gate_tunnels gate_lookups gate_ntcp2_links \
     gate_table_first gate_table_max gate_seconds; do
     case "$(field_value "${file}" "${field}")" in
       ''|*[!0-9]*) fail "a store-independent file must record ${field} as a number" ;;
     esac
   done
-  local cache tunnels lookups inbound first max seconds
+  local cache tunnels lookups links first max seconds
   cache="$(field_value "${file}" gate_cache)"
   tunnels="$(field_value "${file}" gate_tunnels)"
   lookups="$(field_value "${file}" gate_lookups)"
-  inbound="$(field_value "${file}" gate_inbound)"
+  links="$(field_value "${file}" gate_ntcp2_links)"
   first="$(field_value "${file}" gate_table_first)"
   max="$(field_value "${file}" gate_table_max)"
   seconds="$(field_value "${file}" gate_seconds)"
   [ "${cache}" -ge 500 ] || fail "the gate cache must be at least 500"
   [ "${tunnels}" -ge 3 ] || fail "the gate needs three tunnel installs"
   [ "${lookups}" -ge 60 ] || fail "the gate needs sixty exploratory lookups"
-  [ "${inbound}" -ge 5 ] || fail "the gate needs five inbound promotions"
+  [ "${links}" -ge 5 ] \
+    || fail "the gate needs five authenticated remote NTCP2 link promotions"
   [ "${first}" -ge 40 ] \
     || fail "the first post-baseline table length must be at least 40"
   [ "${max}" -ge "$(( first + 5 ))" ] \
@@ -105,7 +106,7 @@ check_store_gate() {
     || fail "the gate must hold inside the thirty-minute budget"
 }
 
-check_file() {
+check_transit_file() {
   local file="$1"
   [[ -f "${file}" ]] || fail "evidence file is missing"
   require_line "${file}" "tier=ntcp2-transit" || fail "tier is not ntcp2-transit"
@@ -135,7 +136,7 @@ check_file() {
     *) fail "integration_gate_kind must be floodfill-growth or store-independent" ;;
   esac
   if [ "${kind}" = "floodfill-growth" ] \
-    && grep -E -q '^gate_(facts|identity|cache|tunnels|lookups|inbound|table_first|table_max|seconds)=' "${file}"; then
+    && grep -E -q '^gate_(facts|identity|cache|tunnels|lookups|ntcp2_links|table_first|table_max|seconds)=' "${file}"; then
     fail "a growth-gate file must not carry store-independent gate facts"
   fi
   require_line "${file}" "peer_scope=public" || fail "peer scope is not public"
@@ -235,6 +236,87 @@ check_file() {
   if grep -E -q '192\.168\.|10\.|127\.' "${file}"; then
     fail "evidence carries a non-routable host token"
   fi
+}
+
+# Plan 618: a gate-only public window (no transit build claimed) carries
+# the six-fact store-independent gate and the fresh stock-confirmed peer
+# test plus reachable classed install. It never replaces the transit
+# window's separate build/forward evidence.
+check_integration_gate_file() {
+  local file="$1"
+  [[ -f "${file}" ]] || fail "evidence file is missing"
+  require_line "${file}" "integration_gate=1" \
+    || fail "the run must have reached the integration gate"
+  require_line "${file}" "integration_gate_kind=store-independent" \
+    || fail "a gate-only integration file must use the store-independent gate"
+  check_store_gate "${file}"
+  require_line "${file}" "peer_scope=public" \
+    || fail "peer scope is not public"
+  require_line "${file}" "peer_test_outcome=direct_reachability_confirmed" \
+    || fail "the stock-confirmed peer test outcome is required"
+  if grep -E -q '^peer_test_outcome=' "${file}" \
+    && grep -E '^peer_test_outcome=' "${file}" | grep -v -F -x -q 'peer_test_outcome=direct_reachability_confirmed'; then
+    fail "a contradictory peer-test outcome must be rejected"
+  fi
+  require_line "${file}" "confirmed_external_installed=1" \
+    || fail "the confirmed external endpoint install is required"
+  if grep -E -q '^confirmed_external_installed=' "${file}" \
+    && grep -E '^confirmed_external_installed=' "${file}" | grep -v -F -x -q 'confirmed_external_installed=1'; then
+    fail "a contradictory confirmed-external flag must be rejected"
+  fi
+  require_line "${file}" "public_ntcp2_install_branch=classed" \
+    || fail "a gate-only pass requires a classed NTCP2 install"
+  grep -E -q -x 'public_ntcp2_install_class=[KLMNOPX]' "${file}" \
+    || fail "a classed install must record its class letter"
+  require_line "${file}" "public_ntcp2_class_install=1" \
+    || fail "the classed install must set the class-install bit"
+  require_line "${file}" "public_ntcp2_reachable=1" \
+    || fail "the classed install must carry reachable=true (the R transition)"
+  if grep -E -q '^public_ntcp2_reachable=' "${file}" \
+    && grep -E '^public_ntcp2_reachable=' "${file}" | grep -v -F -x -q 'public_ntcp2_reachable=1'; then
+    fail "a reachable=false install must be rejected"
+  fi
+  check_letter "${file}"
+  local install_class bottleneck share computed
+  install_class="$(field_value "${file}" public_ntcp2_install_class)"
+  bottleneck="$(field_value "${file}" bandwidth_bottleneck_kib)"
+  share="$(field_value "${file}" bandwidth_share_percent)"
+  computed="$(class_letter "${bottleneck}" "${share}")"
+  [ "${install_class}" = "${computed}" ] \
+    || fail "the installed class letter must match the recorded rates"
+  grep -E -q -x 'router_prefix=[0-9a-f]{8}' "${file}" \
+    || fail "router prefix must be 8 lowercase hex characters"
+  require_line "${file}" "participation_default=0" \
+    || fail "participation must stay default-off"
+  require_line "${file}" "local_caps_f=0" || fail "local record must not carry caps=f"
+  require_line "${file}" "second_router=0" \
+    || fail "a second local router must not run"
+  require_line "${file}" "published_lan_host=0" || fail "LAN host must not be published"
+  require_line "${file}" "shutdown=1" || fail "run did not shut down cleanly"
+  if grep -E -q 'https?://|BEGIN |[0-9a-f]{64}' "${file}"; then
+    fail "evidence contains a URL, PEM material, or a full hash"
+  fi
+  if grep -E -q 'peer_scope=loopback|peer_scope=private-lan|caps=f' "${file}"; then
+    fail "evidence scope contradicts a public integration pass"
+  fi
+  if grep -E -q 'published_lan_host=1|local_caps_f=1|second_router=1|participation_default=1' "${file}"; then
+    fail "evidence contradicts a pass"
+  fi
+  if grep -E -q '192\.168\.|10\.|127\.' "${file}"; then
+    fail "evidence carries a non-routable host token"
+  fi
+}
+
+check_file() {
+  local file="$1"
+  [[ -f "${file}" ]] || fail "evidence file is missing"
+  local tier
+  tier="$(field_value "${file}" tier)"
+  case "${tier}" in
+    ntcp2-transit) check_transit_file "${file}" ;;
+    ntcp2-integration) check_integration_gate_file "${file}" ;;
+    *) fail "tier must be ntcp2-transit or ntcp2-integration" ;;
+  esac
 }
 
 self_test() {
@@ -407,7 +489,7 @@ gate_identity=stable
 gate_cache=1043
 gate_tunnels=3
 gate_lookups=60
-gate_inbound=5
+gate_ntcp2_links=5
 gate_table_first=41
 gate_table_max=47
 gate_seconds=1617
@@ -488,12 +570,143 @@ EOF
   must_reject "${dir}/store-minted.txt" \
     "a minted identity must be rejected"
 
+  store_fixture >"${dir}/store-links4.txt"
+  awk '$0 == "gate_ntcp2_links=5" { print "gate_ntcp2_links=4"; next } { print }' \
+    "${dir}/store-links4.txt" >"${dir}/store-links4-bad.txt"
+  must_reject "${dir}/store-links4-bad.txt" \
+    "four authenticated NTCP2 links must be rejected"
+
   # Plan 595 section 10: a growth file that carries store gate facts
   # is not this plan's evidence, because its gate is the other one.
   pass_fixture >"${dir}/growth-facts.txt"
   printf '%s\n' 'gate_cache=1043' >>"${dir}/growth-facts.txt"
   must_reject "${dir}/growth-facts.txt" \
     "a growth file must not carry store gate facts"
+
+  # Plan 618: the gate-only integration tier carries the six store facts
+  # plus the stock-confirmed peer test and the reachable classed install.
+  gate_fixture() {
+    cat <<'EOF'
+tier=ntcp2-integration
+router_prefix=2ec1012d
+peer_scope=public
+integration_gate=1
+integration_gate_kind=store-independent
+gate_facts=6
+gate_identity=stable
+gate_cache=1043
+gate_tunnels=3
+gate_lookups=60
+gate_ntcp2_links=5
+gate_table_first=41
+gate_table_max=47
+gate_seconds=1617
+peer_test_outcome=direct_reachability_confirmed
+confirmed_external_installed=1
+public_ntcp2_install_branch=classed
+public_ntcp2_install_class=N
+public_ntcp2_class_install=1
+public_ntcp2_reachable=1
+bandwidth_letter=N
+bandwidth_bottleneck_kib=128
+bandwidth_share_percent=100
+participation_default=0
+local_caps_f=0
+second_router=0
+published_lan_host=0
+window_seconds=10800
+shutdown=1
+EOF
+  }
+
+  gate_fixture >"${dir}/integration.txt"
+  check_file "${dir}/integration.txt"
+
+  gate_fixture >"${dir}/integration-links4.txt"
+  awk '$0 == "gate_ntcp2_links=5" { print "gate_ntcp2_links=4"; next } { print }' \
+    "${dir}/integration-links4.txt" >"${dir}/integration-links4-bad.txt"
+  must_reject "${dir}/integration-links4-bad.txt" \
+    "a gate-only file with four links must be rejected"
+
+  gate_fixture >"${dir}/integration-nolinks.txt"
+  grep -v '^gate_ntcp2_links=' "${dir}/integration-nolinks.txt" \
+    >"${dir}/integration-nolinks-bad.txt"
+  must_reject "${dir}/integration-nolinks-bad.txt" \
+    "a gate-only file without its link count must be rejected"
+
+  gate_fixture >"${dir}/integration-outcome.txt"
+  grep -v '^peer_test_outcome=' "${dir}/integration-outcome.txt" \
+    >"${dir}/integration-outcome-bad.txt"
+  must_reject "${dir}/integration-outcome-bad.txt" \
+    "a gate-only file without the stock-confirmed outcome must be rejected"
+
+  gate_fixture >"${dir}/integration-outcome-wrong.txt"
+  awk '$0 == "peer_test_outcome=direct_reachability_confirmed" {
+      print "peer_test_outcome=address_mismatch"; next
+    } { print }' "${dir}/integration-outcome-wrong.txt" \
+    >"${dir}/integration-outcome-wrong-bad.txt"
+  must_reject "${dir}/integration-outcome-wrong-bad.txt" \
+    "a gate-only file with a contradictory outcome must be rejected"
+
+  gate_fixture >"${dir}/integration-confirmed.txt"
+  grep -v '^confirmed_external_installed=' "${dir}/integration-confirmed.txt" \
+    >"${dir}/integration-confirmed-bad.txt"
+  must_reject "${dir}/integration-confirmed-bad.txt" \
+    "a gate-only file without confirmed_external_installed must be rejected"
+
+  gate_fixture >"${dir}/integration-unreachable.txt"
+  awk '$0 == "public_ntcp2_reachable=1" {
+      print "public_ntcp2_reachable=0"; next
+    } { print }' "${dir}/integration-unreachable.txt" \
+    >"${dir}/integration-unreachable-bad.txt"
+  must_reject "${dir}/integration-unreachable-bad.txt" \
+    "a gate-only file with reachable=false must be rejected"
+
+  gate_fixture >"${dir}/integration-classless.txt"
+  awk '$0 == "public_ntcp2_install_branch=classed" {
+      print "public_ntcp2_install_branch=classless"; next
+    }
+    $0 == "public_ntcp2_class_install=1" {
+      print "public_ntcp2_class_install=0"; next
+    } { print }' "${dir}/integration-classless.txt" \
+    >"${dir}/integration-classless-bad.txt"
+  must_reject "${dir}/integration-classless-bad.txt" \
+    "a gate-only file without a classed install must be rejected"
+
+  gate_fixture >"${dir}/integration-class-mismatch.txt"
+  awk '$0 == "public_ntcp2_install_class=N" {
+      print "public_ntcp2_install_class=K"; next
+    } { print }' "${dir}/integration-class-mismatch.txt" \
+    >"${dir}/integration-class-mismatch-bad.txt"
+  must_reject "${dir}/integration-class-mismatch-bad.txt" \
+    "a gate-only class letter that contradicts the rates must be rejected"
+
+  gate_fixture >"${dir}/integration-loopback.txt"
+  awk '$0 == "peer_scope=public" {
+      print "peer_scope=loopback"; next
+    } { print }' "${dir}/integration-loopback.txt" \
+    >"${dir}/integration-loopback-bad.txt"
+  must_reject "${dir}/integration-loopback-bad.txt" \
+    "a gate-only file with loopback scope must be rejected"
+
+  gate_fixture >"${dir}/integration-growth.txt"
+  awk '$0 == "integration_gate_kind=store-independent" {
+      print "integration_gate_kind=floodfill-growth"; next
+    } { print }' "${dir}/integration-growth.txt" \
+    >"${dir}/integration-growth-bad.txt"
+  must_reject "${dir}/integration-growth-bad.txt" \
+    "a gate-only file with the growth gate must be rejected"
+
+  gate_fixture >"${dir}/integration-url.txt"
+  printf '%s\n' 'host=https://example.invalid/' >>"${dir}/integration-url.txt"
+  must_reject "${dir}/integration-url.txt" \
+    "a gate-only file with a URL must be rejected"
+
+  gate_fixture >"${dir}/integration-shutdown.txt"
+  awk '$0 == "shutdown=1" { print "shutdown=0"; next } { print }' \
+    "${dir}/integration-shutdown.txt" >"${dir}/integration-shutdown-bad.txt"
+  must_reject "${dir}/integration-shutdown-bad.txt" \
+    "a gate-only file without clean shutdown must be rejected"
 
   echo "public-join-transit-ntcp2 evidence: self-test ok"
 }

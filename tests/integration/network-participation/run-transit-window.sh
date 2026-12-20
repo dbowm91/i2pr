@@ -59,6 +59,7 @@ CREATOR_PUBLIC=0
 # Plan 595 section 5.1: the gate policy is selectable, and the growth
 # predicate stays the default so Plan 592's lane stays reproducible.
 GATE_POLICY="floodfill-growth"
+GATE_ONLY=0
 STORE_GATE=""
 IDENTITY_MTIME=""
 ROUTER_PID=""
@@ -85,14 +86,19 @@ SHUTDOWN_LINE="router shutdown cleanly"
 STORE_MIN_CACHE=500
 STORE_MIN_TUNNELS=3
 STORE_MIN_LOOKUPS=60
-STORE_MIN_INBOUND=5
+STORE_MIN_NTCP2_LINKS=5
 STORE_TABLE_FLOOR=40
 STORE_TABLE_GROWTH=5
 # Plan 595 section 4.1: ten consecutive lookup-free minutes after
 # the baseline is the exploration-idle stop, not a slow gate.
 EXPLORATION_IDLE_SECONDS=600
 TICK_MESSAGE="netdb participation tick"
+# Plan 618: the remote-peer NTCP2 fact counts authenticated public
+# link promotions in either direction. Requiring only inbound demand
+# before R is circular under ADR 0050; loopback links never appear in
+# the public-trial log.
 INBOUND_MESSAGE="NTCP2 authenticated inbound link promoted"
+OUTBOUND_MESSAGE="NTCP2 authenticated outbound link promoted"
 
 BOTTLENECK_KIB=$(( BANDWIDTH_BYTES_PER_SECOND / 1024 ))
 
@@ -102,6 +108,7 @@ usage() {
   echo "          [--binary <path>] [--run-dir <dir>] [--startup-deadline <n>]"
   echo "          [--gate-deadline <n>] [--creator-public]"
   echo "          [--integration-gate floodfill-growth|store-independent]"
+  echo "          [--gate-only]"
 }
 
 while [ $# -gt 0 ]; do
@@ -115,6 +122,7 @@ while [ $# -gt 0 ]; do
     --startup-deadline) STARTUP_DEADLINE_SECONDS="$2"; shift 2 ;;
     --gate-deadline) GATE_DEADLINE_SECONDS="$2"; shift 2 ;;
     --integration-gate) GATE_POLICY="$2"; shift 2 ;;
+    --gate-only) GATE_ONLY=1; shift ;;
     --creator-public) CREATOR_PUBLIC=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -125,6 +133,10 @@ case "$GATE_POLICY" in
   floodfill-growth|store-independent) ;;
   *) usage >&2; exit 2 ;;
 esac
+if [ "$GATE_ONLY" -eq 1 ] && [ "$GATE_POLICY" != "store-independent" ]; then
+  echo "--gate-only requires --integration-gate store-independent" >&2
+  exit 2
+fi
 
 fail() {
   echo "FAILED: $*" >&2
@@ -165,6 +177,23 @@ field_value() {
         }
       }
     }
+  ' "$1"
+}
+
+# Prints the value of an exact name=value field on the last line that
+# carries one. Used for the last post-load baseline of a two-pass
+# bootstrap; the earlier baseline is only the pre-reseed count.
+field_value_last() {
+  awk -v name="$2" '
+    {
+      for (i = 1; i <= NF; i++) {
+        if (index($i, name "=") == 1) {
+          value = substr($i, length(name) + 2)
+          found = 1
+        }
+      }
+    }
+    END { if (found) { print value } }
   ' "$1"
 }
 
@@ -253,6 +282,51 @@ install_branch_lineno() {
 # gate; a post-shutdown line is not counted.
 install_lineno() {
   install_branch_lineno "$1" classed "$2"
+}
+
+# Prints the line number of the first classed NTCP2 install carrying
+# reachable=true before shutdown starts, or nothing. Plan 618 requires
+# this install as the R transition observation.
+reachable_install_lineno() {
+  awk -v message="$INSTALL_MESSAGE" -v limit="$2" '
+    limit > 0 && NR >= limit { next }
+    index($0, message) == 0 { next }
+    index($0, "branch=classed") == 0 { next }
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i == "reachable=true") { print NR; exit }
+      }
+    }
+  ' "$1"
+}
+
+# Succeeds when a normalized log shows the stock-confirmed peer test,
+# the confirmed external endpoint install, and a classed reachable=true
+# NTCP2 install, in that order before shutdown.
+gate_only_proof_before_shutdown() {
+  local log="$1" shutdown="$2"
+  awk -v message="$INSTALL_MESSAGE" -v limit="$shutdown" '
+    limit > 0 && NR >= limit { next }
+    index($0, "three_party_peer_test_outcome") > 0 &&
+      index($0, "outcome=direct_reachability_confirmed") > 0 { outcome = NR }
+    index($0, "confirmed_external_installed") > 0 { confirmed = NR }
+    index($0, message) > 0 && index($0, "branch=classed") > 0 {
+      for (i = 1; i <= NF; i++) {
+        if ($i == "reachable=true") { reachable = NR }
+      }
+    }
+    END {
+      # The runtime logs confirmed_external_installed immediately before
+      # the daemon three_party_peer_test_outcome line on the same
+      # confirmation event; accept either order for the pair, but the
+      # reachable classed install must follow both.
+      exit !(outcome > 0 && confirmed > 0 && reachable > outcome && reachable > confirmed)
+    }
+  ' "$log"
+}
+
+gate_only_proof_present() {
+  gate_only_proof_before_shutdown "$1" 0
 }
 
 # Prints one field's value from a numbered log line, or nothing.
@@ -362,14 +436,14 @@ gate_identity_field() {
 }
 
 store_gate_facts() {
-  local cache="$1" tunnels="$2" lookups="$3" inbound="$4" first="$5" max="$6"
+  local cache="$1" tunnels="$2" lookups="$3" links="$4" first="$5" max="$6"
   local load="$7"
   local facts=0
   if [ "$(gate_identity_field "$load")" = stable ]; then facts=$((facts + 1)); fi
   if [ "$cache" -ge "$STORE_MIN_CACHE" ]; then facts=$((facts + 1)); fi
   if [ "$tunnels" -ge "$STORE_MIN_TUNNELS" ]; then facts=$((facts + 1)); fi
   if [ "$lookups" -ge "$STORE_MIN_LOOKUPS" ]; then facts=$((facts + 1)); fi
-  if [ "$inbound" -ge "$STORE_MIN_INBOUND" ]; then facts=$((facts + 1)); fi
+  if [ "$links" -ge "$STORE_MIN_NTCP2_LINKS" ]; then facts=$((facts + 1)); fi
   if [ "$first" -ge "$STORE_TABLE_FLOOR" ] \
     && [ "$max" -ge "$((first + STORE_TABLE_GROWTH))" ]; then
     facts=$((facts + 1))
@@ -382,17 +456,17 @@ store_gate_facts() {
 # facts that held, the identity fact, and the six numbers whose
 # thresholds the checker recomputes rather than trusts.
 print_store_gate() {
-  local state cache tunnels lookups inbound first max gate_seconds gate_line
+  local state cache tunnels lookups links first max gate_seconds gate_line
   local identity_load
-  read -r state cache tunnels lookups inbound first max gate_seconds gate_line identity_load <<<"$STORE_GATE"
+  read -r state cache tunnels lookups links first max gate_seconds gate_line identity_load <<<"$STORE_GATE"
   printf 'integration_gate_kind=store-independent\n'
   printf 'gate_facts=%s\n' \
-    "$(store_gate_facts "$cache" "$tunnels" "$lookups" "$inbound" "$first" "$max" "$identity_load")"
+    "$(store_gate_facts "$cache" "$tunnels" "$lookups" "$links" "$first" "$max" "$identity_load")"
   printf 'gate_identity=%s\n' "$(gate_identity_field "$identity_load")"
   printf 'gate_cache=%s\n' "$cache"
   printf 'gate_tunnels=%s\n' "$tunnels"
   printf 'gate_lookups=%s\n' "$lookups"
-  printf 'gate_inbound=%s\n' "$inbound"
+  printf 'gate_ntcp2_links=%s\n' "$links"
   printf 'gate_table_first=%s\n' "$first"
   printf 'gate_table_max=%s\n' "$max"
   printf 'gate_seconds=%s\n' "$gate_seconds"
@@ -400,14 +474,15 @@ print_store_gate() {
 
 # Prints the store-independent gate facts from one sanitized log as
 #
-#   state cache tunnels lookups inbound first max gate_seconds gate_line
+#   state cache tunnels lookups links first max gate_seconds gate_line
 #
-# Plan 595 section 4.1: every fact is read after the post-load baseline
-# line and inside the budget that line starts, on the log's own ISO-8601
-# timestamps, so a summary reproduces the live gate instead of trusting
-# the driver's clock. `state` is held, idle, expired, missing, or
-# no-baseline; `gate_line` is the line at which every log fact held, so
-# the accept bound stays the gate-to-shutdown interval.
+# Plan 595 section 4.1 / Plan 618: every fact is read after the last
+# post-load baseline line before the bootstrap completes, and inside the
+# budget that line starts, on the log's own ISO-8601 timestamps, so a
+# summary reproduces the live gate instead of trusting the driver's
+# clock. `state` is held, idle, expired, missing, or no-baseline;
+# `gate_line` is the line at which every log fact held, so the accept
+# bound stays the gate-to-shutdown interval.
 store_gate_state() {
   local log="$1"
   awk -v baseline_message="$POST_LOAD_MESSAGE" \
@@ -415,9 +490,10 @@ store_gate_state() {
     -v lookup_message='exploratory DatabaseLookup sent' \
     -v tick_message="$TICK_MESSAGE" \
     -v inbound_message="$INBOUND_MESSAGE" \
+    -v outbound_message="$OUTBOUND_MESSAGE" \
     -v min_tunnels="$STORE_MIN_TUNNELS" \
     -v min_lookups="$STORE_MIN_LOOKUPS" \
-    -v min_inbound="$STORE_MIN_INBOUND" \
+    -v min_links="$STORE_MIN_NTCP2_LINKS" \
     -v table_floor="$STORE_TABLE_FLOOR" \
     -v table_growth="$STORE_TABLE_GROWTH" \
     -v budget="$GATE_DEADLINE_SECONDS" \
@@ -444,15 +520,38 @@ store_gate_state() {
       if (identity_line == 0 && index($0, "router identity loaded") > 0) {
         identity_line = NR
       }
-      if (!seen && now >= 0 && index($0, baseline_message) > 0) {
+      if (index($0, "bootstrap pipeline completed") > 0) {
+        bootstrap_done = 1
+      }
+      # Plan 618: a two-pass bootstrap logs a baseline after the initial
+      # cache load and a second after the bounded reseed reload. Measure
+      # from the last baseline before bootstrap completion; earlier
+      # pre-reseed events must not count.
+      if (!bootstrap_done && now >= 0 && index($0, baseline_message) > 0) {
         seen = 1
         base = now
         base_line = NR
+        cache = 0
         for (i = 1; i <= NF; i++) {
           if (index($i, "post_load_cache_count=") == 1) {
             cache = substr($i, length("post_load_cache_count=") + 1) + 0
           }
         }
+        tunnels = 0
+        lookups = 0
+        links = 0
+        delete look
+        tunnel_at = 0
+        lookup_at = 0
+        links_at = 0
+        tunnel_line = 0
+        lookup_line = 0
+        links_line = 0
+        ticked = 0
+        first = 0
+        max = 0
+        growth_at = 0
+        growth_line = 0
         next
       }
       if (!seen || now < base || now > base + budget) { next }
@@ -465,9 +564,9 @@ store_gate_state() {
         look[lookups] = now
         if (lookups == min_lookups) { lookup_at = now; lookup_line = NR }
       }
-      if (index($0, inbound_message) > 0 && index($0, "direction=inbound") > 0) {
-        inbound++
-        if (inbound == min_inbound) { inbound_at = now; inbound_line = NR }
+      if (index($0, inbound_message) > 0 || index($0, outbound_message) > 0) {
+        links++
+        if (links == min_links) { links_at = now; links_line = NR }
       }
       if (index($0, tick_message) > 0) {
         length_here = -1
@@ -488,7 +587,7 @@ store_gate_state() {
     }
     END {
       if (!seen) { print "no-baseline 0 0 0 0 0 0 -1 0 none"; exit }
-      held = tunnels >= min_tunnels && lookups >= min_lookups && inbound >= min_inbound
+      held = tunnels >= min_tunnels && lookups >= min_lookups && links >= min_links
       held = held && ticked && first >= table_floor && growth_at > 0
       # Section 4.1 fact 1 has two parts: the process logged the identity
       # before the post-load baseline, and its file was not rewritten.
@@ -502,10 +601,10 @@ store_gate_state() {
         gate = tunnel_at
         gline = tunnel_line
         if (lookup_at > gate) { gate = lookup_at }
-        if (inbound_at > gate) { gate = inbound_at }
+        if (links_at > gate) { gate = links_at }
         if (growth_at > gate) { gate = growth_at }
         if (lookup_line > gline) { gline = lookup_line }
-        if (inbound_line > gline) { gline = inbound_line }
+        if (links_line > gline) { gline = links_line }
         if (growth_line > gline) { gline = growth_line }
         gate_seconds = gate - base
       }
@@ -529,7 +628,7 @@ store_gate_state() {
       else if (horizon > base + budget) { state = "expired" }
       else { state = "missing" }
       printf "%s %d %d %d %d %d %d %d %d %s\n", state, cache, tunnels, lookups, \
-        inbound, first, max, (held ? gate_seconds : -1), (held ? gline : 0), load
+        links, first, max, (held ? gate_seconds : -1), (held ? gline : 0), load
     }
   ' "$log"
 }
@@ -597,7 +696,7 @@ summarize() {
   local prefix baseline
   prefix="$(field_value "$clean" router_prefix)"
   [[ "$prefix" =~ ^[0-9a-f]{8}$ ]] || fail "identity-missing"
-  baseline="$(field_value "$clean" post_load_cache_count)"
+  baseline="$(field_value_last "$clean" post_load_cache_count)"
   [[ "$baseline" =~ ^[0-9]+$ ]] || fail "baseline-missing"
 
   # Plan 589 section 4 governs the growth policy, which stays the
@@ -676,6 +775,42 @@ summarize() {
     INSTALL_CLASS="$(field_on_line "$clean" "$classed_install" class_letter)"
   elif [ -n "$classless_install" ]; then
     INSTALL_BRANCH=classless
+  fi
+
+  # Plan 618: a gate-only window stops after the six facts and the
+  # stock-confirmed peer-test/R transition. It never claims a transit
+  # build or forwarded cell; the transit window's own summarizer below
+  # remains unchanged and still requires both.
+  if [ "$GATE_ONLY" -eq 1 ]; then
+    [ "$GATE_POLICY" = "store-independent" ] \
+      || fail "gate-only requires the store-independent gate"
+    [ "$CLASS_INSTALL" -eq 1 ] \
+      || fail "the classed NTCP2 install must be observed before shutdown"
+    [ "$INSTALL_CLASS" = "$letter" ] \
+      || fail "the installed class letter must match the enforced rates"
+    gate_only_proof_before_shutdown "$clean" "$shutdown" \
+      || fail "the stock-confirmed peer test and reachable classed install must follow in order before shutdown"
+    printf 'tier=ntcp2-integration\n'
+    printf 'router_prefix=%s\n' "$prefix"
+    printf 'peer_scope=%s\n' "$(peer_scope)"
+    printf 'integration_gate=1\n'
+    print_store_gate
+    printf 'peer_test_outcome=direct_reachability_confirmed\n'
+    printf 'confirmed_external_installed=1\n'
+    printf 'public_ntcp2_install_branch=classed\n'
+    printf 'public_ntcp2_install_class=%s\n' "$INSTALL_CLASS"
+    printf 'public_ntcp2_class_install=1\n'
+    printf 'public_ntcp2_reachable=1\n'
+    printf 'bandwidth_letter=%s\n' "$letter"
+    printf 'bandwidth_bottleneck_kib=%s\n' "$BOTTLENECK_KIB"
+    printf 'bandwidth_share_percent=%s\n' "$BANDWIDTH_SHARE_PERCENT"
+    printf 'participation_default=0\n'
+    printf 'local_caps_f=0\n'
+    printf 'second_router=0\n'
+    printf 'published_lan_host=0\n'
+    printf 'window_seconds=%s\n' "$WINDOW_SECONDS"
+    printf 'shutdown=1\n'
+    exit 0
   fi
 
   local accept creator forward
@@ -888,9 +1023,9 @@ run_window() {
     # same lines instead of trusting this clock.
     if [ "$GATE_POLICY" = "store-independent" ]; then
       STORE_GATE="$(store_gate_state "$log.clean")"
-      local state cache tunnels lookups inbound first max held_seconds store_gate_line
+      local state cache tunnels lookups links first max held_seconds store_gate_line
       local identity_load
-      read -r state cache tunnels lookups inbound first max held_seconds store_gate_line identity_load <<<"$STORE_GATE"
+      read -r state cache tunnels lookups links first max held_seconds store_gate_line identity_load <<<"$STORE_GATE"
       if [ "$state" = "idle" ]; then
         stop_now "$pid" || true
         fail "exploration-idle"
@@ -914,7 +1049,7 @@ run_window() {
         fail "the gate budget passed with no log progress"
       fi
       if [ "$elapsed" -gt 0 ] && [ $((elapsed % 60)) -eq 0 ]; then
-        echo "gate: elapsed=$elapsed cache=$cache tunnels=$tunnels lookups=$lookups inbound=$inbound table=$max" >&2
+        echo "gate: elapsed=$elapsed cache=$cache tunnels=$tunnels lookups=$lookups ntcp2_links=$links table=$max" >&2
       fi
       sleep 5
       continue
@@ -956,29 +1091,48 @@ run_window() {
   fi
   echo "gate reached after $gate_seconds seconds; the hour starts now" >&2
 
-  local window_start=$SECONDS
-  while [ $((SECONDS - window_start)) -lt "$WINDOW_SECONDS" ]; do
-    refresh "$log"
-    if ! process_alive "$pid"; then
-      fail "the router exited during the window"
-    fi
-    if grep -q "$POSTURE_REFUSAL_MESSAGE" "$log.clean" \
-      || grep -q "$NO_OWNER_MESSAGE" "$log.clean"; then
-      echo "window: participation was refused" >&2
-      break
-    fi
-    local creator
-    creator="$(window_forward_creator "$log.clean" "$gate_line")"
-    if [ -n "$creator" ]; then
-      echo "window: $creator sent a build and one cell was forwarded" >&2
-      break
-    fi
-    local elapsed=$((SECONDS - window_start))
-    if [ "$elapsed" -gt 0 ] && [ $((elapsed % 60)) -eq 0 ]; then
-      echo "window: elapsed=$elapsed accepts=$(grep -c "$ACCEPT_MESSAGE" "$log.clean" || true)" >&2
-    fi
-    sleep 5
-  done
+  if [ "$GATE_ONLY" -eq 1 ]; then
+    local proof_start=$SECONDS
+    while [ $((SECONDS - proof_start)) -lt "$WINDOW_SECONDS" ]; do
+      refresh "$log"
+      if ! process_alive "$pid"; then
+        fail "the router exited during the gate-only window"
+      fi
+      if gate_only_proof_present "$log.clean"; then
+        echo "gate-only: stock-confirmed peer test and reachable classed install observed" >&2
+        break
+      fi
+      local proof_elapsed=$((SECONDS - proof_start))
+      if [ "$proof_elapsed" -gt 0 ] && [ $((proof_elapsed % 60)) -eq 0 ]; then
+        echo "gate-only: elapsed=$proof_elapsed waiting for stock-confirmed peer test and reachable install" >&2
+      fi
+      sleep 2
+    done
+  else
+    local window_start=$SECONDS
+    while [ $((SECONDS - window_start)) -lt "$WINDOW_SECONDS" ]; do
+      refresh "$log"
+      if ! process_alive "$pid"; then
+        fail "the router exited during the window"
+      fi
+      if grep -q "$POSTURE_REFUSAL_MESSAGE" "$log.clean" \
+        || grep -q "$NO_OWNER_MESSAGE" "$log.clean"; then
+        echo "window: participation was refused" >&2
+        break
+      fi
+      local creator
+      creator="$(window_forward_creator "$log.clean" "$gate_line")"
+      if [ -n "$creator" ]; then
+        echo "window: $creator sent a build and one cell was forwarded" >&2
+        break
+      fi
+      local elapsed=$((SECONDS - window_start))
+      if [ "$elapsed" -gt 0 ] && [ $((elapsed % 60)) -eq 0 ]; then
+        echo "window: elapsed=$elapsed accepts=$(grep -c "$ACCEPT_MESSAGE" "$log.clean" || true)" >&2
+      fi
+      sleep 5
+    done
+  fi
 
   if ! stop_now "$pid"; then
     fail "the router did not finish its graceful shutdown within $DRAIN_DEADLINE_SECONDS seconds"
@@ -1032,7 +1186,11 @@ write_store_logs() {
     printf '2026-12-13T00:00:03.000000Z  INFO i2pr_daemon::bootstrap: netdb baseline captured after cache reload and reseed post_load_cache_count=1043\n'
     local i
     if [ "$late" -eq 0 ]; then
-      for i in 30 45 60 75 90; do
+      for i in 30 60 90; do
+        printf '%s  INFO i2pr_daemon: NTCP2 authenticated outbound link promoted direction="outbound" link_generation=%d peer_prefix=2ec1%04d\n' \
+          "$(store_stamp "$i")" "$(( 500 + i ))" "$i"
+      done
+      for i in 45 75; do
         printf '%s  INFO i2pr_daemon: NTCP2 authenticated inbound link promoted direction="inbound" link_generation=%d peer_prefix=2ec1%04d\n' \
           "$(store_stamp "$i")" "$(( 500 + i ))" "$i"
       done
@@ -1047,7 +1205,11 @@ write_store_logs() {
         "$(store_stamp $(( 360 + 20 * (i - 1) )))" "$i"
     done
     if [ "$late" -eq 1 ]; then
-      for i in 1920 1980 2040 2100 2160; do
+      for i in 1920 2040 2160; do
+        printf '%s  INFO i2pr_daemon: NTCP2 authenticated outbound link promoted direction="outbound" link_generation=%d peer_prefix=2ec1%04d\n' \
+          "$(store_stamp "$i")" "$(( 500 + i / 60 ))" "$i"
+      done
+      for i in 1980 2100; do
         printf '%s  INFO i2pr_daemon: NTCP2 authenticated inbound link promoted direction="inbound" link_generation=%d peer_prefix=2ec1%04d\n' \
           "$(store_stamp "$i")" "$(( 500 + i / 60 ))" "$i"
       done
@@ -1060,7 +1222,9 @@ write_store_logs() {
     else
       printf '%s  INFO i2pr_daemon: netdb participation tick routing_table_len=47\n' "$(store_stamp 1620)"
     fi
-    printf '2026-12-13T01:05:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed" branch="classed" class_letter="N"\n'
+    printf '2026-12-13T00:15:00.000000Z  INFO i2pr_runtime::ssu2_runtime: peer test confirmed the declared external host transition="confirmed_external_installed"\n'
+    printf '2026-12-13T00:15:01.000000Z  INFO i2pr_daemon::peer_test_three_party: the three-party peer test confirmed direct reachability transition="three_party_peer_test_outcome" outcome="direct_reachability_confirmed"\n'
+    printf '2026-12-13T01:05:00.000000Z  INFO i2pr_daemon::router_info_publication_task: the published RouterInfo names the declared external host on NTCP2 transition="public_ntcp2_address_installed" branch="classed" class_letter="N" reachable=true\n'
     printf '2026-12-13T01:10:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit build accepted tier="ntcp2-transit" direction="inbound" transport="ntcp2" build_accepted=1 peer_hash_prefix=258303d4\n'
     printf '2026-12-13T01:11:00.000000Z  INFO i2pr_daemon::transit_owner: unsolicited transit tunnel data forwarded tier="ntcp2-transit" direction="inbound" transport="ntcp2" tunnel_data_forwarded=1 peer_hash_prefix=258303d4\n'
     printf '2026-12-13T01:30:00.000000Z  INFO i2pr_daemon: netdb store count at shutdown integration_store_count=1201\n'
@@ -1289,8 +1453,8 @@ self_test() {
     || fail "self-test: the store gate must count the tunnel installs"
   printf '%s\n' "$out" | grep -qx 'gate_lookups=60' \
     || fail "self-test: the store gate must count the lookups"
-  printf '%s\n' "$out" | grep -qx 'gate_inbound=5' \
-    || fail "self-test: the store gate must count the inbound promotions"
+  printf '%s\n' "$out" | grep -qx 'gate_ntcp2_links=5' \
+    || fail "self-test: the store gate must count authenticated links in either direction"
   printf '%s\n' "$out" | grep -qx 'gate_table_first=41' \
     || fail "self-test: the store gate must record the first table length"
   printf '%s\n' "$out" | grep -qx 'gate_table_max=47' \
@@ -1348,12 +1512,12 @@ self_test() {
     || fail "self-test: a blocked store window must record its kind"
 
   # A growth line does not answer for a missing fact: the sixth fact
-  # is the inbound promotion, so this log has growth but no gate.
+  # is the authenticated NTCP2 link count, so this log has growth but no gate.
   awk -v growth="$(printf '%s  INFO i2pr_daemon::bootstrap: new floodfill RouterInfo stored after post-load baseline floodfill_prefix=aaaa0001 new_floodfills=1 baseline_excluded=1' "$(store_stamp 200)")" '
       { print }
       /baseline captured/ { print growth }
     ' "$dir/store-pass.log" \
-    | grep -v "$INBOUND_MESSAGE" >"$dir/store-growth.log"
+    | grep -v -e "$INBOUND_MESSAGE" -e "$OUTBOUND_MESSAGE" >"$dir/store-growth.log"
   must_fail "a growth line with no sixth fact" "$dir/store-growth.log" \
     "integration-not-established"
 
@@ -1400,6 +1564,56 @@ self_test() {
       { print }
     ' "$dir/store-pass.log" >"$dir/store-gap.log"
   must_fail "a lookup gap that resumed" "$dir/store-gap.log" "exploration-idle"
+
+  # Plan 618: a two-pass bootstrap with a pre-reseed baseline must
+  # measure from the last baseline, not the zero pre-reseed count or the
+  # pre-reseed tunnel event.
+  awk '
+    /netdb baseline captured/ && !inserted {
+      printf "2026-12-13T00:00:02.500000Z  INFO i2pr_daemon::bootstrap: netdb baseline captured after cache reload and reseed post_load_cache_count=0\n"
+      printf "2026-12-13T00:00:02.600000Z  INFO i2pr_daemon::exploratory_build: exploratory tunnel installed tier=\"ntcp2-exploratory\" tunnel_installed=1 exploratory_tunnel_count=99\n"
+      print
+      printf "2026-12-13T00:00:03.500000Z  INFO i2pr_daemon: bootstrap pipeline completed state=ready-for-network-integration record_count=1043 floodfill_advertisers=0\n"
+      inserted = 1
+      next
+    }
+    { print }
+  ' "$dir/store-pass.log" >"$dir/store-two-pass.log"
+  out="$(must_pass "a two-pass bootstrap baseline" "$dir/store-two-pass.log")"
+  printf '%s\n' "$out" | grep -qx 'gate_cache=1043' \
+    || fail "self-test: the last post-reseed baseline must be used"
+  printf '%s\n' "$out" | grep -qx 'gate_tunnels=3' \
+    || fail "self-test: pre-reseed tunnel events must not count"
+
+  # Plan 618 gate-only evidence shape: requires the six facts, the stock
+  # confirmation, confirmed external install, and reachable classed
+  # install in order, and never claims transit fields.
+  GATE_ONLY=1
+  out="$(must_pass "the gate-only window" "$dir/store-pass.log")"
+  printf '%s\n' "$out" | grep -qx 'tier=ntcp2-integration' \
+    || fail "self-test: gate-only evidence must name its tier"
+  printf '%s\n' "$out" | grep -qx 'gate_facts=6' \
+    || fail "self-test: gate-only evidence must record six facts"
+  printf '%s\n' "$out" | grep -qx 'peer_test_outcome=direct_reachability_confirmed' \
+    || fail "self-test: gate-only evidence must record the stock outcome"
+  printf '%s\n' "$out" | grep -qx 'confirmed_external_installed=1' \
+    || fail "self-test: gate-only evidence must record the confirmed endpoint"
+  printf '%s\n' "$out" | grep -qx 'public_ntcp2_reachable=1' \
+    || fail "self-test: gate-only evidence must record the reachable install"
+  if printf '%s\n' "$out" | grep -q '^build_accepted='; then
+    fail "self-test: gate-only evidence must not claim a transit build"
+  fi
+  grep -v 'outcome=\"direct_reachability_confirmed\"' "$dir/store-pass.log" \
+    >"$dir/store-gate-only-no-outcome.log"
+  must_fail "gate-only without the stock outcome" \
+    "$dir/store-gate-only-no-outcome.log" \
+    "the stock-confirmed peer test and reachable classed install must follow in order before shutdown"
+  sed 's/reachable=true/reachable=false/' "$dir/store-pass.log" \
+    >"$dir/store-gate-only-unreachable.log"
+  must_fail "gate-only without reachable=true" \
+    "$dir/store-gate-only-unreachable.log" \
+    "the stock-confirmed peer test and reachable classed install must follow in order before shutdown"
+  GATE_ONLY=0
 
   # A minted identity is a replaced input, not a loaded one.
   IDENTITY_MTIME=0

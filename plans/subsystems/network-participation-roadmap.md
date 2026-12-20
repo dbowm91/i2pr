@@ -223,6 +223,17 @@ refactor" rule).
   first routing-table tick (17 below 40) and inbound NTCP2 promotions
   (0 below 5); it closed blocked at `blocked-integration-not-established`
   with no `R` (`plans/closure/network-participation/613-status.md`).
+  Plan 618 is its corrective successor and closed passed on 2026-12-20
+  (`plans/closure/network-participation/618-status.md`; ADR 0053): the
+  gate driver now reads the last post-load baseline and counts
+  authenticated remote NTCP2 link promotions in either direction, and one
+  bounded public gate-only window on identity `2ec1012d` held all six
+  facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`,
+  `gate_ntcp2_links=67`, table 48→57, `gate_seconds=785`), observed the
+  fresh stock `direct_reachability_confirmed` and
+  `confirmed_external_installed`, and installed the classed
+  dual-transport record with `class_letter=N reachable=true`; clean
+  shutdown with 565 records, identity unchanged and ports free.
   Plan 614 remains blocked at `blocked-plan613` with no `B`. Plan 615
   passed deterministic/loopback direct exploratory `DatabaseLookup` and
   bounded rotation at `passed-direct-exploratory-database-lookup-and-peer-rotation`
@@ -541,6 +552,11 @@ already on the public network. Operating a second router does not pass.
                   a stock-confirmed outcome, but the six-fact gate failed
                   at cache 0/77, first routing-table tick 17 and inbound
                   0; no R)
+613 (blocked)     → 618 (passed; ADR 0053 fresh-confirmation precedence,
+                  last post-load baseline and either-direction NTCP2 links;
+                  public gate-only held all six facts, fresh stock
+                  confirmation and classed N reachable=true; clean
+                  shutdown, 565 records, identity unchanged, ports free)
 613 (blocked)     → 614 (blocked at blocked-plan613; truthful SSU2
                   capability publication awaits a passing Plan 613; no B)
 587 (blocked)     → 617 (closed blocked at blocked-page-not-retrieved;
@@ -662,6 +678,7 @@ Filenames keep global i2pr numbers.
 | 615 | passed | `passed-direct-exploratory-database-lookup-and-peer-rotation` | `plans/implementation/network-participation/615-direct-exploratory-database-lookups-and-peer-rotation.md` | `plans/closure/network-participation/615-status.md` | Capability, passed. ADR 0052 reconciles the forward policy with Plan 102's closed amendment and Plan 513's closure without rewriting either. Direct `from=self` (`delivery_flag=false`, no reply tunnel or reply encryption) for `RouterInfo`/`Exploratory` only when no inbound reply path exists and the selected peer has a live established session; reply-tunnel use remains the default; `LeaseSet2`/client stay reply-tunnel-only; i2pd's type-2 downgrade is refused; excluded peers are deduplicated and bounded at 256; direct replies are correlated and validated through the existing engine and grant no reachability. Deterministic/loopback proof only, no public live gate; no new task, timer, socket, dependency, configuration key or advertisement. **Advertises nothing.** |
 | 616 | passed | `passed-bounded-on-demand-transit-delivery-and-terminal-telemetry` | `plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md` | `plans/closure/network-participation/616-status.md` | Capability, passed. Holds both no-live-session cases in the existing `TransitAdmissionPolicy` pending ceilings with no new configuration key; adds only the two WP0 seams (bounded read-only validated-target resolver from `Bootstrap`'s store/snapshot and narrow `RouterDeliveryService` seam to the existing private `Ntcp2RouterDeliveryRegistry::request_outbound_dial`); reuses `deliver_inner`'s existing dial request without a second one; flushes on the existing pump tick/session hook; defers build rollback to a terminal non-`Accepted` outcome (forward-amending Plan 253/254) and rolls back immediately on queue/validation/dial refusal; releases on deadline/cancel/shutdown/session close; records no build-registration rollback for `TunnelData`; keeps `TransitBuildEvidence.delivery` terminal-only and corrects the honest snapshot. Deterministic/loopback proof only; preserves Plan 597; no new task, timer, socket, dependency, configuration key or outcome variant. **Advertises nothing.** |
 | 617 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/617-retrieve-a-shipped-indexer-page-after-stock-compatible-integration.md` | `plans/closure/network-participation/617-status.md` | Capability, blocked. Successor to blocked Plan 587; ran on 2026-12-20 after Plan 615's accepted ADR 0052 and passed closure (Plans 613, 614 and 616 independent). One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file, with an uncommitted overlay, outside-git seed and two shipped subscriptions; the Plan 589 gate opened at 05:41:56Z (reloaded 397-record cache, both exploratory directions, 3 post-baseline floodfills), and in budget there were 4 exploratory tunnel installs, 31 exploratory lookups (22 post-gate) and 10 new floodfills, but all 366 in-budget trial-destination build attempts were `delivery_rejected` with `delivery_family="unobserved"` and empty `delivery_links`, so the destination never reached `Publishing`/`LookingUp`, no indexer lookup or page fetch opened and `page_retrieved=0`; driver reason `page-not-retrieved` at 05:49:59Z; clean shutdown at 06:00:04Z with 453 records, identity unchanged and ports free. First missing fact is the destination tunnel pair; source owner is `trial_destination.rs` build selection/delivery; no source change, local indexer or clearnet replay; Plan 614 remains blocked at `blocked-plan613`. **Advertises nothing.** |
+| 618 | passed | `passed-public-integration-gate-and-fresh-peer-test-precedence` | `plans/implementation/network-participation/618-corrective-integration-gate-and-fresh-peer-test-precedence.md` | `plans/closure/network-participation/618-status.md` | Capability, passed. ADR 0053 makes a fresh same-family stock-confirmed peer test supersede only strictly older contradictions. The gate driver reads the last post-load baseline before bootstrap completion and counts authenticated remote NTCP2 link promotions in either direction (`gate_ntcp2_links`), preserving the Plan 589/595 cache/tunnel/lookup/table/budget floors. One bounded public gate-only window on identity `2ec1012d` and the unchanged trial file held all six facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`, `gate_ntcp2_links=67`, `gate_table_first=48`, `gate_table_max=57`, `gate_seconds=785`), observed stock `direct_reachability_confirmed` and `confirmed_external_installed`, and installed the classed dual-transport record with `class_letter=N reachable=true`; clean shutdown with 565 records, identity unchanged and ports free. Gate-only tier `ntcp2-integration`; no transit-forward claim. Plan 613 closure unchanged; Plan 614 prerequisite satisfied. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 

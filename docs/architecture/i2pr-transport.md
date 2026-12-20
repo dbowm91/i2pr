@@ -99,6 +99,20 @@ thresholds are exactly as they were. The neutral verdicts —
 `Inconclusive` and `Rejected` — still support nothing and contradict
 nothing.
 
+## Fresh confirmation supersedes older contradictions (ADR 0053, Plan 618)
+
+ADR 0053 changes the contradiction precedence without changing the floors or
+the observation TTL. For the latest address family, the newest retained
+`PeerTestResult { outcome: Confirmed }` sets a cutoff `T_conf`. A
+contradicting signal (`AddressMismatch`, `FirewalledLikely`, or a relay
+firewalled signal) strictly older than `T_conf` is inactive and contributes
+no contradicting class. Contradictions at or after `T_conf` remain active and
+still keep the router off a positive state; an active firewalled verdict
+selects `Firewalled`. Neutral outcomes never move the cutoff, another
+family never supersedes this family, and `Reachable` still requires three
+distinct fresh supporting classes including class 3, the corroboration floor,
+and ADR 0050's classed-record and confirmed-external conditions.
+
 ## Module layout
 
 Flat — declared at `src/lib.rs:16-26`. No subdirectories. Line counts are

@@ -718,18 +718,66 @@ impl ReachabilityTracker {
         ReachabilityClassMask::from_classes(classes)
     }
 
+    /// Returns the newest retained `PeerTestResult::Confirmed` time for the
+    /// latest family.
+    ///
+    /// ADR 0053: a fresh confirmation supersedes contradictions strictly
+    /// older than this observation. Equal-time and later contradictions stay
+    /// active, so ties remain conservative.
+    fn latest_confirmation_at(&self) -> Option<Duration> {
+        let latest = self.signals.back()?.signal.family();
+        self.signals
+            .iter()
+            .filter(|entry| {
+                entry.signal.family() == latest
+                    && matches!(
+                        entry.signal,
+                        ReachabilitySignal::PeerTestResult {
+                            outcome: PeerTestOutcomeKind::Confirmed,
+                            ..
+                        }
+                    )
+            })
+            .map(|entry| entry.observed_at)
+            .max()
+    }
+
+    fn contradiction_is_active(
+        &self,
+        entry: &TrackedSignal,
+        latest: AddressFamily,
+        confirmation_at: Option<Duration>,
+    ) -> bool {
+        if entry.signal.family() != latest || !entry.signal.contradicts_reachability() {
+            return false;
+        }
+        confirmation_at.is_none_or(|confirmed_at| entry.observed_at >= confirmed_at)
+    }
+
     fn contradicting_classes(&self) -> usize {
         let Some(latest) = self.signals.back().map(|entry| entry.signal.family()) else {
             return 0;
         };
+        let confirmation_at = self.latest_confirmation_at();
         let mut classes = [false; 5];
         for entry in &self.signals {
-            if entry.signal.family() != latest || !entry.signal.contradicts_reachability() {
+            if !self.contradiction_is_active(entry, latest, confirmation_at) {
                 continue;
             }
             classes[entry.signal.corroboration_class() as usize] = true;
         }
         classes.iter().filter(|present| **present).count()
+    }
+
+    fn active_firewalled_verdict(&self) -> bool {
+        let Some(latest) = self.signals.back().map(|entry| entry.signal.family()) else {
+            return false;
+        };
+        let confirmation_at = self.latest_confirmation_at();
+        self.signals.iter().any(|entry| {
+            self.contradiction_is_active(entry, latest, confirmation_at)
+                && entry.signal.is_firewalled_verdict()
+        })
     }
 
     fn recompute(&mut self, now: Duration) {
@@ -739,6 +787,9 @@ impl ReachabilityTracker {
         }
         // Contradictory evidence keeps the router unconfirmed: it takes
         // precedence over corroboration until the contradiction expires.
+        // A contradiction strictly older than the latest confirmed peer test
+        // for the same family is inactive (ADR 0053); equal-time and newer
+        // contradictions stay active.
         //
         // The contradiction floor is **separate** from the
         // corroboration floor. One distinct contradicting class is enough,
@@ -748,10 +799,7 @@ impl ReachabilityTracker {
         // `Firewalled`; a contradiction that is not one puts it in
         // `Unreachable`.
         if self.contradicting_classes() >= self.policy.min_contradiction {
-            let firewalled = self
-                .signals
-                .iter()
-                .any(|entry| entry.signal.is_firewalled_verdict());
+            let firewalled = self.active_firewalled_verdict();
             self.transition(
                 if firewalled {
                     ReachabilityState::Firewalled
@@ -983,6 +1031,270 @@ mod tests {
             ),
             ReachabilityState::Unreachable
         );
+    }
+
+    #[test]
+    fn older_confirmation_supersedes_an_older_address_mismatch() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(410);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::AddressMismatch,
+                },
+                now + Duration::from_secs(2),
+            ),
+            ReachabilityState::Unreachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Confirmed,
+                },
+                now + Duration::from_secs(3),
+            ),
+            ReachabilityState::Reachable
+        );
+    }
+
+    #[test]
+    fn older_confirmation_supersedes_older_firewalled_verdicts() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(420);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::FirewalledLikely,
+            },
+            now + Duration::from_secs(2),
+        );
+        tracker.record(
+            ReachabilitySignal::RelayFirewalledSignal {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(3),
+        );
+        assert_eq!(tracker.state(), ReachabilityState::Firewalled);
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Confirmed,
+                },
+                now + Duration::from_secs(4),
+            ),
+            ReachabilityState::Reachable
+        );
+    }
+
+    #[test]
+    fn newer_contradiction_wins_over_older_confirmation() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(430);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Confirmed,
+                },
+                now + Duration::from_secs(2),
+            ),
+            ReachabilityState::Reachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::AddressMismatch,
+                },
+                now + Duration::from_secs(3),
+            ),
+            ReachabilityState::Unreachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::FirewalledLikely,
+                },
+                now + Duration::from_secs(4),
+            ),
+            ReachabilityState::Firewalled
+        );
+    }
+
+    #[test]
+    fn same_timestamp_contradiction_is_conservative() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(440);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Confirmed,
+                },
+                now + Duration::from_secs(2),
+            ),
+            ReachabilityState::Reachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::AddressMismatch,
+                },
+                now + Duration::from_secs(2),
+            ),
+            ReachabilityState::Unreachable
+        );
+    }
+
+    #[test]
+    fn neutral_outcomes_do_not_move_the_confirmation_cutoff() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(450);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::AddressMismatch,
+            },
+            now + Duration::from_secs(2),
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Confirmed,
+                },
+                now + Duration::from_secs(3),
+            ),
+            ReachabilityState::Reachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Inconclusive,
+                },
+                now + Duration::from_secs(4),
+            ),
+            ReachabilityState::Reachable
+        );
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::Rejected,
+                },
+                now + Duration::from_secs(5),
+            ),
+            ReachabilityState::Reachable
+        );
+    }
+
+    #[test]
+    fn confirmation_for_another_family_does_not_supersede() {
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(460);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::AddressMismatch,
+            },
+            now + Duration::from_secs(2),
+        );
+        // An IPv6 confirmation with a later timestamp must not supersede the
+        // IPv4 contradiction. A neutral IPv4 outcome keeps IPv4 as the latest
+        // family without contributing confirmation or contradiction itself.
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv6,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now + Duration::from_secs(3),
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Inconclusive,
+            },
+            now + Duration::from_secs(4),
+        );
+        assert_eq!(tracker.state(), ReachabilityState::Unreachable);
     }
 
     #[test]

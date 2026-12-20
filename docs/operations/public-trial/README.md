@@ -106,11 +106,12 @@ store-independent` replaces the predicate with six facts the process
 produces: an identity logged before the baseline whose `router.identity`
 file is unchanged, a
 post-load cache of at least 500 records, three installed exploratory
-tunnels, sixty exploratory lookups, five authenticated inbound NTCP2
-promotions, and a routing table that grows five above its first tick after
-the baseline, all inside a 30-minute budget from the baseline line. A warm
-store is the point of that gate: the six facts are this process
-integrating, not what its cache already held.
+tunnels, sixty exploratory lookups, five authenticated remote NTCP2 link
+promotions in either direction (inbound or outbound), and a routing table
+that grows five above its first tick after the last post-load baseline
+line before bootstrap completes, all inside a 30-minute budget from that
+baseline line. A warm store is the point of that gate: the six facts are
+this process integrating, not what its cache already held.
 
 Ten lookup-free minutes inside the budget stop the run as
 `exploration-idle`, and an absent gate at the budget is
@@ -118,6 +119,13 @@ Ten lookup-free minutes inside the budget stop the run as
 NTCP2 build is `no-unsolicited-build` — a blocked result, not a driver
 defect, and not a reason to rehearse the window. The evidence file
 records `integration_gate_kind=store-independent` with `gate_facts=6`.
+`--gate-only` stops after the six facts and the stock-confirmed peer-test
+and `R` transition, without claiming an inbound transit build or forwarded
+cell; its summary is `tier=ntcp2-integration`, accepted by the same checker,
+while the separate transit window still requires both with
+`tier=ntcp2-transit`. ADR 0053 lets a fresh stock peer-test confirmation
+supersede only strictly older contradictions for the latest family; a newer
+or same-timestamp contradiction still wins.
 `public_ntcp2_install_branch` is `classed`, `classless`, or `absent` from
 the `public_ntcp2_address_installed` line logged before shutdown;
 `public_ntcp2_class_install=1` and `public_ntcp2_install_class=<letter>`
