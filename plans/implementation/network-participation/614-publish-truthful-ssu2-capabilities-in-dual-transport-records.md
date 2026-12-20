@@ -1,6 +1,6 @@
 # Plan 614 — publish truthful SSU2 capabilities in dual-transport records
 
-**Status:** blocked — `blocked-plan613`. **Predecessor:** Plan 613 (stock-compatible three-party peer test), registered and blocked on its ADR. **Successor:** none; Plan 617 is independent and is not gated on this plan.
+**Status:** blocked — `blocked-plan613`. **Predecessor:** Plan 613 (stock-compatible three-party peer test), closed blocked at `blocked-integration-not-established`; no `B` publication is authorized. **Successor:** none; Plan 617 is independent and is not gated on this plan.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-18.
 **Depends on:** Plan 613's closure is a hard prerequisite: no production implementation and no published `B` may land before Plan 613 closes passed. Plan 526's passed closure is the authority for the `C` introducer role, its live-only publication and its stale-letter refusal; it is not reopened. Plan 495 remains the peer-eligibility model. Plan 604's classed install and ADR 0050 `R` gate, Plan 612's checked send, Plan 589's six-fact gate, Plan 591's retry and Plan 597's shutdown admission are unchanged.
