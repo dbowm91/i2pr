@@ -13,7 +13,8 @@
 //!    introducer set's own expiry, never from the build time — the mistake
 //!    that made every snapshot unusable;
 //! 3. the family capability is **derived** from the router's bound socket,
-//!    never hardcoded;
+//!    optional `B` comes from the runtime-authored live seam, and the role
+//!    letter `C` is impossible on this form;
 //! 4. the composition tries the **direct** form first;
 //! 5. only a **reachability** refusal falls through to the introducer-only
 //!    form: every other refusal is a broken router, not a firewalled one;
@@ -249,7 +250,9 @@ fn check_the_evidence_expiry_comes_from_the_introducer_set(runtime: &str) -> Opt
     None
 }
 
-/// Rule 3: the family capability is derived from the bound socket.
+/// Rule 3: the family capability is derived from the bound socket, optional
+/// `B` comes from the runtime-authored live seam, and the role letter `C`
+/// is impossible on this form.
 ///
 /// The tree's shortcut was a literal `"4"`, which is a factual claim about
 /// a router that may have no IPv4 socket at all.
@@ -271,8 +274,48 @@ fn check_the_family_capability_is_derived(runtime: &str) -> Option<String> {
     if body.contains("Ssu2Capabilities::parse(\"4\")") {
         return Some("the family capability must not be hardcoded".to_owned());
     }
+    if body.contains("capabilities_for(") {
+        return Some(
+            "the introducer-only form must not use the role-bearing composition".to_owned(),
+        );
+    }
+    if body.contains(".capability_string(") {
+        return Some(
+            "the introducer-only form must use the introducer-only capability string".to_owned(),
+        );
+    }
     if !body.contains("self.bound_family()?") {
         return Some("the builder must ask for the router's own bound family".to_owned());
+    }
+    if !body.contains("self.live_capabilities(family)") {
+        return Some(
+            "the builder must compose optional B from the runtime-authored live seam".to_owned(),
+        );
+    }
+    if !body.contains(".introducer_capability_string(family)") {
+        return Some(
+            "the introducer-only form must use its own truthful capability string".to_owned(),
+        );
+    }
+    let Some(introducer_string) = item_body(&code, "fn introducer_capability_string") else {
+        return Some("the runtime's introducer-only capability string is absent".to_owned());
+    };
+    for needle in [
+        "(AddressFamily::Ipv4, false) => \"4\"",
+        "(AddressFamily::Ipv6, true) => \"6B\"",
+    ] {
+        if !introducer_string.contains(needle) {
+            return Some(format!(
+                "the introducer-only capability string must compose family plus optional B: {needle}"
+            ));
+        }
+    }
+    for forbidden in ["\"4C\"", "\"6C\"", "\"4BC\"", "\"6BC\"", "introducer_role"] {
+        if introducer_string.contains(forbidden) {
+            return Some(format!(
+                "the introducer-only form must never be able to carry C: {forbidden}"
+            ));
+        }
     }
     None
 }
@@ -814,19 +857,135 @@ pub fn introducer_publication_material(&self, now_secs: u64) -> Result<(), ()> {
     );
 }
 
+const PASSING_INTRODUCER_CAPABILITY_RUNTIME: &str = "\
+fn bound_family(&self) -> Result<AddressFamily, ()> {
+    let _ = self.sockets.v4;
+    let _ = self.sockets.v6;
+    Ok(AddressFamily::Ipv4)
+}
+pub fn introducer_publication_material(&self, now_secs: u64) -> Result<(), ()> {
+    let family = self.bound_family()?;
+    let live = self.live_capabilities(family);
+    let capabilities = live.introducer_capability_string(family).ok_or(())?;
+    let capabilities = Ssu2Capabilities::parse(capabilities).map_err(|_| ())?;
+    let _ = (now_secs, capabilities);
+    Ok(())
+}
+fn introducer_capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test) {
+        (AddressFamily::Ipv4, false) => \"4\",
+        (AddressFamily::Ipv4, true) => \"4B\",
+        (AddressFamily::Ipv6, false) => \"6\",
+        (AddressFamily::Ipv6, true) => \"6B\",
+        (AddressFamily::Unknown, _) => return None,
+    })
+}
+";
+
+#[test]
+fn the_guard_accepts_a_truthful_introducer_capability_composition() {
+    assert_eq!(
+        check_the_family_capability_is_derived(PASSING_INTRODUCER_CAPABILITY_RUNTIME),
+        None
+    );
+}
+
 #[test]
 fn the_guard_reports_a_hardcoded_family_capability() {
     let violating = "\
+fn bound_family(&self) -> Result<AddressFamily, ()> {
+    let _ = self.sockets.v4;
+    let _ = self.sockets.v6;
+    Ok(AddressFamily::Ipv4)
+}
 pub fn introducer_publication_material(&self, now_secs: u64) -> Result<(), ()> {
+    let family = self.bound_family()?;
+    let live = self.live_capabilities(family);
+    let _ = live.introducer_capability_string(family);
     let capabilities = Ssu2Capabilities::parse(\"4\").ok();
-    let _ = capabilities;
+    let _ = (now_secs, capabilities);
     Ok(())
+}
+fn introducer_capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test) {
+        (AddressFamily::Ipv4, false) => \"4\",
+        (AddressFamily::Ipv6, true) => \"6B\",
+        (AddressFamily::Unknown, _) => return None,
+    })
 }
 ";
     let reason = check_the_family_capability_is_derived(violating);
     assert!(
-        reason.is_some(),
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("must not be hardcoded")),
         "a hardcoded family capability must be reported: {reason:?}"
+    );
+}
+
+#[test]
+fn the_guard_reports_an_introducer_capability_that_ignores_the_live_seam() {
+    let violating = "\
+fn bound_family(&self) -> Result<AddressFamily, ()> {
+    let _ = self.sockets.v4;
+    let _ = self.sockets.v6;
+    Ok(AddressFamily::Ipv4)
+}
+pub fn introducer_publication_material(&self, now_secs: u64) -> Result<(), ()> {
+    let family = self.bound_family()?;
+    let capabilities = Ssu2Capabilities::parse(\"6\").ok();
+    let _ = (now_secs, capabilities);
+    Ok(())
+}
+fn introducer_capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test) {
+        (AddressFamily::Ipv4, false) => \"4\",
+        (AddressFamily::Ipv6, true) => \"6B\",
+        (AddressFamily::Unknown, _) => return None,
+    })
+}
+";
+    let reason = check_the_family_capability_is_derived(violating);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("live seam")),
+        "an introducer capability that ignores the live seam must be reported: {reason:?}"
+    );
+}
+
+#[test]
+fn the_guard_reports_an_introducer_capability_that_can_carry_c() {
+    let violating = "\
+fn bound_family(&self) -> Result<AddressFamily, ()> {
+    let _ = self.sockets.v4;
+    let _ = self.sockets.v6;
+    Ok(AddressFamily::Ipv4)
+}
+pub fn introducer_publication_material(&self, now_secs: u64) -> Result<(), ()> {
+    let family = self.bound_family()?;
+    let live = self.live_capabilities(family);
+    let capabilities = live.introducer_capability_string(family).ok_or(())?;
+    let capabilities = Ssu2Capabilities::parse(capabilities).map_err(|_| ())?;
+    let _ = (now_secs, capabilities);
+    Ok(())
+}
+fn introducer_capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test) {
+        (AddressFamily::Ipv4, false) => \"4\",
+        (AddressFamily::Ipv4, true) => \"4B\",
+        (AddressFamily::Ipv4, _) => \"4C\",
+        (AddressFamily::Ipv6, true) => \"6B\",
+        (AddressFamily::Unknown, _) => return None,
+    })
+}
+";
+    let reason = check_the_family_capability_is_derived(violating);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("never be able to carry C")),
+        "an introducer-only form that can carry C must be reported: {reason:?}"
     );
 }
 

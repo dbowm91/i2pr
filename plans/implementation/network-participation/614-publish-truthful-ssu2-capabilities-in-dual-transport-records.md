@@ -1,9 +1,12 @@
 # Plan 614 — publish truthful SSU2 capabilities in dual-transport records
 
-**Status:** blocked — `blocked-plan613`. **Predecessor:** Plan 613 (stock-compatible three-party peer test), closed blocked at `blocked-integration-not-established`; no `B` publication is authorized. **Successor:** none; Plan 617 is independent and is not gated on this plan.
+**Status:** passed. Closure: `plans/closure/network-participation/614-status.md`. **Predecessor:** Plan 613 (stock-compatible three-party peer test), closed blocked at `blocked-integration-not-established`; its closure is historical and is not rewritten, and Plan 618 is its corrective successor whose passed closure satisfied this plan's prerequisite. **Successor:** none; Plan 617 and Plan 619 are independent and are not gated on this plan.
 **Subsystem:** network-participation. **Classification:** capability.
 **Registered:** 2026-12-18.
-**Depends on:** Plan 613's closure is a hard prerequisite: no production implementation and no published `B` may land before Plan 613 closes passed. Plan 526's passed closure is the authority for the `C` introducer role, its live-only publication and its stale-letter refusal; it is not reopened. Plan 495 remains the peer-eligibility model. Plan 604's classed install and ADR 0050 `R` gate, Plan 612's checked send, Plan 589's six-fact gate, Plan 591's retry and Plan 597's shutdown admission are unchanged.
+**Depends on:** Plan 618's passed closure (ADR 0053 plus the live stock-confirmed gate and classed `R` install) satisfies this plan's Plan 613 corrective prerequisite; Plan 613's historical closure remains blocked and untouched, and no `B` publication is authorized before Plan 618's passed closure. Plan 526's passed closure is the authority for the `C` introducer role, its live-only publication and its stale-letter refusal; it is not reopened. Plan 495 remains the peer-eligibility model. Plan 604's classed install and ADR 0050 `R` gate, Plan 612's checked send, Plan 589's six-fact gate, Plan 591's retry and Plan 597's shutdown admission are unchanged.
+**Forward amendment 2026-12-20:** Plan 618 closed passed with ADR 0053, a fresh stock-confirmed peer test and a classed `reachable=true` public install. Its closure satisfies the corrective prerequisite that Plan 613 was not able to close. All prerequisite references below to Plan 613 closing passed are therefore satisfied by Plan 618's passed closure (recorded in `plans/closure/network-participation/618-status.md`); Plan 613's blocked closure is not edited and no live run is opened for this plan.
+**Forward amendment 2026-12-20 (closure):** Implemented and closed passed as `passed-publish-truthful-ssu2-capabilities-in-dual-transport-records`; record `plans/closure/network-participation/614-status.md`. The runtime seam reads the existing `peer_test` runtime configuration only together with a usable bound socket for the queried family and a running, non-shutdown runtime; the daemon never reads configuration for a capability letter. "Rebuilt from current state rather than grandfathered" is realized by per-cycle recomposition in the owner/daemon composition plus the install gate's typed refusal of a stale `B`/`C` record; the gate does not rewrite a refused record. Local qualification accepts the stock alphabet in any unique order, absent `caps` on the direct form, family-optional `B`/`C`/`BC`, and family digits covering the host when present, while keeping the three forms exclusive.
+
 **Posture:** Public I2P capability truthfulness only. One process at a time on the existing public-trial identity; no second router, reference router or fixture as evidence. No new task, timer, socket, dependency, configuration key, crypto primitive or `unsafe` code. No `caps=f`, no support-surface advertisement and no `router.version` change.
 
 ## 1. Objective
@@ -86,7 +89,7 @@ The only open prerequisites are Plan 613's closure and the already-authoritative
 
 ## 7. Ordered work packages
 
-1. **WP0 — verify Plan 613 closure.** Confirm Plan 613 closed passed with its accepted ADR and the live stock peer-test evidence; link it. If Plan 613 is still blocked or failed, stop: no `B` code and no live claim.
+1. **WP0 — verify corrective Plan 618 closure.** Confirm Plan 618 closed passed with ADR 0053 and the live stock peer-test and classed `R` evidence; link it. Plan 613's historical closure remains blocked and is not rewritten. If Plan 618 were still blocked or failed, stop: no `B` code and no live claim.
 2. **WP1 — stock-aware local qualifier.** Update the three local qualifiers for stock direct/role/introducer shapes without family-first order, keep `Ssu2Capabilities::parse` permissive, preserve exclusive local forms and add typed refusal tests for every valid and invalid shape.
 3. **WP2 — runtime composition and daemon builder.** Wire the live eligible `B` and Plan 526's live `C` into `qualified_public_dual_ssu2_address` and `operator_bind_ssu2_option_entries`; remove the unconditional `B` and prove i2pr's `4B`/`6B`/`4C`/`6C`/`4BC`/`6BC` composition while stock `B`/`BC`/`C`/`B4`/`B6` shapes are also accepted.
 4. **WP3 — install gate and counters.** Refuse stale `B`/`C`, preserve Plan 526 stale-role refusal, Plan 604's classed install/`R` gate and Plan 597's shutdown admission; add sanitized reason counts.
@@ -137,7 +140,7 @@ bash scripts/check-dependency-direction.sh
 cargo clippy --locked -p i2pr-transport-ssu2 -p i2pr-netdb -p i2pr-runtime -p i2pr-daemon --all-targets --all-features -- -D warnings
 ```
 
-Plan 613's accepted ADR and its passed live closure are the `B` evidence; this plan opens no new live window. Run every deterministic command after Plan 613 closes and before the closure record is written. No command edits the committed trial file, seeds a store or starts a second process.
+Plan 618's passed closure and ADR 0053 plus Plan 613's accepted ADR 0051 are the `B` evidence; this plan opens no new live window. Run every deterministic command after Plan 618 closes and before the closure record is written. No command edits the committed trial file, seeds a store or starts a second process.
 
 ## 12. Documentation
 
@@ -171,7 +174,7 @@ Plan 613's accepted ADR and its passed live closure are the `B` evidence; this p
 
 ## 16. Handoff notes
 
-- Start only after Plan 613 closes passed. Do not implement the unsigned peer-test messages, helper selection or stock order here; that is Plan 613's accepted ADR and code.
+- Start only after Plan 618 closes passed (satisfying Plan 613's corrective prerequisite). Do not implement the unsigned peer-test messages, helper selection or stock order here; that is Plan 613's accepted ADR and code.
 - The primary risk is turning `B` back into an unconditional claim or letting `C` survive role loss to make a capability string look complete. Keep the runtime seam as the only source and the install gate as the only publication point.
 - Preserve the three exclusive local rules without a family-first stock grammar: direct host/port accepts optional family plus optional `B` and no `C`; role-bearing accepts `C` plus optional `B` and optional family; introducer-only forbids host/port, requires a family letter and accepts optional `B`, never `C`. Accept stock family-optional `B`/`C`/`BC` and Java `B4`/`B6`; do not reject `BC` or require a family digit when the host defines it. Remote `Ssu2Capabilities::parse` stays stock-permissive.
 - Keep `R` in classed records under ADR 0050 and Plan 604's gate; never put `R`, `f` or a class letter in SSU2 address caps. Preserve Plan 612's checked send and Plan 597's shutdown admission.

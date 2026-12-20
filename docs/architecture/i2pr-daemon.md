@@ -1023,11 +1023,12 @@ peer could qualify. The reference publishes both
   now installable — which is what makes the withdrawal possible.
 
 **The decision has one owner.** The transport's `build_publication_snapshot`
-renders the direct form — host, port, the family capability and the
-transport's MTU — only when the router's own reachability evidence is
-`Reachable`. The daemon never re-implements that rule: the owner asks the
-runtime for the material and takes the transport's answer, and the guard
-proves the daemon's own copy of the rule does not exist.
+renders the direct form — host, port, the runtime-authored capability string
+and the transport's MTU — only when the router's own reachability evidence is
+`Reachable`; the observed peer-test-confirmed form may omit `caps` when no
+truthful `B`/`C` is live. The daemon never re-implements that rule: the owner
+asks the runtime for the material and takes the transport's answer, and the
+guard proves the daemon's own copy of the rule does not exist.
 
 **The withdrawal is the expiry.** When the evidence lapses the published
 record returns to the netdb's ordinary **zero-address** form, so the router
@@ -3918,12 +3919,14 @@ specification's `"C"` letter in the `caps` option of the router's own address.
   form, hands the address to the netdb builder that carries that form's own
   rule, and counts the three published forms — the direct form, the
   **role-bearing** direct form and the introducer-only form — under their own
-  reasons. The third rule's refusal has its own reason too. The owner's
+  reasons. The third rule's refusal has its own reason too, and the stale
+  `B`/`C` install-gate refusals are counted under their own typed reasons.
+  The owner's
   **apply** half is separated from its **ask** half, so the hand-off and the
   counters can be exercised with a material the caller supplies;
 - `crates/i2pr-runtime/src/ssu2_runtime.rs` — the runtime owns the role's live
-  state, composes the capability, and refuses a stale role letter at the
-  install gate;
+  state, composes the truthful capability through its live seam, and refuses a
+  stale role or peer-test letter at the install gate;
 - `crates/i2pr-netdb/src/local.rs` and `crates/i2pr-netdb/src/floodfill_role.rs`
   — the netdb's **third** builder and its **third** qualification rule, beside
   the untouched direct and introducer rules. The builder carries **no**
@@ -3931,11 +3934,43 @@ specification's `"C"` letter in the `caps` option of the router's own address.
 
 **What is deliberately not claimed.** Nothing is advertised in the inventory
 sense: `router.version` stays `0.9.62`, the inventory's advertised count stays
-**zero**, and `Cargo.toml` and `Cargo.lock` are byte-identical. The `B`
-(peer-test) advertisement is out of scope, and the advertisement is confined to
-the controlled loopback profile, so the `C` is a local qualification claim and
-not yet a network-reachable one. The **stock-peer** half needs Plan 493's
-authorized two-host topology.
+**zero**, and `Cargo.toml` and `Cargo.lock` are byte-identical. The
+advertisement is confined to the controlled loopback profile, so `C` is a
+local qualification claim and not yet a network-reachable one; Plan 614 later
+added truthful `B` from the runtime seam without opening a new live window.
+The **stock-peer** half needs Plan 493's authorized two-host topology.
+
+## Truthful SSU2 capability composition (Plan 614)
+
+The daemon never manufactures an SSU2 capability letter. Both published
+composition paths ask the runtime seam for the live `Ssu2LiveCapabilities`
+of the address's family:
+
+- `qualified_public_dual_ssu2_address` builds the published dual-transport
+  SSU2 `caps` through `Ssu2LiveCapabilities::capability_string` — family
+  letter, then `B` only while peer test is live and eligible, then `C` only
+  while Plan 526's role is live — and qualifies the result with the netdb's
+  direct or role-bearing rule. A base record's own old `caps` (including an
+  old unconditional `B`) is not trusted or grandfathered; it is rebuilt from
+  the current seam.
+- `operator_bind_ssu2_option_entries` uses the same seam for its published
+  host branch: pre-bind or dead runtime state passes
+  `Ssu2LiveCapabilities::NONE`, so the base record carries only the family
+  digit until the runtime is live. The unpublished hostless branch derives
+  its family digit from the bind address and never emits `B` or `C`.
+  `install_public_ntcp2_dual_record`, `bind_ssu2_service`,
+  `router_info_publication_task` and the declared-host suppression path all
+  query the runtime seam after bind.
+- `self_publication` receives the runtime's typed refusal reasons and counts
+  stale `B` (`withheld_stale_peer_test`) and stale `C`
+  (`withheld_stale_introducer_role`) separately.
+
+The install gate remains the only publication point: it refuses a stale `C`
+with `StaleIntroducerRole` (keeping Plan 526 priority) and a stale `B` with
+`StalePeerTestCapability`, and enforces local stock `caps` strictness on
+absent/any-order/family/hostless forms while remote `Ssu2Capabilities::parse`
+stays stock-permissive. No new task, timer, socket, configuration key,
+dependency or live window is added.
 
 ## The router's reachability is read, not asserted (Plan 527)
 

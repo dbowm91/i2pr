@@ -879,10 +879,11 @@ What is claimed, and what is not:
   (≤ 16) all have fixed ceilings.
 - **The published introducer-only address form follows the specification.**
   An address that publishes introducers omits `host`/`port` and carries the
-  `4`/`6` family capability alongside the introducer groups, at most three
+  `4`/`6` family capability (with optional truthful `B` from the runtime seam
+  under Plan 614) alongside the introducer groups, at most three
   introducers in the deterministic order. The builder adds only the family
   flag implied by the reachability snapshot; it never invents a role
-  capability and never publishes `caps=f`.
+  capability, never carries `C` on this form, and never publishes `caps=f`.
 - **Receipts and evidence carry counts only.** A relay receipt never names
   a peer: no hash, no address, no tag value, no key, no payload. The private
   controlled-mesh lane asserts this against the rendered receipt and
@@ -3261,9 +3262,9 @@ published before.
 
 **The decision has exactly one owner.** The transport's
 `build_publication_snapshot` renders the direct form — host, port, the
-family capability and the transport's MTU — only when the reachability
-state is `Reachable` and the policy allows it; otherwise it renders the
-endpoint-less form. The runtime applies that builder to the router's own
+runtime-authored capability string and the transport's MTU — only when the
+reachability state is `Reachable` and the policy allows it; otherwise it
+renders the endpoint-less form. The runtime applies that builder to the router's own
 evidence, and the daemon's owner **asks the runtime** for the material: it
 never builds a snapshot, never writes an address's options, and never
 records a reachability signal of its own. The daemon owns the opt-in, the
@@ -3579,8 +3580,9 @@ and the introducer-only form has none. The gate now binds the router's
 expiry is the **earliest** expiry among the introducers it publishes, so the
 form is withdrawn the moment its first listed introducer dies and the next
 publication cycle re-selects. The family capability is derived from the
-router's **bound** socket rather than hardcoded, so the router never claims
-a family it has no socket for.
+router's **bound** socket rather than hardcoded — with optional truthful `B`
+from the runtime seam and never `C` under Plan 614 — so the router never
+claims a family it has no socket for.
 
 **What is deliberately not claimed.** No configuration key is added:
 `ssu2.advertise` already means "the router publishes its own SSU2 address",
@@ -3807,10 +3809,11 @@ introducer rule — which refuses any role letter — enforces the exclusion
 without being weakened.
 
 **The tree publishes the combination, not the reference's role-only form.** The
-reference's published form carries `"C"`; the tree's carries `"4C"`, because
-the tree's stricter rule requires the capability string to name the address's
-own family. Both are inside the specification's alphabet, and both references
-parse a combination: i2pd's `ExtractAddressCaps` is a per-character switch
+reference's published form carries `"C"`; the tree publishes the family letter
+with truthful `B`/`C` in its own order (Plan 526's `"4C"`/`"6C"`; with live
+peer test also `"4B"`/`"4BC"`/`"6B"`/`"6BC"`, Plan 614). Both are inside the
+specification's alphabet, and both references parse a combination: i2pd's
+`ExtractAddressCaps` is a per-character switch
 (`libi2pd/RouterInfo.cpp:562`-`:581`), and the pinned Java I2P 2.13.0 reads the
 capability with a containment test
 (`router/java/src/net/i2p/router/transport/udp/UDPTransport.java:2588`,
@@ -3824,12 +3827,17 @@ role-bearing record while the role is not live, so a stale letter cannot reach
 the wire and the installed record cannot stand with a claim the router has
 stopped making.
 
-**The netdb gains a third rule and a third builder**, beside the untouched
-direct and introducer rules. The third rule is **exact** — the address's own
-family letter followed by the role letter — so an unearned role cannot reach
-the wire through a permissive rule, and the third builder carries no floodfill
-permit, which matches the reference, which clears the role for a floodfill
-router (`libi2pd/RouterContext.cpp:655`).
+**The netdb gains a third rule and a third builder**, beside the direct and
+introducer rules. Plan 526 initially made the third rule exact (`4C`/`6C`);
+Plan 614 makes all three local rules stock-aware without collapsing their
+exclusivity: the role-bearing rule requires `C` with optional `B` and optional
+family digits covering the host in any unique order (`C`, `BC`, `4C`, `6C`,
+`4BC`, `6BC`), the direct rule refuses `C`, and the introducer rule requires a
+family digit with optional `B` and never `C`. Duplicates, explicit empty,
+unknown/`f`/`R`/class letters and family/host mismatches are refused locally
+while remote `Ssu2Capabilities::parse` stays stock-permissive. The third
+builder carries no floodfill permit, which matches the reference, which clears
+the role for a floodfill router (`libi2pd/RouterContext.cpp:655`).
 
 **The registration recorded a latent defect.** The composition refused the
 SSU2 service outright whenever `ssu2.introducer_service` was set, so the role
@@ -3842,14 +3850,14 @@ and in the registry row.
 
 **What is deliberately not claimed.** No configuration key is added:
 `ssu2.introducer_service` is the role's switch and `ssu2.advertise` is the
-publication's switch, and the `C` rides both. The **`B`** (peer-test)
-advertisement is out of scope. The advertisement is confined to the
-**controlled loopback profile**, because `ssu2.advertise` is refused outside
-it, so the `C` is a local qualification claim and not yet a network-reachable
-one. Nothing is advertised in the inventory sense: `router.version` stays
-`0.9.62`, the inventory's advertised count stays **zero**, and `Cargo.toml` and
-`Cargo.lock` are byte-identical. The **stock-peer** half needs Plan 493's
-authorized two-host topology.
+publication's switch, and the `C` rides both. The advertisement is confined to
+the **controlled loopback profile**, because `ssu2.advertise` is refused
+outside it, so `C` is a local qualification claim and not yet a
+network-reachable one. Plan 614 later adds truthful `B` from the runtime live
+seam without opening a new live window. Nothing is advertised in the inventory
+sense: `router.version` stays `0.9.62`, the inventory's advertised count stays
+**zero**, and `Cargo.toml` and `Cargo.lock` are byte-identical. The
+**stock-peer** half needs Plan 493's authorized two-host topology.
 
 Evidence: `crates/i2pr-runtime/src/ssu2_runtime.rs`,
 `crates/i2pr-netdb/src/floodfill_role.rs`, `crates/i2pr-netdb/src/local.rs`,
@@ -5365,11 +5373,12 @@ exploratory tunnels and 369 exploratory lookups held, and the exchange
 observed `DirectReachabilityConfirmed` and `confirmed_external_installed`,
 but the cache was 0/77 below 500, the first routing-table tick was 17
 below 40 and inbound NTCP2 promotions were 0 below 5. The gate ended
-`FAILED: integration-not-established`, no `R` was earned and Plan 614
-remains blocked at `blocked-plan613`, so `B` stays unpublished and
-`C` is unchanged. This section claims only the tested deterministic
-subset, not stock-peer interoperability, a passing six-fact window or
-public readiness.
+`FAILED: integration-not-established` and no `R` was earned; this section
+claims only the tested deterministic subset, not stock-peer interoperability,
+a passing six-fact window or public readiness. Plan 618 later closed passed
+(ADR 0053, fresh stock confirmation and classed `reachable=true` install),
+satisfying Plan 614's corrective prerequisite; Plan 614's truthful capability
+subset is recorded below.
 
 Evidence: `crates/i2pr-transport-ssu2/src/peer_test.rs`,
 `crates/i2pr-transport-ssu2/tests/peer_relay.rs`,
@@ -5485,3 +5494,66 @@ Evidence: `crates/i2pr-daemon/src/transit_compose.rs`,
 The plan of record is
 `plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md`;
 its closure is `plans/closure/network-participation/616-status.md`.
+
+## Truthful SSU2 capability publication (Plan 614)
+
+Plan 614 publishes only SSU2 capability letters the runtime can honour,
+using the stock `[4, 6, B, C]` alphabet. `Ssu2LiveCapabilities` is the
+runtime-authored seam: `peer_test` is true only while the runtime is running,
+the existing `peer_test` opt-in is enabled, and a usable socket for the
+queried family is bound (non-unspecified address, non-zero port, matching
+family); `introducer_role` is Plan 526's live introducer role. Configuration
+opt-in alone is not eligibility. Direct publication composes the family
+letter followed by truthful `B` and `C` in i2pr's own order (`4`, `4B`, `4C`,
+`4BC`, `6`, `6B`, `6C`, `6BC`, unknown family refused); the introducer-only
+form composes family plus optional `B` (`4`, `4B`, `6`, `6B`) and can never
+carry `C`; the observed peer-test-confirmed direct form emits optional
+`B`/`C`/`BC` and omits `caps` when neither letter is live. The daemon's
+dual-transport builder and operator-bind published path read the runtime seam
+and rebuild from current state rather than trusting a base record's old
+`caps`; the unpublished hostless base emits the bind family only. The old
+unconditional `B` is removed.
+
+The install gate refuses a stale `C` with `StaleIntroducerRole` (keeping
+priority) and a stale `B` with `StalePeerTestCapability`, increments typed
+counters and leaves the installed record untouched. It also enforces local
+stock strictness: an absent `caps` is accepted for the direct form, any
+unique order of known letters is accepted, and an explicit empty string,
+duplicate/unknown/`f`/`R`/class letters, a family digit that does not cover
+the endpoint host, `C` on a hostless form, and an unpublished family without
+a matching bound family and port are refused. Remote `Ssu2Capabilities::parse`
+stays stock-permissive (any unique known order, unknown bytes ignored,
+duplicate known refused, absent empty). The netdb's three local rules stay
+exclusive: direct accepts absent or unique `4`/`6`/`B` with no `C` and host
+family coverage; role-bearing requires `C` with optional `B` and family
+digits covering the host; introducer-only requires a family digit with
+optional `B` and never `C`. The Plan 495 peer-eligibility script parses the
+stock alphabet strictly for all three predicates, takes the host family when
+family digits are absent, skips `C`-bearing rows for reachability, refuses
+malformed/duplicate/unknown/family-mismatched caps as unsatisfied, and keeps
+`B`-less and below-`0.9.62` rows unsatisfied with the selection verdict and
+version floor unchanged.
+
+This section claims only the tested deterministic subset, no live window, no
+stock-peer interoperability beyond the earlier Plan 618 gate (which did not
+publish `B`), and no new advertisement. `specs/support.toml` keeps zero
+advertised entries, `router.version` stays `0.9.62`, `caps=f` stays refused,
+and no new task, timer, socket, dependency, configuration key, crypto
+primitive or `unsafe` is added. Plan 526's live-only `C`, Plan 604/ADR 0050
+`R` gate, Plan 612 checked send, Plan 589/595 thresholds, Plan 591 retry and
+Plan 597 shutdown admission are unchanged.
+
+Evidence: `crates/i2pr-netdb/src/floodfill_role.rs`,
+`crates/i2pr-netdb/src/local.rs`, `crates/i2pr-runtime/src/ssu2_runtime.rs`,
+`crates/i2pr-daemon/src/router_i2np.rs`,
+`crates/i2pr-daemon/src/self_publication.rs`,
+`crates/i2pr-daemon/src/ssu2_bind.rs`,
+`crates/i2pr-daemon/src/router_info_publication_task.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_advertisement.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_advertisement_boundary.rs`,
+`crates/i2pr-daemon/tests/router_info_publication_address.rs`,
+`crates/i2pr-daemon/tests/router_info_publication_address_boundary.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_publication_boundary.rs`, and
+`scripts/plan495-peer-eligibility.py`. The plan of record is
+`plans/implementation/network-participation/614-publish-truthful-ssu2-capabilities-in-dual-transport-records.md`;
+its closure is `plans/closure/network-participation/614-status.md`.

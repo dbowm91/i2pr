@@ -267,12 +267,13 @@ fn the_netdb_refuses_every_malformed_introducer_form() {
             entries.push(("ihost0".to_owned(), "192.0.2.10".to_owned()));
             entries
         },
-        // A capability string that names a role rather than a family.
+        // A capability string that names the relay role, which the
+        // introducer-only form never carries.
         {
             let mut entries = introducer_only_entries();
             for (key, value) in &mut entries {
                 if key == "caps" {
-                    *value = "4B".to_owned();
+                    *value = "4C".to_owned();
                 }
             }
             entries

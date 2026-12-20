@@ -974,9 +974,11 @@ a `LocalRouterInfo`.
   the only route to the floodfill capability. The address is accepted only
   when the netdb's **own** qualification rule accepts it
   (`is_qualified_ssu2_address`: the transport style is `SSU2`, the options
-  are exactly `host`, `port`, `mtu`, `v`, `caps`, `s` and `i`, the port is
-  non-zero, the MTU is within `1280..=9000`, `v` is `2`, and the capability
-  string is exactly the address family). An address the rule refuses is
+  are `host`, `port`, `mtu`, `v`, `s` and `i` with an optional `caps`, the
+  port is non-zero, the MTU is within `1280..=9000`, `v` is `2`, and the
+  optional `caps` is a unique stock `4`/`6`/`B` string with no `C` and any
+  family digit covering the host; the role-bearing form is qualified by the
+  third rule, not this builder). An address the rule refuses is
   never signed and never installed
   (`LocalRouterInfoError::UnqualifiedAddress`).
 - `LocalRouterInfoError` variants: `ForbiddenTransport { style }`,
@@ -1443,35 +1445,56 @@ unblinded destination hash the record itself carries.
 `scripts/check-encrypted-service-consumer-caller.sh` fails if this arm ever starts validating,
 unwrapping, or inserting.
 
-## The third address qualification rule (Plan 526)
+## The address qualification rules (Plans 526 and 614)
 
 The netdb owns the rules that say what the router's own published address may
-look like. It now owns **three** of them, and they are **three rules**, not one
+look like. It owns **three** of them, and they are **three rules**, not one
 rule with three shapes.
 
 | Rule | Form | Capability string |
 |---|---|---|
-| `is_qualified_ssu2_address` | the direct form — host and port | exactly the family letter (`"4"` / `"6"`) |
-| `is_qualified_ssu2_introducer_address` | the introducer-only form — no host, no port | only family letters |
-| `is_qualified_ssu2_relay_role_address` | the **role-bearing** direct form | the family letter **and** the role letter (`"4C"` / `"6C"`) |
+| `is_qualified_ssu2_address` | the direct form — host and port | absent, or unique stock `4`/`6`/`B` in any order (`4`, `6`, `B`, `4B`, `B4`, `46`, ...), no `C`, family digits covering the host when present |
+| `is_qualified_ssu2_introducer_address` | the introducer-only form — no host, no port | at least one family digit and optional `B` in any order, never `C` (`4`, `6`, `46`, `B4`, `B6`, ...) |
+| `is_qualified_ssu2_relay_role_address` | the **role-bearing** direct form — host and port | `C` with optional `B` and optional family digits in any order (`C`, `BC`, `4C`, `6C`, `4BC`, `6BC`, `4CB`, `46C`, ...), family digits covering the host when present |
 
 Plan 526 added the third rule because the specification's Relay capability is
-advertised with a `"C"` in the address's `caps` option, and the direct rule
-demands the capability string be *exactly* the address's own family. The third
-rule is **exact** in the same way: the family letter followed by the role
-letter and nothing else, so `"BC"`, `"4CB"`, `"46C"` and the bare family letters
-are all refused and an unearned role cannot reach the wire through a
-permissive rule.
+advertised with a `"C"` in the address's `caps` option. Plan 614 made the
+three local rules stock-aware without collapsing their exclusivity: the stock
+alphabet is `[4, 6, B, C]` in any unique order (Java 2.13.0
+`UDPAddress.java:41-43`, i2pd 2.61.0 `RouterInfo.cpp:561-584`), the host's IP
+family is authoritative, and a family digit is optional when the host defines
+the family. The direct rule accepts absent `caps` and stock family-optional
+`B` but refuses any `C`; the introducer rule requires a family digit and
+optional `B` and refuses `C`; the role-bearing rule requires `C` and accepts
+optional `B` and family digits. Family digits, when present, must cover the
+host family (`6C` is refused on an IPv4 host), and an introducer-only address
+keeps its endpoint-less shape. There is no family-first canonical order.
+
+**Local strictness versus remote tolerance.** Remote parsing stays
+stock-permissive in `Ssu2Capabilities::parse`: known `4`/`6`/`B`/`C` in any
+unique order, unknown bytes ignored, duplicate known letters refused, and an
+absent option treated as empty. Local qualification refuses duplicate known
+letters, an explicit empty `caps`, unknown letters (as local strictness only,
+including `f`, `R` and class letters) and a family/host mismatch. `R` remains
+the classed-record reachability letter under ADR 0050 and never enters SSU2
+address caps.
 
 **Each rule has its own builder**, and each builder carries **no** floodfill
 permit: `build_with_ssu2_address`, `build_with_ssu2_introducer_address` and
 `build_with_ssu2_relay_role_address`. A reader can therefore tell which rule
-admitted an address, and the daemon's refusal reason names the rule.
+admitted an address, and the daemon's refusal reason names the rule. The
+published dual-transport builders accept an SSU2 address qualified by the
+direct **or** role-bearing rule and keep the NTCP2 structural rule, so a
+truthful `4B`/`4C`/`4BC` record can travel.
 
 The floodfill builders are unchanged and qualify with the **direct** rule, so
 a floodfill router's address can never carry the role letter. That matches the
 reference, which clears the introducer role for a floodfill router
 (`libi2pd/RouterContext.cpp:655`).
+
+The runtime composes truthful capability letters only from its live seam
+(`docs/architecture/i2pr-runtime.md`), and the install gate refuses a stale
+`B` or `C` rather than trusting the record text.
 
 ## The floodfill advertiser count is accounted (Plan 538)
 
@@ -1721,8 +1744,9 @@ no async function, no socket, no filesystem, no clock, no task.
 
 `build_with_published_dual_transport_addresses` is the fourth builder and the
 only one whose contract says the record may travel. Its two addresses are
-qualified by two rules: the SSU2 address by `is_qualified_ssu2_address`, as
-before, and the NTCP2 address by `is_published_ntcp2_address`, which is
+qualified by two rules: the SSU2 address by `is_qualified_ssu2_address` or
+the role-bearing `is_qualified_ssu2_relay_role_address`, as before, and the
+NTCP2 address by `is_published_ntcp2_address`, which is
 **structural only** — style, `v == 2`, exactly the five options `host`, `port`,
 `v`, `s`, `i`, a host literal with no scheme, path, port or whitespace, a
 non-zero port and non-empty keys. It refuses a refusal reason of its own

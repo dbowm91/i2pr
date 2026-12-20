@@ -170,14 +170,18 @@ in the runtime, which composes the capability; in the netdb, which qualifies
 the role-bearing address; and in the daemon, which publishes it. The `git
 diff` over `crates/i2pr-transport-ssu2/` for the plan is empty.
 
-The tree publishes the **combination** `"4C"` rather than the reference's
-role-only `"C"`. The reference publishes the role letters on the published
-form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`) and keeps the family
-letters on the form that carries no endpoint; the tree publishes the family
-letter on **both** forms, because its netdb requires the capability string to
-name the address's own family. Adding the role letter to the family letter
-rather than replacing it keeps that stricter check intact, and the result is
-inside the alphabet both references parse.
+The tree publishes the **combination** `"4C"` (and `"4BC"` when peer test is
+also truthful) rather than the reference's role-only `"C"`. The reference
+publishes the role letters on the published form only
+(`libi2pd/RouterInfo.cpp:1350`-`:1373`) and keeps the family letters on the
+form that carries no endpoint; the tree publishes the family letter on
+**both** forms, with optional truthful `B` and (on the direct form only) `C`
+composed by the runtime. Plan 614 made the netdb's local qualifiers accept the
+stock alphabet in any unique order and family-optional shapes, so the
+family-first composition is i2pr's own publication order, not a rule imposed
+on peers. This crate still needed no change for either plan: its parser
+accepts any unique known order, ignores unknown bytes, refuses duplicate
+known letters and treats absent `caps` as empty.
 
 ## The observed endpoint survives the event (Plan 527)
 
@@ -904,8 +908,9 @@ State sets are **private** enums (`src/state_machine.rs:366-370`,
   family capability the specification demands alongside the introducer
   groups, the local intro and static keys, the MTU, and the version.
   The builder adds only the family flag implied by the reachability
-  snapshot; it never invents a role capability (`B`, `C`) and never drops
-  a flag the caller asked for.
+  snapshot; it never invents a capability the caller did not pass and
+  never drops a flag the caller asked for. Plan 614's runtime may pass
+  optional truthful `B`; the introducer-only form still never carries `C`.
 - **Plan 523 — the introducer groups are the specification's.** The
   groups are `ihN` (the introducer's router hash), `iexpN` (its expiry,
   omitted when zero) and `itagN` (its relay tag). The SSU 1 groups

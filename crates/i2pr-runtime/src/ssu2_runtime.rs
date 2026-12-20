@@ -645,6 +645,77 @@ pub fn may_publish_bound_address(bound: std::net::SocketAddr, publish_bound_addr
     bound.ip().is_loopback() || publish_bound_address
 }
 
+/// Whether `bound` is a usable live socket for `family`.
+fn usable_bound_socket(bound: Option<SocketAddr>, family: AddressFamily) -> bool {
+    let Some(bound) = bound else {
+        return false;
+    };
+    if bound.port() == 0 || bound.ip().is_unspecified() {
+        return false;
+    }
+    let family_matches = match family {
+        AddressFamily::Ipv4 => bound.is_ipv4(),
+        AddressFamily::Ipv6 => bound.is_ipv6(),
+        AddressFamily::Unknown => false,
+    };
+    family_matches && Ssu2Endpoint::from_socket_addr(bound).is_ok()
+}
+
+/// Whether a locally authored SSU2 address carries a locally valid stock
+/// `caps` shape for its form.
+///
+/// Remote parsing stays stock-permissive in `Ssu2Capabilities::parse`; this
+/// local strictness refuses explicit empty or unknown letters, duplicate
+/// known letters, and family/form mismatches before an install can reach the
+/// wire. An absent `caps` option is valid only for the direct form, where
+/// the host defines the family. The direct form accepts any unique order of
+/// `4`/`6`/`B`/`C` with optional family digits covering the endpoint's
+/// family; the introducer-only and unpublished forms require a family digit
+/// and never carry `C`.
+fn local_ssu2_caps_are_publishable(address: &RouterAddress, parsed: &Ssu2RouterAddress) -> bool {
+    if let Some(raw) = address.options().get("caps") {
+        if raw.is_empty() || raw.len() > 4 {
+            return false;
+        }
+        let mut seen = [false; 4];
+        for byte in raw.bytes() {
+            let slot = match byte {
+                b'4' => 0,
+                b'6' => 1,
+                b'B' => 2,
+                b'C' => 3,
+                _ => return false,
+            };
+            if std::mem::replace(&mut seen[slot], true) {
+                return false;
+            }
+        }
+        if parsed.capabilities().as_str() != raw {
+            return false;
+        }
+    }
+    let capabilities = parsed.capabilities();
+    match parsed.address_class() {
+        Ssu2AddressClass::Direct => {
+            let Some(endpoint) = parsed.endpoint() else {
+                return false;
+            };
+            if capabilities.supports_ipv4() || capabilities.supports_ipv6() {
+                match endpoint.ip() {
+                    IpAddr::V4(_) if !capabilities.supports_ipv4() => return false,
+                    IpAddr::V6(_) if !capabilities.supports_ipv6() => return false,
+                    _ => {}
+                }
+            }
+            true
+        }
+        Ssu2AddressClass::IntroducerOnly | Ssu2AddressClass::UnpublishedStatic => {
+            (capabilities.supports_ipv4() || capabilities.supports_ipv6())
+                && !capabilities.supports_relay()
+        }
+    }
+}
+
 /// Whether `ip` is a globally routable unicast address.
 fn address_is_globally_routable(ip: IpAddr) -> bool {
     crate::ntcp2_runtime::is_globally_routable_unicast(ip)
@@ -1502,6 +1573,12 @@ pub struct Ssu2Snapshot {
     pub cached_tokens: usize,
     /// Local RouterInfo installation generation (diagnostics only).
     pub local_router_info_generation: u64,
+    /// Install-gate refusals because a record carried `B` without live
+    /// peer-test eligibility.
+    pub install_refused_stale_peer_test: u64,
+    /// Install-gate refusals because a record carried `C` without a live
+    /// introducer role.
+    pub install_refused_stale_introducer_role: u64,
 }
 
 /// Counts-only SSU2 relay counters.
@@ -1583,6 +1660,62 @@ pub struct Ssu2PublicationMaterial {
     pub bound_family: i2pr_transport::AddressFamily,
 }
 
+/// Runtime-authored SSU2 capability state for one bound address family.
+///
+/// The runtime owns both bits: `peer_test` is true only while the
+/// stock-compatible peer-test path is enabled, the runtime is running and a
+/// usable socket for the family is bound; `introducer_role` is the live
+/// introducer role. The daemon and the install gate read this seam and
+/// never derive a capability letter from configuration directly.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Ssu2LiveCapabilities {
+    /// The stock-compatible peer-test capability is live and eligible for
+    /// the queried family.
+    pub peer_test: bool,
+    /// The introducer role is live.
+    pub introducer_role: bool,
+}
+
+impl Ssu2LiveCapabilities {
+    /// No capability is live (pre-bind or unavailable runtime state).
+    pub const NONE: Self = Self {
+        peer_test: false,
+        introducer_role: false,
+    };
+
+    /// Composes i2pr's publication string for `family`: the family digit
+    /// first, then `B` when peer test is live, then `C` when the introducer
+    /// role is live. The stock alphabet accepts any unique order; this is
+    /// i2pr's own order, not a grammar imposed on peers.
+    pub const fn capability_string(self, family: AddressFamily) -> Option<&'static str> {
+        Some(match (family, self.peer_test, self.introducer_role) {
+            (AddressFamily::Ipv4, false, false) => "4",
+            (AddressFamily::Ipv4, true, false) => "4B",
+            (AddressFamily::Ipv4, false, true) => "4C",
+            (AddressFamily::Ipv4, true, true) => "4BC",
+            (AddressFamily::Ipv6, false, false) => "6",
+            (AddressFamily::Ipv6, true, false) => "6B",
+            (AddressFamily::Ipv6, false, true) => "6C",
+            (AddressFamily::Ipv6, true, true) => "6BC",
+            (AddressFamily::Unknown, _, _) => return None,
+        })
+    }
+
+    /// Composes the introducer-only publication string for `family`: the
+    /// family digit and optional truthful `B` while the peer test is live.
+    /// The introducer-only form never carries `C`: it has no endpoint, so it
+    /// cannot advertise the relay role.
+    pub const fn introducer_capability_string(self, family: AddressFamily) -> Option<&'static str> {
+        Some(match (family, self.peer_test) {
+            (AddressFamily::Ipv4, false) => "4",
+            (AddressFamily::Ipv4, true) => "4B",
+            (AddressFamily::Ipv6, false) => "6",
+            (AddressFamily::Ipv6, true) => "6B",
+            (AddressFamily::Unknown, _) => return None,
+        })
+    }
+}
+
 /// Why the router's own confirmed peer test was not recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Ssu2PeerTestEvidenceError {
@@ -1611,6 +1744,11 @@ pub enum Ssu2PublicationUnavailable {
     /// No validated introducer is live, so the introducer-only address
     /// form cannot be built.
     NoIntroducers,
+    /// The address carries `B` while the runtime-authored peer-test
+    /// capability is not live for its family.
+    StalePeerTestCapability,
+    /// The address carries `C` while the introducer role is not live.
+    StaleIntroducerRole,
 }
 
 /// Test-only deterministic pre-send datagram fault policy.
@@ -2026,6 +2164,8 @@ struct ServiceCounters {
     relay_blocks_refused_ambiguous_session: AtomicU64,
     relay_blocks_refused_session_terminated: AtomicU64,
     relay_blocks_refused_control_queue_full: AtomicU64,
+    install_refused_stale_peer_test: AtomicU64,
+    install_refused_stale_introducer_role: AtomicU64,
 }
 
 fn monotonic_ms(started: &tokio::time::Instant) -> u64 {
@@ -2878,6 +3018,12 @@ impl Ssu2RuntimeService {
                 .shared
                 .local_router_info_generation
                 .load(Ordering::Relaxed),
+            install_refused_stale_peer_test: counters
+                .install_refused_stale_peer_test
+                .load(Ordering::Relaxed),
+            install_refused_stale_introducer_role: counters
+                .install_refused_stale_introducer_role
+                .load(Ordering::Relaxed),
         }
     }
 
@@ -3552,25 +3698,26 @@ impl Ssu2RuntimeService {
         &self,
         now_secs: u64,
     ) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
+        if self.shared.shutdown.is_cancelled() {
+            return Err(Ssu2PublicationUnavailable::Closed);
+        }
         let introducers = self.shared.peer_relay.select_introducers(now_secs);
         if introducers.is_empty() {
             return Err(Ssu2PublicationUnavailable::NoIntroducers);
         }
         let family = self.bound_family()?;
-        // The introducer-only form carries the **family**
-        // letter and never the role letter. The form publishes no
-        // endpoint, so it is not an introducer to a peer that reads the
-        // advertisement -- the reference's own peer-side check demands an
-        // endpoint for an introducer (`libi2pd/RouterInfo.cpp:1059`) -- and
-        // the netdb's introducer rule refuses any role letter on this form
+        // The introducer-only form carries the **family** letter and
+        // optional truthful `B` while the peer test is live, and never the
+        // role letter. The form publishes no endpoint, so it is not an
+        // introducer to a peer that reads the advertisement -- the
+        // reference's own peer-side check demands an endpoint for an
+        // introducer (`libi2pd/RouterInfo.cpp:1059`) -- and the netdb's
+        // introducer rule refuses any role letter on this form
         // (`crates/i2pr-netdb/src/floodfill_role.rs`).
-        let capabilities = match family {
-            i2pr_transport::AddressFamily::Ipv4 => "4",
-            i2pr_transport::AddressFamily::Ipv6 => "6",
-            i2pr_transport::AddressFamily::Unknown => {
-                return Err(Ssu2PublicationUnavailable::NoBoundSocket);
-            }
-        };
+        let live = self.live_capabilities(family);
+        let capabilities = live
+            .introducer_capability_string(family)
+            .ok_or(Ssu2PublicationUnavailable::NoBoundSocket)?;
         let capabilities = i2pr_transport_ssu2::Ssu2Capabilities::parse(capabilities)
             .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
         // The form's evidence is the introducer set, and the set's members
@@ -3825,6 +3972,82 @@ impl Ssu2RuntimeService {
         Ssu2Endpoint::from_socket_addr(bound).ok()
     }
 
+    /// Returns the runtime-authored SSU2 capabilities that are live for
+    /// `family`.
+    ///
+    /// The peer-test bit is true only while the runtime is running, the
+    /// stock-compatible peer-test path is enabled, and a usable socket for
+    /// `family` is bound; a configuration opt-in without a live bound family
+    /// is not eligibility. The introducer bit is the live introducer role. A shut-down or unreadable runtime reports no capability.
+    pub fn live_capabilities(&self, family: AddressFamily) -> Ssu2LiveCapabilities {
+        if self.shared.shutdown.is_cancelled() {
+            return Ssu2LiveCapabilities::NONE;
+        }
+        let Ok(sockets) = self.shared.sockets.lock() else {
+            return Ssu2LiveCapabilities::NONE;
+        };
+        self.live_capabilities_locked(&sockets, family)
+    }
+
+    /// The socket-borrowed half of [`Self::live_capabilities`], used by the
+    /// install gate while it already holds the socket lock.
+    fn live_capabilities_locked(
+        &self,
+        sockets: &ServiceSockets,
+        family: AddressFamily,
+    ) -> Ssu2LiveCapabilities {
+        if self.shared.shutdown.is_cancelled() {
+            return Ssu2LiveCapabilities::NONE;
+        }
+        let peer_test_bound = match family {
+            AddressFamily::Ipv4 => usable_bound_socket(sockets.v4, AddressFamily::Ipv4),
+            AddressFamily::Ipv6 => usable_bound_socket(sockets.v6, AddressFamily::Ipv6),
+            AddressFamily::Unknown => false,
+        };
+        Ssu2LiveCapabilities {
+            peer_test: self.shared.config.peer_test && peer_test_bound,
+            introducer_role: self.introducer_service_enabled(),
+        }
+    }
+
+    /// Whether a parsed address's `B` claim is backed by live peer-test
+    /// capability: the endpoint family when the address names one, or every
+    /// advertised family digit when the form is hostless.
+    fn parsed_peer_test_live_locked(
+        &self,
+        sockets: &ServiceSockets,
+        parsed: &Ssu2RouterAddress,
+    ) -> bool {
+        if let Some(endpoint) = parsed.endpoint() {
+            let family = match endpoint.ip() {
+                IpAddr::V4(_) => AddressFamily::Ipv4,
+                IpAddr::V6(_) => AddressFamily::Ipv6,
+            };
+            return self.live_capabilities_locked(sockets, family).peer_test;
+        }
+        let capabilities = parsed.capabilities();
+        let mut any_family = false;
+        if capabilities.supports_ipv4() {
+            any_family = true;
+            if !self
+                .live_capabilities_locked(sockets, AddressFamily::Ipv4)
+                .peer_test
+            {
+                return false;
+            }
+        }
+        if capabilities.supports_ipv6() {
+            any_family = true;
+            if !self
+                .live_capabilities_locked(sockets, AddressFamily::Ipv6)
+                .peer_test
+            {
+                return false;
+            }
+        }
+        any_family
+    }
+
     /// Returns the capability string the router publishes for itself.
     ///
     /// This is the **same** value the published address carries,
@@ -3843,40 +4066,30 @@ impl Ssu2RuntimeService {
         Ok(capabilities)
     }
 
-    /// Returns the capability string for a family, with the role letter
-    /// when the role is live.
+    /// Returns the capability string for a family from the runtime-authored
+    /// live capability seam.
     ///
-    /// The family letter comes from the router's **bound**
-    /// socket, and the **introducer role** letter is added **only** while
-    /// the role is live. The role letter is a claim the router must be able
-    /// to honour, so a router whose role owner is not running never
-    /// publishes it.
+    /// The family letter comes from the router's **bound** socket; `B` is
+    /// added only while the stock-compatible peer test is live and eligible
+    /// for that family; `C` is added only while the introducer role is
+    /// live. Each letter is a claim the router must be able to honour.
     ///
-    /// The family letter comes **first** and the role letter second, which
-    /// is the order the transport's own family helper uses
-    /// (`crates/i2pr-transport-ssu2/src/publication.rs`). The result is
-    /// parsed by the transport's own strict parser, so an unusable
-    /// combination is refused rather than published.
+    /// i2pr's own order is family letter, then `B`, then `C`; the stock
+    /// alphabet accepts any unique order, so this is a publication choice,
+    /// not a grammar imposed on peers. The result is parsed by the
+    /// transport's own strict parser, so an unusable combination is refused
+    /// rather than published.
     fn capabilities_for(
         &self,
         family: i2pr_transport::AddressFamily,
     ) -> Result<(i2pr_transport_ssu2::Ssu2Capabilities, bool), Ssu2PublicationUnavailable> {
-        let family_letter = match family {
-            i2pr_transport::AddressFamily::Ipv4 => "4",
-            i2pr_transport::AddressFamily::Ipv6 => "6",
-            i2pr_transport::AddressFamily::Unknown => {
-                return Err(Ssu2PublicationUnavailable::InvalidPublication);
-            }
-        };
-        let advertises_introducer_role = self.introducer_service_enabled();
-        let value = if advertises_introducer_role {
-            format!("{family_letter}C")
-        } else {
-            family_letter.to_owned()
-        };
-        let capabilities = i2pr_transport_ssu2::Ssu2Capabilities::parse(&value)
+        let live = self.live_capabilities(family);
+        let value = live
+            .capability_string(family)
+            .ok_or(Ssu2PublicationUnavailable::InvalidPublication)?;
+        let capabilities = i2pr_transport_ssu2::Ssu2Capabilities::parse(value)
             .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
-        Ok((capabilities, advertises_introducer_role))
+        Ok((capabilities, live.introducer_role))
     }
 
     /// Answers which form the router publishes for **itself** now.
@@ -3942,11 +4155,13 @@ impl Ssu2RuntimeService {
 
     /// Renders the confirmed observed address as a direct SSU2 address.
     ///
-    /// Caps are `B`, plus `C` only while the introducer role is live,
-    /// because that letter is a claim the router must be able to honour.
-    /// The family letter is omitted: the host names the family, which is
-    /// how a published i2pd direct address is written. `mtu` is omitted
-    /// when the local MTU is the ordinary 1500.
+    /// Caps are `B` only while the runtime-authored peer-test capability is
+    /// live for the address family, plus `C` only while the introducer
+    /// role is live. When neither letter is live the `caps`
+    /// option is omitted (the stock absent-option form). The family letter
+    /// is omitted: the host names the family, which is how a published i2pd
+    /// direct address is written. `mtu` is omitted when the local MTU is
+    /// the ordinary 1500.
     fn build_observed_publication_material(
         &self,
         endpoint: Ssu2Endpoint,
@@ -3956,12 +4171,20 @@ impl Ssu2RuntimeService {
             IpAddr::V4(_) => AddressFamily::Ipv4,
             IpAddr::V6(_) => AddressFamily::Ipv6,
         };
-        let mut caps = String::from("B");
-        if self.introducer_service_enabled() {
+        let live = self.live_capabilities(family);
+        let mut caps = String::new();
+        if live.peer_test {
+            caps.push('B');
+        }
+        if live.introducer_role {
             caps.push('C');
         }
-        let capabilities = i2pr_transport_ssu2::Ssu2Capabilities::parse(&caps)
-            .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+        let capabilities = if caps.is_empty() {
+            i2pr_transport_ssu2::Ssu2Capabilities::empty()
+        } else {
+            i2pr_transport_ssu2::Ssu2Capabilities::parse(&caps)
+                .map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?
+        };
         let entries = i2pr_transport_ssu2::observed_direct_option_entries(
             X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes(),
             *self.shared.local_intro.as_bytes(),
@@ -5376,100 +5599,150 @@ impl Ssu2RuntimeService {
         let expected_static = X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes();
         // Every SSU2 address the record carries must name the
         // router's own bound endpoint with the router's own static and
-        // intro keys. The record may carry **none**: the transport's
-        // publication policy renders the endpoint-less form when the
-        // router's own evidence does not admit a direct endpoint.
-        let address_matches = info
+        // intro keys, and every capability letter it carries must match a
+        // capability the runtime holds right now. The record may carry
+        // **none**: the transport's publication policy renders the
+        // endpoint-less form when the router's own evidence does not admit
+        // a direct endpoint.
+        let mut refusal: Option<Ssu2PublicationUnavailable> = None;
+        for address in info
             .addresses()
             .iter()
             .filter(|address| address.transport_style() == "SSU2")
-            .all(|address| {
-                let Ok(parsed) = Ssu2RouterAddress::parse(address) else {
-                    return false;
-                };
-                // The address must be the router's **own**: its static
-                // key and its intro key are the router's.
-                let own_keys = parsed.static_public_key().as_bytes() == &expected_static
-                    && parsed
-                        .intro_key()
-                        .is_some_and(|key| key.as_bytes() == self.shared.local_intro.as_bytes());
-                // The introducer role letter is a **claim** the
-                // router must be able to honour. A record that carries it
-                // while the role is not live is refused outright, so a
-                // stale letter cannot reach the wire -- and the record
-                // cannot stand installed with a claim the router has
-                // stopped making.
-                if parsed.capabilities().supports_relay() && !self.introducer_service_enabled() {
-                    return false;
+        {
+            let Ok(parsed) = Ssu2RouterAddress::parse(address) else {
+                refusal = Some(Ssu2PublicationUnavailable::InvalidPublication);
+                break;
+            };
+            // The address must be the router's **own**: its static
+            // key and its intro key are the router's.
+            let own_keys = parsed.static_public_key().as_bytes() == &expected_static
+                && parsed
+                    .intro_key()
+                    .is_some_and(|key| key.as_bytes() == self.shared.local_intro.as_bytes());
+            let live = self.live_capabilities_locked(&sockets, AddressFamily::Unknown);
+            // The introducer role letter is a **claim** the router must be
+            // able to honour. A record that carries it while the role is
+            // not live is refused outright, so a stale letter cannot reach
+            // the wire -- and the record cannot stand installed with a
+            // claim the router has stopped making. The stale-role refusal keeps
+            // its priority over every other capability check.
+            if parsed.capabilities().supports_relay() && !live.introducer_role {
+                refusal = Some(Ssu2PublicationUnavailable::StaleIntroducerRole);
+                break;
+            }
+            // The peer-test letter is a claim the runtime-authored seam
+            // must back for the address's family. A configured opt-in
+            // without a live bound family, a shut-down runtime, or an old
+            // unconditional base `B` never satisfies it.
+            if parsed.capabilities().supports_peer_test()
+                && !self.parsed_peer_test_live_locked(&sockets, &parsed)
+            {
+                refusal = Some(Ssu2PublicationUnavailable::StalePeerTestCapability);
+                break;
+            }
+            // Local strictness: only unique stock letters in any order, an
+            // explicit family/form match, and no `C` on hostless forms.
+            // The remote parser's forward-compatible tolerance is not
+            // inherited by our own publication gate.
+            if !local_ssu2_caps_are_publishable(address, &parsed) {
+                refusal = Some(Ssu2PublicationUnavailable::InvalidPublication);
+                break;
+            }
+            // The transport's parser refuses an address carrying both a
+            // direct endpoint and introducers, so the two forms are
+            // exclusive and the classification is total.
+            let structure_matches = match parsed.address_class() {
+                Ssu2AddressClass::Direct => {
+                    let Some(endpoint) = parsed.endpoint() else {
+                        refusal = Some(Ssu2PublicationUnavailable::InvalidPublication);
+                        break;
+                    };
+                    let is_bound = [sockets.v4, sockets.v6].into_iter().flatten().any(|bound| {
+                        bound.ip() == endpoint.ip() && bound.port() == endpoint.port()
+                    });
+                    // A peer-test-confirmed observed address is the
+                    // published host on a NAT binding. It is not the
+                    // bound socket, and it is accepted only when it is
+                    // that confirmed globally routable endpoint.
+                    let is_confirmed_observation = confirmed_external.is_some_and(|confirmed| {
+                        confirmed.ip() == endpoint.ip()
+                            && confirmed.port() == endpoint.port()
+                            && address_is_globally_routable(endpoint.ip())
+                    });
+                    let bound_socket = SocketAddr::new(endpoint.ip(), endpoint.port());
+                    let is_bound_allowed = is_bound
+                        && may_publish_bound_address(
+                            bound_socket,
+                            self.shared.config.publish_bound_address,
+                        );
+                    let expected_port = sockets
+                        .v4
+                        .or(sockets.v6)
+                        .map(|bound| bound.port())
+                        .unwrap_or(self.shared.config.configured_ssu2_port);
+                    let is_declared_external =
+                        self.shared.config.external_ipv4.is_some_and(|external| {
+                            !declared_external_suppressed
+                                && endpoint.ip() == IpAddr::V4(external)
+                                && endpoint.port() == expected_port
+                                && address_is_globally_routable(endpoint.ip())
+                        });
+                    (is_bound_allowed || is_confirmed_observation || is_declared_external)
+                        && own_keys
                 }
-                // The transport's parser refuses an address
-                // carrying both a direct endpoint and introducers, so
-                // the two forms are exclusive and the classification
-                // is total.
-                match parsed.address_class() {
-                    Ssu2AddressClass::Direct => {
-                        let Some(endpoint) = parsed.endpoint() else {
-                            return false;
-                        };
-                        let is_bound =
-                            [sockets.v4, sockets.v6].into_iter().flatten().any(|bound| {
-                                bound.ip() == endpoint.ip() && bound.port() == endpoint.port()
-                            });
-                        // A peer-test-confirmed observed address is the
-                        // published host on a NAT binding. It is not the
-                        // bound socket, and it is accepted only when it is
-                        // that confirmed globally routable endpoint.
-                        let is_confirmed_observation =
-                            confirmed_external.is_some_and(|confirmed| {
-                                confirmed.ip() == endpoint.ip()
-                                    && confirmed.port() == endpoint.port()
-                                    && address_is_globally_routable(endpoint.ip())
-                            });
-                        let bound_socket = SocketAddr::new(endpoint.ip(), endpoint.port());
-                        let is_bound_allowed = is_bound
-                            && may_publish_bound_address(
-                                bound_socket,
-                                self.shared.config.publish_bound_address,
-                            );
-                        let expected_port = sockets
+                // The **introducer-only** form carries **no** endpoint: the
+                // router is reached through the introducers it publishes,
+                // and those introducers are the router's own validated set.
+                Ssu2AddressClass::IntroducerOnly => {
+                    let capabilities = parsed.capabilities();
+                    let v4_ok = !capabilities.supports_ipv4() || sockets.v4.is_some();
+                    let v6_ok = !capabilities.supports_ipv6() || sockets.v6.is_some();
+                    !parsed.introducers().is_empty() && own_keys && v4_ok && v6_ok
+                }
+                Ssu2AddressClass::UnpublishedStatic => {
+                    let capabilities = parsed.capabilities();
+                    let v4_ok = !capabilities.supports_ipv4()
+                        || sockets
                             .v4
-                            .or(sockets.v6)
-                            .map(|bound| bound.port())
-                            .unwrap_or(self.shared.config.configured_ssu2_port);
-                        let is_declared_external =
-                            self.shared.config.external_ipv4.is_some_and(|external| {
-                                !declared_external_suppressed
-                                    && endpoint.ip() == IpAddr::V4(external)
-                                    && endpoint.port() == expected_port
-                                    && address_is_globally_routable(endpoint.ip())
-                            });
-                        (is_bound_allowed || is_confirmed_observation || is_declared_external)
-                            && own_keys
-                    }
-                    // The **introducer-only** form carries **no**
-                    // endpoint: the router is reached through the
-                    // introducers it publishes, and those introducers
-                    // are the router's own validated set.
-                    Ssu2AddressClass::IntroducerOnly => {
-                        !parsed.introducers().is_empty() && own_keys
-                    }
-                    Ssu2AddressClass::UnpublishedStatic => {
-                        let Some(bound) = sockets.v4.or(sockets.v6) else {
-                            return false;
-                        };
-                        let unpublished_ok = self.shared.config.external_ipv4.is_none()
-                            || declared_external_suppressed;
-                        own_keys
-                            && parsed.port() == Some(bound.port())
-                            && parsed.intro_key().is_some()
-                            && parsed.capabilities().supports_ipv4()
-                            && unpublished_ok
-                    }
+                            .is_some_and(|bound| parsed.port() == Some(bound.port()));
+                    let v6_ok = !capabilities.supports_ipv6()
+                        || sockets
+                            .v6
+                            .is_some_and(|bound| parsed.port() == Some(bound.port()));
+                    let unpublished_ok =
+                        self.shared.config.external_ipv4.is_none() || declared_external_suppressed;
+                    own_keys
+                        && (capabilities.supports_ipv4() || capabilities.supports_ipv6())
+                        && v4_ok
+                        && v6_ok
+                        && parsed.intro_key().is_some()
+                        && unpublished_ok
                 }
-            });
+            };
+            if !structure_matches {
+                refusal = Some(Ssu2PublicationUnavailable::InvalidPublication);
+                break;
+            }
+        }
         drop(sockets);
-        if !address_matches {
-            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        if let Some(reason) = refusal {
+            match reason {
+                Ssu2PublicationUnavailable::StalePeerTestCapability => {
+                    self.shared
+                        .counters
+                        .install_refused_stale_peer_test
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                Ssu2PublicationUnavailable::StaleIntroducerRole => {
+                    self.shared
+                        .counters
+                        .install_refused_stale_introducer_role
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+            return Err(reason);
         }
         let mut current = self
             .shared
@@ -12486,6 +12759,36 @@ mod tests {
         (service, keys)
     }
 
+    fn capability_service(
+        peer_test: bool,
+        introducer_service: bool,
+        v4: Option<SocketAddr>,
+        v6: Option<SocketAddr>,
+    ) -> (Ssu2RuntimeService, PathKeys) {
+        let keys = make_path_keys();
+        let config = Ssu2RuntimeConfig {
+            peer_test,
+            introducer_service,
+            ..Ssu2RuntimeConfig::default()
+        };
+        let service = Ssu2RuntimeService::new(
+            config,
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info.clone(),
+            },
+        )
+        .expect("service");
+        {
+            let mut sockets = service.shared.sockets.lock().expect("sockets");
+            sockets.v4 = v4;
+            sockets.v6 = v6;
+        }
+        (service, keys)
+    }
+
     fn endpoint(ip: IpAddr, port: u16) -> Ssu2Endpoint {
         Ssu2Endpoint::new(ip, port).expect("endpoint")
     }
@@ -12600,6 +12903,7 @@ mod tests {
             &keys.intro,
             IpAddr::V4(external),
             17_654,
+            "4",
             now_ms,
         );
         service
@@ -12613,23 +12917,626 @@ mod tests {
         );
     }
 
+    #[test]
+    fn capability_string_covers_the_stock_alphabet_and_unknown_family() {
+        for (family, peer_test, introducer_role, expected) in [
+            (AddressFamily::Ipv4, false, false, Some("4")),
+            (AddressFamily::Ipv4, true, false, Some("4B")),
+            (AddressFamily::Ipv4, false, true, Some("4C")),
+            (AddressFamily::Ipv4, true, true, Some("4BC")),
+            (AddressFamily::Ipv6, false, false, Some("6")),
+            (AddressFamily::Ipv6, true, false, Some("6B")),
+            (AddressFamily::Ipv6, false, true, Some("6C")),
+            (AddressFamily::Ipv6, true, true, Some("6BC")),
+            (AddressFamily::Unknown, true, true, None),
+        ] {
+            let capabilities = Ssu2LiveCapabilities {
+                peer_test,
+                introducer_role,
+            };
+            assert_eq!(
+                capabilities.capability_string(family),
+                expected,
+                "family {family:?} peer_test={peer_test} role={introducer_role}"
+            );
+        }
+        assert_eq!(
+            Ssu2LiveCapabilities::NONE.capability_string(AddressFamily::Ipv4),
+            Some("4")
+        );
+        assert_eq!(
+            Ssu2LiveCapabilities::NONE.capability_string(AddressFamily::Unknown),
+            None
+        );
+        for (family, peer_test, expected) in [
+            (AddressFamily::Ipv4, false, Some("4")),
+            (AddressFamily::Ipv4, true, Some("4B")),
+            (AddressFamily::Ipv6, false, Some("6")),
+            (AddressFamily::Ipv6, true, Some("6B")),
+            (AddressFamily::Unknown, true, None),
+        ] {
+            let capabilities = Ssu2LiveCapabilities {
+                peer_test,
+                introducer_role: true,
+            };
+            assert_eq!(
+                capabilities.introducer_capability_string(family),
+                expected,
+                "introducer-only family {family:?} peer_test={peer_test} never carries C"
+            );
+        }
+    }
+
+    #[test]
+    fn live_capabilities_require_enabled_usable_bound_family_and_running_runtime() {
+        let v4 = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, 17_654));
+
+        let (disabled, _) = capability_service(false, false, Some(v4), Some(v6));
+        assert_eq!(
+            disabled.live_capabilities(AddressFamily::Ipv4),
+            Ssu2LiveCapabilities::NONE
+        );
+        assert_eq!(
+            disabled.live_capabilities(AddressFamily::Ipv6),
+            Ssu2LiveCapabilities::NONE
+        );
+        assert_eq!(
+            disabled
+                .advertised_capabilities()
+                .expect("family capability")
+                .as_str(),
+            "4"
+        );
+
+        let (unbound, _) = capability_service(true, false, None, None);
+        assert!(!unbound.live_capabilities(AddressFamily::Ipv4).peer_test);
+        assert_eq!(
+            unbound.advertised_capabilities(),
+            Err(Ssu2PublicationUnavailable::NoBoundSocket)
+        );
+
+        let unspecified = (
+            Some(SocketAddr::from(([0, 0, 0, 0], 17_654))),
+            Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 17_654))),
+        );
+        let (unspecified, _) = capability_service(true, false, unspecified.0, unspecified.1);
+        assert!(!unspecified.live_capabilities(AddressFamily::Ipv4).peer_test);
+        assert!(!unspecified.live_capabilities(AddressFamily::Ipv6).peer_test);
+
+        let zero_port = (
+            Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+            Some(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))),
+        );
+        let (zero_port, _) = capability_service(true, false, zero_port.0, zero_port.1);
+        assert!(!zero_port.live_capabilities(AddressFamily::Ipv4).peer_test);
+        assert!(!zero_port.live_capabilities(AddressFamily::Ipv6).peer_test);
+
+        let (v4_live, _) = capability_service(true, false, Some(v4), None);
+        assert_eq!(
+            v4_live.live_capabilities(AddressFamily::Ipv4),
+            Ssu2LiveCapabilities {
+                peer_test: true,
+                introducer_role: false,
+            }
+        );
+        assert_eq!(
+            v4_live.live_capabilities(AddressFamily::Ipv6),
+            Ssu2LiveCapabilities::NONE
+        );
+        assert!(!v4_live.live_capabilities(AddressFamily::Unknown).peer_test);
+        assert_eq!(
+            v4_live
+                .advertised_capabilities()
+                .expect("family capability")
+                .as_str(),
+            "4B"
+        );
+
+        let (v4_role_only, _) = capability_service(false, true, Some(v4), None);
+        assert_eq!(
+            v4_role_only.live_capabilities(AddressFamily::Ipv4),
+            Ssu2LiveCapabilities {
+                peer_test: false,
+                introducer_role: true,
+            }
+        );
+        assert_eq!(
+            v4_role_only
+                .advertised_capabilities()
+                .expect("family capability")
+                .as_str(),
+            "4C"
+        );
+
+        let (v6_live, _) = capability_service(true, true, None, Some(v6));
+        assert_eq!(
+            v6_live.live_capabilities(AddressFamily::Ipv6),
+            Ssu2LiveCapabilities {
+                peer_test: true,
+                introducer_role: true,
+            }
+        );
+        assert_eq!(
+            v6_live.live_capabilities(AddressFamily::Ipv4),
+            Ssu2LiveCapabilities {
+                peer_test: false,
+                introducer_role: true,
+            }
+        );
+        assert_eq!(
+            v6_live
+                .advertised_capabilities()
+                .expect("family capability")
+                .as_str(),
+            "6BC"
+        );
+
+        v4_live.shutdown();
+        assert_eq!(
+            v4_live.live_capabilities(AddressFamily::Ipv4),
+            Ssu2LiveCapabilities::NONE
+        );
+        assert_eq!(
+            v4_live.live_capabilities(AddressFamily::Unknown),
+            Ssu2LiveCapabilities::NONE
+        );
+    }
+
+    #[test]
+    fn direct_publication_material_composes_truthful_caps_and_role_flag() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 17_654));
+        for (peer_test, introducer_role, expected, advertises_role) in [
+            (false, false, "4", false),
+            (true, false, "4B", false),
+            (false, true, "4C", true),
+            (true, true, "4BC", true),
+        ] {
+            let (service, _) = capability_service(peer_test, introducer_role, Some(bind), None);
+            qualify_reachability(&service);
+            let material = service
+                .publication_material(path_wall_secs().saturating_mul(1000))
+                .expect("qualified direct material");
+            assert_eq!(material.form, Ssu2PublicationForm::Direct);
+            assert_eq!(
+                material.address.options().get("caps"),
+                Some(expected),
+                "peer_test={peer_test} role={introducer_role}"
+            );
+            assert_eq!(
+                material.advertises_introducer_role, advertises_role,
+                "peer_test={peer_test} role={introducer_role}"
+            );
+            let parsed =
+                Ssu2RouterAddress::parse(&material.address).expect("strict direct address");
+            assert_eq!(parsed.capabilities().as_str(), expected);
+            assert_eq!(parsed.capabilities().supports_peer_test(), peer_test);
+            assert_eq!(parsed.capabilities().supports_relay(), introducer_role);
+        }
+    }
+
+    #[test]
+    fn observed_publication_material_uses_stock_optional_caps_from_live_seam() {
+        let bind = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let observed = endpoint(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 17_654);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        for (peer_test, introducer_role, expected) in [
+            (false, false, None),
+            (true, false, Some("B")),
+            (false, true, Some("C")),
+            (true, true, Some("BC")),
+        ] {
+            let (service, _) = capability_service(peer_test, introducer_role, Some(bind), None);
+            let material = service
+                .build_observed_publication_material(observed, now_ms)
+                .expect("observed direct material");
+            assert_eq!(material.form, Ssu2PublicationForm::Direct);
+            assert_eq!(
+                material.address.options().get("caps"),
+                expected,
+                "peer_test={peer_test} role={introducer_role}"
+            );
+            assert_eq!(material.advertises_introducer_role, introducer_role);
+            assert_eq!(material.bound_family, AddressFamily::Ipv4);
+            let parsed =
+                Ssu2RouterAddress::parse(&material.address).expect("strict observed address");
+            assert_eq!(parsed.capabilities().supports_peer_test(), peer_test);
+            assert_eq!(parsed.capabilities().supports_relay(), introducer_role);
+        }
+    }
+
+    #[test]
+    fn install_gate_refuses_stale_b_and_c_with_typed_counters() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 17_654));
+        let v4_host = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let v6_host = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+
+        let (service, keys) = capability_service(false, false, Some(bind), None);
+        let stale_b = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4B",
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(stale_b.clone(), now_ms),
+            Err(Ssu2PublicationUnavailable::StalePeerTestCapability)
+        );
+        assert_eq!(service.snapshot().install_refused_stale_peer_test, 1);
+        assert_eq!(
+            service.installed_local_router_info().as_deref(),
+            Some(keys.router_info.as_slice()),
+            "a refused record must not replace the installed record"
+        );
+        let stale_c = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4C",
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(stale_c, now_ms),
+            Err(Ssu2PublicationUnavailable::StaleIntroducerRole)
+        );
+        assert_eq!(service.snapshot().install_refused_stale_introducer_role, 1);
+        let stale_bc = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4BC",
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(stale_bc, now_ms),
+            Err(Ssu2PublicationUnavailable::StaleIntroducerRole),
+            "the stale introducer role keeps priority over the stale peer test"
+        );
+        let snapshot = service.snapshot();
+        assert_eq!(snapshot.install_refused_stale_peer_test, 1);
+        assert_eq!(snapshot.install_refused_stale_introducer_role, 2);
+        let plain = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4",
+            now_ms,
+        );
+        assert_eq!(service.install_local_router_info(plain, now_ms), Ok(()));
+
+        let (peer_live, keys) = capability_service(true, false, Some(bind), None);
+        let live_b = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4B",
+            now_ms,
+        );
+        assert_eq!(peer_live.install_local_router_info(live_b, now_ms), Ok(()));
+        let stale_c = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4BC",
+            now_ms,
+        );
+        assert_eq!(
+            peer_live.install_local_router_info(stale_c, now_ms),
+            Err(Ssu2PublicationUnavailable::StaleIntroducerRole)
+        );
+
+        let (both_live, keys) = capability_service(true, true, Some(bind), None);
+        let both = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4BC",
+            now_ms,
+        );
+        assert_eq!(both_live.install_local_router_info(both, now_ms), Ok(()));
+        assert_eq!(both_live.snapshot().install_refused_stale_peer_test, 0);
+        assert_eq!(
+            both_live.snapshot().install_refused_stale_introducer_role,
+            0
+        );
+
+        let (uv6_live, keys) = capability_service(
+            true,
+            true,
+            None,
+            Some(SocketAddr::from((Ipv6Addr::LOCALHOST, 17_654))),
+        );
+        let v6 = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v6_host,
+            17_654,
+            "6BC",
+            now_ms,
+        );
+        assert_eq!(uv6_live.install_local_router_info(v6, now_ms), Ok(()));
+
+        let (unbound, keys) = capability_service(true, true, None, None);
+        let configured_only = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4B",
+            now_ms,
+        );
+        assert_eq!(
+            unbound.install_local_router_info(configured_only, now_ms),
+            Err(Ssu2PublicationUnavailable::StalePeerTestCapability),
+            "configuration without a usable bound family is not eligibility"
+        );
+
+        let (hostless_v4, keys) = capability_service(true, false, Some(bind), None);
+        let mismatched_family = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_654,
+            "6B",
+            now_ms,
+        );
+        assert_eq!(
+            hostless_v4.install_local_router_info(mismatched_family, now_ms),
+            Err(Ssu2PublicationUnavailable::StalePeerTestCapability),
+            "hostless B eligibility requires every advertised family to be live"
+        );
+
+        let (closed, keys) = capability_service(false, false, Some(bind), None);
+        closed.shutdown();
+        let after_shutdown = sign_ssu2_router_info_with_host(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            "4B",
+            now_ms,
+        );
+        assert_eq!(
+            closed.install_local_router_info(after_shutdown, now_ms),
+            Err(Ssu2PublicationUnavailable::Closed)
+        );
+        assert_eq!(closed.snapshot().install_refused_stale_peer_test, 0);
+    }
+
+    #[test]
+    fn introducer_publication_material_composes_optional_b_and_never_c() {
+        let v4 = SocketAddr::from(([192, 168, 1, 20], 17_654));
+        let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, 17_654));
+        let now_secs = path_wall_secs();
+        for (family, v4_bound, v6_bound, peer_test, expected) in [
+            (AddressFamily::Ipv4, Some(v4), None, false, "4"),
+            (AddressFamily::Ipv4, Some(v4), None, true, "4B"),
+            (AddressFamily::Ipv6, None, Some(v6), false, "6"),
+            (AddressFamily::Ipv6, None, Some(v6), true, "6B"),
+        ] {
+            let (service, _) = capability_service(peer_test, true, v4_bound, v6_bound);
+            let local = match family {
+                AddressFamily::Ipv4 => endpoint(v4.ip(), v4.port()),
+                AddressFamily::Ipv6 => endpoint(v6.ip(), v6.port()),
+                AddressFamily::Unknown => unreachable!(),
+            };
+            service
+                .record_authenticated_introducer(
+                    &PeerId::from_hash(Hash::from_bytes([0x55; 32])),
+                    42,
+                    Some(local),
+                    now_secs,
+                )
+                .expect("authenticated introducer");
+            let material = service
+                .introducer_publication_material(now_secs)
+                .expect("introducer-only material");
+            assert_eq!(material.form, Ssu2PublicationForm::IntroducerOnly);
+            assert!(!material.advertises_introducer_role);
+            assert_eq!(material.bound_family, family);
+            assert_eq!(
+                material.address.options().get("caps"),
+                Some(expected),
+                "family={family:?} peer_test={peer_test} never carries C"
+            );
+            let parsed = Ssu2RouterAddress::parse(&material.address).expect("introducer address");
+            assert_eq!(parsed.capabilities().as_str(), expected);
+            assert!(!parsed.capabilities().supports_relay());
+            assert_eq!(parsed.capabilities().supports_peer_test(), peer_test);
+        }
+    }
+
+    #[test]
+    fn install_gate_enforces_local_stock_caps_and_hostless_family() {
+        let bind = SocketAddr::from(([127, 0, 0, 1], 17_654));
+        let v6_bind = SocketAddr::from((Ipv6Addr::LOCALHOST, 17_654));
+        let v4_host = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let v6_host = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let now_ms = path_wall_secs().saturating_mul(1000);
+        let (service, keys) = capability_service(true, true, Some(bind), None);
+
+        for caps in ["4R", "4f", "4N", "4O", "4X", "44", "", "6"] {
+            let refused = sign_ssu2_router_info_with_host_caps_option(
+                &keys.bundle,
+                &keys.static_public,
+                &keys.intro,
+                v4_host,
+                17_654,
+                Some(caps),
+                now_ms,
+            );
+            assert_eq!(
+                service.install_local_router_info(refused, now_ms),
+                Err(Ssu2PublicationUnavailable::InvalidPublication),
+                "caps {caps:?} must be refused as a local strictness failure"
+            );
+        }
+        assert_eq!(service.snapshot().install_refused_stale_peer_test, 0);
+        assert_eq!(
+            service.snapshot().install_refused_stale_introducer_role,
+            0,
+            "invalid local caps are not stale capability claims"
+        );
+
+        let absent = sign_ssu2_router_info_with_host_caps_option(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            None,
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(absent, now_ms),
+            Ok(()),
+            "the direct form accepts absent caps"
+        );
+
+        let any_order = sign_ssu2_router_info_with_host_caps_option(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v4_host,
+            17_654,
+            Some("CB4"),
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(any_order, now_ms),
+            Ok(()),
+            "any unique stock order with a live claim is accepted"
+        );
+
+        let unpublished_c = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_654,
+            "4C",
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(unpublished_c, now_ms),
+            Err(Ssu2PublicationUnavailable::InvalidPublication),
+            "a hostless unpublished form never carries C"
+        );
+
+        let unpublished_v6_on_v4 = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_654,
+            "6",
+            now_ms,
+        );
+        assert_eq!(
+            service.install_local_router_info(unpublished_v6_on_v4, now_ms),
+            Err(Ssu2PublicationUnavailable::InvalidPublication),
+            "an unpublished family must name a bound family"
+        );
+
+        let (v6_service, keys) = capability_service(false, false, None, Some(v6_bind));
+        let unpublished_v6 = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_654,
+            "6",
+            now_ms,
+        );
+        assert_eq!(
+            v6_service.install_local_router_info(unpublished_v6, now_ms),
+            Ok(()),
+            "stock i2pd unpublished 6 installs on a bound IPv6 port"
+        );
+        let unpublished_v6_wrong_port = sign_unpublished_ssu2_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            17_655,
+            "6",
+            now_ms,
+        );
+        assert_eq!(
+            v6_service.install_local_router_info(unpublished_v6_wrong_port, now_ms),
+            Err(Ssu2PublicationUnavailable::InvalidPublication)
+        );
+
+        let direct_v6 = sign_ssu2_router_info_with_host_caps_option(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            v6_host,
+            17_654,
+            Some("6"),
+            now_ms,
+        );
+        assert_eq!(
+            v6_service.install_local_router_info(direct_v6, now_ms),
+            Ok(())
+        );
+    }
+
     fn sign_ssu2_router_info_with_host(
         bundle: &RouterIdentityBundle,
         static_public: &Ssu2PublicKey,
         intro: &IntroKey,
         host: IpAddr,
         port: u16,
+        caps: &str,
         published_ms: u64,
     ) -> Vec<u8> {
-        let options = Mapping::from_entries(vec![
+        sign_ssu2_router_info_with_host_caps_option(
+            bundle,
+            static_public,
+            intro,
+            host,
+            port,
+            Some(caps),
+            published_ms,
+        )
+    }
+
+    fn sign_ssu2_router_info_with_host_caps_option(
+        bundle: &RouterIdentityBundle,
+        static_public: &Ssu2PublicKey,
+        intro: &IntroKey,
+        host: IpAddr,
+        port: u16,
+        caps: Option<&str>,
+        published_ms: u64,
+    ) -> Vec<u8> {
+        let mut entries = vec![
             ("host".to_string(), host.to_string()),
             ("port".to_string(), port.to_string()),
             ("v".to_string(), "2".to_string()),
-            ("caps".to_string(), "B".to_string()),
             ("s".to_string(), i2p_b64_encode(static_public.as_bytes())),
             ("i".to_string(), i2p_b64_encode(intro.as_bytes())),
-        ])
-        .expect("options");
+        ];
+        if let Some(caps) = caps {
+            entries.push(("caps".to_string(), caps.to_string()));
+        }
+        let options = Mapping::from_entries(entries).expect("options");
         let address = RouterAddress::new(
             10,
             Date::from_millis(published_ms),
@@ -12654,12 +13561,13 @@ mod tests {
         static_public: &Ssu2PublicKey,
         intro: &IntroKey,
         port: u16,
+        caps: &str,
         published_ms: u64,
     ) -> Vec<u8> {
         let options = Mapping::from_entries(vec![
             ("port".to_string(), port.to_string()),
             ("v".to_string(), "2".to_string()),
-            ("caps".to_string(), "4".to_string()),
+            ("caps".to_string(), caps.to_string()),
             ("s".to_string(), i2p_b64_encode(static_public.as_bytes())),
             ("i".to_string(), i2p_b64_encode(intro.as_bytes())),
         ])
@@ -12712,6 +13620,7 @@ mod tests {
             &keys.intro,
             IpAddr::V4(external),
             17_654,
+            "B",
             now_ms,
         );
         service
@@ -12726,6 +13635,7 @@ mod tests {
             &keys.static_public,
             &keys.intro,
             17_654,
+            "4",
             now_ms,
         );
         service
@@ -12748,6 +13658,7 @@ mod tests {
                     &keys.intro,
                     IpAddr::V4(external),
                     17_654,
+                    "B",
                     now_ms,
                 ),
                 now_ms,
@@ -12784,6 +13695,7 @@ mod tests {
             &keys.intro,
             IpAddr::V4(external),
             17_654,
+            "4",
             now_ms,
         );
         service

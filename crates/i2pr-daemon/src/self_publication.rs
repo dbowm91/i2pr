@@ -182,6 +182,8 @@ pub struct SelfPublicationCounters {
     withheld_reachability_unqualified: AtomicU64,
     withheld_invalid_publication: AtomicU64,
     withheld_no_introducers: AtomicU64,
+    withheld_stale_peer_test: AtomicU64,
+    withheld_stale_introducer_role: AtomicU64,
     stood_down_floodfill: AtomicU64,
     stood_down_multiple_addresses: AtomicU64,
     stood_down_foreign_address: AtomicU64,
@@ -236,6 +238,11 @@ pub struct SelfPublicationCounterSnapshot {
     pub withheld_invalid_publication: u64,
     /// No validated introducer was live.
     pub withheld_no_introducers: u64,
+    /// The runtime refused `B` because the peer-test capability was not
+    /// live for the address family.
+    pub withheld_stale_peer_test: u64,
+    /// The runtime refused `C` because the introducer role was not live.
+    pub withheld_stale_introducer_role: u64,
     /// The installed record was the floodfill path's.
     pub stood_down_floodfill: u64,
     /// The installed record carried more than one address.
@@ -272,6 +279,8 @@ impl SelfPublicationCounters {
             }
             Ssu2PublicationUnavailable::InvalidPublication => &self.withheld_invalid_publication,
             Ssu2PublicationUnavailable::NoIntroducers => &self.withheld_no_introducers,
+            Ssu2PublicationUnavailable::StalePeerTestCapability => &self.withheld_stale_peer_test,
+            Ssu2PublicationUnavailable::StaleIntroducerRole => &self.withheld_stale_introducer_role,
         };
         counter.fetch_add(1, Ordering::Relaxed);
     }
@@ -326,6 +335,10 @@ impl SelfPublicationCounters {
                 .load(Ordering::Relaxed),
             withheld_invalid_publication: self.withheld_invalid_publication.load(Ordering::Relaxed),
             withheld_no_introducers: self.withheld_no_introducers.load(Ordering::Relaxed),
+            withheld_stale_peer_test: self.withheld_stale_peer_test.load(Ordering::Relaxed),
+            withheld_stale_introducer_role: self
+                .withheld_stale_introducer_role
+                .load(Ordering::Relaxed),
             stood_down_floodfill: self.stood_down_floodfill.load(Ordering::Relaxed),
             stood_down_multiple_addresses: self
                 .stood_down_multiple_addresses
@@ -416,6 +429,8 @@ impl SelfPublicationOwner {
                 withheld_reachability_unqualified: AtomicU64::new(0),
                 withheld_invalid_publication: AtomicU64::new(0),
                 withheld_no_introducers: AtomicU64::new(0),
+                withheld_stale_peer_test: AtomicU64::new(0),
+                withheld_stale_introducer_role: AtomicU64::new(0),
                 stood_down_floodfill: AtomicU64::new(0),
                 stood_down_multiple_addresses: AtomicU64::new(0),
                 stood_down_foreign_address: AtomicU64::new(0),

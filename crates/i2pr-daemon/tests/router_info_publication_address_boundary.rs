@@ -16,8 +16,10 @@
 //! 4. the netdb's addressed builder qualifies the address with the netdb's
 //!    **own** rule and needs no floodfill permit;
 //! 5. the floodfill builders still require the permit;
-//! 6. the runtime's material carries the **family** capability, and the
-//!    transport writes the `caps` option only when the set is non-empty;
+//! 6. the runtime's material carries the **family** capability and truthful
+//!    live `B`/`C` through the runtime seam, and the transport writes the
+//!    `caps` option only when the set is non-empty; an absent `caps` stays
+//!    a valid stock direct form for the observed-address publisher;
 //! 7. the record is installed, and the cycle publishes it **after** the
 //!    owner has refreshed it;
 //! 8. the re-dating path preserves the address;
@@ -347,37 +349,55 @@ fn check_the_floodfill_builders_still_require_the_permit(netdb: &str) -> Option<
     None
 }
 
-/// Rule 6: the runtime's material carries the family capability, and the
-/// transport writes the `caps` option only when the set is non-empty.
+/// Rule 6: the runtime's material carries the family capability and
+/// truthful live `B`/`C` through the runtime seam, and the transport writes
+/// the `caps` option only when the set is non-empty.
 ///
-/// An empty capability set would produce an address with **no** `caps`
-/// option at all, and the netdb's own qualification refuses that.
+/// The bound-endpoint direct material carries a family digit, so it must
+/// reach the runtime-authored seam that composes it. The observed public
+/// direct form may deliberately omit `caps` when no truthful letter is
+/// live; the netdb's direct rule accepts that stock absent form.
 fn check_the_family_capability_is_carried(runtime: &str, transport: &str) -> Option<String> {
     let runtime_code = code_view(runtime);
     let Some(material) = item_body(&runtime_code, "pub fn publication_material") else {
         return Some("the runtime's publication material is absent".to_owned());
     };
-    // Moved the capability composition into its own helper so the
-    // role letter could be composed in one place. The invariant is
-    // unchanged -- the material carries the family capability -- so the
-    // rule follows the composition to wherever it now lives, and it is
-    // **stronger** than before: it fails closed when the composition it
-    // names is absent.
-    let composition = if material.contains("Ssu2Capabilities::parse(") {
-        material.clone()
-    } else if material.contains("capabilities_for(") {
-        let Some(helper) = item_body(&runtime_code, "fn capabilities_for") else {
-            return Some("the runtime's capability composition is absent".to_owned());
-        };
-        helper
-    } else {
-        return Some("the runtime's material must carry the family capability".to_owned());
-    };
-    if !composition.contains("Ssu2Capabilities::parse(") {
-        return Some("the runtime's material must carry the family capability".to_owned());
+    if !material.contains("self.capabilities_for(family)") {
+        return Some(
+            "the runtime's material must carry the capability from the runtime seam".to_owned(),
+        );
     }
-    if !composition.contains("\"4\"") || !composition.contains("\"6\"") {
-        return Some("the family capability must be the family letter".to_owned());
+    let Some(composition) = item_body(&runtime_code, "fn capabilities_for(") else {
+        return Some("the runtime's capability composition is absent".to_owned());
+    };
+    for needle in [
+        "self.live_capabilities(family)",
+        ".capability_string(family)",
+        "Ssu2Capabilities::parse(value)",
+        "live.introducer_role",
+    ] {
+        if !composition.contains(needle) {
+            return Some(format!(
+                "the runtime's material must carry the runtime-authored live capability: {needle}"
+            ));
+        }
+    }
+    let Some(strings) = item_body(&runtime_code, "fn capability_string") else {
+        return Some("the runtime's capability-string composition is absent".to_owned());
+    };
+    for needle in [
+        "(AddressFamily::Ipv4, false, false) => \"4\"",
+        "(AddressFamily::Ipv6, false, false) => \"6\"",
+        "(AddressFamily::Ipv4, true, false) => \"4B\"",
+        "(AddressFamily::Ipv4, false, true) => \"4C\"",
+        "(AddressFamily::Ipv6, true, true) => \"6BC\"",
+        "(AddressFamily::Unknown, _, _) => return None",
+    ] {
+        if !strings.contains(needle) {
+            return Some(format!(
+                "the family capability must compose truthful B/C from live state: {needle}"
+            ));
+        }
     }
     let transport_code = code_view(transport);
     let Some(snapshot) = item_body(&transport_code, "fn direct_snapshot") else {
@@ -606,11 +626,12 @@ fn check_the_owner_adds_no_infrastructure(owner: &str, config: &str) -> Option<S
 }
 
 /// Rule 12: the runtime's install gate binds every SSU2 address the record
-/// carries to the router's own endpoint, and refuses two.
+/// carries by its form and keys, and refuses two.
 ///
 /// The gate may accept a record with **no** SSU2 address — the transport's
-/// endpoint-less form — but every address it does carry must name the
-/// router's own bound endpoint with the router's own keys.
+/// endpoint-less form — but every address it does carry must be visited and
+/// bind its own form, keys and (for a direct address) the router's own
+/// endpoint.
 fn check_the_install_gate_binds_every_address(runtime: &str) -> Option<String> {
     let code = code_view(runtime);
     let Some(body) = item_body(&code, "fn install_local_router_info_inner") else {
@@ -622,11 +643,14 @@ fn check_the_install_gate_binds_every_address(runtime: &str) -> Option<String> {
     if !body.contains("ssu2_count > 1") {
         return Some("the install gate must refuse two conflicting SSU2 addresses".to_owned());
     }
-    if !body.contains(".all(|address| {") {
+    if !body.contains(".filter(|address| address.transport_style() == \"SSU2\")") {
         return Some("every SSU2 address the record carries must be bound".to_owned());
     }
     if !body.contains("is_bound") {
         return Some("every SSU2 address must name the router's own bound endpoint".to_owned());
+    }
+    if !body.contains("own_keys") {
+        return Some("every SSU2 address must carry the router's own keys".to_owned());
     }
     None
 }
@@ -867,44 +891,117 @@ fn build_floodfill_with_caps(&self) -> u8 {
     );
 }
 
+const PASSING_FAMILY_CAPABILITY_RUNTIME: &str = "\
+pub fn publication_material(&self, wall_now_ms: u64) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
+    let (capabilities, _) = self.capabilities_for(family)?;
+    let _ = capabilities;
+    Ok(material)
+}
+fn capabilities_for(&self, family: AddressFamily) -> Result<(Ssu2Capabilities, bool), Ssu2PublicationUnavailable> {
+    let live = self.live_capabilities(family);
+    let value = live.capability_string(family).ok_or(Ssu2PublicationUnavailable::InvalidPublication)?;
+    let capabilities = Ssu2Capabilities::parse(value).map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+    Ok((capabilities, live.introducer_role))
+}
+fn capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test, self.introducer_role) {
+        (AddressFamily::Ipv4, false, false) => \"4\",
+        (AddressFamily::Ipv6, false, false) => \"6\",
+        (AddressFamily::Ipv4, true, false) => \"4B\",
+        (AddressFamily::Ipv4, false, true) => \"4C\",
+        (AddressFamily::Ipv6, true, true) => \"6BC\",
+        (AddressFamily::Unknown, _, _) => return None,
+    })
+}
+";
+
+const PASSING_FAMILY_CAPABILITY_TRANSPORT: &str = "\
+fn direct_snapshot() -> u8 {
+    if !caps.as_str().is_empty() {
+        options.push((\"caps\".to_owned(), caps.as_str().to_owned()));
+    }
+    0
+}
+";
+
+#[test]
+fn the_guard_accepts_a_truthful_family_capability_composition() {
+    let reason = check_the_family_capability_is_carried(
+        PASSING_FAMILY_CAPABILITY_RUNTIME,
+        PASSING_FAMILY_CAPABILITY_TRANSPORT,
+    );
+    assert_eq!(reason, None);
+}
+
 #[test]
 fn the_guard_reports_a_material_without_the_family_capability() {
     let runtime = "\
 pub fn publication_material(&self, wall_now_ms: u64) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
-    let _ = Ssu2Capabilities::parse(\"4\");
+    let (capabilities, _) = self.capabilities_for(family)?;
+    let _ = capabilities;
     Ok(material)
 }
-";
-    let transport = "\
-fn direct_snapshot() -> u8 {
-    0
+fn capabilities_for(&self, family: AddressFamily) -> Result<(), ()> {
+    let capabilities = Ssu2Capabilities::parse(\"4\");
+    Ok(())
 }
 ";
-    let reason = check_the_family_capability_is_carried(runtime, transport);
+    let reason =
+        check_the_family_capability_is_carried(runtime, PASSING_FAMILY_CAPABILITY_TRANSPORT);
     assert!(
-        reason.is_some(),
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("runtime-authored live capability")),
         "a material without the family letter must be reported: {reason:?}"
     );
 }
 
 #[test]
-fn the_guard_reports_a_transport_that_always_writes_caps() {
+fn the_guard_reports_a_capability_string_that_ignores_live_roles() {
     let runtime = "\
 pub fn publication_material(&self, wall_now_ms: u64) -> Result<Ssu2PublicationMaterial, Ssu2PublicationUnavailable> {
-    let capabilities = Ssu2Capabilities::parse(\"4\").map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+    let (capabilities, _) = self.capabilities_for(family)?;
     let _ = capabilities;
     Ok(material)
 }
+fn capabilities_for(&self, family: AddressFamily) -> Result<(Ssu2Capabilities, bool), Ssu2PublicationUnavailable> {
+    let live = self.live_capabilities(family);
+    let value = live.capability_string(family).ok_or(Ssu2PublicationUnavailable::InvalidPublication)?;
+    let capabilities = Ssu2Capabilities::parse(value).map_err(|_| Ssu2PublicationUnavailable::InvalidPublication)?;
+    Ok((capabilities, live.introducer_role))
+}
+fn capability_string(self, family: AddressFamily) -> Option<&'static str> {
+    Some(match (family, self.peer_test, self.introducer_role) {
+        (AddressFamily::Ipv4, false, false) => \"4\",
+        (AddressFamily::Ipv6, false, false) => \"6\",
+        (AddressFamily::Unknown, _, _) => return None,
+    })
+}
 ";
+    let reason =
+        check_the_family_capability_is_carried(runtime, PASSING_FAMILY_CAPABILITY_TRANSPORT);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("truthful B/C")),
+        "a capability string that ignores live roles must be reported: {reason:?}"
+    );
+}
+
+#[test]
+fn the_guard_reports_a_transport_that_always_writes_caps() {
     let transport = "\
 fn direct_snapshot() -> u8 {
     options.push((\"caps\".to_owned(), caps.as_str().to_owned()));
     0
 }
 ";
-    let reason = check_the_family_capability_is_carried(runtime, transport);
+    let reason =
+        check_the_family_capability_is_carried(PASSING_FAMILY_CAPABILITY_RUNTIME, transport);
     assert!(
-        reason.is_some(),
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("only when the set is non-empty")),
         "an unconditional caps option must be reported: {reason:?}"
     );
 }

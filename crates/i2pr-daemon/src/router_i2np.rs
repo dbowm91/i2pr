@@ -67,9 +67,9 @@ use i2pr_proto::{
 use i2pr_runtime::BandwidthGovernor;
 use i2pr_runtime::{
     CancellationToken, ChildScope, IntroKey, Ssu2DialTarget, Ssu2Endpoint, Ssu2EstablishedLink,
-    Ssu2IdentityMaterial, Ssu2PublicKey, Ssu2RouterAddress, Ssu2RuntimeConfig,
-    Ssu2RuntimeDeadlines, Ssu2RuntimeLimits, Ssu2RuntimeService, Ssu2SendOutcome,
-    Ssu2ServiceHandle, Ssu2SocketConfig, constants,
+    Ssu2IdentityMaterial, Ssu2LiveCapabilities, Ssu2PublicKey, Ssu2RouterAddress,
+    Ssu2RuntimeConfig, Ssu2RuntimeDeadlines, Ssu2RuntimeLimits, Ssu2RuntimeService,
+    Ssu2SendOutcome, Ssu2ServiceHandle, Ssu2SocketConfig, constants,
 };
 use i2pr_storage::{Ntcp2TransportIdentityMaterial, Ssu2TransportIdentityMaterial};
 use i2pr_transport::{EncodedI2npMessage, LinkId, MAX_I2NP_MESSAGE_BYTES, PeerId};
@@ -2627,11 +2627,51 @@ pub fn generate_controlled_identity_with_keys(
 }
 
 /// Session RouterInfo parameters for an operator public bind.
+///
+/// `capabilities` is the runtime-authored live capability state for the
+/// published host's address family; it is never read from configuration
+/// here. Pre-bind or unpublished callers pass [`Ssu2LiveCapabilities::NONE`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct OperatorBindSessionParams {
     pub external_ipv4: Option<std::net::Ipv4Addr>,
     pub declared_external_suppressed: bool,
-    pub introducer_service: bool,
+    pub capabilities: Ssu2LiveCapabilities,
+}
+
+/// The host an operator-bind session record publishes, if any.
+///
+/// A non-routable bind publishes the declared external IPv4 unless a
+/// firewalled peer test suppressed it; a globally routable bind publishes
+/// its own address. `None` is the unpublished `s`/`i`/`v` form.
+pub(crate) fn operator_bind_published_host(
+    bind_ip: std::net::IpAddr,
+    external_ipv4: Option<std::net::Ipv4Addr>,
+    declared_external_suppressed: bool,
+) -> Option<std::net::IpAddr> {
+    if !i2pr_runtime::is_globally_routable_unicast(bind_ip) {
+        if declared_external_suppressed {
+            None
+        } else {
+            external_ipv4.map(std::net::IpAddr::V4)
+        }
+    } else {
+        Some(bind_ip)
+    }
+}
+
+/// The family of [`operator_bind_published_host`], for querying the
+/// runtime's per-family capability seam.
+pub(crate) fn operator_bind_published_family(
+    bind_ip: std::net::IpAddr,
+    external_ipv4: Option<std::net::Ipv4Addr>,
+    declared_external_suppressed: bool,
+) -> Option<i2pr_transport::AddressFamily> {
+    operator_bind_published_host(bind_ip, external_ipv4, declared_external_suppressed).map(|host| {
+        match host {
+            std::net::IpAddr::V4(_) => i2pr_transport::AddressFamily::Ipv4,
+            std::net::IpAddr::V6(_) => i2pr_transport::AddressFamily::Ipv6,
+        }
+    })
 }
 
 /// Builds SSU2 identity material for an operator public bind.
@@ -2675,10 +2715,14 @@ pub(crate) fn reinstall_operator_session_router_info_after_declared_host_suppres
     else {
         return Err(i2pr_runtime::Ssu2PublicationUnavailable::NoBoundSocket);
     };
+    let capabilities = operator_bind_published_family(bound.ip(), ssu2_config.external_ipv4, true)
+        .map_or(Ssu2LiveCapabilities::NONE, |family| {
+            service.live_capabilities(family)
+        });
     let params = OperatorBindSessionParams {
         external_ipv4: ssu2_config.external_ipv4,
         declared_external_suppressed: true,
-        introducer_service: ssu2_config.introducer_service,
+        capabilities,
     };
     let identity = generate_operator_bind_identity_with_keys(
         bundle,
@@ -3438,13 +3482,17 @@ pub(crate) struct PublicDualRecordInstall {
 ///
 /// The base record is the session record, which names the declared external
 /// host with its own static and intro keys but carries the session-shaped
-/// `caps` and no `mtu`. The netdb's published-address rule requires the
-/// family letter and a canonical `mtu`; this derives that qualified form from
-/// the base's host, port and keys without changing the qualification rule, the
-/// session record, or any runtime role gate.
+/// `caps` and no `mtu`. The published address's capability string is
+/// composed from the runtime-authored live capability state for the host's
+/// family — never from the base record's own `caps` — using i2pr's
+/// family-then-`B`-then-`C` order. The netdb's published-address rules
+/// (direct or role-bearing) require the resulting address and a canonical
+/// `mtu`; this derives that qualified form without changing the qualification
+/// rule, the session record, or any runtime role gate.
 fn qualified_public_dual_ssu2_address(
     base: &RouterAddress,
     branch: PublicDualRecordBranch,
+    capabilities: Ssu2LiveCapabilities,
 ) -> Result<RouterAddress, PublicDualRecordError> {
     let unqualified = || PublicDualRecordError::new(PublicDualRecordCheck::Ssu2Unqualified, branch);
     if base.transport_style() != "SSU2" {
@@ -3459,10 +3507,12 @@ fn qualified_public_dual_ssu2_address(
         .and_then(|host| host.parse::<std::net::IpAddr>().ok())
         .filter(|host| !host.is_unspecified())
         .ok_or_else(unqualified)?;
-    let family_caps = match host {
-        std::net::IpAddr::V4(_) => "4",
-        std::net::IpAddr::V6(_) => "6",
-    };
+    let caps = capabilities
+        .capability_string(match host {
+            std::net::IpAddr::V4(_) => i2pr_transport::AddressFamily::Ipv4,
+            std::net::IpAddr::V6(_) => i2pr_transport::AddressFamily::Ipv6,
+        })
+        .ok_or_else(unqualified)?;
     let port = options
         .get("port")
         .and_then(|port| port.parse::<u16>().ok())
@@ -3480,7 +3530,7 @@ fn qualified_public_dual_ssu2_address(
         ("port".to_owned(), port.to_string()),
         ("mtu".to_owned(), mtu.to_string()),
         ("v".to_owned(), "2".to_owned()),
-        ("caps".to_owned(), family_caps.to_owned()),
+        ("caps".to_owned(), caps.to_owned()),
         ("s".to_owned(), static_key.to_owned()),
         ("i".to_owned(), intro_key.to_owned()),
     ];
@@ -3491,7 +3541,9 @@ fn qualified_public_dual_ssu2_address(
         Mapping::from_entries(entries).map_err(|_| unqualified())?,
     )
     .map_err(|_| unqualified())?;
-    if !i2pr_netdb::is_qualified_ssu2_address(&address) {
+    if !i2pr_netdb::is_qualified_ssu2_address(&address)
+        && !i2pr_netdb::is_qualified_ssu2_relay_role_address(&address)
+    {
         return Err(unqualified());
     }
     Ok(address)
@@ -3531,6 +3583,7 @@ pub(crate) fn install_public_ntcp2_dual_record(
     encoded: &[u8],
     bind_endpoint: SocketAddr,
     external_ipv4: std::net::Ipv4Addr,
+    capabilities: Ssu2LiveCapabilities,
     transport: &Ntcp2TransportIdentityMaterial,
     now_ms: u64,
     bandwidth: Option<&BandwidthGovernor>,
@@ -3565,8 +3618,10 @@ pub(crate) fn install_public_ntcp2_dual_record(
                 && address.options().get("host") == Some(expected_host.as_str())
         })
         .ok_or_else(|| refusal(PublicDualRecordCheck::BaseSsu2Missing))?;
-    let ssu2 = qualified_public_dual_ssu2_address(base_ssu2, branch)?;
-    if !i2pr_netdb::is_qualified_ssu2_address(&ssu2) {
+    let ssu2 = qualified_public_dual_ssu2_address(base_ssu2, branch, capabilities)?;
+    if !i2pr_netdb::is_qualified_ssu2_address(&ssu2)
+        && !i2pr_netdb::is_qualified_ssu2_relay_role_address(&ssu2)
+    {
         return Err(refusal(PublicDualRecordCheck::Ssu2Unqualified));
     }
     let router_hash = bundle
@@ -3696,32 +3751,37 @@ fn operator_bind_ssu2_option_entries(
     intro_bytes: &[u8; 32],
     params: OperatorBindSessionParams,
 ) -> Result<Vec<(String, String)>, Ssu2ServiceError> {
-    let bind_not_globally_routable = !i2pr_runtime::is_globally_routable_unicast(bind_ip);
-    if bind_not_globally_routable
-        && (params.declared_external_suppressed || params.external_ipv4.is_none())
-    {
+    let Some(session_host_ip) = operator_bind_published_host(
+        bind_ip,
+        params.external_ipv4,
+        params.declared_external_suppressed,
+    ) else {
+        // The unpublished hostless form advertises the bind family only.
+        // Stock i2pd emits `4`/`6` for this form; `B` and `C` are
+        // published direct-form claims and are never manufactured here.
+        let family_caps = match bind_ip {
+            std::net::IpAddr::V4(_) => "4",
+            std::net::IpAddr::V6(_) => "6",
+        };
         return Ok(vec![
             ("port".to_owned(), port.to_string()),
             ("v".to_owned(), "2".to_owned()),
-            ("caps".to_owned(), "4".to_owned()),
+            ("caps".to_owned(), family_caps.to_owned()),
             ("s".to_owned(), i2p_b64_encode(static_public)),
             ("i".to_owned(), i2p_b64_encode(intro_bytes)),
         ]);
-    }
-    let session_host = if bind_not_globally_routable {
-        params
-            .external_ipv4
-            .ok_or(Ssu2ServiceError::InvalidIdentity)?
-            .to_string()
-    } else {
-        bind_ip.to_string()
     };
-    let mut caps = String::from("B");
-    if params.introducer_service {
-        caps.push('C');
-    }
+    let session_family = match session_host_ip {
+        std::net::IpAddr::V4(_) => i2pr_transport::AddressFamily::Ipv4,
+        std::net::IpAddr::V6(_) => i2pr_transport::AddressFamily::Ipv6,
+    };
+    let caps = params
+        .capabilities
+        .capability_string(session_family)
+        .ok_or(Ssu2ServiceError::InvalidIdentity)?
+        .to_owned();
     Ok(vec![
-        ("host".to_owned(), session_host),
+        ("host".to_owned(), session_host_ip.to_string()),
         ("port".to_owned(), port.to_string()),
         ("v".to_owned(), "2".to_owned()),
         ("caps".to_owned(), caps),
@@ -4570,6 +4630,7 @@ mod tests {
             &base,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             now,
             None,
@@ -5616,7 +5677,7 @@ mod tests {
         let params = OperatorBindSessionParams {
             external_ipv4: None,
             declared_external_suppressed: false,
-            introducer_service: false,
+            capabilities: Ssu2LiveCapabilities::NONE,
         };
         assert!(
             generate_operator_bind_identity_with_keys(
@@ -5653,7 +5714,7 @@ mod tests {
             OperatorBindSessionParams {
                 external_ipv4: Some(external),
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("declared external identity");
@@ -5668,6 +5729,11 @@ mod tests {
             .find(|entry| entry.transport_style() == "SSU2")
             .expect("ssu2");
         assert_eq!(address.options().get("host"), Some("8.8.8.8"));
+        assert_eq!(
+            address.options().get("caps"),
+            Some("4"),
+            "with no live capability the base carries only the family letter"
+        );
         let unpublished = generate_operator_bind_identity_with_keys(
             &bundle,
             "192.168.182.143",
@@ -5676,7 +5742,7 @@ mod tests {
             OperatorBindSessionParams {
                 external_ipv4: None,
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("unpublished identity");
@@ -5691,11 +5757,298 @@ mod tests {
             .find(|entry| entry.transport_style() == "SSU2")
             .expect("ssu2");
         assert_eq!(address.options().get("host"), None);
-        assert!(
-            address
-                .options()
-                .get("caps")
-                .is_some_and(|caps| caps.contains('4'))
+        assert_eq!(
+            address.options().get("caps"),
+            Some("4"),
+            "the unpublished base emits the bind family alone, never B or C"
+        );
+    }
+
+    #[test]
+    fn operator_bind_caps_follow_live_seam_and_never_manufacture_b_or_c() {
+        use rand_core::OsRng;
+        let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
+        let router_hash = *bundle.identity().hash().expect("hash").as_bytes();
+        let transport =
+            Ssu2TransportIdentityMaterial::generate(router_hash, &mut OsRng).expect("transport");
+        let external = std::net::Ipv4Addr::new(8, 8, 8, 8);
+        for (capabilities, published_caps) in [
+            (Ssu2LiveCapabilities::NONE, "4"),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: true,
+                    introducer_role: false,
+                },
+                "4B",
+            ),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: false,
+                    introducer_role: true,
+                },
+                "4C",
+            ),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: true,
+                    introducer_role: true,
+                },
+                "4BC",
+            ),
+        ] {
+            let declared = generate_operator_bind_identity_with_keys(
+                &bundle,
+                "192.168.182.143",
+                17_654,
+                &transport,
+                OperatorBindSessionParams {
+                    external_ipv4: Some(external),
+                    declared_external_suppressed: false,
+                    capabilities,
+                },
+            )
+            .expect("declared external identity");
+            let info = RouterInfo::decode(
+                &declared.router_info,
+                constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+            )
+            .expect("decode declared");
+            let address = info
+                .addresses()
+                .iter()
+                .find(|entry| entry.transport_style() == "SSU2")
+                .expect("ssu2");
+            assert_eq!(address.options().get("host"), Some("8.8.8.8"));
+            assert_eq!(address.options().get("caps"), Some(published_caps));
+            if !capabilities.peer_test {
+                assert!(
+                    !address
+                        .options()
+                        .get("caps")
+                        .unwrap_or_default()
+                        .contains('B')
+                );
+            }
+            if !capabilities.introducer_role {
+                assert!(
+                    !address
+                        .options()
+                        .get("caps")
+                        .unwrap_or_default()
+                        .contains('C')
+                );
+            }
+
+            let unpublished = generate_operator_bind_identity_with_keys(
+                &bundle,
+                "192.168.182.143",
+                17_654,
+                &transport,
+                OperatorBindSessionParams {
+                    external_ipv4: None,
+                    declared_external_suppressed: false,
+                    capabilities,
+                },
+            )
+            .expect("unpublished identity");
+            let info = RouterInfo::decode(
+                &unpublished.router_info,
+                constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+            )
+            .expect("decode unpublished");
+            let address = info
+                .addresses()
+                .iter()
+                .find(|entry| entry.transport_style() == "SSU2")
+                .expect("ssu2");
+            assert_eq!(address.options().get("host"), None);
+            assert_eq!(
+                address.options().get("caps"),
+                Some("4"),
+                "the unpublished base never manufactures B or C even while both are live"
+            );
+        }
+
+        let ipv6 = generate_operator_bind_identity_with_keys(
+            &bundle,
+            "::1",
+            17_654,
+            &transport,
+            OperatorBindSessionParams {
+                external_ipv4: None,
+                declared_external_suppressed: false,
+                capabilities: Ssu2LiveCapabilities {
+                    peer_test: true,
+                    introducer_role: true,
+                },
+            },
+        )
+        .expect("ipv6 unpublished identity");
+        let info = RouterInfo::decode(
+            &ipv6.router_info,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode ipv6 unpublished");
+        let address = info
+            .addresses()
+            .iter()
+            .find(|entry| entry.transport_style() == "SSU2")
+            .expect("ssu2");
+        assert_eq!(address.options().get("host"), None);
+        assert_eq!(
+            address.options().get("caps"),
+            Some("6"),
+            "the unpublished family follows the IPv6 bind"
+        );
+    }
+
+    #[test]
+    fn public_dual_record_composes_truthful_caps_from_live_seam() {
+        let (bundle, base, ntcp2_material, external, bind) = live_shaped_public_dual_fixture();
+        let base_info = RouterInfo::decode(&base, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("decode base");
+        let base_ssu2 = base_info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("base ssu2");
+        for (capabilities, expected, role) in [
+            (Ssu2LiveCapabilities::NONE, "4", false),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: true,
+                    introducer_role: false,
+                },
+                "4B",
+                false,
+            ),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: false,
+                    introducer_role: true,
+                },
+                "4C",
+                true,
+            ),
+            (
+                Ssu2LiveCapabilities {
+                    peer_test: true,
+                    introducer_role: true,
+                },
+                "4BC",
+                true,
+            ),
+        ] {
+            let ssu2 = qualified_public_dual_ssu2_address(
+                base_ssu2,
+                PublicDualRecordBranch::Classless,
+                capabilities,
+            )
+            .expect("qualified dual ssu2 address");
+            assert_eq!(ssu2.options().get("caps"), Some(expected));
+            assert_eq!(ssu2.options().get("host"), Some("8.8.8.8"));
+            assert_eq!(ssu2.options().get("mtu"), Some("1280"));
+            assert!(ssu2.options().get("caps").unwrap_or_default().len() <= 4);
+            assert!(!ssu2.options().get("caps").unwrap_or_default().contains('R'));
+            assert!(!ssu2.options().get("caps").unwrap_or_default().contains('f'));
+            if role {
+                assert!(i2pr_netdb::is_qualified_ssu2_relay_role_address(&ssu2));
+                assert!(!i2pr_netdb::is_qualified_ssu2_address(&ssu2));
+            } else {
+                assert!(i2pr_netdb::is_qualified_ssu2_address(&ssu2));
+                assert!(!i2pr_netdb::is_qualified_ssu2_relay_role_address(&ssu2));
+            }
+        }
+
+        let governor = capacity_governor_for_class_n();
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &base,
+            bind,
+            external,
+            Ssu2LiveCapabilities {
+                peer_test: true,
+                introducer_role: true,
+            },
+            &ntcp2_material,
+            NOW_MS,
+            Some(&governor),
+            50,
+            None,
+        )
+        .expect("classed install with both live");
+        assert_eq!(installed.branch, PublicDualRecordBranch::Classed);
+        assert_eq!(installed.class, Some(BandwidthClass::N));
+        assert!(!installed.reachable);
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode installed");
+        let ssu2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("installed ssu2");
+        assert_eq!(ssu2.options().get("caps"), Some("4BC"));
+        assert!(i2pr_netdb::is_qualified_ssu2_relay_role_address(ssu2));
+        assert_eq!(info.options().get("caps"), Some("N"));
+        assert!(!info.options().get("caps").unwrap_or_default().contains('R'));
+
+        let stale_key = i2pr_netdb::encode(&[0x11; 32]).expect("static");
+        let stale_intro = i2pr_netdb::encode(&[0x22; 32]).expect("intro");
+        let stale_base_address = RouterAddress::new(
+            10,
+            Date::from_millis(NOW_MS),
+            "SSU2".to_owned(),
+            Mapping::from_entries(vec![
+                ("host".to_owned(), external.to_string()),
+                ("port".to_owned(), "17654".to_owned()),
+                ("v".to_owned(), "2".to_owned()),
+                ("caps".to_owned(), "4B".to_owned()),
+                ("s".to_owned(), stale_key),
+                ("i".to_owned(), stale_intro),
+            ])
+            .expect("stale options"),
+        )
+        .expect("stale base address");
+        let stale_base = bundle
+            .sign_router_info(
+                Date::from_millis(NOW_MS),
+                vec![stale_base_address],
+                Vec::new(),
+                controlled_router_options().expect("options"),
+            )
+            .expect("sign stale base")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode stale base");
+        let installed = install_public_ntcp2_dual_record(
+            &bundle,
+            &stale_base,
+            bind,
+            external,
+            Ssu2LiveCapabilities::NONE,
+            &ntcp2_material,
+            NOW_MS,
+            None,
+            50,
+            None,
+        )
+        .expect("stale base caps are rebuilt from the seam");
+        let info = RouterInfo::decode(
+            &installed.encoded,
+            constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .expect("decode rebuilt");
+        let ssu2 = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "SSU2")
+            .expect("rebuilt ssu2");
+        assert_eq!(
+            ssu2.options().get("caps"),
+            Some("4"),
+            "a base record's old B must not be grandfathered"
         );
     }
 
@@ -5739,7 +6092,7 @@ mod tests {
             OperatorBindSessionParams {
                 external_ipv4: Some(external),
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("identity");
@@ -5770,7 +6123,7 @@ mod tests {
                     OperatorBindSessionParams {
                         external_ipv4: Some(external),
                         declared_external_suppressed: false,
-                        introducer_service: false,
+                        capabilities: Ssu2LiveCapabilities::NONE,
                     },
                 )
                 .expect("identity")
@@ -6210,6 +6563,7 @@ mod tests {
             &encoded,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &transport,
             NOW_MS,
             Some(&governor),
@@ -6237,7 +6591,16 @@ mod tests {
     fn public_bandwidth_letter_install_stays_classless_when_governor_disabled() {
         let (bundle, encoded, transport, external, bind) = public_bandwidth_letter_fixture();
         let installed = install_public_ntcp2_dual_record(
-            &bundle, &encoded, bind, external, &transport, NOW_MS, None, 50, None,
+            &bundle,
+            &encoded,
+            bind,
+            external,
+            Ssu2LiveCapabilities::NONE,
+            &transport,
+            NOW_MS,
+            None,
+            50,
+            None,
         )
         .expect("install");
         assert_eq!(installed.branch, PublicDualRecordBranch::Classless);
@@ -6255,7 +6618,8 @@ mod tests {
     }
 
     /// Builds the live trial's operator-bind declared-external base record:
-    /// RFC1918 SSU2 bind, global declared IPv4, `caps=B`, and no `mtu`.
+    /// RFC1918 SSU2 bind, global declared IPv4, family-only `caps=4` (no
+    /// manufactured `B`), and no `mtu`.
     fn live_shaped_public_dual_fixture() -> (
         RouterIdentityBundle,
         Vec<u8>,
@@ -6288,7 +6652,7 @@ mod tests {
             OperatorBindSessionParams {
                 external_ipv4: Some(external),
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("operator bind identity")
@@ -6314,7 +6678,11 @@ mod tests {
             base_ssu2.options().get("host"),
             Some(expected_host.as_str())
         );
-        assert_eq!(base_ssu2.options().get("caps"), Some("B"));
+        assert_eq!(
+            base_ssu2.options().get("caps"),
+            Some("4"),
+            "the base record no longer manufactures B"
+        );
         assert_eq!(base_ssu2.options().get("mtu"), None);
         let governor = capacity_governor_for_class_n();
         let installed = install_public_ntcp2_dual_record(
@@ -6322,6 +6690,7 @@ mod tests {
             &base,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             Some(&governor),
@@ -6379,6 +6748,7 @@ mod tests {
             &base,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             None,
@@ -6441,6 +6811,7 @@ mod tests {
             &previous,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             Some(&governor),
@@ -6479,6 +6850,7 @@ mod tests {
             &base,
             bind,
             bad_host,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             None,
@@ -6494,6 +6866,7 @@ mod tests {
             b"not a router info",
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             Some(&governor),
@@ -6510,6 +6883,7 @@ mod tests {
             &base,
             bind,
             mismatched,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             None,
@@ -6551,6 +6925,7 @@ mod tests {
             &malformed_base,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             None,
@@ -6566,6 +6941,7 @@ mod tests {
             &base,
             low_bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &ntcp2_material,
             NOW_MS,
             None,
@@ -6631,6 +7007,7 @@ mod tests {
             &base,
             bind,
             external,
+            Ssu2LiveCapabilities::NONE,
             &other_ntcp2,
             NOW_MS,
             None,

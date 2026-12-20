@@ -477,6 +477,9 @@ pub(crate) async fn run_router_info_publication_task(
                                 &base,
                                 endpoint,
                                 external,
+                                handle
+                                    .service()
+                                    .live_capabilities(i2pr_transport::AddressFamily::Ipv4),
                                 transport,
                                 now_ms,
                                 capacity_bandwidth.as_ref(),
@@ -679,7 +682,7 @@ mod tests {
             crate::router_i2np::OperatorBindSessionParams {
                 external_ipv4: Some(external),
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: i2pr_runtime::Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("operator bind identity");
@@ -811,7 +814,7 @@ mod tests {
             crate::router_i2np::OperatorBindSessionParams {
                 external_ipv4: Some(external),
                 declared_external_suppressed: false,
-                introducer_service: false,
+                capabilities: i2pr_runtime::Ssu2LiveCapabilities::NONE,
             },
         )
         .expect("operator bind identity");
@@ -905,6 +908,7 @@ mod tests {
             &base,
             bind,
             external,
+            runtime.live_capabilities(i2pr_transport::AddressFamily::Ipv4),
             &ntcp2_transport,
             now_ms,
             Some(&governor),
@@ -935,6 +939,7 @@ mod tests {
             &base,
             bind,
             external,
+            runtime.live_capabilities(i2pr_transport::AddressFamily::Ipv4),
             &ntcp2_transport,
             now_ms,
             None,
@@ -970,6 +975,7 @@ mod tests {
             &base,
             bind,
             external,
+            runtime.live_capabilities(i2pr_transport::AddressFamily::Ipv4),
             &ntcp2_transport,
             now_ms,
             Some(&governor),

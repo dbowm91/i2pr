@@ -115,7 +115,7 @@ pub use ssu2_runtime::{
     Ssu2DialTargetError, Ssu2EstablishedLink, Ssu2IdentityMaterial, Ssu2InboundBatch,
     Ssu2InboundHolePunch, Ssu2InboundI2np, Ssu2InboundPeerTest, Ssu2InboundRelay,
     Ssu2InboundRequesterEvent, Ssu2InboundTarget, Ssu2LimitKind, Ssu2LinkHandle,
-    Ssu2NetworkCondition, Ssu2PeerTestEvidenceError, Ssu2PeerTestMessages,
+    Ssu2LiveCapabilities, Ssu2NetworkCondition, Ssu2PeerTestEvidenceError, Ssu2PeerTestMessages,
     Ssu2PeerTestReachability, Ssu2PeerTestVerdict, Ssu2PublicationForm, Ssu2PublicationMaterial,
     Ssu2PublicationUnavailable, Ssu2RelayCounters, Ssu2RelayEvent, Ssu2RelayQueueError,
     Ssu2RelayRequestState, Ssu2RelayTargetError, Ssu2RuntimeConfig, Ssu2RuntimeConfigError,

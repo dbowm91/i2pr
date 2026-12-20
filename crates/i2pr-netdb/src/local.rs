@@ -268,9 +268,10 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     ///
     /// The address is accepted only when the netdb's **own** qualification
     /// rule accepts it (`is_qualified_ssu2_address`): the transport style is
-    /// `SSU2`, the options are exactly `host`, `port`, `mtu`, `v`, `caps`,
-    /// `s` and `i`, the port is non-zero, the MTU is within `1280..=9000`,
-    /// `v` is `2`, and the capability string is exactly the address family.
+    /// `SSU2`, the options are `host`, `port`, `mtu`, `v`, `s` and `i` with
+    /// an optional `caps`, the port is non-zero, the MTU is within
+    /// `1280..=9000`, `v` is `2`, and `caps` is absent or a unique stock
+    /// `4`/`6`/`B` string with no `C` and any family digit covering the host.
     /// An address the rule refuses is never signed and never installed.
     ///
     /// The record carries no peer list: the ordinary builder carries none
@@ -319,9 +320,8 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// The specification's Relay capability is advertised with a
     /// `"C"` in the `caps` option, and the reference publishes it on the
     /// **published** form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`). The
-    /// netdb's **direct** rule demands the capability string be exactly the
-    /// address's own family, so a router that advertises the role needs a
-    /// builder of its own.
+    /// netdb's **direct** rule refuses any role letter, so a router that
+    /// advertises the role needs a builder of its own.
     ///
     /// This builder's authority is the netdb's own
     /// `is_qualified_ssu2_relay_role_address`: an address that rule refuses
@@ -357,8 +357,10 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     ///
     /// Two authorities, neither of them this builder:
     ///
-    /// * the SSU2 address must satisfy the netdb's own
-    ///   `is_qualified_ssu2_address`, exactly as the direct builder demands;
+    /// * the SSU2 address must satisfy the netdb's own direct
+    ///   `is_qualified_ssu2_address` or role-bearing
+    ///   `is_qualified_ssu2_relay_role_address` (so a truthful `4B`, `4C` or
+    ///   `4BC` published address is accepted);
     /// * the NTCP2 address must satisfy `is_published_ntcp2_address`.
     ///
     /// Whether the NTCP2 host is the endpoint the socket is **actually bound
@@ -368,9 +370,11 @@ impl<'a> LocalRouterInfoBuilder<'a> {
     /// pretend to: it refuses an address it cannot qualify and signs nothing it
     /// was not given.
     ///
-    /// The record carries no capability letter: `validate_options` refuses
-    /// every forbidden flag, and the two addresses' own option sets are exact,
-    /// so a bandwidth class or a relay role cannot ride in on either.
+    /// The record carries no router-level capability letter: `validate_options`
+    /// refuses every forbidden flag, and the two addresses' own option sets are
+    /// exact, so a bandwidth class or a relay role cannot ride in on either at
+    /// the router level. An SSU2 address's own truthful `B`/`C` remains the
+    /// runtime's responsibility and is qualified by the matching address rule.
     pub fn build_with_published_dual_transport_addresses(
         &self,
         published: Date,
@@ -379,7 +383,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         ntcp2: RouterAddress,
     ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
         Self::validate_options(&options)?;
-        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+        if !is_qualified_published_dual_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
             return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
         }
         // The two transports of one router share one host family: a record
@@ -406,7 +410,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         class: BandwidthClass,
     ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
         Self::validate_options(&options)?;
-        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+        if !is_qualified_published_dual_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
             return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
         }
         if ssu2.options().get("host").map(|host| host.contains(':'))
@@ -454,7 +458,7 @@ impl<'a> LocalRouterInfoBuilder<'a> {
         class: BandwidthClass,
     ) -> Result<LocalRouterInfo, LocalRouterInfoError> {
         Self::validate_options(&options)?;
-        if !is_qualified_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
+        if !is_qualified_published_dual_ssu2_address(&ssu2) || !is_published_ntcp2_address(&ntcp2) {
             return Err(LocalRouterInfoError::InvalidPublishedTransportAddresses);
         }
         if ssu2.options().get("host").map(|host| host.contains(':'))
@@ -878,6 +882,14 @@ pub fn is_published_ntcp2_address(address: &RouterAddress) -> bool {
     port != 0
         && options.get("s").is_some_and(|value| !value.is_empty())
         && options.get("i").is_some_and(|value| !value.is_empty())
+}
+
+/// The published dual-transport builders accept either the direct SSU2 rule
+/// or the role-bearing SSU2 rule, because a truthful `4BC`/`6BC` record carries
+/// both runtime-authored capabilities. Neither rule is weakened: the union is
+/// only the disjunction of the two exclusive forms.
+fn is_qualified_published_dual_ssu2_address(address: &RouterAddress) -> bool {
+    is_qualified_ssu2_address(address) || is_qualified_ssu2_relay_role_address(address)
 }
 
 /// Whether both published transports name the same globally routable unicast host.
@@ -1979,5 +1991,111 @@ mod tests {
             local.router_info().options().get("router.version"),
             Some(CONTROLLED_ROUTER_VERSION)
         );
+    }
+
+    fn public_ssu2_test_address_with_caps(host: &str, caps: &str) -> RouterAddress {
+        let address_options = Mapping::from_entries(vec![
+            ("caps".into(), caps.into()),
+            ("host".into(), host.into()),
+            ("i".into(), crate::base64::encode(&[2; 32]).unwrap()),
+            ("mtu".into(), "1280".into()),
+            ("port".into(), "1234".into()),
+            ("s".into(), crate::base64::encode(&[1; 32]).unwrap()),
+            ("v".into(), "2".into()),
+        ])
+        .unwrap();
+        RouterAddress::new(10, Date::from_millis(100), "SSU2".into(), address_options).unwrap()
+    }
+
+    fn public_ntcp2_test_address_with_host(host: &str) -> RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("host".into(), host.into()),
+            ("i".into(), crate::base64::encode(&[3; 16]).unwrap()),
+            ("port".into(), "23456".into()),
+            ("s".into(), crate::base64::encode(&[4; 32]).unwrap()),
+            ("v".into(), "2".into()),
+        ])
+        .unwrap();
+        RouterAddress::new(10, Date::from_millis(100), "NTCP2".into(), options).unwrap()
+    }
+
+    #[test]
+    fn public_dual_builders_accept_truthful_direct_and_role_caps() {
+        let signer = bundle(0x5908);
+        let builder = LocalRouterInfoBuilder::new(&signer);
+        for caps in ["4", "4B", "B", "BC", "4BC"] {
+            let ssu2 = public_ssu2_test_address_with_caps("9.9.9.9", caps);
+            let ntcp2 = public_ntcp2_test_address_with_host("9.9.9.9");
+            let local = builder
+                .build_with_published_dual_transport_addresses(
+                    Date::from_millis(109),
+                    controlled_router_options().unwrap(),
+                    ssu2.clone(),
+                    ntcp2.clone(),
+                )
+                .unwrap_or_else(|error| panic!("dual builder refused caps={caps}: {error:?}"));
+            assert_eq!(
+                local.router_info().addresses()[0].options().get("caps"),
+                Some(caps)
+            );
+            let classed = builder
+                .build_with_published_dual_transport_bandwidth_class(
+                    Date::from_millis(110),
+                    controlled_router_options().unwrap(),
+                    ssu2.clone(),
+                    ntcp2.clone(),
+                    BandwidthClass::N,
+                )
+                .unwrap_or_else(|error| panic!("classed builder refused caps={caps}: {error:?}"));
+            assert_eq!(
+                classed.router_info().addresses()[0].options().get("caps"),
+                Some(caps)
+            );
+            let proof = PeerTestReachabilityProof::attest_public_peer_test();
+            let reachable = builder
+                .build_with_published_dual_transport_reachable_bandwidth_class(
+                    Date::from_millis(111),
+                    controlled_router_options().unwrap(),
+                    ssu2,
+                    ntcp2,
+                    &proof,
+                    BandwidthClass::N,
+                )
+                .unwrap_or_else(|error| panic!("reachable builder refused caps={caps}: {error:?}"));
+            assert_eq!(
+                reachable.router_info().addresses()[0].options().get("caps"),
+                Some(caps)
+            );
+        }
+        let v6 = "2606:4700:4700::1111";
+        let local = builder
+            .build_with_ssu2_relay_role_address(
+                Date::from_millis(112),
+                controlled_router_options().unwrap(),
+                public_ssu2_test_address_with_caps(v6, "6BC"),
+            )
+            .expect("IPv6 role-qualified SSU2 address builds");
+        assert_eq!(
+            local.router_info().addresses()[0].options().get("caps"),
+            Some("6BC")
+        );
+        let relay = public_ssu2_test_address_with_caps("9.9.9.9", "4BC");
+        assert!(
+            builder
+                .build_with_ssu2_relay_role_address(
+                    Date::from_millis(113),
+                    controlled_router_options().unwrap(),
+                    relay.clone(),
+                )
+                .is_ok()
+        );
+        assert!(matches!(
+            builder.build_with_ssu2_address(
+                Date::from_millis(114),
+                controlled_router_options().unwrap(),
+                relay,
+            ),
+            Err(LocalRouterInfoError::UnqualifiedAddress)
+        ));
     }
 }

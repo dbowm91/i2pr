@@ -990,8 +990,9 @@ succeed; the path had no production caller until Plan 525.)
 
 **The family capability is derived, not assumed.** The form publishes the
 family letter of the router's **bound** socket — IPv4 when the IPv4 socket
-is bound, otherwise IPv6 — so the router never claims a family it has no
-socket for.
+is bound, otherwise IPv6 — and may add truthful `B` from the runtime seam
+(Plan 614); the introducer-only form never carries `C`. The router never
+claims a family it has no socket for.
 
 **The install gate binds the router's own address by its form.** A direct
 address must name the router's own bound endpoint with the router's own
@@ -1005,23 +1006,70 @@ form could never be installed at all.)
 
 The runtime owns the **wire**, so it owns the capability the router publishes.
 
-**The capability is composed in one place.** `capabilities_for` derives the
-family letter from the router's **bound** socket and adds the **role** letter
-— the specification's `"C"` — **only** while the introducer role is live. The
-direct form builds its capability through it, and the material carries a typed
-field saying whether the role is advertised, so a caller never infers the role
-from the address's text. `advertised_capabilities` returns the same value the
-published address carries.
+**The capability is composed in one place.** `capabilities_for` takes the
+capability state from `live_capabilities(family)` and composes the string
+through `Ssu2LiveCapabilities::capability_string`: the **family** letter comes
+from the router's **bound** socket, `B` is added **only** while the
+stock-compatible peer-test path is live and eligible for that family, and
+`C` — the specification's Relay letter — is added **only** while the
+introducer role is live (Plan 526). The direct form builds its capability
+through it, and the material carries a typed field saying whether the role is
+advertised, so a caller never infers the role from the address's text.
+`advertised_capabilities` returns the same value the published address
+carries.
 
 **The introducer-only form never carries the role letter.** The form publishes
 no endpoint, so no peer could act on a role letter it carried: the reference's
 own peer-side check demands an endpoint for an introducer
 (`libi2pd/RouterInfo.cpp:1059`), and the netdb's introducer rule refuses any
-role letter on that form.
+role letter on that form. It uses its own `introducer_capability_string`
+(family plus optional truthful `B`, never `C`).
 
-**The install gate refuses a stale role letter.** A record whose SSU2 address
-advertises the role is refused outright while the role is not live, so the
-installed record cannot stand with a claim the router has stopped making.
+**The install gate refuses stale capability letters.** A record whose SSU2
+address advertises `C` while the role is not live is refused with
+`StaleIntroducerRole`, and a record advertising `B` without a live peer-test
+capability for its family is refused with `StalePeerTestCapability`; both are
+typed, counted refusals. The stale-role check keeps priority over the
+stale-peer-test check, the installed record is left untouched, and the gate
+still permits an address with neither letter. The direct and unpublished forms
+are checked for their local stock capability shape, and a hostless form's `B`
+requires every advertised family to be live.
+
+## Truthful SSU2 capabilities (Plan 614)
+
+The runtime is the only authority for the `B` and `C` bits the router
+publishes.
+
+**The live seam.** `Ssu2LiveCapabilities` has two booleans: `peer_test` and
+`introducer_role`. `Ssu2RuntimeService::live_capabilities(family)` returns
+`NONE` when the runtime has shut down or its socket state is unreadable; it
+sets `peer_test` only while the runtime is running, the existing `peer_test`
+opt-in is enabled, and a usable socket for that family is bound
+(non-unspecified address, non-zero port, matching family, valid endpoint); it
+sets `introducer_role` from `introducer_service_enabled()`. Configuration
+opt-in alone is never eligibility.
+
+**Composition.** `capability_string(family)` maps the live state to i2pr's own
+order — family digit, then `B`, then `C` (`4`, `4B`, `4C`, `4BC`, `6`, `6B`,
+`6C`, `6BC`; unknown family returns `None`) — and
+`introducer_capability_string(family)` maps to family plus optional `B`
+(`4`, `4B`, `6`, `6B`) and can never carry `C`. i2pr's order is one valid
+stock alphabet order, not a grammar imposed on peers. The observed
+peer-test-confirmed direct form (`build_observed_publication_material`) emits
+`B`/`C`/`BC` from the same seam and omits the `caps` option entirely when
+neither letter is live; the bound-endpoint direct form carries its family
+digit.
+
+**Local stock strictness at the gate.** The install gate keeps
+`Ssu2Capabilities::parse`'s remote tolerance separate from local publication:
+it refuses an explicit empty, duplicate, unknown, `f`, `R` or class-letter
+`caps`, a family digit that does not cover the endpoint host, `C` on a
+hostless form, and an unpublished family without a matching bound family and
+port. Direct absent `caps` and any unique stock order with a live claim are
+accepted. `install_refused_stale_peer_test` and
+`install_refused_stale_introducer_role` count the two stale refusals in
+`Ssu2Snapshot`; the daemon's self-publication counters receive the same typed
+reasons. No new task, timer, socket, configuration key or dependency is added.
 
 ## The one tracker and the comparison (Plan 527)
 

@@ -43,6 +43,7 @@ fn identity_for_bind(
     host: &str,
     port: u16,
     transport: &i2pr_storage::Ssu2TransportIdentityMaterial,
+    capabilities: i2pr_runtime::Ssu2LiveCapabilities,
 ) -> Result<i2pr_runtime::Ssu2IdentityMaterial, Ssu2ServiceError> {
     if ssu2_config.qualification_profile == crate::config::Ssu2QualificationProfile::PrivateLan {
         generate_private_lan_identity_with_keys(bundle, host, port, transport)
@@ -50,7 +51,7 @@ fn identity_for_bind(
         let params = OperatorBindSessionParams {
             external_ipv4: ssu2_config.external_ipv4,
             declared_external_suppressed: false,
-            introducer_service: ssu2_config.introducer_service,
+            capabilities,
         };
         generate_operator_bind_identity_with_keys(bundle, host, port, transport, params)
     } else {
@@ -155,6 +156,7 @@ pub(crate) async fn bind_ssu2_service(
         &initial_host,
         initial_port,
         &transport_identity,
+        i2pr_runtime::Ssu2LiveCapabilities::NONE,
     ) {
         Ok(identity) => identity,
         Err(error) => {
@@ -227,12 +229,27 @@ pub(crate) async fn bind_ssu2_service(
             i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::InvalidState, detail),
         ));
     }
+    // Capability letters come from the runtime's own live seam after the
+    // bind; configuration is never read directly for B or C.
+    let bind_capabilities = if ssu2_config.public_bind {
+        crate::router_i2np::operator_bind_published_family(
+            bound.ip(),
+            ssu2_config.external_ipv4,
+            false,
+        )
+        .map_or(i2pr_runtime::Ssu2LiveCapabilities::NONE, |family| {
+            handle.service().live_capabilities(family)
+        })
+    } else {
+        i2pr_runtime::Ssu2LiveCapabilities::NONE
+    };
     let signed = match identity_for_bind(
         &ssu2_config,
         &bundle,
         &bound.ip().to_string(),
         bound.port(),
         &transport_identity,
+        bind_capabilities,
     ) {
         Ok(identity) => identity,
         Err(error) => {

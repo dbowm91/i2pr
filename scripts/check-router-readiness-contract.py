@@ -50,12 +50,14 @@ def source_controls() -> dict[str, tuple[str, str]]:
             # composition constructs unreachable in every configuration, so
             # the role could never run and the role's advertisement could
             # never be truthful. The invariant this control protects -- the
-            # router never publishes an introducer role it does not serve --
-            # now lives where it is enforced: the runtime's install gate
-            # refuses a role-bearing record while the role is not live, and
-            # the composition constructs the role owner **only** behind the
-            # explicit opt-in.
-            "introducer publication must remain rejected unless the role is live": ("ssu2_runtime", "parsed.capabilities().supports_relay() && !self.introducer_service_enabled()"),
+            # router never publishes a capability it does not serve -- now
+            # lives where it is enforced: the runtime's install gate refuses
+            # a stale role-bearing or peer-test-bearing record against the
+            # runtime-authored live seam, and the composition constructs the
+            # role owner **only** behind the explicit opt-in. Plan 614 made
+            # the gate read the same live seam that composes truthful B/C.
+            "introducer publication must remain rejected unless the role is live": ("ssu2_runtime", "if parsed.capabilities().supports_relay() && !live.introducer_role {"),
+            "peer-test publication must remain rejected unless peer test is live": ("ssu2_runtime", "if parsed.capabilities().supports_peer_test()\n                && !self.parsed_peer_test_live_locked(&sockets, &parsed)"),
             "the introducer role must be constructed only behind the explicit opt-in": ("ssu2_relay_roles", "let introducer = if ssu2_config.introducer_service {"),
             "SSU2 advertisement must remain refused by the socket boundary": ("router_i2np", "if config.advertise\n        && config.qualification_profile == crate::config::Ssu2QualificationProfile::PrivateLan\n    {\n        return Err(Ssu2ServiceError::ControlledProfile(\n            \"the private-LAN SSU2 profile cannot publish an SSU2 address\""),
             "SSU2 advertisement opt-in test must remain": ("router_i2np", "fn socket_config_permits_the_controlled_advertisement_opt_in()"),
