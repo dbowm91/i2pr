@@ -804,7 +804,9 @@ async fn destination_message_plane_against_i2pd() {
             LeaseStoreIngestOutcome::Completed { summary, .. } => {
                 lease_summary = Some(summary);
             }
-            LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
+            LeaseStoreIngestOutcome::Continue
+            | LeaseStoreIngestOutcome::Ignored
+            | LeaseStoreIngestOutcome::Rejected { .. } => {}
             // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record

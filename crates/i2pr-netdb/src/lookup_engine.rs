@@ -24,7 +24,8 @@ use thiserror::Error;
 
 use crate::databaselookup::{build_databaselookup, build_databaselookup_direct};
 use crate::lease_set2::{
-    DestinationHash, LeaseSet2Store, LeaseSet2ValidationContext, ValidatedLeaseSet2,
+    DestinationHash, LeaseSet2Rejection, LeaseSet2Store, LeaseSet2ValidationContext,
+    ValidatedLeaseSet2,
 };
 use crate::lookup_action::{
     LookupAction, LookupFinalState, MAX_DECOMPRESSED_ROUTER_INFO_BYTES, decompress_router_info,
@@ -987,19 +988,31 @@ pub fn handle_database_store(
     Ok(ResponseOutcome::Completed(Box::new(result)))
 }
 
-/// Ingest a `DatabaseStore` carrying a Standard `LeaseSet2`. The lookup
-/// state machine produces a `LeaseSet2Success` outcome for destination
-/// lookups.
-pub fn handle_database_store_lease_set2(
+/// Outcome of ingesting a Standard `LeaseSet2` `DatabaseStore`
+/// response with a privacy-safe rejection summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LeaseSet2IngestOutcome {
+    /// The lookup state machine produced an ordinary outcome.
+    Response(ResponseOutcome),
+    /// Validation refused the record; the lookup remains active.
+    Rejected(LeaseSet2Rejection),
+}
+
+/// Ingests a `DatabaseStore` carrying a Standard `LeaseSet2` and
+/// returns a privacy-safe rejection summary when validation refuses
+/// the record. The lookup remains active for a rejection.
+pub fn handle_database_store_lease_set2_observed(
     lookup: &mut RouterInfoLookup,
     store: &mut LeaseSet2Store,
     lookup_id: LookupId,
     store_message: &DatabaseStoreMessage,
     context: LeaseSet2ValidationContext,
-) -> Result<ResponseOutcome, LookupEngineError> {
+) -> Result<LeaseSet2IngestOutcome, LookupEngineError> {
     let active = match lookup.active.as_ref() {
         Some(active) => active,
-        None => return Ok(ResponseOutcome::Ignored),
+        None => {
+            return Ok(LeaseSet2IngestOutcome::Response(ResponseOutcome::Ignored));
+        }
     };
     let active_id = LookupId::new(
         lookup
@@ -1016,7 +1029,7 @@ pub fn handle_database_store_lease_set2(
     }
     if active.kind != LookupKind::LeaseSet2 {
         // Only LeaseSet2 lookups accept LS2 responses.
-        return Ok(ResponseOutcome::Continue);
+        return Ok(LeaseSet2IngestOutcome::Response(ResponseOutcome::Continue));
     }
     // The DatabaseStore key for an LS2 lookup is the SHA-256 of the
     // canonical destination encoding. The lookup state machine
@@ -1026,7 +1039,7 @@ pub fn handle_database_store_lease_set2(
     // distinct.
     let target_bytes = active.target.as_bytes();
     if store_message.key.as_bytes() != target_bytes {
-        return Ok(ResponseOutcome::Continue);
+        return Ok(LeaseSet2IngestOutcome::Response(ResponseOutcome::Continue));
     }
     let expected = DestinationHash::from_hash(i2pr_proto::Hash::from_bytes(*target_bytes));
     let ls2 = match &store_message.data {
@@ -1046,7 +1059,7 @@ pub fn handle_database_store_lease_set2(
                 .encode_to_vec(crate::els2::MAX_ELS2_RECORD_LENGTH)
                 .is_err()
             {
-                return Ok(ResponseOutcome::Continue);
+                return Ok(LeaseSet2IngestOutcome::Response(ResponseOutcome::Continue));
             }
             // No `store.insert`: the `LeaseSet2Store` is keyed by
             // destination hash and a blinded storage key is not one. The
@@ -1054,19 +1067,25 @@ pub fn handle_database_store_lease_set2(
             // unblinded destination hash it carries.
             lookup.active = None;
             lookup.active_request_id = None;
-            return Ok(ResponseOutcome::Completed(Box::new(
-                LookupResult::EncryptedLeaseSet2Success {
+            return Ok(LeaseSet2IngestOutcome::Response(
+                ResponseOutcome::Completed(Box::new(LookupResult::EncryptedLeaseSet2Success {
                     lookup_id,
                     message: Box::new(store_message.clone()),
-                },
-            )));
+                })),
+            ));
         }
-        _ => return Ok(ResponseOutcome::Continue),
+        _ => {
+            return Ok(LeaseSet2IngestOutcome::Response(ResponseOutcome::Continue));
+        }
     };
     let validated =
         match ValidatedLeaseSet2::from_lease_set2(ls2.as_ref().clone(), Some(expected), context) {
             Ok(validated) => validated,
-            Err(_) => return Ok(ResponseOutcome::Continue),
+            Err(error) => {
+                return Ok(LeaseSet2IngestOutcome::Rejected(
+                    LeaseSet2Rejection::from_error(ls2.as_ref(), &error),
+                ));
+            }
         };
     let _ = store.insert(validated.clone());
     let result = LookupResult::LeaseSet2Success {
@@ -1075,7 +1094,33 @@ pub fn handle_database_store_lease_set2(
     };
     lookup.active = None;
     lookup.active_request_id = None;
-    Ok(ResponseOutcome::Completed(Box::new(result)))
+    Ok(LeaseSet2IngestOutcome::Response(
+        ResponseOutcome::Completed(Box::new(result)),
+    ))
+}
+
+/// Ingests a `DatabaseStore` carrying a Standard `LeaseSet2`. The lookup
+/// state machine produces a `LeaseSet2Success` outcome for destination
+/// lookups. A validation refusal keeps the lookup active and returns
+/// `Continue`; use `handle_database_store_lease_set2_observed` when a
+/// privacy-safe rejection summary is needed.
+pub fn handle_database_store_lease_set2(
+    lookup: &mut RouterInfoLookup,
+    store: &mut LeaseSet2Store,
+    lookup_id: LookupId,
+    store_message: &DatabaseStoreMessage,
+    context: LeaseSet2ValidationContext,
+) -> Result<ResponseOutcome, LookupEngineError> {
+    match handle_database_store_lease_set2_observed(
+        lookup,
+        store,
+        lookup_id,
+        store_message,
+        context,
+    )? {
+        LeaseSet2IngestOutcome::Response(outcome) => Ok(outcome),
+        LeaseSet2IngestOutcome::Rejected(_) => Ok(ResponseOutcome::Continue),
+    }
 }
 
 /// Ingest a `DatabaseSearchReply` response. Suggestions are merged
@@ -1290,6 +1335,7 @@ impl ValidatedReference for ValidatedRouterInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lease_set2::LeaseSet2RejectionStage;
     use crate::router_info::ValidationContext;
     use i2pr_crypto::{ROUTER_SIGNING_KEY_TYPE, RouterIdentityBundle};
     use i2pr_proto::{Date, Mapping};
@@ -2239,5 +2285,106 @@ mod tests {
             other => panic!("expected PendingAttempt, got {other:?}"),
         };
         assert!(matches!(action, LookupAction::SendDatabaselookup { .. }));
+    }
+
+    #[test]
+    fn observed_lease_set2_ingest_returns_rejection_and_wrapper_stays_continue() {
+        use i2pr_proto::{
+            CryptoKeyType, Date32, Destination, Hash, Lease2, LeaseSet2, LeaseSet2EncryptionKey,
+            LeaseSet2Flags, LeaseSet2Header, Mapping, SignatureValue,
+        };
+        let signer = bundle(0x630);
+        let destination =
+            Destination::new(signer.identity().key_and_cert().clone()).expect("destination");
+        let header = LeaseSet2Header::new(destination, 1_000, 3_600, LeaseSet2Flags::from_raw(0))
+            .expect("header");
+        let keys = vec![
+            LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x55; 32]).expect("x25519 key"),
+        ];
+        let leases = vec![Lease2::new(
+            Hash::from_bytes([0x44; 32]),
+            7,
+            Date32::from_seconds(4_600),
+        )];
+        let placeholder =
+            SignatureValue::new(ROUTER_SIGNING_KEY_TYPE, vec![0_u8; 64]).expect("placeholder");
+        let unsigned = LeaseSet2::new(header, Mapping::empty(), keys, leases, placeholder)
+            .expect("unsigned ls2");
+        let signature = signer
+            .signing_key()
+            .sign(&unsigned.signature_preimage())
+            .expect("signature");
+        let signed = LeaseSet2::new(
+            unsigned.header().clone(),
+            unsigned.options().clone(),
+            unsigned.encryption_keys().to_vec(),
+            unsigned.leases().to_vec(),
+            signature,
+        )
+        .expect("signed ls2");
+        let mut encoded = signed
+            .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode");
+        let last = encoded.len() - 1;
+        encoded[last] ^= 0x01;
+        let tampered = LeaseSet2::decode(&encoded, i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("decode tampered");
+        let key_hash = tampered.key_hash().expect("key hash");
+        let target = RouterHash::from_bytes(*key_hash.as_bytes());
+        let request_id = 0x630;
+        let lookup_id = LookupId::new(request_id, LookupKind::LeaseSet2, target);
+        let store_message = DatabaseStoreMessage {
+            key: key_hash,
+            reply_token: 0,
+            reply_tunnel_id: None,
+            reply_gateway: None,
+            data: DatabaseStoreData::LeaseSet2(Box::new(tampered)),
+        };
+        let context = LeaseSet2ValidationContext::new(1_000);
+
+        let mut lookup = RouterInfoLookup::new(LookupPolicy::default());
+        lookup.set_active_request_id(request_id);
+        lookup.active = Some(ActiveLookup::new(
+            lookup_id,
+            LookupPolicy::default().max_suggested_hashes(),
+        ));
+        let mut store = LeaseSet2Store::default();
+        let observed = handle_database_store_lease_set2_observed(
+            &mut lookup,
+            &mut store,
+            lookup_id,
+            &store_message,
+            context,
+        )
+        .expect("observed ingest");
+        match observed {
+            LeaseSet2IngestOutcome::Rejected(rejection) => {
+                assert_eq!(rejection.stage, LeaseSet2RejectionStage::InvalidSignature);
+                assert_eq!(rejection.keys.signing_type, ROUTER_SIGNING_KEY_TYPE.code());
+                assert_eq!(rejection.keys.encryption_key_type_mask, 1 << 4);
+                assert!(rejection.keys.has_x25519());
+                assert!(!rejection.keys.has_mlkem768());
+            }
+            other => panic!("expected Rejected, got {other:?}"),
+        }
+        assert_eq!(lookup.active_lookup(), Some(lookup_id));
+
+        let mut wrapper_lookup = RouterInfoLookup::new(LookupPolicy::default());
+        wrapper_lookup.set_active_request_id(request_id);
+        wrapper_lookup.active = Some(ActiveLookup::new(
+            lookup_id,
+            LookupPolicy::default().max_suggested_hashes(),
+        ));
+        let mut wrapper_store = LeaseSet2Store::default();
+        let wrapper = handle_database_store_lease_set2(
+            &mut wrapper_lookup,
+            &mut wrapper_store,
+            lookup_id,
+            &store_message,
+            context,
+        )
+        .expect("wrapper ingest");
+        assert_eq!(wrapper, ResponseOutcome::Continue);
+        assert_eq!(wrapper_lookup.active_lookup(), Some(lookup_id));
     }
 }

@@ -271,7 +271,15 @@ refactor" rule).
   destinations, with validation errors silently mapped to `Continue` and no
   logged failing stage; clean shutdown at 17:59:57Z with 490 records,
   identity unchanged and ports free. Plans 613/614/616 remain independent
-  of Plan 617/619. ADR 0050's
+  of Plan 617/619. Plan 620 closed passed at
+  `passed-observable-leaseset2-validation-rejection-and-key-types`
+  (`plans/closure/network-participation/620-status.md`): its one bounded
+  public window opened the gate at 09:37:31Z and recorded five in-budget
+  typed rejections (four DSA-SHA1 `signing_type=0`, one ECDSA-P256
+  `signing_type=1`), all `stage="unsupported-signing-algorithm"` with two
+  encryption keys and mask 80 (X25519 + ML-KEM-768); 0 pages, clean
+  shutdown at 09:50:44Z with 471 records, and the named successor is
+  verification-only legacy signature verification. ADR 0050's
   `R` gate and the six-fact gate remain unchanged, and the live gate still
   waits on external peers.
   Plans 596 and 597 passed as correctives to Plan 592: Plan 596 installs the
@@ -711,6 +719,7 @@ Filenames keep global i2pr numbers.
 | 617 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/617-retrieve-a-shipped-indexer-page-after-stock-compatible-integration.md` | `plans/closure/network-participation/617-status.md` | Capability, blocked. Successor to blocked Plan 587; ran on 2026-12-20 after Plan 615's accepted ADR 0052 and passed closure (Plans 613, 614 and 616 independent). One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file, with an uncommitted overlay, outside-git seed and two shipped subscriptions; the Plan 589 gate opened at 05:41:56Z (reloaded 397-record cache, both exploratory directions, 3 post-baseline floodfills), and in budget there were 4 exploratory tunnel installs, 31 exploratory lookups (22 post-gate) and 10 new floodfills, but all 366 in-budget trial-destination build attempts were `delivery_rejected` with `delivery_family="unobserved"` and empty `delivery_links`, so the destination never reached `Publishing`/`LookingUp`, no indexer lookup or page fetch opened and `page_retrieved=0`; driver reason `page-not-retrieved` at 05:49:59Z; clean shutdown at 06:00:04Z with 453 records, identity unchanged and ports free. First missing fact is the destination tunnel pair; source owner is `trial_destination.rs` build selection/delivery; no source change, local indexer or clearnet replay; Plan 614 later closed passed after Plan 618's passed closure (truthful SSU2 capability publication). **Advertises nothing.** |
 | 618 | passed | `passed-public-integration-gate-and-fresh-peer-test-precedence` | `plans/implementation/network-participation/618-corrective-integration-gate-and-fresh-peer-test-precedence.md` | `plans/closure/network-participation/618-status.md` | Capability, passed. ADR 0053 makes a fresh same-family stock-confirmed peer test supersede only strictly older contradictions. The gate driver reads the last post-load baseline before bootstrap completion and counts authenticated remote NTCP2 link promotions in either direction (`gate_ntcp2_links`), preserving the Plan 589/595 cache/tunnel/lookup/table/budget floors. One bounded public gate-only window on identity `2ec1012d` and the unchanged trial file held all six facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`, `gate_ntcp2_links=67`, `gate_table_first=48`, `gate_table_max=57`, `gate_seconds=785`), observed stock `direct_reachability_confirmed` and `confirmed_external_installed`, and installed the classed dual-transport record with `class_letter=N reachable=true`; clean shutdown with 565 records, identity unchanged and ports free. Gate-only tier `ntcp2-integration`; no transit-forward claim. Plan 613 closure unchanged; Plan 614 prerequisite satisfied. **Advertises nothing.** |
 | 619 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/619-corrective-trial-destination-build-peer-delivery.md` | `plans/closure/network-participation/619-status.md` | Capability, blocked. Corrective to blocked Plan 617; chose the trial destination build peer from authenticated live sessions/validated records (NTCP2 first) with bounded dial/wait/rotation and fresh wire IDs, decoupled from the distinct store/fetch floodfill pair. One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file: the destination built its tunnel pair and emitted its signed LeaseSet2 store through NTCP2 first hop, the Plan 589 gate opened at 17:41:50Z (552-record reload baseline, 3 new floodfills), both indexer page fetches opened and both destination lookups were sent, and 8 `leaseset2` DatabaseStore responses were recovered from the public network; but none was accepted as a validated streamable LeaseSet2, so 0 classic matches, 0 Streaming probe lookups completed, 0 SYN sent and `page_retrieved=0`; driver reason `page-not-retrieved` at 17:49:52Z, clean shutdown at 17:59:57Z with 490 records, identity unchanged and ports free. First missing fact is a validated streamable LeaseSet2; source-identified owner is `ValidatedLeaseSet2::from_lease_set2`/`verify_signature` (Ed25519-only; both shipped seeds carry legacy DSA-SHA1 or ECDSA-P256 signing with ElGamal crypto) with validation errors mapped to silent `Continue` and the exact failing stage not logged; no legacy crypto added, no local indexer or replay. **Advertises nothing.** |
+| 620 | passed | `passed-observable-leaseset2-validation-rejection-and-key-types` | `plans/implementation/network-participation/620-observe-leaseset2-validation-rejection-and-key-types.md` | `plans/closure/network-participation/620-status.md` | Infrastructure (observability), passed. Corrective successor to blocked Plan 619; adds a privacy-safe LeaseSet2 validation-rejection summary (stage, numeric algorithm, signing type, encryption-key count and type mask), an additive observed ingest outcome, bounded daemon counters and one sanitized log line without changing validation acceptance or adding crypto. One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file opened the Plan 589 gate at 09:37:31Z and recorded five in-budget `indexer leaseset2 validation rejected` lines (four DSA-SHA1 `signing_type=0`, one ECDSA-P256 `signing_type=1`), all `stage="unsupported-signing-algorithm"` with `encryption_key_count=2`, `encryption_key_type_mask=80` (X25519 + ML-KEM-768), `has_other_encryption_key_types=false`, `has_x25519=true`, `has_mlkem768=true`; `page_retrieved=0`, driver reason `typed-rejection-observed` at 09:40:36Z, clean shutdown at 09:50:44Z with 471 records, identity unchanged and ports free. Both LS2s satisfy the X25519 policy; the named successor is verification-only legacy signature verification with reviewed crypto dependencies. **Advertises nothing.** |
 
 ### Predecessor and dependency plans owned elsewhere
 
@@ -930,7 +939,14 @@ all six facts, fresh stock confirmation and classed `N` `reachable=true`,
 its signed store over NTCP2 and both indexer lookups sent, 8 recovered
 `leaseset2` stores, 0 accepted streamable LeaseSet2; source-identified
 legacy-LeaseSet2/Ed25519-only validation owner, exact failing stage
-unlogged; Plans 613/614/616 independent of 617/619).
+unlogged; Plans 613/614/616 independent of 617/619). Plan 620 closed
+passed at `passed-observable-leaseset2-validation-rejection-and-key-types`
+(one bounded public window opened the gate at 09:37:31Z and recorded five
+in-budget typed rejections — four DSA-SHA1 and one ECDSA-P256, all
+`stage="unsupported-signing-algorithm"` with two encryption keys and mask
+80 (X25519 + ML-KEM-768); 0 pages, clean shutdown at 09:50:44Z with 471
+records; the X25519 policy is satisfiable and the named successor is
+verification-only legacy signature verification).
 ADR 0050's `R` gate, the six-fact gate and the 30-minute budget are
 unchanged, and the live gate still waits on external peers. Plans 598–601 are
 registered parity work: public NAT

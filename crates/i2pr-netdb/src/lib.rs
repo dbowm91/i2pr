@@ -108,9 +108,10 @@ pub use lease_set::{
     ValidatedLeaseSet, ValidatedMetaLeaseSet,
 };
 pub use lease_set2::{
-    DestinationHash, LeaseSet2InsertOutcome, LeaseSet2Store, LeaseSet2StoreConfig,
-    LeaseSet2StoreStats, LeaseSet2ValidationContext, LeaseSet2ValidationError,
-    LeaseSet2ValidationPolicy, LeaseSetDisclosureBlock, ValidatedLeaseSet2,
+    DestinationHash, LeaseSet2InsertOutcome, LeaseSet2KeySummary, LeaseSet2Rejection,
+    LeaseSet2RejectionStage, LeaseSet2Store, LeaseSet2StoreConfig, LeaseSet2StoreStats,
+    LeaseSet2ValidationContext, LeaseSet2ValidationError, LeaseSet2ValidationPolicy,
+    LeaseSetDisclosureBlock, ValidatedLeaseSet2,
 };
 pub use local::{
     BandwidthClass, BandwidthClassError, CONTROLLED_NET_ID, CONTROLLED_ROUTER_VERSION,
@@ -123,10 +124,11 @@ pub use lookup_action::{
     decompress_router_info,
 };
 pub use lookup_engine::{
-    CoalescedRouterInfoLookup, DeliveryOutcome, LookupDiagnostics, LookupEngineError, LookupResult,
-    MAX_PINNED_CANDIDATES, ResponseOutcome, RouterInfoLookup, StartOutcome, handle_database_store,
-    handle_database_store_lease_set2, handle_databasestore_message, handle_delivery_outcome,
-    handle_search_reply, handle_searchreply_message,
+    CoalescedRouterInfoLookup, DeliveryOutcome, LeaseSet2IngestOutcome, LookupDiagnostics,
+    LookupEngineError, LookupResult, MAX_PINNED_CANDIDATES, ResponseOutcome, RouterInfoLookup,
+    StartOutcome, handle_database_store, handle_database_store_lease_set2,
+    handle_database_store_lease_set2_observed, handle_databasestore_message,
+    handle_delivery_outcome, handle_search_reply, handle_searchreply_message,
 };
 
 pub use exploration::{

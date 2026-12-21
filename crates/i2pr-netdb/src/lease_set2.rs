@@ -125,6 +125,179 @@ pub enum LeaseSet2ValidationError {
 }
 
 /// Caller-supplied freshness policy for `LeaseSet2` validation.
+/// Privacy-safe summary of the declared key types of one LeaseSet2.
+///
+/// The mask has bit `n` set when an encryption key with type code
+/// `n` (0..16) is present. Key bytes are never retained or exposed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaseSet2KeySummary {
+    /// Effective signature key type code: the offline transient key
+    /// when an offline signature is present, otherwise the
+    /// destination signing key.
+    pub signing_type: u16,
+    /// Number of encryption keys the LeaseSet2 carried.
+    pub encryption_key_count: u32,
+    /// Bit `n` is set when an encryption key of type `n` is present.
+    pub encryption_key_type_mask: u16,
+    /// True when an encryption key carried a type code of 16 or more.
+    pub has_other_encryption_key_types: bool,
+}
+
+impl LeaseSet2KeySummary {
+    /// Summarizes a decoded LeaseSet2 without inspecting key bytes.
+    pub fn from_lease_set2(lease_set2: &LeaseSet2) -> Self {
+        let signing_type = lease_set2.header().offline_signature().map_or_else(
+            || lease_set2.destination().signing_key().key_type().code(),
+            |offline| offline.transient_key().key_type().code(),
+        );
+        let encryption_keys = lease_set2.encryption_keys();
+        let mut mask = 0_u16;
+        let mut has_other = false;
+        for key in encryption_keys {
+            let code = key.key_type().code();
+            if code < 16 {
+                mask |= 1_u16 << code;
+            } else {
+                has_other = true;
+            }
+        }
+        Self {
+            signing_type,
+            encryption_key_count: u32::try_from(encryption_keys.len()).unwrap_or(u32::MAX),
+            encryption_key_type_mask: mask,
+            has_other_encryption_key_types: has_other,
+        }
+    }
+
+    /// Returns true when a type-4 X25519 encryption key is present.
+    pub const fn has_x25519(self) -> bool {
+        (self.encryption_key_type_mask & (1_u16 << 4)) != 0
+    }
+
+    /// Returns true when a type-6 ML-KEM-768 hybrid key is present.
+    pub const fn has_mlkem768(self) -> bool {
+        (self.encryption_key_type_mask & (1_u16 << 6)) != 0
+    }
+}
+
+/// Privacy-safe failure stage of one LeaseSet2 validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeaseSet2RejectionStage {
+    /// The encoded length exceeded the caller-supplied cap.
+    EncodedTooLarge,
+    /// The expected destination hash did not match the record.
+    DestinationMismatch,
+    /// Signature verification refused an unsupported signing algorithm.
+    UnsupportedSignatureAlgorithm,
+    /// The signature bytes did not verify.
+    InvalidSignature,
+    /// Blinded-on-publication is not admitted by the current policy.
+    BlindedPublicationDeferred,
+    /// Offline signing delegation was already expired.
+    OfflineSignatureExpired,
+    /// No usable X25519 encryption key is present.
+    NoUsableX25519,
+    /// More than one X25519 encryption key is present.
+    DuplicateX25519,
+    /// The publication timestamp exceeded the future-skew policy.
+    ExcessiveFuture,
+    /// The absolute expiry timestamp is in the past.
+    Expired,
+    /// Every lease in the record is already expired.
+    AllLeasesExpired,
+    /// Length arithmetic overflowed.
+    ArithmeticOverflow,
+    /// Another cryptographic or protocol error occurred.
+    Crypto,
+}
+
+impl LeaseSet2RejectionStage {
+    /// Returns a stable lowercase token for sanitized logs.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EncodedTooLarge => "encoded-too-large",
+            Self::DestinationMismatch => "destination-mismatch",
+            Self::UnsupportedSignatureAlgorithm => "unsupported-signing-algorithm",
+            Self::InvalidSignature => "invalid-signature",
+            Self::BlindedPublicationDeferred => "blinded-publication-deferred",
+            Self::OfflineSignatureExpired => "offline-signature-expired",
+            Self::NoUsableX25519 => "no-usable-x25519",
+            Self::DuplicateX25519 => "duplicate-x25519",
+            Self::ExcessiveFuture => "excessive-future",
+            Self::Expired => "expired",
+            Self::AllLeasesExpired => "all-leases-expired",
+            Self::ArithmeticOverflow => "arithmetic-overflow",
+            Self::Crypto => "crypto",
+        }
+    }
+}
+
+/// Privacy-safe summary of one rejected LeaseSet2.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaseSet2Rejection {
+    /// Validation stage that refused the record.
+    pub stage: LeaseSet2RejectionStage,
+    /// Numeric algorithm code carried by an unsupported
+    /// signature-algorithm error.
+    pub algorithm: Option<u16>,
+    /// Declared key-type summary observed before refusal.
+    pub keys: LeaseSet2KeySummary,
+}
+
+impl LeaseSet2Rejection {
+    /// Classifies a validation error without exposing payload, key,
+    /// signature, or destination bytes.
+    pub fn from_error(lease_set2: &LeaseSet2, error: &LeaseSet2ValidationError) -> Self {
+        let keys = LeaseSet2KeySummary::from_lease_set2(lease_set2);
+        let (stage, algorithm) = match error {
+            LeaseSet2ValidationError::EncodedTooLarge { .. } => {
+                (LeaseSet2RejectionStage::EncodedTooLarge, None)
+            }
+            LeaseSet2ValidationError::DestinationMismatch => {
+                (LeaseSet2RejectionStage::DestinationMismatch, None)
+            }
+            LeaseSet2ValidationError::InvalidSignature => {
+                (LeaseSet2RejectionStage::InvalidSignature, None)
+            }
+            LeaseSet2ValidationError::BlindedPublicationDeferred => {
+                (LeaseSet2RejectionStage::BlindedPublicationDeferred, None)
+            }
+            LeaseSet2ValidationError::OfflineSignatureExpired => {
+                (LeaseSet2RejectionStage::OfflineSignatureExpired, None)
+            }
+            LeaseSet2ValidationError::NoUsableX25519 => {
+                (LeaseSet2RejectionStage::NoUsableX25519, None)
+            }
+            LeaseSet2ValidationError::DuplicateX25519 => {
+                (LeaseSet2RejectionStage::DuplicateX25519, None)
+            }
+            LeaseSet2ValidationError::ExcessiveFuture { .. } => {
+                (LeaseSet2RejectionStage::ExcessiveFuture, None)
+            }
+            LeaseSet2ValidationError::Expired { .. } => (LeaseSet2RejectionStage::Expired, None),
+            LeaseSet2ValidationError::AllLeasesExpired => {
+                (LeaseSet2RejectionStage::AllLeasesExpired, None)
+            }
+            LeaseSet2ValidationError::ArithmeticOverflow => {
+                (LeaseSet2RejectionStage::ArithmeticOverflow, None)
+            }
+            LeaseSet2ValidationError::Crypto(CryptoError::UnsupportedAlgorithm {
+                algorithm,
+                context,
+            }) if *context == "signature verification" => (
+                LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm,
+                Some(*algorithm),
+            ),
+            LeaseSet2ValidationError::Crypto(_) => (LeaseSet2RejectionStage::Crypto, None),
+        };
+        Self {
+            stage,
+            algorithm,
+            keys,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LeaseSet2ValidationPolicy {
     /// Maximum future skew tolerated between the local clock and the
@@ -612,8 +785,9 @@ mod tests {
     use super::*;
     use i2pr_crypto::{ROUTER_SIGNING_KEY_TYPE, RouterIdentityBundle};
     use i2pr_proto::{
-        CryptoKeyType, Date32, Destination, Hash, Lease2, LeaseSet2, LeaseSet2EncryptionKey,
-        LeaseSet2Flags, LeaseSet2Header, Mapping, OfflineSignature, SignatureValue,
+        Certificate, CryptoKeyType, Date32, Destination, Hash, KeyAndCert, KeyCertificate, Lease2,
+        LeaseSet2, LeaseSet2EncryptionKey, LeaseSet2Flags, LeaseSet2Header, Mapping,
+        OfflineSignature, PublicKey, SignatureValue, SigningKeyType, SigningPublicKey,
     };
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
@@ -1080,5 +1254,110 @@ mod tests {
         assert!(store.remove(&key));
         assert_eq!(store.encoded_bytes(), 0);
         assert!(store.is_empty());
+    }
+
+    fn legacy_destination(signing_type: SigningKeyType) -> Destination {
+        let (certificate, signing_bytes, padding) = match signing_type {
+            SigningKeyType::DsaSha1 => (Certificate::Null, vec![0x11; 128], Vec::new()),
+            SigningKeyType::EcdsaSha256P256 => (
+                Certificate::Key(
+                    KeyCertificate::for_types(
+                        SigningKeyType::EcdsaSha256P256,
+                        CryptoKeyType::ElGamal,
+                    )
+                    .expect("key certificate"),
+                ),
+                vec![0x22; 64],
+                vec![0x00; 64],
+            ),
+            other => panic!("unexpected legacy signing type {other:?}"),
+        };
+        let public_key =
+            PublicKey::new(CryptoKeyType::ElGamal, vec![0x33; 256]).expect("public key");
+        let signing_key = SigningPublicKey::new(signing_type, signing_bytes).expect("signing key");
+        let key_and_cert =
+            KeyAndCert::new(public_key, signing_key, padding, certificate).expect("key and cert");
+        Destination::new(key_and_cert).expect("destination")
+    }
+
+    fn legacy_ls2(
+        signing_type: SigningKeyType,
+        encryption_keys: Vec<LeaseSet2EncryptionKey>,
+    ) -> LeaseSet2 {
+        let destination = legacy_destination(signing_type);
+        let header = LeaseSet2Header::new(destination, 1_000, 3_600, LeaseSet2Flags::from_raw(0))
+            .expect("header");
+        let signature_len = signing_type.signature_len().expect("signature length");
+        let signature =
+            SignatureValue::new(signing_type, vec![0_u8; signature_len]).expect("signature");
+        let leases = vec![Lease2::new(
+            Hash::from_bytes([0x44; 32]),
+            7,
+            Date32::from_seconds(4_600),
+        )];
+        LeaseSet2::new(header, Mapping::empty(), encryption_keys, leases, signature)
+            .expect("legacy ls2")
+    }
+
+    #[test]
+    fn legacy_dsa_leaseset2_is_rejected_with_elgamal_key_summary() {
+        let ls2 = legacy_ls2(
+            SigningKeyType::DsaSha1,
+            vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::ElGamal, vec![0x55; 256])
+                    .expect("encryption key"),
+            ],
+        );
+        let error = ValidatedLeaseSet2::from_lease_set2(
+            ls2.clone(),
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect_err("legacy signing type is not verified yet");
+        let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
+        assert_eq!(
+            rejection.stage,
+            LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm
+        );
+        assert_eq!(rejection.algorithm, Some(0));
+        assert_eq!(rejection.keys.signing_type, 0);
+        assert_eq!(rejection.keys.encryption_key_count, 1);
+        assert_eq!(rejection.keys.encryption_key_type_mask, 1 << 0);
+        assert!(!rejection.keys.has_x25519());
+        assert!(!rejection.keys.has_mlkem768());
+        assert!(!rejection.keys.has_other_encryption_key_types);
+    }
+
+    #[test]
+    fn legacy_ecdsa_leaseset2_reports_present_key_type_bits() {
+        let ls2 = legacy_ls2(
+            SigningKeyType::EcdsaSha256P256,
+            vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x66; 32])
+                    .expect("x25519 key"),
+                LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, vec![0x77; 32])
+                    .expect("mlkem768 key"),
+                LeaseSet2EncryptionKey::new(CryptoKeyType::Unknown(20), vec![0x88; 32])
+                    .expect("unknown key"),
+            ],
+        );
+        let error = ValidatedLeaseSet2::from_lease_set2(
+            ls2.clone(),
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect_err("legacy signing type is not verified yet");
+        let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
+        assert_eq!(
+            rejection.stage,
+            LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm
+        );
+        assert_eq!(rejection.algorithm, Some(1));
+        assert_eq!(rejection.keys.signing_type, 1);
+        assert_eq!(rejection.keys.encryption_key_count, 3);
+        assert_eq!(rejection.keys.encryption_key_type_mask, (1 << 4) | (1 << 6));
+        assert!(rejection.keys.has_x25519());
+        assert!(rejection.keys.has_mlkem768());
+        assert!(rejection.keys.has_other_encryption_key_types);
     }
 }

@@ -42,8 +42,10 @@ use i2pr_netdb::{
     router_hash_from_destination,
 };
 use i2pr_proto::{
-    DatabaseStoreData, DatabaseStoreMessage, Date, Hash, I2npBody, I2npMessage,
-    MAX_COMMON_STRUCTURE_SIZE, Mapping, TUNNEL_DATA_PAYLOAD_SIZE,
+    Certificate, CryptoKeyType, DatabaseStoreData, DatabaseStoreMessage, Date, Date32, Destination,
+    Hash, I2npBody, I2npMessage, KeyAndCert, Lease2, LeaseSet2, LeaseSet2EncryptionKey,
+    LeaseSet2Flags, LeaseSet2Header, MAX_COMMON_STRUCTURE_SIZE, Mapping, PublicKey, SignatureValue,
+    SigningKeyType, SigningPublicKey, TUNNEL_DATA_PAYLOAD_SIZE,
 };
 use i2pr_transport::Deadline;
 use i2pr_tunnel::build_crypto::LayerKeys;
@@ -247,6 +249,30 @@ fn ls2_envelope(ls2: &i2pr_proto::LeaseSet2, message_id: u32) -> I2npMessage {
 
 fn destination_hash(byte: u8) -> DestinationHash {
     DestinationHash::from_hash(Hash::from_bytes([byte; 32]))
+}
+
+fn legacy_dsa_ls2() -> LeaseSet2 {
+    let public_key = PublicKey::new(CryptoKeyType::ElGamal, vec![0x33; 256]).expect("public key");
+    let signing_key =
+        SigningPublicKey::new(SigningKeyType::DsaSha1, vec![0x11; 128]).expect("signing key");
+    let key_and_cert = KeyAndCert::new(public_key, signing_key, Vec::new(), Certificate::Null)
+        .expect("key and cert");
+    let destination = Destination::new(key_and_cert).expect("destination");
+    let header = LeaseSet2Header::new(destination, 1_000, 3_600, LeaseSet2Flags::from_raw(0))
+        .expect("header");
+    let encryption_keys = vec![
+        LeaseSet2EncryptionKey::new(CryptoKeyType::ElGamal, vec![0x55; 256])
+            .expect("encryption key"),
+    ];
+    let leases = vec![Lease2::new(
+        Hash::from_bytes([0x44; 32]),
+        7,
+        Date32::from_seconds(4_600),
+    )];
+    let signature =
+        SignatureValue::new(SigningKeyType::DsaSha1, vec![0_u8; 40]).expect("signature");
+    LeaseSet2::new(header, Mapping::empty(), encryption_keys, leases, signature)
+        .expect("legacy ls2")
 }
 
 fn deadline() -> Deadline {
@@ -517,7 +543,24 @@ fn stale_expired_leaseset_is_rejected_boundedly() {
     let outcome = coord
         .ingest_tunnel_lease_store(request_id, &envelope, stale_now)
         .expect("ingest");
-    assert_eq!(outcome, LeaseStoreIngestOutcome::Continue);
+    match outcome {
+        LeaseStoreIngestOutcome::Rejected { rejection, .. } => {
+            assert_eq!(
+                rejection.stage,
+                i2pr_netdb::LeaseSet2RejectionStage::Expired
+            );
+            assert_eq!(rejection.keys.signing_type, 7);
+            assert_eq!(rejection.keys.encryption_key_type_mask, (1 << 4) | (1 << 6));
+            assert!(rejection.keys.has_x25519());
+            assert!(rejection.keys.has_mlkem768());
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+    let counters = coord.counters();
+    assert_eq!(counters.ls2_records_validation_rejected, 1);
+    assert_eq!(counters.ls2_records_signature_rejected, 0);
+    assert_eq!(counters.lookups_succeeded, 0);
+    assert_eq!(coord.pending_len(), 1);
     assert!(coord.remote_lease_summary(&target).is_none());
 }
 
@@ -545,7 +588,59 @@ fn invalid_signature_store_is_rejected() {
     let outcome = coord
         .ingest_tunnel_lease_store(request_id, &envelope, now_u32)
         .expect("ingest");
-    assert_eq!(outcome, LeaseStoreIngestOutcome::Continue);
+    match outcome {
+        LeaseStoreIngestOutcome::Rejected { rejection, .. } => {
+            assert_eq!(
+                rejection.stage,
+                i2pr_netdb::LeaseSet2RejectionStage::InvalidSignature
+            );
+            assert_eq!(rejection.keys.signing_type, 7);
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+    let counters = coord.counters();
+    assert_eq!(counters.ls2_records_validation_rejected, 1);
+    assert_eq!(counters.ls2_records_signature_rejected, 1);
+    assert_eq!(counters.lookups_succeeded, 0);
+    assert_eq!(coord.pending_len(), 1);
+    assert!(coord.remote_lease_summary(&target).is_none());
+}
+
+#[test]
+fn legacy_dsa_leaseset2_rejection_is_typed_and_counted() {
+    let mut coord = coordinator();
+    let floodfill = router_bundle(0xD150);
+    bootstrap_floodfill(&mut coord, &floodfill, NOW_MS);
+    let ls2 = legacy_dsa_ls2();
+    let target = DestinationHash::from_hash(ls2.key_hash().expect("key hash"));
+    let (request_id, _action) = begin_lookup(&mut coord, target);
+    let envelope = ls2_envelope(&ls2, 0xD151);
+    let outcome = coord
+        .ingest_tunnel_lease_store(request_id, &envelope, 1_000)
+        .expect("ingest");
+    match outcome {
+        LeaseStoreIngestOutcome::Rejected { rejection, .. } => {
+            assert_eq!(
+                rejection.stage,
+                i2pr_netdb::LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm
+            );
+            assert_eq!(rejection.algorithm, Some(0));
+            assert_eq!(rejection.keys.signing_type, 0);
+            assert_eq!(rejection.keys.encryption_key_count, 1);
+            assert_eq!(rejection.keys.encryption_key_type_mask, 1);
+            assert!(!rejection.keys.has_x25519());
+            assert!(!rejection.keys.has_mlkem768());
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+    let counters = coord.counters();
+    assert_eq!(counters.ls2_records_decoded, 1);
+    assert_eq!(counters.ls2_records_validation_rejected, 1);
+    assert_eq!(counters.ls2_records_unsupported_signing, 1);
+    assert_eq!(counters.ls2_records_signature_rejected, 1);
+    assert_eq!(counters.ls2_records_no_usable_x25519, 0);
+    assert_eq!(counters.lookups_succeeded, 0);
+    assert_eq!(coord.pending_len(), 1);
     assert!(coord.remote_lease_summary(&target).is_none());
 }
 
@@ -1511,8 +1606,17 @@ fn plan201_g_signature_rejected_counter_advances_on_tampered_ls2() {
     let outcome = coord
         .ingest_tunnel_lease_store(request_id, &envelope, now_u32)
         .expect("ingest");
-    assert_eq!(outcome, LeaseStoreIngestOutcome::Continue);
+    match outcome {
+        LeaseStoreIngestOutcome::Rejected { rejection, .. } => {
+            assert_eq!(
+                rejection.stage,
+                i2pr_netdb::LeaseSet2RejectionStage::InvalidSignature
+            );
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
     let counters = coord.counters();
+    assert_eq!(counters.ls2_records_validation_rejected, 1);
     assert_eq!(counters.ls2_records_decoded, 1);
     assert_eq!(counters.lookup_key_matches, 1);
     assert_eq!(counters.ls2_records_signature_rejected, 1);

@@ -41,11 +41,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use i2pr_netdb::{
-    DestinationHash, DirectLookupMode, LeaseSet2Store, LeaseSet2ValidationContext, LookupAction,
-    LookupFinalState, LookupId, LookupKind, LookupOutcome, LookupPolicy, ReplyPath,
-    ReplyPathProvider, RouterHash, RouterInfoLookup, RouterInfoStore, RouterInfoStoreConfig,
-    StartOutcome, ValidationContext, handle_database_store_lease_set2,
-    router_hash_from_destination,
+    DestinationHash, DirectLookupMode, LeaseSet2IngestOutcome, LeaseSet2Store,
+    LeaseSet2ValidationContext, LookupAction, LookupFinalState, LookupId, LookupKind,
+    LookupOutcome, LookupPolicy, ReplyPath, ReplyPathProvider, RouterHash, RouterInfoLookup,
+    RouterInfoStore, RouterInfoStoreConfig, StartOutcome, ValidationContext,
+    handle_database_store_lease_set2_observed, router_hash_from_destination,
 };
 use i2pr_proto::{DatabaseStoreMessage, I2npBody, I2npMessage};
 use i2pr_tunnel::data_plane_registry::DataPlaneRegistry;
@@ -72,6 +72,27 @@ pub enum LeaseSet2ResponseOutcome {
     /// The state machine was already terminal; the response was
     /// ignored.
     Ignored,
+    /// Validation refused the record; the lookup remains active.
+    Rejected(i2pr_netdb::LeaseSet2Rejection),
+}
+
+/// Maps the observed LeaseSet2 ingest outcome into the seam vocabulary
+/// without discarding a rejection summary.
+fn map_lease_set2_ingest_outcome(outcome: LeaseSet2IngestOutcome) -> LeaseSet2ResponseOutcome {
+    match outcome {
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Completed(result)) => {
+            LeaseSet2ResponseOutcome::Completed(result)
+        }
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Continue) => {
+            LeaseSet2ResponseOutcome::Continue
+        }
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Ignored) => {
+            LeaseSet2ResponseOutcome::Ignored
+        }
+        LeaseSet2IngestOutcome::Rejected(rejection) => {
+            LeaseSet2ResponseOutcome::Rejected(rejection)
+        }
+    }
 }
 
 /// Typed seam errors.
@@ -550,20 +571,14 @@ impl NetDbSeam {
             _ => return Err(NetDbSeamError::UnsupportedBody),
         };
         let context = LeaseSet2ValidationContext::new(self.lease_set2_context_seconds);
-        let outcome = handle_database_store_lease_set2(
+        let outcome = handle_database_store_lease_set2_observed(
             &mut self.lease_set2_lookup,
             store,
             lookup_id,
             body,
             context,
         )?;
-        match outcome {
-            i2pr_netdb::ResponseOutcome::Completed(result) => {
-                Ok(LeaseSet2ResponseOutcome::Completed(result))
-            }
-            i2pr_netdb::ResponseOutcome::Continue => Ok(LeaseSet2ResponseOutcome::Continue),
-            i2pr_netdb::ResponseOutcome::Ignored => Ok(LeaseSet2ResponseOutcome::Ignored),
-        }
+        Ok(map_lease_set2_ingest_outcome(outcome))
     }
 
     /// Ingest a LeaseSet2 `DatabaseStore` response
@@ -577,20 +592,14 @@ impl NetDbSeam {
             .active_lease_set2_lookup()
             .ok_or(NetDbSeamError::NoActiveLeaseSet2Lookup)?;
         let context = LeaseSet2ValidationContext::new(self.lease_set2_context_seconds);
-        let outcome = handle_database_store_lease_set2(
+        let outcome = handle_database_store_lease_set2_observed(
             &mut self.lease_set2_lookup,
             store,
             lookup_id,
             store_message,
             context,
         )?;
-        match outcome {
-            i2pr_netdb::ResponseOutcome::Completed(result) => {
-                Ok(LeaseSet2ResponseOutcome::Completed(result))
-            }
-            i2pr_netdb::ResponseOutcome::Continue => Ok(LeaseSet2ResponseOutcome::Continue),
-            i2pr_netdb::ResponseOutcome::Ignored => Ok(LeaseSet2ResponseOutcome::Ignored),
-        }
+        Ok(map_lease_set2_ingest_outcome(outcome))
     }
 
     /// Ingest a `DatabaseSearchReply` response into

@@ -8888,7 +8888,9 @@ async fn resolve_encrypted_destination_for_service(
                     // installing a record the `.b33` did not name.
                     return Err(EncryptedTargetStatus::StorageKeyMismatch);
                 }
-                Ok(LeaseStoreIngestOutcome::Continue) | Ok(LeaseStoreIngestOutcome::Ignored) => {}
+                Ok(LeaseStoreIngestOutcome::Continue)
+                | Ok(LeaseStoreIngestOutcome::Ignored)
+                | Ok(LeaseStoreIngestOutcome::Rejected { .. }) => {}
                 Err(_) => {}
             }
         }
