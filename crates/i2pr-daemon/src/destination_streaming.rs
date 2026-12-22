@@ -387,15 +387,24 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
     let mut syn_ack_seen = false;
     let mut request_sent = false;
     let mut response = IndexerResponseBuffer::default();
+    let mut response_bytes = 0usize;
     let mut quiet_since: Option<Instant> = None;
 
     while Instant::now() < deadline {
         if cancellation.is_cancelled() {
-            return None;
+            break;
         }
         let advance = delivery.advance(local_destination_id).await;
-        if transport.is_none() {
-            transport = advance.outbound_tunnel_transport;
+        if transport.is_none()
+            && let Some(first_hop) = advance.outbound_tunnel_transport
+        {
+            transport = Some(first_hop);
+            tracing::info!(
+                indexer = %target.label,
+                first_hop_transport = crate::stream_probe::normalize_stream_transport(first_hop),
+                destination_prefix = %remote_prefix,
+                "indexer page syn sent"
+            );
         }
         bridge.with(|local_bridge| {
             local_bridge.poll_streaming_timers(streaming_now_ms());
@@ -411,6 +420,11 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             )
             .is_err()
         {
+            tracing::info!(
+                indexer = %target.label,
+                failed_tunnel_id,
+                "indexer page tunnel rebind refused"
+            );
             return None;
         }
         if !syn_ack_seen
@@ -423,14 +437,39 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             })
         {
             syn_ack_seen = true;
+            tracing::info!(
+                indexer = %target.label,
+                first_hop_transport =
+                    crate::stream_probe::normalize_stream_transport(transport.unwrap_or("unspecified")),
+                "indexer page syn-ack received"
+            );
         }
         if syn_ack_seen && !request_sent {
             match send_stream_bytes(bridge, connection_id, &remote, &request, streaming_now_ms()) {
                 Ok(_) => {
                     request_sent = true;
+                    tracing::info!(
+                        indexer = %target.label,
+                        request_bytes = request.len(),
+                        "indexer page request sent"
+                    );
                 }
-                Err(StreamingManagerError::LeaseReplacementsExhausted) => return None,
-                Err(_) => return None,
+                Err(StreamingManagerError::LeaseReplacementsExhausted) => {
+                    tracing::info!(
+                        indexer = %target.label,
+                        reason = "lease-replacements-exhausted",
+                        "indexer page request refused"
+                    );
+                    return None;
+                }
+                Err(error) => {
+                    tracing::info!(
+                        indexer = %target.label,
+                        reason = %error,
+                        "indexer page request refused"
+                    );
+                    return None;
+                }
             }
         }
         if request_sent {
@@ -440,6 +479,7 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
                     quiet_since = Some(Instant::now());
                 }
             } else {
+                response_bytes = response_bytes.saturating_add(chunk.len());
                 response.push(&chunk);
                 quiet_since = None;
             }
@@ -451,14 +491,35 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             };
             match view {
                 IndexerHttpView::Incomplete => {}
-                IndexerHttpView::Unusable => return None,
+                IndexerHttpView::Unusable => {
+                    tracing::info!(
+                        indexer = %target.label,
+                        response_bytes,
+                        reason = "http-unusable",
+                        "indexer page response refused"
+                    );
+                    return None;
+                }
                 IndexerHttpView::Complete { status, body } => {
                     if status != 200 {
+                        tracing::info!(
+                            indexer = %target.label,
+                            http_status = status,
+                            response_bytes,
+                            reason = "http-status",
+                            "indexer page response refused"
+                        );
                         return None;
                     }
                     let (ingest, entries) =
                         bounded_subscription_body(&body, MAX_INDEXER_INGEST_LINES);
                     if entries == 0 {
+                        tracing::info!(
+                            indexer = %target.label,
+                            response_bytes,
+                            reason = "no-hosts-entries",
+                            "indexer page response refused"
+                        );
                         return None;
                     }
                     let hop = transport.unwrap_or("unspecified");
@@ -479,6 +540,19 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
         }
         sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
     }
+    tracing::info!(
+        indexer = %target.label,
+        syn_sent = transport.is_some(),
+        syn_ack_seen,
+        request_sent,
+        response_bytes,
+        reason = if cancellation.is_cancelled() {
+            "cancelled"
+        } else {
+            "deadline"
+        },
+        "indexer page fetch ended"
+    );
     None
 }
 

@@ -173,9 +173,6 @@ pub struct OutboundDeliveryPlan {
     /// Outbound tunnel cell(s) the runtime must dispatch through the
     /// transport adapter.
     pub cells: Vec<OBGWRouterDelivery>,
-    /// The streaming clove was left out of this New Session and must
-    /// ride the first Existing Session message.
-    pub application_deferred: bool,
 }
 
 /// One encrypted outbound payload. The routing layer exposes the raw
@@ -987,25 +984,19 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
     let hybrid = routing.remote_prefers_hybrid(remote_hash);
     session.prefer_hybrid_for(&remote_static, hybrid);
     let form = session.planned_outbound_form(&remote_static, now_seconds);
-    let application_deferred = hybrid && matches!(form, PlannedOutboundForm::BoundNewSession);
+    let database_store_message_id = outbound_message_message_id(now_seconds, rng);
+    let database_store_expiration_seconds =
+        now_seconds.saturating_add(DATABASE_STORE_CLOVE_LIFETIME_SECONDS);
     let payload_bytes = match form {
-        PlannedOutboundForm::BoundNewSession if application_deferred => {
-            let Some(ls2) = request.bundled_lease_set2() else {
-                return Err(SendError::MissingBundledLeaseSet2);
-            };
-            let database_store_bytes = encode_database_store_clove(ls2)?;
-            let database_store_clove = GarlicCloveBlock {
-                delivery: GarlicDelivery::Destination(*remote_hash.as_bytes()),
-                message: database_store_bytes,
-            };
-            encode_hybrid_new_session(now_seconds, &database_store_clove)
-                .map_err(SendError::Payload)?
-        }
         PlannedOutboundForm::BoundNewSession => {
             let Some(ls2) = request.bundled_lease_set2() else {
                 return Err(SendError::MissingBundledLeaseSet2);
             };
-            let database_store_bytes = encode_database_store_clove(ls2)?;
+            let database_store_bytes = encode_database_store_clove(
+                ls2,
+                database_store_message_id,
+                database_store_expiration_seconds,
+            )?;
             let database_store_clove = GarlicCloveBlock {
                 delivery: GarlicDelivery::Destination(*remote_hash.as_bytes()),
                 message: database_store_bytes,
@@ -1031,7 +1022,6 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
         now_seconds,
         now_ms,
         rng,
-        application_deferred,
     )
 }
 
@@ -1106,7 +1096,6 @@ pub fn compose_bundled_reply_delivery<R: CryptoRng + RngCore>(
         now_seconds,
         now_ms,
         rng,
-        false,
     )
     .map_err(BundleError::from)
 }
@@ -1155,7 +1144,6 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
     now_seconds: u32,
     now_ms: u64,
     rng: &mut R,
-    application_deferred: bool,
 ) -> Result<OutboundDeliveryPlan, SendError> {
     let mut outbound_message = session
         .encrypt_to_remote(
@@ -1222,7 +1210,6 @@ fn seal_wrap_and_forward<R: CryptoRng + RngCore>(
         encrypted_message: encrypted,
         garlic_i2np_bytes,
         cells,
-        application_deferred,
     })
 }
 
@@ -1349,7 +1336,18 @@ const fn form_name_of_planned(form: crate::session::PlannedOutboundForm) -> &'st
     }
 }
 
-fn encode_database_store_clove(ls2: &LeaseSet2) -> Result<Vec<u8>, SendError> {
+/// Wall-clock lifetime, in seconds, of the bundled LeaseSet2
+/// DatabaseStore clove a bound New Session carries. The reference
+/// routers drop any clove whose message expiry has already passed
+/// (`MessageValidator.validateMessage`), so the inner message needs
+/// a wall-clock Date, not the zero value.
+const DATABASE_STORE_CLOVE_LIFETIME_SECONDS: u32 = 120;
+
+fn encode_database_store_clove(
+    ls2: &LeaseSet2,
+    message_id: u32,
+    expiration_seconds: u32,
+) -> Result<Vec<u8>, SendError> {
     let body = i2pr_proto::I2npBody::DatabaseStore(Box::new(i2pr_proto::DatabaseStoreMessage {
         key: ls2.key_hash().map_err(SendError::DataCodec)?,
         reply_token: 0,
@@ -1360,28 +1358,11 @@ fn encode_database_store_clove(ls2: &LeaseSet2) -> Result<Vec<u8>, SendError> {
     // The Garlic Clove carries the *short-form* I2NP envelope; we
     // must encode the inner message with the 9-byte short-transport
     // header so the recipient can decode it.
-    let envelope = I2npMessage::new_short_transport(0, 0, body).map_err(SendError::DataCodec)?;
+    let envelope = I2npMessage::new_short_transport(message_id, expiration_seconds, body)
+        .map_err(SendError::DataCodec)?;
     envelope
         .encode_short_transport_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .map_err(SendError::DataCodec)
-}
-
-fn encode_hybrid_new_session(
-    now_seconds: u32,
-    database_store_clove: &GarlicCloveBlock,
-) -> Result<Vec<u8>, EciesPayloadError> {
-    let mut sequence = i2pr_proto::EciesPayloadSequence::empty();
-    sequence
-        .push(i2pr_proto::EciesPayloadBlock::DateTime(now_seconds))
-        .map_err(EciesPayloadError::Codec)?;
-    sequence
-        .push(i2pr_proto::EciesPayloadBlock::GarlicClove(
-            database_store_clove.clone(),
-        ))
-        .map_err(EciesPayloadError::Codec)?;
-    sequence
-        .encode_to_vec(crate::message::MAX_DESTINATION_PAYLOAD_BYTES, true)
-        .map_err(EciesPayloadError::Codec)
 }
 
 fn encode_two_clove_new_session(
@@ -1626,12 +1607,17 @@ mod tests {
             placeholder,
         )
         .expect("ls2");
-        let bytes = encode_database_store_clove(&ls2).expect("encode");
+        let bytes = encode_database_store_clove(&ls2, 0x5151_5151, 1_260).expect("encode");
         let decoded =
             I2npMessage::decode_short_transport(&bytes, MAX_I2NP_PAYLOAD_SIZE).expect("decode");
         assert!(matches!(
             decoded.body(),
             i2pr_proto::I2npBody::DatabaseStore(_)
         ));
+        // The bundled clove is a real I2NP message: the reference
+        // validates the wall-clock expiry, so the short-transport
+        // header must carry the supplied id and expiry.
+        assert_eq!(&bytes[1..5], &0x5151_5151_u32.to_be_bytes());
+        assert_eq!(&bytes[5..9], &1_260_u32.to_be_bytes());
     }
 }

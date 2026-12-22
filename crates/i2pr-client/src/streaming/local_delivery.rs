@@ -293,11 +293,6 @@ pub fn deliver<R: CryptoRng + RngCore>(
         sender.now_ms,
         rng,
     )?;
-    let followup_tunnel = if plan.application_deferred {
-        Some(duplicate_inbound_tunnel(&inbound_tunnel)?)
-    } else {
-        None
-    };
     let outcome = drive_to_dispatch(
         &plan,
         sender,
@@ -310,53 +305,7 @@ pub fn deliver<R: CryptoRng + RngCore>(
         _outbound_tunnel_id,
         rng,
     )?;
-    let outcome = if let Some(followup_tunnel) = followup_tunnel {
-        if matches!(outcome, InboundDispatchOutcome::Rejected(_)) {
-            outcome
-        } else {
-            let followup = compose_outbound_delivery(
-                sender.routing,
-                sender.session,
-                sender.outbound,
-                sender.identity.id(),
-                sender.identity.static_secret_bytes(),
-                remote_hash,
-                &outbound_request,
-                sender.now_seconds,
-                sender.now_ms,
-                rng,
-            )?;
-            drive_to_dispatch(
-                &followup,
-                sender,
-                receiver,
-                outbound_hop0_hash,
-                outbound_hop1_hash,
-                followup_tunnel,
-                inbound_hop1_hash,
-                inbound_hop2_hash,
-                _outbound_tunnel_id,
-                rng,
-            )?
-        }
-    } else {
-        outcome
-    };
     drain_single_to_streaming(outcome, sender, receiver)
-}
-
-fn duplicate_inbound_tunnel(
-    tunnel: &EstablishedTunnel,
-) -> Result<EstablishedTunnel, LocalDeliveryError> {
-    EstablishedTunnel::new(
-        tunnel.direction(),
-        tunnel.creator_tunnel_id(),
-        tunnel.hops().to_vec(),
-        tunnel.created_at_seconds(),
-        Some(tunnel.inbound_gateway()),
-        Some(tunnel.local_inbound_receive()),
-    )
-    .map_err(|_| LocalDeliveryError::InvalidInboundTunnel)
 }
 
 /// Decodes one `TransportSendRequest` into its canonical outbound

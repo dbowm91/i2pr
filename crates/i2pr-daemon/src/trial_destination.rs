@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use i2pr_client::streaming::config::StreamingConfig;
 use i2pr_client::streaming::connection::ConnectionId;
+use i2pr_client::streaming::transport::TransportSendRequest;
 use i2pr_client::{
     DestinationId, DestinationIdentity, DestinationOutboundRole, DestinationRouting,
     DestinationRoutingConfig, EciesSessionConfig, EciesSessionManager, InboundLeaseSource,
@@ -167,6 +168,8 @@ pub(crate) struct TrialDestinationRunner {
     skipped_build_peers: Vec<RouterHash>,
     /// Bounded outbound-dial wait for one validated build-peer candidate.
     dial_wait: Option<DialWait>,
+    /// Peer whose missing NTCP2 link was already logged while waiting.
+    ntcp2_link_wait: Option<RouterHash>,
     /// Earliest time another build or publication may be attempted.
     build_retry_after_ms: u64,
     rng: ChaCha8Rng,
@@ -287,6 +290,7 @@ impl TrialDestinationRunner {
             next_wire_id: TRIAL_WIRE_ID_START,
             skipped_build_peers: Vec::new(),
             dial_wait: None,
+            ntcp2_link_wait: None,
             build_retry_after_ms: 0,
             rng,
             cancellation: spec.cancellation,
@@ -428,6 +432,7 @@ impl TrialDestinationRunner {
                 self.note_skipped_build_peer(peer);
             }
             self.dial_wait = None;
+            self.ntcp2_link_wait = None;
         }
         self.build_retry_after_ms = wall_ms().saturating_add(BUILD_RETRY_DELAY_MS);
     }
@@ -510,17 +515,13 @@ impl TrialDestinationRunner {
             && !self.outbound_build_submitted
             && !self.inbound_build_submitted;
         let build_peer = if can_reselect {
-            // The one-hop build peer is an authenticated live
-            // session peer with a validated, version-eligible record,
-            // preferring NTCP2 under ADR 0049. The floodfill pair stays
+            // The one-hop build peer is a live authenticated NTCP2
+            // peer with a validated, version-eligible record. A live
+            // SSU2-only session is never a build candidate: the public
+            // trial requires an NTCP2 first hop. The floodfill pair stays
             // independent of this choice.
             let ntcp2_live: Vec<RouterHash> = delivery
                 .live_ntcp2_peers()
-                .into_iter()
-                .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
-                .collect();
-            let session_live: Vec<RouterHash> = delivery
-                .live_session_peers()
                 .into_iter()
                 .map(|peer| RouterHash::from_bytes(*peer.hash().as_bytes()))
                 .collect();
@@ -529,7 +530,6 @@ impl TrialDestinationRunner {
                 decide_build_peer(
                     &coord,
                     &ntcp2_live,
-                    &session_live,
                     &self.skipped_build_peers,
                     self.store_floodfill,
                     self.fetch_floodfill,
@@ -586,6 +586,26 @@ impl TrialDestinationRunner {
                 None => return,
             }
         };
+        // The build is only ever emitted over a live authenticated NTCP2
+        // link. A missing link queues one dial and waits; it never lets
+        // the build fall through to the SSU2 service.
+        let build_peer_id = PeerId::from_hash(Hash::from_bytes(*build_peer.as_bytes()));
+        if delivery.ntcp2_peer_link(build_peer_id).is_none() {
+            let requested = delivery.request_outbound_dial(build_peer_id);
+            if self.ntcp2_link_wait != Some(build_peer) {
+                self.ntcp2_link_wait = Some(build_peer);
+                tracing::info!(
+                    peer_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                        build_peer.as_bytes()
+                    ),
+                    dial_request_queued = requested,
+                    "trial destination waiting for an authenticated ntcp2 link before building"
+                );
+            }
+            self.build_retry_after_ms = now_ms.saturating_add(BUILD_RETRY_DELAY_MS);
+            return;
+        }
+        self.ntcp2_link_wait = None;
         let static_key = {
             let coord = self.destination_coordinator.lock().await;
             router_encryption_key(&coord, &build_peer)
@@ -920,6 +940,7 @@ impl TrialDestinationRunner {
                 if let Some(store_type) = store_type {
                     tracing::info!(store_type, "recovered database store");
                 }
+                log_recovered_lease_set2_keys(&envelope);
                 let key = database_store_destination(&envelope);
                 if classic_leaseset_completes_probe(
                     store_type,
@@ -980,6 +1001,7 @@ impl TrialDestinationRunner {
             InboundDispatchOutcome::GarlicComplete { bytes }
                 if self.probe_bridge.is_some() && self.probe_garlic.len() < MAX_PROBE_GARLIC =>
             {
+                tracing::info!(garlic_bytes = bytes.len(), "trial inbound garlic recovered");
                 self.probe_garlic.push(bytes);
             }
             _ => {}
@@ -1526,6 +1548,7 @@ struct TrialProbeDelivery {
     want_lookup: bool,
     lookup_started: bool,
     cached: Option<ValidatedLeaseSet2>,
+    last_send_refusal: Option<(&'static str, String)>,
 }
 
 impl TrialProbeDelivery {
@@ -1547,6 +1570,7 @@ impl TrialProbeDelivery {
             want_lookup: false,
             lookup_started: false,
             cached: None,
+            last_send_refusal: None,
         })
     }
 
@@ -1558,13 +1582,28 @@ impl TrialProbeDelivery {
         let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
         self.bridge.with(|bridge| {
             for bytes in batches {
-                let _ = bridge.dispatch_router_garlic_to_canonical_streaming(
+                match bridge.dispatch_router_garlic_to_canonical_streaming(
                     bytes,
                     now_seconds,
                     now_ms,
                     false,
                     false,
-                );
+                ) {
+                    Ok(report) => tracing::info!(
+                        garlic_authenticated = report.garlic_authenticated,
+                        payloads_dequeued = report.payloads_dequeued,
+                        streaming_packets_accepted = report.streaming_packets_accepted,
+                        streaming_rejected = report.streaming_rejected,
+                        synack_observed = report.synack_observed,
+                        synack_accepted = report.synack_accepted,
+                        garlic_rejection = ?report.garlic_rejection,
+                        "trial inbound garlic dispatched"
+                    ),
+                    Err(reason) => tracing::info!(
+                        reason = %reason,
+                        "trial inbound garlic refused"
+                    ),
+                }
             }
         });
     }
@@ -1580,28 +1619,84 @@ impl TrialProbeDelivery {
             let plan = self
                 .bridge
                 .with(|bridge| bridge.compose_router_send(request, now_seconds, now_ms));
-            let Ok(plan) = plan else {
-                continue;
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(error) => {
+                    self.note_send_refusal("compose", error, request);
+                    continue;
+                }
             };
             let Ok(deadline) = Deadline::new(DELIVERY_TIMEOUT) else {
+                self.note_send_refusal("deadline", "delivery deadline refused".to_owned(), request);
                 continue;
             };
-            let Ok(dispatch) = crate::outbound_lookup::deliver_outbound_cells(
+            let dispatch = match crate::outbound_lookup::deliver_outbound_cells(
                 &plan.cells,
                 now_ms.saturating_add(60_000),
                 deadline,
                 &mut self.rng,
-            ) else {
-                continue;
+            ) {
+                Ok(dispatch) => dispatch,
+                Err(error) => {
+                    self.note_send_refusal("cells", error.to_string(), request);
+                    continue;
+                }
             };
-            if let Some(selected) =
-                deliver_dispatch_with_ticket(&self.delivery, &dispatch, &self.cancellation)
-                && transport.is_none()
-            {
-                transport = Some(selected.as_str());
+            match deliver_dispatch_with_ticket_checked(
+                &self.delivery,
+                &dispatch,
+                &self.cancellation,
+            ) {
+                Ok(selected) => {
+                    self.last_send_refusal = None;
+                    if transport.is_none() {
+                        transport = Some(selected.as_str());
+                        tracing::info!(
+                            gateway_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                                plan.selected_lease.gateway_router_hash.as_bytes()
+                            ),
+                            tunnel_id = plan.selected_lease.tunnel_id,
+                            send_kind = ?request.kind,
+                            sequence = request.sequence,
+                            transport = selected.as_str(),
+                            "trial streaming send admitted"
+                        );
+                    }
+                }
+                Err(refusal) => {
+                    self.note_send_refusal("deliver", refusal.to_string(), request);
+                }
             }
         }
         transport
+    }
+
+    /// Records one refused streaming send so a live window can attribute
+    /// the stage that dropped the packet. Consecutive identical refusals
+    /// are logged once, so a retransmit loop cannot fill the window log.
+    /// Only the stage, a typed reason, the packet kind, and the sequence
+    /// number are logged; no payload or destination identity.
+    fn note_send_refusal(
+        &mut self,
+        stage: &'static str,
+        reason: String,
+        request: &TransportSendRequest,
+    ) {
+        if self
+            .last_send_refusal
+            .as_ref()
+            .is_some_and(|(last_stage, last_reason)| *last_stage == stage && *last_reason == reason)
+        {
+            return;
+        }
+        tracing::info!(
+            stage,
+            reason = %reason,
+            send_kind = ?request.kind,
+            sequence = request.sequence,
+            "trial streaming send refused"
+        );
+        self.last_send_refusal = Some((stage, reason));
     }
 }
 
@@ -1709,6 +1804,38 @@ fn recovered_store_type(envelope: &I2npMessage) -> Option<&'static str> {
         DatabaseStoreData::EncryptedLeaseSet(_) => "encryptedleaseset",
         DatabaseStoreData::Deferred { .. } => "deferred",
     })
+}
+
+/// Logs the encryption-key list of a recovered LeaseSet2 so a live
+/// window records which ratchet form the remote destination
+/// advertises. Numeric key-type codes and counts only; no key bytes.
+fn log_recovered_lease_set2_keys(envelope: &I2npMessage) {
+    let I2npBody::DatabaseStore(message) = envelope.body() else {
+        return;
+    };
+    let DatabaseStoreData::LeaseSet2(lease_set) = &message.data else {
+        return;
+    };
+    let codes: Vec<u16> = lease_set
+        .encryption_keys()
+        .iter()
+        .map(|key| key.key_type().code())
+        .collect();
+    let has_x25519 = codes.contains(&i2pr_proto::CryptoKeyType::X25519.code());
+    let has_mlkem768 = codes.contains(&i2pr_proto::CryptoKeyType::MlKem768X25519.code());
+    let type_list = codes
+        .iter()
+        .map(|code| code.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    tracing::info!(
+        encryption_key_count = codes.len(),
+        encryption_key_types = %type_list,
+        has_x25519,
+        has_mlkem768,
+        lease_count = lease_set.leases().len(),
+        "recovered leaseset2 encryption keys"
+    );
 }
 
 fn classic_leaseset_completes_probe(
@@ -1829,16 +1956,19 @@ fn build_peer_version_eligible(coord: &DestinationTunnelCoordinator, peer: &Rout
 fn select_live_build_peer(
     coord: &DestinationTunnelCoordinator,
     ntcp2_live: &[RouterHash],
-    session_live: &[RouterHash],
     skipped: &[RouterHash],
 ) -> Option<RouterHash> {
     ntcp2_live
         .iter()
-        .chain(session_live.iter())
         .copied()
         .find(|peer| !skipped.contains(peer) && build_peer_version_eligible(coord, peer))
 }
 
+/// Selects one dialable build peer that carries a public NTCP2 address.
+///
+/// A validated record with only an SSU2 address, a non-public host, a
+/// foreign `netId`, or a version below the dial floor is not a build
+/// candidate: the trial's outbound tunnel first hop must be NTCP2.
 fn select_dial_build_peer(
     coord: &DestinationTunnelCoordinator,
     store_ff: Option<RouterHash>,
@@ -1849,9 +1979,13 @@ fn select_dial_build_peer(
         .into_iter()
         .chain(fetch_ff)
         .chain(coord.store().iter().map(|(hash, _)| *hash));
-    ordered
-        .into_iter()
-        .find(|peer| !skipped.contains(peer) && build_peer_version_eligible(coord, peer))
+    ordered.into_iter().find(|peer| {
+        !skipped.contains(peer)
+            && build_peer_version_eligible(coord, peer)
+            && coord.store().get(peer).is_some_and(|record| {
+                crate::ssu2_admission::admit_ntcp2_dial_target(record, true).is_ok()
+            })
+    })
 }
 
 /// Decides whether a live build peer is ready, a bounded dial should be
@@ -1860,14 +1994,13 @@ fn select_dial_build_peer(
 fn decide_build_peer(
     coord: &DestinationTunnelCoordinator,
     ntcp2_live: &[RouterHash],
-    session_live: &[RouterHash],
     skipped: &[RouterHash],
     store_ff: Option<RouterHash>,
     fetch_ff: Option<RouterHash>,
     pending_dial: Option<(RouterHash, u64)>,
     now_ms: u64,
 ) -> BuildPeerDecision {
-    if let Some(peer) = select_live_build_peer(coord, ntcp2_live, session_live, skipped) {
+    if let Some(peer) = select_live_build_peer(coord, ntcp2_live, skipped) {
         return BuildPeerDecision::Submit(peer);
     }
     if let Some((peer, deadline_ms)) = pending_dial {
@@ -2048,7 +2181,7 @@ fn submit_exploratory_build<R: RngCore + CryptoRng>(
         .unwrap_or(u32::MAX)
         .saturating_add(60);
     let submitted = matches!(
-        coordinator.submit(
+        coordinator.submit_ntcp2_only(
             request,
             delivery,
             bridge,
@@ -2069,6 +2202,35 @@ fn deliver_dispatch_with_ticket(
     dispatch: &crate::outbound_lookup::OutboundLookupDispatch,
     cancellation: &CancellationToken,
 ) -> Option<RouterDeliveryTransport> {
+    deliver_dispatch_with_ticket_checked(delivery, dispatch, cancellation).ok()
+}
+
+/// Why one composed dispatch did not leave the router.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DispatchDeliveryRefusal {
+    /// A per-cell delivery request was rejected before delivery.
+    RequestRejected,
+    /// The session delivery layer returned a non-accepted outcome.
+    Outcome(RouterDeliveryOutcome),
+    /// Every cell was accepted but none reported a transport.
+    NoTransport,
+}
+
+impl core::fmt::Display for DispatchDeliveryRefusal {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::RequestRejected => formatter.write_str("delivery request rejected"),
+            Self::Outcome(outcome) => write!(formatter, "delivery outcome {outcome:?}"),
+            Self::NoTransport => formatter.write_str("accepted delivery reported no transport"),
+        }
+    }
+}
+
+fn deliver_dispatch_with_ticket_checked(
+    delivery: &RouterDeliveryService,
+    dispatch: &crate::outbound_lookup::OutboundLookupDispatch,
+    cancellation: &CancellationToken,
+) -> Result<RouterDeliveryTransport, DispatchDeliveryRefusal> {
     let mut first_transport = None;
     for cell in &dispatch.deliveries {
         let request = RouterDeliveryRequest::new(
@@ -2076,16 +2238,23 @@ fn deliver_dispatch_with_ticket(
             cell.message_bytes().to_vec(),
             DELIVERY_TIMEOUT,
         )
-        .ok()?;
-        let (outcome, transport, _ticket) = delivery.deliver_with_ticket(request, cancellation);
+        .map_err(|_| DispatchDeliveryRefusal::RequestRejected)?;
+        let (outcome, transport, _ticket) =
+            delivery.deliver_ntcp2_only_with_ticket(request, cancellation);
         if outcome != RouterDeliveryOutcome::Accepted {
-            return None;
+            return Err(DispatchDeliveryRefusal::Outcome(outcome));
+        }
+        let Some(transport) = transport else {
+            return Err(DispatchDeliveryRefusal::NoTransport);
+        };
+        if !matches!(transport, RouterDeliveryTransport::Ntcp2(_)) {
+            return Err(DispatchDeliveryRefusal::NoTransport);
         }
         if first_transport.is_none() {
-            first_transport = transport;
+            first_transport = Some(transport);
         }
     }
-    first_transport
+    first_transport.ok_or(DispatchDeliveryRefusal::NoTransport)
 }
 
 #[cfg(test)]
@@ -2097,7 +2266,7 @@ mod tests {
     use i2pr_netdb::{
         LookupPolicy, RouterHash, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext,
     };
-    use i2pr_proto::{Date, Hash, Mapping};
+    use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
 
@@ -2107,7 +2276,33 @@ mod tests {
         DestinationTunnelCoordinator::new(LookupPolicy::default(), RouterInfoStoreConfig::default())
     }
 
-    fn validated_record(seed: u64, floodfill: bool, version: &str) -> ValidatedRouterInfo {
+    fn ntcp2_address() -> RouterAddress {
+        let options = Mapping::from_entries(vec![
+            ("host".to_owned(), "8.8.8.8".to_owned()),
+            ("port".to_owned(), "12345".to_owned()),
+            ("v".to_owned(), "2".to_owned()),
+            (
+                "s".to_owned(),
+                i2pr_netdb::encode(&[0x41; 32]).expect("static"),
+            ),
+            ("i".to_owned(), i2pr_netdb::encode(&[0x42; 16]).expect("iv")),
+        ])
+        .expect("ntcp2 options");
+        RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "NTCP2".to_owned(),
+            options,
+        )
+        .expect("ntcp2 address")
+    }
+
+    fn validated_record_with(
+        seed: u64,
+        floodfill: bool,
+        version: &str,
+        addresses: Vec<RouterAddress>,
+    ) -> ValidatedRouterInfo {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let bundle = RouterIdentityBundle::generate(&mut rng).expect("identity");
         let mut options = Mapping::builder();
@@ -2122,7 +2317,7 @@ mod tests {
         let info = bundle
             .sign_router_info(
                 Date::from_millis(0),
-                Vec::new(),
+                addresses,
                 Vec::new(),
                 options.build().expect("options"),
             )
@@ -2133,6 +2328,14 @@ mod tests {
             ValidationContext::new(Date::from_millis(0)),
         )
         .expect("validated info")
+    }
+
+    fn validated_record(seed: u64, floodfill: bool, version: &str) -> ValidatedRouterInfo {
+        validated_record_with(seed, floodfill, version, vec![ntcp2_address()])
+    }
+
+    fn validated_ssu2_only_record(seed: u64, version: &str) -> ValidatedRouterInfo {
+        validated_record_with(seed, false, version, Vec::new())
     }
 
     fn add_record(
@@ -2389,7 +2592,6 @@ mod tests {
         let decision = super::decide_build_peer(
             &coord,
             &[build_peer],
-            &[build_peer],
             &[],
             Some(store),
             Some(fetch),
@@ -2408,7 +2610,6 @@ mod tests {
         let decision = super::decide_build_peer(
             &coord,
             &[unknown, below_floor],
-            &[unknown, below_floor],
             &[],
             Some(known),
             None,
@@ -2426,36 +2627,33 @@ mod tests {
         let mut only_below = trial_coordinator();
         let below_only = add_record(&mut only_below, validated_record(7, false, "0.9.61"));
         assert_eq!(
-            super::decide_build_peer(
-                &only_below,
-                &[below_only],
-                &[below_only],
-                &[],
-                None,
-                None,
-                None,
-                1_000,
-            ),
+            super::decide_build_peer(&only_below, &[below_only], &[], None, None, None, 1_000,),
             super::BuildPeerDecision::NoCandidate
         );
     }
 
     #[test]
-    fn live_ntcp2_peer_is_preferred_over_another_live_session_peer() {
+    fn live_ntcp2_peer_is_selected_without_a_session_peer_list() {
         let mut coord = trial_coordinator();
-        let session_only = add_record(&mut coord, validated_record(11, false, "0.9.62"));
         let ntcp2_peer = add_record(&mut coord, validated_record(12, false, "0.9.62"));
-        let decision = super::decide_build_peer(
-            &coord,
-            &[ntcp2_peer],
-            &[session_only, ntcp2_peer],
-            &[],
-            None,
-            None,
-            None,
-            1_000,
-        );
+        let decision =
+            super::decide_build_peer(&coord, &[ntcp2_peer], &[], None, None, None, 1_000);
         assert_eq!(decision, super::BuildPeerDecision::Submit(ntcp2_peer));
+    }
+
+    #[test]
+    fn ssu2_only_peer_is_never_a_dial_build_candidate() {
+        let mut coord = trial_coordinator();
+        let ssu2_only = add_record(&mut coord, validated_ssu2_only_record(11, "0.9.62"));
+        assert_eq!(
+            super::decide_build_peer(&coord, &[], &[], Some(ssu2_only), None, None, 1_000),
+            super::BuildPeerDecision::NoCandidate
+        );
+        let ntcp2_peer = add_record(&mut coord, validated_record(12, false, "0.9.62"));
+        assert_eq!(
+            super::select_dial_build_peer(&coord, Some(ssu2_only), Some(ntcp2_peer), &[]),
+            Some(ntcp2_peer)
+        );
     }
 
     #[test]
@@ -2464,8 +2662,7 @@ mod tests {
         let store = add_record(&mut coord, validated_record(1, true, "0.9.62"));
         let fetch = add_record(&mut coord, validated_record(2, true, "0.9.62"));
         let now = 10_000;
-        let first =
-            super::decide_build_peer(&coord, &[], &[], &[], Some(store), Some(fetch), None, now);
+        let first = super::decide_build_peer(&coord, &[], &[], Some(store), Some(fetch), None, now);
         assert_eq!(
             first,
             super::BuildPeerDecision::WaitForDial {
@@ -2481,7 +2678,6 @@ mod tests {
             &coord,
             &[],
             &[],
-            &[],
             Some(store),
             Some(fetch),
             Some((peer, deadline_ms)),
@@ -2495,7 +2691,6 @@ mod tests {
             &coord,
             &[],
             &[],
-            &[],
             Some(store),
             Some(fetch),
             Some((peer, deadline_ms)),
@@ -2504,7 +2699,6 @@ mod tests {
         assert_eq!(expired, super::BuildPeerDecision::DialExpired(peer));
         let rotated = super::decide_build_peer(
             &coord,
-            &[],
             &[],
             &[peer],
             Some(store),

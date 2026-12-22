@@ -507,16 +507,6 @@ fn pipe(
         .send_via_adapter(request, rng_seed, now_ms)
         .expect("outbound adapter composition");
     deliver_composed_plan(sender, receiver, &plan);
-    if plan.application_deferred {
-        let followup = sender
-            .send_via_adapter(request, rng_seed.wrapping_add(0x1000_0000), now_ms)
-            .expect("deferred existing-session compose");
-        assert!(
-            !followup.application_deferred,
-            "the follow-up send must carry the streaming clove"
-        );
-        deliver_composed_plan(sender, receiver, &followup);
-    }
     let outcome = receiver
         .receive_next_payload(&sender.hash_bytes(), now_ms)
         .expect("inbound adapter protocol-6 dispatch");

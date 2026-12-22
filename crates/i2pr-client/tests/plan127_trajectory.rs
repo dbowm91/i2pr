@@ -31,7 +31,7 @@ use i2pr_client::{
     DestinationOutboundRole, DestinationRouting, DestinationRoutingConfig, DestinationTunnelPool,
     EciesOutboundMessage, EciesSessionConfig, EciesSessionManager, EncryptedOutbound,
     InboundDispatchError, InboundDispatchOutcome, MAX_ACTIVE_REMOTES, MAX_INBOUND_PENDING_MESSAGES,
-    OutboundDeliveryPlan, OutboundRequest, PlannedOutboundForm, SendError,
+    OutboundDeliveryPlan, OutboundRequest, PlannedOutboundForm, SendError, build_signed_lease_set2,
     build_signed_lease_set2_classical, compose_outbound_delivery, encode_new_session_payload,
 };
 use i2pr_crypto::{ExistingSessionMessage, X25519_KEY_LENGTH};
@@ -202,6 +202,14 @@ struct Side {
 
 impl Side {
     fn new(seed: u64) -> Self {
+        Self::new_with_hybrid(seed, false)
+    }
+
+    /// Builds a side whose published LeaseSet2 advertises the
+    /// ML-KEM-768/X25519 hybrid encryption key (type 6) next to the
+    /// type-4 key, so a remote sender selects the hybrid bound New
+    /// Session form.
+    fn new_with_hybrid(seed: u64, hybrid: bool) -> Self {
         let identity = destination_identity(seed);
         // Signed Standard LeaseSet2 over the real inbound tunnel set.
         let mut pool = DestinationTunnelPool::new(DestinationConfig::balanced()).expect("pool");
@@ -216,8 +224,13 @@ impl Side {
         )
         .expect("outbound registered");
         let lease_sources = pool.inbound_lease_sources(u64::from(NOW_SECONDS));
-        let lease_set2 = build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
-            .expect("signed ls2");
+        let lease_set2 = if hybrid {
+            build_signed_lease_set2(&identity, &lease_sources, NOW_SECONDS)
+                .expect("signed hybrid ls2")
+        } else {
+            build_signed_lease_set2_classical(&identity, &lease_sources, NOW_SECONDS)
+                .expect("signed ls2")
+        };
 
         let mut dispatcher = DestinationDispatcher::new();
         dispatcher
@@ -1515,4 +1528,88 @@ fn plan_127_malformed_remote_does_not_poison_valid_session() {
     assert_eq!(decoded.len(), 2);
     assert_eq!(decoded[0], b"bootstrap-a");
     assert_eq!(decoded[1], b"still-alive");
+}
+
+/// A destination whose LeaseSet2 advertises the type-6 ML-KEM-768
+/// hybrid key must receive the application clove inside the bound New
+/// Session itself: the reference sender bundles the full CloveSet
+/// (application clove plus DatabaseStore clove) into the NS payload
+/// and only uses an Existing Session message once a paired session
+/// exists.
+#[test]
+fn plan_127_hybrid_bound_new_session_carries_the_application_clove() {
+    let mut side_a = Side::new(A_SEED);
+    let mut side_b = Side::new_with_hybrid(B_SEED, true);
+    let hash_a = side_a.hash();
+    let hash_b = side_b.hash();
+
+    preresolve_remote(&mut side_a, &side_b);
+    assert!(
+        side_a.routing.remote_prefers_hybrid(hash_b),
+        "B's type-6 encryption key must select the hybrid bound New Session"
+    );
+
+    let app_a1 = b"plan127-hybrid-a1".to_vec();
+    let plan_ns = side_a
+        .compose(hash_b, &app_a1, 0x1270_0201)
+        .expect("compose hybrid ns");
+    assert!(matches!(
+        plan_ns.encrypted_message,
+        EncryptedOutbound::NewSession { .. }
+    ));
+    // The hybrid NS carries the 1184-byte ML-KEM-768 encapsulation
+    // key plus its MAC section on top of the classical envelope.
+    assert!(
+        plan_ns.encrypted_message.message_bytes().len()
+            >= i2pr_crypto::HYBRID_NEW_SESSION_MIN_LENGTH + app_a1.len(),
+        "the hybrid NS must carry the ML-KEM-768 encapsulation section"
+    );
+
+    let recovered = seam_deliver(&side_a, &mut side_b, &plan_ns);
+    let envelope_b = recovered_envelope(recovered);
+    match expect_processed_ok(side_b.dispatch(&envelope_b)) {
+        InboundDispatchOutcome::NewSessionProcessed {
+            remote_destination_hash,
+            clove_count,
+            ..
+        } => {
+            assert_eq!(remote_destination_hash, hash_a);
+            assert_eq!(
+                clove_count, 2,
+                "the hybrid NS carries the application clove plus the bundled LeaseSet2"
+            );
+        }
+        other => panic!("unexpected hybrid dispatch outcome: {other:?}"),
+    }
+
+    // B surfaces the application payload from the hybrid NS payload
+    // without waiting for a second message.
+    let queued = side_b
+        .dispatcher
+        .pop_payload(side_b.identity.id())
+        .expect("B application payload from the hybrid NS");
+    let queued_message = I2npMessage::decode_short_transport(queued.bytes(), MAX_I2NP_PAYLOAD_SIZE)
+        .expect("decode queued message");
+    match queued_message.body() {
+        I2npBody::Data(body) => {
+            let decoded = i2pr_proto::decode_i2cp_data_body(body.payload.as_bytes())
+                .expect("decode I2CP Data body");
+            assert_eq!(decoded.payload, app_a1);
+        }
+        other => panic!("queued payload must be Data, got {other:?}"),
+    }
+
+    // The authenticated hybrid NS static key opens the retained reply
+    // context, so B's first reply rides the New Session Reply form.
+    assert!(
+        side_b
+            .session
+            .has_provisional_responder(&side_a.static_public())
+    );
+    assert_eq!(
+        side_b
+            .session
+            .planned_outbound_form(&side_a.static_public(), NOW_SECONDS),
+        PlannedOutboundForm::NewSessionReply
+    );
 }

@@ -603,10 +603,6 @@ fn plan_124_trajectory_a_to_b_carries_garlic_through_obep() {
         other => panic!("unexpected dispatch outcome: {other:?}"),
     }
 
-    assert!(
-        !plan.application_deferred,
-        "Plan-124 classical trajectories must not defer the streaming clove"
-    );
     let payload = pair_b
         .dispatcher
         .pop_payload(identity_b_id)

@@ -2236,6 +2236,49 @@ impl RouterDeliveryService {
         )
     }
 
+    /// Delivers one request only through a live authenticated NTCP2 link.
+    ///
+    /// The public trial destination uses this for every send, so a window
+    /// cannot silently fall back to SSU2 when the link is gone. With no
+    /// live link the call queues one bounded dial request and reports
+    /// `NoActiveSession`; nothing reaches the SSU2 service.
+    pub(crate) fn deliver_ntcp2_only_with_ticket(
+        &self,
+        request: RouterDeliveryRequest,
+        cancellation: &CancellationToken,
+    ) -> (
+        RouterDeliveryOutcome,
+        Option<RouterDeliveryTransport>,
+        Option<RouterDeliveryTicket>,
+    ) {
+        if cancellation.is_cancelled() {
+            return (RouterDeliveryOutcome::Cancelled, None, None);
+        }
+        let RouterDeliveryRequest { peer, message, .. } = request;
+        let ntcp2_bytes = message.as_bytes().to_vec();
+        let registry = self.ntcp2.lock().ok().and_then(|guard| guard.clone());
+        let Some(registry) = registry else {
+            return (RouterDeliveryOutcome::NoActiveSession, None, None);
+        };
+        if registry.current_peer_link(peer).is_none() {
+            if !registry.ntcp2_dial_pending(peer) {
+                registry.set_ntcp2_dial_pending(peer, true);
+                registry.request_outbound_dial(peer);
+            }
+            return (RouterDeliveryOutcome::NoActiveSession, None, None);
+        }
+        let (outcome, link_id, completion) =
+            registry.deliver_with_link_and_receipt(peer, ntcp2_bytes, true);
+        if outcome == RouterDeliveryOutcome::Accepted {
+            registry.clear_ntcp2_dial_failure(peer);
+        }
+        let transport = link_id.map(RouterDeliveryTransport::Ntcp2);
+        let ticket = completion.zip(transport).map(|(receiver, transport)| {
+            RouterDeliveryTicket::from_receiver(peer, transport, receiver)
+        });
+        (outcome, transport, ticket)
+    }
+
     fn deliver_inner(
         &self,
         request: RouterDeliveryRequest,
@@ -5257,6 +5300,57 @@ mod tests {
             (RouterDeliveryOutcome::NoActiveSession, None)
         );
         assert_eq!(dial_receiver.recv().await, Some(peer_b));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                .await
+                .is_err()
+        );
+        handle_a.shutdown();
+        handle_b.shutdown();
+    }
+
+    #[tokio::test]
+    async fn deliver_ntcp2_only_requests_dial_and_never_uses_ssu2() {
+        let (handle_a, mut handle_b, peer_b, _token_a, _token_b, _scope_a, _scope_b) =
+            deliver_inner_ssu2_session_pair().await;
+        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let delivery = handle_a.delivery().clone();
+        assert!(delivery.attach_ntcp2_registry(registry.clone()));
+        let cancellation = CancellationToken::new();
+        let request = RouterDeliveryRequest::new(
+            peer_b,
+            delivery_status_short(0x461_2101, (NOW_MS / 1000) as u32 + 60),
+            Duration::from_secs(2),
+        )
+        .expect("req");
+        let (outcome, transport, ticket) =
+            delivery.deliver_ntcp2_only_with_ticket(request, &cancellation);
+        assert_eq!(outcome, RouterDeliveryOutcome::NoActiveSession);
+        assert!(transport.is_none());
+        assert!(ticket.is_none());
+        assert_eq!(dial_receiver.recv().await, Some(peer_b));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
+                .await
+                .is_err(),
+            "SSU2 session must not receive while only NTCP2 delivery is permitted"
+        );
+
+        let link_id = LinkId::new(97).expect("NTCP2 generation");
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(2);
+        assert!(registry.register(peer_b, link_id, sender));
+        let bytes = delivery_status_short(0x461_2102, (NOW_MS / 1000) as u32 + 60);
+        let request =
+            RouterDeliveryRequest::new(peer_b, bytes.clone(), Duration::from_secs(2)).expect("req");
+        let (outcome, transport, ticket) =
+            delivery.deliver_ntcp2_only_with_ticket(request, &cancellation);
+        assert_eq!(outcome, RouterDeliveryOutcome::Accepted);
+        assert!(matches!(transport, Some(RouterDeliveryTransport::Ntcp2(_))));
+        assert!(ticket.is_some());
+        let queued = receiver.recv().await.expect("queued NTCP2 message");
+        assert_eq!(queued.bytes, bytes);
         assert!(
             tokio::time::timeout(Duration::from_millis(200), handle_b.next_inbound())
                 .await

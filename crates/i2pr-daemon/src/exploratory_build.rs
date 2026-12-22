@@ -510,6 +510,14 @@ struct BuildPathRequest {
     destination_id: Option<DestinationId>,
 }
 
+/// Delivery route for one short-build submit: the optional activated
+/// outbound tunnel slot and whether the build may only leave over a live
+/// authenticated NTCP2 link.
+struct SubmitPathRoute {
+    outbound_slot: Option<TunnelSlot>,
+    ntcp2_only: bool,
+}
+
 fn reserved_path_tunnel_ids(
     request: &BuildPathRequest,
 ) -> Result<HashSet<u32>, BuildCoordinatorError> {
@@ -1933,7 +1941,44 @@ impl ExploratoryBuildCoordinator {
     where
         R: CryptoRng + RngCore,
     {
-        self.submit_path(request.into(), delivery, bridge, bridge_header, None, rng)
+        self.submit_path(
+            request.into(),
+            delivery,
+            bridge,
+            bridge_header,
+            SubmitPathRoute {
+                outbound_slot: None,
+                ntcp2_only: false,
+            },
+            rng,
+        )
+    }
+
+    /// Submits one exploratory build that may only leave through a live
+    /// authenticated NTCP2 link. The public trial destination uses this so
+    /// its outbound tunnel first hop cannot silently fall back to SSU2.
+    pub fn submit_ntcp2_only<R>(
+        &mut self,
+        request: BuildRequest,
+        delivery: &RouterDeliveryService,
+        bridge: &ShortBuildI2npBridge,
+        bridge_header: BridgeHeader,
+        rng: &mut R,
+    ) -> Result<SubmitResult, BuildCoordinatorError>
+    where
+        R: CryptoRng + RngCore,
+    {
+        self.submit_path(
+            request.into(),
+            delivery,
+            bridge,
+            bridge_header,
+            SubmitPathRoute {
+                outbound_slot: None,
+                ntcp2_only: true,
+            },
+            rng,
+        )
     }
 
     /// Submits an exact-three-hop Destination request through the same shared
@@ -1954,7 +1999,17 @@ impl ExploratoryBuildCoordinator {
                 reason: "qualified Destination path must contain exactly three hops",
             });
         }
-        self.submit_path(request.into(), delivery, bridge, bridge_header, None, rng)
+        self.submit_path(
+            request.into(),
+            delivery,
+            bridge,
+            bridge_header,
+            SubmitPathRoute {
+                outbound_slot: None,
+                ntcp2_only: false,
+            },
+            rng,
+        )
     }
 
     /// Submits a service Destination build through an already activated
@@ -1982,7 +2037,10 @@ impl ExploratoryBuildCoordinator {
             delivery,
             bridge,
             bridge_header,
-            Some(outbound_slot),
+            SubmitPathRoute {
+                outbound_slot: Some(outbound_slot),
+                ntcp2_only: false,
+            },
             rng,
         )
     }
@@ -1993,12 +2051,16 @@ impl ExploratoryBuildCoordinator {
         delivery: &RouterDeliveryService,
         bridge: &ShortBuildI2npBridge,
         bridge_header: BridgeHeader,
-        outbound_slot: Option<TunnelSlot>,
+        route: SubmitPathRoute,
         rng: &mut R,
     ) -> Result<SubmitResult, BuildCoordinatorError>
     where
         R: CryptoRng + RngCore,
     {
+        let SubmitPathRoute {
+            outbound_slot,
+            ntcp2_only,
+        } = route;
         if request.destination_id.is_some()
             && self.established_handoffs.len() >= MAX_DESTINATION_HANDOFFS
         {
@@ -2183,8 +2245,17 @@ impl ExploratoryBuildCoordinator {
                         .map_err(|_| {
                             BuildCoordinatorError::Coordinator("delivery request validation failed")
                         })?;
-                let (cell_result, selected, ticket) = delivery
-                    .deliver_with_ticket(delivery_request, &i2pr_runtime::CancellationToken::new());
+                let (cell_result, selected, ticket) = if ntcp2_only {
+                    delivery.deliver_ntcp2_only_with_ticket(
+                        delivery_request,
+                        &i2pr_runtime::CancellationToken::new(),
+                    )
+                } else {
+                    delivery.deliver_with_ticket(
+                        delivery_request,
+                        &i2pr_runtime::CancellationToken::new(),
+                    )
+                };
                 if is_exploratory
                     && exploratory_emission_transport.is_none()
                     && let Some(transport) = selected
@@ -2225,8 +2296,15 @@ impl ExploratoryBuildCoordinator {
                 BuildCoordinatorError::Coordinator("delivery request validation failed")
             })?;
             delivery_set.required = 1;
-            let (result, selected, ticket) = delivery
-                .deliver_with_ticket(delivery_request, &i2pr_runtime::CancellationToken::new());
+            let (result, selected, ticket) = if ntcp2_only {
+                delivery.deliver_ntcp2_only_with_ticket(
+                    delivery_request,
+                    &i2pr_runtime::CancellationToken::new(),
+                )
+            } else {
+                delivery
+                    .deliver_with_ticket(delivery_request, &i2pr_runtime::CancellationToken::new())
+            };
             // Direct bootstrap exception: one cell carrying the outer
             // message ID, recorded with the same redacted accounting.
             cell_wire_lens.push(wire_len);

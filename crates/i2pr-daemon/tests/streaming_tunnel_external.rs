@@ -1192,7 +1192,7 @@ async fn streaming_through_i2pd() {
             &delivery,
             &bridge,
             BridgeHeader::ShortTransport {
-                message_id: 0x51A7_5001,
+                message_id: 0x51A7_5002,
                 expiration_seconds: wall_secs().saturating_add(60) as u32,
             },
             &mut rng,
@@ -1220,7 +1220,7 @@ async fn streaming_through_i2pd() {
             &delivery,
             &bridge,
             BridgeHeader::ShortTransport {
-                message_id: 0x51A7_5101,
+                message_id: 0x51A7_5102,
                 expiration_seconds: wall_secs().saturating_add(60) as u32,
             },
             &mut rng,

@@ -513,6 +513,66 @@ fn plan_126_pending_capacity_is_typed() {
     );
 }
 
+/// A silent remote does not fill the bounded pending table: a
+/// retransmitted SYN past the establish timeout drops the stale
+/// pending handshake and allocates a fresh one.
+#[test]
+fn plan_126_pending_handshake_expires_at_establish_timeout() {
+    let mut rng = ChaCha8Rng::seed_from_u64(0x126_009);
+    let alice = identity_with_static(0xAE);
+    let remote = identity_with_static(0xBE);
+    let config = EciesSessionConfig::try_new(8, 1, 4, 600).expect("config");
+    let mut manager = EciesSessionManager::new(config);
+
+    let first = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x10),
+            NOW_SECONDS,
+            &mut rng,
+        )
+        .expect("first handshake");
+    encoded_new_session(&first);
+    assert_eq!(manager.pending_handshake_count(), 1);
+
+    // Exactly at the establish timeout the pending window is still
+    // live, so the capacity ceiling still applies.
+    let exhausted = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x11),
+            NOW_SECONDS + 15,
+            &mut rng,
+        )
+        .unwrap_err();
+    assert_eq!(
+        exhausted,
+        EciesSessionError::PendingHandshakeCapacity { maximum: 1 }
+    );
+
+    // One second later the stale pending handshake expires and the
+    // retransmission allocates a fresh one.
+    let retransmitted = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x12),
+            NOW_SECONDS + 16,
+            &mut rng,
+        )
+        .expect("fresh handshake after the establish timeout");
+    encoded_new_session(&retransmitted);
+    assert_eq!(manager.pending_handshake_count(), 1);
+}
+
 /// Idle expiry drops stale sessions and pendings; a subsequent
 /// initiate allocates a fresh handshake.
 #[test]

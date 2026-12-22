@@ -48,6 +48,14 @@ pub const MAX_TAG_LOOK_AHEAD: usize = 32;
 pub const MAX_SESSION_IDLE_SECONDS: u32 = 1800;
 /// Default retained-session lifetime in seconds.
 pub const DEFAULT_SESSION_IDLE_SECONDS: u32 = 600;
+/// Lifetime of an outbound New Session awaiting its reply, in seconds.
+///
+/// Exact-pinned i2pd 2.61.0 `SESSION_ESTABLISH_TIMEOUT` is 15 seconds
+/// (`libi2pd/ECIESX25519AEADRatchetSession.h`). A retransmitted SYN
+/// allocates a fresh New Session while each sent New Session keeps its
+/// own reply context until this timeout, so a silent remote must not
+/// leave its pending slot occupied forever.
+pub const PENDING_HANDSHAKE_TIMEOUT_SECONDS: u32 = 15;
 
 /// Configuration for [`EciesSessionManager`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -458,6 +466,10 @@ impl EciesSessionManager {
     ) -> Result<EciesOutboundMessage, EciesSessionError> {
         let _ = local_id;
         let _ = remote_hash;
+        // Expire stale pending handshakes before checking capacity so
+        // a retransmitted SYN frees its predecessor's slot instead of
+        // meeting a permanently full table when the remote is silent.
+        self.expire_pending_handshakes(now_seconds);
         // Precedence 1: the first reply to a bound New Session uses
         // the retained reply context, never a fresh New
         // Session merely because no Established Session slot exists.
@@ -542,14 +554,30 @@ impl EciesSessionManager {
         };
         // `reply_tag_set()` returns an already-ratcheted window;
         // calling `begin_tag_ratchet` again would re-initialize it.
-        let mut window = sender.reply_tag_set()?;
-        for _ in 0..self.config.max_tag_look_ahead {
-            let entry = window.next_entry()?;
-            if self.pending_reply_tags.insert(entry.tag, slot).is_some() {
-                return Err(EciesSessionError::Protocol(
-                    "reply-window tag collision across pending handshakes",
-                ));
+        // Every tag is installed before the slot is published and is
+        // rolled back if any tag step fails, so the reply-tag table
+        // can never point at a slot that carries no handshake.
+        let look_ahead = self.config.max_tag_look_ahead as usize;
+        let mut installed: Vec<[u8; SESSION_TAG_LENGTH]> = Vec::with_capacity(look_ahead);
+        let fill = (|| -> Result<(), EciesSessionError> {
+            let mut window = sender.reply_tag_set()?;
+            for _ in 0..look_ahead {
+                let entry = window.next_entry()?;
+                if self.pending_reply_tags.contains_key(&entry.tag) {
+                    return Err(EciesSessionError::Protocol(
+                        "reply-window tag collision across pending handshakes",
+                    ));
+                }
+                self.pending_reply_tags.insert(entry.tag, slot);
+                installed.push(entry.tag);
             }
+            Ok(())
+        })();
+        if let Err(error) = fill {
+            for tag in &installed {
+                self.pending_reply_tags.remove(tag);
+            }
+            return Err(error);
         }
         self.pending_initiated[slot] = Some(PendingInitiated {
             sender,
@@ -713,6 +741,7 @@ impl EciesSessionManager {
         now_seconds: u32,
     ) -> Result<AcceptedNewSessionReply, EciesSessionError> {
         let _ = local_id;
+        self.expire_pending_handshakes(now_seconds);
         let slot = *self
             .pending_reply_tags
             .get(&reply.tag)
@@ -861,6 +890,7 @@ impl EciesSessionManager {
         now_seconds: u32,
     ) -> Result<AcceptedNewSessionReply, EciesSessionError> {
         let _ = local_id;
+        self.expire_pending_handshakes(now_seconds);
         let slot = *self
             .pending_reply_tags
             .get(&reply.tag)
@@ -921,6 +951,36 @@ impl EciesSessionManager {
         Err(EciesSessionError::UnknownSessionTag)
     }
 
+    /// Drops pending outbound handshakes whose establish window
+    /// elapsed and releases their reply-window tags. Returns the
+    /// number of dropped handshakes.
+    ///
+    /// This expiry keeps the bounded pending table from filling
+    /// permanently when a destination does not answer a New Session.
+    /// It is invoked on every outbound compose and reply-acceptance
+    /// path so a retransmitted SYN can allocate a fresh handshake
+    /// while each sent New Session keeps its own reply context until
+    /// [`PENDING_HANDSHAKE_TIMEOUT_SECONDS`].
+    fn expire_pending_handshakes(&mut self, now_seconds: u32) -> usize {
+        let mut dropped = 0_usize;
+        for slot in self.pending_initiated.iter_mut() {
+            let expired = slot.as_ref().is_some_and(|pending| {
+                now_seconds.saturating_sub(pending.created_seconds)
+                    > PENDING_HANDSHAKE_TIMEOUT_SECONDS
+            });
+            if expired {
+                *slot = None;
+                dropped = dropped.saturating_add(1);
+            }
+        }
+        if dropped > 0 {
+            let live: Vec<bool> = self.pending_initiated.iter().map(Option::is_some).collect();
+            self.pending_reply_tags
+                .retain(|_, index| live.get(*index).copied().unwrap_or(false));
+        }
+        dropped
+    }
+
     /// Advances the deterministic clock: expires stale sessions,
     /// pending handshakes, and provisional responders.
     pub fn advance_time(&mut self, now_seconds: u32) -> EciesAdvanceReport {
@@ -933,19 +993,7 @@ impl EciesSessionManager {
             }
             alive
         });
-        let before_pending = self.pending_initiated.iter().flatten().count();
-        for slot in self.pending_initiated.iter_mut() {
-            let expired_pending = match slot {
-                Some(pending) => now_seconds.saturating_sub(pending.created_seconds) > idle,
-                None => false,
-            };
-            if expired_pending {
-                *slot = None;
-            }
-        }
-        let live: Vec<bool> = self.pending_initiated.iter().map(Option::is_some).collect();
-        self.pending_reply_tags.retain(|_, index| live[*index]);
-        let dropped_pending = before_pending - self.pending_initiated.iter().flatten().count();
+        let dropped_pending = self.expire_pending_handshakes(now_seconds);
         let before_provisional = self.provisional_responders.len();
         self.provisional_responders.retain(|_, provisional| {
             now_seconds.saturating_sub(provisional.last_used_seconds) <= idle

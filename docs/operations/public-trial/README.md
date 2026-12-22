@@ -260,3 +260,24 @@ record is `ntcp2-classed-install-2026-12-14.txt`, accepted by
 `caps=f`, `router.version` stays `0.9.62`, and this is not an
 advertisement, not a transit window, and not a bandwidth-letter claim for a
 transit run.
+
+## Indexer page observation on 2026-12-22
+
+One bounded public-trial window (`run-indexer-626`, identity `2ec1012d`,
+unchanged committed trial file with an uncommitted overlay and the
+outside-git seed) retrieved the `notbob.i2p` hosts page over a Streaming
+connection whose first hop was NTCP2. The Plan 589 gate opened at
+06:34:11Z; both shipped indexer lookups were sent, both page SYNs left over
+NTCP2 on the trial destination's outbound/inbound pair, and the clean log
+recorded `indexer page retrieved tier="ntcp2-indexer" indexer=notbob
+page_retrieved=1 http_status=200 body_bytes=261936 entries=486
+destination_prefix=6e27989e first_hop_transport="ntcp2"` at 06:37:20Z.
+All 52 in-budget trial Streaming sends were on `ntcp2`. The
+`i2p-projekt.i2p` SYN was also sent over NTCP2 but received no SYN-ACK
+before its 180-second deadline; that remains an open observation, not a
+page claim. Shutdown was clean at 06:47:26Z with 711 records, the identity
+mtime was unchanged, and TCP/UDP 17654 was free. The sanitized record is
+`ntcp2-indexer-page-2026-12-22.txt`, accepted by
+`scripts/check-public-join-indexer-page-evidence.sh`. It carries no URL,
+full hash, host body, seed, address, or key; it is not an advertisement
+and not a support-inventory entry.
