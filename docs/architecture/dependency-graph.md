@@ -51,7 +51,7 @@ checker filters `kind in (None, "normal")` — and are listed separately in
 | `i2pr-appd` (Plans 369/374) | `i2pr-app-manager-proto`, `i2pr-app-proto`, `i2pr-app-state` | same | `rand_core`, `thiserror`, `tokio` |
 | `i2pr-apphost` (Plan 369) | `i2pr-app-manager-proto`, `i2pr-app-proto` | same | `thiserror`, `tokio`, `tokio-util` |
 | `i2pr-app-fixture` (Plan 369 WP5, **evidence tooling**) | `i2pr-app-manager-proto`, `i2pr-app-proto`, `i2pr-app-sdk`, `i2pr-appd` | same | `serde_json`, `thiserror`, `tokio` |
-| `i2pr-crypto` | `i2pr-proto` | same | `chacha20`, `chacha20poly1305`, `curve25519-dalek` (Plan 330), `ed25519-dalek`, `elligator2` (Plan 131; replaces the retired `curve25519-elligator2 0.1.0-alpha.2`), `hmac`, `rand_core`, `sha2`, `subtle`, `thiserror`, `x25519-dalek`, `zeroize` |
+| `i2pr-crypto` | `i2pr-proto` | same | `chacha20`, `chacha20poly1305`, `curve25519-dalek` (Plan 330), `dsa` (ADR 0054), `ed25519-dalek`, `elligator2` (Plan 131; replaces the retired `curve25519-elligator2 0.1.0-alpha.2`), `hmac`, `p256` (ADR 0054), `rand_core`, `sha1` (ADR 0054), `sha2`, `subtle`, `thiserror`, `x25519-dalek`, `zeroize` |
 | `i2pr-addressbook` (Plan 294) | `i2pr-proto` | same | `base64ct`, `serde`, `serde_json`, `thiserror` |
 | `i2pr-storage` | `i2pr-crypto` | same | `rand_core`, `thiserror`, `zeroize` |
 | `i2pr-netdb` | `i2pr-crypto`, `i2pr-proto`, `i2pr-su3` | same | `base64ct`, `flate2`, `sha2`, `thiserror`, `zip` |

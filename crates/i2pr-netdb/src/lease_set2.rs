@@ -1270,6 +1270,17 @@ mod tests {
                 vec![0x22; 64],
                 vec![0x00; 64],
             ),
+            SigningKeyType::EcdsaSha384P384 => (
+                Certificate::Key(
+                    KeyCertificate::for_types(
+                        SigningKeyType::EcdsaSha384P384,
+                        CryptoKeyType::ElGamal,
+                    )
+                    .expect("key certificate"),
+                ),
+                vec![0x22; 96],
+                vec![0x00; 32],
+            ),
             other => panic!("unexpected legacy signing type {other:?}"),
         };
         let public_key =
@@ -1300,9 +1311,75 @@ mod tests {
     }
 
     #[test]
-    fn legacy_dsa_leaseset2_is_rejected_with_elgamal_key_summary() {
-        let ls2 = legacy_ls2(
+    fn legacy_dsa_leaseset2_zero_signature_is_invalid() {
+        let destination =
+            legacy_signed_destination(SigningKeyType::DsaSha1, LEGACY_DSA_PUBLIC.to_vec());
+        let ls2 = legacy_signed_ls2(
             SigningKeyType::DsaSha1,
+            destination,
+            vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::ElGamal, vec![0x55; 256])
+                    .expect("encryption key"),
+            ],
+            vec![0_u8; 40],
+        );
+        let error = ValidatedLeaseSet2::from_lease_set2(
+            ls2.clone(),
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect_err("zero signature does not verify");
+        assert!(matches!(error, LeaseSet2ValidationError::InvalidSignature));
+        let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
+        assert_eq!(rejection.stage, LeaseSet2RejectionStage::InvalidSignature);
+        assert_eq!(rejection.algorithm, None);
+        assert_eq!(rejection.keys.signing_type, 0);
+        assert_eq!(rejection.keys.encryption_key_count, 1);
+        assert_eq!(rejection.keys.encryption_key_type_mask, 1 << 0);
+        assert!(!rejection.keys.has_x25519());
+        assert!(!rejection.keys.has_mlkem768());
+        assert!(!rejection.keys.has_other_encryption_key_types);
+    }
+
+    #[test]
+    fn legacy_ecdsa_leaseset2_zero_signature_reports_key_type_bits() {
+        let destination =
+            legacy_signed_destination(SigningKeyType::EcdsaSha256P256, LEGACY_P256_PUBLIC.to_vec());
+        let ls2 = legacy_signed_ls2(
+            SigningKeyType::EcdsaSha256P256,
+            destination,
+            vec![
+                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x66; 32])
+                    .expect("x25519 key"),
+                LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, vec![0x77; 32])
+                    .expect("mlkem768 key"),
+                LeaseSet2EncryptionKey::new(CryptoKeyType::Unknown(20), vec![0x88; 32])
+                    .expect("unknown key"),
+            ],
+            vec![0_u8; 64],
+        );
+        let error = ValidatedLeaseSet2::from_lease_set2(
+            ls2.clone(),
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect_err("zero signature does not verify");
+        assert!(matches!(error, LeaseSet2ValidationError::InvalidSignature));
+        let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
+        assert_eq!(rejection.stage, LeaseSet2RejectionStage::InvalidSignature);
+        assert_eq!(rejection.algorithm, None);
+        assert_eq!(rejection.keys.signing_type, 1);
+        assert_eq!(rejection.keys.encryption_key_count, 3);
+        assert_eq!(rejection.keys.encryption_key_type_mask, (1 << 4) | (1 << 6));
+        assert!(rejection.keys.has_x25519());
+        assert!(rejection.keys.has_mlkem768());
+        assert!(rejection.keys.has_other_encryption_key_types);
+    }
+
+    #[test]
+    fn legacy_ecdsa_p384_leaseset2_is_still_unsupported() {
+        let ls2 = legacy_ls2(
+            SigningKeyType::EcdsaSha384P384,
             vec![
                 LeaseSet2EncryptionKey::new(CryptoKeyType::ElGamal, vec![0x55; 256])
                     .expect("encryption key"),
@@ -1313,51 +1390,208 @@ mod tests {
             None,
             LeaseSet2ValidationContext::new(1_000),
         )
-        .expect_err("legacy signing type is not verified yet");
+        .expect_err("P-384 verification is not supported");
         let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
         assert_eq!(
             rejection.stage,
             LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm
         );
-        assert_eq!(rejection.algorithm, Some(0));
-        assert_eq!(rejection.keys.signing_type, 0);
+        assert_eq!(rejection.algorithm, Some(2));
+        assert_eq!(rejection.keys.signing_type, 2);
         assert_eq!(rejection.keys.encryption_key_count, 1);
-        assert_eq!(rejection.keys.encryption_key_type_mask, 1 << 0);
-        assert!(!rejection.keys.has_x25519());
-        assert!(!rejection.keys.has_mlkem768());
-        assert!(!rejection.keys.has_other_encryption_key_types);
+        assert_eq!(rejection.keys.encryption_key_type_mask, 1);
+    }
+
+    const LEGACY_DSA_PUBLIC: [u8; 128] = [
+        0x3e, 0x4f, 0xa5, 0xa4, 0x25, 0x74, 0xa9, 0x4a, 0x2c, 0x13, 0x0c, 0x5f, 0x37, 0x3a, 0x31,
+        0xdc, 0xe4, 0x66, 0xf3, 0x76, 0x69, 0xe9, 0x9a, 0xba, 0x33, 0xfa, 0xf1, 0x47, 0x31, 0x82,
+        0x9b, 0x78, 0x4b, 0x43, 0xc6, 0x2c, 0xdf, 0xb0, 0xef, 0x9e, 0x0e, 0x5e, 0x2d, 0xb8, 0xa2,
+        0xea, 0xc0, 0x85, 0xb5, 0x10, 0x76, 0x72, 0x74, 0x54, 0xb5, 0xf6, 0xfb, 0x74, 0x76, 0xa5,
+        0xe5, 0x7f, 0xba, 0x7a, 0xd3, 0x05, 0x3b, 0x36, 0x5e, 0xbf, 0xba, 0x62, 0xe2, 0x54, 0xf3,
+        0xbb, 0x77, 0xc7, 0x44, 0x59, 0xcc, 0xc5, 0x90, 0x06, 0xfd, 0xff, 0xd3, 0x85, 0xc1, 0x1a,
+        0x32, 0x85, 0xc1, 0xb1, 0x4d, 0xc9, 0xf7, 0x8e, 0x72, 0x08, 0xd5, 0x68, 0x92, 0xec, 0xff,
+        0x44, 0x16, 0x5a, 0x15, 0x6a, 0xbc, 0x8a, 0xc2, 0x51, 0x5d, 0xf3, 0x7b, 0x9e, 0x7f, 0xe4,
+        0xb8, 0xe1, 0x2a, 0xc7, 0x1b, 0x45, 0x68, 0x55,
+    ];
+    const LEGACY_DSA_KEY_HASH: [u8; 32] = [
+        0x5e, 0x56, 0x43, 0x1f, 0x16, 0x2e, 0xbc, 0x51, 0xb5, 0x1f, 0x11, 0xc0, 0x2a, 0x35, 0x9c,
+        0xd3, 0x24, 0xdb, 0x68, 0x23, 0xdc, 0xf2, 0x2f, 0x51, 0xb0, 0xb9, 0x53, 0xe5, 0x42, 0x9c,
+        0x20, 0xde,
+    ];
+    const LEGACY_DSA_ELGAMAL_SIGNATURE: [u8; 40] = [
+        0x05, 0x25, 0x15, 0x70, 0x47, 0xe0, 0x5d, 0xf8, 0x39, 0x1a, 0xd3, 0xc3, 0x12, 0x69, 0x5b,
+        0x85, 0xc5, 0x12, 0xc4, 0x86, 0x1c, 0xbd, 0x0e, 0x61, 0x38, 0xe2, 0xa9, 0x96, 0x68, 0x89,
+        0x9c, 0x73, 0x15, 0x69, 0x8d, 0x8d, 0x0c, 0xaf, 0x60, 0xff,
+    ];
+    const LEGACY_DSA_X25519_SIGNATURE: [u8; 40] = [
+        0x6d, 0x3d, 0x2c, 0x27, 0x1b, 0x31, 0xae, 0xc8, 0xb7, 0x22, 0xe2, 0x30, 0xb7, 0x8b, 0xb9,
+        0xec, 0xfa, 0x14, 0x85, 0x1c, 0x21, 0x7e, 0x4b, 0x02, 0x6c, 0xfb, 0xb3, 0x5d, 0xc2, 0x69,
+        0xad, 0xfb, 0x76, 0x05, 0x39, 0x7a, 0x0c, 0x7f, 0xe3, 0x16,
+    ];
+    const LEGACY_P256_PUBLIC: [u8; 64] = [
+        0x60, 0xfe, 0xd4, 0xba, 0x25, 0x5a, 0x9d, 0x31, 0xc9, 0x61, 0xeb, 0x74, 0xc6, 0x35, 0x6d,
+        0x68, 0xc0, 0x49, 0xb8, 0x92, 0x3b, 0x61, 0xfa, 0x6c, 0xe6, 0x69, 0x62, 0x2e, 0x60, 0xf2,
+        0x9f, 0xb6, 0x79, 0x03, 0xfe, 0x10, 0x08, 0xb8, 0xbc, 0x99, 0xa4, 0x1a, 0xe9, 0xe9, 0x56,
+        0x28, 0xbc, 0x64, 0xf2, 0xf1, 0xb2, 0x0c, 0x2d, 0x7e, 0x9f, 0x51, 0x77, 0xa3, 0xc2, 0x94,
+        0xd4, 0x46, 0x22, 0x99,
+    ];
+    const LEGACY_P256_KEY_HASH: [u8; 32] = [
+        0x89, 0x8f, 0x9b, 0xcc, 0x3f, 0x2e, 0xbf, 0x0a, 0x44, 0x99, 0xec, 0xaa, 0x10, 0x2c, 0x9c,
+        0x6c, 0x5a, 0x1d, 0x7a, 0x84, 0x08, 0x70, 0x68, 0x17, 0x2e, 0xc8, 0xe6, 0x5b, 0x89, 0x95,
+        0x71, 0x31,
+    ];
+    const LEGACY_P256_ELGAMAL_SIGNATURE: [u8; 64] = [
+        0x15, 0x51, 0x17, 0x63, 0xa8, 0xbf, 0x4a, 0x0a, 0xc1, 0x2b, 0x18, 0xb2, 0x78, 0x46, 0xa2,
+        0x5e, 0xc9, 0x51, 0x1c, 0x7c, 0x83, 0xe6, 0x28, 0xbe, 0x7d, 0x31, 0x5c, 0x56, 0xb0, 0xad,
+        0xc2, 0xda, 0x60, 0x46, 0x4b, 0xf4, 0x31, 0xa6, 0x06, 0xbe, 0x21, 0xac, 0x9e, 0x3c, 0xc3,
+        0x5b, 0xff, 0xaf, 0x28, 0xef, 0x80, 0x84, 0xfb, 0x75, 0xc4, 0x8e, 0xcb, 0xbf, 0x2d, 0x0c,
+        0x1d, 0xdc, 0x02, 0x6f,
+    ];
+    const LEGACY_P256_X25519_SIGNATURE: [u8; 64] = [
+        0xbb, 0xa1, 0x69, 0x6c, 0xc1, 0x15, 0xb6, 0x8c, 0x19, 0xee, 0x46, 0x9e, 0xd3, 0x7f, 0x61,
+        0x2a, 0xeb, 0xc9, 0x94, 0xbe, 0x51, 0x4b, 0x85, 0xf4, 0xc0, 0xc0, 0x34, 0x60, 0x00, 0x31,
+        0x09, 0xd1, 0x01, 0xea, 0xdf, 0x1e, 0xd7, 0x90, 0xfd, 0x72, 0x01, 0x48, 0x62, 0x16, 0x46,
+        0x6f, 0x23, 0xf4, 0xab, 0x3c, 0x58, 0x81, 0xb2, 0x34, 0x9f, 0x6d, 0x44, 0x9f, 0x24, 0x2b,
+        0xad, 0x36, 0x64, 0xe3,
+    ];
+
+    fn legacy_signed_destination(
+        signing_type: SigningKeyType,
+        signing_bytes: Vec<u8>,
+    ) -> Destination {
+        let (certificate, padding) = match signing_type {
+            SigningKeyType::DsaSha1 => (Certificate::Null, Vec::new()),
+            SigningKeyType::EcdsaSha256P256 => (
+                Certificate::Key(
+                    KeyCertificate::for_types(
+                        SigningKeyType::EcdsaSha256P256,
+                        CryptoKeyType::ElGamal,
+                    )
+                    .expect("key certificate"),
+                ),
+                vec![0x00; 64],
+            ),
+            other => panic!("unexpected legacy signing type {other:?}"),
+        };
+        let public_key =
+            PublicKey::new(CryptoKeyType::ElGamal, vec![0x33; 256]).expect("public key");
+        let signing_key = SigningPublicKey::new(signing_type, signing_bytes).expect("signing key");
+        let key_and_cert =
+            KeyAndCert::new(public_key, signing_key, padding, certificate).expect("key and cert");
+        Destination::new(key_and_cert).expect("destination")
+    }
+
+    fn legacy_signed_ls2(
+        signing_type: SigningKeyType,
+        destination: Destination,
+        encryption_keys: Vec<LeaseSet2EncryptionKey>,
+        signature: Vec<u8>,
+    ) -> LeaseSet2 {
+        let header = LeaseSet2Header::new(destination, 1_000, 3_600, LeaseSet2Flags::from_raw(0))
+            .expect("header");
+        let signature = SignatureValue::new(signing_type, signature).expect("signature");
+        let leases = vec![Lease2::new(
+            Hash::from_bytes([0x44; 32]),
+            7,
+            Date32::from_seconds(4_600),
+        )];
+        LeaseSet2::new(header, Mapping::empty(), encryption_keys, leases, signature)
+            .expect("legacy signed ls2")
+    }
+
+    fn legacy_elgamal_only_encryption_keys() -> Vec<LeaseSet2EncryptionKey> {
+        vec![
+            LeaseSet2EncryptionKey::new(CryptoKeyType::ElGamal, vec![0x55; 256])
+                .expect("encryption key"),
+        ]
+    }
+
+    fn legacy_x25519_and_mlkem_encryption_keys() -> Vec<LeaseSet2EncryptionKey> {
+        vec![
+            LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x66; 32]).expect("x25519 key"),
+            LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, vec![0x77; 32])
+                .expect("mlkem768 key"),
+        ]
     }
 
     #[test]
-    fn legacy_ecdsa_leaseset2_reports_present_key_type_bits() {
-        let ls2 = legacy_ls2(
-            SigningKeyType::EcdsaSha256P256,
-            vec![
-                LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, vec![0x66; 32])
-                    .expect("x25519 key"),
-                LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, vec![0x77; 32])
-                    .expect("mlkem768 key"),
-                LeaseSet2EncryptionKey::new(CryptoKeyType::Unknown(20), vec![0x88; 32])
-                    .expect("unknown key"),
-            ],
+    fn valid_dsa_leaseset2_signature_reaches_x25519_policy_and_validates() {
+        let destination =
+            legacy_signed_destination(SigningKeyType::DsaSha1, LEGACY_DSA_PUBLIC.to_vec());
+        let elgamal_only = legacy_signed_ls2(
+            SigningKeyType::DsaSha1,
+            destination.clone(),
+            legacy_elgamal_only_encryption_keys(),
+            LEGACY_DSA_ELGAMAL_SIGNATURE.to_vec(),
         );
         let error = ValidatedLeaseSet2::from_lease_set2(
-            ls2.clone(),
+            elgamal_only.clone(),
             None,
             LeaseSet2ValidationContext::new(1_000),
         )
-        .expect_err("legacy signing type is not verified yet");
-        let rejection = LeaseSet2Rejection::from_error(&ls2, &error);
-        assert_eq!(
-            rejection.stage,
-            LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm
+        .expect_err("no usable X25519 encryption key");
+        assert_eq!(error, LeaseSet2ValidationError::NoUsableX25519);
+        let rejection = LeaseSet2Rejection::from_error(&elgamal_only, &error);
+        assert_eq!(rejection.stage, LeaseSet2RejectionStage::NoUsableX25519);
+        assert_eq!(rejection.algorithm, None);
+        assert_eq!(rejection.keys.signing_type, 0);
+        assert_eq!(rejection.keys.encryption_key_type_mask, 1 << 0);
+
+        let x25519 = legacy_signed_ls2(
+            SigningKeyType::DsaSha1,
+            destination,
+            legacy_x25519_and_mlkem_encryption_keys(),
+            LEGACY_DSA_X25519_SIGNATURE.to_vec(),
         );
-        assert_eq!(rejection.algorithm, Some(1));
+        let validated = ValidatedLeaseSet2::from_lease_set2(
+            x25519,
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect("valid DSA-signed LeaseSet2");
+        assert_eq!(
+            validated.key(),
+            DestinationHash::from_hash(Hash::from_bytes(LEGACY_DSA_KEY_HASH))
+        );
+    }
+
+    #[test]
+    fn valid_ecdsa_leaseset2_signature_reaches_x25519_policy_and_validates() {
+        let destination =
+            legacy_signed_destination(SigningKeyType::EcdsaSha256P256, LEGACY_P256_PUBLIC.to_vec());
+        let elgamal_only = legacy_signed_ls2(
+            SigningKeyType::EcdsaSha256P256,
+            destination.clone(),
+            legacy_elgamal_only_encryption_keys(),
+            LEGACY_P256_ELGAMAL_SIGNATURE.to_vec(),
+        );
+        let error = ValidatedLeaseSet2::from_lease_set2(
+            elgamal_only.clone(),
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect_err("no usable X25519 encryption key");
+        assert_eq!(error, LeaseSet2ValidationError::NoUsableX25519);
+        let rejection = LeaseSet2Rejection::from_error(&elgamal_only, &error);
+        assert_eq!(rejection.stage, LeaseSet2RejectionStage::NoUsableX25519);
+        assert_eq!(rejection.algorithm, None);
         assert_eq!(rejection.keys.signing_type, 1);
-        assert_eq!(rejection.keys.encryption_key_count, 3);
-        assert_eq!(rejection.keys.encryption_key_type_mask, (1 << 4) | (1 << 6));
-        assert!(rejection.keys.has_x25519());
-        assert!(rejection.keys.has_mlkem768());
-        assert!(rejection.keys.has_other_encryption_key_types);
+
+        let x25519 = legacy_signed_ls2(
+            SigningKeyType::EcdsaSha256P256,
+            destination,
+            legacy_x25519_and_mlkem_encryption_keys(),
+            LEGACY_P256_X25519_SIGNATURE.to_vec(),
+        );
+        let validated = ValidatedLeaseSet2::from_lease_set2(
+            x25519,
+            None,
+            LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect("valid ECDSA-signed LeaseSet2");
+        assert_eq!(
+            validated.key(),
+            DestinationHash::from_hash(Hash::from_bytes(LEGACY_P256_KEY_HASH))
+        );
     }
 }

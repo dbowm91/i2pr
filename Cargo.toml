@@ -58,6 +58,7 @@ chacha20 = { version = "0.9.1", default-features = false }
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 clap = { version = "4.5", default-features = false, features = ["derive", "help", "std", "usage"] }
 curve25519-dalek = { version = "5.1.0", default-features = false, features = ["alloc", "group", "precomputed-tables", "zeroize"] }
+dsa = { version = "0.7", default-features = false }
 eggserve-server = { version = "0.4", default-features = false, features = ["tower"] }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "zeroize", "signature"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
@@ -65,6 +66,7 @@ futures-executor = { version = "0.3", default-features = false, features = ["std
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hmac = { version = "0.12.1", default-features = false }
 ml-kem = { version = "0.3.7", default-features = false, features = ["zeroize"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 landlock = "=0.4.7"
 libc = "=0.2.190"
 rand_chacha = "0.9"
@@ -77,6 +79,7 @@ rustix = { version = "1.1.4", default-features = false, features = ["fs", "proce
 sad-rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "sha2"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
+sha1 = { version = "0.11", default-features = false }
 sha2 = "0.10"
 siphasher = { version = "1.0.3", default-features = false }
 quick-xml = { version = "=0.42.0", default-features = false }
