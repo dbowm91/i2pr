@@ -827,6 +827,7 @@ impl NormalSsu2Owner {
                     let mut runner = trial.lock().await;
                     runner.finalize_gateway_probe_on_shutdown();
                     runner.log_gateway_boundary_snapshot();
+                    runner.log_return_path_boundary_snapshot();
                 }
                 owner.handle.shutdown();
             }

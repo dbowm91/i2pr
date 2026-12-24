@@ -307,3 +307,32 @@ TCP/UDP 17654 was free. The sanitized record is
 `scripts/check-public-join-gateway-boundary-evidence.sh`. It carries no
 URL, full hash, host body, seed, address, or key; it is not an
 advertisement and not a support-inventory entry.
+
+## Return-path boundary observation on 2026-12-24
+
+One bounded public-trial window (`run-indexer-628`, identity `2ec1012d`,
+unchanged committed trial file with the same uncommitted overlay as window 627
+and the outside-git seed) opened the Plan 589 gate at 08:08:25Z with TCP/UDP
+17654 forwarded. The return-path boundary counters recorded 689 inbound
+messages considered (116 accepted `TunnelData` outcomes, 117 recovered garlic
+messages, 390 unknown-tunnel errors), 91 authenticated
+streaming packets and one accepted SYN-ACK on the `notbob` destination prefix
+(`6e27989e`), and no SYN-ACK on `i2p-projekt` (`a0ce38ce`, which reached its
+fetch deadline with 0 inbound arrivals). The one bounded own-inbound-tunnel
+echo attempt used an established NTCP2 link (`echo_dial_requested=0`,
+`echo_link_established=1`) and its delivery was accepted
+(`echo_delivery_accepted=1`), but the echoed message did not arrive before
+the 180-second reply deadline (`echo_inbound_received=0`,
+`echo_reply_deadline_elapsed=1`). All 8 gateway probe attempts ended
+`gateway_router_info_missing` (`gateway_delivery_accepted=0`), so the
+return-path oracle records `no_ntcp2_link_router_info_missing` with
+`oracle_positive=0`: the window did not separate gateway forwarding from
+i2pr's return path and is recorded as inconclusive, not as a full-capability
+result. All 44 admitted trial Streaming sends were on `ntcp2` (0 refused, 0
+`ssu2`) and `page_retrieved=0`. Shutdown was clean at 08:28:34Z with
+`integration_store_count=438`, the identity mtime was unchanged, and TCP/UDP
+17654 was free. The sanitized record is
+`ntcp2-return-path-boundary-2026-12-24.txt`, accepted by
+`scripts/check-public-join-return-path-boundary-evidence.sh`. It carries no
+URL, full hash, host body, seed, address, or key; it is not an advertisement
+and not a support-inventory entry.

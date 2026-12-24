@@ -61,6 +61,7 @@ pub mod relay_establishment_task;
 pub mod relay_requester;
 pub mod relay_session_peer;
 pub mod relay_target;
+mod return_path_boundary;
 pub mod router_i2np;
 pub mod router_info_publication;
 pub mod router_info_publication_task;

@@ -54,12 +54,16 @@ use crate::exploratory_build::{
     ExploratoryBuildCoordinator, PeerBuildMaterial, SubmitResult,
 };
 use crate::gateway_boundary::{
-    GATEWAY_LINK_WAIT_MS, GATEWAY_REPLY_WAIT_MS, GatewayBoundaryCounter, GatewayBoundaryCounters,
+    GATEWAY_LINK_WAIT_MS, GatewayBoundaryCounter, GatewayBoundaryCounters,
     MAX_GATEWAY_PROBE_SAMPLES, TrialStage,
 };
 use crate::inbound_dispatch::{InboundDispatchOutcome, dispatch_inbound_tunnel_data};
 use crate::netdb_participation::PeerParticipationHandle;
 use crate::peer_reconcile::{PeerReconcile, PeerReconcileError};
+use crate::return_path_boundary::{
+    EchoCounter, MAX_PROBE_REPLY_WAITS, ProbeReplyTerminal, RETURN_PATH_REPLY_WAIT_MS,
+    ReplyWaitBaseline, ReturnPathBoundaryCounters, prefix_of_bytes,
+};
 use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryRequest, RouterDeliveryService, RouterDeliveryTransport,
     RouterI2npOutcome, Ssu2DaemonHandle,
@@ -75,6 +79,9 @@ const TUNNEL_DEADLINE: Duration = Duration::from_secs(90);
 const TRIAL_WIRE_ID_START: u32 = 0x5860_4000;
 const PROBE_LOOKUP_MESSAGE: u32 = 0x5860_3101;
 const GATEWAY_PROBE_MESSAGE_ID_START: u32 = 0x5860_5100;
+const ECHO_NESTED_MESSAGE_ID_START: u32 = 0x5860_6100;
+const ECHO_OUTER_MESSAGE_ID_START: u32 = 0x5860_6200;
+const TRIAL_LEASE_LIFETIME_SECONDS: u32 = 600;
 const MAX_PROBE_GARLIC: usize = 8;
 const MAX_SKIPPED_BUILD_PEERS: usize = 8;
 const BUILD_RETRY_DELAY_MS: u64 = 2_000;
@@ -111,19 +118,42 @@ struct DialWait {
 /// One composed trial send sampled for the gateway-boundary probe.
 struct GatewayProbeSample {
     gateway: RouterHash,
+    destination: DestinationHash,
     tunnel_id: u32,
+    lease_expiration_seconds: u32,
     garlic: Vec<u8>,
-}
-
-enum GatewayProbeStage {
-    AwaitingLink { deadline_ms: u64 },
-    AwaitingReply { deadline_ms: u64 },
 }
 
 struct GatewayProbeHandle {
     sample: GatewayProbeSample,
     peer: PeerId,
-    stage: GatewayProbeStage,
+    link_deadline_ms: u64,
+}
+
+struct GatewayReplyWait {
+    gateway: RouterHash,
+    baseline: ReplyWaitBaseline,
+    deadline_ms: u64,
+}
+
+/// The trial destination's own published lease, captured for one bounded
+/// echo control attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct OwnPublishedLease {
+    gateway: RouterHash,
+    tunnel_id: u32,
+    expiration_seconds: u32,
+}
+
+enum EchoStage {
+    AwaitingLink { deadline_ms: u64 },
+    AwaitingReply { deadline_ms: u64, message_id: u32 },
+}
+
+struct EchoHandle {
+    lease: OwnPublishedLease,
+    peer: PeerId,
+    stage: EchoStage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +180,7 @@ pub(crate) struct TrialDestinationSpec {
     pub addressbook_manager: Arc<crate::addressbook::AddressBookManager>,
     pub indexer_subscriptions: Vec<String>,
     pub gateway_boundary: Arc<GatewayBoundaryCounters>,
+    pub return_path: Arc<ReturnPathBoundaryCounters>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -223,6 +254,14 @@ pub(crate) struct TrialDestinationRunner {
     gateway_probe: Option<GatewayProbeHandle>,
     gateway_probe_queue: VecDeque<GatewayProbeSample>,
     gateway_probe_next_message_id: u32,
+    return_path: Arc<ReturnPathBoundaryCounters>,
+    gateway_reply_waits: VecDeque<GatewayReplyWait>,
+    own_published_lease: Option<OwnPublishedLease>,
+    echo: Option<EchoHandle>,
+    echo_attempted: bool,
+    echo_message_id: Option<u32>,
+    echo_next_nested_message_id: u32,
+    echo_next_outer_message_id: u32,
 }
 
 /// Material for one in-process streaming probe task.
@@ -232,6 +271,7 @@ pub(crate) struct TrialProbeLaunch {
     local_hash: DestinationHash,
     local_id: DestinationId,
     gateway_boundary: Arc<GatewayBoundaryCounters>,
+    return_path: Arc<ReturnPathBoundaryCounters>,
 }
 
 /// LeaseSet walk for the trial destination.
@@ -271,6 +311,7 @@ pub(crate) struct IndexerFetchLaunch {
     local_id: DestinationId,
     addressbook: Arc<crate::addressbook::AddressBookManager>,
     gateway_boundary: Arc<GatewayBoundaryCounters>,
+    return_path: Arc<ReturnPathBoundaryCounters>,
 }
 
 impl TrialDestinationRunner {
@@ -346,6 +387,14 @@ impl TrialDestinationRunner {
             gateway_probe: None,
             gateway_probe_queue: VecDeque::new(),
             gateway_probe_next_message_id: GATEWAY_PROBE_MESSAGE_ID_START,
+            return_path: spec.return_path,
+            gateway_reply_waits: VecDeque::new(),
+            own_published_lease: None,
+            echo: None,
+            echo_attempted: false,
+            echo_message_id: None,
+            echo_next_nested_message_id: ECHO_NESTED_MESSAGE_ID_START,
+            echo_next_outer_message_id: ECHO_OUTER_MESSAGE_ID_START,
         })
     }
 
@@ -413,8 +462,11 @@ impl TrialDestinationRunner {
         let Some(message) = message else {
             return;
         };
+        self.return_path.note_inbound_considered();
         if matches!(self.phase, TrialPhase::LookingUp { .. }) || self.probe_bridge.is_some() {
             self.accept_tunnel_payload(message, now_ms).await;
+        } else {
+            self.return_path.note_inbound_phase_gated();
         }
     }
 
@@ -739,10 +791,16 @@ impl TrialDestinationRunner {
             None => return,
         };
         let published = u32::try_from(now_ms / 1000).unwrap_or(u32::MAX);
+        let tunnel_expires = published.saturating_add(TRIAL_LEASE_LIFETIME_SECONDS);
         let lease_source = trial_lease_source(build_peer, gateway_tunnel, published);
         let ls2 = match build_signed_lease_set2(&self.identity, &[lease_source], published) {
             Ok(ls2) => {
                 self.signed_lease_set2 = Some(ls2.clone());
+                self.own_published_lease = Some(OwnPublishedLease {
+                    gateway: build_peer,
+                    tunnel_id: gateway_tunnel,
+                    expiration_seconds: tunnel_expires,
+                });
                 ls2
             }
             Err(error) => {
@@ -956,15 +1014,24 @@ impl TrialDestinationRunner {
     async fn accept_tunnel_payload(&mut self, message: &I2npMessage, now_ms: u64) {
         let cell = match message.body() {
             I2npBody::TunnelData(cell) => cell.clone(),
-            _ => return,
+            _ => {
+                self.return_path.note_inbound_non_tunnel_body();
+                return;
+            }
         };
         let outcome = match dispatch_inbound_tunnel_data(
             self.build_coordinator.registry_mut(),
             &cell,
             now_ms,
         ) {
-            Ok(outcome) => outcome,
-            Err(_) => return,
+            Ok(outcome) => {
+                self.return_path.note_inbound_outcome(&outcome);
+                outcome
+            }
+            Err(error) => {
+                self.return_path.note_inbound_error(&error);
+                return;
+            }
         };
         match outcome {
             InboundDispatchOutcome::DatabaseStoreComplete { bytes } => {
@@ -1035,13 +1102,49 @@ impl TrialDestinationRunner {
                     self.probe_search_replies.push(bytes);
                 }
             }
-            InboundDispatchOutcome::GarlicComplete { bytes }
-                if self.probe_bridge.is_some() && self.probe_garlic.len() < MAX_PROBE_GARLIC =>
-            {
-                tracing::info!(garlic_bytes = bytes.len(), "trial inbound garlic recovered");
-                self.probe_garlic.push(bytes);
+            InboundDispatchOutcome::GarlicComplete { bytes } => {
+                self.handle_recovered_garlic(&bytes);
             }
             _ => {}
+        }
+    }
+
+    /// Attributes one recovered garlic message: a matching echo reply is
+    /// counted and dropped before the trial destination's garlic queue, so
+    /// it cannot consume bounded probe capacity or perturb the trial path.
+    fn handle_recovered_garlic(&mut self, bytes: &[u8]) {
+        self.return_path.note_garlic_recovered();
+        if let Some(echo_id) = standard_message_id(bytes) {
+            if self.echo_message_id == Some(echo_id) {
+                let awaiting = matches!(
+                    self.echo.as_ref().map(|handle| &handle.stage),
+                    Some(EchoStage::AwaitingReply { message_id, .. }) if *message_id == echo_id
+                );
+                if awaiting {
+                    self.echo = None;
+                    self.return_path.note_echo(EchoCounter::InboundReceived);
+                    tracing::info!(echo_message_id = echo_id, "return path echo received");
+                } else {
+                    self.return_path.note_echo(EchoCounter::LateDropped);
+                }
+                return;
+            }
+            if matches!(
+                self.echo.as_ref().map(|handle| &handle.stage),
+                Some(EchoStage::AwaitingReply { .. })
+            ) {
+                self.return_path.note_echo(EchoCounter::InboundMismatch);
+            }
+        }
+        if self.probe_bridge.is_some() {
+            if self.probe_garlic.len() < MAX_PROBE_GARLIC {
+                tracing::info!(garlic_bytes = bytes.len(), "trial inbound garlic recovered");
+                self.probe_garlic.push(bytes.to_vec());
+            } else {
+                self.return_path.note_garlic_queue_full();
+            }
+        } else {
+            self.return_path.note_garlic_dispatch_unavailable();
         }
     }
 
@@ -1095,7 +1198,10 @@ impl TrialDestinationRunner {
         self.probe_lookup_completed = false;
         self.probe_lookup_due = false;
         self.probe_search_replies.clear();
+        let discarded = self.probe_garlic.len();
         self.probe_garlic.clear();
+        self.return_path
+            .note_garlic_discarded_before_dispatch(discarded);
     }
 
     fn take_probe_lookup_due(&mut self) -> bool {
@@ -1141,6 +1247,7 @@ impl TrialDestinationRunner {
             local_id: self.identity.id(),
             addressbook: Arc::clone(&self.addressbook_manager),
             gateway_boundary: Arc::clone(&self.gateway_boundary),
+            return_path: Arc::clone(&self.return_path),
         })
     }
 
@@ -1208,6 +1315,7 @@ impl TrialDestinationRunner {
             local_hash: self.destination_hash,
             local_id: self.identity.id(),
             gateway_boundary: Arc::clone(&self.gateway_boundary),
+            return_path: Arc::clone(&self.return_path),
         })
     }
 
@@ -1476,11 +1584,13 @@ impl TrialDestinationRunner {
         }
     }
 
-    /// Advances the bounded gateway-boundary probe.
+    /// Advances the bounded gateway-boundary probe, the bounded concurrent
+    /// reply waits and the bounded own-inbound echo control.
     ///
     /// All steps are synchronous and bounded: one dial request, a bounded
-    /// link wait, one delivery with a typed outcome, and a bounded reply
-    /// wait. No step retries after its deadline.
+    /// link wait, one delivery with a typed outcome, a bounded set of reply
+    /// waits with a 180-second deadline, and one echo attempt. No step
+    /// retries after its deadline.
     fn advance_gateway_probe(&mut self, delivery: &RouterDeliveryService) {
         if self.cancellation.is_cancelled() {
             self.finalize_gateway_probe_on_shutdown();
@@ -1488,42 +1598,48 @@ impl TrialDestinationRunner {
         }
         let now_ms = wall_ms();
         if let Some(probe) = self.gateway_probe.take() {
-            match probe.stage {
-                GatewayProbeStage::AwaitingLink { deadline_ms } => {
-                    if delivery.ntcp2_peer_link(probe.peer).is_some() {
-                        self.gateway_boundary.note(
-                            &probe.sample.gateway,
-                            GatewayBoundaryCounter::LinkEstablished,
-                        );
-                        self.deliver_gateway_probe(probe, delivery);
-                    } else if now_ms >= deadline_ms {
-                        self.note_gateway_probe_terminal(
-                            &probe.sample.gateway,
-                            GatewayBoundaryCounter::DialDeadlineElapsed,
-                        );
-                    } else {
-                        self.gateway_probe = Some(probe);
-                    }
-                }
-                GatewayProbeStage::AwaitingReply { deadline_ms } => {
-                    if self.gateway_boundary.trial_syn_ack_seen() > 0 {
-                        self.note_gateway_probe_terminal(
-                            &probe.sample.gateway,
-                            GatewayBoundaryCounter::InboundAckSeen,
-                        );
-                    } else if now_ms >= deadline_ms {
-                        self.note_gateway_probe_terminal(
-                            &probe.sample.gateway,
-                            GatewayBoundaryCounter::ReplyDeadlineElapsed,
-                        );
-                    } else {
-                        self.gateway_probe = Some(probe);
-                    }
-                }
+            if delivery.ntcp2_peer_link(probe.peer).is_some() {
+                self.gateway_boundary.note(
+                    &probe.sample.gateway,
+                    GatewayBoundaryCounter::LinkEstablished,
+                );
+                self.deliver_gateway_probe(probe, delivery);
+            } else if now_ms >= probe.link_deadline_ms {
+                self.note_gateway_probe_terminal(
+                    &probe.sample.gateway,
+                    GatewayBoundaryCounter::DialDeadlineElapsed,
+                );
+            } else {
+                self.gateway_probe = Some(probe);
             }
         }
+        self.advance_gateway_reply_waits(now_ms);
         if self.gateway_probe.is_none() {
             self.start_gateway_probe(delivery);
+        }
+        self.advance_echo(delivery, now_ms);
+    }
+
+    fn advance_gateway_reply_waits(&mut self, now_ms: u64) {
+        let mut waits = std::mem::take(&mut self.gateway_reply_waits);
+        while let Some(wait) = waits.pop_front() {
+            if self.return_path.reply_wait_synack_new(&wait.baseline) {
+                self.return_path
+                    .finish_probe_reply_wait(&wait.baseline, ProbeReplyTerminal::Proven);
+                self.note_gateway_probe_terminal(
+                    &wait.gateway,
+                    GatewayBoundaryCounter::InboundAckSeen,
+                );
+            } else if now_ms >= wait.deadline_ms {
+                self.return_path
+                    .finish_probe_reply_wait(&wait.baseline, ProbeReplyTerminal::Deadline);
+                self.note_gateway_probe_terminal(
+                    &wait.gateway,
+                    GatewayBoundaryCounter::ReplyDeadlineElapsed,
+                );
+            } else {
+                self.gateway_reply_waits.push_back(wait);
+            }
         }
     }
 
@@ -1556,11 +1672,11 @@ impl TrialDestinationRunner {
             }
             self.gateway_boundary
                 .note(&sample.gateway, GatewayBoundaryCounter::DialRequested);
-            let deadline_ms = wall_ms().saturating_add(GATEWAY_LINK_WAIT_MS);
+            let link_deadline_ms = wall_ms().saturating_add(GATEWAY_LINK_WAIT_MS);
             self.gateway_probe = Some(GatewayProbeHandle {
                 sample,
                 peer,
-                stage: GatewayProbeStage::AwaitingLink { deadline_ms },
+                link_deadline_ms,
             });
             return;
         }
@@ -1568,7 +1684,7 @@ impl TrialDestinationRunner {
 
     fn deliver_gateway_probe(
         &mut self,
-        mut probe: GatewayProbeHandle,
+        probe: GatewayProbeHandle,
         delivery: &RouterDeliveryService,
     ) {
         let Ok(tunnel_id) = TunnelId::new(probe.sample.tunnel_id) else {
@@ -1606,21 +1722,37 @@ impl TrialDestinationRunner {
                     &probe.sample.gateway,
                     GatewayBoundaryCounter::DeliveryAccepted,
                 );
-                // The SYN-ACK is the trial connection's, not a probe
-                // message of its own. It is recorded only after the
-                // delivery is accepted; which SYN copy triggered it is not
-                // distinguishable.
-                if self.gateway_boundary.trial_syn_ack_seen() > 0 {
+                let now_secs = u32::try_from(wall_ms() / 1000).unwrap_or(u32::MAX);
+                let lease_expired = now_secs >= probe.sample.lease_expiration_seconds;
+                self.return_path.note_probe_delivery_accepted(lease_expired);
+                if lease_expired {
                     self.note_gateway_probe_terminal(
                         &probe.sample.gateway,
-                        GatewayBoundaryCounter::InboundAckSeen,
+                        GatewayBoundaryCounter::ProbeUnresolved,
                     );
                     return;
                 }
-                probe.stage = GatewayProbeStage::AwaitingReply {
-                    deadline_ms: wall_ms().saturating_add(GATEWAY_REPLY_WAIT_MS),
+                if self.gateway_reply_waits.len() >= MAX_PROBE_REPLY_WAITS {
+                    self.return_path.note_probe_wait_refused();
+                    self.note_gateway_probe_terminal(
+                        &probe.sample.gateway,
+                        GatewayBoundaryCounter::ProbeUnresolved,
+                    );
+                    return;
+                }
+                let prefix = prefix_of_bytes(probe.sample.destination.as_bytes());
+                let Some(baseline) = self.return_path.begin_probe_reply_wait(prefix) else {
+                    self.note_gateway_probe_terminal(
+                        &probe.sample.gateway,
+                        GatewayBoundaryCounter::ProbeUnresolved,
+                    );
+                    return;
                 };
-                self.gateway_probe = Some(probe);
+                self.gateway_reply_waits.push_back(GatewayReplyWait {
+                    gateway: probe.sample.gateway,
+                    baseline,
+                    deadline_ms: wall_ms().saturating_add(RETURN_PATH_REPLY_WAIT_MS),
+                });
             }
             RouterDeliveryOutcome::QueueFull => {
                 self.note_gateway_probe_terminal(
@@ -1661,6 +1793,140 @@ impl TrialDestinationRunner {
         }
     }
 
+    fn advance_echo(&mut self, delivery: &RouterDeliveryService, now_ms: u64) {
+        if self.echo_attempted {
+            if let Some(echo) = self.echo.take() {
+                match echo.stage {
+                    EchoStage::AwaitingLink { deadline_ms } => {
+                        if delivery.ntcp2_peer_link(echo.peer).is_some() {
+                            self.return_path.note_echo(EchoCounter::LinkEstablished);
+                            self.deliver_echo(echo.lease, echo.peer, delivery);
+                        } else if now_ms >= deadline_ms {
+                            self.return_path.note_echo(EchoCounter::DialDeadlineElapsed);
+                        } else {
+                            self.echo = Some(echo);
+                        }
+                    }
+                    EchoStage::AwaitingReply { deadline_ms, .. } => {
+                        if now_ms >= deadline_ms {
+                            self.return_path
+                                .note_echo(EchoCounter::ReplyDeadlineElapsed);
+                        } else {
+                            self.echo = Some(echo);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if !matches!(self.phase, TrialPhase::LookingUp { .. }) && self.probe_bridge.is_none() {
+            return;
+        }
+        let Some(lease) = self.own_published_lease else {
+            return;
+        };
+        self.echo_attempted = true;
+        self.return_path.note_echo(EchoCounter::Attempt);
+        let Some(record) = self.peer_reconcile.validated_record(&lease.gateway) else {
+            self.return_path.note_echo(EchoCounter::RouterInfoMissing);
+            return;
+        };
+        if crate::ssu2_admission::admit_ntcp2_dial_target(&record, true).is_err() {
+            self.return_path
+                .note_echo(EchoCounter::Ntcp2AddressUnusable);
+            return;
+        }
+        let peer = PeerId::from_hash(Hash::from_bytes(*lease.gateway.as_bytes()));
+        if delivery.ntcp2_peer_link(peer).is_some() {
+            self.return_path.note_echo(EchoCounter::LinkEstablished);
+            self.deliver_echo(lease, peer, delivery);
+        } else if !delivery.request_outbound_dial(peer) {
+            self.return_path.note_echo(EchoCounter::DialRefused);
+        } else {
+            self.return_path.note_echo(EchoCounter::DialRequested);
+            self.echo = Some(EchoHandle {
+                lease,
+                peer,
+                stage: EchoStage::AwaitingLink {
+                    deadline_ms: now_ms.saturating_add(GATEWAY_LINK_WAIT_MS),
+                },
+            });
+        }
+    }
+
+    fn deliver_echo(
+        &mut self,
+        lease: OwnPublishedLease,
+        peer: PeerId,
+        delivery: &RouterDeliveryService,
+    ) {
+        let Ok(tunnel_id) = TunnelId::new(lease.tunnel_id) else {
+            self.return_path.note_echo(EchoCounter::Unresolved);
+            return;
+        };
+        let now_ms = wall_ms();
+        let now_secs = u32::try_from(now_ms / 1000).unwrap_or(u32::MAX);
+        if now_secs >= lease.expiration_seconds {
+            self.return_path.note_echo(EchoCounter::Unresolved);
+            return;
+        }
+        let nested_id = self.echo_next_nested_message_id;
+        self.echo_next_nested_message_id = self.echo_next_nested_message_id.wrapping_add(1);
+        let outer_id = self.echo_next_outer_message_id;
+        self.echo_next_outer_message_id = self.echo_next_outer_message_id.wrapping_add(1);
+        let Some(nested) = build_echo_probe_envelope(nested_id, now_ms) else {
+            self.return_path.note_echo(EchoCounter::Unresolved);
+            return;
+        };
+        let Ok(bytes) =
+            crate::transit_compose::wrap_tunnel_gateway_envelope(tunnel_id, &nested, outer_id)
+        else {
+            self.return_path.note_echo(EchoCounter::Unresolved);
+            return;
+        };
+        let Ok(request) = RouterDeliveryRequest::new(peer, bytes, DELIVERY_TIMEOUT) else {
+            self.return_path.note_echo(EchoCounter::Unresolved);
+            return;
+        };
+        let (outcome, _transport, _ticket) =
+            delivery.deliver_ntcp2_only_with_ticket(request, &self.cancellation);
+        match outcome {
+            RouterDeliveryOutcome::Accepted => {
+                self.return_path.note_echo(EchoCounter::DeliveryAccepted);
+                self.echo_message_id = Some(nested_id);
+                self.echo = Some(EchoHandle {
+                    lease,
+                    peer,
+                    stage: EchoStage::AwaitingReply {
+                        deadline_ms: now_ms.saturating_add(RETURN_PATH_REPLY_WAIT_MS),
+                        message_id: nested_id,
+                    },
+                });
+            }
+            RouterDeliveryOutcome::QueueFull => {
+                self.return_path.note_echo(EchoCounter::DeliveryQueueFull);
+            }
+            RouterDeliveryOutcome::ResourceDenied => {
+                self.return_path
+                    .note_echo(EchoCounter::DeliveryResourceDenied);
+            }
+            RouterDeliveryOutcome::NoActiveSession => {
+                self.return_path
+                    .note_echo(EchoCounter::DeliveryNoActiveSession);
+            }
+            RouterDeliveryOutcome::TooLarge => {
+                self.return_path.note_echo(EchoCounter::DeliveryTooLarge);
+            }
+            RouterDeliveryOutcome::DeadlineElapsed => {
+                self.return_path
+                    .note_echo(EchoCounter::DeliveryDeadlineElapsed);
+            }
+            RouterDeliveryOutcome::Cancelled => {
+                self.return_path.note_echo(EchoCounter::DeliveryCancelled);
+            }
+        }
+    }
+
     fn note_gateway_probe_terminal(
         &mut self,
         gateway: &RouterHash,
@@ -1670,8 +1936,9 @@ impl TrialDestinationRunner {
         self.gateway_boundary.log_prefix(gateway);
     }
 
-    /// Ends a pending attempt at shutdown with the unresolved counter and
-    /// drops queued samples that never started an attempt.
+    /// Ends a pending attempt, reply waits and echo at shutdown with their
+    /// typed terminal counters and drops queued samples that never started
+    /// an attempt.
     pub(crate) fn finalize_gateway_probe_on_shutdown(&mut self) {
         if let Some(probe) = self.gateway_probe.take() {
             self.note_gateway_probe_terminal(
@@ -1680,11 +1947,52 @@ impl TrialDestinationRunner {
             );
         }
         self.gateway_probe_queue.clear();
+        let waits = std::mem::take(&mut self.gateway_reply_waits);
+        for wait in waits {
+            self.return_path
+                .finish_probe_reply_wait(&wait.baseline, ProbeReplyTerminal::Cancelled);
+            self.note_gateway_probe_terminal(
+                &wait.gateway,
+                GatewayBoundaryCounter::ProbeUnresolved,
+            );
+        }
+        if self.echo.take().is_some() {
+            self.return_path.note_echo(EchoCounter::Cancelled);
+        }
     }
 
     /// Emits the aggregate and per-prefix gateway-boundary snapshot.
     pub(crate) fn log_gateway_boundary_snapshot(&self) {
         self.gateway_boundary.log_snapshot();
+    }
+
+    /// Emits the return-path boundary snapshot and oracle outcome.
+    pub(crate) fn log_return_path_boundary_snapshot(&self) {
+        let gateway = self.gateway_boundary.snapshot();
+        self.return_path.log_snapshot(&gateway);
+    }
+}
+
+fn build_echo_probe_envelope(message_id: u32, now_ms: u64) -> Option<Vec<u8>> {
+    let payload =
+        i2pr_proto::DeferredPayload::new(vec![0x45, 0x43, 0x48, 0x4f], MAX_I2NP_PAYLOAD_SIZE)
+            .ok()?;
+    let body = I2npBody::Garlic(i2pr_proto::OpaqueMessageBody { payload });
+    let expiration_ms = now_ms.saturating_add(60_000);
+    let message = I2npMessage::new_standard(
+        message_id,
+        i2pr_proto::Date::from_millis(expiration_ms),
+        body,
+    )
+    .ok()?;
+    message.encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok()
+}
+
+fn standard_message_id(bytes: &[u8]) -> Option<u32> {
+    let envelope = I2npMessage::decode_standard(bytes, MAX_I2NP_PAYLOAD_SIZE).ok()?;
+    match envelope.header() {
+        i2pr_proto::I2npHeader::Standard { message_id, .. } => Some(message_id),
+        _ => None,
     }
 }
 
@@ -1702,6 +2010,7 @@ pub(crate) fn spawn_trial_probe(
         local_hash,
         local_id,
         gateway_boundary,
+        return_path,
     } = launch;
     children.spawn(move |token| async move {
         if !wait_for_probe_lookup_slot(&runner, &token).await {
@@ -1714,6 +2023,7 @@ pub(crate) fn spawn_trial_probe(
             target.destination_hash(),
             token.clone(),
             gateway_boundary,
+            return_path,
         ) {
             Ok(tunnel) => tunnel,
             Err(()) => return Ok(()),
@@ -1745,6 +2055,7 @@ pub(crate) fn spawn_indexer_fetch(
         local_id,
         addressbook,
         gateway_boundary,
+        return_path,
     } = launch;
     children.spawn(move |token| async move {
         for target in targets {
@@ -1762,6 +2073,7 @@ pub(crate) fn spawn_indexer_fetch(
                 target.destination,
                 token.clone(),
                 Arc::clone(&gateway_boundary),
+                Arc::clone(&return_path),
             ) {
                 Ok(tunnel) => tunnel,
                 Err(()) => break,
@@ -1819,6 +2131,7 @@ struct TrialProbeDelivery {
     remote: DestinationHash,
     cancellation: CancellationToken,
     gateway_boundary: Arc<GatewayBoundaryCounters>,
+    return_path: Arc<ReturnPathBoundaryCounters>,
     pending_gateway_samples: Vec<GatewayProbeSample>,
     rng: ChaCha8Rng,
     want_lookup: bool,
@@ -1835,6 +2148,7 @@ impl TrialProbeDelivery {
         remote: DestinationHash,
         cancellation: CancellationToken,
         gateway_boundary: Arc<GatewayBoundaryCounters>,
+        return_path: Arc<ReturnPathBoundaryCounters>,
     ) -> Result<Self, ()> {
         let rng = ChaCha8Rng::try_from_os_rng().map_err(|_| ())?;
         Ok(Self {
@@ -1844,6 +2158,7 @@ impl TrialProbeDelivery {
             remote,
             cancellation,
             gateway_boundary,
+            return_path,
             pending_gateway_samples: Vec::new(),
             rng,
             want_lookup: false,
@@ -1859,6 +2174,8 @@ impl TrialProbeDelivery {
         }
         let now_ms = wall_ms();
         let now_seconds = u32::try_from(now_ms / 1000).unwrap_or(0);
+        let prefix = prefix_of_bytes(self.remote.as_bytes());
+        let return_path = Arc::clone(&self.return_path);
         self.bridge.with(|bridge| {
             for bytes in batches {
                 match bridge.dispatch_router_garlic_to_canonical_streaming(
@@ -1868,20 +2185,26 @@ impl TrialProbeDelivery {
                     false,
                     false,
                 ) {
-                    Ok(report) => tracing::info!(
-                        garlic_authenticated = report.garlic_authenticated,
-                        payloads_dequeued = report.payloads_dequeued,
-                        streaming_packets_accepted = report.streaming_packets_accepted,
-                        streaming_rejected = report.streaming_rejected,
-                        synack_observed = report.synack_observed,
-                        synack_accepted = report.synack_accepted,
-                        garlic_rejection = ?report.garlic_rejection,
-                        "trial inbound garlic dispatched"
-                    ),
-                    Err(reason) => tracing::info!(
-                        reason = %reason,
-                        "trial inbound garlic refused"
-                    ),
+                    Ok(report) => {
+                        return_path.note_garlic_dispatch_report(prefix, &report);
+                        tracing::info!(
+                            garlic_authenticated = report.garlic_authenticated,
+                            payloads_dequeued = report.payloads_dequeued,
+                            streaming_packets_accepted = report.streaming_packets_accepted,
+                            streaming_rejected = report.streaming_rejected,
+                            synack_observed = report.synack_observed,
+                            synack_accepted = report.synack_accepted,
+                            garlic_rejection = ?report.garlic_rejection,
+                            "trial inbound garlic dispatched"
+                        )
+                    }
+                    Err(reason) => {
+                        return_path.note_garlic_dispatch_refused();
+                        tracing::info!(
+                            reason = %reason,
+                            "trial inbound garlic refused"
+                        )
+                    }
                 }
             }
         });
@@ -1974,7 +2297,11 @@ impl TrialProbeDelivery {
         }
         self.pending_gateway_samples.push(GatewayProbeSample {
             gateway,
+            destination: DestinationHash::from_hash(Hash::from_bytes(
+                *plan.selected_lease.destination_hash.as_bytes(),
+            )),
             tunnel_id: plan.selected_lease.tunnel_id,
+            lease_expiration_seconds: plan.selected_lease.lease_expiration_seconds,
             garlic: plan.garlic_i2np_bytes.clone(),
         });
     }
@@ -2107,6 +2434,8 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
 
     fn note_trial_stage(&mut self, stage: TrialStage) {
         self.gateway_boundary.note_trial_stage(stage);
+        self.return_path
+            .note_destination_stage(prefix_of_bytes(self.remote.as_bytes()), stage);
     }
 }
 
@@ -2343,7 +2672,7 @@ fn trial_lease_source(
     gateway_tunnel: u32,
     published_seconds: u32,
 ) -> InboundLeaseSource {
-    let tunnel_expires = published_seconds.saturating_add(600);
+    let tunnel_expires = published_seconds.saturating_add(TRIAL_LEASE_LIFETIME_SECONDS);
     InboundLeaseSource::from_parts(
         TunnelSlot::from_raw(0),
         Hash::from_bytes(*build_peer.as_bytes()),
@@ -2594,8 +2923,8 @@ mod tests {
     use rand_core::SeedableRng;
 
     use super::{
-        BuildDirection, GatewayProbeSample, GatewayProbeStage, RouterDeliveryService,
-        TrialDestinationRunner, TrialDestinationSpec,
+        BuildDirection, GatewayProbeSample, RouterDeliveryService, TrialDestinationRunner,
+        TrialDestinationSpec,
     };
 
     fn trial_coordinator() -> DestinationTunnelCoordinator {
@@ -2716,6 +3045,9 @@ mod tests {
             gateway_boundary: std::sync::Arc::new(
                 crate::gateway_boundary::GatewayBoundaryCounters::new(),
             ),
+            return_path: std::sync::Arc::new(
+                crate::return_path_boundary::ReturnPathBoundaryCounters::new(),
+            ),
         })
         .expect("trial runner")
     }
@@ -2783,10 +3115,16 @@ mod tests {
         bootstrap_with_records(vec![record])
     }
 
+    fn sample_destination() -> i2pr_netdb::DestinationHash {
+        i2pr_netdb::DestinationHash::from_hash(Hash::from_bytes([0x5e; 32]))
+    }
+
     fn gateway_sample(gateway: RouterHash) -> GatewayProbeSample {
         GatewayProbeSample {
             gateway,
+            destination: sample_destination(),
             tunnel_id: 0x2222,
+            lease_expiration_seconds: u32::MAX,
             garlic: sample_gateway_garlic(),
         }
     }
@@ -2860,11 +3198,7 @@ mod tests {
         let mut runner = test_runner_with_bootstrap(&dir, None);
         let (delivery, _registry) = test_delivery().await;
         let gateway = RouterHash::from_bytes([0x91; 32]);
-        let mut samples = vec![GatewayProbeSample {
-            gateway,
-            tunnel_id: 0x2222,
-            garlic: sample_gateway_garlic(),
-        }];
+        let mut samples = vec![gateway_sample(gateway)];
         runner.enqueue_gateway_probe_samples(&mut samples);
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
@@ -2887,11 +3221,7 @@ mod tests {
         let bootstrap = bootstrap_with(record);
         let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
         let (delivery, _registry) = test_delivery().await;
-        let mut samples = vec![GatewayProbeSample {
-            gateway,
-            tunnel_id: 0x2222,
-            garlic: sample_gateway_garlic(),
-        }];
+        let mut samples = vec![gateway_sample(gateway)];
         runner.enqueue_gateway_probe_samples(&mut samples);
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
@@ -2945,7 +3275,7 @@ mod tests {
             1
         );
         if let Some(probe) = runner.gateway_probe.as_mut() {
-            probe.stage = GatewayProbeStage::AwaitingLink { deadline_ms: 0 };
+            probe.link_deadline_ms = 0;
         }
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
@@ -3011,14 +3341,10 @@ mod tests {
             classify_gateway_boundary(&snapshot),
             GatewayBoundaryOutcome::Unresolved
         );
-        let Some(probe) = runner.gateway_probe.as_mut() else {
+        let Some(wait) = runner.gateway_reply_waits.front_mut() else {
             panic!("accepted delivery must await the reply deadline");
         };
-        assert!(matches!(
-            probe.stage,
-            GatewayProbeStage::AwaitingReply { .. }
-        ));
-        probe.stage = GatewayProbeStage::AwaitingReply { deadline_ms: 0 };
+        wait.deadline_ms = 0;
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.gateway_reply_deadline_elapsed, 1);
@@ -3031,6 +3357,17 @@ mod tests {
         assert_eq!(outcome, GatewayBoundaryOutcome::NoInboundSynAck);
         assert_eq!(outcome.cause(), "no_inbound_syn_ack");
         assert!(!outcome.is_positive());
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_deliveries, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_valid_lease, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_wait_starts, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_unproven_deadline, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_proven, 0);
+        assert_eq!(return_path.probe_reply.terminal_total(), 1);
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::NoInboundReturnPathUnproven
+        );
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3058,6 +3395,10 @@ mod tests {
         runner
             .gateway_boundary
             .note_trial_stage(TrialStage::SynAckSeen);
+        runner.return_path.note_destination_stage(
+            crate::return_path_boundary::prefix_of_bytes(sample_destination().as_bytes()),
+            TrialStage::SynAckSeen,
+        );
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.gateway_delivery_accepted, 1);
@@ -3071,12 +3412,24 @@ mod tests {
         assert_eq!(outcome, GatewayBoundaryOutcome::RemoteObepLeg);
         assert_eq!(outcome.cause(), "remote_obep_leg");
         assert!(outcome.is_positive());
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(return_path.probe_reply.probe_reply_proven, 1);
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::OwnGatewayControlUnprovenWithTrialReturn
+        );
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
-    async fn gateway_probe_ack_before_accepted_delivery_is_remote_obep_leg() {
+    async fn gateway_probe_ack_before_accepted_delivery_is_not_positive() {
         let dir = temp_test_dir("gateway-ack-first");
         let record = validated_record(0x5d, false, CONTROLLED_ROUTER_VERSION);
         let gateway = record.key();
@@ -3090,22 +3443,207 @@ mod tests {
         let mut samples = vec![gateway_sample(gateway)];
         runner.enqueue_gateway_probe_samples(&mut samples);
         runner.advance_gateway_probe(&delivery);
+        // The SYN-ACK arrives before the delivery is accepted, so it belongs
+        // to the reply baseline and cannot prove the post-delivery leg.
         runner
             .gateway_boundary
             .note_trial_stage(TrialStage::SynAckSeen);
+        runner.return_path.note_destination_stage(
+            crate::return_path_boundary::prefix_of_bytes(sample_destination().as_bytes()),
+            TrialStage::SynAckSeen,
+        );
         runner.advance_gateway_probe(&delivery);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.gateway_link_established, 1);
         assert_eq!(snapshot.probe.gateway_delivery_accepted, 1);
-        assert_eq!(snapshot.probe.gateway_inbound_ack_seen, 1);
+        assert_eq!(snapshot.probe.gateway_inbound_ack_seen, 0);
+        assert_eq!(snapshot.probe.terminal_total(), 0);
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_wait_starts, 1);
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_pre_delivery_synack_ignored,
+            1
+        );
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        assert_eq!(return_path.probe_reply.probe_reply_proven, 0);
+        let Some(wait) = runner.gateway_reply_waits.front_mut() else {
+            panic!("accepted delivery must await the reply deadline");
+        };
+        wait.deadline_ms = 0;
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_inbound_ack_seen, 0);
+        assert_eq!(snapshot.probe.gateway_reply_deadline_elapsed, 1);
         assert_eq!(snapshot.probe.terminal_total(), 1);
         assert_eq!(
             snapshot.probe.terminal_total(),
             snapshot.probe.probe_attempts
         );
         let outcome = classify_gateway_boundary(&snapshot);
-        assert_eq!(outcome, GatewayBoundaryOutcome::RemoteObepLeg);
-        assert!(outcome.is_positive());
+        assert_eq!(outcome, GatewayBoundaryOutcome::NoInboundSynAck);
+        assert!(!outcome.is_positive());
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_unproven_deadline, 1);
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::NoInboundReturnPathUnproven
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_other_destination_synack_is_not_positive() {
+        let dir = temp_test_dir("gateway-other-dest");
+        let record = validated_record(0x66, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x66);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        runner.advance_gateway_probe(&delivery);
+        runner
+            .gateway_boundary
+            .note_trial_stage(TrialStage::SynAckSeen);
+        runner.return_path.note_destination_stage(
+            crate::return_path_boundary::prefix_of_bytes(&[0x6f; 32]),
+            TrialStage::SynAckSeen,
+        );
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_inbound_ack_seen, 0);
+        assert_eq!(snapshot.probe.terminal_total(), 0);
+        assert_eq!(
+            runner
+                .return_path
+                .snapshot()
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        let Some(wait) = runner.gateway_reply_waits.front_mut() else {
+            panic!("accepted delivery must await the reply deadline");
+        };
+        wait.deadline_ms = 0;
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_inbound_ack_seen, 0);
+        assert_eq!(snapshot.probe.gateway_reply_deadline_elapsed, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored,
+            1
+        );
+        assert_eq!(return_path.probe_reply.probe_reply_proven, 0);
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::NoInboundReturnPathUnproven
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_lease_expired_at_delivery_is_typed_limit() {
+        let dir = temp_test_dir("gateway-lease-expired");
+        let record = validated_record(0x67, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x67);
+        let mut sample = gateway_sample(gateway);
+        sample.lease_expiration_seconds = 10;
+        let mut samples = vec![sample];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_delivery_accepted, 1);
+        assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            classify_gateway_boundary(&snapshot),
+            GatewayBoundaryOutcome::Unresolved
+        );
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_deliveries, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_valid_lease, 0);
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_lease_expired_at_delivery,
+            1
+        );
+        assert_eq!(return_path.probe_reply.probe_reply_wait_starts, 0);
+        assert_eq!(return_path.probe_reply.terminal_total(), 1);
+        assert_eq!(
+            return_path.probe_reply.terminal_total(),
+            return_path.probe_reply.accepted_total()
+        );
+        assert!(runner.gateway_reply_waits.is_empty());
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::LeaseExpiredAtDelivery
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_reply_wait_cancelled_is_typed_terminal() {
+        let dir = temp_test_dir("gateway-reply-cancelled");
+        let record = validated_record(0x68, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x68);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        runner.advance_gateway_probe(&delivery);
+        assert_eq!(runner.gateway_reply_waits.len(), 1);
+        runner
+            .cancellation
+            .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            classify_gateway_boundary(&snapshot),
+            GatewayBoundaryOutcome::Unresolved
+        );
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_cancelled, 1);
+        assert_eq!(return_path.probe_reply.terminal_total(), 1);
+        assert_eq!(
+            crate::return_path_boundary::classify_return_path_boundary(&return_path, &snapshot),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::Unresolved
+        );
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3210,6 +3748,348 @@ mod tests {
             snapshot.probe.terminal_total(),
             snapshot.probe.probe_attempts
         );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn return_path_outcome(
+        runner: &TrialDestinationRunner,
+    ) -> crate::return_path_boundary::ReturnPathBoundaryOutcome {
+        crate::return_path_boundary::classify_return_path_boundary(
+            &runner.return_path.snapshot(),
+            &runner.gateway_boundary.snapshot(),
+        )
+    }
+
+    fn set_published_lease(runner: &mut TrialDestinationRunner, gateway: RouterHash) {
+        runner.own_published_lease = Some(super::OwnPublishedLease {
+            gateway,
+            tunnel_id: 0x2222,
+            expiration_seconds: u32::MAX,
+        });
+        runner.phase = super::TrialPhase::LookingUp { lookup_id: 0x55 };
+    }
+
+    fn echo_reply_from_queued(queued: &crate::router_i2np::Ntcp2RouterDeliveryMessage) -> Vec<u8> {
+        let envelope = i2pr_proto::I2npMessage::decode_short_transport(
+            &queued.bytes,
+            i2pr_proto::MAX_I2NP_PAYLOAD_SIZE,
+        )
+        .expect("decoded echo gateway envelope");
+        let i2pr_proto::I2npBody::TunnelGateway(gateway) = envelope.body() else {
+            panic!("expected a TunnelGateway body");
+        };
+        assert_eq!(gateway.tunnel_id, 0x2222);
+        gateway
+            .message
+            .encode_standard_to_vec(i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+            .expect("recovered echo message")
+    }
+
+    #[test]
+    fn echo_probe_round_trips_through_gateway_envelope_with_message_id() {
+        let nested = super::build_echo_probe_envelope(
+            super::ECHO_NESTED_MESSAGE_ID_START,
+            1_900_000_000_000,
+        )
+        .expect("echo probe envelope");
+        let decoded =
+            i2pr_proto::I2npMessage::decode_standard(&nested, i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+                .expect("decoded echo probe");
+        assert!(matches!(decoded.body(), i2pr_proto::I2npBody::Garlic(_)));
+        assert_eq!(
+            super::standard_message_id(&nested),
+            Some(super::ECHO_NESTED_MESSAGE_ID_START)
+        );
+        let tunnel_id = i2pr_tunnel::identity::TunnelId::new(0x2222).expect("tunnel id");
+        let wrapped = crate::transit_compose::wrap_tunnel_gateway_envelope(
+            tunnel_id,
+            &nested,
+            super::ECHO_OUTER_MESSAGE_ID_START,
+        )
+        .expect("gateway envelope");
+        assert_eq!(super::standard_message_id(&wrapped), None);
+        let envelope = i2pr_proto::I2npMessage::decode_short_transport(
+            &wrapped,
+            i2pr_proto::MAX_I2NP_PAYLOAD_SIZE,
+        )
+        .expect("decoded gateway envelope");
+        match envelope.header() {
+            i2pr_proto::I2npHeader::ShortTransport { message_id, .. } => {
+                assert_eq!(message_id, super::ECHO_OUTER_MESSAGE_ID_START);
+            }
+            other => panic!("expected short transport header, got {other:?}"),
+        }
+        let i2pr_proto::I2npBody::TunnelGateway(gateway) = envelope.body() else {
+            panic!("expected a TunnelGateway body");
+        };
+        assert_eq!(gateway.tunnel_id, 0x2222);
+        assert!(matches!(
+            gateway.message.body(),
+            i2pr_proto::I2npBody::Garlic(_)
+        ));
+        let recovered = gateway
+            .message
+            .encode_standard_to_vec(i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+            .expect("recovered nested standard message");
+        assert_eq!(
+            super::standard_message_id(&recovered),
+            Some(super::ECHO_NESTED_MESSAGE_ID_START)
+        );
+    }
+
+    #[tokio::test]
+    async fn echo_control_is_delivered_once_and_matched_at_inbound() {
+        let dir = temp_test_dir("echo-received");
+        let record = validated_record(0x71, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let mut link_receiver = attach_live_ntcp2_link(&registry, peer, 0x71);
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        let queued = link_receiver.recv().await.expect("delivered echo envelope");
+        let recovered = echo_reply_from_queued(&queued);
+        assert_eq!(
+            runner.echo_message_id,
+            Some(super::ECHO_NESTED_MESSAGE_ID_START)
+        );
+        assert_eq!(
+            super::standard_message_id(&recovered),
+            Some(super::ECHO_NESTED_MESSAGE_ID_START)
+        );
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_attempts, 1);
+        assert_eq!(snapshot.echo.echo_link_established, 1);
+        assert_eq!(snapshot.echo.echo_delivery_accepted, 1);
+        assert_eq!(snapshot.echo.echo_inbound_received, 0);
+        assert_eq!(snapshot.echo.terminal_total(), 0);
+        runner.handle_recovered_garlic(&recovered);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_inbound_received, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert_eq!(snapshot.echo.terminal_total(), snapshot.echo.echo_attempts);
+        assert_eq!(snapshot.garlic.garlic_recovered, 1);
+        assert!(runner.probe_garlic.is_empty());
+        assert_eq!(
+            return_path_outcome(&runner),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::OwnGatewayReturnPathProven
+        );
+        // A second advance never sends another echo and a late copy is dropped.
+        runner.advance_gateway_probe(&delivery);
+        assert!(link_receiver.try_recv().is_err());
+        assert_eq!(runner.return_path.snapshot().echo.echo_attempts, 1);
+        runner.handle_recovered_garlic(&recovered);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_late_dropped, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert!(runner.probe_garlic.is_empty());
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn echo_mismatch_is_not_counted_and_reply_deadline_is_typed() {
+        let dir = temp_test_dir("echo-deadline");
+        let record = validated_record(0x72, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x72);
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        runner.handle_recovered_garlic(&sample_gateway_garlic());
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_inbound_mismatch, 1);
+        assert_eq!(snapshot.echo.echo_inbound_received, 0);
+        assert_eq!(snapshot.garlic.garlic_dispatch_unavailable, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 0);
+        if let Some(echo) = runner.echo.as_mut()
+            && let super::EchoStage::AwaitingReply { deadline_ms, .. } = &mut echo.stage
+        {
+            *deadline_ms = 0;
+        } else {
+            panic!("echo must await its reply deadline");
+        }
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_reply_deadline_elapsed, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert_eq!(snapshot.echo.terminal_total(), snapshot.echo.echo_attempts);
+        assert_eq!(
+            return_path_outcome(&runner),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::Unresolved
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn echo_failures_are_typed_and_terminal() {
+        // Missing gateway RouterInfo.
+        let dir = temp_test_dir("echo-missing");
+        let mut runner = test_runner_with_bootstrap(&dir, None);
+        let (delivery, _registry) = test_delivery().await;
+        set_published_lease(&mut runner, RouterHash::from_bytes([0x73; 32]));
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_attempts, 1);
+        assert_eq!(snapshot.echo.echo_router_info_missing, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Dial refused: no dial-request sender is attached.
+        let dir = temp_test_dir("echo-dial");
+        let record = validated_record(0x74, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, _registry) = test_delivery().await;
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_dial_refused, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Dial deadline: dial queued, no link ever establishes.
+        let dir = temp_test_dir("echo-dial-deadline");
+        let record = validated_record(0x75, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_dial_requested, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 0);
+        if let Some(echo) = runner.echo.as_mut()
+            && let super::EchoStage::AwaitingLink { deadline_ms } = &mut echo.stage
+        {
+            *deadline_ms = 0;
+        } else {
+            panic!("echo must await its link deadline");
+        }
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_dial_deadline_elapsed, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert_eq!(snapshot.echo.terminal_total(), snapshot.echo.echo_attempts);
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Queue full on a live link: the prefilled message stays queued.
+        let dir = temp_test_dir("echo-queue-full");
+        let record = validated_record(0x76, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let link_id = i2pr_transport::LinkId::new(0x76).expect("link generation");
+        let (sender, mut link_receiver) = tokio::sync::mpsc::channel(1);
+        sender
+            .try_send(crate::router_i2np::Ntcp2RouterDeliveryMessage {
+                bytes: vec![0x41],
+                completion: None,
+            })
+            .expect("prefilled link queue");
+        assert!(registry.register_outbound(peer, link_id, sender));
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_delivery_queue_full, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert_eq!(
+            link_receiver
+                .try_recv()
+                .expect("prefilled message stays queued")
+                .bytes,
+            vec![0x41]
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Cancellation while awaiting the echo reply.
+        let dir = temp_test_dir("echo-cancelled");
+        let record = validated_record(0x77, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with(record);
+        let mut runner = test_runner_with_bootstrap(&dir, Some(bootstrap));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x77);
+        set_published_lease(&mut runner, gateway);
+        runner.advance_gateway_probe(&delivery);
+        runner
+            .cancellation
+            .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.echo.echo_cancelled, 1);
+        assert_eq!(snapshot.echo.terminal_total(), 1);
+        assert_eq!(snapshot.echo.terminal_total(), snapshot.echo.echo_attempts);
+        assert_eq!(
+            return_path_outcome(&runner),
+            crate::return_path_boundary::ReturnPathBoundaryOutcome::Unresolved
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn inbound_tunnel_boundary_counts_non_tunnel_and_unknown_tunnel() {
+        let dir = temp_test_dir("inbound-boundary");
+        let mut runner = test_runner(&dir);
+        let now_ms = 1_700_000_000_000;
+        let non_tunnel = i2pr_proto::I2npMessage::new_standard(
+            0x5860_7100,
+            Date::from_millis(now_ms + 60_000),
+            i2pr_proto::I2npBody::Data(i2pr_proto::OpaqueMessageBody {
+                payload: i2pr_proto::DeferredPayload::new(
+                    vec![0x41; 8],
+                    i2pr_proto::MAX_I2NP_PAYLOAD_SIZE,
+                )
+                .expect("bounded payload"),
+            }),
+        )
+        .expect("non-tunnel message");
+        runner.accept_tunnel_payload(&non_tunnel, now_ms).await;
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.inbound.inbound_non_tunnel_body, 1);
+        assert_eq!(snapshot.inbound.outcome_total(), 0);
+        assert_eq!(snapshot.inbound.error_total(), 0);
+
+        let unknown = i2pr_proto::I2npMessage::new_standard(
+            0x5860_7101,
+            Date::from_millis(now_ms + 60_000),
+            i2pr_proto::I2npBody::TunnelData(Box::new(i2pr_proto::TunnelDataMessage {
+                tunnel_id: 0x9999,
+                data: [0u8; i2pr_proto::TUNNEL_DATA_PAYLOAD_SIZE],
+            })),
+        )
+        .expect("tunnel data message");
+        runner.accept_tunnel_payload(&unknown, now_ms).await;
+        let snapshot = runner.return_path.snapshot();
+        assert_eq!(snapshot.inbound.error_total(), 1);
+        assert_eq!(snapshot.inbound.partition_total(), 2);
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }

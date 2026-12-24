@@ -297,6 +297,9 @@ pub(crate) async fn build_normal_ssu2_owner(
                     gateway_boundary: std::sync::Arc::new(
                         crate::gateway_boundary::GatewayBoundaryCounters::new(),
                     ),
+                    return_path: std::sync::Arc::new(
+                        crate::return_path_boundary::ReturnPathBoundaryCounters::new(),
+                    ),
                 },
             ) {
                 Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),

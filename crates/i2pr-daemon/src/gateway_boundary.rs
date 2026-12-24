@@ -24,8 +24,6 @@ pub(crate) const MAX_GATEWAY_PROBE_PREFIXES: usize = 8;
 pub(crate) const MAX_GATEWAY_PROBE_SAMPLES: usize = MAX_GATEWAY_PROBE_PREFIXES;
 /// Bounded wait for one requested authenticated NTCP2 link.
 pub(crate) const GATEWAY_LINK_WAIT_MS: u64 = 30_000;
-/// Bounded reply wait for the trial streaming SYN-ACK after accepted delivery.
-pub(crate) const GATEWAY_REPLY_WAIT_MS: u64 = 60_000;
 
 /// One exposed NTCP2 termination class.
 ///
@@ -579,6 +577,7 @@ impl GatewayBoundaryCounters {
     }
 
     /// Returns how many trial streaming SYN-ACK observations were recorded.
+    #[cfg(test)]
     pub(crate) fn trial_syn_ack_seen(&self) -> u64 {
         self.state
             .lock()
