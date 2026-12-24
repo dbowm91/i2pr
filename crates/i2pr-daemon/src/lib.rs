@@ -29,6 +29,7 @@ pub mod error;
 pub mod exploratory_build;
 pub mod exploratory_driver;
 pub mod floodfill;
+mod gateway_boundary;
 pub mod health;
 pub mod i2cp;
 pub mod i2pcontrol;
@@ -163,6 +164,32 @@ fn revalidate_ntcp2_peer_snapshot(
             .ok()
         })
         .collect()
+}
+
+/// Resolves the outbound NTCP2 dial candidates for one wake.
+///
+/// An explicit request names one peer, so that single validated record is
+/// looked up in the bootstrap store. The capped group-provider snapshot
+/// exposes only the lowest router hashes, and a lease gateway outside that
+/// prefix must still be dialable. The periodic wake keeps the capped
+/// snapshot unchanged.
+fn resolve_outbound_dial_candidates(
+    bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+    requested_peer: Option<i2pr_transport::PeerId>,
+) -> Vec<i2pr_netdb::ValidatedRouterInfo> {
+    let Some(bootstrap) = bootstrap else {
+        return Vec::new();
+    };
+    let Ok(owner) = bootstrap.lock() else {
+        return Vec::new();
+    };
+    match requested_peer {
+        Some(peer) => {
+            let key = i2pr_netdb::RouterHash::from_bytes(*peer.hash().as_bytes());
+            owner.store().get(&key).cloned().into_iter().collect()
+        }
+        None => owner.validated_router_info_snapshot(),
+    }
 }
 
 fn spawn_controlled_request_driven_lookup(
@@ -3574,15 +3601,10 @@ fn register_ntcp2_service(
                             {
                                 continue;
                             }
-                            let outbound_peers = outbound_bootstrap
-                                .as_ref()
-                                .and_then(|bootstrap| {
-                                    bootstrap
-                                        .lock()
-                                        .ok()
-                                        .map(|owner| owner.validated_router_info_snapshot())
-                                })
-                                .unwrap_or_default();
+                            let outbound_peers = resolve_outbound_dial_candidates(
+                                outbound_bootstrap.as_ref(),
+                                requested_peer,
+                            );
                             let now_ms = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .ok()
@@ -4763,6 +4785,107 @@ mod tests {
         let eligible = revalidate_ntcp2_peer_snapshot(vec![stale, current.clone()], now_ms);
 
         assert_eq!(eligible, [current]);
+    }
+
+    #[test]
+    fn explicit_dial_request_resolves_a_record_outside_the_capped_snapshot() {
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let now_ms = 3 * 24 * 60 * 60 * 1000;
+        let mut bootstrap = bootstrap::Bootstrap::new(
+            i2pr_netdb::RouterInfoStoreConfig::default(),
+            crate::config::ReseedConfig {
+                enabled: false,
+                max_sources: 4,
+                max_su3_bytes: 1024,
+                sources: Vec::new(),
+            },
+        );
+        let make_public_ntcp2_record = |seed: u64| {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let bundle =
+                i2pr_crypto::RouterIdentityBundle::generate(&mut rng).expect("router identity");
+            let address_options = i2pr_proto::Mapping::from_entries(vec![
+                ("host".to_owned(), "8.8.8.8".to_owned()),
+                ("port".to_owned(), "12345".to_owned()),
+                ("v".to_owned(), "2".to_owned()),
+                (
+                    "s".to_owned(),
+                    i2pr_netdb::encode(&[0x41; 32]).expect("static key"),
+                ),
+                ("i".to_owned(), i2pr_netdb::encode(&[0x42; 16]).expect("iv")),
+            ])
+            .expect("address options");
+            let address = i2pr_proto::RouterAddress::new(
+                3,
+                Date::from_millis(0),
+                "NTCP2".to_owned(),
+                address_options,
+            )
+            .expect("address");
+            let mut options = i2pr_proto::Mapping::builder();
+            options
+                .insert(
+                    "router.version".to_owned(),
+                    i2pr_netdb::CONTROLLED_ROUTER_VERSION.to_owned(),
+                )
+                .expect("router.version");
+            let info = bundle
+                .sign_router_info(
+                    Date::from_millis(now_ms - 60_000),
+                    vec![address],
+                    Vec::new(),
+                    options.build().expect("options"),
+                )
+                .expect("signed RouterInfo");
+            i2pr_netdb::ValidatedRouterInfo::from_router_info(
+                info,
+                None,
+                ValidationContext::new(Date::from_millis(now_ms)),
+            )
+            .expect("validated RouterInfo")
+        };
+        let mut keys = Vec::new();
+        for seed in 1..=(crate::bootstrap::MAX_GROUP_PROVIDER_ROUTER_INFOS as u64 + 1) {
+            let record = make_public_ntcp2_record(seed);
+            let key = record.key();
+            assert!(matches!(
+                bootstrap.store_mut().insert(record),
+                i2pr_netdb::InsertOutcome::Inserted
+            ));
+            keys.push(key);
+        }
+        let bootstrap = Arc::new(Mutex::new(bootstrap));
+        let snapshot = resolve_outbound_dial_candidates(Some(&bootstrap), None);
+        assert_eq!(
+            snapshot.len(),
+            crate::bootstrap::MAX_GROUP_PROVIDER_ROUTER_INFOS
+        );
+        let outside = keys
+            .iter()
+            .copied()
+            .find(|key| !snapshot.iter().any(|record| record.key() == *key))
+            .expect("a record outside the capped snapshot");
+        assert!(
+            !bootstrap
+                .lock()
+                .expect("bootstrap")
+                .validated_router_info_snapshot()
+                .iter()
+                .any(|record| record.key() == outside)
+        );
+        let peer =
+            i2pr_transport::PeerId::from_hash(i2pr_proto::Hash::from_bytes(*outside.as_bytes()));
+        let resolved = resolve_outbound_dial_candidates(Some(&bootstrap), Some(peer));
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].key(), outside);
+        let revalidated = revalidate_ntcp2_peer_snapshot(resolved, now_ms);
+        assert_eq!(revalidated.len(), 1);
+        assert!(
+            crate::ssu2_admission::admit_ntcp2_dial_target(&revalidated[0], true).is_ok(),
+            "an explicit request still revalidates and admits its record"
+        );
     }
 
     #[test]

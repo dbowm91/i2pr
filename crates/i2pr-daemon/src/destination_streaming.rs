@@ -55,6 +55,7 @@ use i2pr_crypto::OsRng;
 use i2pr_netdb::DestinationHash;
 use i2pr_netdb::ValidatedLeaseSet2;
 
+use crate::gateway_boundary::TrialStage;
 use crate::sam::streaming_now_ms;
 use crate::sam::streams::SamDestinationHandle;
 use crate::stream_probe::{
@@ -100,6 +101,9 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
     let mut lookup_logged = false;
     while !delivery.remote_lease_available(remote_hash) {
         if cancellation.is_cancelled() || Instant::now() >= deadline {
+            if !cancellation.is_cancelled() {
+                delivery.note_trial_stage(TrialStage::Deadline);
+            }
             return StreamProbeOutcome::LookupFailed;
         }
         let advance = delivery.advance(local_destination_id).await;
@@ -155,6 +159,7 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
         }
         if !syn_logged && let Some(transport) = advance.outbound_tunnel_transport {
             log_stream_probe_syn_sent(transport, &remote_prefix);
+            delivery.note_trial_stage(TrialStage::SynSent);
             syn_logged = true;
         }
         bridge.with(|local_bridge| {
@@ -171,6 +176,7 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
         {
             let transport = first_hop_transport.unwrap_or("unspecified");
             log_stream_probe_syn_ack(transport, &remote_prefix);
+            delivery.note_trial_stage(TrialStage::SynAckSeen);
             syn_ack_logged = true;
         }
         if syn_ack_logged && !payload_sent {
@@ -178,6 +184,7 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
                 Ok(sequence) => {
                     probe_sequence = Some(sequence);
                     payload_sent = true;
+                    delivery.note_trial_stage(TrialStage::RequestSent);
                 }
                 Err(_) => return StreamProbeOutcome::TimedOut,
             }
@@ -197,6 +204,7 @@ pub(crate) async fn run_stream_probe<D: StreamProbeTunnelDelivery>(
         sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
     }
 
+    delivery.note_trial_stage(TrialStage::Deadline);
     StreamProbeOutcome::TimedOut
 }
 
@@ -347,6 +355,9 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
     let mut lookup_logged = false;
     while !delivery.remote_lease_available(remote_hash) {
         if cancellation.is_cancelled() || Instant::now() >= deadline {
+            if !cancellation.is_cancelled() {
+                delivery.note_trial_stage(TrialStage::Deadline);
+            }
             return None;
         }
         let advance = delivery.advance(local_destination_id).await;
@@ -399,6 +410,7 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             && let Some(first_hop) = advance.outbound_tunnel_transport
         {
             transport = Some(first_hop);
+            delivery.note_trial_stage(TrialStage::SynSent);
             tracing::info!(
                 indexer = %target.label,
                 first_hop_transport = crate::stream_probe::normalize_stream_transport(first_hop),
@@ -437,6 +449,7 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             })
         {
             syn_ack_seen = true;
+            delivery.note_trial_stage(TrialStage::SynAckSeen);
             tracing::info!(
                 indexer = %target.label,
                 first_hop_transport =
@@ -448,6 +461,7 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
             match send_stream_bytes(bridge, connection_id, &remote, &request, streaming_now_ms()) {
                 Ok(_) => {
                     request_sent = true;
+                    delivery.note_trial_stage(TrialStage::RequestSent);
                     tracing::info!(
                         indexer = %target.label,
                         request_bytes = request.len(),
@@ -540,17 +554,17 @@ pub(crate) async fn run_indexer_page<D: StreamProbeTunnelDelivery>(
         }
         sleep_or_cancel(cancellation, STREAM_PROBE_POLL_INTERVAL).await;
     }
+    let cancelled = cancellation.is_cancelled();
+    if !cancelled {
+        delivery.note_trial_stage(TrialStage::Deadline);
+    }
     tracing::info!(
         indexer = %target.label,
         syn_sent = transport.is_some(),
         syn_ack_seen,
         request_sent,
         response_bytes,
-        reason = if cancellation.is_cancelled() {
-            "cancelled"
-        } else {
-            "deadline"
-        },
+        reason = if cancelled { "cancelled" } else { "deadline" },
         "indexer page fetch ended"
     );
     None

@@ -281,3 +281,29 @@ mtime was unchanged, and TCP/UDP 17654 was free. The sanitized record is
 `scripts/check-public-join-indexer-page-evidence.sh`. It carries no URL,
 full hash, host body, seed, address, or key; it is not an advertisement
 and not a support-inventory entry.
+
+## Gateway-boundary observation on 2026-12-23
+
+One bounded public-trial window (`run-indexer-627`, identity `2ec1012d`,
+unchanged committed trial file with an uncommitted overlay and the
+outside-git seed) opened the Plan 589 gate at 16:37:09Z with TCP/UDP 17654
+forwarded. Across the window's trial sends, the bounded
+gateway-boundary probe recorded 8 attempts on 8 lease gateway prefixes:
+six had no validated gateway RouterInfo in the local store
+(`gateway_router_info_missing`), and two (`f0beb2e9`, `f82a0981`) requested
+one bounded dial, established an NTCP2 link, had the canonical
+`TunnelGateway` envelope accepted locally and reached the 60-second
+reply deadline with no inbound SYN-ACK. Six prefixes classify (a), the
+aggregate snapshot classifies (c) `no_inbound_syn_ack`, and no prefix
+recorded (b) or the positive `remote_obep_leg` row. All 25 in-budget
+trial Streaming sends were on `ntcp2` (1 refused with `NoActiveSession`)
+and `page_retrieved=0`: the `i2p-projekt.i2p` page SYN on `ntcp2` at
+16:37:10Z received no SYN-ACK before its deadline, and the `notbob.i2p`
+page SYN at 16:40:10Z received its SYN-ACK at 16:40:40Z but the fetch
+was cancelled at shutdown. Shutdown was clean at 16:55:18Z with
+`integration_store_count=303`, the identity mtime was unchanged, and
+TCP/UDP 17654 was free. The sanitized record is
+`ntcp2-gateway-boundary-2026-12-23.txt`, accepted by
+`scripts/check-public-join-gateway-boundary-evidence.sh`. It carries no
+URL, full hash, host body, seed, address, or key; it is not an
+advertisement and not a support-inventory entry.

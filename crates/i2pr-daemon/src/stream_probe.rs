@@ -8,6 +8,7 @@ use i2pr_client::streaming::manager::{RemoteDestination, StreamingManager};
 use i2pr_netdb::DestinationHash;
 use i2pr_service_tunnels::DestinationRef;
 
+use crate::gateway_boundary::TrialStage;
 use crate::ntcp2_inbound_log;
 
 /// Fixed ASCII probe payload for public streaming evidence runs.
@@ -133,6 +134,9 @@ pub(crate) trait StreamProbeTunnelDelivery {
     fn take_streaming_tunnel_loss(&mut self, _connection_id: ConnectionId) -> Option<u32> {
         None
     }
+
+    /// Records one typed stage of the unchanged trial path.
+    fn note_trial_stage(&mut self, _stage: TrialStage) {}
 }
 
 pub(crate) const fn normalize_stream_transport(transport: &str) -> &str {

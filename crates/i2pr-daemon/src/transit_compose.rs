@@ -2903,7 +2903,7 @@ fn wrap_tunnel_data_envelope(
 /// `TunnelGateway` envelope addressed to the supplied tunnel id.
 /// `nested` must be a complete encoded standard I2NP message; it is
 /// decoded exactly once here to construct the typed gateway body.
-fn wrap_tunnel_gateway_envelope(
+pub(crate) fn wrap_tunnel_gateway_envelope(
     tunnel_id: TunnelId,
     nested: &[u8],
     message_id: u32,

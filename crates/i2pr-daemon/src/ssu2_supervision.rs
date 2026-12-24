@@ -819,7 +819,17 @@ impl NormalSsu2Owner {
 
     pub(crate) async fn shutdown(self) {
         match self {
-            Self::Router(owner) => owner.handle.shutdown(),
+            Self::Router(owner) => {
+                // The probe and page tasks are joined before the snapshot,
+                // so a late advance cannot add a counter after it.
+                let _ = owner.children.shutdown().await;
+                if let Some(trial) = owner.trial.as_ref() {
+                    let mut runner = trial.lock().await;
+                    runner.finalize_gateway_probe_on_shutdown();
+                    runner.log_gateway_boundary_snapshot();
+                }
+                owner.handle.shutdown();
+            }
             Self::Groups(product) => {
                 let _ = (*product).shutdown().await;
             }

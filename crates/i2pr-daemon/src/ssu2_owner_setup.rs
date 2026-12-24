@@ -294,6 +294,9 @@ pub(crate) async fn build_normal_ssu2_owner(
                     addressbook: addressbook.shared(),
                     addressbook_manager: Arc::clone(addressbook),
                     indexer_subscriptions: addressbook.startup_subscriptions(),
+                    gateway_boundary: std::sync::Arc::new(
+                        crate::gateway_boundary::GatewayBoundaryCounters::new(),
+                    ),
                 },
             ) {
                 Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),
