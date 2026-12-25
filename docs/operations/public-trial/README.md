@@ -336,3 +336,26 @@ result. All 44 admitted trial Streaming sends were on `ntcp2` (0 refused, 0
 `scripts/check-public-join-return-path-boundary-evidence.sh`. It carries no
 URL, full hash, host body, seed, address, or key; it is not an advertisement
 and not a support-inventory entry.
+
+## Page-retrieval and echo observation on 2026-12-25
+
+One bounded public-trial window (`run-indexer-629`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as window 628 and
+the outside-git seed) opened the Plan 589 gate at 06:19:54Z with TCP/UDP 17654
+forwarded. It recorded 0 panic lines after the inbound ECIES ratchet key-trim
+fix, 150 authenticated and 150 accepted inbound streaming packets, 60 of 60
+admitted trial Streaming sends on `ntcp2` (0 refused, 0 `ssu2`), and the
+`notbob` page retrieved at 06:23:21Z (`http_status=200`, `body_bytes=261936`,
+`entries=486`, first hop `ntcp2`). The one bounded own-inbound-tunnel echo
+attempt returned (`echo_inbound_received=1`, terminal class
+`inbound_received`). The `i2p-projekt` page fetch still reached its deadline
+with `syn_ack_seen=false` and 0 inbound arrivals; 8 gateway probe attempts
+included 6 `gateway_router_info_missing`, one accepted delivery
+(`5a1e4c1b`) that reached its reply deadline, and one dial (`29e18529`) that
+reached its dial deadline. The return-path oracle records
+`no-inbound-with-own-return-path-proven` with `oracle_positive=false`.
+Shutdown was clean at 06:37:29Z with `integration_store_count=222`, the
+identity mtime unchanged, the committed trial md5 unchanged, and TCP/UDP 17654
+free. This is one bounded observation, not full router capability and not an
+advertisement; no separate evidence file or new checker was added (the
+sanitized facts are recorded in `plans/closure/network-participation/626-status.md`).

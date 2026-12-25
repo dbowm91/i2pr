@@ -44,6 +44,11 @@ pub const MAX_PENDING_NEW_SESSIONS: usize = 64;
 /// Hard ceiling on the number of retained session-tag look-ahead
 /// entries per inbound session window.
 pub const MAX_TAG_LOOK_AHEAD: usize = 32;
+/// Maximum distance behind the highest opened tag index for which an
+/// inbound window retains late/out-of-order tags and their symmetric
+/// keys. The pinned i2pd 2.61.0 ratchet trims behind with the same
+/// 800-index bound (`ECIESX25519_MAX_NUM_GENERATED_TAGS`).
+const INBOUND_TAG_TRIM_BEHIND: u32 = 800;
 /// Hard ceiling on the maximum retained session lifetime in seconds.
 pub const MAX_SESSION_IDLE_SECONDS: u32 = 1800;
 /// Default retained-session lifetime in seconds.
@@ -223,6 +228,7 @@ struct InboundTagWindow {
     tag_set: EciesTagSet,
     entries: BTreeMap<[u8; SESSION_TAG_LENGTH], u32>,
     capacity: usize,
+    highest_opened: u32,
 }
 
 impl InboundTagWindow {
@@ -231,6 +237,7 @@ impl InboundTagWindow {
             tag_set,
             entries: BTreeMap::new(),
             capacity,
+            highest_opened: 0,
         };
         window.refill()?;
         Ok(window)
@@ -255,6 +262,27 @@ impl InboundTagWindow {
             // panics; subsequent traffic fails authentication typed.
         }
         Some(index)
+    }
+
+    /// Bounds retained keys after an open: tags more than the
+    /// trim-behind distance below the highest opened index expire,
+    /// then every key below the oldest still-retained tag is dropped.
+    /// A tag whose key was already trimmed can no longer be presented
+    /// by the window; direct primitive opens fail with a typed error.
+    fn trim_after_open(&mut self, index: u32) {
+        self.highest_opened = self.highest_opened.max(index);
+        let watermark = self.highest_opened.saturating_sub(INBOUND_TAG_TRIM_BEHIND);
+        if watermark > 0 {
+            self.entries
+                .retain(|_, entry_index| *entry_index >= watermark);
+        }
+        let trim_below = self
+            .entries
+            .values()
+            .min()
+            .copied()
+            .unwrap_or_else(|| self.tag_set.issued_entries());
+        self.tag_set.trim_keys_below(trim_below);
     }
 }
 
@@ -941,7 +969,9 @@ impl EciesSessionManager {
     ) -> Result<AcceptedExistingSession, EciesSessionError> {
         for (remote_key, session) in self.sessions.iter_mut() {
             if let Some(index) = session.inbound.consume(&message.tag) {
-                let payload = open_existing_session(&mut session.inbound.tag_set, index, message)?;
+                let opened = open_existing_session(&mut session.inbound.tag_set, index, message);
+                session.inbound.trim_after_open(index);
+                let payload = opened?;
                 return Ok(AcceptedExistingSession {
                     payload,
                     remote_static_public: *remote_key.public(),

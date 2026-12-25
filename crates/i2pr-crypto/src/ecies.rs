@@ -177,6 +177,15 @@ pub enum EciesError {
         /// Retention ceiling.
         maximum: usize,
     },
+    /// The requested tag-set symmetric key index was already trimmed
+    /// from the retained window.
+    #[error("ECIES tag set symmetric key index {index} was trimmed below retained base {base}")]
+    TagSetIndexTrimmed {
+        /// Requested index.
+        index: u32,
+        /// Lowest symmetric key index still retained.
+        base: u32,
+    },
     /// The HKDF helper returned an error (impossible at the
     /// configured limits).
     #[error("ECIES HKDF derivation failed: {0}")]
@@ -886,7 +895,17 @@ impl EciesTagSet {
                 maximum: MAX_TAG_SET_INDEX as usize,
             });
         }
-        while self.symm_keys_base + self.symm_keys.len() as u32 <= index {
+        if index < self.symm_keys_base {
+            return Err(EciesError::TagSetIndexTrimmed {
+                index,
+                base: self.symm_keys_base,
+            });
+        }
+        loop {
+            let retained_end = u64::from(self.symm_keys_base) + self.symm_keys.len() as u64;
+            if retained_end > u64::from(index) {
+                break;
+            }
             if self.symm_keys.len() >= MAX_TAG_SET_RETAINED_KEYS {
                 return Err(EciesError::TagSetIndexBeyondCeiling {
                     index: u64::from(index),
@@ -1678,9 +1697,12 @@ pub fn seal_existing_session(
 /// Decrypts one Existing Session message against the supplied
 /// direction at the tag-window index the caller resolved.
 ///
-/// The caller (session manager) owns tag lookup and replay
-/// suppression; this function re-verifies the tag binding through
-/// the AEAD associated data.
+/// The caller (session manager) owns tag lookup, replay suppression,
+/// and symmetric-key retention; this function re-verifies the tag
+/// binding through the AEAD associated data and does not trim keys,
+/// so out-of-order tags the caller still retains stay decryptable.
+/// A key index below the retained base returns the typed
+/// `EciesError::TagSetIndexTrimmed` error.
 pub fn open_existing_session(
     tag_set: &mut EciesTagSet,
     index: u32,
@@ -1699,7 +1721,6 @@ pub fn open_existing_session(
         &message.encrypted_payload_section,
         &message.tag,
     )?;
-    tag_set.trim_keys_below(index.saturating_sub(1));
     Ok(payload)
 }
 
@@ -1921,6 +1942,22 @@ mod tests {
 
     fn vector_rng() -> ChaCha8Rng {
         ChaCha8Rng::seed_from_u64(0x126)
+    }
+
+    #[test]
+    fn symm_key_below_trimmed_base_returns_typed_error() {
+        let root = [0x35_u8; HKDF_OUTPUT_LEN];
+        let k = [0x45_u8; HKDF_OUTPUT_LEN];
+        let mut tag_set = EciesTagSet::dh_initialize(&root, &k).expect("tag set");
+        tag_set.begin_tag_ratchet().expect("ratchet");
+        let _key3: [u8; HKDF_OUTPUT_LEN] = *tag_set.symm_key(3).expect("k3");
+        tag_set.trim_keys_below(2);
+        assert_eq!(
+            tag_set.symm_key(1),
+            Err(EciesError::TagSetIndexTrimmed { index: 1, base: 2 })
+        );
+        assert!(tag_set.symm_key(2).is_ok());
+        assert!(tag_set.symm_key(3).is_ok());
     }
 
     #[test]
