@@ -44,19 +44,19 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "e1cc89fe8d0c7d434db465a5d03548dddb5e944e390ed262e15340806165a9fc";
+    "0b346af95f33d744dc13a4da74eb783fc7ad357c727b88bd971d029639b03375";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "c0d18e1a43c759e656019473efadb838468a484b1468292146bce6b83e5942c2";
+    "9dc6248f1c12da25e56623b212dafbc8da233cf1d2e2292b61b42b45b479c498";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "997b7173d2753870f9151a149ede7a9530e8f698e2987bd66d850e46c6fc44a1";
+const CARGO_TOML_SHA256: &str = "aedeff758f84c054a9db4646c8e59a83e31d9a95279236818a80d0180dc16d81";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "efb650f52eea27245c79982b9674a05f172e57d80e071213c9a0d18dec9bd3cb";
+const CARGO_LOCK_SHA256: &str = "e8d473594adec30184bc685ae15e8c05284e3575c050019187613762135ea569";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")

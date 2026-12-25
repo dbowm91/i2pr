@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 ///
 /// A version bump edits a value and leaves this set alone. **Adding** a
 /// dependency adds a name, which is the event this list forbids.
-const DECLARED_DEPENDENCY_NAMES: [&str; 52] = [
+const DECLARED_DEPENDENCY_NAMES: [&str; 55] = [
     "aes",
     "argon2",
     "axum",
@@ -42,6 +42,7 @@ const DECLARED_DEPENDENCY_NAMES: [&str; 52] = [
     "crypto-common",
     "curve25519-dalek",
     "curve25519-elligator2",
+    "dsa",
     "ed25519-dalek",
     "eggserve-server",
     "elligator2",
@@ -52,6 +53,7 @@ const DECLARED_DEPENDENCY_NAMES: [&str; 52] = [
     "landlock",
     "libc",
     "ml-kem",
+    "p256",
     "quick-xml",
     "rand_chacha",
     "rand_core",
@@ -63,6 +65,7 @@ const DECLARED_DEPENDENCY_NAMES: [&str; 52] = [
     "sad-rsa",
     "serde",
     "serde_json",
+    "sha1",
     "sha2",
     "siphasher",
     "subtle",

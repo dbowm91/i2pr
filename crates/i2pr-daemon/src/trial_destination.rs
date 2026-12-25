@@ -26,8 +26,8 @@ use i2pr_netdb::{
     tunnel_peer_eligibility,
 };
 use i2pr_proto::{
-    DatabaseStoreData, DatabaseStoreMessage, Hash, I2npBody, I2npMessage, LeaseSet2,
-    MAX_I2NP_PAYLOAD_SIZE,
+    DatabaseStoreData, DatabaseStoreMessage, Hash, I2npBody, I2npMessage, Lease2, LeaseSet2,
+    MAX_I2NP_PAYLOAD_SIZE, MAX_LEASES,
 };
 use i2pr_runtime::{CancellationToken, ChildScope};
 use i2pr_storage::ServiceDestinationStore;
@@ -62,7 +62,7 @@ use crate::netdb_participation::PeerParticipationHandle;
 use crate::peer_reconcile::{PeerReconcile, PeerReconcileError};
 use crate::return_path_boundary::{
     EchoCounter, MAX_PROBE_REPLY_WAITS, ProbeReplyTerminal, RETURN_PATH_REPLY_WAIT_MS,
-    ReplyWaitBaseline, ReturnPathBoundaryCounters, prefix_of_bytes,
+    ReplyWaitBaseline, ReturnPathBoundaryCounters, prefix_label, prefix_of_bytes,
 };
 use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryRequest, RouterDeliveryService, RouterDeliveryTransport,
@@ -1045,6 +1045,7 @@ impl TrialDestinationRunner {
                     tracing::info!(store_type, "recovered database store");
                 }
                 log_recovered_lease_set2_keys(&envelope);
+                self.log_recovered_lease_gateways(&envelope, now_secs);
                 let key = database_store_destination(&envelope);
                 if classic_leaseset_completes_probe(
                     store_type,
@@ -1106,6 +1107,46 @@ impl TrialDestinationRunner {
                 self.handle_recovered_garlic(&bytes);
             }
             _ => {}
+        }
+    }
+
+    /// Logs the recovered LeaseSet2 lease gateways with local bootstrap
+    /// validated-store presence only. No remote state or reachability is
+    /// inferred.
+    fn log_recovered_lease_gateways(&self, envelope: &I2npMessage, now_seconds: u32) {
+        let I2npBody::DatabaseStore(message) = envelope.body() else {
+            return;
+        };
+        let DatabaseStoreData::LeaseSet2(lease_set) = &message.data else {
+            return;
+        };
+        let destination_prefix = lease_set
+            .key_hash()
+            .map(|hash| prefix_label(prefix_of_bytes(hash.as_bytes())))
+            .unwrap_or_else(|_| "unattributed".to_owned());
+        let observation = observe_lease_gateways(lease_set.leases(), now_seconds, |gateway| {
+            let gateway = RouterHash::from_bytes(*gateway.as_bytes());
+            self.peer_reconcile.validated_record(&gateway).is_some()
+        });
+        tracing::info!(
+            destination_prefix = %destination_prefix,
+            lease_count = observation.lease_count,
+            expired_lease_count = observation.expired_lease_count,
+            unexpired_lease_count = observation.unexpired_lease_count,
+            router_info_present_count = observation.router_info_present_count,
+            minimum_remaining_seconds = observation.minimum_remaining_seconds,
+            "recovered leaseset2 lease gateways"
+        );
+        for lease in &observation.leases {
+            tracing::info!(
+                destination_prefix = %destination_prefix,
+                lease_index = lease.lease_index,
+                gateway_prefix = %prefix_label(lease.gateway_prefix),
+                router_info_present = lease.router_info_present,
+                lease_expired = lease.lease_expired,
+                remaining_seconds = lease.remaining_seconds,
+                "recovered leaseset2 lease gateway"
+            );
         }
     }
 
@@ -1648,6 +1689,11 @@ impl TrialDestinationRunner {
             if !self.gateway_boundary.begin_attempt(&sample.gateway) {
                 continue;
             }
+            tracing::info!(
+                gateway_prefix = %prefix_label(prefix_of_bytes(sample.gateway.as_bytes())),
+                destination_prefix = %prefix_label(prefix_of_bytes(sample.destination.as_bytes())),
+                "gateway boundary probe sample"
+            );
             let Some(record) = self.peer_reconcile.validated_record(&sample.gateway) else {
                 self.note_gateway_probe_terminal(
                     &sample.gateway,
@@ -2257,6 +2303,9 @@ impl TrialProbeDelivery {
                             gateway_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
                                 plan.selected_lease.gateway_router_hash.as_bytes()
                             ),
+                            destination_prefix = %prefix_label(prefix_of_bytes(
+                                plan.selected_lease.destination_hash.as_bytes()
+                            )),
                             tunnel_id = plan.selected_lease.tunnel_id,
                             send_kind = ?request.kind,
                             sequence = request.sequence,
@@ -2451,6 +2500,75 @@ fn recovered_store_type(envelope: &I2npMessage) -> Option<&'static str> {
         DatabaseStoreData::EncryptedLeaseSet(_) => "encryptedleaseset",
         DatabaseStoreData::Deferred { .. } => "deferred",
     })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LeaseGatewayObservation {
+    lease_index: usize,
+    gateway_prefix: [u8; 4],
+    router_info_present: bool,
+    lease_expired: bool,
+    remaining_seconds: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LeaseGatewaySummary {
+    lease_count: usize,
+    expired_lease_count: usize,
+    unexpired_lease_count: usize,
+    router_info_present_count: usize,
+    minimum_remaining_seconds: u32,
+    leases: Vec<LeaseGatewayObservation>,
+}
+
+/// Describes up to `MAX_LEASES` recovered lease gateways against the
+/// local clock. `router_info_present` is supplied by the caller and is
+/// only reported, never inferred.
+fn observe_lease_gateways(
+    leases: &[Lease2],
+    now_seconds: u32,
+    mut router_info_present: impl FnMut(&Hash) -> bool,
+) -> LeaseGatewaySummary {
+    let mut observations = Vec::new();
+    let mut expired_lease_count = 0usize;
+    let mut unexpired_lease_count = 0usize;
+    let mut router_info_present_count = 0usize;
+    let mut minimum_remaining_seconds = u32::MAX;
+    for (lease_index, lease) in leases.iter().take(MAX_LEASES).enumerate() {
+        let gateway = lease.tunnel_gateway();
+        let end_seconds = lease.end_date().as_seconds();
+        let lease_expired = now_seconds >= end_seconds;
+        let remaining_seconds = end_seconds.saturating_sub(now_seconds);
+        let present = router_info_present(&gateway);
+        if lease_expired {
+            expired_lease_count += 1;
+        } else {
+            unexpired_lease_count += 1;
+        }
+        if present {
+            router_info_present_count += 1;
+        }
+        minimum_remaining_seconds = minimum_remaining_seconds.min(remaining_seconds);
+        observations.push(LeaseGatewayObservation {
+            lease_index,
+            gateway_prefix: prefix_of_bytes(gateway.as_bytes()),
+            router_info_present: present,
+            lease_expired,
+            remaining_seconds,
+        });
+    }
+    LeaseGatewaySummary {
+        lease_count: observations.len(),
+        expired_lease_count,
+        unexpired_lease_count,
+        router_info_present_count,
+        minimum_remaining_seconds: if observations.is_empty() {
+            0
+        } else {
+            minimum_remaining_seconds
+        },
+        leases: observations,
+    }
 }
 
 /// Logs the encryption-key list of a recovered LeaseSet2 so a live
@@ -2913,18 +3031,19 @@ mod tests {
         GatewayBoundaryOutcome, GatewayBoundarySubReason, GatewayRejectionLabel, TrialStage,
         classify_gateway_boundary, classify_gateway_boundary_counts,
     };
+    use crate::return_path_boundary::prefix_label;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_netdb::{
         CONTROLLED_ROUTER_VERSION, LookupPolicy, RouterHash, RouterInfoStoreConfig,
         ValidatedRouterInfo, ValidationContext,
     };
-    use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
+    use i2pr_proto::{Date, Date32, Hash, Lease2, MAX_LEASES, Mapping, RouterAddress};
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
 
     use super::{
         BuildDirection, GatewayProbeSample, RouterDeliveryService, TrialDestinationRunner,
-        TrialDestinationSpec,
+        TrialDestinationSpec, observe_lease_gateways,
     };
 
     fn trial_coordinator() -> DestinationTunnelCoordinator {
@@ -3190,6 +3309,82 @@ mod tests {
         let needle = format!("Local{}", "ZeroHop");
         assert!(!include_str!("trial_destination.rs").contains(&needle));
         assert!(!include_str!("gateway_boundary.rs").contains(&needle));
+    }
+
+    #[test]
+    fn lease_gateway_observation_reports_expiry_remaining_and_presence() {
+        let now = 1_000_u32;
+        let present_gateway = Hash::from_bytes([0x22; 32]);
+        let leases = vec![
+            Lease2::new(
+                Hash::from_bytes([0x11; 32]),
+                1,
+                Date32::from_seconds(now - 1),
+            ),
+            Lease2::new(present_gateway, 2, Date32::from_seconds(now)),
+            Lease2::new(
+                Hash::from_bytes([0x33; 32]),
+                3,
+                Date32::from_seconds(now + 1),
+            ),
+            Lease2::new(
+                Hash::from_bytes([0x44; 32]),
+                4,
+                Date32::from_seconds(now + 90),
+            ),
+        ];
+        let summary = observe_lease_gateways(&leases, now, |gateway| *gateway == present_gateway);
+        assert_eq!(summary.lease_count, 4);
+        assert_eq!(summary.expired_lease_count, 2);
+        assert_eq!(summary.unexpired_lease_count, 2);
+        assert_eq!(summary.router_info_present_count, 1);
+        assert_eq!(summary.minimum_remaining_seconds, 0);
+        assert_eq!(summary.leases.len(), 4);
+        assert_eq!(summary.leases[0].lease_index, 0);
+        assert_eq!(summary.leases[0].gateway_prefix, [0x11; 4]);
+        assert!(summary.leases[0].lease_expired);
+        assert_eq!(summary.leases[0].remaining_seconds, 0);
+        assert!(!summary.leases[0].router_info_present);
+        assert_eq!(summary.leases[1].gateway_prefix, [0x22; 4]);
+        assert!(summary.leases[1].lease_expired);
+        assert_eq!(summary.leases[1].remaining_seconds, 0);
+        assert!(summary.leases[1].router_info_present);
+        assert!(!summary.leases[2].lease_expired);
+        assert_eq!(summary.leases[2].remaining_seconds, 1);
+        assert!(!summary.leases[2].router_info_present);
+        assert_eq!(prefix_label(summary.leases[2].gateway_prefix), "33333333");
+        assert_eq!(summary.leases[3].remaining_seconds, 90);
+    }
+
+    #[test]
+    fn lease_gateway_observation_is_bounded_and_handles_empty() {
+        let empty = observe_lease_gateways(&[], 1_000, |_| true);
+        assert_eq!(empty.lease_count, 0);
+        assert_eq!(empty.expired_lease_count, 0);
+        assert_eq!(empty.unexpired_lease_count, 0);
+        assert_eq!(empty.router_info_present_count, 0);
+        assert_eq!(empty.minimum_remaining_seconds, 0);
+        assert!(empty.leases.is_empty());
+
+        let leases: Vec<Lease2> = (0..=MAX_LEASES)
+            .map(|index| {
+                Lease2::new(
+                    Hash::from_bytes([u8::try_from(index).expect("bounded index"); 32]),
+                    u32::try_from(index).expect("bounded index"),
+                    Date32::from_seconds(1_050),
+                )
+            })
+            .collect();
+        let summary = observe_lease_gateways(&leases, 1_000, |_| false);
+        assert_eq!(summary.lease_count, MAX_LEASES);
+        assert_eq!(summary.leases.len(), MAX_LEASES);
+        assert_eq!(summary.unexpired_lease_count, MAX_LEASES);
+        assert_eq!(summary.minimum_remaining_seconds, 50);
+        assert_eq!(summary.leases[MAX_LEASES - 1].lease_index, MAX_LEASES - 1);
+        assert_eq!(
+            summary.leases[MAX_LEASES - 1].gateway_prefix,
+            [u8::try_from(MAX_LEASES - 1).expect("bounded prefix"); 4]
+        );
     }
 
     #[tokio::test]

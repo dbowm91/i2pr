@@ -654,6 +654,7 @@ impl ReturnPathStageCounts {
 pub(crate) struct ReplyWaitBaseline {
     prefix: [u8; 4],
     destination_synack_seen: u64,
+    destination_reported_synack_observed: u64,
     global_synack_seen: u64,
     destination_inbound_arrivals: u64,
     destination_rejected: GarlicRejectionCounts,
@@ -1082,6 +1083,7 @@ impl ReturnPathBoundarySnapshot {
 struct DestinationState {
     stages: ReturnPathStageCounts,
     inbound_arrivals: u64,
+    reported_synack_observed: u64,
     rejected: GarlicRejectionCounts,
 }
 
@@ -1240,6 +1242,9 @@ impl ReturnPathBoundaryCounters {
                 return;
             };
             destination.inbound_arrivals = destination.inbound_arrivals.saturating_add(1);
+            destination.reported_synack_observed = destination
+                .reported_synack_observed
+                .saturating_add(u64::try_from(report.synack_observed).unwrap_or(u64::MAX));
             if let Some(rejection) = &report.garlic_rejection {
                 destination
                     .rejected
@@ -1318,10 +1323,16 @@ impl ReturnPathBoundaryCounters {
         }
         state.probe_reply.probe_reply_wait_starts =
             state.probe_reply.probe_reply_wait_starts.saturating_add(1);
-        let (destination_synack_seen, destination_inbound_arrivals, destination_rejected) = {
+        let (
+            destination_synack_seen,
+            destination_reported_synack_observed,
+            destination_inbound_arrivals,
+            destination_rejected,
+        ) = {
             let destination = state.destinations.get(&prefix).cloned().unwrap_or_default();
             (
                 destination.stages.syn_ack_seen,
+                destination.reported_synack_observed,
                 destination.inbound_arrivals,
                 destination.rejected,
             )
@@ -1335,6 +1346,7 @@ impl ReturnPathBoundaryCounters {
         Some(ReplyWaitBaseline {
             prefix,
             destination_synack_seen,
+            destination_reported_synack_observed,
             global_synack_seen: state.trial_stages.syn_ack_seen,
             destination_inbound_arrivals,
             destination_rejected,
@@ -1352,6 +1364,8 @@ impl ReturnPathBoundaryCounters {
             .get(&baseline.prefix)
             .is_some_and(|destination| {
                 destination.stages.syn_ack_seen > baseline.destination_synack_seen
+                    || destination.reported_synack_observed
+                        > baseline.destination_reported_synack_observed
             })
     }
 
@@ -1365,7 +1379,12 @@ impl ReturnPathBoundaryCounters {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        let (destination_synack_seen, destination_inbound_arrivals, destination_rejected) = {
+        let (
+            destination_synack_seen,
+            destination_reported_synack_observed,
+            destination_inbound_arrivals,
+            destination_rejected,
+        ) = {
             let destination = state
                 .destinations
                 .get(&baseline.prefix)
@@ -1373,17 +1392,21 @@ impl ReturnPathBoundaryCounters {
                 .unwrap_or_default();
             (
                 destination.stages.syn_ack_seen,
+                destination.reported_synack_observed,
                 destination.inbound_arrivals,
                 destination.rejected,
             )
         };
-        let dest_new_synack =
+        let dest_stage_new_synack =
             destination_synack_seen.saturating_sub(baseline.destination_synack_seen);
+        let dest_report_new_synack = destination_reported_synack_observed
+            .saturating_sub(baseline.destination_reported_synack_observed);
+        let dest_new_synack = dest_stage_new_synack.max(dest_report_new_synack);
         let global_new_synack = state
             .trial_stages
             .syn_ack_seen
             .saturating_sub(baseline.global_synack_seen);
-        let other_new_synack = global_new_synack.saturating_sub(dest_new_synack);
+        let other_new_synack = global_new_synack.saturating_sub(dest_stage_new_synack);
         state.probe_reply.probe_reply_same_destination_synack_seen = state
             .probe_reply
             .probe_reply_same_destination_synack_seen
@@ -1989,6 +2012,19 @@ mod tests {
             .expect("reply baseline")
     }
 
+    fn synack_only_report(synack_observed: usize) -> RouterInboundDispatchReport {
+        RouterInboundDispatchReport {
+            garlic_authenticated: true,
+            garlic_rejection: None,
+            payloads_dequeued: 0,
+            streaming_packets_accepted: 0,
+            streaming_rejected: 0,
+            synack_observed,
+            synack_accepted: 0,
+            datagrams_accepted: 0,
+        }
+    }
+
     #[test]
     fn probe_reply_attribution_requires_new_same_destination_synack() {
         let counters = ReturnPathBoundaryCounters::new();
@@ -2083,6 +2119,104 @@ mod tests {
                 .count(GarlicRejectionClass::EciesAuthentication),
             1
         );
+    }
+
+    #[test]
+    fn probe_reply_report_observed_synack_after_acceptance_proves() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        let baseline = accepted_valid_probe(&counters);
+        counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+        assert!(counters.reply_wait_synack_new(&baseline));
+        counters.finish_probe_reply_wait(&baseline, ProbeReplyTerminal::Proven);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_proven, 1);
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored,
+            0
+        );
+    }
+
+    #[test]
+    fn probe_reply_ignores_pre_delivery_report_synack() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+        let baseline = accepted_valid_probe(&counters);
+        assert!(!counters.reply_wait_synack_new(&baseline));
+        counters.finish_probe_reply_wait(&baseline, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
+    }
+
+    #[test]
+    fn probe_reply_ignores_other_destination_report_synack() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let other = destination_prefix(0x43);
+        let baseline = accepted_valid_probe(&counters);
+        counters.note_garlic_dispatch_report(other, &synack_only_report(1));
+        assert!(!counters.reply_wait_synack_new(&baseline));
+        counters.finish_probe_reply_wait(&baseline, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored,
+            0
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
+    }
+
+    #[test]
+    fn probe_reply_counts_stage_and_report_for_same_synack_once() {
+        for report_first in [true, false] {
+            let counters = ReturnPathBoundaryCounters::new();
+            let prefix = destination_prefix(0x41);
+            let baseline = accepted_valid_probe(&counters);
+            if report_first {
+                counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+                counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+            } else {
+                counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+                counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+            }
+            assert!(counters.reply_wait_synack_new(&baseline));
+            counters.finish_probe_reply_wait(&baseline, ProbeReplyTerminal::Proven);
+            let snapshot = counters.snapshot();
+            assert_eq!(
+                snapshot
+                    .probe_reply
+                    .probe_reply_same_destination_synack_seen,
+                1
+            );
+            assert_eq!(
+                snapshot
+                    .probe_reply
+                    .probe_reply_other_destination_synack_ignored,
+                0
+            );
+            assert_eq!(snapshot.probe_reply.probe_reply_proven, 1);
+        }
     }
 
     #[test]

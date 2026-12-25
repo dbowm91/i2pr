@@ -359,3 +359,34 @@ identity mtime unchanged, the committed trial md5 unchanged, and TCP/UDP 17654
 free. This is one bounded observation, not full router capability and not an
 advertisement; no separate evidence file or new checker was added (the
 sanitized facts are recorded in `plans/closure/network-participation/626-status.md`).
+
+## Lease-gateway observation and reply-wait window on 2026-12-25
+
+One bounded public-trial window (`run-indexer-630`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as windows 628
+and 629 and the outside-git seed) opened the Plan 589 gate at 16:20:03Z with
+TCP/UDP 17654 forwarded. Three recovered LeaseSet2 stores produced three
+gateway summaries and nine per-lease rows: the own trial lease gateway
+`de8e5689` was present in the local bootstrap validated RouterInfo store,
+while all eight remote lease gateways used by the two trial destinations
+(`42795e81`, `56d13a8d`, `aa6bff28` for `a0ce38ce`; `ee851d91`, `00d0affd`,
+`68a8024e`, `eea26dd4`, `0bb9f2f1` for `6e27989e`) had
+`router_info_present=false`. All 57 admitted trial Streaming sends and all
+eight gateway-probe samples carried logged destination prefixes, all 57 sends
+were on `ntcp2` (0 refused), and all eight gateway probes ended
+`gateway_router_info_missing`. The `notbob` page was retrieved at 16:23:26Z
+(`http_status=200`, `body_bytes=173744`, `entries=322`, first hop `ntcp2`)
+through gateways whose local RouterInfo was absent, so local-store absence is
+not a reachability claim. The `i2p-projekt` page fetch reached its deadline
+with `syn_ack_seen=false` and 0 inbound arrivals. The one bounded
+own-inbound-tunnel echo attempt linked and had delivery accepted but ended
+`echo_reply_deadline_elapsed=1` (`echo_inbound_received=0`), unlike window
+629's returned echo. The window recorded 0 panic lines, 163 authenticated
+and accepted inbound streaming packets, 61 `ecies_authentication` garlic
+rejections, and the return-path oracle `no_ntcp2_link_router_info_missing`
+with `oracle_positive=false`. Shutdown was clean at 16:33:34Z with
+`integration_store_count=317`, identity mtime unchanged, committed trial md5
+unchanged and TCP/UDP 17654 free. This is one bounded observation, not full
+router capability and not an advertisement; no separate evidence file or new
+checker was added (the sanitized facts are recorded in
+`plans/closure/network-participation/627-status.md`).
