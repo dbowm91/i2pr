@@ -284,6 +284,7 @@ pub(crate) async fn build_normal_ssu2_owner(
                     service_id,
                     data_dir: data_dir.clone(),
                     bootstrap: live_bootstrap.clone(),
+                    discovery: discovery.clone(),
                     peer_profiles: Some(peer_profiles.clone()),
                     reconcile_period_ms,
                     exploratory_builds,

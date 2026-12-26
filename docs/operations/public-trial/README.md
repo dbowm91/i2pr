@@ -390,3 +390,37 @@ unchanged and TCP/UDP 17654 free. This is one bounded observation, not full
 router capability and not an advertisement; no separate evidence file or new
 checker was added (the sanitized facts are recorded in
 `plans/closure/network-participation/627-status.md`).
+
+## Lease-gateway RouterInfo resolution window on 2026-12-26
+
+One bounded public-trial window (`run-indexer-631`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as windows 628
+and 629 and the outside-git seed) opened the Plan 589 gate at 22:26:33Z with
+TCP/UDP 17654 forwarded. Six gateway-probe samples used six distinct gateway
+prefixes (the prefixes used by the 19 admitted trial Streaming sends). Each
+requested one bounded targeted RouterInfo lookup: 6 requested, 0 refused, 6
+resolved (attempt 1 each, 499–3891 ms), 0 wait-expired, with no
+`gateway_router_info_missing` terminal. Five of six probes established an
+NTCP2 link and had canonical `TunnelGateway` delivery accepted; one
+(`a50b9427`) reached its 30-second dial deadline without a link. All five
+accepted deliveries reached the 180-second probe reply wait with no
+same-destination inbound SYN-ACK (`probe_reply_proven=0`,
+`probe_reply_unproven_deadline=5`, `gateway_inbound_ack_seen=0`); two
+other-destination and three pre-delivery SYN-ACKs were ignored as designed.
+The gateway-boundary oracle records `no_inbound_syn_ack`. The `notbob` page
+was retrieved at 22:29:38Z (`http_status=200`, `body_bytes=24223`,
+`entries=45`, first hop `ntcp2`), and `i2p-projekt` reached its deadline with
+`syn_ack_seen=false` and 0 inbound arrivals. The own-inbound-tunnel echo
+returned (`echo_inbound_received=1`). The return-path oracle records
+`no-inbound-with-own-return-path-proven` with `oracle_positive=false`.
+Nineteen of 19 admitted trial Streaming sends were attributed and on
+`ntcp2` (0 refused); 3 gateway summaries and 11 per-lease rows recorded the
+own lease gateway present and all ten remote lease rows (nine unique remote
+gateway prefixes) `router_info_present=false` at ingest. The window recorded
+0 panic lines, 0 validation rejections, 27 authenticated and accepted inbound
+streaming packets and 0 garlic rejections. Shutdown was clean at 22:43:17Z
+with `integration_store_count=344`, identity mtime unchanged, committed trial
+md5 unchanged and TCP/UDP 17654 free. This is one bounded observation, not
+full router capability and not an advertisement; no separate evidence file or
+new checker was added (the sanitized facts are recorded in
+`plans/closure/network-participation/628-status.md`).

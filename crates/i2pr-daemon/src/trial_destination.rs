@@ -22,8 +22,8 @@ use i2pr_netdb::{
     DEFAULT_MAX_CANDIDATES_CONSIDERED, DEFAULT_MAX_SUGGESTED_HASHES,
     DEFAULT_PER_ATTEMPT_DEADLINE_MS, DEFAULT_SUGGESTED_HASH_LIMIT, DEFAULT_TOTAL_DEADLINE_MS,
     DestinationHash, LeaseSet2ValidationContext, LookupAction, LookupPolicy, RouterHash,
-    RouterInfoStoreConfig, ValidatedLeaseSet2, published_version_of, router_hash_from_destination,
-    tunnel_peer_eligibility,
+    RouterInfoStoreConfig, ValidatedLeaseSet2, ValidatedRouterInfo, published_version_of,
+    router_hash_from_destination, tunnel_peer_eligibility,
 };
 use i2pr_proto::{
     DatabaseStoreData, DatabaseStoreMessage, Hash, I2npBody, I2npMessage, Lease2, LeaseSet2,
@@ -58,7 +58,7 @@ use crate::gateway_boundary::{
     MAX_GATEWAY_PROBE_SAMPLES, TrialStage,
 };
 use crate::inbound_dispatch::{InboundDispatchOutcome, dispatch_inbound_tunnel_data};
-use crate::netdb_participation::PeerParticipationHandle;
+use crate::netdb_participation::{NetDbDiscoverySpine, PeerParticipationHandle};
 use crate::peer_reconcile::{PeerReconcile, PeerReconcileError};
 use crate::return_path_boundary::{
     EchoCounter, MAX_PROBE_REPLY_WAITS, ProbeReplyTerminal, RETURN_PATH_REPLY_WAIT_MS,
@@ -85,6 +85,16 @@ const TRIAL_LEASE_LIFETIME_SECONDS: u32 = 600;
 const MAX_PROBE_GARLIC: usize = 8;
 const MAX_SKIPPED_BUILD_PEERS: usize = 8;
 const BUILD_RETRY_DELAY_MS: u64 = 2_000;
+/// Bounded wait for one requested gateway RouterInfo lookup.
+///
+/// The lookup policy's total deadline is 5 s and the transport owner drives
+/// the spine once a second, so the wait adds cadence and scheduling margin.
+const GATEWAY_ROUTERINFO_WAIT_MS: u64 = 12_000;
+/// Retry cadence while the bounded requested-resolution queue refuses the
+/// gateway.
+const GATEWAY_ROUTERINFO_RETRY_MS: u64 = 2_000;
+/// Maximum request calls for one gateway-probe attempt.
+const MAX_GATEWAY_ROUTERINFO_REQUESTS: u8 = 3;
 /// Bounded wait for one requested build-peer dial before rotating
 /// to the next validated candidate.
 const DIAL_WAIT_TIMEOUT_MS: u64 = 30_000;
@@ -130,6 +140,14 @@ struct GatewayProbeHandle {
     link_deadline_ms: u64,
 }
 
+/// One begun probe attempt waiting for its gateway's validated RouterInfo.
+struct GatewayRouterInfoWait {
+    sample: GatewayProbeSample,
+    deadline_ms: u64,
+    next_request_ms: u64,
+    requests: u8,
+}
+
 struct GatewayReplyWait {
     gateway: RouterHash,
     baseline: ReplyWaitBaseline,
@@ -169,6 +187,7 @@ pub(crate) struct TrialDestinationSpec {
     pub service_id: String,
     pub data_dir: PathBuf,
     pub bootstrap: Option<Arc<StdMutex<Bootstrap>>>,
+    pub discovery: Option<Arc<NetDbDiscoverySpine>>,
     pub peer_profiles: Option<PeerParticipationHandle>,
     pub reconcile_period_ms: u64,
     pub exploratory_builds: bool,
@@ -207,6 +226,7 @@ pub(crate) struct TrialDestinationRunner {
     identity: Arc<DestinationIdentity>,
     destination_hash: DestinationHash,
     destination_coordinator: Arc<Mutex<DestinationTunnelCoordinator>>,
+    discovery: Option<Arc<NetDbDiscoverySpine>>,
     build_coordinator: ExploratoryBuildCoordinator,
     peer_reconcile: PeerReconcile,
     local_router_hash: Hash,
@@ -252,6 +272,7 @@ pub(crate) struct TrialDestinationRunner {
     probe_garlic: Vec<Vec<u8>>,
     gateway_boundary: Arc<GatewayBoundaryCounters>,
     gateway_probe: Option<GatewayProbeHandle>,
+    gateway_routerinfo_wait: Option<GatewayRouterInfoWait>,
     gateway_probe_queue: VecDeque<GatewayProbeSample>,
     gateway_probe_next_message_id: u32,
     return_path: Arc<ReturnPathBoundaryCounters>,
@@ -346,6 +367,7 @@ impl TrialDestinationRunner {
             identity,
             destination_hash,
             destination_coordinator,
+            discovery: spec.discovery,
             build_coordinator,
             peer_reconcile,
             local_router_hash: spec.local_router_hash,
@@ -385,6 +407,7 @@ impl TrialDestinationRunner {
             probe_garlic: Vec::new(),
             gateway_boundary: spec.gateway_boundary,
             gateway_probe: None,
+            gateway_routerinfo_wait: None,
             gateway_probe_queue: VecDeque::new(),
             gateway_probe_next_message_id: GATEWAY_PROBE_MESSAGE_ID_START,
             return_path: spec.return_path,
@@ -1655,7 +1678,8 @@ impl TrialDestinationRunner {
             }
         }
         self.advance_gateway_reply_waits(now_ms);
-        if self.gateway_probe.is_none() {
+        self.advance_gateway_routerinfo_wait(now_ms, delivery);
+        if self.gateway_probe.is_none() && self.gateway_routerinfo_wait.is_none() {
             self.start_gateway_probe(delivery);
         }
         self.advance_echo(delivery, now_ms);
@@ -1694,38 +1718,125 @@ impl TrialDestinationRunner {
                 destination_prefix = %prefix_label(prefix_of_bytes(sample.destination.as_bytes())),
                 "gateway boundary probe sample"
             );
-            let Some(record) = self.peer_reconcile.validated_record(&sample.gateway) else {
+            if let Some(record) = self.peer_reconcile.validated_record(&sample.gateway) {
+                if self.begin_gateway_probe_dial(sample, record, delivery) {
+                    return;
+                }
+                continue;
+            }
+            let Some(discovery) = self.discovery.as_ref() else {
                 self.note_gateway_probe_terminal(
                     &sample.gateway,
                     GatewayBoundaryCounter::RouterInfoMissing,
                 );
                 continue;
             };
-            if crate::ssu2_admission::admit_ntcp2_dial_target(&record, true).is_err() {
-                self.note_gateway_probe_terminal(
-                    &sample.gateway,
-                    GatewayBoundaryCounter::Ntcp2AddressUnusable,
-                );
-                continue;
-            }
-            let peer = PeerId::from_hash(Hash::from_bytes(*sample.gateway.as_bytes()));
-            if !delivery.request_outbound_dial(peer) {
-                self.note_gateway_probe_terminal(
-                    &sample.gateway,
-                    GatewayBoundaryCounter::DialRequestRefused,
-                );
-                continue;
-            }
-            self.gateway_boundary
-                .note(&sample.gateway, GatewayBoundaryCounter::DialRequested);
-            let link_deadline_ms = wall_ms().saturating_add(GATEWAY_LINK_WAIT_MS);
-            self.gateway_probe = Some(GatewayProbeHandle {
+            let accepted = discovery.request_resolution(sample.gateway);
+            log_gateway_routerinfo_attempt(&sample, 1, accepted);
+            let now_ms = wall_ms();
+            self.gateway_routerinfo_wait = Some(GatewayRouterInfoWait {
                 sample,
-                peer,
-                link_deadline_ms,
+                deadline_ms: now_ms.saturating_add(GATEWAY_ROUTERINFO_WAIT_MS),
+                next_request_ms: if accepted {
+                    u64::MAX
+                } else {
+                    now_ms.saturating_add(GATEWAY_ROUTERINFO_RETRY_MS)
+                },
+                requests: 1,
             });
             return;
         }
+    }
+
+    /// Starts the admitted dial for one probe sample whose validated record
+    /// is present. Returns `true` when a bounded link wait was installed.
+    fn begin_gateway_probe_dial(
+        &mut self,
+        sample: GatewayProbeSample,
+        record: ValidatedRouterInfo,
+        delivery: &RouterDeliveryService,
+    ) -> bool {
+        if crate::ssu2_admission::admit_ntcp2_dial_target(&record, true).is_err() {
+            self.note_gateway_probe_terminal(
+                &sample.gateway,
+                GatewayBoundaryCounter::Ntcp2AddressUnusable,
+            );
+            return false;
+        }
+        let peer = PeerId::from_hash(Hash::from_bytes(*sample.gateway.as_bytes()));
+        if !delivery.request_outbound_dial(peer) {
+            self.note_gateway_probe_terminal(
+                &sample.gateway,
+                GatewayBoundaryCounter::DialRequestRefused,
+            );
+            return false;
+        }
+        self.gateway_boundary
+            .note(&sample.gateway, GatewayBoundaryCounter::DialRequested);
+        let link_deadline_ms = wall_ms().saturating_add(GATEWAY_LINK_WAIT_MS);
+        self.gateway_probe = Some(GatewayProbeHandle {
+            sample,
+            peer,
+            link_deadline_ms,
+        });
+        true
+    }
+
+    /// Advances one bounded wait for a gateway RouterInfo lookup.
+    fn advance_gateway_routerinfo_wait(&mut self, now_ms: u64, delivery: &RouterDeliveryService) {
+        let Some(wait) = self.gateway_routerinfo_wait.take() else {
+            return;
+        };
+        let gateway_prefix = prefix_label(prefix_of_bytes(wait.sample.gateway.as_bytes()));
+        let destination_prefix = prefix_label(prefix_of_bytes(wait.sample.destination.as_bytes()));
+        let started_ms = wait.deadline_ms.saturating_sub(GATEWAY_ROUTERINFO_WAIT_MS);
+        let waited_ms = now_ms.saturating_sub(started_ms);
+        if let Some(record) = self.peer_reconcile.validated_record(&wait.sample.gateway) {
+            tracing::info!(
+                gateway_prefix = %gateway_prefix,
+                destination_prefix = %destination_prefix,
+                waited_ms,
+                "gateway routerinfo resolved"
+            );
+            let _ = self.begin_gateway_probe_dial(wait.sample, record, delivery);
+            return;
+        }
+        if now_ms >= wait.deadline_ms {
+            tracing::info!(
+                gateway_prefix = %gateway_prefix,
+                destination_prefix = %destination_prefix,
+                waited_ms,
+                requests = wait.requests,
+                "gateway routerinfo wait expired"
+            );
+            self.note_gateway_probe_terminal(
+                &wait.sample.gateway,
+                GatewayBoundaryCounter::RouterInfoMissing,
+            );
+            return;
+        }
+        if wait.requests < MAX_GATEWAY_ROUTERINFO_REQUESTS && now_ms >= wait.next_request_ms {
+            let Some(discovery) = self.discovery.as_ref() else {
+                self.note_gateway_probe_terminal(
+                    &wait.sample.gateway,
+                    GatewayBoundaryCounter::RouterInfoMissing,
+                );
+                return;
+            };
+            let attempt = wait.requests.saturating_add(1);
+            let accepted = discovery.request_resolution(wait.sample.gateway);
+            log_gateway_routerinfo_attempt(&wait.sample, attempt, accepted);
+            let mut wait = wait;
+            wait.requests = attempt;
+            wait.next_request_ms = if accepted {
+                u64::MAX
+            } else {
+                now_ms.saturating_add(GATEWAY_ROUTERINFO_RETRY_MS)
+            };
+            self.gateway_routerinfo_wait = Some(wait);
+            return;
+        }
+        self.gateway_routerinfo_wait = Some(wait);
     }
 
     fn deliver_gateway_probe(
@@ -1992,6 +2103,12 @@ impl TrialDestinationRunner {
                 GatewayBoundaryCounter::ProbeUnresolved,
             );
         }
+        if let Some(wait) = self.gateway_routerinfo_wait.take() {
+            self.note_gateway_probe_terminal(
+                &wait.sample.gateway,
+                GatewayBoundaryCounter::ProbeUnresolved,
+            );
+        }
         self.gateway_probe_queue.clear();
         let waits = std::mem::take(&mut self.gateway_reply_waits);
         for wait in waits {
@@ -2016,6 +2133,27 @@ impl TrialDestinationRunner {
     pub(crate) fn log_return_path_boundary_snapshot(&self) {
         let gateway = self.gateway_boundary.snapshot();
         self.return_path.log_snapshot(&gateway);
+    }
+}
+
+fn log_gateway_routerinfo_attempt(sample: &GatewayProbeSample, attempt: u8, accepted: bool) {
+    let gateway_prefix = prefix_label(prefix_of_bytes(sample.gateway.as_bytes()));
+    let destination_prefix = prefix_label(prefix_of_bytes(sample.destination.as_bytes()));
+    if accepted {
+        tracing::info!(
+            gateway_prefix = %gateway_prefix,
+            destination_prefix = %destination_prefix,
+            attempt,
+            "gateway routerinfo lookup requested"
+        );
+    } else {
+        tracing::info!(
+            gateway_prefix = %gateway_prefix,
+            destination_prefix = %destination_prefix,
+            attempt,
+            bound = 1_u8,
+            "gateway routerinfo lookup refused"
+        );
     }
 }
 
@@ -3031,6 +3169,10 @@ mod tests {
         GatewayBoundaryOutcome, GatewayBoundarySubReason, GatewayRejectionLabel, TrialStage,
         classify_gateway_boundary, classify_gateway_boundary_counts,
     };
+    use crate::netdb_participation::{
+        MAX_REQUESTED_RESOLUTIONS, NetDbDiscoverySpine, RoutingTableConfig, RoutingTableConsumer,
+        RoutingTableDriver,
+    };
     use crate::return_path_boundary::prefix_label;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_netdb::{
@@ -3140,9 +3282,27 @@ mod tests {
         test_runner_with_bootstrap(dir, None)
     }
 
+    fn test_spine() -> std::sync::Arc<NetDbDiscoverySpine> {
+        let driver = RoutingTableDriver::new(
+            RouterHash::from_bytes([0x77; 32]),
+            Date::from_millis(1_000),
+            RoutingTableConfig::default(),
+        );
+        let table = std::sync::Arc::new(RoutingTableConsumer::new(driver, false));
+        std::sync::Arc::new(NetDbDiscoverySpine::new(table, LookupPolicy::default()))
+    }
+
     fn test_runner_with_bootstrap(
         dir: &Path,
         bootstrap: Option<std::sync::Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
+    ) -> TrialDestinationRunner {
+        test_runner_with_bootstrap_and_discovery(dir, bootstrap, None)
+    }
+
+    fn test_runner_with_bootstrap_and_discovery(
+        dir: &Path,
+        bootstrap: Option<std::sync::Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
+        discovery: Option<std::sync::Arc<NetDbDiscoverySpine>>,
     ) -> TrialDestinationRunner {
         let manager = std::sync::Arc::new(crate::addressbook::AddressBookManager::activate(
             crate::addressbook::AddressBookSubsystemConfig::bare(false, dir.join("addressbook")),
@@ -3151,6 +3311,7 @@ mod tests {
             service_id: "trial-lease".to_owned(),
             data_dir: dir.to_path_buf(),
             bootstrap,
+            discovery,
             peer_profiles: None,
             reconcile_period_ms: 1_000,
             exploratory_builds: false,
@@ -3404,6 +3565,312 @@ mod tests {
             classify_gateway_boundary(&snapshot),
             GatewayBoundaryOutcome::NoNtcp2Link(GatewayBoundarySubReason::RouterInfoMissing)
         );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_wait_without_record_requests_resolution_and_holds_attempt() {
+        let dir = temp_test_dir("gateway-routerinfo-wait");
+        let spine = test_spine();
+        let mut runner = test_runner_with_bootstrap_and_discovery(&dir, None, Some(spine.clone()));
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x92; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.probe_attempts, 1);
+        assert_eq!(snapshot.probe.gateway_router_info_missing, 0);
+        assert_eq!(snapshot.probe.terminal_total(), 0);
+        assert!(spine.requested_resolutions().contains(&gateway));
+        assert_eq!(spine.counters().requested_resolutions_queued, 1);
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_wait_resolves_and_dials_when_record_arrives() {
+        let dir = temp_test_dir("gateway-routerinfo-resolved");
+        let spine = test_spine();
+        let record = validated_record(0x71, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with_records(Vec::new());
+        let mut runner =
+            test_runner_with_bootstrap_and_discovery(&dir, Some(bootstrap.clone()), Some(spine));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert!(runner.gateway_probe.is_none());
+        assert!(runner.gateway_routerinfo_wait.is_some());
+        assert!(matches!(
+            bootstrap
+                .lock()
+                .expect("bootstrap")
+                .store_mut()
+                .insert(record),
+            i2pr_netdb::InsertOutcome::Inserted
+        ));
+        runner.advance_gateway_probe(&delivery);
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        assert_eq!(dial_receiver.recv().await, Some(peer));
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_dial_requested, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 0);
+        assert!(runner.gateway_routerinfo_wait.is_none());
+        assert!(runner.gateway_probe.is_some());
+        if let Some(probe) = runner.gateway_probe.as_mut() {
+            probe.link_deadline_ms = 0;
+        }
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_dial_deadline_elapsed, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            snapshot.probe.terminal_total(),
+            snapshot.probe.probe_attempts
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_wait_deadline_without_record_is_router_info_missing() {
+        let dir = temp_test_dir("gateway-routerinfo-deadline");
+        let spine = test_spine();
+        let mut runner = test_runner_with_bootstrap_and_discovery(&dir, None, Some(spine.clone()));
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x94; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert!(runner.gateway_routerinfo_wait.is_some());
+        if let Some(wait) = runner.gateway_routerinfo_wait.as_mut() {
+            wait.deadline_ms = 0;
+        }
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_router_info_missing, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            snapshot.probe.terminal_total(),
+            snapshot.probe.probe_attempts
+        );
+        assert!(runner.gateway_routerinfo_wait.is_none());
+        assert_eq!(
+            classify_gateway_boundary(&snapshot),
+            GatewayBoundaryOutcome::NoNtcp2Link(GatewayBoundarySubReason::RouterInfoMissing)
+        );
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_without_discovery_keeps_immediate_missing_terminal() {
+        let dir = temp_test_dir("gateway-routerinfo-none");
+        let mut runner = test_runner_with_bootstrap(&dir, None);
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x95; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_router_info_missing, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert!(runner.gateway_routerinfo_wait.is_none());
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_refused_resolution_retries_up_to_bound_then_expires() {
+        let dir = temp_test_dir("gateway-routerinfo-refused");
+        let spine = test_spine();
+        for index in 0_u8..u8::try_from(MAX_REQUESTED_RESOLUTIONS).expect("bound") {
+            let mut bytes = [0_u8; 32];
+            bytes[0] = index + 1;
+            assert!(spine.request_resolution(RouterHash::from_bytes(bytes)));
+        }
+        assert_eq!(
+            spine.counters().requested_resolutions_queued,
+            u64::try_from(MAX_REQUESTED_RESOLUTIONS).expect("bound")
+        );
+        let mut runner = test_runner_with_bootstrap_and_discovery(&dir, None, Some(spine.clone()));
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x96; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert_eq!(spine.counters().requested_resolutions_refused_bound, 1);
+        assert!(!spine.requested_resolutions().contains(&gateway));
+        {
+            let wait = runner.gateway_routerinfo_wait.as_mut().expect("wait");
+            assert_eq!(wait.requests, 1);
+            wait.next_request_ms = 0;
+        }
+        runner.advance_gateway_probe(&delivery);
+        assert_eq!(spine.counters().requested_resolutions_refused_bound, 2);
+        assert_eq!(
+            runner
+                .gateway_routerinfo_wait
+                .as_ref()
+                .expect("wait")
+                .requests,
+            2
+        );
+        runner
+            .gateway_routerinfo_wait
+            .as_mut()
+            .expect("wait")
+            .next_request_ms = 0;
+        runner.advance_gateway_probe(&delivery);
+        assert_eq!(spine.counters().requested_resolutions_refused_bound, 3);
+        assert_eq!(
+            runner
+                .gateway_routerinfo_wait
+                .as_ref()
+                .expect("wait")
+                .requests,
+            3
+        );
+        runner
+            .gateway_routerinfo_wait
+            .as_mut()
+            .expect("wait")
+            .next_request_ms = 0;
+        runner.advance_gateway_probe(&delivery);
+        assert_eq!(spine.counters().requested_resolutions_refused_bound, 3);
+        assert_eq!(
+            runner
+                .gateway_routerinfo_wait
+                .as_ref()
+                .expect("wait")
+                .requests,
+            3
+        );
+        runner
+            .gateway_routerinfo_wait
+            .as_mut()
+            .expect("wait")
+            .deadline_ms = 0;
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_router_info_missing, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            snapshot.probe.terminal_total(),
+            snapshot.probe.probe_attempts
+        );
+        assert!(runner.gateway_routerinfo_wait.is_none());
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_wait_cancelled_at_shutdown_is_typed_terminal() {
+        let dir = temp_test_dir("gateway-routerinfo-cancel");
+        let spine = test_spine();
+        let mut runner = test_runner_with_bootstrap_and_discovery(&dir, None, Some(spine));
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x97; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert!(runner.gateway_routerinfo_wait.is_some());
+        runner
+            .cancellation
+            .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            snapshot.probe.terminal_total(),
+            snapshot.probe.probe_attempts
+        );
+        assert!(runner.gateway_routerinfo_wait.is_none());
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_lease_expired_during_wait_is_typed_limit() {
+        let dir = temp_test_dir("gateway-routerinfo-lease");
+        let record = validated_record(0x67, false, CONTROLLED_ROUTER_VERSION);
+        let gateway = record.key();
+        let bootstrap = bootstrap_with_records(Vec::new());
+        let spine = test_spine();
+        let mut runner =
+            test_runner_with_bootstrap_and_discovery(&dir, Some(bootstrap.clone()), Some(spine));
+        let (delivery, registry) = test_delivery().await;
+        let (dial_sender, _dial_receiver) = tokio::sync::mpsc::channel(1);
+        assert!(registry.attach_dial_request_sender(dial_sender));
+        let peer = i2pr_transport::PeerId::from_hash(Hash::from_bytes(*gateway.as_bytes()));
+        let _link_receiver = attach_live_ntcp2_link(&registry, peer, 0x67);
+        let mut sample = gateway_sample(gateway);
+        sample.lease_expiration_seconds = 10;
+        let mut samples = vec![sample];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert!(runner.gateway_routerinfo_wait.is_some());
+        bootstrap
+            .lock()
+            .expect("bootstrap")
+            .store_mut()
+            .insert(record);
+        runner.advance_gateway_probe(&delivery);
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_delivery_accepted, 1);
+        assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            classify_gateway_boundary(&snapshot),
+            GatewayBoundaryOutcome::Unresolved
+        );
+        let return_path = runner.return_path.snapshot();
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_deliveries, 1);
+        assert_eq!(return_path.probe_reply.probe_reply_accepted_valid_lease, 0);
+        assert_eq!(
+            return_path
+                .probe_reply
+                .probe_reply_lease_expired_at_delivery,
+            1
+        );
+        assert_eq!(return_path.probe_reply.probe_reply_wait_starts, 0);
+        assert_eq!(return_path.probe_reply.terminal_total(), 1);
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn gateway_probe_undriven_discovery_wait_expires_bounded() {
+        let dir = temp_test_dir("gateway-routerinfo-undriven");
+        let spine = test_spine();
+        let mut runner = test_runner_with_bootstrap_and_discovery(&dir, None, Some(spine.clone()));
+        let (delivery, _registry) = test_delivery().await;
+        let gateway = RouterHash::from_bytes([0x98; 32]);
+        let mut samples = vec![gateway_sample(gateway)];
+        runner.enqueue_gateway_probe_samples(&mut samples);
+        runner.advance_gateway_probe(&delivery);
+        assert!(runner.gateway_routerinfo_wait.is_some());
+        spine.advance_time(20_000);
+        assert!(spine.requested_resolutions().contains(&gateway));
+        if let Some(wait) = runner.gateway_routerinfo_wait.as_mut() {
+            wait.deadline_ms = 0;
+        }
+        runner.advance_gateway_probe(&delivery);
+        let snapshot = runner.gateway_boundary.snapshot();
+        assert_eq!(snapshot.probe.gateway_router_info_missing, 1);
+        assert_eq!(snapshot.probe.terminal_total(), 1);
+        assert_eq!(
+            snapshot.probe.terminal_total(),
+            snapshot.probe.probe_attempts
+        );
+        assert!(runner.gateway_routerinfo_wait.is_none());
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }
