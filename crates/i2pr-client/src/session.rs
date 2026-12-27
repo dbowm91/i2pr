@@ -985,13 +985,19 @@ impl EciesSessionManager {
     /// elapsed and releases their reply-window tags. Returns the
     /// number of dropped handshakes.
     ///
+    /// A pending handshake is dropped when
+    /// `now_seconds.saturating_sub(created_seconds)` is greater than
+    /// [`PENDING_HANDSHAKE_TIMEOUT_SECONDS`]. Callers that check
+    /// pending-handshake capacity before composing a bound New
+    /// Session invoke this first so stale slots are freed.
+    ///
     /// This expiry keeps the bounded pending table from filling
     /// permanently when a destination does not answer a New Session.
-    /// It is invoked on every outbound compose and reply-acceptance
-    /// path so a retransmitted SYN can allocate a fresh handshake
-    /// while each sent New Session keeps its own reply context until
-    /// [`PENDING_HANDSHAKE_TIMEOUT_SECONDS`].
-    fn expire_pending_handshakes(&mut self, now_seconds: u32) -> usize {
+    /// It is also invoked on every outbound compose and
+    /// reply-acceptance path so a retransmitted SYN can allocate a
+    /// fresh handshake while each sent New Session keeps its own reply
+    /// context until [`PENDING_HANDSHAKE_TIMEOUT_SECONDS`].
+    pub fn expire_pending_handshakes(&mut self, now_seconds: u32) -> usize {
         let mut dropped = 0_usize;
         for slot in self.pending_initiated.iter_mut() {
             let expired = slot.as_ref().is_some_and(|pending| {

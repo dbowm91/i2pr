@@ -371,6 +371,11 @@ pub struct RouterInboundDispatchReport {
     /// Bounded class of a typed Garlic rejection. No error strings,
     /// peer identifiers, or ciphertext are retained.
     pub garlic_rejection: Option<RouterGarlicRejection>,
+    /// Structure-driven inbound ECIES form that produced an
+    /// authentication failure when the rejection is exactly
+    /// `AuthenticationFailed`. No error strings, peer identifiers,
+    /// or ciphertext are retained.
+    pub garlic_rejection_form: Option<i2pr_client::InboundEciesForm>,
     /// Number of destination payloads dequeued via `pop_payload`.
     pub payloads_dequeued: usize,
     /// Number of payloads accepted by
@@ -1458,6 +1463,7 @@ impl SamDestinationBridge {
             .routing
             .remote_static_public_key(remote_hash)
             .map_err(|error| error.to_string())?;
+        state.session_manager.expire_pending_handshakes(now_seconds);
         let form = state
             .session_manager
             .planned_outbound_form(&remote_static, now_seconds);
@@ -1923,6 +1929,7 @@ impl SamDestinationBridge {
         // queue owner; the router-backed `routing`/`session_manager`
         // supply the cryptographic/lease state. This keeps one
         // canonical queue while separating key material.
+        let authentication_failures_before = self.dispatcher.authentication_failure_counts();
         let outcome = self.dispatcher.dispatch_garlic_envelope(
             &mut state.session_manager,
             local_id,
@@ -1932,6 +1939,13 @@ impl SamDestinationBridge {
             &envelope,
             &mut self.lease_set2_store,
         );
+        let authentication_failure_delta = self
+            .dispatcher
+            .authentication_failure_counts()
+            .delta_since(&authentication_failures_before);
+        let rejection_form = i2pr_client::InboundEciesForm::ALL
+            .into_iter()
+            .find(|form| authentication_failure_delta.count(*form) > 0);
         // Derive the authenticated remote Destination hash. Never
         // substitute the router hash.
         let remote_hash_opt: Option<[u8; 32]> = match &outcome {
@@ -1973,6 +1987,7 @@ impl SamDestinationBridge {
                 let report = RouterInboundDispatchReport {
                     garlic_authenticated: false,
                     garlic_rejection: Some(classify_router_garlic_rejection(error)),
+                    garlic_rejection_form: rejection_form,
                     payloads_dequeued: 0,
                     streaming_packets_accepted: 0,
                     streaming_rejected: 0,
@@ -1989,6 +2004,7 @@ impl SamDestinationBridge {
             let report = RouterInboundDispatchReport {
                 garlic_authenticated: true,
                 garlic_rejection: None,
+                garlic_rejection_form: None,
                 payloads_dequeued: 0,
                 streaming_packets_accepted: 0,
                 streaming_rejected: 0,
@@ -2049,6 +2065,7 @@ impl SamDestinationBridge {
         let report = RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
             payloads_dequeued: dequeued,
             streaming_packets_accepted: accepted,
             streaming_rejected: rejected,
@@ -2918,6 +2935,7 @@ mod router_network_bridge_tests {
         diagnostics.record_dispatch_report(&RouterInboundDispatchReport {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
+            garlic_rejection_form: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2930,6 +2948,7 @@ mod router_network_bridge_tests {
         diagnostics.record_dispatch_report(&RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2941,6 +2960,7 @@ mod router_network_bridge_tests {
         diagnostics.record_dispatch_report(&RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
             payloads_dequeued: 2,
             streaming_packets_accepted: 1,
             streaming_rejected: 1,
@@ -2956,6 +2976,223 @@ mod router_network_bridge_tests {
         // sites; outcome folding never moves them.
         assert_eq!(diagnostics.inbound_dispatched(), 0);
         assert_eq!(diagnostics.inbound_observations(), 0);
+    }
+
+    #[test]
+    fn router_inbound_dispatch_report_carries_authentication_failure_form() {
+        let now_seconds = 1_700_000_000_u32;
+        let now_ms = u64::from(now_seconds) * 1000;
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6310_0020);
+        let local_identity =
+            Arc::new(DestinationIdentity::generate(&mut rng).expect("local identity"));
+        let remote_identity =
+            Arc::new(DestinationIdentity::generate(&mut rng).expect("remote identity"));
+        let local_lease_source = InboundLeaseSource::from_parts(
+            TunnelSlot::from_raw(1),
+            Hash::from_bytes([0xE1; 32]),
+            0x3001,
+            u64::from(now_seconds).saturating_add(600),
+            u64::from(now_seconds).saturating_add(540),
+        );
+        let local_ls2 = build_signed_lease_set2(
+            local_identity.as_ref(),
+            std::slice::from_ref(&local_lease_source),
+            now_seconds,
+        )
+        .expect("local LS2 builds");
+        let local_validated = ValidatedLeaseSet2::from_lease_set2(
+            local_ls2.clone(),
+            Some(local_identity.id().as_netdb_key()),
+            LeaseSet2ValidationContext::new(now_seconds),
+        )
+        .expect("local LS2 validates");
+        let network = RouterDestinationNetworkState::new(
+            local_identity.id(),
+            DestinationRouting::new(DestinationRoutingConfig::balanced()),
+            EciesSessionManager::new(EciesSessionConfig::balanced()),
+            probe_outbound_role(0x6320, now_ms.saturating_add(600_000)),
+            local_ls2,
+            local_validated,
+            vec![0x3001],
+            now_ms.saturating_add(600_000),
+            (u64::from(now_seconds) + 600) * 1000,
+        );
+        let mut bridge = SamDestinationBridge::with_router_identity(
+            Arc::clone(&local_identity),
+            now_seconds,
+            StreamingConfig::balanced(),
+        );
+        bridge
+            .install_router_network_state(network, now_ms)
+            .expect("router state installs");
+
+        let local_secret = *local_identity.static_secret_bytes();
+        let local_public = local_identity.static_public_bytes();
+        let local_hash = *local_identity.id().as_hash().as_bytes();
+        let remote_hash = *remote_identity.id().as_hash().as_bytes();
+        let remote_secret = *remote_identity.static_secret_bytes();
+        let remote_public = remote_identity.static_public_bytes();
+
+        // A corrupted bound New Session with an unknown tag selects the
+        // candidate branch and fails ECIES authentication.
+        let mut sender_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let outbound = sender_session
+            .encrypt_to_remote(
+                remote_identity.id(),
+                &remote_secret,
+                &local_hash,
+                &local_public,
+                &[0x5A; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("candidate new session");
+        let i2pr_client::EciesOutboundMessage::NewSession { message } = outbound else {
+            panic!("fresh sender must produce a bound New Session");
+        };
+        let mut candidate = message
+            .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("encode bound new session");
+        assert!(
+            candidate.len() >= 112,
+            "candidate branch requires the 112-byte floor"
+        );
+        let candidate_last = candidate.len() - 1;
+        candidate[candidate_last] ^= 0x01;
+        let candidate_envelope = I2npMessage::new_standard(
+            21,
+            i2pr_proto::Date::from_millis(0),
+            I2npBody::Garlic(OpaqueMessageBody {
+                payload: DeferredPayload::new(candidate, MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("candidate garlic payload"),
+            }),
+        )
+        .expect("candidate envelope");
+        let rejected = bridge
+            .dispatch_router_garlic_to_canonical_streaming(
+                &candidate_envelope
+                    .encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode candidate envelope"),
+                now_seconds,
+                now_ms,
+                false,
+                false,
+            )
+            .expect("rejected dispatch report");
+        assert!(!rejected.garlic_authenticated);
+        assert_eq!(
+            rejected.garlic_rejection,
+            Some(RouterGarlicRejection::EciesAuthentication)
+        );
+        assert_eq!(
+            rejected.garlic_rejection_form,
+            Some(i2pr_client::InboundEciesForm::CandidateNewSession)
+        );
+        assert_eq!(rejected.payloads_dequeued, 0);
+
+        // A valid reply to a pending handshake authenticates; the report
+        // keeps the rejection form empty.
+        let reply_payload = i2pr_client::bundle::encode_bundled_reply_payload(
+            now_seconds,
+            &[i2pr_proto::GarlicCloveBlock {
+                delivery: i2pr_proto::GarlicDelivery::Local,
+                message: vec![0x77; 16],
+            }],
+            1,
+        )
+        .expect("reply payload");
+        let outbound = bridge
+            .router_network
+            .as_mut()
+            .expect("state")
+            .session_manager
+            .encrypt_to_remote(
+                local_identity.id(),
+                &local_secret,
+                &remote_hash,
+                &remote_public,
+                &reply_payload,
+                now_seconds,
+                &mut rng,
+            )
+            .expect("pending handshake");
+        let i2pr_client::EciesOutboundMessage::NewSession { message } = outbound else {
+            panic!("fresh local handshake must produce a bound New Session");
+        };
+        let mut remote_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        remote_session
+            .accept_new_session(
+                remote_identity.id(),
+                &remote_secret,
+                &remote_public,
+                &message,
+                now_seconds,
+            )
+            .expect("remote accepts new session");
+        let reply = remote_session
+            .seal_new_session_reply_for(
+                remote_identity.id(),
+                &remote_secret,
+                &local_public,
+                &reply_payload,
+                now_seconds,
+                &mut rng,
+            )
+            .expect("remote seals reply");
+        let reply_bytes = reply
+            .message
+            .expect("classical reply")
+            .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("encode reply");
+        let reply_envelope = I2npMessage::new_standard(
+            22,
+            i2pr_proto::Date::from_millis(0),
+            I2npBody::Garlic(OpaqueMessageBody {
+                payload: DeferredPayload::new(reply_bytes, MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("reply garlic payload"),
+            }),
+        )
+        .expect("reply envelope");
+        let authenticated = bridge
+            .dispatch_router_garlic_to_canonical_streaming(
+                &reply_envelope
+                    .encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode reply envelope"),
+                now_seconds,
+                now_ms,
+                false,
+                false,
+            )
+            .expect("authenticated dispatch report");
+        assert!(authenticated.garlic_authenticated);
+        assert_eq!(authenticated.garlic_rejection, None);
+        assert_eq!(authenticated.garlic_rejection_form, None);
+        assert_eq!(authenticated.payloads_dequeued, 0);
+
+        let non_garlic = I2npMessage::new_standard(
+            23,
+            i2pr_proto::Date::from_millis(0),
+            I2npBody::DeliveryStatus(i2pr_proto::DeliveryStatusMessage::new(
+                1,
+                i2pr_proto::Date::from_millis(0),
+            )),
+        )
+        .expect("non-garlic envelope");
+        let error = bridge
+            .dispatch_router_garlic_to_canonical_streaming(
+                &non_garlic
+                    .encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode non-garlic envelope"),
+                now_seconds,
+                now_ms,
+                false,
+                false,
+            )
+            .expect_err("non-garlic envelope must be refused");
+        assert!(
+            error.contains("not a standard I2NP Garlic"),
+            "non-garlic refusal: {error}"
+        );
     }
 
     use i2pr_client::streaming::connection::ConnectionId;
@@ -3814,6 +4051,33 @@ mod router_network_bridge_tests {
             refused.contains("NoSessionHeadroom"),
             "headroom refusal: {refused}"
         );
+        {
+            let state = bridge.router_network.as_ref().expect("state");
+            assert_eq!(state.next_outbound_role, 0);
+            assert_eq!(state.session_manager.pending_handshake_count(), 1);
+            assert_eq!(
+                state.routing.outbound_lease_pin(remote_key),
+                Some(prior_pin)
+            );
+        }
+        assert_eq!(bridge.streaming_mut().connection_count(), 0);
+        assert!(bridge.streaming_mut().drain_outbound().is_empty());
+
+        let stale_after = now_seconds.saturating_add(16);
+        let stale_now_ms = u64::from(stale_after) * 1000;
+        let composed_after_expiry = bridge
+            .compose_router_probe_syn(
+                selected_lease,
+                0,
+                0,
+                DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                stale_after,
+                stale_now_ms,
+            )
+            .expect("stale pending handshake expires before the headroom check");
+        assert_eq!(composed_after_expiry.plan.selected_lease, selected_lease);
+        assert_ne!(composed_after_expiry.receive_stream_id, 0);
+        assert!(!composed_after_expiry.plan.garlic_i2np_bytes.is_empty());
         {
             let state = bridge.router_network.as_ref().expect("state");
             assert_eq!(state.next_outbound_role, 0);

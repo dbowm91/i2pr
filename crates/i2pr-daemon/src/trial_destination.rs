@@ -2214,6 +2214,10 @@ impl TrialDestinationRunner {
             );
         }
         self.gateway_probe_queue.clear();
+        let discarded = self.probe_garlic.len();
+        self.probe_garlic.clear();
+        self.return_path
+            .note_garlic_discarded_before_dispatch(discarded);
         let waits = std::mem::take(&mut self.gateway_reply_waits);
         for mut wait in waits {
             Self::observe_gateway_reply_wait_writer(&self.return_path, &mut wait, true);
@@ -2484,6 +2488,10 @@ impl TrialProbeDelivery {
                             &report,
                             &originator_ids,
                         );
+                        let garlic_rejection_form = report
+                            .garlic_rejection_form
+                            .map(i2pr_client::InboundEciesForm::label)
+                            .unwrap_or("none");
                         tracing::info!(
                             garlic_authenticated = report.garlic_authenticated,
                             payloads_dequeued = report.payloads_dequeued,
@@ -2492,6 +2500,7 @@ impl TrialProbeDelivery {
                             synack_observed = report.synack_observed,
                             synack_accepted = report.synack_accepted,
                             garlic_rejection = ?report.garlic_rejection,
+                            garlic_rejection_form = garlic_rejection_form,
                             "trial inbound garlic dispatched"
                         )
                     }
@@ -4856,6 +4865,53 @@ mod tests {
         assert_eq!(snapshot.echo.echo_late_dropped, 1);
         assert_eq!(snapshot.echo.terminal_total(), 1);
         assert!(runner.probe_garlic.is_empty());
+        drop(runner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn shutdown_discards_queued_probe_garlic_once() {
+        let dir = temp_test_dir("garlic-shutdown");
+        let mut runner = test_runner(&dir);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6310_0001);
+        let identity = DestinationIdentity::generate(&mut rng).expect("probe bridge identity");
+        let bridge = SamDestinationBridge::with_router_identity(
+            std::sync::Arc::new(identity),
+            1_700_000_000,
+            StreamingConfig::balanced(),
+        );
+        runner.probe_bridge = Some(SamDestinationHandle::new(bridge));
+        let bytes = sample_gateway_garlic();
+        runner.handle_recovered_garlic(&bytes);
+        runner.handle_recovered_garlic(&bytes);
+        let before = runner.return_path.snapshot();
+        assert_eq!(before.garlic.garlic_recovered, 2);
+        assert_eq!(runner.probe_garlic.len(), 2);
+        assert_eq!(before.garlic.garlic_discarded_before_dispatch, 0);
+        runner.finalize_gateway_probe_on_shutdown();
+        let after = runner.return_path.snapshot();
+        assert!(runner.probe_garlic.is_empty());
+        assert_eq!(after.garlic.garlic_discarded_before_dispatch, 2);
+        assert_eq!(after.garlic.garlic_dispatch_reports, 0);
+        assert_eq!(after.garlic.garlic_queue_full, 0);
+        assert_eq!(after.garlic.garlic_dispatch_unavailable, 0);
+        assert_eq!(
+            after.garlic.garlic_recovered,
+            after.garlic.garlic_dispatch_reports
+                + after.garlic.garlic_dispatch_refused
+                + after.garlic.garlic_queue_full
+                + after.garlic.garlic_dispatch_unavailable
+                + after.garlic.garlic_discarded_before_dispatch
+        );
+        runner.finalize_gateway_probe_on_shutdown();
+        assert_eq!(
+            runner
+                .return_path
+                .snapshot()
+                .garlic
+                .garlic_discarded_before_dispatch,
+            2
+        );
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }

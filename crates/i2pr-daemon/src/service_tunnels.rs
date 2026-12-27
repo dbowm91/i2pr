@@ -11339,6 +11339,7 @@ mod plan212_router_backed_service_destination_tests {
         let report = RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
             payloads_dequeued: 1,
             streaming_packets_accepted: 1,
             streaming_rejected: 0,
@@ -11361,6 +11362,7 @@ mod plan212_router_backed_service_destination_tests {
         let report = RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
             payloads_dequeued: 3,
             streaming_packets_accepted: 2,
             streaming_rejected: 1,
