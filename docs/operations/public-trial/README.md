@@ -424,3 +424,40 @@ md5 unchanged and TCP/UDP 17654 free. This is one bounded observation, not
 full router capability and not an advertisement; no separate evidence file or
 new checker was added (the sanitized facts are recorded in
 `plans/closure/network-participation/628-status.md`).
+
+## SYN-only gateway-probe window on 2026-12-27
+
+One bounded public-trial window (`run-indexer-632`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as windows 628,
+629 and 631 and the outside-git seed) opened the Plan 589 gate at 01:43:41Z
+with TCP/UDP 17654 forwarded. Five gateway-probe samples were captured, all
+`send_kind=Syn` (the window admitted 10 `Syn`, 29 `Ack` and 1 `Data` trial
+Streaming send; the non-SYN sends produced no sample, and 40/40 admitted sends
+were attributed and on `ntcp2`). Three sampled gateways lacked a local
+RouterInfo and each requested one bounded targeted lookup: 3 requested, 0
+refused, 3 resolved (attempt 1 each, 1086–1643 ms), 0 wait-expired; the other
+two sampled gateways already had a local validated record. All five probes
+requested dial, established an NTCP2 link and had canonical `TunnelGateway`
+delivery accepted; all five reached the 180-second probe reply wait with no
+new same-destination SYN-ACK (`probe_reply_proven=0`,
+`probe_reply_unproven_deadline=5`, `gateway_inbound_ack_seen=0`), while four
+other-destination and one pre-delivery SYN-ACKs were ignored as designed; the
+window's one accepted streaming SYN-ACK was the `notbob` page SYN-ACK at
+01:46:46Z, recorded pre-delivery. The gateway-boundary oracle records
+`no_inbound_syn_ack`. The `notbob` page was retrieved at 01:46:54Z
+(`http_status=200`, `body_bytes=180055`, `entries=334`, first hop `ntcp2`),
+and `i2p-projekt` reached its deadline with `syn_ack_seen=false` and 0
+inbound arrivals. The own-inbound-tunnel echo reached its reply deadline
+without returning (`echo_inbound_received=0`, `echo_reply_deadline_elapsed=1`).
+The return-path oracle records `inbound-rejected-ecies_authentication` with
+`oracle_positive=false`; the window recorded 90 `ecies_authentication` inbound
+garlic rejections (`garlic_authenticated=123`, `streaming_packets_accepted=123`).
+Three gateway summaries and twelve per-lease rows were recorded, and five
+remote lease-gateway prefixes were unsampled because no admitted SYN send
+used them (three carried only Data/Ack). The window recorded 0 panic lines, 0
+validation rejections, 0 `ERROR` lines and 3 `WARN` lines. Shutdown was clean
+at 02:00:03Z with `integration_store_count=551`, identity mtime unchanged,
+committed trial md5 unchanged and TCP/UDP 17654 free. This is one bounded
+observation, not full router capability and not an advertisement; no separate
+evidence file or new checker was added (the sanitized facts are recorded in
+`plans/closure/network-participation/629-status.md`).

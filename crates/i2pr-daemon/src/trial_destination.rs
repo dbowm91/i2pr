@@ -11,7 +11,7 @@ use std::time::Duration;
 use i2pr_client::routing::OutboundDeliveryPlan;
 use i2pr_client::streaming::config::StreamingConfig;
 use i2pr_client::streaming::connection::ConnectionId;
-use i2pr_client::streaming::transport::TransportSendRequest;
+use i2pr_client::streaming::transport::{OutboundPacketKind, TransportSendRequest};
 use i2pr_client::{
     DestinationId, DestinationIdentity, DestinationOutboundRole, DestinationRouting,
     DestinationRoutingConfig, EciesSessionConfig, EciesSessionManager, InboundLeaseSource,
@@ -129,6 +129,7 @@ struct DialWait {
 struct GatewayProbeSample {
     gateway: RouterHash,
     destination: DestinationHash,
+    send_kind: OutboundPacketKind,
     tunnel_id: u32,
     lease_expiration_seconds: u32,
     garlic: Vec<u8>,
@@ -1716,6 +1717,7 @@ impl TrialDestinationRunner {
             tracing::info!(
                 gateway_prefix = %prefix_label(prefix_of_bytes(sample.gateway.as_bytes())),
                 destination_prefix = %prefix_label(prefix_of_bytes(sample.destination.as_bytes())),
+                send_kind = ?sample.send_kind,
                 "gateway boundary probe sample"
             );
             if let Some(record) = self.peer_reconcile.validated_record(&sample.gateway) {
@@ -2451,7 +2453,7 @@ impl TrialProbeDelivery {
                             "trial streaming send admitted"
                         );
                     }
-                    self.capture_gateway_probe_sample(&plan);
+                    self.capture_gateway_probe_sample(&plan, request.kind);
                 }
                 Err(refusal) => {
                     self.note_send_refusal("deliver", refusal.to_string(), request);
@@ -2461,36 +2463,23 @@ impl TrialProbeDelivery {
         transport
     }
 
-    /// Samples the first admitted trial send for each gateway prefix.
+    /// Samples the first admitted SYN trial send for each gateway prefix.
     ///
     /// The sample carries the composed `garlic_i2np_bytes` and the
     /// selected lease tunnel id for the canonical `TunnelGateway`
     /// envelope. It is bounded to one sample per prefix and never
     /// replaces, retries or reorders the trial send.
-    fn capture_gateway_probe_sample(&mut self, plan: &OutboundDeliveryPlan) {
-        let gateway = RouterHash::from_bytes(*plan.selected_lease.gateway_router_hash.as_bytes());
-        if self.gateway_boundary.prefix_attempted(&gateway) {
-            return;
-        }
-        if self.pending_gateway_samples.len() >= MAX_GATEWAY_PROBE_SAMPLES {
-            return;
-        }
-        if self
-            .pending_gateway_samples
-            .iter()
-            .any(|sample| sample.gateway == gateway)
-        {
-            return;
-        }
-        self.pending_gateway_samples.push(GatewayProbeSample {
-            gateway,
-            destination: DestinationHash::from_hash(Hash::from_bytes(
-                *plan.selected_lease.destination_hash.as_bytes(),
-            )),
-            tunnel_id: plan.selected_lease.tunnel_id,
-            lease_expiration_seconds: plan.selected_lease.lease_expiration_seconds,
-            garlic: plan.garlic_i2np_bytes.clone(),
-        });
+    fn capture_gateway_probe_sample(
+        &mut self,
+        plan: &OutboundDeliveryPlan,
+        send_kind: OutboundPacketKind,
+    ) {
+        capture_syn_gateway_probe_sample(
+            &self.gateway_boundary,
+            &mut self.pending_gateway_samples,
+            plan,
+            send_kind,
+        );
     }
 
     /// Records one refused streaming send so a live window can attribute
@@ -2624,6 +2613,37 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
         self.return_path
             .note_destination_stage(prefix_of_bytes(self.remote.as_bytes()), stage);
     }
+}
+
+fn capture_syn_gateway_probe_sample(
+    gateway_boundary: &GatewayBoundaryCounters,
+    pending: &mut Vec<GatewayProbeSample>,
+    plan: &OutboundDeliveryPlan,
+    send_kind: OutboundPacketKind,
+) {
+    if send_kind != OutboundPacketKind::Syn {
+        return;
+    }
+    let gateway = RouterHash::from_bytes(*plan.selected_lease.gateway_router_hash.as_bytes());
+    if gateway_boundary.prefix_attempted(&gateway) {
+        return;
+    }
+    if pending.len() >= MAX_GATEWAY_PROBE_SAMPLES {
+        return;
+    }
+    if pending.iter().any(|sample| sample.gateway == gateway) {
+        return;
+    }
+    pending.push(GatewayProbeSample {
+        gateway,
+        destination: DestinationHash::from_hash(Hash::from_bytes(
+            *plan.selected_lease.destination_hash.as_bytes(),
+        )),
+        send_kind,
+        tunnel_id: plan.selected_lease.tunnel_id,
+        lease_expiration_seconds: plan.selected_lease.lease_expiration_seconds,
+        garlic: plan.garlic_i2np_bytes.clone(),
+    });
 }
 
 fn recovered_store_type(envelope: &I2npMessage) -> Option<&'static str> {
@@ -3174,6 +3194,8 @@ mod tests {
         RoutingTableDriver,
     };
     use crate::return_path_boundary::prefix_label;
+    use i2pr_client::streaming::transport::OutboundPacketKind;
+    use i2pr_client::{EncryptedOutbound, OutboundDeliveryPlan, SelectedLease};
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_netdb::{
         CONTROLLED_ROUTER_VERSION, LookupPolicy, RouterHash, RouterInfoStoreConfig,
@@ -3185,7 +3207,7 @@ mod tests {
 
     use super::{
         BuildDirection, GatewayProbeSample, RouterDeliveryService, TrialDestinationRunner,
-        TrialDestinationSpec, observe_lease_gateways,
+        TrialDestinationSpec, capture_syn_gateway_probe_sample, observe_lease_gateways,
     };
 
     fn trial_coordinator() -> DestinationTunnelCoordinator {
@@ -3403,9 +3425,28 @@ mod tests {
         GatewayProbeSample {
             gateway,
             destination: sample_destination(),
+            send_kind: OutboundPacketKind::Syn,
             tunnel_id: 0x2222,
             lease_expiration_seconds: u32::MAX,
             garlic: sample_gateway_garlic(),
+        }
+    }
+
+    fn gateway_plan(gateway: RouterHash) -> OutboundDeliveryPlan {
+        OutboundDeliveryPlan {
+            selected_lease: SelectedLease {
+                destination_hash: Hash::from_bytes([0x5e; 32]),
+                gateway_router_hash: Hash::from_bytes(*gateway.as_bytes()),
+                tunnel_id: 0x2222,
+                lease_expiration_seconds: u32::MAX,
+                lease_set2_published_seconds: 0,
+            },
+            inner_envelope_bytes: Vec::new(),
+            encrypted_message: EncryptedOutbound::Existing {
+                message: Vec::new(),
+            },
+            garlic_i2np_bytes: sample_gateway_garlic(),
+            cells: Vec::new(),
         }
     }
 
@@ -3567,6 +3608,116 @@ mod tests {
         );
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gateway_probe_capture_ignores_non_syn_sends_and_keeps_gateway_slot() {
+        let gateway = RouterHash::from_bytes([0x93; 32]);
+        let plan = gateway_plan(gateway);
+        let boundary = crate::gateway_boundary::GatewayBoundaryCounters::new();
+        let mut pending = Vec::new();
+        capture_syn_gateway_probe_sample(&boundary, &mut pending, &plan, OutboundPacketKind::Data);
+        assert!(pending.is_empty());
+        capture_syn_gateway_probe_sample(&boundary, &mut pending, &plan, OutboundPacketKind::Syn);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].gateway, gateway);
+        assert_eq!(pending[0].send_kind, OutboundPacketKind::Syn);
+    }
+
+    #[test]
+    fn gateway_probe_capture_keeps_first_syn_per_gateway() {
+        let first = RouterHash::from_bytes([0x94; 32]);
+        let second = RouterHash::from_bytes([0x95; 32]);
+        let boundary = crate::gateway_boundary::GatewayBoundaryCounters::new();
+        let mut pending = Vec::new();
+        capture_syn_gateway_probe_sample(
+            &boundary,
+            &mut pending,
+            &gateway_plan(first),
+            OutboundPacketKind::Syn,
+        );
+        capture_syn_gateway_probe_sample(
+            &boundary,
+            &mut pending,
+            &gateway_plan(first),
+            OutboundPacketKind::Syn,
+        );
+        capture_syn_gateway_probe_sample(
+            &boundary,
+            &mut pending,
+            &gateway_plan(second),
+            OutboundPacketKind::Syn,
+        );
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].gateway, first);
+        assert_eq!(pending[1].gateway, second);
+        assert!(
+            pending
+                .iter()
+                .all(|sample| sample.send_kind == OutboundPacketKind::Syn)
+        );
+    }
+
+    #[test]
+    fn gateway_probe_capture_ignores_every_non_syn_kind() {
+        let gateway = RouterHash::from_bytes([0x96; 32]);
+        let plan = gateway_plan(gateway);
+        let boundary = crate::gateway_boundary::GatewayBoundaryCounters::new();
+        let mut pending = Vec::new();
+        for kind in [
+            OutboundPacketKind::Data,
+            OutboundPacketKind::Ack,
+            OutboundPacketKind::SynAck,
+            OutboundPacketKind::Close,
+            OutboundPacketKind::Reset,
+            OutboundPacketKind::Datagram,
+        ] {
+            capture_syn_gateway_probe_sample(&boundary, &mut pending, &plan, kind);
+        }
+        assert!(pending.is_empty());
+        capture_syn_gateway_probe_sample(&boundary, &mut pending, &plan, OutboundPacketKind::Syn);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].send_kind, OutboundPacketKind::Syn);
+    }
+
+    #[test]
+    fn gateway_probe_capture_bounds_syn_samples_at_max() {
+        let boundary = crate::gateway_boundary::GatewayBoundaryCounters::new();
+        let mut pending = Vec::new();
+        let first = RouterHash::from_bytes([0xa0; 32]);
+        capture_syn_gateway_probe_sample(
+            &boundary,
+            &mut pending,
+            &gateway_plan(first),
+            OutboundPacketKind::Data,
+        );
+        for index in 0..crate::gateway_boundary::MAX_GATEWAY_PROBE_SAMPLES {
+            let mut bytes = [0u8; 32];
+            bytes[0] = 0x10 + u8::try_from(index).expect("bounded sample index");
+            let gateway = RouterHash::from_bytes(bytes);
+            capture_syn_gateway_probe_sample(
+                &boundary,
+                &mut pending,
+                &gateway_plan(gateway),
+                OutboundPacketKind::Syn,
+            );
+        }
+        assert_eq!(
+            pending.len(),
+            crate::gateway_boundary::MAX_GATEWAY_PROBE_SAMPLES
+        );
+        let extra_gateway = RouterHash::from_bytes([0xee; 32]);
+        capture_syn_gateway_probe_sample(
+            &boundary,
+            &mut pending,
+            &gateway_plan(extra_gateway),
+            OutboundPacketKind::Syn,
+        );
+        assert_eq!(
+            pending.len(),
+            crate::gateway_boundary::MAX_GATEWAY_PROBE_SAMPLES
+        );
+        assert!(pending.iter().all(|sample| sample.gateway != extra_gateway));
     }
 
     #[tokio::test]
