@@ -10,7 +10,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex as StdMutex;
 
 use crate::gateway_boundary::{
@@ -27,6 +27,9 @@ pub(crate) const MAX_PROBE_REPLY_WAITS: usize = 8;
 /// Bounded reply wait for the trial streaming SYN-ACK after accepted delivery.
 /// Covers the trial page deadline.
 pub(crate) const RETURN_PATH_REPLY_WAIT_MS: u64 = 180_000;
+/// Maximum remembered stage SYN-ACK events per destination prefix waiting
+/// for their dispatch-report pair.
+const MAX_PROBE_SYNACK_PAIRING_EVENTS: usize = 8;
 
 /// Returns the first four bytes of a 32-byte hash.
 pub(crate) fn prefix_of_bytes(bytes: &[u8; 32]) -> [u8; 4] {
@@ -500,15 +503,6 @@ impl GarlicRejectionCounts {
             .into_iter()
             .find(|class| self.count(*class) > 0)
     }
-
-    /// Returns the saturating per-class difference from a baseline.
-    pub(crate) fn delta_since(&self, baseline: &Self) -> Self {
-        let mut delta = Self::default();
-        for (index, value) in self.counts.iter().enumerate() {
-            delta.counts[index] = value.saturating_sub(baseline.counts[index]);
-        }
-        delta
-    }
 }
 
 /// Bounded counters for recovered garlic and its Streaming dispatch.
@@ -649,15 +643,46 @@ impl ReturnPathStageCounts {
     }
 }
 
-/// The baseline captured when one accepted probe begins its reply wait.
+/// The token returned when one accepted probe begins its reply wait.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ReplyWaitBaseline {
     prefix: [u8; 4],
-    destination_synack_seen: u64,
-    destination_reported_synack_observed: u64,
-    global_synack_seen: u64,
-    destination_inbound_arrivals: u64,
-    destination_rejected: GarlicRejectionCounts,
+    wait_id: u64,
+}
+
+/// How one distinct same-destination SYN-ACK event was attributed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SameDestinationSynackKind {
+    /// The event matched a waiting probe's stream id, or a legacy wait
+    /// without a probe stream id.
+    Matched,
+    /// The event carried a same-destination originator that matched no
+    /// waiting probe stream id.
+    OtherStream,
+    /// The event carried no originator while probe-id waits were active.
+    Unidentified,
+}
+
+/// One stage-only SYN-ACK event remembered for pairing with its dispatch
+/// report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PendingStageSynack {
+    wait_id: Option<u64>,
+    kind: Option<SameDestinationSynackKind>,
+}
+
+/// One active accepted-probe reply wait.
+#[derive(Clone, Debug)]
+struct ActiveReplyWait {
+    wait_id: u64,
+    prefix: [u8; 4],
+    probe_stream_id: Option<u32>,
+    matched: bool,
+    same_destination_synack_matched: u64,
+    same_destination_synack_other_stream: u64,
+    same_destination_synack_unidentified: u64,
+    inbound_arrivals: u64,
+    rejected: GarlicRejectionCounts,
 }
 
 /// Terminal state of one accepted-probe reply wait.
@@ -685,11 +710,17 @@ pub(crate) struct ProbeReplyCounts {
     pub(crate) probe_reply_unproven_deadline: u64,
     pub(crate) probe_reply_cancelled: u64,
     pub(crate) probe_reply_same_destination_synack_seen: u64,
+    pub(crate) probe_reply_same_destination_synack_matched: u64,
+    pub(crate) probe_reply_same_destination_synack_other_stream: u64,
+    pub(crate) probe_reply_same_destination_synack_unidentified: u64,
     pub(crate) probe_reply_other_destination_synack_ignored: u64,
     pub(crate) probe_reply_pre_delivery_synack_ignored: u64,
     pub(crate) probe_reply_same_destination_inbound_arrivals: u64,
     pub(crate) probe_reply_same_destination_inbound_rejected: u64,
     pub(crate) probe_reply_rejected_by_class: GarlicRejectionCounts,
+    pub(crate) probe_reply_writer_accepted: u64,
+    pub(crate) probe_reply_writer_refused: u64,
+    pub(crate) probe_reply_writer_unobserved: u64,
 }
 
 impl ProbeReplyCounts {
@@ -746,6 +777,18 @@ impl ProbeReplyCounts {
             self.probe_reply_same_destination_synack_seen,
         );
         counts.insert(
+            "probe_reply_same_destination_synack_matched",
+            self.probe_reply_same_destination_synack_matched,
+        );
+        counts.insert(
+            "probe_reply_same_destination_synack_other_stream",
+            self.probe_reply_same_destination_synack_other_stream,
+        );
+        counts.insert(
+            "probe_reply_same_destination_synack_unidentified",
+            self.probe_reply_same_destination_synack_unidentified,
+        );
+        counts.insert(
             "probe_reply_other_destination_synack_ignored",
             self.probe_reply_other_destination_synack_ignored,
         );
@@ -760,6 +803,18 @@ impl ProbeReplyCounts {
         counts.insert(
             "probe_reply_same_destination_inbound_rejected",
             self.probe_reply_same_destination_inbound_rejected,
+        );
+        counts.insert(
+            "probe_reply_writer_accepted",
+            self.probe_reply_writer_accepted,
+        );
+        counts.insert(
+            "probe_reply_writer_refused",
+            self.probe_reply_writer_refused,
+        );
+        counts.insert(
+            "probe_reply_writer_unobserved",
+            self.probe_reply_writer_unobserved,
         );
         counts.insert("probe_reply_terminal_total", self.terminal_total());
         counts
@@ -1083,8 +1138,10 @@ impl ReturnPathBoundarySnapshot {
 struct DestinationState {
     stages: ReturnPathStageCounts,
     inbound_arrivals: u64,
-    reported_synack_observed: u64,
     rejected: GarlicRejectionCounts,
+    unclaimed_synack_events: u64,
+    unpaired_report_events: u64,
+    pending_stage_synacks: VecDeque<PendingStageSynack>,
 }
 
 struct ReturnPathBoundaryState {
@@ -1094,6 +1151,8 @@ struct ReturnPathBoundaryState {
     echo: EchoCounts,
     trial_stages: ReturnPathStageCounts,
     destinations: BTreeMap<[u8; 4], DestinationState>,
+    active_reply_waits: Vec<ActiveReplyWait>,
+    next_reply_wait_id: u64,
 }
 
 fn ensure_destination(state: &mut ReturnPathBoundaryState, prefix: [u8; 4]) -> bool {
@@ -1107,6 +1166,243 @@ fn ensure_destination(state: &mut ReturnPathBoundaryState, prefix: [u8; 4]) -> b
         .destinations
         .insert(prefix, DestinationState::default());
     true
+}
+
+fn allocate_reply_wait_id(state: &mut ReturnPathBoundaryState) -> u64 {
+    loop {
+        let candidate = state.next_reply_wait_id;
+        state.next_reply_wait_id = candidate.wrapping_add(1);
+        if candidate != 0
+            && !state
+                .active_reply_waits
+                .iter()
+                .any(|wait| wait.wait_id == candidate)
+        {
+            return candidate;
+        }
+    }
+}
+
+/// Attributes one new SYN-ACK event to at most one active wait, or counts
+/// it unclaimed for its prefix.
+fn attribute_new_synack_event(
+    state: &mut ReturnPathBoundaryState,
+    prefix: [u8; 4],
+    originator: Option<u32>,
+) -> (Option<u64>, Option<SameDestinationSynackKind>) {
+    let waits_for_prefix = state
+        .active_reply_waits
+        .iter()
+        .any(|wait| wait.prefix == prefix);
+    if !waits_for_prefix {
+        if let Some(destination) = state.destinations.get_mut(&prefix) {
+            destination.unclaimed_synack_events =
+                destination.unclaimed_synack_events.saturating_add(1);
+        }
+        if !state.active_reply_waits.is_empty() {
+            state
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored = state
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored
+                .saturating_add(1);
+        }
+        return (None, None);
+    }
+    let target = if let Some(originator) = originator {
+        let probe_match = state
+            .active_reply_waits
+            .iter()
+            .find(|wait| {
+                wait.prefix == prefix && wait.probe_stream_id == Some(originator) && !wait.matched
+            })
+            .map(|wait| wait.wait_id)
+            .or_else(|| {
+                state
+                    .active_reply_waits
+                    .iter()
+                    .find(|wait| wait.prefix == prefix && wait.probe_stream_id == Some(originator))
+                    .map(|wait| wait.wait_id)
+            });
+        if let Some(wait_id) = probe_match {
+            Some((wait_id, SameDestinationSynackKind::Matched))
+        } else if let Some(wait_id) = state
+            .active_reply_waits
+            .iter()
+            .find(|wait| wait.prefix == prefix && wait.probe_stream_id.is_none())
+            .map(|wait| wait.wait_id)
+        {
+            Some((wait_id, SameDestinationSynackKind::Matched))
+        } else {
+            state
+                .active_reply_waits
+                .iter()
+                .find(|wait| wait.prefix == prefix)
+                .map(|wait| (wait.wait_id, SameDestinationSynackKind::OtherStream))
+        }
+    } else {
+        state
+            .active_reply_waits
+            .iter()
+            .find(|wait| wait.prefix == prefix && wait.probe_stream_id.is_none())
+            .map(|wait| (wait.wait_id, SameDestinationSynackKind::Matched))
+            .or_else(|| {
+                state
+                    .active_reply_waits
+                    .iter()
+                    .find(|wait| wait.prefix == prefix)
+                    .map(|wait| (wait.wait_id, SameDestinationSynackKind::Unidentified))
+            })
+    };
+    let Some((wait_id, kind)) = target else {
+        return (None, None);
+    };
+    if let Some(wait) = state
+        .active_reply_waits
+        .iter_mut()
+        .find(|wait| wait.wait_id == wait_id)
+    {
+        match kind {
+            SameDestinationSynackKind::Matched => {
+                wait.matched = true;
+                wait.same_destination_synack_matched =
+                    wait.same_destination_synack_matched.saturating_add(1);
+            }
+            SameDestinationSynackKind::OtherStream => {
+                wait.same_destination_synack_other_stream =
+                    wait.same_destination_synack_other_stream.saturating_add(1);
+            }
+            SameDestinationSynackKind::Unidentified => {
+                wait.same_destination_synack_unidentified =
+                    wait.same_destination_synack_unidentified.saturating_add(1);
+            }
+        }
+    }
+    (Some(wait_id), Some(kind))
+}
+
+/// Refines an event attributed without an originator once its dispatch
+/// report supplies one.
+fn upgrade_paired_stage_event(
+    state: &mut ReturnPathBoundaryState,
+    prefix: [u8; 4],
+    pending: PendingStageSynack,
+    originator: u32,
+) {
+    let Some(old_wait_id) = pending.wait_id else {
+        return;
+    };
+    if pending.kind != Some(SameDestinationSynackKind::Unidentified) {
+        return;
+    }
+    let old_active = state
+        .active_reply_waits
+        .iter()
+        .any(|wait| wait.wait_id == old_wait_id && wait.prefix == prefix);
+    if !old_active {
+        return;
+    }
+    let target_id = state
+        .active_reply_waits
+        .iter()
+        .find(|wait| {
+            wait.prefix == prefix && wait.probe_stream_id == Some(originator) && !wait.matched
+        })
+        .map(|wait| wait.wait_id)
+        .or_else(|| {
+            state
+                .active_reply_waits
+                .iter()
+                .find(|wait| wait.prefix == prefix && wait.probe_stream_id == Some(originator))
+                .map(|wait| wait.wait_id)
+        });
+    if let Some(target_id) = target_id {
+        if let Some(old) = state
+            .active_reply_waits
+            .iter_mut()
+            .find(|wait| wait.wait_id == old_wait_id)
+        {
+            old.same_destination_synack_unidentified =
+                old.same_destination_synack_unidentified.saturating_sub(1);
+        }
+        if let Some(target) = state
+            .active_reply_waits
+            .iter_mut()
+            .find(|wait| wait.wait_id == target_id)
+        {
+            target.matched = true;
+            target.same_destination_synack_matched =
+                target.same_destination_synack_matched.saturating_add(1);
+        }
+        return;
+    }
+    if let Some(old) = state
+        .active_reply_waits
+        .iter_mut()
+        .find(|wait| wait.wait_id == old_wait_id)
+    {
+        old.same_destination_synack_unidentified =
+            old.same_destination_synack_unidentified.saturating_sub(1);
+        old.same_destination_synack_other_stream =
+            old.same_destination_synack_other_stream.saturating_add(1);
+    }
+}
+
+fn record_report_synack_event(
+    state: &mut ReturnPathBoundaryState,
+    prefix: [u8; 4],
+    originator: Option<u32>,
+) {
+    if !ensure_destination(state, prefix) {
+        return;
+    }
+    let pending = state
+        .destinations
+        .get_mut(&prefix)
+        .and_then(|destination| destination.pending_stage_synacks.pop_front());
+    if let Some(pending) = pending {
+        if let Some(originator) = originator {
+            upgrade_paired_stage_event(state, prefix, pending, originator);
+        }
+        return;
+    }
+    let waits_for_prefix = state
+        .active_reply_waits
+        .iter()
+        .any(|wait| wait.prefix == prefix);
+    if waits_for_prefix && let Some(destination) = state.destinations.get_mut(&prefix) {
+        destination.unpaired_report_events = destination.unpaired_report_events.saturating_add(1);
+    }
+    let _ = attribute_new_synack_event(state, prefix, originator);
+}
+
+fn record_stage_synack_event(state: &mut ReturnPathBoundaryState, prefix: [u8; 4]) {
+    if !ensure_destination(state, prefix) {
+        return;
+    }
+    let paired = state
+        .destinations
+        .get_mut(&prefix)
+        .is_some_and(|destination| {
+            if destination.unpaired_report_events > 0 {
+                destination.unpaired_report_events -= 1;
+                true
+            } else {
+                false
+            }
+        });
+    if paired {
+        return;
+    }
+    let (wait_id, kind) = attribute_new_synack_event(state, prefix, None);
+    if let Some(destination) = state.destinations.get_mut(&prefix) {
+        if destination.pending_stage_synacks.len() >= MAX_PROBE_SYNACK_PAIRING_EVENTS {
+            destination.pending_stage_synacks.pop_front();
+        }
+        destination
+            .pending_stage_synacks
+            .push_back(PendingStageSynack { wait_id, kind });
+    }
 }
 
 /// Shared, bounded counters for the return-path boundary.
@@ -1135,6 +1431,8 @@ impl ReturnPathBoundaryCounters {
                 echo: EchoCounts::default(),
                 trial_stages: ReturnPathStageCounts::default(),
                 destinations: BTreeMap::new(),
+                active_reply_waits: Vec::new(),
+                next_reply_wait_id: 1,
             }),
         }
     }
@@ -1228,27 +1526,61 @@ impl ReturnPathBoundaryCounters {
 
     /// Records one typed garlic/streaming dispatch report for a destination
     /// prefix.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn note_garlic_dispatch_report(
         &self,
         prefix: [u8; 4],
         report: &RouterInboundDispatchReport,
+    ) {
+        self.note_garlic_dispatch_report_with_originator_ids(prefix, report, &[]);
+    }
+
+    /// Records one typed garlic/streaming dispatch report together with the
+    /// originator stream ids observed during that dispatch.
+    ///
+    /// Stream ids are matched internally and never logged.
+    pub(crate) fn note_garlic_dispatch_report_with_originator_ids(
+        &self,
+        prefix: [u8; 4],
+        report: &RouterInboundDispatchReport,
+        originator_ids: &[u32],
     ) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         state.garlic.record_report(report);
         if ensure_destination(&mut state, prefix) {
-            let Some(destination) = state.destinations.get_mut(&prefix) else {
-                return;
-            };
-            destination.inbound_arrivals = destination.inbound_arrivals.saturating_add(1);
-            destination.reported_synack_observed = destination
-                .reported_synack_observed
-                .saturating_add(u64::try_from(report.synack_observed).unwrap_or(u64::MAX));
-            if let Some(rejection) = &report.garlic_rejection {
-                destination
-                    .rejected
-                    .add(GarlicRejectionClass::from_router(rejection), 1);
+            if let Some(destination) = state.destinations.get_mut(&prefix) {
+                destination.inbound_arrivals = destination.inbound_arrivals.saturating_add(1);
+                if let Some(rejection) = &report.garlic_rejection {
+                    destination
+                        .rejected
+                        .add(GarlicRejectionClass::from_router(rejection), 1);
+                }
+            }
+            if let Some(wait) = state
+                .active_reply_waits
+                .iter_mut()
+                .find(|wait| wait.prefix == prefix)
+            {
+                wait.inbound_arrivals = wait.inbound_arrivals.saturating_add(1);
+                if let Some(rejection) = &report.garlic_rejection {
+                    wait.rejected
+                        .add(GarlicRejectionClass::from_router(rejection), 1);
+                }
+            }
+            let events = report.synack_observed;
+            if events > 0 {
+                let known = originator_ids.len().min(events);
+                let unknown = events - known;
+                for index in 0..events {
+                    let originator = if index < unknown {
+                        None
+                    } else {
+                        Some(originator_ids[index - unknown])
+                    };
+                    record_report_synack_event(&mut state, prefix, originator);
+                }
             }
         }
     }
@@ -1272,6 +1604,9 @@ impl ReturnPathBoundaryCounters {
             && let Some(destination) = state.destinations.get_mut(&prefix)
         {
             destination.stages.add(stage);
+        }
+        if matches!(stage, TrialStage::SynAckSeen) {
+            record_stage_synack_event(&mut state, prefix);
         }
     }
 
@@ -1308,69 +1643,108 @@ impl ReturnPathBoundaryCounters {
             state.probe_reply.probe_reply_wait_refused.saturating_add(1);
     }
 
-    /// Captures the reply baseline at acceptance and starts one reply wait.
+    /// Records one settled delivery-writer observation for an accepted
+    /// valid-lease probe delivery.
+    pub(crate) fn note_probe_reply_writer(&self, outcome: Option<bool>) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        match outcome {
+            Some(true) => {
+                state.probe_reply.probe_reply_writer_accepted = state
+                    .probe_reply
+                    .probe_reply_writer_accepted
+                    .saturating_add(1);
+            }
+            Some(false) => {
+                state.probe_reply.probe_reply_writer_refused = state
+                    .probe_reply
+                    .probe_reply_writer_refused
+                    .saturating_add(1);
+            }
+            None => {
+                state.probe_reply.probe_reply_writer_unobserved = state
+                    .probe_reply
+                    .probe_reply_writer_unobserved
+                    .saturating_add(1);
+            }
+        }
+    }
+
+    /// Captures the reply baseline at acceptance and starts one legacy reply
+    /// wait without a probe stream id.
     ///
-    /// Returns `None` when the bounded destination-prefix set is full; the
-    /// refused wait is counted so the terminal sum stays exact.
+    /// Returns `None` when the bounded destination-prefix set or the active
+    /// wait set is full; the refused wait is counted so the terminal sum stays
+    /// exact.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn begin_probe_reply_wait(&self, prefix: [u8; 4]) -> Option<ReplyWaitBaseline> {
+        self.begin_probe_reply_wait_with_probe(prefix, None)
+    }
+
+    /// Captures the reply baseline at acceptance and starts one reply wait,
+    /// optionally bound to the probe's allocated receive stream id.
+    pub(crate) fn begin_probe_reply_wait_with_probe(
+        &self,
+        prefix: [u8; 4],
+        probe_stream_id: Option<u32>,
+    ) -> Option<ReplyWaitBaseline> {
         let Ok(mut state) = self.state.lock() else {
             return None;
         };
-        if !ensure_destination(&mut state, prefix) {
+        if !ensure_destination(&mut state, prefix)
+            || state.active_reply_waits.len() >= MAX_PROBE_REPLY_WAITS
+        {
             state.probe_reply.probe_reply_wait_refused =
                 state.probe_reply.probe_reply_wait_refused.saturating_add(1);
             return None;
         }
-        state.probe_reply.probe_reply_wait_starts =
-            state.probe_reply.probe_reply_wait_starts.saturating_add(1);
-        let (
-            destination_synack_seen,
-            destination_reported_synack_observed,
-            destination_inbound_arrivals,
-            destination_rejected,
-        ) = {
-            let destination = state.destinations.get(&prefix).cloned().unwrap_or_default();
-            (
-                destination.stages.syn_ack_seen,
-                destination.reported_synack_observed,
-                destination.inbound_arrivals,
-                destination.rejected,
-            )
-        };
-        if destination_synack_seen > 0 {
+        let unclaimed = state
+            .destinations
+            .get(&prefix)
+            .map(|destination| destination.unclaimed_synack_events)
+            .unwrap_or(0);
+        if unclaimed > 0 {
+            if let Some(destination) = state.destinations.get_mut(&prefix) {
+                destination.unclaimed_synack_events = 0;
+            }
             state.probe_reply.probe_reply_pre_delivery_synack_ignored = state
                 .probe_reply
                 .probe_reply_pre_delivery_synack_ignored
-                .saturating_add(destination_synack_seen);
+                .saturating_add(unclaimed);
         }
-        Some(ReplyWaitBaseline {
+        let wait_id = allocate_reply_wait_id(&mut state);
+        state.probe_reply.probe_reply_wait_starts =
+            state.probe_reply.probe_reply_wait_starts.saturating_add(1);
+        state.active_reply_waits.push(ActiveReplyWait {
+            wait_id,
             prefix,
-            destination_synack_seen,
-            destination_reported_synack_observed,
-            global_synack_seen: state.trial_stages.syn_ack_seen,
-            destination_inbound_arrivals,
-            destination_rejected,
-        })
+            probe_stream_id,
+            matched: false,
+            same_destination_synack_matched: 0,
+            same_destination_synack_other_stream: 0,
+            same_destination_synack_unidentified: 0,
+            inbound_arrivals: 0,
+            rejected: GarlicRejectionCounts::default(),
+        });
+        Some(ReplyWaitBaseline { prefix, wait_id })
     }
 
-    /// Returns whether a new same-destination SYN-ACK was recorded after the
-    /// baseline was captured.
+    /// Returns whether a matching same-destination SYN-ACK was attributed to
+    /// the wait after it began.
     pub(crate) fn reply_wait_synack_new(&self, baseline: &ReplyWaitBaseline) -> bool {
         let Ok(state) = self.state.lock() else {
             return false;
         };
         state
-            .destinations
-            .get(&baseline.prefix)
-            .is_some_and(|destination| {
-                destination.stages.syn_ack_seen > baseline.destination_synack_seen
-                    || destination.reported_synack_observed
-                        > baseline.destination_reported_synack_observed
-            })
+            .active_reply_waits
+            .iter()
+            .find(|wait| wait.wait_id == baseline.wait_id && wait.prefix == baseline.prefix)
+            .is_some_and(|wait| wait.matched)
     }
 
-    /// Ends one reply wait with its typed terminal and attributes the
-    /// post-acceptance observations.
+    /// Ends one reply wait with its typed terminal and moves its attributed
+    /// observations into the aggregate counters.
     pub(crate) fn finish_probe_reply_wait(
         &self,
         baseline: &ReplyWaitBaseline,
@@ -1379,65 +1753,59 @@ impl ReturnPathBoundaryCounters {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        let (
-            destination_synack_seen,
-            destination_reported_synack_observed,
-            destination_inbound_arrivals,
-            destination_rejected,
-        ) = {
-            let destination = state
-                .destinations
-                .get(&baseline.prefix)
-                .cloned()
-                .unwrap_or_default();
-            (
-                destination.stages.syn_ack_seen,
-                destination.reported_synack_observed,
-                destination.inbound_arrivals,
-                destination.rejected,
-            )
-        };
-        let dest_stage_new_synack =
-            destination_synack_seen.saturating_sub(baseline.destination_synack_seen);
-        let dest_report_new_synack = destination_reported_synack_observed
-            .saturating_sub(baseline.destination_reported_synack_observed);
-        let dest_new_synack = dest_stage_new_synack.max(dest_report_new_synack);
-        let global_new_synack = state
-            .trial_stages
-            .syn_ack_seen
-            .saturating_sub(baseline.global_synack_seen);
-        let other_new_synack = global_new_synack.saturating_sub(dest_stage_new_synack);
-        state.probe_reply.probe_reply_same_destination_synack_seen = state
-            .probe_reply
-            .probe_reply_same_destination_synack_seen
-            .saturating_add(dest_new_synack);
-        state
-            .probe_reply
-            .probe_reply_other_destination_synack_ignored = state
-            .probe_reply
-            .probe_reply_other_destination_synack_ignored
-            .saturating_add(other_new_synack);
-        let arrivals_new =
-            destination_inbound_arrivals.saturating_sub(baseline.destination_inbound_arrivals);
-        state
-            .probe_reply
-            .probe_reply_same_destination_inbound_arrivals = state
-            .probe_reply
-            .probe_reply_same_destination_inbound_arrivals
-            .saturating_add(arrivals_new);
-        let rejected_delta = destination_rejected.delta_since(&baseline.destination_rejected);
-        let rejected_new = rejected_delta.total();
-        if rejected_new > 0 {
+        let removed = state
+            .active_reply_waits
+            .iter()
+            .position(|wait| wait.wait_id == baseline.wait_id && wait.prefix == baseline.prefix)
+            .map(|index| state.active_reply_waits.remove(index));
+        if let Some(wait) = removed {
+            let matched = wait.same_destination_synack_matched;
+            let other_stream = wait.same_destination_synack_other_stream;
+            let unidentified = wait.same_destination_synack_unidentified;
+            let seen = matched
+                .saturating_add(other_stream)
+                .saturating_add(unidentified);
+            state.probe_reply.probe_reply_same_destination_synack_seen = state
+                .probe_reply
+                .probe_reply_same_destination_synack_seen
+                .saturating_add(seen);
             state
                 .probe_reply
-                .probe_reply_rejected_by_class
-                .add_counts(&rejected_delta);
+                .probe_reply_same_destination_synack_matched = state
+                .probe_reply
+                .probe_reply_same_destination_synack_matched
+                .saturating_add(matched);
             state
                 .probe_reply
-                .probe_reply_same_destination_inbound_rejected = state
+                .probe_reply_same_destination_synack_other_stream = state
                 .probe_reply
-                .probe_reply_same_destination_inbound_rejected
-                .saturating_add(rejected_new);
+                .probe_reply_same_destination_synack_other_stream
+                .saturating_add(other_stream);
+            state
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified = state
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified
+                .saturating_add(unidentified);
+            state
+                .probe_reply
+                .probe_reply_same_destination_inbound_arrivals = state
+                .probe_reply
+                .probe_reply_same_destination_inbound_arrivals
+                .saturating_add(wait.inbound_arrivals);
+            let rejected_new = wait.rejected.total();
+            if rejected_new > 0 {
+                state
+                    .probe_reply
+                    .probe_reply_rejected_by_class
+                    .add_counts(&wait.rejected);
+                state
+                    .probe_reply
+                    .probe_reply_same_destination_inbound_rejected = state
+                    .probe_reply
+                    .probe_reply_same_destination_inbound_rejected
+                    .saturating_add(rejected_new);
+            }
         }
         match terminal {
             ProbeReplyTerminal::Proven => {
@@ -1558,6 +1926,12 @@ impl ReturnPathBoundaryCounters {
             probe_reply_cancelled = probe.probe_reply_cancelled,
             probe_reply_same_destination_synack_seen =
                 probe.probe_reply_same_destination_synack_seen,
+            probe_reply_same_destination_synack_matched =
+                probe.probe_reply_same_destination_synack_matched,
+            probe_reply_same_destination_synack_other_stream =
+                probe.probe_reply_same_destination_synack_other_stream,
+            probe_reply_same_destination_synack_unidentified =
+                probe.probe_reply_same_destination_synack_unidentified,
             probe_reply_other_destination_synack_ignored =
                 probe.probe_reply_other_destination_synack_ignored,
             probe_reply_pre_delivery_synack_ignored = probe.probe_reply_pre_delivery_synack_ignored,
@@ -1565,6 +1939,9 @@ impl ReturnPathBoundaryCounters {
                 probe.probe_reply_same_destination_inbound_arrivals,
             probe_reply_same_destination_inbound_rejected =
                 probe.probe_reply_same_destination_inbound_rejected,
+            probe_reply_writer_accepted = probe.probe_reply_writer_accepted,
+            probe_reply_writer_refused = probe.probe_reply_writer_refused,
+            probe_reply_writer_unobserved = probe.probe_reply_writer_unobserved,
             probe_reply_terminal_total = probe.terminal_total(),
             "return path probe reply snapshot"
         );
@@ -1745,7 +2122,7 @@ pub(crate) fn classify_return_path_boundary(
         }
     }
     let echo_received = echo.delivered() && echo.echo_inbound_received > 0;
-    if probe.has_valid_lease_delivery() && probe.probe_reply_same_destination_synack_seen > 0 {
+    if probe.has_valid_lease_delivery() && probe.probe_reply_same_destination_synack_matched > 0 {
         return if echo_received {
             ReturnPathBoundaryOutcome::OwnObepLegObserved
         } else {
@@ -2182,7 +2559,7 @@ mod tests {
             snapshot
                 .probe_reply
                 .probe_reply_other_destination_synack_ignored,
-            0
+            1
         );
         assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
     }
@@ -2507,5 +2884,483 @@ mod tests {
         let gateway = snapshot_with_gateway_accepted();
         let outcome = classify_return_path_boundary(&snapshot, &gateway);
         assert_eq!(outcome, ReturnPathBoundaryOutcome::Unresolved);
+    }
+
+    #[test]
+    fn probe_reply_overlapping_same_destination_waits_prove_once() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        counters.note_probe_delivery_accepted(false);
+        let first = counters.begin_probe_reply_wait(prefix).expect("first wait");
+        counters.note_probe_delivery_accepted(false);
+        let second = counters
+            .begin_probe_reply_wait(prefix)
+            .expect("second wait");
+        counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+        assert!(counters.reply_wait_synack_new(&first));
+        assert!(!counters.reply_wait_synack_new(&second));
+        counters.finish_probe_reply_wait(&first, ProbeReplyTerminal::Proven);
+        counters.finish_probe_reply_wait(&second, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_proven, 1);
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
+        assert_eq!(
+            snapshot.probe_reply.terminal_total(),
+            snapshot.probe_reply.accepted_total()
+        );
+    }
+
+    #[test]
+    fn probe_reply_pre_delivery_synack_counted_once() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+        counters.note_probe_delivery_accepted(false);
+        let first = counters.begin_probe_reply_wait(prefix).expect("first wait");
+        counters.finish_probe_reply_wait(&first, ProbeReplyTerminal::Deadline);
+        counters.note_probe_delivery_accepted(false);
+        let second = counters
+            .begin_probe_reply_wait(prefix)
+            .expect("second wait");
+        counters.finish_probe_reply_wait(&second, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot.probe_reply.probe_reply_pre_delivery_synack_ignored,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        assert_eq!(
+            snapshot.probe_reply.terminal_total(),
+            snapshot.probe_reply.accepted_total()
+        );
+    }
+
+    #[test]
+    fn probe_reply_other_destination_counted_once_across_waits() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        let other = destination_prefix(0x43);
+        counters.note_probe_delivery_accepted(false);
+        let first = counters.begin_probe_reply_wait(prefix).expect("first wait");
+        counters.note_probe_delivery_accepted(false);
+        let second = counters
+            .begin_probe_reply_wait(prefix)
+            .expect("second wait");
+        counters.note_destination_stage(other, TrialStage::SynAckSeen);
+        assert!(!counters.reply_wait_synack_new(&first));
+        assert!(!counters.reply_wait_synack_new(&second));
+        counters.finish_probe_reply_wait(&first, ProbeReplyTerminal::Deadline);
+        counters.finish_probe_reply_wait(&second, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_other_destination_synack_ignored,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            0
+        );
+        assert_eq!(
+            snapshot.probe_reply.terminal_total(),
+            snapshot.probe_reply.accepted_total()
+        );
+    }
+
+    #[test]
+    fn probe_reply_inbound_arrival_and_rejection_counted_once() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        counters.note_probe_delivery_accepted(false);
+        let first = counters.begin_probe_reply_wait(prefix).expect("first wait");
+        counters.note_probe_delivery_accepted(false);
+        let second = counters
+            .begin_probe_reply_wait(prefix)
+            .expect("second wait");
+        let report = RouterInboundDispatchReport {
+            garlic_authenticated: false,
+            garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
+            payloads_dequeued: 0,
+            streaming_packets_accepted: 0,
+            streaming_rejected: 0,
+            synack_observed: 0,
+            synack_accepted: 0,
+            datagrams_accepted: 0,
+        };
+        counters.note_garlic_dispatch_report(prefix, &report);
+        counters.finish_probe_reply_wait(&first, ProbeReplyTerminal::Deadline);
+        counters.finish_probe_reply_wait(&second, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_inbound_arrivals,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_inbound_rejected,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_rejected_by_class
+                .count(GarlicRejectionClass::EciesAuthentication),
+            1
+        );
+    }
+
+    #[test]
+    fn probe_reply_matches_only_probe_stream_id() {
+        let prefix = destination_prefix(0x41);
+        let gateway = snapshot_with_gateway_accepted();
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[7],
+        );
+        assert!(counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Proven);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_matched,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_other_stream,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_proven, 1);
+        assert_eq!(
+            classify_return_path_boundary(&snapshot, &gateway),
+            ReturnPathBoundaryOutcome::OwnGatewayControlUnprovenWithTrialReturn
+        );
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[9],
+        );
+        assert!(!counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_other_stream,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_matched,
+            0
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
+        assert_eq!(
+            classify_return_path_boundary(&snapshot, &gateway),
+            ReturnPathBoundaryOutcome::Unresolved
+        );
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+        assert!(!counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_matched,
+            0
+        );
+        assert_eq!(
+            classify_return_path_boundary(&snapshot, &gateway),
+            ReturnPathBoundaryOutcome::Unresolved
+        );
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[7],
+        );
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[9],
+        );
+        counters.note_garlic_dispatch_report(prefix, &synack_only_report(1));
+        assert!(counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Proven);
+        let snapshot = counters.snapshot();
+        let matched = snapshot
+            .probe_reply
+            .probe_reply_same_destination_synack_matched;
+        let other = snapshot
+            .probe_reply
+            .probe_reply_same_destination_synack_other_stream;
+        let unidentified = snapshot
+            .probe_reply
+            .probe_reply_same_destination_synack_unidentified;
+        let seen = snapshot
+            .probe_reply
+            .probe_reply_same_destination_synack_seen;
+        assert_eq!((matched, other, unidentified, seen), (1, 1, 1, 3));
+        assert_eq!(matched + other + unidentified, seen);
+
+        let mut snapshot = echo_received_snapshot();
+        snapshot.probe_reply = counters.snapshot().probe_reply;
+        assert_eq!(
+            classify_return_path_boundary(&snapshot, &gateway),
+            ReturnPathBoundaryOutcome::OwnObepLegObserved
+        );
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[9],
+        );
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Deadline);
+        let mut snapshot = echo_received_snapshot();
+        snapshot.probe_reply = counters.snapshot().probe_reply;
+        assert_eq!(
+            classify_return_path_boundary(&snapshot, &gateway),
+            ReturnPathBoundaryOutcome::OwnGatewayReturnPathProven
+        );
+    }
+
+    #[test]
+    fn probe_reply_stage_and_report_pair_with_originator_id_upgrade() {
+        let prefix = destination_prefix(0x41);
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[7],
+        );
+        counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+        assert!(counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Proven);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_matched,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+        assert!(!counters.reply_wait_synack_new(&wait));
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[7],
+        );
+        assert!(counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Proven);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_matched,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_proven, 1);
+
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_delivery_accepted(false);
+        let wait = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        counters.note_destination_stage(prefix, TrialStage::SynAckSeen);
+        counters.note_garlic_dispatch_report_with_originator_ids(
+            prefix,
+            &synack_only_report(1),
+            &[9],
+        );
+        assert!(!counters.reply_wait_synack_new(&wait));
+        counters.finish_probe_reply_wait(&wait, ProbeReplyTerminal::Deadline);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_other_stream,
+            1
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_unidentified,
+            0
+        );
+        assert_eq!(
+            snapshot
+                .probe_reply
+                .probe_reply_same_destination_synack_seen,
+            1
+        );
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 1);
+    }
+
+    #[test]
+    fn probe_reply_wait_registry_capacity_refuses_extra_wait() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        let mut waits = Vec::new();
+        for _ in 0..MAX_PROBE_REPLY_WAITS {
+            counters.note_probe_delivery_accepted(false);
+            waits.push(
+                counters
+                    .begin_probe_reply_wait_with_probe(prefix, Some(7))
+                    .expect("wait within capacity"),
+            );
+        }
+        counters.note_probe_delivery_accepted(false);
+        assert!(
+            counters
+                .begin_probe_reply_wait_with_probe(prefix, Some(7))
+                .is_none()
+        );
+        let snapshot = counters.snapshot();
+        assert_eq!(snapshot.probe_reply.probe_reply_wait_refused, 1);
+        assert_eq!(
+            snapshot.probe_reply.probe_reply_wait_starts,
+            u64::try_from(MAX_PROBE_REPLY_WAITS).expect("bound fits")
+        );
+        for wait in &waits {
+            counters.finish_probe_reply_wait(wait, ProbeReplyTerminal::Deadline);
+        }
+        let snapshot = counters.snapshot();
+        assert_eq!(snapshot.probe_reply.probe_reply_unproven_deadline, 8);
+        assert_eq!(snapshot.probe_reply.terminal_total(), 9);
+        assert_eq!(
+            snapshot.probe_reply.terminal_total(),
+            snapshot.probe_reply.accepted_total()
+        );
+    }
+
+    #[test]
+    fn probe_reply_writer_outcome_is_counted_once() {
+        for (outcome, accepted, refused, unobserved) in [
+            (Some(true), 1, 0, 0),
+            (Some(false), 0, 1, 0),
+            (None, 0, 0, 1),
+        ] {
+            let counters = ReturnPathBoundaryCounters::new();
+            counters.note_probe_reply_writer(outcome);
+            let snapshot = counters.snapshot();
+            assert_eq!(snapshot.probe_reply.probe_reply_writer_accepted, accepted);
+            assert_eq!(snapshot.probe_reply.probe_reply_writer_refused, refused);
+            assert_eq!(
+                snapshot.probe_reply.probe_reply_writer_unobserved,
+                unobserved
+            );
+        }
+        let counters = ReturnPathBoundaryCounters::new();
+        counters.note_probe_reply_writer(Some(true));
+        counters.note_probe_reply_writer(Some(false));
+        counters.note_probe_reply_writer(None);
+        let snapshot = counters.snapshot();
+        assert_eq!(
+            snapshot.probe_reply.probe_reply_writer_accepted
+                + snapshot.probe_reply.probe_reply_writer_refused
+                + snapshot.probe_reply.probe_reply_writer_unobserved,
+            3
+        );
     }
 }

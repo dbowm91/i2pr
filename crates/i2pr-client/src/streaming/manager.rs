@@ -83,6 +83,9 @@ pub const MAX_STREAM_LEASE_REPLACEMENTS: u32 = 3;
 /// Hard ceiling on the pre-SYN unknown-stream reorder buffer.
 pub const MAX_PRE_SYN_BUFFER: usize = 8;
 
+/// Maximum remembered SYN-response originator stream ids.
+pub const MAX_SYN_RESPONSE_ORIGINATORS: usize = 8;
+
 /// Default local maximum Streaming payload bytes advertised through
 /// the SYN's MAX_PACKET_SIZE option. This bounds the payload only;
 /// the full encoded packet is larger (header + NACKs + options).
@@ -351,6 +354,11 @@ pub struct StreamingManager {
     /// Redacted SYN-response ingress accounting (counts only, no
     /// stream ids, ports, hashes, or payload material).
     syn_response_ingress: SynResponseIngressAccounting,
+    /// Bounded ring of originator stream ids from observed SYN-response
+    /// packets in observation order. Matched internally; never logged.
+    syn_response_originator_ids: VecDeque<u32>,
+    /// Cumulative count of recorded SYN-response originator stream ids.
+    syn_response_originator_total: u64,
     /// Redacted inbound-SYN ingress accounting (counts only).
     /// Lets the runtime distinguish "no SYN ever arrived"
     /// (`observed == 0`) from "SYNs arrived but never reached a
@@ -407,6 +415,8 @@ impl StreamingManager {
             choking_connections: BTreeSet::new(),
             pending_syn_payloads: BTreeMap::new(),
             syn_response_ingress: SynResponseIngressAccounting::default(),
+            syn_response_originator_ids: VecDeque::new(),
+            syn_response_originator_total: 0,
             syn_ingress: SynIngressAccounting::default(),
             backlog_evicted: 0,
             data_packet_ingress: DataPacketIngressAccounting::default(),
@@ -443,6 +453,41 @@ impl StreamingManager {
 
     fn note_syn_response_rejected(&mut self) {
         self.syn_response_ingress.rejected = self.syn_response_ingress.rejected.saturating_add(1);
+    }
+
+    fn note_syn_response_originator(&mut self, stream_id: u32) {
+        self.syn_response_originator_total = self.syn_response_originator_total.saturating_add(1);
+        if self.syn_response_originator_ids.len() >= MAX_SYN_RESPONSE_ORIGINATORS {
+            self.syn_response_originator_ids.pop_front();
+        }
+        self.syn_response_originator_ids.push_back(stream_id);
+    }
+
+    /// Returns the cumulative count of SYN-response originator stream ids
+    /// recorded from observed SYN-response packets.
+    pub fn syn_response_originator_total(&self) -> u64 {
+        self.syn_response_originator_total
+    }
+
+    /// Returns the originator stream ids recorded after `baseline_total`,
+    /// in observation order, bounded to the retained ring.
+    pub fn syn_response_originator_ids_since(&self, baseline_total: u64) -> Vec<u32> {
+        let new_count = self
+            .syn_response_originator_total
+            .saturating_sub(baseline_total);
+        if new_count == 0 {
+            return Vec::new();
+        }
+        let available = self.syn_response_originator_ids.len();
+        let take = usize::try_from(new_count)
+            .unwrap_or(usize::MAX)
+            .min(available);
+        let skip = available - take;
+        self.syn_response_originator_ids
+            .iter()
+            .skip(skip)
+            .copied()
+            .collect()
     }
 
     /// Returns the redacted inbound-SYN ingress accounting snapshot
@@ -807,6 +852,29 @@ impl StreamingManager {
         )
     }
 
+    /// Builds one signed originator SYN request with a freshly allocated
+    /// receive stream id without creating a connection or queueing the
+    /// request.
+    pub fn build_probe_syn_request(
+        &mut self,
+        local_dest: &DestinationIdentity,
+        remote: &RemoteDestination,
+        local_port: u16,
+        remote_port: u16,
+        advertised_max_payload: u16,
+    ) -> Result<TransportSendRequest, StreamingManagerError> {
+        let local_receive_stream_id = self.allocate_inbound_stream_id();
+        self.build_syn_packet(
+            local_dest,
+            remote,
+            local_receive_stream_id,
+            local_port,
+            remote_port,
+            advertised_max_payload,
+            &[],
+        )
+    }
+
     /// Builds a signed SYN response packet after the local destination
     /// accepts an inbound SYN. The response carries
     /// `SYN_RESPONSE_FLAGS` (`0x00A9`), zero replay NACKs, and a valid
@@ -1053,6 +1121,7 @@ impl StreamingManager {
             // handler rejection, or acceptance) is attributed against
             // the same arrival count.
             self.note_syn_response_observed();
+            self.note_syn_response_originator(peek.send_stream_id);
             // Validate the decoded ClientPayload
             // source/destination ports against the outbound
             // connection established by `connect()`. The wire
@@ -4885,5 +4954,129 @@ mod tests {
                 .expect("selection");
             assert_eq!(selected.tunnel_id, 2);
         }
+    }
+
+    #[test]
+    fn build_probe_syn_request_allocates_fresh_receive_id_without_queueing() {
+        let local = destination(0x1360_0001);
+        let remote_identity = destination(0x1360_0002);
+        let remote = RemoteDestination {
+            destination_hash: *remote_identity.id().as_hash().as_bytes(),
+            signing_public_key: remote_identity.destination().signing_key().clone(),
+            static_public_key: remote_identity.static_public_bytes(),
+        };
+        let mut manager = StreamingManager::new(StreamingConfig::balanced());
+        let first = manager
+            .build_probe_syn_request(
+                &local,
+                &remote,
+                LOCAL_PORT,
+                REMOTE_PORT,
+                super::DEFAULT_ADVERTISED_MAX_PAYLOAD,
+            )
+            .expect("first probe syn");
+        let second = manager
+            .build_probe_syn_request(
+                &local,
+                &remote,
+                LOCAL_PORT,
+                REMOTE_PORT,
+                super::DEFAULT_ADVERTISED_MAX_PAYLOAD,
+            )
+            .expect("second probe syn");
+        assert_ne!(first.receive_stream_id, 0);
+        assert_ne!(second.receive_stream_id, 0);
+        assert_ne!(first.receive_stream_id, second.receive_stream_id);
+        assert_eq!(first.send_stream_id, 0);
+        assert_eq!(second.send_stream_id, 0);
+        assert_eq!(
+            first.kind,
+            crate::streaming::transport::OutboundPacketKind::Syn
+        );
+        assert_eq!(
+            second.kind,
+            crate::streaming::transport::OutboundPacketKind::Syn
+        );
+        assert_eq!(first.destination_hash, remote.destination_hash);
+        assert_eq!(first.source_port, LOCAL_PORT);
+        assert_eq!(first.destination_port, REMOTE_PORT);
+        assert_eq!(manager.connection_count(), 0);
+        assert_eq!(manager.tracked_retransmit_count(), 0);
+        assert!(manager.drain_outbound().is_empty());
+    }
+
+    #[test]
+    fn syn_response_originator_ring_records_observed_rejected_id_and_is_bounded() {
+        use i2pr_proto::streaming::SYN_RESPONSE_FLAGS;
+
+        let local = destination(0x1361_0001);
+        let mut manager = StreamingManager::new(StreamingConfig::balanced());
+        assert_eq!(manager.syn_response_originator_total(), 0);
+        let mut ids = Vec::new();
+        for index in 0..10_u32 {
+            let send_stream_id = 0x1111_0000 + index;
+            ids.push(send_stream_id);
+            let shaped = encode_streaming_packet(
+                &StreamingPacketBuilder {
+                    send_stream_id,
+                    receive_stream_id: 0x2222_0000 + index,
+                    sequence_num: 0,
+                    ack_through: 0,
+                    nacks: Vec::new(),
+                    resend_delay: 0,
+                    flags: StreamingFlags::new(SYN_RESPONSE_FLAGS).expect("response flags"),
+                    option_bytes: Vec::new(),
+                    payload: Vec::new(),
+                },
+                StreamingSendLimit::default(),
+            )
+            .expect("syn-response-shaped packet encoding");
+            assert!(
+                manager
+                    .process_inbound_packet(
+                        &shaped,
+                        &[0_u8; 32],
+                        &local,
+                        REMOTE_PORT,
+                        LOCAL_PORT,
+                        NOW_MS
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                manager
+                    .syn_response_originator_ids_since(manager.syn_response_originator_total() - 1),
+                vec![send_stream_id]
+            );
+        }
+        assert_eq!(manager.syn_response_originator_total(), 10);
+        assert_eq!(
+            manager.syn_response_ingress(),
+            SynResponseIngressAccounting {
+                observed: 10,
+                accepted: 0,
+                rejected: 10,
+            }
+        );
+        assert_eq!(
+            manager.syn_response_originator_ids_since(0),
+            ids[2..].to_vec()
+        );
+        assert_eq!(
+            manager.syn_response_originator_ids_since(4),
+            ids[4..].to_vec()
+        );
+        assert_eq!(manager.syn_response_originator_ids_since(9), vec![ids[9]]);
+        assert!(manager.syn_response_originator_ids_since(10).is_empty());
+        let data = raw_data_packet(0x3333_3333, 0x4444_4444, 7);
+        let _ = manager.process_inbound_packet(
+            &data,
+            &[0_u8; 32],
+            &local,
+            REMOTE_PORT,
+            LOCAL_PORT,
+            NOW_MS,
+        );
+        assert_eq!(manager.syn_response_originator_total(), 10);
     }
 }

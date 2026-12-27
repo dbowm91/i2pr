@@ -459,6 +459,16 @@ impl DestinationRouting {
             .insert(remote, lease);
     }
 
+    /// Returns the pinned outbound lease for `remote`, when one exists.
+    pub fn outbound_lease_pin(&self, remote: DestinationHash) -> Option<SelectedLease> {
+        self.pinned_outbound_leases.borrow().get(&remote).copied()
+    }
+
+    /// Clears the pinned outbound lease for `remote`.
+    pub fn clear_outbound_lease_pin(&self, remote: DestinationHash) {
+        self.pinned_outbound_leases.borrow_mut().remove(&remote);
+    }
+
     /// Returns the routing configuration.
     pub const fn config(&self) -> DestinationRoutingConfig {
         self.config
@@ -1619,5 +1629,17 @@ mod tests {
         // header must carry the supplied id and expiry.
         assert_eq!(&bytes[1..5], &0x5151_5151_u32.to_be_bytes());
         assert_eq!(&bytes[5..9], &1_260_u32.to_be_bytes());
+    }
+
+    #[test]
+    fn outbound_lease_pin_accessor_round_trips() {
+        let routing = DestinationRouting::new(DestinationRoutingConfig::balanced());
+        let remote = DestinationHash::from_hash(i2pr_proto::Hash::from_bytes([0x5e; 32]));
+        assert!(routing.outbound_lease_pin(remote).is_none());
+        let lease = pinned(remote, 200, 1_030);
+        routing.pin_outbound_lease(remote, lease);
+        assert_eq!(routing.outbound_lease_pin(remote), Some(lease));
+        routing.clear_outbound_lease_pin(remote);
+        assert!(routing.outbound_lease_pin(remote).is_none());
     }
 }

@@ -461,3 +461,39 @@ committed trial md5 unchanged and TCP/UDP 17654 free. This is one bounded
 observation, not full router capability and not an advertisement; no separate
 evidence file or new checker was added (the sanitized facts are recorded in
 `plans/closure/network-participation/629-status.md`).
+
+## Exact probe attribution and fresh SYN probe window on 2026-12-27
+
+One bounded public-trial window (`run-indexer-633`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as windows
+628–632 and the outside-git seed) opened the Plan 589 gate at 09:46:29Z with
+TCP/UDP 17654 forwarded. Seven gateway-probe samples were captured, all
+`send_kind=Syn`. Four probes composed a fresh payload at delivery time
+(three `form="new-session"`, one `form="existing-session"`, all
+`fresh=true`); two (`97104141`, `0bad1ad2`) refused composition with
+`pending-handshake headroom exhausted (NoSessionHeadroom)` and ended
+`ProbeUnresolved` without delivery; one (`eaeb7a84`) ended
+`gateway_router_info_missing` after its RouterInfo wait expired (4 requested,
+0 refused, 3 resolved, 1 wait-expired). All four composed probes were
+delivered and writer-accepted (`probe_reply_writer_accepted=4`,
+`probe_reply_writer_refused=0`, `probe_reply_writer_unobserved=0`), and all
+four 180-second reply waits ended unproven (`probe_reply_proven=0`,
+`probe_reply_unproven_deadline=4`): the exact partition was 0 matched,
+0 other-stream and 0 unidentified, with two other-destination and two
+pre-delivery SYN-ACK events ignored and nine same-destination inbound arrivals
+during the waits all rejected `ecies_authentication`. The gateway-boundary
+oracle records `no_inbound_syn_ack`. The `notbob` page was retrieved at
+09:49:53Z (`http_status=200`, `body_bytes=74084`, `entries=137`, first hop
+`ntcp2`), and `i2p-projekt` reached its deadline with `syn_ack_seen=false`
+and 0 inbound arrivals. The own-inbound-tunnel echo reached its reply deadline
+without returning (`echo_inbound_received=0`, `echo_reply_deadline_elapsed=1`).
+The return-path oracle records `inbound-rejected-ecies_authentication` with
+`oracle_positive=false`; the window recorded 10 garlic `ecies_authentication`
+rejections (all for `6e27989e`) while still retrieving the page. Four gateway
+summaries and fifteen per-lease rows were recorded. The window recorded
+0 panic lines, 0 validation rejections, 0 `ERROR` lines and 1 `WARN` line.
+Shutdown was clean at 10:03:03Z with `integration_store_count=727`, identity
+mtime unchanged, committed trial md5 unchanged and TCP/UDP 17654 free. This is
+one bounded observation, not full router capability and not an advertisement;
+no separate evidence file or new checker was added (the sanitized facts are
+recorded in `plans/closure/network-participation/630-status.md`).
