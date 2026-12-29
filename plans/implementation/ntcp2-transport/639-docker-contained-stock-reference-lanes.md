@@ -85,3 +85,33 @@ stock classical and hybrid product roles establish the retained authenticated
 I2NP effects and key-agreement checks. A build, missing artifact, preflight
 failure, or runtime failure is not independent interop proof. No retry of
 an unchanged unavailable execution environment.
+
+### First native Docker run and fixture startup correction
+
+Exact head `27f2b4722dab720d2688cef3412759451a0af5b3`, run
+[52620857684](https://github.com/dbowm91/i2pr/actions/runs/52620857684):
+both exact stock builds and all same-container preflights passed. Each
+classical/hybrid profile failed before any handshake: Plan468's I2PR
+controlled floodfill activation timeout (both i2pd profiles) and Plan470's
+I2PControl RouterInfo unavailable (both Java profiles). No authenticated
+stock interoperation has been established.
+
+The original harnesses start the candidate with an empty persistent NetDB,
+then ask it to publish the floodfill RouterInfo *before* generating and
+seeding its independent stock peer(s). Current `ParticipationPosture`
+refuses an empty validated peer set, and controlled floodfill evaluation
+requires `netdb_ready=participation.is_claimable()`. The fixture order
+therefore cannot satisfy the existing gate. The corrective candidate
+generates the unchanged, independently signed stock RouterInfo records
+first, copies a stock peer through the ordinary persisted cache location,
+then starts I2PR. Plan470 starts and stops the unseeded stock Java owner to
+obtain this initial signed record, validates the exact copied bytes,
+reuses the identical stock identity in the actual product phase, and
+clears bootstrap-only protocol logs before the product phase. Plan468
+moves its existing four independent stock owners' initialization before
+the candidate launch and uses the first validated stock RI as the seed.
+Both explicitly disable I2PR reseed and require a claimable validated
+peer-set receipt. No role, publication, public reachability, stock
+source, protocol, key-agreement, product effect or containment gate is
+weakened. The seed receipt alone is not a handshake or a product receipt.
+The next distinct contained run is pending.

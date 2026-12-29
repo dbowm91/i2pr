@@ -288,6 +288,8 @@ enabled = true
 qualification_profile = "controlled_loopback"
 send_reply_token_probe = true
 send_initiator_lookup_probe = {str(not arguments.stock_ssu2_only).lower()}
+[reseed]
+enabled = false
 [i2pcontrol]
 enabled = true
 bind_address = "127.0.0.1"
@@ -301,6 +303,74 @@ password = {json.dumps(PASSWORD)}
         daemon_child: subprocess.Popen[bytes] | None = None
         stock_children: list[subprocess.Popen[bytes]] = []
         try:
+            # First run each independent stock owner normally so it creates
+            # its own signed, live floodfill RouterInfo and transport keys.
+            stock_records: list[tuple[bytes, int, int, bytes]] = []
+            for index in range(STOCK_COUNT):
+                data = work / f"stock-{index}"
+                data.mkdir(mode=0o700)
+                port = reserve(socket.SOCK_STREAM)
+                udp_port = reserve(socket.SOCK_DGRAM)
+                config = work / f"stock-{index}.conf"
+                stock_config(config, port, udp_port, ntcp2_version=stock_version)
+                log = work / f"stock-{index}.log"
+                with (work / f"stock-{index}.stdout").open("wb") as output:
+                    child = subprocess.Popen([str(i2pd), f"--conf={config}", f"--datadir={data}",
+                                              "--log=file", f"--logfile={log}"], cwd=work,
+                                             stdout=output, stderr=subprocess.STDOUT)
+                    try:
+                        deadline = time.monotonic() + STARTUP_TIMEOUT
+                        while time.monotonic() < deadline:
+                            if child.poll() is not None:
+                                raise RuntimeError("stock owner exited while creating RouterInfo")
+                            router_info = data / "router.info"
+                            if router_info.is_file() and router_info.stat().st_size:
+                                text = log.read_text(errors="replace") if log.exists() else ""
+                                if f"NTCP2: Start listening v4 TCP port {port}" in text:
+                                    break
+                            time.sleep(0.1)
+                        else:
+                            raise TimeoutError("stock owner did not create a listening floodfill")
+                        raw = (data / "router.info").read_bytes()
+                        ri_path = work / f"stock-{index}.routerInfo"
+                        ri_path.write_bytes(raw)
+                        validated = json.loads(subprocess.check_output(
+                            [str(interop), "ntcp2", "router-hash", "--router-info", str(ri_path)],
+                            cwd=root, text=True,
+                        ))
+                        stock_summary = json.loads(subprocess.check_output(
+                            [str(interop), "ntcp2", "router-info-summary", "--router-info", str(ri_path)],
+                            cwd=root, text=True,
+                        ))
+                        styles = {address["style"] for address in stock_summary["addresses"]}
+                        if (stock_summary.get("network_id") != "2"
+                            or tuple(int(part) for part in stock_summary.get("version", "").split(".")) < (0, 9, 62)
+                            or stock_summary.get("floodfill") is not True
+                            or styles != {"SSU2", "NTCP2"}
+                            or not all(address["loopback"] and address["port_valid"]
+                                       and address["static_key"] and address["i_key"]
+                                       for address in stock_summary["addresses"])):
+                            raise RuntimeError("stock owner RouterInfo failed dual-transport floodfill preflight")
+                        if arguments.key_agreement:
+                            require_pq4(stock_summary, True, "stock-i2pd")
+                        ident = (base64.b64encode(bytes.fromhex(validated["router_hash_sha256"])).decode()
+                                 .replace("+", "-").replace("/", "~").rstrip("="))
+                        stock_hash = bytes.fromhex(validated["router_hash_sha256"])
+                        stock_records.append((raw, port, udp_port, stock_hash))
+                        if not ident:
+                            raise RuntimeError("stock RouterIdentity hash was empty")
+                    finally:
+                        stop(child)
+
+            # The ordinary bootstrap gate requires a validated remote record
+            # before even the controlled floodfill role may activate. Use the
+            # exact signed stock record from the first stopped reference owner.
+            raw, _, _, stock_hash = stock_records[0]
+            seed_path = daemon_cache_path(daemon_data, stock_hash)
+            seed_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            seed_path.parent.chmod(0o700)
+            seed_path.write_bytes(raw)
+            seed_path.chmod(0o600)
             with daemon_log.open("wb") as output:
                 daemon_child = subprocess.Popen([str(daemon), "run", "--config", str(daemon_config)],
                                                 cwd=root, stdout=output, stderr=subprocess.STDOUT)
@@ -312,7 +382,17 @@ password = {json.dumps(PASSWORD)}
                         break
                     time.sleep(0.1)
                 else:
+                    daemon_text = daemon_log.read_text(errors="replace")
+                    print("plan468_bootstrap_receipt=" + json.dumps({
+                        "validated_peer_set": "the validated peer set is non-empty" in daemon_text,
+                        "no_peer_set": "the router will not claim network participation" in daemon_text,
+                        "dual_info": "updated local RouterInfo inspection snapshot published" in daemon_text,
+                        "activation_refused": "normal floodfill activation failed closed" in daemon_text,
+                    }, separators=(",", ":")), flush=True)
                     raise TimeoutError("i2pr controlled floodfill role did not activate")
+                if "the validated peer set is non-empty" not in daemon_log.read_text(errors="replace"):
+                    raise RuntimeError("controlled stock bootstrap peer admission missing")
+                print("plan468_stock_seed_admitted=1", flush=True)
                 candidate_path = work / "candidate.routerInfo"
                 try:
                     candidate = fetch_i2pr_router_info(
@@ -376,65 +456,6 @@ password = {json.dumps(PASSWORD)}
                     daemon_child = None
                     output.close()
                     daemon_log.write_text("", encoding="utf-8")
-
-                # First run each independent stock owner normally so it creates
-                # its own signed, live floodfill RouterInfo and transport keys.
-                stock_records: list[tuple[bytes, int, int, bytes]] = []
-                for index in range(STOCK_COUNT):
-                    data = work / f"stock-{index}"
-                    data.mkdir(mode=0o700)
-                    port = reserve(socket.SOCK_STREAM)
-                    udp_port = reserve(socket.SOCK_DGRAM)
-                    config = work / f"stock-{index}.conf"
-                    stock_config(config, port, udp_port, ntcp2_version=stock_version)
-                    log = work / f"stock-{index}.log"
-                    with (work / f"stock-{index}.stdout").open("wb") as output:
-                        child = subprocess.Popen([str(i2pd), f"--conf={config}", f"--datadir={data}",
-                                                  "--log=file", f"--logfile={log}"], cwd=work,
-                                                 stdout=output, stderr=subprocess.STDOUT)
-                        try:
-                            deadline = time.monotonic() + STARTUP_TIMEOUT
-                            while time.monotonic() < deadline:
-                                if child.poll() is not None:
-                                    raise RuntimeError("stock owner exited while creating RouterInfo")
-                                router_info = data / "router.info"
-                                if router_info.is_file() and router_info.stat().st_size:
-                                    text = log.read_text(errors="replace") if log.exists() else ""
-                                    if f"NTCP2: Start listening v4 TCP port {port}" in text:
-                                        break
-                                time.sleep(0.1)
-                            else:
-                                raise TimeoutError("stock owner did not create a listening floodfill")
-                            raw = (data / "router.info").read_bytes()
-                            ri_path = work / f"stock-{index}.routerInfo"
-                            ri_path.write_bytes(raw)
-                            validated = json.loads(subprocess.check_output(
-                                [str(interop), "ntcp2", "router-hash", "--router-info", str(ri_path)],
-                                cwd=root, text=True,
-                            ))
-                            stock_summary = json.loads(subprocess.check_output(
-                                [str(interop), "ntcp2", "router-info-summary", "--router-info", str(ri_path)],
-                                cwd=root, text=True,
-                            ))
-                            styles = {address["style"] for address in stock_summary["addresses"]}
-                            if (stock_summary.get("network_id") != "2"
-                                or tuple(int(part) for part in stock_summary.get("version", "").split(".")) < (0, 9, 62)
-                                or stock_summary.get("floodfill") is not True
-                                or styles != {"SSU2", "NTCP2"}
-                                or not all(address["loopback"] and address["port_valid"]
-                                           and address["static_key"] and address["i_key"]
-                                           for address in stock_summary["addresses"])):
-                                raise RuntimeError("stock owner RouterInfo failed dual-transport floodfill preflight")
-                            if arguments.key_agreement:
-                                require_pq4(stock_summary, True, "stock-i2pd")
-                            ident = (base64.b64encode(bytes.fromhex(validated["router_hash_sha256"])).decode()
-                                     .replace("+", "-").replace("/", "~").rstrip("="))
-                            stock_hash = bytes.fromhex(validated["router_hash_sha256"])
-                            stock_records.append((raw, port, udp_port, stock_hash))
-                            if not ident:
-                                raise RuntimeError("stock RouterIdentity hash was empty")
-                        finally:
-                            stop(child)
 
                 candidate_hash_bytes = bytes.fromhex(candidate_hash)
                 records: list[tuple[bytes, str, int, int, bytes]] = [

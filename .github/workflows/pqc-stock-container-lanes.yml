@@ -7,6 +7,8 @@ on:
       - .github/workflows/pqc-stock-container-lanes.yml
       - tests/integration/ntcp2/containers/Dockerfile
       - tests/integration/ntcp2/containers/prepare-stock-pq-image.sh
+      - tests/integration/ntcp2/plan468_private_netdb.py
+      - tests/integration/ntcp2/plan470_java_ntcp2.py
   workflow_dispatch:
 
 permissions:
@@ -37,7 +39,7 @@ jobs:
           git diff --name-only "$LANE_BASE" HEAD > "$RUNNER_TEMP/stock-container-paths.txt"
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/pqc-stock-container-lanes.yml|tests/integration/ntcp2/containers/Dockerfile|tests/integration/ntcp2/containers/prepare-stock-pq-image.sh|docs/architecture/tooling.md|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/639-docker-contained-stock-reference-lanes.md) ;;
+              .github/workflows/pqc-stock-container-lanes.yml|tests/integration/ntcp2/containers/Dockerfile|tests/integration/ntcp2/containers/prepare-stock-pq-image.sh|tests/integration/ntcp2/plan468_private_netdb.py|tests/integration/ntcp2/plan470_java_ntcp2.py|docs/architecture/tooling.md|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/639-docker-contained-stock-reference-lanes.md) ;;
               *) echo "product/lane baseline drift: $path" >&2; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/stock-container-paths.txt"
