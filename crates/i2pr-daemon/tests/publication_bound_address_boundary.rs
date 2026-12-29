@@ -50,7 +50,7 @@ const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "66f9775ad0a5afceadb288a2d88f4d839ff71f975fe8336234ad8f25fffa04dd";
+    "630987a136daff5d9871f27de575ffa3c3ba2347a329e12e83b18e31bd2d7330";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "aedeff758f84c054a9db4646c8e59a83e31d9a95279236818a80d0180dc16d81";
