@@ -401,8 +401,14 @@ fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys
 
     assert_eq!(initiator_result.role(), Role::Initiator);
     assert_eq!(responder_result.role(), Role::Responder);
-    assert_eq!(initiator_result.key_agreement(), KeyAgreement::X25519MlKem768);
-    assert_eq!(responder_result.key_agreement(), KeyAgreement::X25519MlKem768);
+    assert_eq!(
+        initiator_result.key_agreement(),
+        KeyAgreement::X25519MlKem768
+    );
+    assert_eq!(
+        responder_result.key_agreement(),
+        KeyAgreement::X25519MlKem768
+    );
     assert_eq!(initiator_result.peer().router_hash, bob_hash);
     assert_eq!(responder_result.peer().router_hash, alice_hash);
 
