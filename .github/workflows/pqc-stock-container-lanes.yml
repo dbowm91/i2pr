@@ -9,6 +9,8 @@ on:
       - tests/integration/ntcp2/containers/prepare-stock-pq-image.sh
       - tests/integration/ntcp2/plan468_private_netdb.py
       - tests/integration/ntcp2/plan470_java_ntcp2.py
+      - tests/integration/ntcp2/ntcp2_stage_diagnostics.py
+      - tests/integration/ntcp2/harness/test_ntcp2_stage_diagnostics.py
   workflow_dispatch:
 
 permissions:
@@ -25,7 +27,7 @@ jobs:
         reference: [i2pd, java]
     env:
       LANE_BASE: a25aa6e518cc3e59bef4319e54877878c7f5f946
-      PRODUCT_BASE: f36ff5cd99d9a0671a10ff7e07c6c536306f6185
+      PRODUCT_BASE: 6921f0e9c5eee7342ba530d38ec62f8a360dd1da
       REFERENCE: ${{ matrix.reference }}
     steps:
       - name: Check out frozen qualification source
@@ -39,12 +41,12 @@ jobs:
           git merge-base --is-ancestor "$LANE_BASE" HEAD
           git merge-base --is-ancestor "$PRODUCT_BASE" HEAD
           # The corrected product must byte-match the independently locally
-          # tested Plan641 source, including all crates and build inputs.
+          # tested Plan645 source, including all crates and build inputs.
           git diff --exit-code "$PRODUCT_BASE" HEAD -- crates tools Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .cargo
           git diff --name-only "$LANE_BASE" HEAD > "$RUNNER_TEMP/stock-container-paths.txt"
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/pqc-stock-container-lanes.yml|tests/integration/ntcp2/containers/Dockerfile|tests/integration/ntcp2/containers/prepare-stock-pq-image.sh|tests/integration/ntcp2/plan468_private_netdb.py|tests/integration/ntcp2/plan470_java_ntcp2.py|crates/i2pr-daemon/src/lib.rs|crates/i2pr-daemon/src/router_i2np.rs|crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs|plans/implementation/ntcp2-transport/641-controlled-dual-ntcp2-hybrid-router-info.md|docs/architecture/tooling.md|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/639-docker-contained-stock-reference-lanes.md) ;;
+              .github/workflows/pqc-stock-container-lanes.yml|tests/integration/ntcp2/containers/Dockerfile|tests/integration/ntcp2/containers/prepare-stock-pq-image.sh|tests/integration/ntcp2/plan468_private_netdb.py|tests/integration/ntcp2/plan470_java_ntcp2.py|tests/integration/ntcp2/ntcp2_stage_diagnostics.py|tests/integration/ntcp2/harness/test_ntcp2_stage_diagnostics.py|crates/i2pr-daemon/src/ssu2_pump.rs|plans/implementation/ntcp2-transport/645-controlled-ntcp2-lookup-owner.md|crates/i2pr-daemon/src/lib.rs|crates/i2pr-daemon/src/router_i2np.rs|crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs|plans/implementation/ntcp2-transport/641-controlled-dual-ntcp2-hybrid-router-info.md|docs/architecture/tooling.md|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/639-docker-contained-stock-reference-lanes.md) ;;
               *) echo "product/lane baseline drift: $path" >&2; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/stock-container-paths.txt"
