@@ -3491,13 +3491,14 @@ fn register_ntcp2_service(
                             );
                         }
                     };
-                    crate::router_i2np::generate_controlled_dual_transport_router_info(
+                    crate::router_i2np::generate_controlled_dual_transport_router_info_with_ntcp2_pq(
                         &bundle,
                         ssu2_endpoint,
                         &ssu2_transport,
                         listener.local_addr(),
                         &transport,
                         network_id,
+                        runtime_config.pq_hybrid_enabled,
                     )
                 } else if config.public_bind {
                     // The public path's handshake record names

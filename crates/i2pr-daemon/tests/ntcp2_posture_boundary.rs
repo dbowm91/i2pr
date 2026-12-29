@@ -402,19 +402,33 @@ fn rule_an_ntcp2_address_is_confined_to_a_qualification_profile(
     }
     let Some(scoped) = item_body(
         &router,
-        "pub fn generate_scoped_dual_transport_router_info(",
+        "fn generate_scoped_dual_transport_router_info_with_policy(",
     ) else {
         return Some("the scoped dual-transport record generator is absent".to_owned());
     };
     for needle in [
         "if !scope.admits(ssu2_endpoint.ip())",
         "|| !scope.admits(ntcp2_endpoint.ip())",
+        "|| (emit_pq_hybrid && scope != i2pr_runtime::Ntcp2DialScope::Loopback)",
     ] {
         if !scoped.contains(needle) {
             return Some(format!(
                 "the dual-transport record must stay inside its scope: {needle}"
             ));
         }
+    }
+    let Some(controlled_call) =
+        composition.find("generate_controlled_dual_transport_router_info_with_ntcp2_pq(")
+    else {
+        return Some(
+            "the controlled dual record must receive the runtime hybrid policy".to_owned(),
+        );
+    };
+    let controlled_call_text: String = composition[controlled_call..].chars().take(500).collect();
+    if !controlled_call_text.contains("runtime_config.pq_hybrid_enabled,") {
+        return Some(
+            "the controlled record must follow the actual responder hybrid policy".to_owned(),
+        );
     }
     // No scope admits a publicly routable literal, which is what makes the
     // confinement a posture rather than a naming convention.
@@ -703,6 +717,25 @@ fn the_probe_fires_when_the_dual_record_leaves_its_scope() {
         rule_an_ntcp2_address_is_confined_to_a_qualification_profile(&sources).is_some(),
         "a dual record that ignores its scope must be reported"
     );
+}
+
+#[test]
+fn the_probe_fires_when_the_dual_hybrid_record_leaves_loopback_scope() {
+    let mut sources = Sources::from_tree();
+    sources.router_i2np = sources.router_i2np.replace(
+        "|| (emit_pq_hybrid && scope != i2pr_runtime::Ntcp2DialScope::Loopback)",
+        "",
+    );
+    assert!(rule_an_ntcp2_address_is_confined_to_a_qualification_profile(&sources).is_some());
+}
+
+#[test]
+fn the_probe_fires_when_the_controlled_record_loses_the_runtime_hybrid_policy() {
+    let mut sources = Sources::from_tree();
+    sources.composition = sources
+        .composition
+        .replace("runtime_config.pq_hybrid_enabled,", "false,");
+    assert!(rule_an_ntcp2_address_is_confined_to_a_qualification_profile(&sources).is_some());
 }
 
 #[test]
