@@ -138,6 +138,14 @@ impl RouterExploratory {
         // transport. A router with no destination groups never reaches the
         // group product's discovery step.
         self.publish_discovery_reply_path(now_ms);
+        if let Some(spine) = self.discovery.as_ref() {
+            let live_sessions: Vec<i2pr_netdb::RouterHash> = delivery
+                .live_session_peers()
+                .into_iter()
+                .map(|peer| i2pr_netdb::RouterHash::from_hash(peer.hash()))
+                .collect();
+            spine.set_direct_live_sessions(&live_sessions);
+        }
         self.drive_discovery_if_due(now_ms);
         self.deliver_discovery(delivery, now_ms);
     }
@@ -250,6 +258,21 @@ impl RouterExploratory {
             outcome,
             crate::router_i2np::RouterDeliveryOutcome::NoActiveSession
         ) {
+            // A stock direct lookup (ADR 0052: `delivery_flag=false`,
+            // no reply tunnel) is a direct attempt on an established
+            // session. If the session disappeared it is a typed counted
+            // refusal; it must never fall back to another peer as though
+            // it still had a reply tunnel.
+            let stock_direct = !message.delivery_flag && message.reply_tunnel_id.is_none();
+            if stock_direct {
+                tracing::info!(
+                    reason = "no-active-session-direct",
+                    message_id,
+                    peer_hash_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),
+                    "direct DatabaseLookup delivery refused"
+                );
+                return false;
+            }
             tracing::info!(
                 reason = "no-active-session",
                 peer_hash_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),
@@ -622,6 +645,12 @@ pub(crate) struct RouterOnlyOwner {
 
 /// One inbound queue owner for the normal daemon. The group product wraps
 /// the same SSU2 handle; it never starts another transport or receiver.
+///
+/// The router variant carries the daemon's own handle, exploratory owner,
+/// trial runner and child scope inline; the group product is already boxed
+/// by its constructor. Boxing this variant would add an outer allocation
+/// to the one owner the daemon builds at startup, so the size difference
+/// is intentional.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum NormalSsu2Owner {
     Router(RouterOnlyOwner),
@@ -790,7 +819,18 @@ impl NormalSsu2Owner {
 
     pub(crate) async fn shutdown(self) {
         match self {
-            Self::Router(owner) => owner.handle.shutdown(),
+            Self::Router(owner) => {
+                // The probe and page tasks are joined before the snapshot,
+                // so a late advance cannot add a counter after it.
+                let _ = owner.children.shutdown().await;
+                if let Some(trial) = owner.trial.as_ref() {
+                    let mut runner = trial.lock().await;
+                    runner.finalize_gateway_probe_on_shutdown();
+                    runner.log_gateway_boundary_snapshot();
+                    runner.log_return_path_boundary_snapshot();
+                }
+                owner.handle.shutdown();
+            }
             Self::Groups(product) => {
                 let _ = (*product).shutdown().await;
             }

@@ -72,6 +72,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
                 public_bind: false,
                 public_dial: false,
                 publish_bound_address: false,
+                pq_hybrid_enabled: false,
                 connect_timeout: std::time::Duration::from_millis(1000),
                 handshake_timeout: std::time::Duration::from_millis(1000),
                 read_idle_timeout: std::time::Duration::from_millis(1000),
@@ -143,6 +144,7 @@ fn minimal_config(data_dir: &std::path::Path) -> Config {
             handshake_timeout: std::time::Duration::from_millis(20_000),
             idle_timeout: std::time::Duration::from_millis(300_000),
             scheduler_poll_max: std::time::Duration::from_millis(200),
+            pq_hybrid_enabled: false,
         },
         i2cp: i2pr_daemon::config::I2cpConfig {
             enabled: false,

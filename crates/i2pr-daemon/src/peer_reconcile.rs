@@ -47,7 +47,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use i2pr_netdb::{InsertOutcome, ValidatedRouterInfo};
+use i2pr_netdb::{InsertOutcome, RouterHash, ValidatedRouterInfo};
 use tokio::sync::Mutex;
 
 use crate::bootstrap::Bootstrap;
@@ -468,6 +468,18 @@ impl PeerReconcile {
         let bootstrap = self.bootstrap.as_ref()?;
         let guard = bootstrap.lock().ok()?;
         Some(guard.validated_router_info_snapshot())
+    }
+
+    /// Returns one validated record by its router hash.
+    ///
+    /// The bounded gateway-boundary probe resolves its lease gateway
+    /// through this single-record lookup, so a gateway outside the capped
+    /// snapshot is still measured. The bootstrap lock is released before
+    /// this function returns.
+    pub(crate) fn validated_record(&self, key: &RouterHash) -> Option<ValidatedRouterInfo> {
+        let bootstrap = self.bootstrap.as_ref()?;
+        let guard = bootstrap.lock().ok()?;
+        guard.store().get(key).cloned()
     }
 
     /// Takes the bootstrap's lock, snapshots the **floodfill advertisers** and

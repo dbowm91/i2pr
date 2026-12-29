@@ -5163,6 +5163,7 @@ fn gateway_observation_with_next(
     let outcome = LiveInboundOutcome::Gateway(LiveGatewayOutcome::Delivered {
         delivered,
         failures,
+        pending: 0,
         receive_tunnel,
         nested_len,
         next_router: Hash::from_bytes(next_router),
@@ -10709,6 +10710,7 @@ fn record_data_outcome(
                 next_tunnel,
                 delivered,
                 failures,
+                pending: _,
                 nested_len,
             } = obep
             {
@@ -10801,6 +10803,7 @@ fn record_data_outcome(
         LiveInboundOutcome::Gateway(LiveGatewayOutcome::Delivered {
             delivered,
             failures,
+            pending: _,
             receive_tunnel,
             nested_len,
             next_router,

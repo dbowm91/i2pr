@@ -58,8 +58,8 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use i2pr_crypto::RouterIdentityBundle;
 use i2pr_daemon::netdb_participation::{
-    DiscoveryDelivery, DiscoveryDispatch, NetDbDiscoverySpine, RoutingTableConfig,
-    RoutingTableConsumer, RoutingTableDriver,
+    DiscoveryDelivery, DiscoveryDispatch, MAX_REQUESTED_RESOLUTIONS, NetDbDiscoverySpine,
+    RoutingTableConfig, RoutingTableConsumer, RoutingTableDriver,
 };
 use i2pr_netdb::{
     LookupAction, LookupPolicy, ReplyPath, RouterHash, RouterInfoStore, RouterInfoStoreConfig,
@@ -1092,4 +1092,496 @@ fn a_suggestion_from_a_peer_the_table_does_not_hold_is_refused() {
         mesh.spine.pending_resolutions().is_empty(),
         "a refused suggestion must not be queued for resolution"
     );
+}
+
+#[test]
+fn a_requested_resolution_is_bounded_and_skips_a_peer_the_store_holds() {
+    // A requested target the store already holds is never offered as a
+    // lookup target, and is not duplicated.
+    {
+        let mesh = mesh();
+        assert!(mesh.spine.request_resolution(mesh.alpha));
+        assert_eq!(mesh.spine.targeted_resolution_target(&mesh.store), None);
+        assert_eq!(mesh.spine.pending_resolution_target(&mesh.store), None);
+        assert_eq!(mesh.spine.counters().requested_resolutions_queued, 1);
+        assert!(mesh.spine.request_resolution(mesh.alpha));
+        assert_eq!(mesh.spine.counters().requested_resolutions_queued, 1);
+    }
+
+    let mesh = mesh();
+    let target = |red: u8| RouterHash::from_bytes([red; 32]);
+    let first = target(0xA0);
+    assert!(mesh.spine.request_resolution(first));
+    assert!(mesh.spine.request_resolution(first));
+    assert_eq!(mesh.spine.counters().requested_resolutions_queued, 1);
+    assert_eq!(mesh.spine.requested_resolutions().len(), 1);
+    assert_eq!(
+        mesh.spine.targeted_resolution_target(&mesh.store),
+        Some(first)
+    );
+    let bound = u8::try_from(MAX_REQUESTED_RESOLUTIONS).expect("bound");
+    for index in 1_u8..bound {
+        assert!(mesh.spine.request_resolution(target(0xA0 + index)));
+    }
+    assert_eq!(
+        mesh.spine.counters().requested_resolutions_queued,
+        u64::try_from(MAX_REQUESTED_RESOLUTIONS).expect("bound")
+    );
+    assert_eq!(
+        mesh.spine.requested_resolutions().len(),
+        MAX_REQUESTED_RESOLUTIONS
+    );
+    assert_eq!(
+        mesh.spine.requested_resolutions(),
+        (0_u8..bound)
+            .map(|index| target(0xA0 + index))
+            .collect::<Vec<_>>()
+    );
+    // max+1 is refused and counted; the queue keeps its exact bound.
+    assert!(!mesh.spine.request_resolution(target(0xFF)));
+    assert_eq!(mesh.spine.counters().requested_resolutions_refused_bound, 1);
+    assert_eq!(
+        mesh.spine.requested_resolutions().len(),
+        MAX_REQUESTED_RESOLUTIONS
+    );
+}
+
+#[test]
+fn a_requested_resolution_starts_ahead_of_an_exploration_named_peer() {
+    let mesh = mesh();
+    let search_key = RouterHash::from_bytes([0x5e; 32]);
+    let dispatch = mesh.spine.begin_exploration(
+        &mesh.store,
+        search_key,
+        routing_key_for(&search_key),
+        Some(reply_path()),
+    );
+    let (asked, _) = sent(&dispatch);
+    assert!(mesh.spine.exploration_in_flight());
+    let named = RouterHash::from_bytes([0xA2; 32]);
+    let reply = DatabaseSearchReplyMessage {
+        key: *search_key.as_hash(),
+        peer_hashes: vec![*named.as_hash()],
+        from: *asked.as_hash(),
+    };
+    mesh.spine
+        .ingest_search_reply(&reply)
+        .expect("the exploration reply is ingested");
+    assert!(mesh.spine.pending_resolutions().contains(&named));
+    assert!(!mesh.spine.exploration_in_flight());
+    // A target already queued by an exploration is not duplicated into
+    // the requested queue.
+    assert!(mesh.spine.request_resolution(named));
+    assert_eq!(mesh.spine.counters().requested_resolutions_queued, 0);
+    assert!(mesh.spine.requested_resolutions().is_empty());
+
+    // Start an exploration, then request a helper while it is in flight.
+    let second_key = RouterHash::from_bytes([0x5f; 32]);
+    let second = mesh.spine.begin_exploration(
+        &mesh.store,
+        second_key,
+        routing_key_for(&second_key),
+        Some(reply_path()),
+    );
+    let _ = sent(&second);
+    assert!(mesh.spine.exploration_in_flight());
+    let requested = RouterHash::from_bytes([0xA1; 32]);
+    assert!(mesh.spine.request_resolution(requested));
+    assert_eq!(mesh.spine.counters().requested_resolutions_queued, 1);
+    // The requested target is offered before the exploration's named peer.
+    assert_eq!(
+        mesh.spine.pending_resolution_target(&mesh.store),
+        Some(requested)
+    );
+    assert_eq!(
+        mesh.spine.targeted_resolution_target(&mesh.store),
+        Some(requested)
+    );
+    // The requested lookup starts while the exploration stays in flight.
+    let resolution = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        requested,
+        routing_key_for(&requested),
+        Some(reply_path()),
+    );
+    let (_, message) = sent(&resolution);
+    assert_eq!(
+        message.lookup_type, 2,
+        "a requested lookup is RouterInfo-kind"
+    );
+    assert!(mesh.spine.resolution_in_flight());
+    assert!(
+        mesh.spine.exploration_in_flight(),
+        "the exploration is untouched by the requested resolution"
+    );
+}
+
+#[test]
+fn a_requested_resolution_is_cleared_once_when_it_completes() {
+    let mut mesh = mesh();
+    mesh.spine.set_routerinfo_now_seconds((T0 / 1000) as u32);
+    let target = mesh.theta;
+    assert!(mesh.spine.request_resolution(target));
+    let dispatch = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        target,
+        routing_key_for(&target),
+        Some(reply_path()),
+    );
+    let _ = sent(&dispatch);
+    assert!(mesh.spine.requested_resolutions().contains(&target));
+    let encoded = mesh
+        .theta_record
+        .encoded(MAX_ROUTER_INFO_BYTES)
+        .expect("encode");
+    let payload = DeferredPayload::new(gzip(&encoded), MAX_ROUTER_INFO_BYTES).expect("payload");
+    let store_message = DatabaseStoreMessage {
+        key: *target.as_hash(),
+        reply_token: 0,
+        reply_tunnel_id: None,
+        reply_gateway: None,
+        data: DatabaseStoreData::RouterInfoCompressed(payload),
+    };
+    let outcome = mesh
+        .spine
+        .ingest_routerinfo_store(&mut mesh.store, &store_message)
+        .expect("the answer is ingested");
+    assert!(outcome.resolved);
+    assert!(!mesh.spine.requested_resolutions().contains(&target));
+    assert_eq!(mesh.spine.counters().requested_resolutions_cleared, 1);
+}
+
+#[test]
+fn a_requested_resolution_is_cleared_once_when_it_expires() {
+    let mesh = mesh();
+    let target = RouterHash::from_bytes([0xA3; 32]);
+    assert!(mesh.spine.request_resolution(target));
+    let dispatch = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        target,
+        routing_key_for(&target),
+        Some(reply_path()),
+    );
+    let _ = sent(&dispatch);
+    assert!(mesh.spine.requested_resolutions().contains(&target));
+    mesh.spine.advance_time(T0 + 86_400_000);
+    assert!(!mesh.spine.resolution_in_flight());
+    assert!(!mesh.spine.requested_resolutions().contains(&target));
+    assert_eq!(mesh.spine.counters().requested_resolutions_cleared, 1);
+    assert_eq!(mesh.spine.counters().resolutions_expired, 1);
+}
+
+#[test]
+fn a_requested_resolution_is_cleared_once_when_its_start_is_terminal() {
+    let mesh = mesh();
+    let target = RouterHash::from_bytes([0xA4; 32]);
+    assert!(mesh.spine.request_resolution(target));
+    let empty = RouterInfoStore::with_config(RouterInfoStoreConfig::new(64, 1 << 20));
+    let dispatch = mesh.spine.begin_peer_resolution(
+        &empty,
+        target,
+        routing_key_for(&target),
+        Some(reply_path()),
+    );
+    assert!(matches!(dispatch, DiscoveryDispatch::Terminal { .. }));
+    assert!(!mesh.spine.requested_resolutions().contains(&target));
+    assert_eq!(mesh.spine.counters().requested_resolutions_cleared, 1);
+}
+
+#[test]
+fn a_requested_resolution_is_cleared_when_the_referral_walk_drops() {
+    let mesh = mesh();
+    let target = mesh.theta;
+    assert!(mesh.spine.request_resolution(target));
+    let mut dispatch = mesh.spine.begin_peer_resolution(
+        &mesh.store,
+        target,
+        routing_key_for(&target),
+        Some(reply_path()),
+    );
+    // Empty referrals walk the bounded candidate list until the policy's
+    // attempt budget ends, and that terminal walk drops the name.
+    for _ in 0..32 {
+        let DiscoveryDispatch::Send { peer, .. } = &dispatch else {
+            break;
+        };
+        let reply = DatabaseSearchReplyMessage {
+            key: *target.as_hash(),
+            peer_hashes: Vec::new(),
+            from: *peer.as_hash(),
+        };
+        let Some(next) =
+            mesh.spine
+                .follow_routerinfo_referral(&mesh.store, &reply, &routing_key_for(&target))
+        else {
+            panic!("the reply belongs to the active walk");
+        };
+        dispatch = next;
+    }
+    assert!(
+        matches!(dispatch, DiscoveryDispatch::Terminal { .. }),
+        "the bounded walk must reach a terminal state: {dispatch:?}"
+    );
+    assert!(!mesh.spine.resolution_in_flight());
+    assert!(!mesh.spine.requested_resolutions().contains(&target));
+    assert_eq!(mesh.spine.counters().requested_resolutions_cleared, 1);
+}
+
+/// ADR 0052: with no reply path and a live-session snapshot, a
+/// RouterInfo lookup uses the stock direct shape and carries `from=self`.
+#[test]
+fn a_direct_routerinfo_lookup_uses_the_stock_direct_shape() {
+    let mesh = mesh();
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_reply_path(None);
+    mesh.spine.set_direct_self_hash(Some(local));
+    mesh.spine
+        .set_direct_live_sessions(&[mesh.alpha, mesh.beta, mesh.gamma]);
+    let target = mesh.theta;
+    let dispatch =
+        mesh.spine
+            .begin_peer_resolution(&mesh.store, target, routing_key_for(&target), None);
+    let (peer, message) = sent(&dispatch);
+
+    assert!(
+        peer == mesh.alpha || peer == mesh.beta || peer == mesh.gamma,
+        "the direct lookup asks an eligible live-session peer"
+    );
+    assert_eq!(message.lookup_type, 2, "RouterInfo stays wire type 2");
+    assert!(
+        !message.delivery_flag,
+        "a direct lookup has no delivery flag"
+    );
+    assert_eq!(
+        message.reply_tunnel_id, None,
+        "a direct lookup has no reply tunnel"
+    );
+    assert_eq!(
+        message.from,
+        *local.as_hash(),
+        "from must be the router's own hash"
+    );
+    assert_eq!(message.reply_encryption, i2pr_proto::ReplyEncryption::None);
+    assert!(
+        matches!(
+            dispatch,
+            DiscoveryDispatch::Send {
+                delivery: DiscoveryDelivery::Direct,
+                ..
+            }
+        ),
+        "a direct RouterInfo lookup uses direct delivery: {dispatch:?}"
+    );
+    assert_eq!(mesh.spine.counters().direct_lookups_started, 1);
+    assert_eq!(mesh.spine.counters().resolutions_started, 1);
+    assert_eq!(mesh.spine.counters().reply_path_default_lookups, 0);
+}
+
+/// ADR 0052: an exploratory lookup with no reply path keeps wire type
+/// `3` and uses the stock direct shape; there is no type-2 downgrade.
+#[test]
+fn a_direct_exploratory_lookup_keeps_wire_type_three() {
+    let mesh = mesh();
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_reply_path(None);
+    mesh.spine.set_direct_self_hash(Some(local));
+    mesh.spine
+        .set_direct_live_sessions(&[mesh.alpha, mesh.gamma]);
+    let search_key = RouterHash::from_bytes([0x5e; 32]);
+
+    let dispatch =
+        mesh.spine
+            .begin_exploration(&mesh.store, search_key, routing_key_for(&search_key), None);
+    let (_peer, message) = sent(&dispatch);
+
+    assert_eq!(message.lookup_type, 3, "Exploratory stays wire type 3");
+    assert!(!message.delivery_flag);
+    assert_eq!(message.reply_tunnel_id, None);
+    assert_eq!(message.from, *local.as_hash());
+    assert!(
+        matches!(
+            dispatch,
+            DiscoveryDispatch::Send {
+                delivery: DiscoveryDelivery::Direct,
+                ..
+            }
+        ),
+        "an exploratory lookup is delivered directly: {dispatch:?}"
+    );
+    assert_eq!(mesh.spine.counters().direct_lookups_started, 1);
+    assert_eq!(mesh.spine.counters().explorations_started, 1);
+}
+
+/// ADR 0052 reply-tunnel default: an available reply path always wins,
+/// even when a direct eligibility snapshot is present.
+#[test]
+fn a_reply_path_stays_the_default_even_with_live_sessions() {
+    let mesh = mesh();
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_direct_self_hash(Some(local));
+    mesh.spine
+        .set_direct_live_sessions(&[mesh.alpha, mesh.beta, mesh.gamma]);
+    let target = mesh.theta;
+    let routing_key = routing_key_for(&target);
+
+    let dispatch =
+        mesh.spine
+            .begin_peer_resolution(&mesh.store, target, routing_key, Some(reply_path()));
+    let (_peer, message) = sent(&dispatch);
+
+    assert!(message.delivery_flag, "the reply-tunnel path sets the flag");
+    assert_eq!(message.reply_tunnel_id, Some(REPLY_TUNNEL_ID));
+    assert!(
+        matches!(
+            dispatch,
+            DiscoveryDispatch::Send {
+                delivery: DiscoveryDelivery::OutboundExploratoryTunnel,
+                ..
+            }
+        ),
+        "the reply-tunnel path stays the default: {dispatch:?}"
+    );
+    assert_eq!(mesh.spine.counters().reply_path_default_lookups, 1);
+    assert_eq!(mesh.spine.counters().direct_lookups_started, 0);
+}
+
+/// ADR 0052: without a live-session snapshot the direct fallback is
+/// refused and counted, and the lookup is left free.
+#[test]
+fn a_direct_lookup_without_a_live_session_is_refused_and_counted() {
+    let mesh = mesh();
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_reply_path(None);
+    mesh.spine.set_direct_self_hash(Some(local));
+    let search_key = RouterHash::from_bytes([0x5e; 32]);
+
+    let dispatch =
+        mesh.spine
+            .begin_exploration(&mesh.store, search_key, routing_key_for(&search_key), None);
+
+    assert!(
+        matches!(dispatch, DiscoveryDispatch::NeedsReplyPath { .. }),
+        "without a live session the direct fallback is refused: {dispatch:?}"
+    );
+    assert_eq!(mesh.spine.counters().direct_refused_no_session, 1);
+    assert_eq!(mesh.spine.counters().direct_lookups_started, 0);
+    assert_eq!(mesh.spine.counters().fell_back_no_reply_path, 1);
+    assert!(
+        !mesh.spine.exploration_in_flight(),
+        "a refused direct lookup must leave the engine free"
+    );
+}
+
+/// ADR 0052: the live-session snapshot is bounded and deduplicated.
+#[test]
+fn the_direct_live_session_snapshot_is_bounded_and_deduplicated() {
+    let mesh = mesh();
+    let mut sessions = Vec::new();
+    for index in 0_u32..300 {
+        sessions.push(RouterHash::from_bytes([index as u8; 32]));
+    }
+    sessions.push(mesh.alpha);
+    sessions.push(mesh.alpha);
+    mesh.spine.set_direct_live_sessions(&sessions);
+    assert_eq!(
+        mesh.spine.direct_live_session_count(),
+        i2pr_netdb::MAX_DIRECT_ELIGIBLE_PEERS,
+        "the snapshot is capped at the 256-peer budget"
+    );
+}
+
+/// ADR 0052: a direct referral rotates to another eligible live-session
+/// candidate and deduplicates the tried peer in excluded_peers.
+#[test]
+fn a_direct_routerinfo_referral_rotates_and_deduplicates_excluded_peers() {
+    let mesh = mesh();
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_reply_path(None);
+    mesh.spine.set_direct_self_hash(Some(local));
+    mesh.spine
+        .set_direct_live_sessions(&[mesh.alpha, mesh.beta, mesh.gamma]);
+    let target = mesh.theta;
+    let routing_key = routing_key_for(&target);
+
+    let dispatch = mesh
+        .spine
+        .begin_peer_resolution(&mesh.store, target, routing_key, None);
+    let (first, first_message) = sent(&dispatch);
+    assert!(!first_message.delivery_flag);
+
+    let reply = DatabaseSearchReplyMessage {
+        key: *target.as_hash(),
+        peer_hashes: Vec::new(),
+        from: *first.as_hash(),
+    };
+    let next = mesh
+        .spine
+        .follow_routerinfo_referral(&mesh.store, &reply, &routing_key)
+        .expect("the referral belongs to the active direct lookup");
+    let (second, second_message) = sent(&next);
+
+    assert_ne!(second, first, "the direct walk rotates to another peer");
+    assert!(!second_message.delivery_flag);
+    assert_eq!(second_message.reply_tunnel_id, None);
+    assert_eq!(second_message.from, *local.as_hash());
+    assert!(matches!(
+        next,
+        DiscoveryDispatch::Send {
+            delivery: DiscoveryDelivery::Direct,
+            ..
+        }
+    ));
+    let tried_appearances = second_message
+        .excluded_peers
+        .iter()
+        .filter(|hash| **hash == *first.as_hash())
+        .count();
+    assert_eq!(
+        tried_appearances, 1,
+        "the tried peer is deduplicated in excluded_peers"
+    );
+}
+
+/// ADR 0052: a matching direct RouterInfo reply is validated by the
+/// engine, stored, and counted as accepted.
+#[test]
+fn a_direct_routerinfo_reply_is_validated_and_accepted() {
+    let mesh = mesh();
+    mesh.spine.set_routerinfo_now_seconds((T0 / 1000) as u32);
+    let local = key_of(&bundle(LOCAL_SEED));
+    mesh.spine.set_reply_path(None);
+    mesh.spine.set_direct_self_hash(Some(local));
+    mesh.spine
+        .set_direct_live_sessions(&[mesh.alpha, mesh.beta, mesh.gamma]);
+    let target = mesh.theta;
+    let routing_key = routing_key_for(&target);
+    let dispatch = mesh
+        .spine
+        .begin_peer_resolution(&mesh.store, target, routing_key, None);
+    let _ = sent(&dispatch);
+
+    let encoded = mesh
+        .theta_record
+        .encoded(MAX_ROUTER_INFO_BYTES)
+        .expect("encode");
+    let payload = DeferredPayload::new(gzip(&encoded), MAX_ROUTER_INFO_BYTES).expect("payload");
+    let matching = DatabaseStoreMessage {
+        key: *mesh.theta.as_hash(),
+        reply_token: 0,
+        reply_tunnel_id: None,
+        reply_gateway: None,
+        data: DatabaseStoreData::RouterInfoCompressed(payload),
+    };
+    let mut store = mesh.store;
+    let outcome = mesh
+        .spine
+        .ingest_routerinfo_store(&mut store, &matching)
+        .expect("the direct reply is ingested");
+
+    assert!(outcome.resolved, "the matching record completes the lookup");
+    assert!(store.contains(&mesh.theta));
+    assert_eq!(mesh.spine.counters().direct_replies_accepted, 1);
+    assert_eq!(mesh.spine.counters().direct_replies_rejected, 0);
+    assert_eq!(mesh.spine.counters().records_ingested, 1);
+    assert_eq!(mesh.spine.counters().direct_lookups_started, 1);
 }

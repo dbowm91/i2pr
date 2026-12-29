@@ -45,7 +45,8 @@ use i2pr_proto::{
 use crate::identity::DestinationId;
 use crate::message::{DestinationPayload, PayloadError};
 use crate::session::{
-    ClassifiedInbound, ClassifiedUnknown, EciesPayloadError, EciesSessionError, EciesSessionManager,
+    ClassifiedInbound, ClassifiedUnknown, EciesPayloadError, EciesSessionError,
+    EciesSessionManager, InboundTagProvenance,
 };
 
 /// Hard ceiling on the number of inbound destinations the dispatcher
@@ -366,6 +367,113 @@ impl InboundDestinationState {
     }
 }
 
+/// Structure-driven inbound ECIES form that produced an
+/// authentication failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InboundEciesForm {
+    /// The New Session Reply branch selected by a pending reply tag.
+    NewSessionReply,
+    /// The Existing Session branch selected by a paired inbound tag
+    /// window.
+    ExistingSession,
+    /// The Candidate/unknown New Session branch selected by an
+    /// unmatched tag and the candidate length floor.
+    CandidateNewSession,
+}
+
+impl InboundEciesForm {
+    /// Every form in fixed order.
+    pub const ALL: [Self; 3] = [
+        Self::NewSessionReply,
+        Self::ExistingSession,
+        Self::CandidateNewSession,
+    ];
+
+    /// Returns the stable sanitized label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NewSessionReply => "new-session-reply",
+            Self::ExistingSession => "existing-session",
+            Self::CandidateNewSession => "new-session-candidate",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::NewSessionReply => 0,
+            Self::ExistingSession => 1,
+            Self::CandidateNewSession => 2,
+        }
+    }
+}
+
+/// Cumulative inbound ECIES authentication failures by form.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InboundAuthenticationFailureCounts {
+    counts: [u64; 3],
+}
+
+impl InboundAuthenticationFailureCounts {
+    /// Returns the count for one form.
+    pub const fn count(&self, form: InboundEciesForm) -> u64 {
+        self.counts[form.index()]
+    }
+
+    /// Returns the total across all forms.
+    pub fn total(&self) -> u64 {
+        self.counts.iter().copied().fold(0_u64, u64::saturating_add)
+    }
+
+    /// Returns the per-form increase since `earlier`.
+    pub fn delta_since(&self, earlier: &Self) -> Self {
+        let mut delta = Self::default();
+        for form in InboundEciesForm::ALL {
+            delta.counts[form.index()] = self.count(form).saturating_sub(earlier.count(form));
+        }
+        delta
+    }
+
+    fn increment(&mut self, form: InboundEciesForm) {
+        let slot = &mut self.counts[form.index()];
+        *slot = slot.saturating_add(1);
+    }
+}
+
+/// Cumulative inbound ECIES authentication failures by local tag
+/// provenance.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InboundAuthenticationFailureProvenanceCounts {
+    counts: [u64; 9],
+}
+
+impl InboundAuthenticationFailureProvenanceCounts {
+    /// Returns the count for one provenance label.
+    pub const fn count(&self, provenance: InboundTagProvenance) -> u64 {
+        self.counts[provenance.index()]
+    }
+
+    /// Returns the total across all provenance labels.
+    pub fn total(&self) -> u64 {
+        self.counts.iter().copied().fold(0_u64, u64::saturating_add)
+    }
+
+    /// Returns the per-provenance increase since `earlier`.
+    pub fn delta_since(&self, earlier: &Self) -> Self {
+        let mut delta = Self::default();
+        for provenance in InboundTagProvenance::ALL {
+            delta.counts[provenance.index()] = self
+                .count(provenance)
+                .saturating_sub(earlier.count(provenance));
+        }
+        delta
+    }
+
+    fn increment(&mut self, provenance: InboundTagProvenance) {
+        let slot = &mut self.counts[provenance.index()];
+        *slot = slot.saturating_add(1);
+    }
+}
+
 /// Bounded dispatcher that owns one inbound queue per registered
 /// destination and one sender-session-key per accepted New Session.
 #[derive(Debug)]
@@ -379,6 +487,10 @@ pub struct DestinationDispatcher {
     /// [`DestinationId`]. The dispatcher uses the binding to look up
     /// the owning destination for every accepted Garlic clove.
     destination_hashes: BTreeMap<DestinationHash, DestinationId>,
+    /// Cumulative ECIES authentication failures by inbound form.
+    authentication_failures: InboundAuthenticationFailureCounts,
+    /// Cumulative ECIES authentication failures by local tag provenance.
+    authentication_failure_provenance: InboundAuthenticationFailureProvenanceCounts,
 }
 
 /// Decrypted clove set extracted from one authenticated payload.
@@ -401,6 +513,40 @@ impl DestinationDispatcher {
         Self {
             destinations: BTreeMap::new(),
             destination_hashes: BTreeMap::new(),
+            authentication_failures: InboundAuthenticationFailureCounts::default(),
+            authentication_failure_provenance:
+                InboundAuthenticationFailureProvenanceCounts::default(),
+        }
+    }
+
+    /// Returns the cumulative inbound ECIES authentication failures
+    /// keyed by the structure-driven form that produced them.
+    pub fn authentication_failure_counts(&self) -> InboundAuthenticationFailureCounts {
+        self.authentication_failures
+    }
+
+    /// Returns the cumulative inbound ECIES authentication failures
+    /// keyed by local tag provenance.
+    pub fn authentication_failure_provenance_counts(
+        &self,
+    ) -> InboundAuthenticationFailureProvenanceCounts {
+        self.authentication_failure_provenance
+    }
+
+    /// Records one ECIES authentication failure when the session
+    /// acceptance error is exactly `AuthenticationFailed`.
+    fn note_authentication_failure(
+        &mut self,
+        form: InboundEciesForm,
+        provenance: InboundTagProvenance,
+        error: &EciesSessionError,
+    ) {
+        if matches!(
+            error,
+            EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+        ) {
+            self.authentication_failures.increment(form);
+            self.authentication_failure_provenance.increment(provenance);
         }
     }
 
@@ -505,27 +651,55 @@ impl DestinationDispatcher {
         let classified = session.classify(&bytes);
         match classified {
             ClassifiedInbound::NewSessionReply => {
-                let reply_parsed = match i2pr_crypto::NewSessionReplyMessage::decode(
-                    &bytes,
-                    MAX_I2NP_PAYLOAD_SIZE,
-                ) {
-                    Ok(m) => m,
-                    Err(error) => {
-                        return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
-                            error.into(),
-                        ));
-                    }
+                let mut tag = [0_u8; 8];
+                if bytes.len() >= 8 {
+                    tag.copy_from_slice(&bytes[..8]);
+                }
+                let accepted = if session.pending_reply_is_hybrid(&tag) {
+                    let reply_parsed = match i2pr_crypto::HybridNewSessionReplyMessage::decode(
+                        &bytes,
+                        MAX_I2NP_PAYLOAD_SIZE,
+                    ) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
+                                error.into(),
+                            ));
+                        }
+                    };
+                    session.accept_hybrid_new_session_reply(
+                        local_id,
+                        local_static_secret,
+                        &reply_parsed,
+                        now_seconds,
+                    )
+                } else {
+                    let reply_parsed = match i2pr_crypto::NewSessionReplyMessage::decode(
+                        &bytes,
+                        MAX_I2NP_PAYLOAD_SIZE,
+                    ) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            return InboundDispatchOutcome::Rejected(InboundDispatchError::Codec(
+                                error.into(),
+                            ));
+                        }
+                    };
+                    session.accept_new_session_reply(
+                        local_id,
+                        local_static_secret,
+                        &reply_parsed,
+                        now_seconds,
+                    )
                 };
-                // The reply tag selects the pending handshake; no
-                // caller-supplied remote identity is consulted.
-                let accepted = match session.accept_new_session_reply(
-                    local_id,
-                    local_static_secret,
-                    &reply_parsed,
-                    now_seconds,
-                ) {
+                let accepted = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
+                        self.note_authentication_failure(
+                            InboundEciesForm::NewSessionReply,
+                            InboundTagProvenance::PendingReplyLive,
+                            &error,
+                        );
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
                             error,
                         ));
@@ -557,6 +731,11 @@ impl DestinationDispatcher {
                 let accepted = match session.accept_existing_session(&parsed) {
                     Ok(accepted) => accepted,
                     Err(error) => {
+                        self.note_authentication_failure(
+                            InboundEciesForm::ExistingSession,
+                            InboundTagProvenance::PairedInboundLive,
+                            &error,
+                        );
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
                             error,
                         ));
@@ -574,32 +753,30 @@ impl DestinationDispatcher {
                 }
             }
             ClassifiedInbound::CandidateNewSession | ClassifiedInbound::Unknown(_) => {
-                let parsed = match i2pr_crypto::BoundNewSessionMessage::decode(
-                    &bytes,
-                    MAX_I2NP_PAYLOAD_SIZE,
-                ) {
-                    Ok(m) => m,
-                    Err(_) => {
-                        return InboundDispatchOutcome::Rejected(match classified {
-                            ClassifiedInbound::Unknown(ClassifiedUnknown::TooShort {
-                                actual,
-                                minimum,
-                            }) => InboundDispatchError::EnvelopeTooShort { actual, minimum },
-                            _ => InboundDispatchError::Codec(InboundDispatchCodecFailure::Detail(
-                                "unclassified garlic envelope rejected".to_owned(),
-                            )),
-                        });
-                    }
-                };
-                let accepted = match session.accept_new_session(
+                if let ClassifiedInbound::Unknown(ClassifiedUnknown::TooShort { actual, minimum }) =
+                    classified
+                {
+                    return InboundDispatchOutcome::Rejected(
+                        InboundDispatchError::EnvelopeTooShort { actual, minimum },
+                    );
+                }
+                let mut leading_tag = [0_u8; 8];
+                leading_tag.copy_from_slice(&bytes[..8]);
+                let rejection_provenance = session.inbound_tag_provenance(&leading_tag);
+                let accepted = match session.accept_new_session_bytes(
                     local_id,
                     local_static_secret,
                     local_static_public,
-                    &parsed,
+                    &bytes,
                     now_seconds,
                 ) {
                     Ok(accepted) => accepted,
                     Err(error) => {
+                        self.note_authentication_failure(
+                            InboundEciesForm::CandidateNewSession,
+                            rejection_provenance,
+                            &error,
+                        );
                         return InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
                             error,
                         ));
@@ -672,7 +849,13 @@ impl DestinationDispatcher {
         // local owner, and the sender identity stays separate
         //.
         let clove_count = cloves.clove_count;
-        self.route_application_clove(local_id, &cloves.application_clove)?;
+        let has_application_data = cloves
+            .application_cloves
+            .iter()
+            .any(|clove| extract_lease_set2_from_clove(clove).is_none());
+        if has_application_data {
+            self.route_application_clove(local_id, &cloves.application_clove)?;
+        }
         Ok(InboundDispatchOutcome::NewSessionProcessed {
             local_destination: local_id,
             remote_destination_hash,
@@ -988,6 +1171,905 @@ mod tests {
         match outcome {
             InboundDispatchOutcome::Rejected(InboundDispatchError::NotGarlic) => {}
             other => panic!("expected NotGarlic, got {other:?}"),
+        }
+    }
+
+    fn garlic_envelope(bytes: Vec<u8>) -> i2pr_proto::I2npMessage {
+        use i2pr_proto::{
+            Date, DeferredPayload, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE, OpaqueMessageBody,
+        };
+        I2npMessage::new_standard(
+            1,
+            Date::from_millis(0),
+            I2npBody::Garlic(OpaqueMessageBody {
+                payload: DeferredPayload::new(bytes, MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("garlic payload"),
+            }),
+        )
+        .expect("garlic envelope")
+    }
+
+    fn corrupt_last_byte(mut bytes: Vec<u8>) -> Vec<u8> {
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x01;
+        bytes
+    }
+
+    #[test]
+    fn inbound_authentication_failure_form_counts_each_branch() {
+        use crate::identity::DestinationIdentity;
+        use crate::session::{EciesOutboundMessage, EciesSessionConfig, EciesSessionManager};
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6310_0030);
+        let alice = DestinationIdentity::generate(&mut rng).expect("alice");
+        let bob = DestinationIdentity::generate(&mut rng).expect("bob");
+        let now_seconds = 1_000_000_u32;
+        let alice_hash = [0x11; 32];
+        let bob_hash = [0x22; 32];
+
+        assert_eq!(InboundEciesForm::ALL.len(), 3);
+        assert_eq!(
+            InboundEciesForm::NewSessionReply.label(),
+            "new-session-reply"
+        );
+        assert_eq!(
+            InboundEciesForm::ExistingSession.label(),
+            "existing-session"
+        );
+        assert_eq!(
+            InboundEciesForm::CandidateNewSession.label(),
+            "new-session-candidate"
+        );
+
+        // New Session Reply branch: Alice has a pending handshake and the
+        // reply tag selects it; the corrupted reply fails authentication.
+        let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let outbound = alice_session
+            .encrypt_to_remote(
+                alice.id(),
+                alice.static_secret_bytes(),
+                &bob_hash,
+                &bob.static_public_bytes(),
+                &[0x33; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("alice initiates");
+        let EciesOutboundMessage::NewSession { message } = outbound else {
+            panic!("fresh handshake must be a bound New Session");
+        };
+        bob_session
+            .accept_new_session(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &bob.static_public_bytes(),
+                &message,
+                now_seconds,
+            )
+            .expect("bob accepts");
+        let reply = bob_session
+            .seal_new_session_reply_for(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &alice.static_public_bytes(),
+                &[0x44; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("bob seals reply");
+        let reply_bytes = corrupt_last_byte(
+            reply
+                .message
+                .expect("classical reply")
+                .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                .expect("encode reply"),
+        );
+        let mut dispatcher = DestinationDispatcher::new();
+        dispatcher
+            .register_destination(alice.id())
+            .expect("register alice");
+        let before = dispatcher.authentication_failure_counts();
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut alice_session,
+            alice.id(),
+            alice.static_secret_bytes(),
+            &alice.static_public_bytes(),
+            now_seconds,
+            &garlic_envelope(reply_bytes),
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                    EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                ))
+            ),
+            "corrupted reply outcome: {outcome:?}"
+        );
+        let after = dispatcher.authentication_failure_counts();
+        assert_eq!(after.count(InboundEciesForm::NewSessionReply), 1);
+        assert_eq!(after.count(InboundEciesForm::ExistingSession), 0);
+        assert_eq!(after.count(InboundEciesForm::CandidateNewSession), 0);
+        assert_eq!(after.total(), 1);
+        let delta = after.delta_since(&before);
+        assert_eq!(delta.count(InboundEciesForm::NewSessionReply), 1);
+        assert_eq!(delta.total(), 1);
+        assert_eq!(before.total(), 0);
+
+        // Existing Session branch: the tag is in Bob's paired inbound
+        // window; the corrupted payload fails authentication.
+        let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let outbound = alice_session
+            .encrypt_to_remote(
+                alice.id(),
+                alice.static_secret_bytes(),
+                &bob_hash,
+                &bob.static_public_bytes(),
+                &[0x33; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("alice initiates");
+        let EciesOutboundMessage::NewSession { message } = outbound else {
+            panic!("fresh handshake must be a bound New Session");
+        };
+        bob_session
+            .accept_new_session(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &bob.static_public_bytes(),
+                &message,
+                now_seconds,
+            )
+            .expect("bob accepts");
+        let reply = bob_session
+            .seal_new_session_reply_for(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &alice.static_public_bytes(),
+                &[0x44; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("bob seals reply");
+        alice_session
+            .accept_new_session_reply(
+                alice.id(),
+                alice.static_secret_bytes(),
+                reply.message.as_ref().expect("classical reply"),
+                now_seconds,
+            )
+            .expect("alice accepts reply");
+        let outbound = alice_session
+            .encrypt_to_remote(
+                alice.id(),
+                alice.static_secret_bytes(),
+                &bob_hash,
+                &bob.static_public_bytes(),
+                &[0x55; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("alice existing session");
+        let EciesOutboundMessage::Existing(message) = outbound else {
+            panic!("paired session must produce an Existing Session message");
+        };
+        let existing_bytes = corrupt_last_byte(
+            message
+                .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                .expect("encode existing session"),
+        );
+        let mut dispatcher = DestinationDispatcher::new();
+        dispatcher
+            .register_destination(bob.id())
+            .expect("register bob");
+        let before = dispatcher.authentication_failure_counts();
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut bob_session,
+            bob.id(),
+            bob.static_secret_bytes(),
+            &bob.static_public_bytes(),
+            now_seconds,
+            &garlic_envelope(existing_bytes),
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                    EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                ))
+            ),
+            "corrupted existing session outcome: {outcome:?}"
+        );
+        let after = dispatcher.authentication_failure_counts();
+        assert_eq!(after.count(InboundEciesForm::NewSessionReply), 0);
+        assert_eq!(after.count(InboundEciesForm::ExistingSession), 1);
+        assert_eq!(after.count(InboundEciesForm::CandidateNewSession), 0);
+        assert_eq!(after.total(), 1);
+        let delta = after.delta_since(&before);
+        assert_eq!(delta.count(InboundEciesForm::ExistingSession), 1);
+        assert_eq!(delta.total(), 1);
+
+        // Candidate New Session branch: unknown tag selects the candidate
+        // floor; the corrupted bound New Session fails authentication.
+        let mut sender_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let outbound = sender_session
+            .encrypt_to_remote(
+                bob.id(),
+                alice.static_secret_bytes(),
+                &alice_hash,
+                &bob.static_public_bytes(),
+                &[0x66; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("candidate new session");
+        let EciesOutboundMessage::NewSession { message } = outbound else {
+            panic!("fresh sender must produce a bound New Session");
+        };
+        let candidate_bytes = corrupt_last_byte(
+            message
+                .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                .expect("encode bound new session"),
+        );
+        assert!(candidate_bytes.len() >= 112);
+        let mut receiver_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let mut dispatcher = DestinationDispatcher::new();
+        dispatcher
+            .register_destination(bob.id())
+            .expect("register bob");
+        let before = dispatcher.authentication_failure_counts();
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut receiver_session,
+            bob.id(),
+            bob.static_secret_bytes(),
+            &bob.static_public_bytes(),
+            now_seconds,
+            &garlic_envelope(candidate_bytes),
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                    EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                ))
+            ),
+            "corrupted candidate outcome: {outcome:?}"
+        );
+        let after = dispatcher.authentication_failure_counts();
+        assert_eq!(after.count(InboundEciesForm::NewSessionReply), 0);
+        assert_eq!(after.count(InboundEciesForm::ExistingSession), 0);
+        assert_eq!(after.count(InboundEciesForm::CandidateNewSession), 1);
+        assert_eq!(after.total(), 1);
+        let delta = after.delta_since(&before);
+        assert_eq!(delta.count(InboundEciesForm::CandidateNewSession), 1);
+        assert_eq!(delta.total(), 1);
+    }
+
+    #[test]
+    fn inbound_authentication_failure_form_ignores_other_failures() {
+        use crate::identity::DestinationIdentity;
+        use crate::session::{EciesSessionConfig, EciesSessionManager};
+        use i2pr_proto::{Date, DeliveryStatusMessage, I2npBody, I2npMessage};
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let mut rng = ChaCha8Rng::seed_from_u64(0x6310_0031);
+        let local = DestinationIdentity::generate(&mut rng).expect("local");
+        let now_seconds = 1_000_000_u32;
+        let mut session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let mut dispatcher = DestinationDispatcher::new();
+        dispatcher
+            .register_destination(local.id())
+            .expect("register local");
+
+        let non_garlic = I2npMessage::new_standard(
+            2,
+            Date::from_millis(0),
+            I2npBody::DeliveryStatus(DeliveryStatusMessage::new(1, Date::from_millis(0))),
+        )
+        .expect("non-garlic envelope");
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut session,
+            local.id(),
+            local.static_secret_bytes(),
+            &local.static_public_bytes(),
+            now_seconds,
+            &non_garlic,
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(matches!(
+            outcome,
+            InboundDispatchOutcome::Rejected(InboundDispatchError::NotGarlic)
+        ));
+        assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+
+        let too_short = garlic_envelope(vec![0u8; 12]);
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut session,
+            local.id(),
+            local.static_secret_bytes(),
+            &local.static_public_bytes(),
+            now_seconds,
+            &too_short,
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(matches!(
+            outcome,
+            InboundDispatchOutcome::Rejected(InboundDispatchError::EnvelopeTooShort {
+                actual: 12,
+                minimum: 24,
+            })
+        ));
+        assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+
+        // A candidate-branch failure that is not an authentication failure
+        // (zero Elligator2 representative) leaves the form counters at zero.
+        let zero_candidate = garlic_envelope(vec![0u8; 112]);
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut session,
+            local.id(),
+            local.static_secret_bytes(),
+            &local.static_public_bytes(),
+            now_seconds,
+            &zero_candidate,
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                    EciesSessionError::Ecies(i2pr_crypto::EciesError::ElligatorDecode)
+                ))
+            ),
+            "zero candidate outcome: {outcome:?}"
+        );
+        assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+        assert_eq!(
+            dispatcher
+                .authentication_failure_provenance_counts()
+                .total(),
+            0
+        );
+    }
+
+    #[test]
+    fn stale_pending_reply_is_candidate_with_pending_reply_expired_provenance() {
+        use crate::identity::DestinationIdentity;
+        use crate::session::{EciesOutboundMessage, EciesSessionConfig, EciesSessionManager};
+        use i2pr_crypto::EciesEphemeralRepresentative;
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let now_seconds = 1_000_000_u32;
+        let mut identity_rng = ChaCha8Rng::seed_from_u64(0x6320_0200);
+        let alice = DestinationIdentity::generate(&mut identity_rng).expect("alice");
+        let bob = DestinationIdentity::generate(&mut identity_rng).expect("bob");
+        let bob_hash = [0x22; 32];
+
+        let mut chosen = None;
+        for attempt in 0..256_u64 {
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0201_u64 ^ attempt);
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let outbound = alice_session
+                .encrypt_to_remote(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &bob_hash,
+                    &bob.static_public_bytes(),
+                    &[0x55; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("alice initiates");
+            let EciesOutboundMessage::NewSession { message } = outbound else {
+                panic!("fresh handshake must be a bound New Session");
+            };
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now_seconds,
+                )
+                .expect("bob accepts");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x5A; 48],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("bob seals reply")
+                .message
+                .expect("classical reply");
+            let reply_bytes = reply
+                .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                .expect("encode reply");
+            assert!(
+                reply_bytes.len() >= 112,
+                "reply must reach the candidate floor"
+            );
+            let mut representative = [0_u8; 32];
+            representative.copy_from_slice(&reply_bytes[..32]);
+            if i2pr_crypto::decode_representative(&EciesEphemeralRepresentative::from_bytes(
+                representative,
+            ))
+            .is_err()
+            {
+                continue;
+            }
+            chosen = Some((alice_session, reply.tag, reply_bytes));
+            break;
+        }
+        let (mut alice_session, reply_tag, reply_bytes) =
+            chosen.expect("deterministic seed yields a valid candidate representative");
+        assert_eq!(
+            alice_session.inbound_tag_provenance(&reply_tag),
+            InboundTagProvenance::PendingReplyLive
+        );
+        assert_eq!(alice_session.expire_pending_handshakes(now_seconds + 16), 1);
+        assert_eq!(
+            alice_session.inbound_tag_provenance(&reply_tag),
+            InboundTagProvenance::PendingReplyExpired
+        );
+        assert!(matches!(
+            alice_session.classify(&reply_bytes),
+            ClassifiedInbound::CandidateNewSession
+        ));
+
+        let mut dispatcher = DestinationDispatcher::new();
+        dispatcher
+            .register_destination(alice.id())
+            .expect("register alice");
+        let forms_before = dispatcher.authentication_failure_counts();
+        let provenance_before = dispatcher.authentication_failure_provenance_counts();
+        let outcome = dispatcher.dispatch_garlic_envelope(
+            &mut alice_session,
+            alice.id(),
+            alice.static_secret_bytes(),
+            &alice.static_public_bytes(),
+            now_seconds,
+            &garlic_envelope(reply_bytes),
+            &mut LeaseSet2Store::default(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                    EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                ))
+            ),
+            "expired pending reply outcome: {outcome:?}"
+        );
+        let forms_after = dispatcher.authentication_failure_counts();
+        let provenance_after = dispatcher.authentication_failure_provenance_counts();
+        assert_eq!(forms_before.total(), 0);
+        assert_eq!(provenance_before.total(), 0);
+        assert_eq!(forms_after.total(), 1);
+        assert_eq!(forms_after.count(InboundEciesForm::CandidateNewSession), 1);
+        assert_eq!(forms_after.count(InboundEciesForm::NewSessionReply), 0);
+        assert_eq!(forms_after.count(InboundEciesForm::ExistingSession), 0);
+        assert_eq!(provenance_after.total(), 1);
+        assert_eq!(
+            provenance_after.count(InboundTagProvenance::PendingReplyExpired),
+            1
+        );
+        for provenance in InboundTagProvenance::ALL {
+            if provenance != InboundTagProvenance::PendingReplyExpired {
+                assert_eq!(provenance_after.count(provenance), 0, "{provenance:?}");
+            }
+        }
+        let form_delta = forms_after.delta_since(&forms_before);
+        let provenance_delta = provenance_after.delta_since(&provenance_before);
+        assert_eq!(form_delta.total(), 1);
+        assert_eq!(form_delta.count(InboundEciesForm::CandidateNewSession), 1);
+        assert_eq!(provenance_delta.total(), 1);
+        assert_eq!(
+            provenance_delta.count(InboundTagProvenance::PendingReplyExpired),
+            1
+        );
+    }
+
+    #[test]
+    fn inbound_authentication_failure_provenance_counts_only_on_authentication_failed() {
+        use crate::identity::DestinationIdentity;
+        use crate::session::{EciesOutboundMessage, EciesSessionConfig, EciesSessionManager};
+        use i2pr_proto::{Date, DeliveryStatusMessage, I2npBody, I2npMessage};
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        assert_eq!(InboundTagProvenance::ALL.len(), 9);
+        assert_eq!(
+            InboundTagProvenance::ALL.map(InboundTagProvenance::label),
+            [
+                "pending-reply-live",
+                "pending-reply-expired",
+                "pending-reply-accepted",
+                "pending-reply-failed",
+                "paired-inbound-live",
+                "paired-inbound-opened",
+                "paired-inbound-failed",
+                "paired-inbound-evicted",
+                "unmatched",
+            ]
+        );
+
+        let now_seconds = 1_000_000_u32;
+        let mut identity_rng = ChaCha8Rng::seed_from_u64(0x6320_0300);
+        let alice = DestinationIdentity::generate(&mut identity_rng).expect("alice");
+        let bob = DestinationIdentity::generate(&mut identity_rng).expect("bob");
+        let alice_hash = [0x11; 32];
+        let bob_hash = [0x22; 32];
+
+        let check_single_pair =
+            |forms_before: &InboundAuthenticationFailureCounts,
+             provenance_before: &InboundAuthenticationFailureProvenanceCounts,
+             forms_after: &InboundAuthenticationFailureCounts,
+             provenance_after: &InboundAuthenticationFailureProvenanceCounts,
+             form: InboundEciesForm,
+             provenance: InboundTagProvenance| {
+                assert_eq!(forms_before.total(), 0);
+                assert_eq!(provenance_before.total(), 0);
+                assert_eq!(forms_after.total(), 1);
+                assert_eq!(forms_after.count(form), 1);
+                for other in InboundEciesForm::ALL {
+                    if other != form {
+                        assert_eq!(forms_after.count(other), 0, "{other:?}");
+                    }
+                }
+                assert_eq!(provenance_after.total(), 1);
+                assert_eq!(provenance_after.count(provenance), 1);
+                for other in InboundTagProvenance::ALL {
+                    if other != provenance {
+                        assert_eq!(provenance_after.count(other), 0, "{other:?}");
+                    }
+                }
+                let form_delta = forms_after.delta_since(forms_before);
+                let provenance_delta = provenance_after.delta_since(provenance_before);
+                assert_eq!(form_delta.total(), 1);
+                assert_eq!(form_delta.count(form), 1);
+                assert_eq!(provenance_delta.total(), 1);
+                assert_eq!(provenance_delta.count(provenance), 1);
+            };
+
+        {
+            // New Session Reply branch: live pending tag, authenticated-failure
+            // counter captures PendingReplyLive before acceptance removes it.
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0301);
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let outbound = alice_session
+                .encrypt_to_remote(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &bob_hash,
+                    &bob.static_public_bytes(),
+                    &[0x33; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("alice initiates");
+            let EciesOutboundMessage::NewSession { message } = outbound else {
+                panic!("fresh handshake must be a bound New Session");
+            };
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now_seconds,
+                )
+                .expect("bob accepts");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x44; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("bob seals reply");
+            let reply_bytes = corrupt_last_byte(
+                reply
+                    .message
+                    .expect("classical reply")
+                    .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode reply"),
+            );
+            let mut dispatcher = DestinationDispatcher::new();
+            dispatcher
+                .register_destination(alice.id())
+                .expect("register alice");
+            let forms_before = dispatcher.authentication_failure_counts();
+            let provenance_before = dispatcher.authentication_failure_provenance_counts();
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut alice_session,
+                alice.id(),
+                alice.static_secret_bytes(),
+                &alice.static_public_bytes(),
+                now_seconds,
+                &garlic_envelope(reply_bytes),
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                        EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                    ))
+                ),
+                "corrupted reply outcome: {outcome:?}"
+            );
+            check_single_pair(
+                &forms_before,
+                &provenance_before,
+                &dispatcher.authentication_failure_counts(),
+                &dispatcher.authentication_failure_provenance_counts(),
+                InboundEciesForm::NewSessionReply,
+                InboundTagProvenance::PendingReplyLive,
+            );
+        }
+
+        {
+            // Existing Session branch: live paired-inbound tag.
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0302);
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let outbound = alice_session
+                .encrypt_to_remote(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &bob_hash,
+                    &bob.static_public_bytes(),
+                    &[0x33; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("alice initiates");
+            let EciesOutboundMessage::NewSession { message } = outbound else {
+                panic!("fresh handshake must be a bound New Session");
+            };
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now_seconds,
+                )
+                .expect("bob accepts");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x44; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("bob seals reply");
+            alice_session
+                .accept_new_session_reply(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    reply.message.as_ref().expect("classical reply"),
+                    now_seconds,
+                )
+                .expect("alice accepts reply");
+            let outbound = alice_session
+                .encrypt_to_remote(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &bob_hash,
+                    &bob.static_public_bytes(),
+                    &[0x55; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("alice existing session");
+            let EciesOutboundMessage::Existing(message) = outbound else {
+                panic!("paired session must produce an Existing Session message");
+            };
+            let existing_bytes = corrupt_last_byte(
+                message
+                    .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode existing session"),
+            );
+            let mut dispatcher = DestinationDispatcher::new();
+            dispatcher
+                .register_destination(bob.id())
+                .expect("register bob");
+            let forms_before = dispatcher.authentication_failure_counts();
+            let provenance_before = dispatcher.authentication_failure_provenance_counts();
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut bob_session,
+                bob.id(),
+                bob.static_secret_bytes(),
+                &bob.static_public_bytes(),
+                now_seconds,
+                &garlic_envelope(existing_bytes),
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                        EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                    ))
+                ),
+                "corrupted existing session outcome: {outcome:?}"
+            );
+            check_single_pair(
+                &forms_before,
+                &provenance_before,
+                &dispatcher.authentication_failure_counts(),
+                &dispatcher.authentication_failure_provenance_counts(),
+                InboundEciesForm::ExistingSession,
+                InboundTagProvenance::PairedInboundLive,
+            );
+        }
+
+        {
+            // Candidate branch with a fresh unmatched leading tag.
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0303);
+            let mut sender_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let outbound = sender_session
+                .encrypt_to_remote(
+                    bob.id(),
+                    alice.static_secret_bytes(),
+                    &alice_hash,
+                    &bob.static_public_bytes(),
+                    &[0x66; 16],
+                    now_seconds,
+                    &mut rng,
+                )
+                .expect("candidate new session");
+            let EciesOutboundMessage::NewSession { message } = outbound else {
+                panic!("fresh sender must produce a bound New Session");
+            };
+            let candidate_bytes = corrupt_last_byte(
+                message
+                    .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode bound new session"),
+            );
+            assert!(candidate_bytes.len() >= 112);
+            let mut receiver_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut dispatcher = DestinationDispatcher::new();
+            dispatcher
+                .register_destination(bob.id())
+                .expect("register bob");
+            let forms_before = dispatcher.authentication_failure_counts();
+            let provenance_before = dispatcher.authentication_failure_provenance_counts();
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut receiver_session,
+                bob.id(),
+                bob.static_secret_bytes(),
+                &bob.static_public_bytes(),
+                now_seconds,
+                &garlic_envelope(candidate_bytes),
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                        EciesSessionError::Ecies(i2pr_crypto::EciesError::AuthenticationFailed)
+                    ))
+                ),
+                "corrupted candidate outcome: {outcome:?}"
+            );
+            check_single_pair(
+                &forms_before,
+                &provenance_before,
+                &dispatcher.authentication_failure_counts(),
+                &dispatcher.authentication_failure_provenance_counts(),
+                InboundEciesForm::CandidateNewSession,
+                InboundTagProvenance::Unmatched,
+            );
+        }
+
+        {
+            // Non-authentication failures leave both form and provenance at zero.
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0304);
+            let local = DestinationIdentity::generate(&mut rng).expect("local");
+            let mut session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut dispatcher = DestinationDispatcher::new();
+            dispatcher
+                .register_destination(local.id())
+                .expect("register local");
+
+            let non_garlic = I2npMessage::new_standard(
+                2,
+                Date::from_millis(0),
+                I2npBody::DeliveryStatus(DeliveryStatusMessage::new(1, Date::from_millis(0))),
+            )
+            .expect("non-garlic envelope");
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut session,
+                local.id(),
+                local.static_secret_bytes(),
+                &local.static_public_bytes(),
+                now_seconds,
+                &non_garlic,
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::NotGarlic)
+            ));
+            assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+            assert_eq!(
+                dispatcher
+                    .authentication_failure_provenance_counts()
+                    .total(),
+                0
+            );
+
+            let too_short = garlic_envelope(vec![0_u8; 12]);
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut session,
+                local.id(),
+                local.static_secret_bytes(),
+                &local.static_public_bytes(),
+                now_seconds,
+                &too_short,
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(matches!(
+                outcome,
+                InboundDispatchOutcome::Rejected(InboundDispatchError::EnvelopeTooShort {
+                    actual: 12,
+                    minimum: 24,
+                })
+            ));
+            assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+            assert_eq!(
+                dispatcher
+                    .authentication_failure_provenance_counts()
+                    .total(),
+                0
+            );
+
+            let zero_candidate = garlic_envelope(vec![0_u8; 112]);
+            let outcome = dispatcher.dispatch_garlic_envelope(
+                &mut session,
+                local.id(),
+                local.static_secret_bytes(),
+                &local.static_public_bytes(),
+                now_seconds,
+                &zero_candidate,
+                &mut LeaseSet2Store::default(),
+            );
+            assert!(
+                matches!(
+                    outcome,
+                    InboundDispatchOutcome::Rejected(InboundDispatchError::Session(
+                        EciesSessionError::Ecies(i2pr_crypto::EciesError::ElligatorDecode)
+                    ))
+                ),
+                "zero candidate outcome: {outcome:?}"
+            );
+            assert_eq!(dispatcher.authentication_failure_counts().total(), 0);
+            assert_eq!(
+                dispatcher
+                    .authentication_failure_provenance_counts()
+                    .total(),
+                0
+            );
         }
     }
 }

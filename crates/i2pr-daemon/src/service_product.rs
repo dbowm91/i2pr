@@ -4443,6 +4443,19 @@ impl ServiceProduct {
         // tunnel. A router that holds none refuses every request, and the
         // refusal is counted by the spine.
         spine.set_reply_path(self.inner.coordinator.exploratory_reply_path(now_ms / 1000));
+        // ADR 0052: refresh the bounded live-session snapshot from the
+        // existing transport session view. No new task, timer or channel
+        // is created; the snapshot only records peers that already have
+        // an established direct session.
+        let live_sessions: Vec<i2pr_netdb::RouterHash> = self
+            .inner
+            .ssu2_handle
+            .delivery()
+            .live_session_peers()
+            .into_iter()
+            .map(|peer| i2pr_netdb::RouterHash::from_hash(peer.hash()))
+            .collect();
+        spine.set_direct_live_sessions(&live_sessions);
         let Some(dispatch) = spine.take_dispatch() else {
             return;
         };
@@ -7893,7 +7906,7 @@ pub(crate) async fn ensure_peer_session_for_record(
                 qualification_profile,
                 public_dial,
             ) {
-                Ok(target) => Some(target),
+                Ok(target) => Some(target.with_peer_router_address(&parsed)),
                 Err(error) => {
                     profile_refusal = Some(error);
                     None
@@ -8875,7 +8888,9 @@ async fn resolve_encrypted_destination_for_service(
                     // installing a record the `.b33` did not name.
                     return Err(EncryptedTargetStatus::StorageKeyMismatch);
                 }
-                Ok(LeaseStoreIngestOutcome::Continue) | Ok(LeaseStoreIngestOutcome::Ignored) => {}
+                Ok(LeaseStoreIngestOutcome::Continue)
+                | Ok(LeaseStoreIngestOutcome::Ignored)
+                | Ok(LeaseStoreIngestOutcome::Rejected { .. }) => {}
                 Err(_) => {}
             }
         }

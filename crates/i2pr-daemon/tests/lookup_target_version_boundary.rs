@@ -374,12 +374,22 @@ fn rule_the_gate_vocabulary_has_two_variants(tree: &Tree) -> Option<String> {
 }
 
 /// Rule 3: the lookup's answer is validated by the router.
+///
+/// The live answer path is the observed handler; the compatibility wrapper
+/// must delegate to it rather than bypass validation.
 fn rule_the_answer_is_validated(tree: &Tree) -> Option<String> {
     let source = tree.source("crates/i2pr-netdb/src/lookup_engine.rs");
+    if let Some(violation) = check_body_contains(
+        source,
+        "handle_database_store_lease_set2_observed",
+        "ValidatedLeaseSet2::from_lease_set2(",
+    ) {
+        return Some(violation);
+    }
     check_body_contains(
         source,
         "handle_database_store_lease_set2",
-        "ValidatedLeaseSet2::from_lease_set2(",
+        "handle_database_store_lease_set2_observed(",
     )
 }
 

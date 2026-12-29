@@ -27,6 +27,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use i2pr_crypto::RouterIdentityBundle;
 use i2pr_proto::Hash;
@@ -104,6 +106,11 @@ pub struct TransitCompositionInputs<'a> {
     pub cancellation: Option<CancellationToken>,
     /// The persistent router identity bundle the hop key comes from.
     pub identity: Option<&'a RouterIdentityBundle>,
+    /// The shared graceful-shutdown admission flag. `None` keeps the
+    /// composition's default always-admit state for tests that do not own a
+    /// lifecycle controller; production passes the lifecycle's flag so a
+    /// graceful signal stops build admission immediately.
+    pub admit_new_sessions: Option<Arc<AtomicBool>>,
 }
 
 /// The derived admission-policy inputs.
@@ -234,6 +241,52 @@ fn derive_hop_material(
     Ok(TransitHopMaterial::new(hop_static_priv, hop_identity))
 }
 
+/// Bounded read-only validated-target resolver backed by the
+/// composition root's existing `Bootstrap` `RouterInfoStore`.
+///
+/// The resolver locks the bootstrap handle for one store read, maps
+/// the raw router hash to the NetDB key and returns a target only
+/// when the validated store retains a validated record for that
+/// exact hash. A missing record is `Unknown`; a poisoned lock is
+/// `Unavailable`. It adds no task, timer, socket or NetDB lookup.
+pub(crate) struct BootstrapValidatedTargetResolver {
+    bootstrap: Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>,
+}
+
+impl BootstrapValidatedTargetResolver {
+    /// Wraps the composition root's existing bootstrap handle.
+    pub(crate) fn new(bootstrap: Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>) -> Self {
+        Self { bootstrap }
+    }
+}
+
+impl crate::router_i2np::ValidatedTransitTargetResolver for BootstrapValidatedTargetResolver {
+    fn resolve(
+        &self,
+        router: &Hash,
+    ) -> Result<crate::router_i2np::ValidatedTransitTarget, crate::router_i2np::TransitTargetRefusal>
+    {
+        let bootstrap = self
+            .bootstrap
+            .lock()
+            .map_err(|_| crate::router_i2np::TransitTargetRefusal::Unavailable)?;
+        let key = i2pr_netdb::RouterHash::from_hash(*router);
+        let record = bootstrap
+            .store()
+            .get(&key)
+            .ok_or(crate::router_i2np::TransitTargetRefusal::Unknown)?;
+        // Only the validated store record's own hash yields the
+        // target; a bare hash that is not the record key never
+        // resolves.
+        if *record.key().as_hash() != *router {
+            return Err(crate::router_i2np::TransitTargetRefusal::Unknown);
+        }
+        Ok(crate::router_i2np::ValidatedTransitTarget::from_validated(
+            *router,
+        ))
+    }
+}
+
 /// Constructs the transit data-plane owner for the product composition.
 ///
 /// `Ok(None)` is the default posture: the operator did not opt in and
@@ -292,6 +345,9 @@ pub(crate) fn build_transit_owner(
     // fixed or derived seed is not acceptable.
     let rng = ChaCha8Rng::try_from_os_rng().map_err(|_| TransitCompositionError::Entropy)?;
     let mut owner = TransitLiveOwner::new_disabled(delivery, cancellation, rng);
+    if let Some(flag) = inputs.admit_new_sessions.as_ref() {
+        owner.install_admission_flag(Arc::clone(flag));
+    }
     owner.enable(service, binding);
     Ok(Some(owner))
 }
@@ -354,13 +410,21 @@ pub(crate) fn reconcile_transit_peers(
     // Install every live peer that is not already indexed. `PeerId` is a
     // newtype over the router identity hash, so the mapping is exact.
     for hash in live_hashes {
-        if !installed.insert(*hash) {
-            continue;
+        let peer = PeerId::from_hash(*hash);
+        if installed.insert(*hash) {
+            // A refused install is a counted outcome inside the
+            // service, not a reason to abort the sweep: the index
+            // stays bounded and the router keeps running. An
+            // accepted install flushes any pending work targeting
+            // the now-live peer.
+            let _ = owner.install_peer_at(*hash, peer, now_seconds);
+        } else {
+            // A live peer whose mapping was already installed still
+            // flushes pending work queued by a later
+            // `NoActiveSession` delivery; flush is idempotent and
+            // bounded by the policy pending ceilings.
+            owner.flush_pending_for_peer_at(&peer, now_seconds);
         }
-        // A refused install is a counted outcome inside the service, not
-        // a reason to abort the sweep: the index stays bounded and the
-        // router keeps running.
-        let _ = owner.install_peer(*hash, PeerId::from_hash(*hash));
     }
     // Remove every peer whose session is gone, so a later forward
     // reports `NoActiveSession` instead of dispatching to a stale peer.
@@ -534,6 +598,7 @@ data_dir = \"./state\"
             delivery: None,
             cancellation: None,
             identity: None,
+            admit_new_sessions: None,
         };
         let owner = build_transit_owner(&inputs).expect("the default path constructs nothing");
         assert!(
@@ -555,6 +620,7 @@ data_dir = \"./state\"
             delivery: Some(delivery(&bundle)),
             cancellation: Some(CancellationToken::new()),
             identity: Some(&bundle),
+            admit_new_sessions: None,
         };
         let mut owner = build_transit_owner(&inputs)
             .expect("the opted-in path constructs an owner")
@@ -635,6 +701,7 @@ data_dir = \"./state\"
             delivery: Some(delivery(&bundle)),
             cancellation: Some(CancellationToken::new()),
             identity: Some(&bundle),
+            admit_new_sessions: None,
         };
         let mut owner = build_transit_owner(&inputs)
             .expect("the opted-in path constructs an owner")
@@ -693,6 +760,7 @@ data_dir = \"./state\"
             delivery: Some(delivery(&bundle)),
             cancellation: Some(CancellationToken::new()),
             identity: Some(&bundle),
+            admit_new_sessions: None,
         };
         let mut owner = build_transit_owner(&inputs)
             .expect("the opted-in path constructs an owner")
@@ -726,5 +794,259 @@ data_dir = \"./state\"
         reconcile_transit_peers(&mut owner, &mut installed, &[live], NOW_SECONDS);
         assert!(owner.has_peer(&live), "the live peer stays indexed");
         assert_eq!(installed.len(), 1, "the reconcile is idempotent");
+    }
+
+    fn relay_cell_bytes(tunnel_id: u32, message_id: u32) -> Vec<u8> {
+        let cell = i2pr_proto::TunnelDataMessage {
+            tunnel_id,
+            data: [0xAA; 1024],
+        };
+        let body = I2npBody::TunnelData(Box::new(cell));
+        I2npMessage::new_standard(message_id, Date::from_millis(NOW_MS + 60_000), body)
+            .expect("message")
+            .encode_standard_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("encode")
+    }
+
+    /// The shared lifecycle flag stops build admission at `request_graceful`
+    /// without cancelling the owner's token; the refusal is counted under its
+    /// own reason and allocates no registration.
+    #[test]
+    fn the_graceful_signal_stops_build_admission_without_cancelling_the_owner() {
+        let config = opted_in_config();
+        let governor = governor();
+        let bundle = identity();
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        let cancellation = CancellationToken::new();
+        let inputs = TransitCompositionInputs {
+            transit: config.transit,
+            bandwidth: config.bandwidth,
+            governor: Some(&governor),
+            delivery: Some(delivery(&bundle)),
+            cancellation: Some(cancellation.clone()),
+            identity: Some(&bundle),
+            admit_new_sessions: Some(lifecycle.admit_new_sessions_flag()),
+        };
+        let mut owner = build_transit_owner(&inputs)
+            .expect("the opted-in path constructs an owner")
+            .expect("the opted-in path installs an owner");
+        let payload = stbm_payload(&bundle);
+        let accepted = owner
+            .handle_inbound(
+                &inbound_with(encode_standard_stbm(&payload, MESSAGE_ID, NOW_MS + 60_000)),
+                NOW_MS,
+                NOW_SECONDS,
+            )
+            .expect("the pre-signal build is handled");
+        assert!(
+            matches!(
+                accepted,
+                LiveInboundOutcome::Build(LiveBuildOutcome::Dispatched(_))
+            ),
+            "a build before the signal is admitted: {accepted:?}"
+        );
+        assert_eq!(owner.participation().snapshot().admitted, 1);
+        let active_before = owner.active_count();
+
+        lifecycle.request_graceful();
+        assert!(
+            !lifecycle
+                .admit_new_sessions_flag()
+                .load(std::sync::atomic::Ordering::Acquire),
+            "the graceful signal clears the shared admission flag"
+        );
+        assert!(
+            !cancellation.is_cancelled(),
+            "graceful shutdown must not cancel the outer token"
+        );
+
+        let refused = owner
+            .handle_inbound(
+                &inbound_with(encode_standard_stbm(
+                    &payload,
+                    MESSAGE_ID + 1,
+                    NOW_MS + 60_000,
+                )),
+                NOW_MS,
+                NOW_SECONDS,
+            )
+            .expect("the post-signal build is handled");
+        assert!(
+            matches!(
+                refused,
+                LiveInboundOutcome::Build(LiveBuildOutcome::ParticipationRefused(
+                    crate::transit_participation::TransitRefusalReason::ShuttingDown
+                ))
+            ),
+            "a post-signal build must carry the typed shutdown refusal: {refused:?}"
+        );
+        assert_eq!(
+            owner.active_count(),
+            active_before,
+            "the refusal must not allocate a registration"
+        );
+        let snapshot = owner.participation().snapshot();
+        assert_eq!(snapshot.admitted, 1);
+        assert_eq!(
+            snapshot
+                .refusals
+                .count(crate::transit_participation::TransitRefusalReason::ShuttingDown),
+            1
+        );
+        assert_eq!(snapshot.refusals.total(), 1);
+        assert!(
+            owner.is_enabled(),
+            "graceful admission stop must not cancel the owner's gate"
+        );
+        assert!(!cancellation.is_cancelled());
+    }
+
+    /// An established tunnel keeps forwarding after the graceful admission
+    /// stop; the existing outer-token cancellation still stops it.
+    #[test]
+    fn the_graceful_signal_keeps_established_tunnel_data_and_cancel_still_stops_it() {
+        let config = opted_in_config();
+        let governor = governor();
+        let bundle = identity();
+        let payload = stbm_payload(&bundle);
+        let hop_material = TransitHopMaterial::new(
+            *bundle.encryption_key().secret_bytes(),
+            bundle.identity().hash().expect("hash"),
+        );
+        let policy =
+            TransitAdmissionPolicy::new(true, TransitMode::Accepting, 4, 2, 2, 1, 64, None)
+                .expect("policy");
+        let mut service =
+            TransitBuildService::new(hop_material, policy, 4, delivery(&bundle)).expect("service");
+        let mut rng = ChaCha8Rng::seed_from_u64(0xCAFE);
+        let dispatch = service.route_short_build(&payload, &test_peer(), NOW_SECONDS, &mut rng);
+        assert!(
+            matches!(
+                dispatch,
+                crate::transit_compose::TransitDispatch::ForwardStbm { .. }
+            ),
+            "the established tunnel registration must be routed: {dispatch:?}"
+        );
+        let participation_owner = TransitParticipationOwner::from_config(
+            &config.transit,
+            Some(&governor),
+            config.bandwidth.share_percent,
+        )
+        .expect("participation owner");
+        let binding = TransitParticipationBinding::new(participation_owner, Some(governor.clone()));
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        let cancellation = CancellationToken::new();
+        let mut owner = TransitLiveOwner::new_disabled(
+            delivery(&bundle),
+            cancellation.clone(),
+            ChaCha8Rng::seed_from_u64(0xCAFE),
+        );
+        owner.install_admission_flag(lifecycle.admit_new_sessions_flag());
+        owner.enable(service, binding);
+
+        lifecycle.request_graceful();
+        assert!(!cancellation.is_cancelled());
+        let forwarded = owner
+            .handle_inbound(
+                &inbound_with(relay_cell_bytes(RELAY_TUNNEL, 0xBEEF)),
+                NOW_MS,
+                NOW_SECONDS,
+            )
+            .expect("the relay cell is handled");
+        assert!(
+            matches!(
+                forwarded,
+                LiveInboundOutcome::Data(crate::transit_owner::TransitDataDisposition::Forwarded(
+                    _
+                ))
+            ),
+            "the graceful admission stop must not drop an established tunnel's data: {forwarded:?}"
+        );
+
+        assert!(cancellation.cancel(i2pr_runtime::CancellationReason::OperatorRequest));
+        let after_cancel = owner
+            .handle_inbound(
+                &inbound_with(relay_cell_bytes(RELAY_TUNNEL, 0xBEF0)),
+                NOW_MS + 1_000,
+                NOW_SECONDS + 1,
+            )
+            .expect("the post-cancel cell is handled");
+        assert!(
+            matches!(
+                after_cancel,
+                LiveInboundOutcome::Data(
+                    crate::transit_owner::TransitDataDisposition::Disabled
+                        | crate::transit_owner::TransitDataDisposition::Dropped
+                )
+            ),
+            "cancellation must still stop established tunnel forwarding: {after_cancel:?}"
+        );
+    }
+
+    /// The composition-supplied resolver returns only a
+    /// validated record retained in the existing Bootstrap store. The
+    /// target derives its peer from that validated key; an unknown
+    /// hash is a typed refusal.
+    #[test]
+    fn plan616_bootstrap_resolver_returns_only_validated_store_records() {
+        use crate::config::ReseedConfig;
+        use i2pr_netdb::{RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
+        use i2pr_proto::{Date, Hash, Mapping};
+
+        let bundle = identity();
+        let info = bundle
+            .sign_router_info(
+                Date::from_millis(1),
+                Vec::new(),
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("signed RouterInfo");
+        let validated = ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(Date::from_millis(1)),
+        )
+        .expect("validated RouterInfo");
+        let validated_hash = *validated.key().as_hash();
+        let bootstrap = Arc::new(std::sync::Mutex::new(crate::bootstrap::Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            ReseedConfig {
+                enabled: false,
+                max_sources: 0,
+                max_su3_bytes: 0,
+                sources: Vec::new(),
+            },
+        )));
+        let _ = bootstrap
+            .lock()
+            .expect("bootstrap")
+            .store_mut()
+            .insert(validated);
+        let delivery = delivery(&bundle);
+        assert!(delivery.install_validated_target_resolver(Arc::new(
+            BootstrapValidatedTargetResolver::new(bootstrap)
+        )));
+        let resolved = delivery
+            .resolve_validated_target(&validated_hash)
+            .expect("resolver seam installed")
+            .expect("validated record resolves");
+        assert_eq!(resolved.router(), validated_hash);
+        assert_eq!(
+            resolved.peer(),
+            i2pr_transport::PeerId::from_hash(validated_hash)
+        );
+        let unknown = Hash::from_bytes([0x7E; 32]);
+        assert_eq!(
+            delivery
+                .resolve_validated_target(&unknown)
+                .expect("resolver seam installed")
+                .expect_err("unknown target is refused"),
+            crate::router_i2np::TransitTargetRefusal::Unknown
+        );
+        assert_eq!(
+            crate::router_i2np::TransitTargetRefusal::Unknown.label(),
+            "unknown"
+        );
     }
 }

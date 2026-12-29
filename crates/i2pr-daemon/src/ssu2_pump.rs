@@ -41,6 +41,8 @@ pub(crate) struct Ssu2CentralPumpInputs {
     pub request_driven_lookup_probe_enabled: bool,
     pub children: i2pr_runtime::ChildScope,
     pub bootstrap: Option<Arc<Mutex<Bootstrap>>>,
+    /// The same discovery spine the SSU2 owner drives.
+    pub discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
     pub local_router_info_rx: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
     pub ntcp2_delivery: Ntcp2RouterDeliveryRegistry,
     pub ntcp2_max_active_links: usize,
@@ -92,6 +94,7 @@ pub(crate) async fn run_ssu2_central_pump(
         request_driven_lookup_probe_enabled,
         children,
         bootstrap,
+        discovery,
         mut local_router_info_rx,
         ntcp2_delivery,
         ntcp2_max_active_links,
@@ -721,7 +724,17 @@ pub(crate) async fn run_ssu2_central_pump(
                             duration.as_millis().min(u128::from(u64::MAX)) as u64
                         })
                         .unwrap_or(0);
-                    let live = owner.handle().service().active_peer_hashes();
+                    let mut live = owner.handle().service().active_peer_hashes();
+                    // A peer with a live NTCP2 link is live for the
+                    // same bounded delivery capability, so pending
+                    // transit work flushes for it on this tick too.
+                    live.extend(
+                        transit
+                            .delivery()
+                            .live_session_peers()
+                            .into_iter()
+                            .map(|peer| peer.hash()),
+                    );
                     crate::transit_composition::reconcile_transit_peers(
                         transit,
                         &mut transit_peers,
@@ -824,10 +837,12 @@ pub(crate) async fn run_ssu2_central_pump(
                                 &bundle,
                                 owner.handle().service(),
                                 bootstrap.as_deref(),
+                                discovery.as_deref(),
                                 *peer.hash().as_bytes(),
                                 ingress.source,
                                 &ingress.block,
                                 now_secs,
+                                now_ms,
                             ),
                             i2pr_runtime::PeerTestIngressKind::OutOfSession => {
                                 three_party.on_out_of_session_block(
@@ -835,6 +850,7 @@ pub(crate) async fn run_ssu2_central_pump(
                                     owner.handle().service(),
                                     bootstrap.as_deref(),
                                     ingress.source,
+                                    ingress.address,
                                     &ingress.block,
                                     now_secs,
                                 )
@@ -845,6 +861,7 @@ pub(crate) async fn run_ssu2_central_pump(
                         &bundle,
                         owner.handle().service(),
                         bootstrap.as_deref(),
+                        discovery.as_deref(),
                         &token,
                         now_secs,
                         now_ms,

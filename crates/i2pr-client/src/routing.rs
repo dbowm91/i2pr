@@ -422,14 +422,18 @@ pub struct DestinationRouting {
     /// Active remote destinations keyed by the destination hash the
     /// local creator is currently communicating with.
     active_remotes: BTreeMap<DestinationHash, RemoteState>,
-    /// One-shot outbound lease pins keyed by remote destination hash.
-    /// A stream lease replacement sets the next composed send.
+    /// Outbound lease pins keyed by remote destination hash.
+    ///
+    /// A stream that loses its tunnel pins the replacement lease, and the
+    /// pin then serves every send to that destination until it expires,
+    /// leaves the installed LeaseSet2, or [`Self::forget_remote`] clears it.
     pinned_outbound_leases: RefCell<BTreeMap<DestinationHash, SelectedLease>>,
 }
 
 struct RemoteState {
     validated: ValidatedLeaseSet2,
     static_public: [u8; 32],
+    hybrid: bool,
 }
 
 impl DestinationRouting {
@@ -446,11 +450,23 @@ impl DestinationRouting {
         }
     }
 
-    /// Pins the lease the next outbound compose for `remote` must use.
+    /// Pins the lease every outbound compose for `remote` uses until the
+    /// pin expires, its tunnel leaves the installed LeaseSet2, or
+    /// [`Self::forget_remote`] clears it.
     pub fn pin_outbound_lease(&self, remote: DestinationHash, lease: SelectedLease) {
         self.pinned_outbound_leases
             .borrow_mut()
             .insert(remote, lease);
+    }
+
+    /// Returns the pinned outbound lease for `remote`, when one exists.
+    pub fn outbound_lease_pin(&self, remote: DestinationHash) -> Option<SelectedLease> {
+        self.pinned_outbound_leases.borrow().get(&remote).copied()
+    }
+
+    /// Clears the pinned outbound lease for `remote`.
+    pub fn clear_outbound_lease_pin(&self, remote: DestinationHash) {
+        self.pinned_outbound_leases.borrow_mut().remove(&remote);
     }
 
     /// Returns the routing configuration.
@@ -530,11 +546,17 @@ impl DestinationRouting {
                             maximum: self.config.max_active_remotes,
                         });
                     }
+                    let hybrid = lease_set2
+                        .lease_set2()
+                        .usable_x25519_key()
+                        .ok()
+                        .is_some_and(|key| key.key_type().code() == 6);
                     self.active_remotes.insert(
                         destination_hash,
                         RemoteState {
                             validated: *lease_set2,
                             static_public,
+                            hybrid,
                         },
                     );
                     Ok(LookupIngestOutcome::Success {
@@ -638,11 +660,17 @@ impl DestinationRouting {
                 maximum: self.config.max_active_remotes,
             });
         }
+        let hybrid = validated
+            .lease_set2()
+            .usable_x25519_key()
+            .ok()
+            .is_some_and(|key| key.key_type().code() == 6);
         self.active_remotes.insert(
             destination_hash,
             RemoteState {
                 validated,
                 static_public,
+                hybrid,
             },
         );
         Ok(destination_hash)
@@ -681,6 +709,13 @@ impl DestinationRouting {
 
     /// Returns the static X25519 public key for a previously
     /// resolved remote destination.
+    /// Whether the resolved remote LeaseSet selected ML-KEM-768.
+    pub fn remote_prefers_hybrid(&self, remote: DestinationHash) -> bool {
+        self.active_remotes
+            .get(&remote)
+            .is_some_and(|state| state.hybrid)
+    }
+
     pub fn remote_static_public_key(&self, remote: DestinationHash) -> Result<[u8; 32], SendError> {
         self.active_remotes
             .get(&remote)
@@ -956,13 +991,22 @@ pub fn compose_outbound_delivery<R: CryptoRng + RngCore>(
     // so a fresh bound New Session always bundles the local
     // destination's current Standard LeaseSet2 while replies and
     // Existing Session traffic stay lean.
+    let hybrid = routing.remote_prefers_hybrid(remote_hash);
+    session.prefer_hybrid_for(&remote_static, hybrid);
     let form = session.planned_outbound_form(&remote_static, now_seconds);
+    let database_store_message_id = outbound_message_message_id(now_seconds, rng);
+    let database_store_expiration_seconds =
+        now_seconds.saturating_add(DATABASE_STORE_CLOVE_LIFETIME_SECONDS);
     let payload_bytes = match form {
         PlannedOutboundForm::BoundNewSession => {
             let Some(ls2) = request.bundled_lease_set2() else {
                 return Err(SendError::MissingBundledLeaseSet2);
             };
-            let database_store_bytes = encode_database_store_clove(ls2)?;
+            let database_store_bytes = encode_database_store_clove(
+                ls2,
+                database_store_message_id,
+                database_store_expiration_seconds,
+            )?;
             let database_store_clove = GarlicCloveBlock {
                 delivery: GarlicDelivery::Destination(*remote_hash.as_bytes()),
                 message: database_store_bytes,
@@ -1266,7 +1310,19 @@ fn encode_encrypted_outbound(message: &mut EciesOutboundMessage) -> EncryptedOut
                 message: bytes.unwrap_or_default(),
             }
         }
+        EciesOutboundMessage::HybridNewSession { message } => {
+            let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
+            EncryptedOutbound::NewSession {
+                message: bytes.unwrap_or_default(),
+            }
+        }
         EciesOutboundMessage::NewSessionReply(message) => {
+            let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
+            EncryptedOutbound::NewSessionReply {
+                message: bytes.unwrap_or_default(),
+            }
+        }
+        EciesOutboundMessage::HybridNewSessionReply(message) => {
             let bytes = message.encode_to_vec(MAX_I2NP_PAYLOAD_SIZE).ok();
             EncryptedOutbound::NewSessionReply {
                 message: bytes.unwrap_or_default(),
@@ -1290,7 +1346,18 @@ const fn form_name_of_planned(form: crate::session::PlannedOutboundForm) -> &'st
     }
 }
 
-fn encode_database_store_clove(ls2: &LeaseSet2) -> Result<Vec<u8>, SendError> {
+/// Wall-clock lifetime, in seconds, of the bundled LeaseSet2
+/// DatabaseStore clove a bound New Session carries. The reference
+/// routers drop any clove whose message expiry has already passed
+/// (`MessageValidator.validateMessage`), so the inner message needs
+/// a wall-clock Date, not the zero value.
+const DATABASE_STORE_CLOVE_LIFETIME_SECONDS: u32 = 120;
+
+fn encode_database_store_clove(
+    ls2: &LeaseSet2,
+    message_id: u32,
+    expiration_seconds: u32,
+) -> Result<Vec<u8>, SendError> {
     let body = i2pr_proto::I2npBody::DatabaseStore(Box::new(i2pr_proto::DatabaseStoreMessage {
         key: ls2.key_hash().map_err(SendError::DataCodec)?,
         reply_token: 0,
@@ -1301,7 +1368,8 @@ fn encode_database_store_clove(ls2: &LeaseSet2) -> Result<Vec<u8>, SendError> {
     // The Garlic Clove carries the *short-form* I2NP envelope; we
     // must encode the inner message with the 9-byte short-transport
     // header so the recipient can decode it.
-    let envelope = I2npMessage::new_short_transport(0, 0, body).map_err(SendError::DataCodec)?;
+    let envelope = I2npMessage::new_short_transport(message_id, expiration_seconds, body)
+        .map_err(SendError::DataCodec)?;
     envelope
         .encode_short_transport_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .map_err(SendError::DataCodec)
@@ -1425,6 +1493,95 @@ mod tests {
         assert_eq!(routing.lease_set2_store().len(), 0);
     }
 
+    fn sticky_pin_lease_set2(
+        identity: &crate::DestinationIdentity,
+        leases: &[(u32, u64)],
+    ) -> ValidatedLeaseSet2 {
+        let sources: Vec<crate::InboundLeaseSource> = leases
+            .iter()
+            .map(|(tunnel_id, expires)| {
+                crate::InboundLeaseSource::from_parts(
+                    i2pr_tunnel::TunnelSlot::from_raw(*tunnel_id),
+                    i2pr_proto::Hash::from_bytes([0x11; 32]),
+                    *tunnel_id,
+                    *expires,
+                    *expires,
+                )
+            })
+            .collect();
+        let signed =
+            crate::build_signed_lease_set2(identity, &sources, 1_000).expect("signed lease set");
+        ValidatedLeaseSet2::from_lease_set2(
+            signed,
+            Some(identity.id().as_netdb_key()),
+            i2pr_netdb::LeaseSet2ValidationContext::new(1_000),
+        )
+        .expect("validated lease set")
+    }
+
+    fn pinned(remote: DestinationHash, tunnel_id: u32, expiration_seconds: u32) -> SelectedLease {
+        SelectedLease {
+            destination_hash: remote.as_hash().copy(),
+            gateway_router_hash: i2pr_proto::Hash::from_bytes([0x11; 32]),
+            tunnel_id,
+            lease_expiration_seconds: expiration_seconds,
+            lease_set2_published_seconds: 1_000,
+        }
+    }
+
+    #[test]
+    fn a_pinned_lease_serves_every_send_until_it_leaves_the_lease_set() {
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+        let mut rng = ChaCha8Rng::seed_from_u64(0x53);
+        let identity = crate::DestinationIdentity::generate(&mut rng).expect("destination");
+        let validated = sticky_pin_lease_set2(&identity, &[(100, 2_000), (200, 1_030)]);
+        let remote = validated.key();
+        let mut routing = DestinationRouting::new(
+            DestinationRoutingConfig::try_new(64, 32, 60, 64).expect("config"),
+        );
+        routing
+            .install_remote_lease_set2(validated)
+            .expect("install resolved remote lease set");
+        // The safety margin excludes the 1_030 lease at this instant, so
+        // an unpinned selection can only return tunnel 100.
+        let selected = routing
+            .select_lease(remote, 1_000, &mut rng)
+            .expect("unpinned selection");
+        assert_eq!(selected.tunnel_id, 100);
+        // The pin is set by a lease replacement and serves every send,
+        // not only the next composed one.
+        routing.pin_outbound_lease(remote, pinned(remote, 200, 1_030));
+        for _ in 0..2 {
+            let selected = routing
+                .select_lease(remote, 1_000, &mut rng)
+                .expect("pinned selection");
+            assert_eq!(selected.tunnel_id, 200);
+        }
+        // The pin expires with its own lease, not with the record.
+        let selected = routing
+            .select_lease(remote, 1_030, &mut rng)
+            .expect("expired pin selection");
+        assert_eq!(selected.tunnel_id, 100);
+        // A LeaseSet2 that no longer carries the pinned tunnel drops the
+        // pin, so the next send follows the new record.
+        routing.pin_outbound_lease(remote, pinned(remote, 100, 2_000));
+        routing
+            .install_remote_lease_set2(sticky_pin_lease_set2(&identity, &[(300, 3_000)]))
+            .expect("reinstall without the pinned tunnel");
+        let selected = routing
+            .select_lease(remote, 1_000, &mut rng)
+            .expect("selection after the pinned tunnel left");
+        assert_eq!(selected.tunnel_id, 300);
+        // Dropping the remote clears the pin with the destination.
+        routing.pin_outbound_lease(remote, pinned(remote, 300, 3_000));
+        assert!(routing.forget_remote(remote));
+        assert!(matches!(
+            routing.select_lease(remote, 1_000, &mut rng),
+            Err(SendError::LeaseSet2LookupPending)
+        ));
+    }
+
     #[test]
     fn encode_database_store_clove_round_trips_through_short_transport() {
         // Build a placeholder LS2 just to exercise the envelope
@@ -1460,12 +1617,29 @@ mod tests {
             placeholder,
         )
         .expect("ls2");
-        let bytes = encode_database_store_clove(&ls2).expect("encode");
+        let bytes = encode_database_store_clove(&ls2, 0x5151_5151, 1_260).expect("encode");
         let decoded =
             I2npMessage::decode_short_transport(&bytes, MAX_I2NP_PAYLOAD_SIZE).expect("decode");
         assert!(matches!(
             decoded.body(),
             i2pr_proto::I2npBody::DatabaseStore(_)
         ));
+        // The bundled clove is a real I2NP message: the reference
+        // validates the wall-clock expiry, so the short-transport
+        // header must carry the supplied id and expiry.
+        assert_eq!(&bytes[1..5], &0x5151_5151_u32.to_be_bytes());
+        assert_eq!(&bytes[5..9], &1_260_u32.to_be_bytes());
+    }
+
+    #[test]
+    fn outbound_lease_pin_accessor_round_trips() {
+        let routing = DestinationRouting::new(DestinationRoutingConfig::balanced());
+        let remote = DestinationHash::from_hash(i2pr_proto::Hash::from_bytes([0x5e; 32]));
+        assert!(routing.outbound_lease_pin(remote).is_none());
+        let lease = pinned(remote, 200, 1_030);
+        routing.pin_outbound_lease(remote, lease);
+        assert_eq!(routing.outbound_lease_pin(remote), Some(lease));
+        routing.clear_outbound_lease_pin(remote);
+        assert!(routing.outbound_lease_pin(remote).is_none());
     }
 }

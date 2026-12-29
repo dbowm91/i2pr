@@ -33,10 +33,13 @@
 //! - destination identity ownership lives in
 //!   `i2pr_client::identity`; the seal/open functions only borrow
 //!   raw X25519 key slices;
-//! - unbound/one-time New Sessions, multicast, post-quantum hybrid
-//!   ratchets, MessageNumbers/Options/Termination blocks, and the
-//!   optional NextKey DH-ratchet policy are not supported and fail
-//!   closed with typed errors.
+//! - unbound/one-time New Sessions, multicast, MessageNumbers/Options/
+//!   Termination blocks, and the optional NextKey DH-ratchet policy
+//!   are not supported and fail closed with typed errors.
+//! - ML-KEM-768 hybrid sessions use
+//!   `Noise_IKhfselg2_25519+MLKEM768_ChaChaPoly_SHA256` beside this
+//!   type-4 transcript. ML-KEM-512 and ML-KEM-1024 ratchet variants
+//!   are not implemented here.
 
 #![forbid(unsafe_code)]
 
@@ -58,6 +61,24 @@ use crate::HkdfError;
 /// suffix the current specification and every deployed reference
 /// implementation use.
 pub const ECIES_NOISE_PROTOCOL_NAME: &[u8] = b"Noise_IKelg2+hs2_25519_ChaChaPoly_SHA256";
+
+/// Hybrid ML-KEM-768 Noise protocol name (Proposal 169, encryption type 6).
+pub const ECIES_HYBRID_MLKEM768_PROTOCOL_NAME: &[u8] =
+    b"Noise_IKhfselg2_25519+MLKEM768_ChaChaPoly_SHA256";
+
+/// Minimum hybrid New Session length with an empty payload.
+///
+/// `32` representative + `1184+16` encapsulation key + `32+16` static
+/// key + `16` payload MAC.
+pub const HYBRID_NEW_SESSION_MIN_LENGTH: usize = 1_296;
+/// Minimum hybrid New Session Reply length with an empty payload.
+///
+/// `8` tag + `32` representative + `1088+16` ciphertext + `16` empty
+/// key-section MAC + `16` payload MAC.
+pub const HYBRID_NEW_SESSION_REPLY_MIN_LENGTH: usize = 1_176;
+/// Classifier floor. The specification's minimum payload is a 7-byte
+/// DateTime, so a shorter message stays on the type-4 path.
+pub const HYBRID_NEW_SESSION_CLASSIFY_MIN: usize = HYBRID_NEW_SESSION_MIN_LENGTH + 7;
 
 /// Length of an Elligator2 representative / ephemeral public key.
 pub const REPRESENTATIVE_LENGTH: usize = 32;
@@ -156,6 +177,15 @@ pub enum EciesError {
         /// Retention ceiling.
         maximum: usize,
     },
+    /// The requested tag-set symmetric key index was already trimmed
+    /// from the retained window.
+    #[error("ECIES tag set symmetric key index {index} was trimmed below retained base {base}")]
+    TagSetIndexTrimmed {
+        /// Requested index.
+        index: u32,
+        /// Lowest symmetric key index still retained.
+        base: u32,
+    },
     /// The HKDF helper returned an error (impossible at the
     /// configured limits).
     #[error("ECIES HKDF derivation failed: {0}")]
@@ -163,6 +193,9 @@ pub enum EciesError {
     /// The supplied cryptographic RNG failed.
     #[error("ECIES cryptographic randomness unavailable")]
     RandomnessUnavailable,
+    /// ML-KEM-768 rejected a key or returned an unexpected length.
+    #[error("ECIES ML-KEM-768 operation rejected the key material")]
+    KemRejected,
 }
 
 /// An Elligator2 representative for an ECIES ephemeral public key.
@@ -529,7 +562,15 @@ impl EciesNoiseState {
     /// h  = SHA256(h)              // MixHash(null prologue)
     /// ```
     pub fn new() -> Self {
-        let h0 = sha256(ECIES_NOISE_PROTOCOL_NAME);
+        Self::from_protocol_name(ECIES_NOISE_PROTOCOL_NAME)
+    }
+
+    /// Initializes `ck` and `h` from an explicit Noise protocol name.
+    ///
+    /// The type-4 constructor uses [`ECIES_NOISE_PROTOCOL_NAME`]. The
+    /// hybrid constructor uses [`ECIES_HYBRID_MLKEM768_PROTOCOL_NAME`].
+    pub fn from_protocol_name(protocol_name: &[u8]) -> Self {
+        let h0 = sha256(protocol_name);
         let prologue = sha256(&h0);
         Self {
             chaining_key: h0,
@@ -854,7 +895,17 @@ impl EciesTagSet {
                 maximum: MAX_TAG_SET_INDEX as usize,
             });
         }
-        while self.symm_keys_base + self.symm_keys.len() as u32 <= index {
+        if index < self.symm_keys_base {
+            return Err(EciesError::TagSetIndexTrimmed {
+                index,
+                base: self.symm_keys_base,
+            });
+        }
+        loop {
+            let retained_end = u64::from(self.symm_keys_base) + self.symm_keys.len() as u64;
+            if retained_end > u64::from(index) {
+                break;
+            }
             if self.symm_keys.len() >= MAX_TAG_SET_RETAINED_KEYS {
                 return Err(EciesError::TagSetIndexBeyondCeiling {
                     index: u64::from(index),
@@ -1646,9 +1697,12 @@ pub fn seal_existing_session(
 /// Decrypts one Existing Session message against the supplied
 /// direction at the tag-window index the caller resolved.
 ///
-/// The caller (session manager) owns tag lookup and replay
-/// suppression; this function re-verifies the tag binding through
-/// the AEAD associated data.
+/// The caller (session manager) owns tag lookup, replay suppression,
+/// and symmetric-key retention; this function re-verifies the tag
+/// binding through the AEAD associated data and does not trim keys,
+/// so out-of-order tags the caller still retains stay decryptable.
+/// A key index below the retained base returns the typed
+/// `EciesError::TagSetIndexTrimmed` error.
 pub fn open_existing_session(
     tag_set: &mut EciesTagSet,
     index: u32,
@@ -1667,9 +1721,16 @@ pub fn open_existing_session(
         &message.encrypted_payload_section,
         &message.tag,
     )?;
-    tag_set.trim_keys_below(index.saturating_sub(1));
     Ok(payload)
 }
+
+/// Reports whether a New Session of `length` bytes is long enough to
+/// try as hybrid ML-KEM-768 before type 4.
+pub const fn hybrid_new_session_candidate(length: usize) -> bool {
+    length >= HYBRID_NEW_SESSION_CLASSIFY_MIN
+}
+
+include!("ecies_hybrid_inc.rs");
 
 /// Frozen intermediate-value conformance vectors for the
 /// destination ratchet.
@@ -1881,6 +1942,22 @@ mod tests {
 
     fn vector_rng() -> ChaCha8Rng {
         ChaCha8Rng::seed_from_u64(0x126)
+    }
+
+    #[test]
+    fn symm_key_below_trimmed_base_returns_typed_error() {
+        let root = [0x35_u8; HKDF_OUTPUT_LEN];
+        let k = [0x45_u8; HKDF_OUTPUT_LEN];
+        let mut tag_set = EciesTagSet::dh_initialize(&root, &k).expect("tag set");
+        tag_set.begin_tag_ratchet().expect("ratchet");
+        let _key3: [u8; HKDF_OUTPUT_LEN] = *tag_set.symm_key(3).expect("k3");
+        tag_set.trim_keys_below(2);
+        assert_eq!(
+            tag_set.symm_key(1),
+            Err(EciesError::TagSetIndexTrimmed { index: 1, base: 2 })
+        );
+        assert!(tag_set.symm_key(2).is_ok());
+        assert!(tag_set.symm_key(3).is_ok());
     }
 
     #[test]

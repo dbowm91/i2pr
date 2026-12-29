@@ -65,9 +65,10 @@ pub use datagram::{
     MAX_DATAGRAM_OUTBOUND_QUEUE, MAX_DATAGRAM_RECEIVE_QUEUE, RAW_DATAGRAM_PROTOCOL,
 };
 pub use dispatch::{
-    DestinationDispatcher, InboundDispatchCodecFailure, InboundDispatchError,
-    InboundDispatchOutcome, MAX_INBOUND_DESTINATIONS, MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION,
-    MAX_INBOUND_PENDING_MESSAGES,
+    DestinationDispatcher, InboundAuthenticationFailureCounts,
+    InboundAuthenticationFailureProvenanceCounts, InboundDispatchCodecFailure,
+    InboundDispatchError, InboundDispatchOutcome, InboundEciesForm, MAX_INBOUND_DESTINATIONS,
+    MAX_INBOUND_PAYLOAD_BYTES_PER_DESTINATION, MAX_INBOUND_PENDING_MESSAGES,
 };
 pub use encrypted_leaseset::{
     EncryptedLeaseSet2Publisher, EncryptedLeaseSet2Resolver, EncryptedLeaseSetError,
@@ -88,7 +89,8 @@ pub use lease_selection::{
 pub use leaseset::{
     ClientOwnedLeaseSet, ClientRefreshCause, LEASE_SET2_SIGNATURE_DOMAIN, LeaseRequest,
     LeaseRequestLease, LeaseSetDecision, LeaseSetError, LeaseSetLifecycle, LeaseSetRotationCause,
-    LeaseSetSummary, LocalLeaseSet, build_signed_lease_set2, encoded_hash,
+    LeaseSetSummary, LocalLeaseSet, build_signed_lease_set2, build_signed_lease_set2_classical,
+    encoded_hash,
 };
 pub use message::{
     BoundedPayloadQueue, DestinationPayload, MAX_DESTINATION_PAYLOAD_BYTES, PayloadError,
@@ -113,9 +115,9 @@ pub use session::{
     AcceptedExistingSession, AcceptedNewSession, AcceptedNewSessionReply, ClassifiedInbound,
     ClassifiedUnknown, DEFAULT_SESSION_IDLE_SECONDS, EciesAdvanceReport, EciesOutboundMessage,
     EciesPayloadError, EciesSessionConfig, EciesSessionConfigError, EciesSessionError,
-    EciesSessionManager, MAX_PEERS_PER_LOCAL_DESTINATION, MAX_SESSION_IDLE_SECONDS,
-    MAX_TAG_LOOK_AHEAD, NewSessionReplyOutbound, PlannedOutboundForm, decode_decrypted_payload,
-    encode_garlic_clove_payload, encode_new_session_payload, local_clove,
+    EciesSessionManager, InboundTagProvenance, MAX_PEERS_PER_LOCAL_DESTINATION,
+    MAX_SESSION_IDLE_SECONDS, MAX_TAG_LOOK_AHEAD, NewSessionReplyOutbound, PlannedOutboundForm,
+    decode_decrypted_payload, encode_garlic_clove_payload, encode_new_session_payload, local_clove,
 };
 pub use streaming::local_delivery::{
     BatchedAttempt, BatchedDeliveryReport, LocalDeliveryError, LocalDeliveryOutcome,

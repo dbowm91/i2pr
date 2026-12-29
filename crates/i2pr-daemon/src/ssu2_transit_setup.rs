@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use rand_chacha::ChaCha8Rng;
 
@@ -22,6 +23,7 @@ pub(crate) struct Ssu2TransitInputs<'a> {
     pub delivery: Option<crate::router_i2np::RouterDeliveryService>,
     pub cancellation: Option<i2pr_runtime::CancellationToken>,
     pub identity: Option<&'a i2pr_crypto::RouterIdentityBundle>,
+    pub admit_new_sessions: Option<Arc<AtomicBool>>,
     pub bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     pub inspection: &'a crate::i2pcontrol_inspection::InspectionHandles,
 }
@@ -48,6 +50,7 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
         delivery,
         cancellation,
         identity,
+        admit_new_sessions,
         bootstrap,
         inspection,
     } = inputs;
@@ -68,6 +71,22 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
     // A construction failure leaves the router running
     // **without** an owner: it never falls back to
     // something that implies participation.
+    // Install the bounded read-only validated-target resolver
+    // supplied by the composition root's existing `Bootstrap`
+    // `RouterInfoStore` only when participation is requested and
+    // both the delivery seam and the bootstrap handle exist.
+    if transit.participation
+        && let (Some(delivery), Some(handle)) = (delivery.as_ref(), bootstrap.as_ref())
+    {
+        let resolver = Arc::new(
+            crate::transit_composition::BootstrapValidatedTargetResolver::new(Arc::clone(handle)),
+        );
+        if !delivery.install_validated_target_resolver(resolver) {
+            tracing::warn!(
+                "the transit validated-target resolver was not installed; pending delivery stays disabled"
+            );
+        }
+    }
     let transit_inputs = crate::transit_composition::TransitCompositionInputs {
         transit,
         bandwidth,
@@ -75,6 +94,7 @@ pub(crate) fn install_ssu2_transit(inputs: Ssu2TransitInputs<'_>) -> Ssu2Transit
         delivery,
         cancellation,
         identity,
+        admit_new_sessions,
     };
     // Transit participation is a **claim** about
     // this router's place in the network, so it is admitted

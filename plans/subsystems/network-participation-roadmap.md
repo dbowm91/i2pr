@@ -42,6 +42,11 @@ Related ADRs:
   is the preferred transport. The other party is a router already on the
   public network. Operating a second router is not the proof. Plan 577
   does not gate this.
+- `docs/adr/0050-peer-test-confirmed-public-reachability.md` — a fresh
+  three-party SSU2 peer test that confirms the exact published external
+  endpoint may carry router-level `R` beside the derived bandwidth class
+  (`caps=RN`, never `R` alone). ADR 0030's public-`R` ban and ADR 0043
+  D3 R3 are amended for `R` only; the `f` permit and the class gate stand.
 - `docs/adr/0028-emissary-implementation-neutrality.md` — Emissary source is
   excluded from reuse on this branch and is a post-freeze behavioral oracle
   only.
@@ -166,14 +171,399 @@ refactor" rule).
 - **No clearnet path.** The outproxy boundary (Proposal 170) is unchanged;
   no phase may add a direct socket, resolver, TLS client, plugin load, or
   process spawn.
-- **No SSU1** and **no ML-KEM** in the transport posture. SSU2
-  (classical X25519) stays. On the public opt-in, NTCP2 is the preferred
+- **No SSU1**, and **no ML-KEM in this roadmap's transport posture**.
+  SSU2 on this line stays classical X25519. Hybrid ML-KEM is not a
+  correction of Plans 574–592; Plans 605–607 own it and do not run inside
+  a public-join window. On the public opt-in, NTCP2 is the preferred
   transport under ADR 0049: a peer that publishes it is delivered there
   first. Full two-family NTCP2 qualification stays Plan 435. Opt-in
   either-transport participation is ADR 0048 and Plans 578–582.
-  NTCP2-first live participation is Plans 583–592. A live indexer
-  or transit window waits until the router has integrated, and an idle
-  exploration stops the process. Operating a second
+  NTCP2-first live participation is Plans 583–592 with corrective Plan 593
+  passed: it makes the closed records and the 589 evidence agree; Plan 594
+  passed, taking the line's tree to a green workspace clippy floor without
+  widening a contract. Plan 595, the blocked transit window's successor, counts
+  six facts the process produced rather than floodfills the store already
+  holds; its 2026-12-14 run failed the loaded-cache baseline, the first
+  routing-table tick floor, and inbound NTCP2 promotions, so it closed blocked
+  at `integration-not-established`. Plan 602 then fixed the publication-start
+  race that could skip the classed dual-transport NTCP2 install and held five
+  of six facts on 2026-12-14 (fresh cache 692, 8 exploratory tunnels, 423
+  lookups, routing table 54→76), but the inbound NTCP2 promotion count was 1
+  below 5, so it closed blocked at `integration-not-established` with 795
+  records at shutdown. Plan 603 ran its fresh gate on the 802-record store and
+  held five of six facts on 2026-12-14/15 (cache 802, 6 exploratory tunnels,
+  387 lookups, routing table 55→75), but inbound NTCP2 promotions were 0 below
+  5, so it closed blocked at `integration-not-established` with 908 records at
+  shutdown. Plan 604 ran its fresh gate on 2026-12-17 and held all six facts
+  on the 529-record store (6 exploratory tunnels, 524 lookups, routing table
+  47→74, 5 inbound NTCP2 promotions), with the classed dual install
+  `class_letter=N reachable=false`, but the peer test never confirmed: Bob's
+  Msg 4 named a Charlie with no validated record and there was no bounded
+  lookup path, giving 0 outcomes, 18 `no_charlie_record` refusals and 0
+  forwarded cells in the post-gate hour. It closed blocked at
+  `peer-test-not-confirmed`. Plan 611 ran its successor gate on 2026-12-17:
+  on the fresh 662-record store it held five of six facts (6 exploratory
+  tunnels, 294 lookups, routing table 47→66), with the classed install
+  `class_letter=N reachable=false`, but inbound promotions were 0 below 5,
+  so it closed blocked at `integration-not-established`. Its deferred path
+  ran 3 in-budget starts, 3 `charlie_lookup` deferrals and 3 `charlie_record`
+  resolutions, with 0 outcomes; Plan 612 ran its 2026-12-18 gate on the
+  fresh 774-record store and held five of six facts (6 exploratory tunnels,
+  479 lookups, routing table 51→79), with the classed install
+  `class_letter=N reachable=false`, but inbound NTCP2 promotions were 0
+  below 5; its send fix is observable (3 in-budget deferrals and
+  resolutions, 0 `charlie_send` refusals, 0 send failures) yet 0 outcomes
+  and no `R` followed, so it closed blocked at `integration-not-established`
+  with 887 records at shutdown. Plan 613 ran on 2026-12-19 on the unchanged
+  identity and trial file: the stock-compatible codec, message order,
+  helper eligibility and conservative result table landed, and the exchange
+  produced `DirectReachabilityConfirmed` and `confirmed_external_installed`,
+  but the six-fact gate held only three facts (identity, 6 exploratory
+  tunnels, 369 lookups), failing the cache floor (0/77 below 500), the
+  first routing-table tick (17 below 40) and inbound NTCP2 promotions
+  (0 below 5); it closed blocked at `blocked-integration-not-established`
+  with no `R` (`plans/closure/network-participation/613-status.md`).
+  Plan 618 is its corrective successor and closed passed on 2026-12-20
+  (`plans/closure/network-participation/618-status.md`; ADR 0053): the
+  gate driver now reads the last post-load baseline and counts
+  authenticated remote NTCP2 link promotions in either direction, and one
+  bounded public gate-only window on identity `2ec1012d` held all six
+  facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`,
+  `gate_ntcp2_links=67`, table 48→57, `gate_seconds=785`), observed the
+  fresh stock `direct_reachability_confirmed` and
+  `confirmed_external_installed`, and installed the classed
+  dual-transport record with `class_letter=N reachable=true`; clean
+  shutdown with 565 records, identity unchanged and ports free. Plan 614
+  closed passed at
+  `passed-publish-truthful-ssu2-capabilities-in-dual-transport-records`
+  (`plans/closure/network-participation/614-status.md`) after Plan 618's
+  passed closure: truthful SSU2 capability publication composes `B` from
+  the runtime-authored live eligible peer-test seam and `C` from Plan
+  526's live introducer role, refuses stale `B`/`C`, accepts stock
+  `B`/`C`/`BC`/`B4`/`B6` shapes locally, and opens no new live window.
+  Plan 615 passed deterministic/loopback direct exploratory
+  `DatabaseLookup` and bounded rotation at
+  `passed-direct-exploratory-database-lookup-and-peer-rotation` (ADR 0052;
+  `plans/closure/network-participation/615-status.md`). Plan 616 passed
+  deterministic/loopback bounded on-demand transit delivery and terminal
+  telemetry at
+  `passed-bounded-on-demand-transit-delivery-and-terminal-telemetry`
+  (`plans/closure/network-participation/616-status.md`). Plan 617 ran after
+  Plan 615's closure and closed blocked at `blocked-page-not-retrieved`
+  (`plans/closure/network-participation/617-status.md`): the Plan 589 gate
+  opened at 05:41:56Z with 4 in-budget exploratory tunnel installs, 31
+  in-budget exploratory lookups (22 after the gate) and 10 new floodfills,
+  but 366 in-budget trial-destination build attempts were
+  `delivery_rejected` unobserved with empty links, so no destination tunnel
+  or indexer fetch opened and `page_retrieved=0`; the source owner is
+  `trial_destination.rs` build selection/delivery. Plan 619 is its
+  corrective successor and closed blocked at `blocked-page-not-retrieved`
+  (`plans/closure/network-participation/619-status.md`): the corrected
+  build peer built the destination tunnel pair and emitted its signed
+  LeaseSet2 store over an NTCP2-first hop, the Plan 589 gate opened at
+  17:41:50Z on the 552-record baseline, both indexer page fetches opened
+  and both destination lookups were sent, and 8 `leaseset2` DatabaseStore
+  responses were recovered from the public network, but none was accepted
+  as a validated streamable LeaseSet2 (0 classic matches, 0 Streaming probe
+  lookups completed, 0 SYN, `page_retrieved=0`); the source-identified owner
+  is the `ValidatedLeaseSet2::from_lease_set2` / Ed25519-only
+  `verify_signature` path against the two legacy-signing/ElGamal shipped
+  destinations, with validation errors silently mapped to `Continue` and no
+  logged failing stage; clean shutdown at 17:59:57Z with 490 records,
+  identity unchanged and ports free. Plans 613/614/616 remain independent
+  of Plan 617/619. Plan 620 closed passed at
+  `passed-observable-leaseset2-validation-rejection-and-key-types`
+  (`plans/closure/network-participation/620-status.md`): its one bounded
+  public window opened the gate at 09:37:31Z and recorded five in-budget
+  typed rejections (four DSA-SHA1 `signing_type=0`, one ECDSA-P256
+  `signing_type=1`), all `stage="unsupported-signing-algorithm"` with two
+  encryption keys and mask 80 (X25519 + ML-KEM-768); 0 pages, clean
+  shutdown at 09:50:44Z with 471 records, and the named successor is
+  verification-only legacy signature verification. ADR 0050's
+  `R` gate and the six-fact gate remain unchanged, and the live gate still
+  waits on external peers. Plan 621 closed passed at
+  `passed-verify-legacy-leaseset2-signatures`: DSA-SHA1 (type 0) and
+  ECDSA-SHA256-P256 (type 1) verification with the reviewed `dsa` 0.7,
+  `p256` 0.14 and `sha1` 0.11 dependencies (ADR 0054), keeping the
+  Ed25519 default and every later validation stage; windows 621-626 recorded
+  zero typed rejections, and window 626 sent both page SYNs over NTCP2 and
+  retrieved the notbob page while i2p-projekt's SYN timed out (open
+  observation). Plan 622 closed passed at
+  `passed-public-ntcp2-first-hop-indexer-page`: the trial destination now
+  selects live NTCP2 build peers only, requires an NTCP2 link before
+  building, sends trial builds and deliveries NTCP2-only, carries the
+  application clove in the hybrid bound New Session, expires pending
+  handshakes at 15 s, and logs sanitized page stages; window 626 admitted
+  all 52 in-budget trial sends over NTCP2 and passed the accepted tier.
+  Plan 623 closed passed at
+  `passed-pinned-source-ntcp2-address-and-lease-gateway-audit`: the
+  read-only pinned-source audit found two of the three window 626 lease
+  gateways (`4b75275b`, `c464facd`) have stored RouterInfos carrying the
+  NTCP2 address fields the Java, i2pd and local gates require; `ea1bba75`
+  has no stored RouterInfo and is unauditable, and no LeaseSet2 was
+  persisted. All three leases were selected and attempted (nine
+  in-budget `i2p-projekt` SYNs, 0 refused, 0 `NoUsableLease`);
+  `transport="ntcp2"` is the outer delivery to first hop `0c0068bf`, not
+  a direct session to a lease gateway. No local address or selection
+  defect is proven; the remote OBEP/gateway boundary remains open and
+  needs a new measurement, not a repeated window. No production change.
+  Plan 624 closed passed at
+  `passed-typed-obep-gateway-boundary-counters-and-syn-timeout-oracle`:
+  it adds bounded typed counters and a pure oracle at the only
+  OBEP/gateway boundary this router can own (a bounded trial
+  gateway-boundary probe whose own OBEP step resolves the lease gateway's
+  RouterInfo, requires a usable public NTCP2 address, requests one bounded
+  dial, sends the canonical `TunnelGateway` envelope from the composed
+  `garlic_i2np_bytes`, records the typed `RouterDeliveryOutcome` and waits
+  for the trial SYN-ACK), mapping the snapshot to (a), (b), (c),
+  `remote-obep-leg` or `unresolved`, plus a bounded explicit-request dial
+  resolution that reads one validated record outside the 256-record
+  snapshot. Window 627 on unchanged identity `2ec1012d` and the unchanged
+  committed trial file recorded 8 probe attempts across 8 gateway prefixes:
+  six `gateway_router_info_missing` ((a)), two (`f0beb2e9`, `f82a0981`)
+  dialed and linked with an accepted `TunnelGateway` delivery and an
+  elapsed 60 s reply deadline ((c)), no (b) and no positive
+  `remote-obep-leg` row; the aggregate oracle is (c)
+  `no_inbound_syn_ack`, the 16:40:40Z SYN-ACK is the trial connection's,
+  and `page_retrieved=0`. The gateway inbound/return path and the missing
+  RouterInfo records are the named next owners. It does not instrument the
+  remote OBEP and does not use the localhost zero-hop path.
+  Plan 625 is registered at
+  `registered-typed-return-path-boundary-and-own-inbound-tunnel-echo`
+  (Plan 624's first named next owner, the `f0beb2e9`/`f82a0981` gateway
+  inbound/return path): it adds a bounded typed return-path boundary at
+  i2pr's own inbound endpoint, exact per-probe reply attribution with a
+  destination/lease baseline and the trial page deadline, and a bounded
+  once-per-window own-inbound-tunnel echo control over the trial
+  destination's published lease and canonical `TunnelGateway` envelope, so
+  the next window separates an own-OBEP/gateway-forwarding/return-path
+  failure from destination-specific silence; no advertisement, no trial
+  change, no new dependency or config. The six missing-RouterInfo prefixes
+  and the (b) peer-termination seam remain separate owners.
+  Plan 626 is closed passed at
+  `passed-fix-inbound-ecies-ratchet-key-trim-panic`: it replaces the
+  unchecked symmetric-key index subtraction in `EciesTagSet::symm_key`
+  with the typed `TagSetIndexTrimmed` error, moves symmetric-key retention
+  to the manager's bounded `InboundTagWindow` with an 800-index trim-behind
+  watermark matching pinned i2pd 2.61.0, and proves out-of-order decrypt,
+  replay rejection and 900-message skipped-tag expiry deterministically.
+  Window 629 on unchanged identity `2ec1012d` and the unchanged committed
+  trial file recorded 0 panic lines, 150 authenticated and accepted inbound
+  streaming packets, the `notbob` page retrieved (`http_status=200`,
+  `body_bytes=261936`, `entries=486`, first hop `ntcp2`), 60/60 admitted
+  trial sends over `ntcp2`, the own-inbound echo returned
+  (`echo_inbound_received=1`), `i2p-projekt` still at its fetch deadline
+  with `syn_ack_seen=false` and 0 inbound arrivals, six of eight gateway
+  probes `gateway_router_info_missing` with one accepted delivery
+  (`5a1e4c1b`) and one dial (`29e18529`) reaching their deadlines, and the
+  return-path oracle `no-inbound-with-own-return-path-proven` with
+  `oracle_positive=false`; clean shutdown with `integration_store_count=222`,
+  identity unchanged, ports free. It does not claim full router capability;
+  next owners remain the `i2p-projekt` SYN-timeout measurement, RouterInfo
+  acquisition/validation for sampled gateway prefixes, the
+  accepted-delivery/gateway return-path separation, and the separate (b)
+  termination seam. No advertisement, dependency, config or wire change;
+  Plan 625 closure/evidence/checker unchanged.
+  Plan 627 is closed passed at
+  `passed-observe-lease-gateways-and-trial-reply-attribution`: it adds
+  per-LeaseSet2 lease-gateway observation at ingest (destination prefix,
+  per-lease gateway prefix, local bootstrap validated RouterInfo presence,
+  expiry and remaining seconds), destination-prefix attribution on admitted
+  trial sends and gateway-probe samples, and the reply-wait corrective that
+  counts a dispatched SYN-ACK report as a new same-destination
+  post-acceptance SYN-ACK without double-counting the page-task stage path.
+  Window 630 on unchanged identity `2ec1012d` and the unchanged committed
+  trial file recorded three LeaseSet2 gateway summaries and nine per-lease
+  rows (own lease gateway `de8e5689` locally present; all eight remote
+  lease gateways `router_info_present=false`), 57/57 destination-attributed
+  trial sends over `ntcp2`, eight destination-attributed probe samples, all
+  eight gateway probes `gateway_router_info_missing`, the `notbob` page
+  retrieved (`http_status=200`, `body_bytes=173744`, `entries=322`, first
+  hop `ntcp2`), `i2p-projekt` at its deadline with `syn_ack_seen=false` and
+  zero inbound arrivals, the own-inbound echo not returned
+  (`echo_reply_deadline_elapsed=1`), 61 `ecies_authentication` rejections,
+  and the return-path oracle `no_ntcp2_link_router_info_missing` with
+  `oracle_positive=false`; clean shutdown with `integration_store_count=317`,
+  identity unchanged, ports free. It does not claim full router capability;
+  next owners are RouterInfo acquisition/validation for the eight sampled
+  gateway prefixes, the `i2p-projekt` SYN-timeout measurement, the
+  own-inbound echo observation, and the separate (b) peer-termination seam.
+  No advertisement, trial change, new dependency or config; Plan 625
+  closure/evidence/checker and Plan 626 closure unchanged.
+  Plan 628 closed passed at
+  `passed-resolve-lease-gateway-routerinfos` (Plan 627's named next owner):
+  it wired the existing shared `NetDbDiscoverySpine` into the trial runner
+  and, when a sampled gateway's validated RouterInfo was absent at probe
+  start, requested one bounded targeted resolution through
+  `request_resolution` (one trial target outstanding at a time, refusal
+  retries capped at three total calls within a fixed 12 s wait) and held the
+  begun attempt in a bounded wait instead of an immediate `RouterInfoMissing`;
+  record arrival continued through the existing admission/dial path, wait
+  expiry kept `RouterInfoMissing`, shutdown kept `ProbeUnresolved`,
+  `discovery: None` preserved existing behavior, and lease expiry stayed at
+  delivery. `GatewayBoundaryCounts`, the oracle, the shared spine limits and
+  Plan 625's closure/evidence/checker and Plans 626/627 closures remain
+  unchanged. Window 631 on unchanged identity `2ec1012d` and the unchanged
+  committed trial file recorded 6/6 sampled gateways requested and resolved
+  (0 refused, 0 wait-expired), zero `gateway_router_info_missing` terminals,
+  five NTCP2 links with accepted gateway-boundary delivery, one dial deadline
+  (`a50b9427`), five probe reply waits unproven at their 180 s deadline
+  (`probe_reply_proven=0`, two other-destination and three pre-delivery
+  SYN-ACKs ignored), gateway oracle `no_inbound_syn_ack`, the `notbob` page
+  retrieved (`http_status=200`, `body_bytes=24223`, `entries=45`),
+  `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals,
+  the own-inbound echo returned (`echo_inbound_received=1`), and return-path
+  oracle `no-inbound-with-own-return-path-proven` with
+  `oracle_positive=false`; clean shutdown with `integration_store_count=344`,
+  identity unchanged and ports free. Next owners: gateway-boundary
+  accepted-delivery return-path separation, the `i2p-projekt` SYN-timeout
+  measurement, the own-inbound echo observation and the (b) peer-termination
+  seam. No advertisement, trial change, new dependency or config.
+  Plan 629 closed passed at `passed-probe-gateway-boundary-from-syn-samples`
+  (forward corrective for window 631's payload-kind confound): the gateway
+  probe sampled the first admitted trial send per gateway while its reply wait
+  proves only on a new same-destination post-acceptance SYN-ACK; window 631's
+  first send kinds were `7e193d67` Syn, `25be7167` Syn, `a50b9427` Syn,
+  `b95aca60` Data, `785bd762` Ack and `108e0092` Ack, so 3 of 5 accepted
+  deliveries carried Data/Ack. It made `capture_gateway_probe_sample` accept
+  only `OutboundPacketKind::Syn` sends (non-SYN sends return before slot,
+  bound and duplicate bookkeeping), added `send_kind` to `GatewayProbeSample`
+  and logged `send_kind=Syn`; `GatewayBoundaryCounts`, the oracle, bounds,
+  first-per-gateway dedup, RouterInfo wait, reply waits and echo are
+  unchanged. Window 632 on unchanged identity and the unchanged committed
+  trial file recorded five `send_kind=Syn` samples (29 `Ack` and 1 `Data`
+  sends produced none), three requested and resolved RouterInfo lookups (0
+  refused, 0 wait-expired), five NTCP2 links with accepted gateway-boundary
+  delivery, five unproven 180-second probe reply waits (`probe_reply_proven=0`,
+  four other-destination and one pre-delivery SYN-ACKs ignored), gateway
+  oracle `no_inbound_syn_ack`, return-path oracle
+  `inbound-rejected-ecies_authentication` with `oracle_positive=false` and 90
+  `ecies_authentication` rejections, the `notbob` page retrieved
+  (`http_status=200`, `body_bytes=180055`, `entries=334`), `i2p-projekt` at
+  its deadline with `syn_ack_seen=false` and zero inbound arrivals, an
+  own-inbound echo reply-deadline elapsed, and clean shutdown with
+  `integration_store_count=551`, identity unchanged and ports free. Five
+  remote lease-gateway prefixes were unsampled because no admitted SYN send
+  used them; no cause is forced. Next owners: gateway-boundary probe reply
+  attribution after SYN-only sampling, the `i2p-projekt` SYN-timeout
+  measurement, inbound `ecies_authentication` rejections, the own-inbound
+  echo observation and the (b) peer-termination seam. No advertisement, trial
+  change, new dependency or config.
+  Plan 630 closed at
+  `passed-exact-probe-reply-attribution-and-fresh-syn-probe`: forward
+  corrective for two window 632 confounds. The cumulative `ReplyWaitBaseline`
+  counted one notbob SYN-ACK once per concurrent wait (four other-destination;
+  corrected forward-only in the Plan 630 closure to one event) and again as
+  pre-delivery; all five probes replayed sampled `garlic_i2np_bytes` whose
+  ECIES tag or new-session ephemeral could already be consumed. It replaced
+  cumulative deltas with an event-time bounded wait registry (at most one wait
+  per SYN-ACK event, matched/other_stream/unidentified partition summing to
+  `same_destination_synack_seen`, stage/report pairing once in either order,
+  pre-delivery drained once, other-destination and arrivals/rejections counted
+  once per event, active-wait cap refusal, oracle positive requiring matched),
+  added `StreamingManager::build_probe_syn_request` with a bounded
+  observed-SYN-ACK originator-id ring, routing pin accessors, delivery-time
+  `compose_router_probe_syn` (current session form, one-slot pending-handshake
+  headroom, pin restore, selected-lease verification, typed refusal as
+  `ProbeUnresolved` without replay fallback) and exclusive delivery-writer
+  accepted/refused/unobserved counters; `GatewayBoundaryCounts` (27 fields),
+  the gateway oracle, terminal invariant and bounds are unchanged. Window 633
+  on unchanged identity and trial recorded seven SYN samples, four fresh
+  compositions (three new-session, one existing-session), two
+  `NoSessionHeadroom` refusals, one RouterInfo wait expiry, four accepted
+  deliveries with four writer-accepted unproven reply waits (partition 0/0/0,
+  two other-destination and two pre-delivery ignored), nine same-destination
+  inbound arrivals all rejected `ecies_authentication`, 10 total garlic
+  `ecies_authentication` rejections, gateway oracle `no_inbound_syn_ack`,
+  return-path oracle `inbound-rejected-ecies_authentication` with
+  `oracle_positive=false`, the notbob page retrieved over `ntcp2` (HTTP 200,
+  74084 bytes, 137 entries), i2p-projekt at its deadline, echo
+  reply-deadline elapsed, and clean shutdown with 727 records, identity
+  unchanged and ports free. Next owners: fresh-probe reachability and reply
+  separation after delivery, i2p-projekt SYN timeout, inbound
+  `ecies_authentication` rejections, echo observation and (b) termination
+  seam; no advertisement, trial change, new dependency or config.
+  Plan 631 passed at
+  `passed-inbound-ecies-rejection-form-and-probe-headroom-expiry`: Plan
+  630's named next owner for the window 633 inbound `ecies_authentication`
+  rejections and `NoSessionHeadroom` probe refusals. It added
+  structure-driven inbound ECIES authentication-failure form counters on
+  `DestinationDispatcher` (`new-session-reply`, `existing-session`,
+  `new-session-candidate`, only on `AuthenticationFailed`) and
+  `garlic_rejection_form` on the daemon dispatch report without changing
+  `InboundDispatchError`, per-form garlic and probe-reply counters, per-wait
+  accumulation and six sanitized snapshot/`counts_by_field` entries in the
+  return-path boundary with the 19 rejection classes, oracle, bounds and
+  `GatewayBoundaryCounts` (27 fields) unchanged; exposed
+  `EciesSessionManager::expire_pending_handshakes` and called it in
+  `compose_router_probe_syn` before the one-slot headroom check (15 s window
+  unchanged); drained queued `probe_garlic` in
+  `finalize_gateway_probe_on_shutdown` into `garlic_discarded_before_dispatch`.
+  Window 634 on unchanged identity and trial recorded four SYN samples,
+  four requested/resolved RouterInfo lookups on attempt 1, three fresh
+  `form="new-session"` compositions and 0 refusals, three accepted
+  deliveries with writer-accepted unproven 180 s waits (partition 0/0/0,
+  two other-destination ignored, zero same-destination arrivals), 96 reports
+  plus 14 queue-full plus 8 shutdown-discarded closing exactly at 118
+  recovered, all 8 `ecies_authentication` rejections classified
+  `new-session-candidate` (other 18 classes 0, 0 during probe waits),
+  gateway oracle `no_inbound_syn_ack`, return-path oracle
+  `own-gateway-control-unproven-with-trial-return` with
+  `oracle_positive=false`, the notbob page retrieved over `ntcp2` (HTTP 200,
+  156499 bytes, 290 entries), i2p-projekt deadline with zero inbound
+  arrivals, echo reply-deadline elapsed, and clean shutdown with 761
+  records, identity unchanged and ports free. Next owners: inbound
+  `new-session-candidate` `ecies_authentication` rejections, fresh-probe
+  reachability and reply separation after delivery, i2p-projekt SYN timeout,
+  echo observation and (b) termination seam; no advertisement, trial change,
+  new dependency or config.
+  Plan 632 passed at
+  `passed-inbound-ecies-rejection-tag-provenance`: the forward diagnostic
+  step for the window 634 fact that all 8 garlic `ecies_authentication`
+  rejections were `new-session-candidate`, with the leading 8-byte tag
+  provenance not observable. It added a bounded in-memory 512-entry tag-removal
+  history and read-only `InboundTagProvenance` query on `EciesSessionManager`
+  with nine fixed labels (live pending-reply and paired-inbound state,
+  specific removal origins, and `unmatched`), captured provenance before
+  mutation on the candidate/unknown branch,
+  `InboundAuthenticationFailureProvenanceCounts` on `DestinationDispatcher`
+  incremented only on `AuthenticationFailed`, `garlic_rejection_provenance`
+  on `RouterInboundDispatchReport`, destination prefix plus provenance label
+  on the trial dispatch log, and garlic and probe-reply provenance counters
+  with 18 sanitized snapshot/`counts_by_field` fields in the return-path
+  boundary; classification, acceptance, tag consumption, the 15 s pending
+  timeout, headroom, retry, resynchronization, crypto, wire, config, the 19
+  rejection classes, form counters, `GatewayBoundaryCounts` (27 fields),
+  oracles, bounds and echo remain unchanged, and no label is a remote-cause
+  or authenticity claim. Deterministic tests cover every label, history bounds,
+  the read-only query and propagation. Window 635 on unchanged identity and
+  trial recorded 227 garlic dispatch reports (179 authenticated, 48 rejected)
+  with all 48 `ecies_authentication` rejections `new-session-candidate` on
+  destination `6e27989e` and provenance 1 `pending-reply-accepted` plus 47
+  `unmatched` (other seven labels 0; garlic and probe-reply provenance totals
+  equal form and class totals), 17 queue-full plus 8 discarded before dispatch
+  (plus the one echo-absorbed recovered reply giving 253 recovered,
+  `echo_inbound_received=1`), four fresh `form="new-session"` probes
+  delivered and writer-accepted with all four 180 s reply waits unproven
+  (0 matched, 1 same-destination other-stream SYN-ACK; gateway oracle
+  `no_inbound_syn_ack`), the `notbob` page retrieved over `ntcp2` (HTTP 200,
+  251660 bytes, 467 entries), `i2p-projekt` deadline with zero inbound
+  arrivals, the return-path oracle `inbound-rejected-ecies_authentication`
+  with `oracle_positive=false`, clean shutdown with 431 records,
+  identity/trial/overlay unchanged and ports free; next owners inbound
+  candidate-form rejection origin including the single `pending-reply-accepted`
+  case, fresh-probe reachability and reply separation, i2p-projekt SYN timeout,
+  echo observation and (b) termination seam; no advertisement, trial change,
+  new dependency or config.
+  Plans 596 and 597 passed as correctives to Plan 592: Plan 596 installs the
+  classed dual-transport record with a named failing check and branch (live
+  class `N`), and Plan 597 ends transit build admission at graceful shutdown
+  and labels the ingress tier. Four parity plans are registered: Plan 598
+  public NAT hole-punching, Plan 599 IPv6 SSU2 independent interoperability,
+  Plan 600 a public NTCP2-only peer, and Plan 601 classic long and variable
+  tunnel-build records.
+  A live indexer or transit window waits until the router has integrated,
+  and an idle exploration stops the process. Operating a second
   router is not how those plans prove interoperability.
 - **No rewriting of closed records.** Historical closure records are
   immutable; corrections are made forward.
@@ -398,7 +788,10 @@ a default or advertises anything; ADR 0043 D5 makes advertisement a permit that 
 570 + 550       → 573 (passed: direct-host publication waits for a peer-test
                              confirmation; ADR 0045; that wait does not gate
                              sessions or other I2NP)
-570 + 573       → 574 (registered: demonstrate the join; ADR 0046)
+570 + 573       → 574 (passed: the 2026-12-14 join run; ADR 0046;
+                             802 routers, 353 floodfill advertisers, SSU2 session to
+                             peer 34c158da, participant DatabaseLookup before
+                             graceful shutdown)
 573             → 575 (passed: SessionConfirmed names the public address
                              or no host; ADR 0047)
 575             → 576 (passed: a public peer answered the lookup)
@@ -411,18 +804,339 @@ already on the public network. Operating a second router does not pass.
 583 (passed) and 584 (passed; inbound ShortTunnelBuild, transit stayed off)
 583 → 585 (passed; exploratory tunnel, first hop NTCP2, peer that also publishes SSU2)
 585 → 586 (passed; destination LeaseSet stored and fetched on NTCP2)
-586 → 587 (ready; Plan 589 passed and Plan 591 passed, so a tunnel drop retries)
+586 → 587 (blocked at not-integrating; Plan 589 passed and Plan 591 passed,
+               so a tunnel drop retries; the 2026-12-14 valid attempt hit the
+               five-minute early stop with one outbound tunnel and zero lookups)
 584 → 588 (blocked; 30 minutes, exploration off, classless record,
               no inbound NTCP2 build; that window is not repeated)
 589 (passed; persistent identity, reloaded netdb, exploratory
               growth of at least 3 floodfills; idle exploration stops)
 590 (passed; the public record carries the bandwidth letter; no caps=f)
 591 (passed; a stream resends on a replacement lease, at most 3 times)
-589 + 591 → 587
-584 + 589 + 590 → 592 (ready; 60 minutes after the integration gate)
+589 + 591 → 587 (blocked at not-integrating; no source defect proven; successor:
+              617, closed blocked at blocked-page-not-retrieved after its
+              2026-12-20 window; Plan 589 gate opened with 31 in-budget
+              lookups, but no destination tunnel or indexer fetch opened)
+584 + 589 + 590 → 592 (blocked at exploration-slow; the 589 gate did not hold)
+592 (blocked) → 595 (blocked at integration-not-established; three of six gate
+               facts failed at the 30-minute budget)
+595 (blocked) → 602 (blocked at integration-not-established; publication race
+               fixed, five facts held, inbound 1 below 5)
+602 (blocked) → 603 (blocked at integration-not-established; fresh gate on
+               the grown 802-record classed store held cache 802, 6 tunnels,
+               387 lookups, table 55→75, but inbound promotions 0 below 5;
+               908 records at shutdown)
+603 (blocked) → 604 (blocked at peer-test-not-confirmed; the 2026-12-17
+               gate held all six facts, but Bob's Msg 4 named a Charlie
+               with no validated record and no lookup path; 0 outcomes,
+               0 forwarded cells) → 611 (blocked at integration-not-established;
+               the 2026-12-17 gate held five of six facts, inbound promotions
+               0 below 5, and 3 deferred/resolved produced 0 outcomes;
+               774 records at shutdown) → 612 (blocked at integration-not-established;
+               family-matched, observable out-of-session send; 3 accepted
+               Msg 6 sends but 0 outcomes; inbound promotions 0 below 5;
+               887 records at shutdown)
+589 + 590 + 591 → 593 (passed; corrective: the records and the evidence agree)
+583–592         → 594 (passed; corrective: the handoff floor, no widened contract)
+590 + 592 + 594 → 596 (passed; corrective: the public record installs its classed
+               dual-transport NTCP2 address and names the failing check)
+592 (blocked)   → 597 (passed; corrective: graceful shutdown stops transit build
+               admission; the log tier names the ingress transport)
+574 + 523–537 + 550 → 598 (registered; public NAT hole-punching parity; awaits a
+               firewalled public host)
+161 (IPv6 debt) + pinned i2pd 2.61.0 → 599 (registered; IPv6 SSU2 independent
+               interoperability; no public IPv6 claim)
+570 + 580 + 582 + 583 + 585 → 600 (registered; a public NTCP2-only peer;
+               the SSU2 pool keeps skipped_no_ssu2)
+107/108/115/188 + pinned-source audit → 601 (registered; classic long and variable
+               tunnel-build records; no crypto invention)
+612 (blocked)     → 613 (closed blocked at blocked-integration-not-established;
+                  stock-compatible three-party peer test landed and produced
+                  a stock-confirmed outcome, but the six-fact gate failed
+                  at cache 0/77, first routing-table tick 17 and inbound
+                  0; no R) → 618 (passed; ADR 0053 fresh-confirmation
+                  precedence, last post-load baseline and either-direction
+                  NTCP2 links; public gate-only held all six facts, fresh
+                  stock confirmation and classed N reachable=true; clean
+                  shutdown, 565 records, identity unchanged, ports free)
+613 (blocked)     → 614 (passed; Plan 618 passed closure satisfies the
+                  corrective prerequisite; truthful SSU2 capability
+                  publication with runtime-authored B and live-only C,
+                  stock alphabet, stale B/C refusal, no new live window)
+587 (blocked)     → 617 (closed blocked at blocked-page-not-retrieved;
+                  public indexer-page successor ran after 615's accepted
+                  ADR/closure; Plan 589 gate opened with 31 in-budget
+                  lookups, but no destination tunnel or indexer fetch
+                  opened; 613/614/616 independent) → 619 (blocked at
+                  blocked-page-not-retrieved; corrected build peer built
+                  destination pair and emitted signed store over NTCP2
+                  first hop, gate opened, both indexer lookups sent, 8
+                  leaseset2 stores recovered, 0 accepted streamable LS2;
+                  owner is validated-LS2/Ed25519-only signature path on
+                  legacy seeds; clean shutdown, 490 records, ports free)
+615 (passed)      → 617 (the blocked trial-destination build gap is
+                  source-owned by trial_destination.rs; no new production
+                  code, local indexer or clearnet replay) → 619 (corrective
+                  to the trial-destination build peer/delivery path; closed
+                  blocked on legacy LeaseSet2 validation, not build/delivery)
+616 (passed)      → independent of 613, 614, 617 and 619 (bounded on-demand
+                  transit delivery and terminal telemetry;
+                  deterministic/loopback only)
+620 (passed)      → 621 (passed; verification-only DSA-SHA1 and
+                  ECDSA-SHA256-P256 LeaseSet2 signatures with reviewed
+                  dsa/p256/sha1 dependencies (ADR 0054); Ed25519 default
+                  and validation order unchanged; windows 621-626 recorded 0
+                  typed rejections; window 626 sent both page SYNs over
+                  NTCP2 and retrieved the notbob page; i2p-projekt SYN
+                  timeout open; no advertisement)
+621 (passed)      → 622 (passed; trial-destination NTCP2-only build peer and
+                  delivery, hybrid bound New Session application clove, 15 s
+                  pending handshake expiry, sanitized page stages; shares
+                  window 626 accepted evidence; i2p-projekt SYN timeout
+                  open; no advertisement)
+623 (passed)      → pinned-source audit of i2p-projekt's NTCP2 address and
+                  lease gateways; two of three stored RouterInfos carry the
+                  required fields, ea1bba75 absent, no LeaseSet2 persisted;
+                  all three leases attempted; outer ntcp2 targets first hop
+                  0c0068bf; remote OBEP/gateway boundary open; no
+                  production change or new window)
+624 (passed)      → typed OBEP/gateway boundary counters and the
+                  SYN-timeout oracle: bounded i2pr-owned gateway boundary
+                  probe (RouterInfo, NTCP2 address, bounded dial,
+                  authenticated link, canonical TunnelGateway delivery
+                  outcome, reply deadline) mapping to (a), (b), (c),
+                  remote-obep-leg or unresolved, plus a bounded
+                  explicit-request dial resolution outside the 256-record
+                  snapshot; window 627 recorded 8 attempts across 8
+                  prefixes (6 gateway_router_info_missing, 2 linked with
+                  accepted delivery and elapsed reply deadline, 0
+                  terminated, 0 refused, 0 unresolved), aggregate oracle
+                  (c) no_inbound_syn_ack, no positive remote-obep-leg,
+                  page_retrieved=0; the gateway inbound/return path and
+                  the missing RouterInfo records are the next owners; no
+                  advertisement)
+625 (passed) → type the return-path boundary and the own-inbound-tunnel
+                  echo: typed inbound dispatch/garlic/streaming/SYN-ACK
+                  counters per destination, exact per-probe reply
+                  attribution (destination prefix and lease expiration
+                  baseline, new post-acceptance same-destination SYN-ACK
+                  within the 180 s trial page deadline), and a bounded
+                  own-inbound-tunnel echo control over the published own
+                  lease; window 628 on unchanged identity 2ec1012d recorded
+                  689 inbound messages considered (116 accepted TunnelData
+                  outcomes, 117 garlic messages recovered, 390 unknown-tunnel
+                  errors), 91 authenticated streaming packets and 1 accepted
+                  SYN-ACK on notbob (6e27989e), none on i2p-projekt
+                  (a0ce38ce, deadline), one echo attempt with an established
+                  NTCP2 link and accepted delivery but no echo received before
+                  its 180 s reply deadline, all 8 gateway probes
+                  gateway_router_info_missing, oracle
+                  no_ntcp2_link_router_info_missing with oracle_positive=0,
+                  page_retrieved=0; inconclusive for the own-OBEP
+                  return-path separation; sanitized evidence
+                  ntcp2-return-path-boundary-2026-12-24.txt accepted by
+                  check-public-join-return-path-boundary-evidence.sh;
+                  own-inbound gateway/echo path, RouterInfo acquisition for
+                  sampled gateway prefixes, and (b) termination seam remain
+                  separate owners; no advertisement)
+626 (passed) → fix the inbound ECIES ratchet key-trim panic: typed
+                  TagSetIndexTrimmed below the retained key base,
+                  manager-owned bounded out-of-order tag window with an
+                  800-index trim-behind watermark matching pinned i2pd
+                  2.61.0, deterministic before/after tests; window 629 on
+                  unchanged identity 2ec1012d retrieved the notbob page
+                  (http_status=200, body_bytes=261936, entries=486, first
+                  hop ntcp2), returned the own-inbound echo
+                  (echo_inbound_received=1), recorded 0 panics and 150
+                  authenticated/accepted streaming packets, 60/60 trial
+                  sends over ntcp2; i2p-projekt still deadline with
+                  syn_ack_seen=false, 6/8 gateway probes
+                  gateway_router_info_missing (5a1e4c1b accepted delivery
+                  and reply deadline, 29e18529 dial deadline), oracle
+                  no-inbound-with-own-return-path-proven with
+                  oracle_positive=false; clean shutdown with
+                  integration_store_count=222, identity unchanged, ports
+                  free; next owners: i2p-projekt SYN timeout, RouterInfo
+                  acquisition, accepted-delivery/gateway return path, and
+                  (b) termination seam; no advertisement)
+627 (passed)      → observe LeaseSet2 lease gateways and attribute trial
+                  replies: per-LeaseSet2 lease-gateway summary and
+                  per-lease gateway prefix, local RouterInfo presence,
+                  expiry and remaining seconds at ingest; destination
+                  prefix on admitted trial sends and gateway-probe
+                  samples; reply-wait counts dispatched SYN-ACK reports
+                  without double-counting page-task stage observations;
+                  window 630 recorded 3 summaries and 9 per-lease rows
+                  (own de8e5689 present, all 8 remote gateways
+                  router_info_present=false), 57/57 destination-attributed
+                  sends, 8 destination-attributed probe samples, all 8
+                  probes gateway_router_info_missing, notbob page
+                  retrieved (200, 173744 bytes, 322 entries, ntcp2),
+                  i2p-projekt deadline with syn_ack_seen=false and 0
+                  inbound arrivals, echo_reply_deadline_elapsed=1, 61
+                  ecies_authentication rejections, oracle
+                  no_ntcp2_link_router_info_missing with
+                  oracle_positive=false; clean shutdown 317 records,
+                  identity unchanged, ports free; next owners RouterInfo
+                  acquisition/validation for the 8 sampled gateways,
+                  i2p-projekt SYN timeout, own-inbound echo observation
+                  and (b) termination seam; no advertisement)
+628 (passed) → resolve lease-gateway RouterInfos before gateway probing:
+                  wire the existing shared discovery spine into the trial
+                  runner; for a sampled gateway missing from the local
+                  validated store, request one bounded targeted
+                  resolution at probe start (one outstanding at a time,
+                  refusal retries capped at three calls in a fixed 12 s
+                  wait) and hold the begun attempt instead of immediate
+                  RouterInfoMissing; record arrival uses the existing
+                  admission/dial path, wait expiry keeps RouterInfoMissing,
+                  shutdown keeps ProbeUnresolved, discovery: None preserves
+                  existing behavior, lease expiry stays at delivery;
+                  GatewayBoundaryCounts, oracle, shared spine limits and
+                  Plan 625 checker/evidence and Plans 626/627 closures
+                  unchanged; window 631 recorded 6/6 requested and resolved
+                  (0 refused, 0 wait-expired), zero router-info-missing
+                  terminals, five links with accepted delivery, one dial
+                  deadline, five unproven probe reply waits, gateway oracle
+                  no_inbound_syn_ack, notbob page retrieved, own-inbound echo
+                  returned, i2p-projekt deadline, return-path oracle
+                  no-inbound-with-own-return-path-proven with
+                  oracle_positive=false, clean shutdown 344 records,
+                  identity unchanged, ports free; next owners accepted-
+                  delivery return path, i2p-projekt SYN timeout, echo
+                  observation and (b) termination seam; no advertisement)
+629 (passed) → probe gateway-boundary samples from SYN sends only:
+                  forward corrective for window 631's payload-kind confound:
+                  the probe sampled the first admitted send per gateway while
+                  the reply wait proves only on a new same-destination
+                  post-acceptance SYN-ACK; capture only OutboundPacketKind::Syn
+                  sends (non-SYN sends return before slot/bound/dedup
+                  bookkeeping), add send_kind to GatewayProbeSample and log
+                  send_kind=Syn; GatewayBoundaryCounts (27 fields), oracle,
+                  terminal invariant, bounds, first-per-gateway dedup,
+                  RouterInfo wait, reply waits and echo unchanged; window 632
+                  recorded five send_kind=Syn samples (29 Ack and 1 Data
+                  produced none), three requested/resolved lookups, five
+                  links with accepted delivery, five unproven 180 s reply
+                  waits, four other-destination and one pre-delivery SYN-ACK
+                  ignored, gateway oracle no_inbound_syn_ack, return-path
+                  oracle inbound-rejected-ecies_authentication with 90
+                  ecies_authentication rejections and oracle_positive=false,
+                  notbob page retrieved (HTTP 200, 180055 bytes, 334 entries),
+                  i2p-projekt deadline, echo reply-deadline elapsed, clean
+                  shutdown 551 records, identity unchanged, ports free; five
+                  remote lease-gateway prefixes unsampled (three Data/Ack
+                  only); next owners probe reply attribution after SYN-only
+                  sampling, i2p-projekt SYN timeout, inbound
+                  ecies_authentication rejections, echo and (b) termination
+                  seam; no advertisement)
+630 (passed) → exact probe reply attribution and fresh SYN probe:
+                  forward corrective for window 632's cumulative-baseline
+                  over-count (one notbob SYN-ACK counted by four concurrent
+                  waits and again pre-delivery; correction forward-only) and
+                  replay confound (all five probes reused sampled garlic bytes
+                  whose ECIES tag or new-session ephemeral could be consumed);
+                  event-time bounded wait registry (at most one wait per
+                  SYN-ACK event, matched/other_stream/unidentified partition
+                  summing to seen, stage/report pairing once, pre-delivery
+                  drained once, other-destination and arrivals/rejections
+                  counted once, active-wait cap refusal, oracle positive
+                  requires matched); fresh probe SYN built at delivery time via
+                  StreamingManager::build_probe_syn_request with bounded
+                  observed-SYN-ACK originator-id ring, routing pin accessors
+                  and compose_router_probe_syn (current session form, headroom
+                  refusal, pin restore, selected-lease verification, typed
+                  refusal terminal without replay fallback); exclusive
+                  delivery-writer accepted/refused/unobserved ticket counters;
+                  GatewayBoundaryCounts (27 fields), gateway oracle, terminal
+                  invariant and bounds unchanged; window 633 on unchanged
+                  identity/trial recorded seven SYN samples, four fresh
+                  compositions (three new-session, one existing-session), two
+                  NoSessionHeadroom refusals, one RouterInfo wait expiry, four
+                  accepted deliveries and writer-accepted unproven 180 s waits
+                  (partition 0/0/0, two other-destination and two pre-delivery
+                  ignored), nine same-destination inbound arrivals all rejected
+                  ecies_authentication, gateway oracle no_inbound_syn_ack,
+                  return-path oracle inbound-rejected-ecies_authentication with
+                  10 total garlic ecies_authentication rejections and
+                  oracle_positive=false, notbob page retrieved (HTTP 200, 74084
+                  bytes, 137 entries), i2p-projekt deadline, echo
+                  reply-deadline elapsed, clean shutdown 727 records, identity
+                  unchanged, ports free; next owners fresh-probe reply
+                  separation, i2p-projekt SYN timeout, inbound
+                  ecies_authentication rejections, echo and (b) termination
+                  seam; no advertisement)
+631 (passed) → inbound ECIES rejection form, pre-headroom pending expiry
+                  and shutdown garlic accounting:
+                  forward observability and bounded correction for window 633's
+                  first open facts: add InboundEciesForm
+                  (new-session-reply/existing-session/new-session-candidate)
+                  and InboundAuthenticationFailureCounts on
+                  DestinationDispatcher incremented only on
+                  AuthenticationFailed, carry garlic_rejection_form on
+                  RouterInboundDispatchReport without changing
+                  InboundDispatchError, add per-form garlic/probe-reply
+                  counters, per-wait accumulation and sanitized snapshot fields
+                  in the return-path boundary; keep the 19 rejection classes,
+                  oracle, bounds and GatewayBoundaryCounts (27 fields)
+                  unchanged; expose expire_pending_handshakes and call it in
+                  compose_router_probe_syn before planned_outbound_form and the
+                  pending + 1 >= max headroom check (15 s window unchanged);
+                  drain queued probe_garlic in
+                  finalize_gateway_probe_on_shutdown into
+                  garlic_discarded_before_dispatch; deterministic tests include
+                  pre-fix failing headroom-expiry and shutdown-discard tests;
+                  window 634 on unchanged identity/trial recorded four SYN
+                  samples, 4/4 RouterInfo lookups resolved on attempt 1, three
+                  fresh new-session compositions and 0 refusals, three accepted
+                  deliveries with writer-accepted unproven 180 s waits
+                  (partition 0/0/0, two other-destination ignored, zero
+                  same-destination arrivals), 96 reports + 14 queue-full + 8
+                  shutdown-discarded = 118 recovered, 8 ecies_authentication
+                  rejections all new-session-candidate (other 18 classes 0, 0
+                  during probe waits), gateway oracle no_inbound_syn_ack,
+                  return-path oracle own-gateway-control-unproven-with-trial-return
+                  with oracle_positive=false, notbob page retrieved over ntcp2
+                  (HTTP 200, 156499 bytes, 290 entries), i2p-projekt deadline
+                  with zero inbound arrivals, echo reply-deadline elapsed,
+                  clean shutdown with 761 records, identity unchanged, ports
+                  free; next owners inbound new-session-candidate rejections,
+                  fresh-probe reply separation, i2p-projekt SYN timeout, echo
+                  and (b) termination seam; no advertisement)
+632 (passed) → inbound ECIES rejection tag provenance:
+                  forward diagnostic for window 634's first open fact (all 8
+                  garlic ecies_authentication rejections were
+                  new-session-candidate with unknown tag provenance): added a
+                  bounded in-memory 512-entry tag-removal history and read-only
+                  InboundTagProvenance query on EciesSessionManager with nine
+                  fixed labels (live pending-reply and paired-inbound state,
+                  specific removal origins, unmatched), captured provenance
+                  before mutation, added
+                  InboundAuthenticationFailureProvenanceCounts incremented only
+                  on AuthenticationFailed, carried garlic_rejection_provenance
+                  on RouterInboundDispatchReport, logged destination prefix and
+                  label, and added garlic/probe-reply provenance counters and
+                  18 sanitized snapshot fields in the return-path boundary;
+                  kept classification, acceptance, tag consumption, 15 s
+                  timeout, headroom, retry, resync, crypto, wire, config, 19
+                  rejection classes, form counters, GatewayBoundaryCounts
+                  (27 fields), oracles, bounds and echo unchanged; labels are
+                  local tag-state facts only; window run-indexer-635 recorded
+                  227 dispatches (179 authenticated, 48 rejected) with all 48
+                  ecies_authentication rejections new-session-candidate on
+                  destination 6e27989e and provenance 1 pending-reply-accepted
+                  plus 47 unmatched, aggregate garlic and probe-reply
+                  provenance matching form and class totals, 253 recovered
+                  including the one echo-absorbed reply, four fresh new-session
+                  probes delivered with unproven waits, page retrieved, echo
+                  received, clean shutdown with 431 records, identity/trial/
+                  overlay unchanged, ports free; next owners candidate-form
+                  rejection origin including the single pending-reply-accepted
+                  case, fresh-probe reply separation, i2p-projekt SYN timeout,
+                  echo and (b) termination seam; no advertisement)
 ```
 
-Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–592. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–592. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is ready. Plan 592 is ready and does not repeat Plan 588.
+Plans 433, 435, 493, and 494 keep their recorded blockers. Plan 548 stays the isolated-lab deadlock. Plan 549 stays the path-sustain dependency of 572 and is not a dependency of 574, 575, 576, or 577. Plan 573 does not unblock 571, 572, 493, or 494. Plan 574 passed on 2026-12-14 (802 routers and 353 floodfill advertisers at baseline, SSU2 session peer `34c158da`, participant DatabaseLookup handed before graceful shutdown) and does not measure R1 or R2-public and does not unblock 493 or 494. Plan 575 is closed: this host's public IPv4 is `96.236.59.180`, and SessionConfirmed names that address or the unpublished form, not `192.168.182.143`. Plan 576 passed: one public peer answered the participant lookup. Plan 577 is blocked at `peer-test-not-confirmed`: the request names the external host, and the 2026-12-09 runs never installed it. Neither 575, 576, nor 577 unblocks 493 or 494. Plan 577 does not block Plans 583–594. ADR 0042 D1 has no plan. Either-transport participation is ADR 0048 and Plans 578–582, closed on the NTCP2 roadmap. NTCP2-first participation is ADR 0049 and Plans 583–594. Plan 589 passed: it is the integration gate. Plan 590 passed: the public record carries the bandwidth letter. Plan 591 passed: a stream retries a dropped tunnel. Plan 587 is blocked at not-integrating after its 2026-12-14 valid attempt stopped at the Plan 589 five-minute early stop (one outbound exploratory tunnel, zero exploratory lookups sent, gate never opened, page not retrieved; the first full pair installed only during drain at 22:52:51Z and is excluded; clean shutdown at 23:01:08Z, identity `2ec1012d` unchanged, 802 records, ports free; no source defect proven; successor: Plan 617, closed blocked at `blocked-page-not-retrieved` after its 2026-12-20 window (Plan 589 gate opened with 31 in-budget lookups, but no destination tunnel or indexer fetch opened), no unchanged replay). Plan 592 is blocked at exploration-slow, does not repeat Plan 588, and left the record classless because its classed install was refused with a lossy reason. Plan 595 is the blocked store-independent successor: its 2026-12-14 run measured six facts with three failures at the 30-minute budget (loaded cache 77 below 500, first routing-table tick 25 below 40, inbound NTCP2 promotions 0 below 5), so no hour ran; Plan 602 fixed the publication-start race that could skip the classed NTCP2 install and held five of six facts on 2026-12-14 (cache 692, 8 exploratory tunnels, 423 lookups, routing table 54→76) but closed blocked at `integration-not-established` with 1 inbound promotion below 5 and 795 records at shutdown; Plan 603 ran its fresh gate on the 802-record store and held five of six gate facts (cache 802, 6 exploratory tunnels, 387 lookups, routing table 55→75) but inbound NTCP2 promotions were 0 below floor 5, so it closed blocked at `integration-not-established` with 908 records at shutdown; Plan 604 ran its fresh gate on 2026-12-17 and held all six facts (fresh baseline 529, 6 exploratory tunnels, 524 lookups, routing table 47→74, 5 inbound promotions) with classed install `class_letter=N reachable=false`, but closed blocked at `peer-test-not-confirmed` with 0 outcomes, 18 `no_charlie_record` refusals and 0 forwarded cells; Plan 611 ran its 2026-12-17 gate on the fresh 662-record store and held five of six facts (6 exploratory tunnels, 294 lookups, routing table 47→66) with classed install `class_letter=N reachable=false`, but inbound promotions were 0 below 5 and the deferred path produced 3 deferrals, 3 resolutions and 0 outcomes, so it closed blocked at `integration-not-established` (774 records at shutdown); Plan 612 ran its 2026-12-18 gate on the fresh 774-record store and held five of six facts (6 exploratory tunnels, 479 lookups, routing table 51→79) with classed install `class_letter=N reachable=false`, but inbound NTCP2 promotions were 0 below 5; its send fix is observable (3 in-budget deferrals and resolutions, 0 `charlie_send` refusals, 0 send failures) yet 0 outcomes and no `R` followed, so it closed blocked at `integration-not-established` with 887 records at shutdown; successor: Plan 613, closed blocked at `blocked-integration-not-established` (stock-compatible three-party peer test landed, a stock-confirmed outcome was observed, the six-fact gate failed and no `R` was earned). Plan 614 closed passed at `passed-publish-truthful-ssu2-capabilities-in-dual-transport-records` after Plan 618's passed closure (ADR 0053; truthful SSU2 capability publication with runtime-authored live eligible `B`, live-only `C`, stock-aware local qualifiers and typed stale `B`/`C` refusal; no new live window); Plan 615 passed deterministic/loopback direct exploratory DatabaseLookup and peer rotation (ADR 0052); Plan 616 passed deterministic/loopback bounded on-demand transit delivery and terminal telemetry; Plan 617 ran after Plan 615's closure and closed blocked at `blocked-page-not-retrieved` (Plans 613, 614 and 616 are independent); Plan 618 closed passed on 2026-12-20 (ADR 0053; public gate-only held all six facts, fresh stock confirmation and classed `N` `reachable=true`, 565 records at shutdown); and Plan 619 closed blocked at `blocked-page-not-retrieved` (corrected destination build/delivery emitted its signed store over NTCP2 and both indexer lookups sent, 8 recovered `leaseset2` stores, 0 accepted streamable LeaseSet2; source-identified legacy-LeaseSet2/Ed25519-only validation owner, exact failing stage unlogged; plans 613/614/616 independent of 617/619). The 2026-12-12 audit of `197f59e4` registered two correctives: Plan 593 passed, making the 588–591 records and the 589 evidence agree, with a committed two-process driver, the §4.2 shutdown comparator, and `new_floodfills` equal to the distinct stored prefixes, and the shutdown count already existed as `integration_store_count`, so no production field was added; Plan 594 passed, taking the line's tree to a green workspace clippy floor and closing the `O` hole in the published `caps` authority without widening a builder contract. Neither replaces 587 or 592, and neither changes a status token. The follow-up registration of 2026-12-14 adds two correctives to Plan 592's findings and four parity plans. Plan 596 passed: the classed dual-transport NTCP2 install derives a qualified SSU2 published address and names the failing check and branch, with a bounded live observation installing class `N` on 2026-12-14. Plan 597 passed: graceful shutdown clears the shared admission flag and the transit owner refuses new builds with a typed shutdown reason while keeping established transit forwarding until cancellation, and the log tier names the ingress transport. Plan 598 owns public NAT hole-punching from an operator-authorized firewalled host; Plan 599 owns IPv6 SSU2 independent interoperability against pinned i2pd 2.61.0 without a public IPv6 claim; Plan 600 owns a public NTCP2-only peer; Plan 601 owns classic long and variable tunnel-build records after a pinned-source audit. Plans 596 and 597 passed; Plan 602 is blocked at integration-not-established; Plans 598–601 are registered; Plan 611 ran and closed blocked at integration-not-established, and Plan 612 ran its 2026-12-18 gate and closed blocked at integration-not-established (send fix observable, 3 accepted Msg 6 sends, 0 outcomes, inbound promotions 0 below 5, 887 records at shutdown); Plan 613 ran and closed blocked at `blocked-integration-not-established` (stock-confirmed outcome and `confirmed_external_installed` observed, six-fact gate failed at cache 0/77, first table tick 17 and inbound 0, no `R`); Plan 614 closed passed at `passed-publish-truthful-ssu2-capabilities-in-dual-transport-records` after Plan 618's passed closure (ADR 0053; truthful SSU2 capability publication with runtime-authored live eligible `B`, live-only `C`, stock-aware local qualifiers and typed stale `B`/`C` refusal; no new live window); Plan 615 passed deterministic/loopback direct exploratory DatabaseLookup and peer rotation (ADR 0052); Plan 616 passed deterministic/loopback bounded on-demand transit delivery and terminal telemetry; Plan 617 ran after Plan 615's closure and closed blocked at `blocked-page-not-retrieved` (Plans 613, 614 and 616 are independent); Plan 618 closed passed on 2026-12-20 (ADR 0053; public gate-only held all six facts, fresh stock confirmation and classed `N` `reachable=true`, 565 records at shutdown); and Plan 619 closed blocked at `blocked-page-not-retrieved` (corrected destination build/delivery emitted its signed store over NTCP2 and both indexer lookups sent, 8 recovered `leaseset2` stores, 0 accepted streamable LeaseSet2; source-identified legacy-LeaseSet2/Ed25519-only validation owner, exact failing stage unlogged; plans 613/614/616 independent of 617/619); Plan 621 closed passed at `passed-verify-legacy-leaseset2-signatures` (DSA-SHA1 and ECDSA-P256 verification with reviewed dsa/p256/sha1 dependencies (ADR 0054); RFC 6979 P-256 and independently generated DSA vectors; 0 typed rejections in windows 621-626; window 626 sent both page SYNs over NTCP2 and retrieved the notbob page over NTCP2; i2p-projekt SYN timeout open); and Plan 622 closed passed at `passed-public-ntcp2-first-hop-indexer-page` (corrective to blocked Plan 619; NTCP2-only trial build peer and delivery, hybrid bound New Session application clove, 15 s pending handshake expiry, sanitized page stages; window 626 gate open, 52/52 trial sends over NTCP2, notbob page HTTP 200 with 261936 bytes and 486 entries; sanitized evidence accepted; i2p-projekt SYN timeout open); none changes an existing status token or claims advertisement.
 
 
 ## 7. Milestones
@@ -490,30 +1204,59 @@ Filenames keep global i2pr numbers.
 | 548 | registered | registered-a-publication-must-reach-a-floodfill-in-a-network-that-holds-no-floodfill-advertisement | `plans/implementation/network-participation/548-a-publication-must-reach-a-floodfill-in-a-network-that-holds-no-floodfill-advertisement.md` | — | The publication's target selection reads the **publisher's** NetDB for a record that advertises floodfill (`publication_targets_excluding` -> `select_version_gated_floodfills`), and on an isolated network no host holds one: Plan 547 measured all three hosts of a three-node private LAN advertising `caps="4"`, so every publication cycle on every host ended `RefusedNoTarget` -- 3 attempts per host over 3 h, 0 published -- even though the floodfill qualification gate had reached `role="Active"` on the real LAN host. Three source facts make it a deadlock rather than an operator mistake: the floodfill's own publication is refused for the same reason; the production router runs no RouterInfo-kind lookup, so a peer cannot fetch the record it does not hold; and the out-of-band export (`export_local_router_info`, reached only from the NTCP2 shared-record path at startup) is written **before** activation and never rewritten, so the record an operator can hand to a peer can never carry `caps=f`. The plan makes a publication reach a floodfill on such a network -- by handing out the record the gate actually installed, or by an explicitly configured target in the operator-precondition shape Plan 546 established -- without relaxing the floodfill predicate, without minting `caps=f` outside the process that owns the signing key, without writing a secret, and without implementing a RouterInfo-kind lookup (which is a successor plan, not a work package). The peer test is **not** the blocker here: it ran 39/39 on the floodfill host. **What is not claimed**: that a public network needs this at all, the sustained floodfill role (a separate finding, owned by the ssu2 roadmap's reachability observability), or stock-peer qualification -- Plan 493 owns the stock-peer question. |
 | 549 | registered | registered-a-validated-path-must-stay-validated-while-the-session-lives | `plans/implementation/network-participation/549-a-validated-path-must-stay-validated-while-the-session-lives.md` | — | `Reachable` requires **three** distinct corroboration classes inside the 30-minute observation TTL, and only two of them are refreshed by traffic a healthy long-lived session produces: class 0 `LocalConfiguredBind` is re-asserted on the runtime's maintenance pass (Plan 535) and class 3 `PeerTestResult{Confirmed}` completes every 5 minutes, while class 1 refreshes only when a peer sends an SSU2 Address block and class 2 `ValidatedPath` only while a *candidate* path is being migrated to. A stable session produces neither, so the state sits at exactly the corroboration floor, `CandidateReachable`, and `publication_material` refuses: only a path that keeps re-handshaking or migrating can hold `Reachable`, which is backwards. Plan 547 measured it -- the floodfill host reached `role="Active"` and withdrew 29 m 30 s later when the last handshake observation crossed the TTL. The gap is documented and was never given an owner: `specs/protocols/09-ssu2.md` says "the re-record is a follow-up" and Plan 530's row calls it "a named follow-up". WP1 was executed at registration against the pinned i2pd `2.61.0` (`635b013a`) and it rejected the obvious fix: the reference does **not** send Address blocks on ordinary data packets (its Data sender emits DateTime + Ack + Padding; every `CreateAddressBlock` site is a handshake, termination, hole punch, path challenge/response, or peer-test msgs 6/7), so adopting that would make this router invent wire behaviour to satisfy its own model. The chosen fix is a **bounded re-validation of the path in use**: the reference answers every PathChallenge unconditionally and ignores a PathResponse it did not request, so the peer is unaffected beyond one small datagram, and the matching response is an authenticated round trip on the path the router actually publishes. The current path cannot be challenged today -- `note_authenticated_packet` returns `Ok(None)` for the validated endpoint and the challenge budget is per-session -- so the path module gains a re-validation entry point whose outcome is structurally **distinct** from the migration's `Validated`, and the runtime drives it from the **existing** maintenance pass with one outstanding probe per session. The model is untouched: the signal kinds, the classes, the corroboration floor of two, the contradiction floor of one and the TTL are all unchanged, `Reachable` still needs three classes, the daemon still records no signal of its own, and one observation still records exactly one class. No configuration key, no codec or block change, no new task, timer, listener or socket; `router.version` stays `0.9.62`, the inventory stays unadvertised with its advertised count at zero, and `Cargo.toml`/`Cargo.lock` stay byte-identical. **What is not claimed**: class 1's producer, which only the SSU2 in-band peer test (block type 13, msgs 4-7, Address block in 6/7) supplies the way the reference does -- that is a named successor, not a work package here; nor Plan 548's publication-target bootstrap, a public-network claim, or stock-peer qualification. |
 | 551 | closed | passed-the-router-finds-its-first-peers-without-hand-seeded-records | `plans/implementation/network-participation/551-the-router-must-find-its-first-peers-without-hand-seeded-records.md` | `plans/closure/network-participation/551-status.md` (implementation `b24a3ce4`; one admission rule shared by the pre-flight and start-up, one derived participation posture, and `anchors/` shipping the layout and rule rather than unverifiable third-party trust material) | A router cannot reach a first peer set without hand-copied records: `[reseed] enabled` defaults false (`config.rs:1195`) and `sources` defaults empty (`:309`), and Plan 550's LAN lab measured `examined=0` until records were copied into `netdb/routers/`. The reseed pipeline itself is closed (Plan 432), so the gap is composition, not protocol. This plan ships a pinned anchor representation, a typed `NoPeerSet` participation refusal, counters and an operator procedure — and deliberately does **not** flip the default, which Plan 556 decides. |
-| 550 | closed | closed-the-ssu2-three-party-peer-test-must-run-in-production | `plans/implementation/network-participation/550-the-ssu2-three-party-peer-test-must-run-in-production.md` | `plans/closure/network-participation/550-status.md` (`d00ccab6` implementation, lane, mesh, guard; `39005a6f` arm64 rebuild; `f99379d9` clippy) | The SSU2 in-band three-party peer test now runs in production behind the existing, default-off `ssu2.peer_test` opt-in. The bounded runtime API coordinates the exchange and hands inbound peer-test blocks to the daemon-owned `ThreePartyPeerTest`, which rides the existing SSU2 group tick without a task, timer, socket or listener. Completed exchanges record the round trip (class 3) and peer-reported endpoint (class 1) through their existing recorders. No new key, dependency, wire change or advertisement; `router.version` remains `0.9.62`, and Plan 521's I2NP peer test is retained. Public-network admission and stock-peer qualification are not claimed. Measured on the three-host private LAN: 12 of 13 exchanges confirmed (`DirectReachabilityConfirmed`) with the supporting class count reaching four, while the floodfill role still withdrew 19 times for lack of publication material -- recorded as an open finding in the closure record, not as class 1's absence. |
-| 517 | closed | passed-router-info-publication-retry | `plans/implementation/network-participation/517-router-info-publication-retry.md` | `plans/closure/network-participation/517-status.md` | | The reference's publication **retries**: it publishes, and while the answer has not arrived it asks the next closest floodfill, every `1600` milliseconds (`libi2pd/RouterContext.h:37`), bounded by fifteen asked targets (`:38`), and a confirmation ends the cycle (`libi2pd/RouterContext.cpp:1321`). Plan 515 made the publication periodic and Plan 516 made it confirmable, but a delivery that is never confirmed still waits out the full period. **Closed.** The publication is a **cycle**: a bounded ladder of **batches**, each the closest eligible targets the cycle has not already asked, so the cycle's **exclusion set** means a target is never asked twice. The **confirmation deadline** is the reference's `1600` milliseconds, measured from the moment the batch went out; a **delivery refusal** advances at once; a **confirmation ends the cycle** and clears the exclusion set; the cycle is **bounded** by the reference's fifteen asked targets; and the cycle **cannot get stuck**. The retry rides the loop's **existing** 100 millisecond tick, so no new timer is introduced, and the cycle takes the reading from its caller and never reads a clock. **Advertises nothing** -- `router.version` stays `0.9.62` and the inventory's advertised count stays zero. Plan 516's closure record is not rewritten and Plan 516's **F1** is discharged. The **stock-peer** half stays blocked on Plan 493's authorized two-host topology |
-| 557 | closed | `passed-operator-address-scope` | `plans/implementation/network-participation/557-the-transports-address-scope-must-be-an-operator-precondition.md` | `plans/closure/network-participation/557-status.md`: four separate default-off keys on both transports, one shared bind predicate and one shared public-set rule; the operator keys require `controlled_loopback` |
-| 559 | closed | `passed-non-loopback-reachability-corroboration` | `plans/implementation/network-participation/559-a-non-loopback-bind-must-corroborate-reachability.md` | `plans/closure/network-participation/559-status.md`: the production wiring was already delivered by Plans 547 and 550, so this plan's delta is the join lane (`reachability_peer_test_join`, 8 tests) and the guard (`peer_test_join_boundary`, 3 rules + 11 inverted probes). WP8 is **measured** on the three-node lab (23 three-party starts, 22 `direct_reachability_confirmed`, reachability reaching `Reachable` on an RFC1918 bind, Plan 550's 2026-12-02 window) and **no D3 tier is reached**, because R2-LAN needs a peer `DeliveryStatus` and a private LAN has no floodfill target. An earlier revision of this row recorded WP8 blocked on a two-host authorization; that was an unverified environment claim and is corrected here |
-| 561 | closed | `passed-lab-scoped-store-exchange-r2-lan-measured-on-two-of-three-nodes` | `plans/implementation/floodfill/561-a-lab-scoped-store-exchange-must-be-explicit-and-both-sided.md` | `plans/closure/floodfill/561-status.md`: `[floodfill] lab_peers` (ADR 0044) is a closed, operator-named four-peer set, refused outside `private_lan_qualification` and refused unless `floodfill.enabled`; the **same** list is a publication-target fallback (only when the version-gated selection is empty, and every candidate still gated) and a store admission for a listed `DirectPeer`'s `RouterInfo` store while the role is `Disabled`. Lane `lab_store_exchange` (13 tests) and guard `lab_store_exchange_boundary` (7 rules, one inverted probe each) pass; **WP7 is measured**: B and C published records naming their own RFC1918 addresses and collected three peer `DeliveryStatus` acknowledgements, which is ADR 0043 R2-LAN reached on the lab; A and C each admitted a listed peer's store while `Disabled`. A's own acknowledgement was lost at the transport after a restart (finding F2) and the publication tick can skip a period (F1). Nothing advertised; `is_publicly_routable_host` untouched |
 | 560 | closed | `passed-evidence-gated-advertisement-with-no-advertisement-issued` | `plans/implementation/network-participation/560-advertisement-must-be-evidence-gated.md` | `plans/closure/network-participation/560-status.md`: one verification rule with two callers (in-process capability seam and the offline `i2pr advertisement verify`), a typed refusal per unmet predicate and a permit constructible only by the rule. **No advertisement issued** — R3 needs a stock peer across two independent families, which a private LAN cannot produce. `router.version` stays `0.9.62`; the advertised count stays zero. Open findings F2–F5 are recorded, not widened |
 
 | 570 | closed | `passed-reseeded-public-floodfills-are-dial-candidates` | `plans/implementation/network-participation/570-reseeded-floodfills-are-the-joins-first-peers.md` | `plans/closure/network-participation/570-status.md` | Infrastructure. A verified reseed fixture's floodfill RouterInfo with qualified public SSU2 is the dial and publication candidate when `ssu2.public_dial` is set. The sparsity gate uses the existing thresholds (50 routers, 5 floodfills). An NTCP2-only floodfill is `skipped_no_ssu2`. No public socket. **Advertises nothing** — `router.version` stays `0.9.62` and the inventory's advertised count stays zero. |
 | 571 | blocked | `blocked-session-not-measured` | `plans/implementation/network-participation/571-one-ssu2-session-to-a-public-floodfill.md` | `plans/closure/network-participation/571-status.md` | Capability. ADR 0043 R1 is not measured. Plan 570 is closed. The ignored lane fails closed without `I2PR_PUBLIC_JOIN_R1_CONFIG` and `I2PR_PUBLIC_JOIN_R1_EVIDENCE`. No session and no correlated lookup. This blocked close does not unblock Plan 572. Routine CI does not send the traffic. |
 | 572 | blocked | `blocked-delivery-status-not-measured` | `plans/implementation/network-participation/572-publish-a-globally-routable-address.md` | `plans/closure/network-participation/572-status.md` | Capability. ADR 0043 R2-public is not measured. Plan 549 is still registered and Plan 571 did not pass. The ignored lane fails closed without its environment, and `scripts/check-public-join-r2-evidence.sh` rejects an R2-LAN file. A pass would not unblock Plans 493 or 494. |
 | 573 | closed | `passed-public-path-waits-for-a-confirmed-address` | `plans/implementation/network-participation/573-the-public-path-publishes-and-grows-sessions-like-i2pd.md` | `plans/closure/network-participation/573-status.md` | Infrastructure. ADR 0045. A globally routable handshake address against a non-routable bind is a candidate. A confirming peer test installs it. The publisher uses the operator's dial grant and waits 10 seconds while the record has no publishable direct host. A failed dial is deferred. Floodfill stays deferred. The corrected trial sent no store and did not enter `Firewalled`. Does not measure R1 or R2 and does not unblock Plans 493 or 494. The wait governs the direct host. It is not the join. |
-| 574 | registered | `registered-demonstrate-the-router-joined` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | | Capability. ADR 0046. The join is a netdb of public routers, a live SSU2 session to one of them, and ordinary participant I2NP on that session, measured before shutdown. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. The 2026-12-08 trial is not a pass. A later run handed the lookup and got no answer because SessionConfirmed named the LAN bind; that defect is Plan 575 and that oracle is Plan 576, which later passed. Floodfill stays deferred. **Advertises nothing.** |
+| 574 | closed | `passed-demonstrate-the-router-joined-the-public-network` | `plans/implementation/network-participation/574-demonstrate-the-router-joined-the-public-network.md` | `plans/closure/network-participation/574-status.md` | Capability. ADR 0046. One authorized 2026-12-14 run on the public-trial data directory: 802 routers and 353 floodfill advertisers at baseline, SSU2 session to peer `34c158da` established, participant DatabaseLookup handed before shutdown (the peer answered DatabaseStore, counted but not required), clean shutdown at 23:12:17Z, identity `2ec1012d` unchanged, ports free. A confirmed address, a self-store, a correlated self-lookup, a `DeliveryStatus`, a peer-test verdict, and sessions remaining after shutdown are not blockers. Plans 571 and 572 stay their own measurements and do not block this plan. Evidence `docs/operations/public-trial/public-join-membership-2026-12-14.txt`. **Advertises nothing.** |
 | 575 | passed | `passed-sessionconfirmed-names-the-address-peers-see` | `plans/implementation/network-participation/575-sessionconfirmed-names-the-address-peers-see.md` | `plans/closure/network-participation/575-status.md` | Infrastructure. ADR 0047. A public bind that is not globally routable is not the SSU2 host. `ssu2.external_ipv4` is the forwarded IPv4; this host's reading on 2026-12-08 is `96.236.59.180`, and the port stays `17654`. With the key absent, the record is i2pd's unpublished address. A firewalled peer test clears a declared host. No live peer. **Advertises nothing.** |
 | 576 | passed | `passed-a-public-peer-accepts-the-session-and-answers` | `plans/implementation/network-participation/576-a-public-peer-accepts-the-session-and-answers.md` | `plans/closure/network-participation/576-status.md` | Capability. One authorized run on 2026-12-08. Peer prefix `7b5e95d6` answered lookup id `1244270` with DatabaseStore and ACKed that id. The local SessionConfirmed line is not acceptance. Does not measure R1 or R2-public and does not close Plan 574. **Advertises nothing.** |
 | 577 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/577-a-confirmed-peer-test-publishes-the-external-host.md` | `plans/closure/network-participation/577-status.md` | Capability. The peer-test request names `ssu2.external_ipv4` when that key is set, and a matching global observation installs it. The 2026-12-09 runs never logged `confirmed_external_installed`. No publish evidence file. Does not close Plan 572 or Plan 574. Does not block Plans 583–588. **Advertises nothing.** |
 | 585 | passed | `passed-exploratory-tunnel-first-hop-on-ntcp2` | `plans/implementation/network-participation/585-an-exploratory-tunnel-goes-out-on-ntcp2.md` | `plans/closure/network-participation/585-status.md` | Capability. ADR 0049. One 2026-12-09 run. Peer `9ecf3154` accepted the first hop on NTCP2 and the tunnel installed. The peer also publishes SSU2. `exploration_enabled` stays default-off. **Advertises nothing.** |
 | 586 | passed | `passed-destination-leaseset-returns-over-ntcp2` | `plans/implementation/network-participation/586-a-destination-leaseset-returns-over-ntcp2.md` | `plans/closure/network-participation/586-status.md` | Capability, closed. One manual run on 2026-12-09. Store first hop `a525c37a` on NTCP2. Fetch floodfill `b95aca60`. Destination prefix `a2133502`. Floodfill participation stayed off. **Advertises nothing.** |
-| 587 | ready | `ready-a-shipped-indexer-page` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | | Capability, ready. Plan 589 passed and Plan 591 passed. The page is still `notbob.i2p` or `i2p-projekt.i2p` through an NTCP2 tunnel. The lookup starts after that process shows the integration gate. A finished walk of search replies for that hash is `page-not-retrieved`. A matching classic LeaseSet counts. A tunnel drop retries. Transit stays off. **Advertises nothing.** |
+| 587 | blocked | `blocked-not-integrating` | `plans/implementation/network-participation/587-a-stream-to-a-destination-already-on-the-network.md` | `plans/closure/network-participation/587-status.md` | Capability. Blocked at the Plan 589 §4.4 five-minute early stop on the 2026-12-14 valid attempt (`run-indexer-587c`): identity `2ec1012d`, 802-record baseline, one outbound exploratory tunnel, zero exploratory lookups sent (86 `no-reply-path` refusals), zero inbound tunnels and zero new floodfills before stop; gate never opened, `gate_open=0`, `page_retrieved=0`; first full pair installed only during drain at 22:52:51Z and is excluded. Clean shutdown at 23:01:08Z, 802 records, identity unchanged, ports free. Missing prerequisite is public-peer build responsiveness inside the Plan 589 window; no source defect proven; successor: Plan 617, closed blocked at `blocked-page-not-retrieved` after its 2026-12-20 window (Plan 589 gate opened with 31 in-budget lookups, but no destination tunnel or indexer fetch opened). Plan 589 and Plan 591 passed; transit stays off. **Advertises nothing.** |
 | 588 | blocked | `blocked-no-unsolicited-build` | `plans/implementation/network-participation/588-an-unsolicited-transit-tunnel-arrives-on-ntcp2.md` | `plans/closure/network-participation/588-status.md` | Capability. One 30-minute run on 2026-12-09 with participation on, exploration off, and no bandwidth letter on the public record. No inbound NTCP2 session. The 05:28Z ShortTunnelBuild is Plan 584. This window is not repeated. Plan 592 is the next one. Starting a router to send the build is a stop. **Advertises nothing.** |
-| 589 | closed | `passed-the-router-integrates-before-a-live-window` | `plans/implementation/network-participation/589-the-router-integrates-before-a-live-window.md` | `plans/closure/network-participation/589-status.md` | Capability, closed. One run on 2026-12-11. Identity `2ec1012d`, post-load cache 185 then 285, 59 new floodfills, exploratory tunnel up. Exploration stays default-off in the committed trial file. **Advertises nothing.** |
+| 589 | closed | `passed-the-router-integrates-before-a-live-window` | `plans/implementation/network-participation/589-the-router-integrates-before-a-live-window.md` | `plans/closure/network-participation/589-status.md` | Capability, closed. One passing run on 2026-12-11, after two windows that stopped `exploration-not-growing`; the passing run is the third window on that data directory. The reload proof is the 2026-12-12 replay: identity `2ec1012d`, store 1018 at the first clean shutdown and 1018 at the second cache load, 22 new floodfills, exploratory tunnel up. Exploration stays default-off in the committed trial file. **Advertises nothing.** |
 | 590 | closed | `passed-public-record-carries-the-bandwidth-letter` | `plans/implementation/network-participation/590-the-public-record-carries-the-bandwidth-letter.md` | `plans/closure/network-participation/590-status.md` | Infrastructure, closed. No socket. The publication tick installs the derived bandwidth letter on `ssu2.external_ipv4`. No `caps=f`. Loopback builders stay loopback-only. `router.version` stays `0.9.62`. **Advertises nothing.** |
 | 591 | closed | `passed-stream-retries-when-its-tunnel-drops` | `plans/implementation/network-participation/591-a-stream-retries-when-its-tunnel-drops.md` | `plans/closure/network-participation/591-status.md` | Infrastructure, closed. No socket. A lost tunnel resends the unacknowledged range on another lease of the same LeaseSet, at most 3 times. **Advertises nothing.** |
-| 592 | ready | `ready-unsolicited-transit-after-integration` | `plans/implementation/network-participation/592-an-unsolicited-transit-tunnel-after-the-router-has-integrated.md` | | Capability, ready. Plans 584, 589, and 590 passed. Sixty minutes after the integration gate, on a record that carries the bandwidth letter, with exploration on. Plan 588's closure is not this window. **Advertises nothing.** |
+| 592 | blocked | `blocked-exploration-slow` | `plans/implementation/network-participation/592-an-unsolicited-transit-tunnel-after-the-router-has-integrated.md` | `plans/closure/network-participation/592-status.md` | Capability. Blocked at the Plan 589 integration gate: 1 new floodfill at the thirty-minute budget, clean shutdown, no hour. Seven transit accepts, six after SIGTERM, none forwarded. The dual-transport NTCP2 install was refused with a lossy `InvalidIdentity`, so the published record stayed classless and the letter is a derivation from the enforced rates, not an observation. The tooling lands in the working tree, and the checker now refuses a letter with no observed classed install; an identical replay is not a method. **Advertises nothing.** |
+| 593 | closed | `passed-closure-records-and-evidence-agree` | `plans/implementation/network-participation/593-the-closure-records-and-their-evidence-must-agree.md` | `plans/closure/network-participation/593-status.md` | Infrastructure, closed. Corrective to 588–591: the 589 evidence proves the reload against the first process's count at clean shutdown (`first_shutdown_records=1018`, `second_cache_loaded_records=1018`, `post_load_second=1018`), `new_floodfills=22` equals 22 distinct stored prefixes, the publication target is recorded separately, the two-process driver lands at `tests/integration/network-participation/run-integration-replay.sh` with this closure, and the records state what the closing commit established. The shutdown count already existed as `integration_store_count`; no production field was added. No status token changed. **Advertises nothing.** |
+| 594 | closed | `passed-handoff-floor-without-widening-a-contract` | `plans/implementation/network-participation/594-the-line-meets-the-handoff-floor-without-widening-a-contract.md` | `plans/closure/network-participation/594-status.md` | Infrastructure, closed. Workspace `clippy -D warnings` exits 0 with no crate-level allow and four item-scoped ones, `caps=O` is refused on both builders with the floodfill `caps="fN"` composition unchanged, and the routing pin is documented as sticky with a test that fails against a one-shot pin. One production behavior change, and it narrows. **Advertises nothing.** |
 
+| 595 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/595-an-unsolicited-transit-tunnel-after-a-store-independent-integration-gate.md` | `plans/closure/network-participation/595-status.md` | Capability, blocked. One 30-minute store-independent gate run on 2026-12-14 with identity `2ec1012d`: identity unchanged, 6 exploratory tunnels and 159 lookups inside the budget, but loaded cache 0 then 77 (floor 500), first routing-table tick 25 (floor 40), and inbound NTCP2 promotions 0 (floor 5). No hour started, no transit window ran; clean shutdown at 18:23:43Z and ports free. Successor: Plan 602. **Advertises nothing.** |
+| 596 | closed | `passed-the-public-record-installs-its-classed-dual-transport-ntcp2-address` | `plans/implementation/network-participation/596-the-public-record-installs-its-classed-dual-transport-ntcp2-address.md` | `plans/closure/network-participation/596-status.md` | Infrastructure, closed. Corrective to Plan 592 High. Derives a qualified SSU2 published address from the declared-external operator-bind base and names the failing check and branch instead of `InvalidIdentity`. The bounded 2026-12-14 live observation logged `transition="public_ntcp2_address_installed" branch="classed" class_letter=N`, shut down cleanly, kept identity `2ec1012d` unchanged, and freed ports; evidence `docs/operations/public-trial/ntcp2-classed-install-2026-12-14.txt`. Qualification rules, global-host checks, `caps=f` refusal, and `router.version` unchanged. **Advertises nothing.** |
+| 597 | closed | `passed-shutdown-stops-admitting-transit-builds` | `plans/implementation/network-participation/597-shutdown-stops-admitting-transit-builds.md` | `plans/closure/network-participation/597-status.md` | Infrastructure, closed. Corrective to Plan 592 Medium/Low. Graceful shutdown clears the shared admission flag and the transit owner refuses new builds with `refusal_reason=shutting-down`, counted, while established transit tunnels keep retirement and forwarding until cancellation; each transit-owner log line names its ingress transport tier (`ssu2-transit`/`ntcp2-transit`, neutral when unspecified). Deterministic tests and self-tests pass; no live run claimed. **Advertises nothing.** |
+| 598 | registered | `registered-public-nat-hole-punching-parity` | `plans/implementation/network-participation/598-public-nat-hole-punching-parity.md` | | Capability. Awaits an operator-authorized firewalled public host; Plan 574's join record passed on 2026-12-14. Proves an introduced SSU2 session via RelayIntro/hole-punch without publishing a direct host, reusing Plans 523–537 and 550; a direct session or the port-forwarded trial host is not evidence. **Advertises nothing.** |
+| 599 | registered | `registered-ipv6-ssu2-independent-interoperability` | `plans/implementation/network-participation/599-ipv6-ssu2-independent-interoperability.md` | | Capability. Awaits an IPv6-capable lab lane host. One independent SSU2 session over IPv6 against exact-pinned i2pd 2.61.0 with no IPv4 fallback, closing `ssu2_ipv6_interop` at the independent-interop level without a public IPv6 addressability claim. **Advertises nothing.** |
+| 600 | registered | `registered-a-public-ntcp2-only-peer` | `plans/implementation/network-participation/600-a-public-ntcp2-only-peer.md` | | Capability. Awaits a live public router that publishes only NTCP2 (or a recorded blocked scan). Shows or repairs NTCP2-only peer selection, authentication, and one participant exchange while the SSU2 pool keeps counting it `skipped_no_ssu2`; no second router or fabricated peer. **Advertises nothing.** |
+| 601 | registered | `registered-classic-long-and-variable-tunnel-build-records` | `plans/implementation/network-participation/601-classic-long-and-variable-tunnel-build-records.md` | | Capability. Awaits the pinned-source audit of 528-byte classic build-record cryptography. Removes the opaque `DeferredBuildRecords` treatment of I2NP types 21–24 at parity with `ShortTunnelBuild`, or records a typed counted refusal and registers the crypto successor; no crypto invention. **Advertises nothing.** |
+| 602 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/602-loaded-cache-and-inbound-ntcp2-links-before-the-transit-window.md` | `plans/closure/network-participation/602-status.md` | Capability. Successor to blocked Plan 595. WP1 attributed the zero load to the 24-hour `DEFAULT_MAX_AGE` freshness rule with a deterministic loader test; WP2 found and fixed the publication-start race with a bounded composed-NTCP2 wait and preserved base record; the 2026-12-14 602c gate run loaded 692 fresh records, installed 8 exploratory tunnels, sent 423 lookups, grew the routing table 54→76, and logged the classed install, but inbound NTCP2 promotions were 1 below floor 5 (the second arrived after graceful shutdown and is excluded). Clean shutdown at 21:57:28Z with 795 records, identity `2ec1012d` unchanged, ports free. Successor: Plan 603. **Advertises nothing.** |
+| 603 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/603-a-fresh-gate-on-the-grown-classed-store.md` | `plans/closure/network-participation/603-status.md` | Capability. Successor to blocked Plan 602. One fresh 30-minute store-independent gate run on identity `2ec1012d` (fresh baseline 802, classed dual-transport install and publication accepted and acknowledged) held cache, 6 exploratory tunnels, 387 lookups, routing table 55→75 and identity, but inbound NTCP2 promotions were 0 against floor 5. No hour started or transit window ran; clean shutdown at 2026-12-15T00:00:39Z with 908 records, identity unchanged, ports free. Missing prerequisite for that gate is external public-peer inbound NTCP2 dial demand; no local source defect proven, no identical replay registered. Successor: Plan 604, now blocked at `peer-test-not-confirmed`; Plan 611 ran and closed blocked at `integration-not-established`, and Plan 612 ran its 2026-12-18 gate and closed blocked at `integration-not-established` (send fix observable, 3 accepted Msg 6 sends, 0 outcomes, inbound promotions 0 below 5, 887 records at shutdown). **Advertises nothing.** |
+| 604 | blocked | `blocked-peer-test-not-confirmed` | `plans/implementation/network-participation/604-peer-test-confirmation-and-reachable-capability.md` | `plans/closure/network-participation/604-status.md` | Capability, blocked. One 30-minute store-independent gate run on 2026-12-17 on identity `2ec1012d` (fresh baseline 529) held all six facts at 13:06:43.787852Z (6 exploratory tunnels, 524 lookups, routing table 47→74, 5 inbound NTCP2 promotions), with classed install `class_letter=N reachable=false`; the peer test started `address=declared_external` but Bob's Msg 4 named a Charlie with no validated record (`no_charlie_record`), giving 0 outcomes and no `R`. Six accepted inbound builds produced 0 forwarded cells; the manual post-gate hour added 3 promotions, 2 builds, 0 forwards, 6 starts and 8 `no_charlie_record` refusals. The driver crashed after the gate on a fixture bug fixed in `d182de24`; clean shutdown at 14:16:54Z with 662 records, identity unchanged, ports free. Successor: Plan 611 ran and closed blocked at `integration-not-established` with 0 outcomes; Plan 612 ran its 2026-12-18 gate and closed blocked at `integration-not-established` (send fix observable, 3 accepted Msg 6 sends, 0 outcomes, inbound promotions 0 below 5, 887 records at shutdown). **Advertises nothing.** |
+| 611 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/611-resolve-the-charlie-bob-selects-and-defer-msg4.md` | `plans/closure/network-participation/611-status.md` | Capability. Successor to blocked Plan 604. One 30-minute store-independent gate run on 2026-12-17 on identity `2ec1012d` (fresh baseline 662) held five of six facts (6 exploratory tunnels, 294 in-budget lookups, routing table 47→66, classed install `class_letter=N reachable=false`) but inbound NTCP2 promotions were 0 below 5 (one post-budget promotion excluded). The deferred path ran 3 starts, 3 `charlie_lookup` deferrals and 3 `charlie_record` resolutions, with 0 outcomes and 0 Charlie-path refusals; 1 inbound SSU2 build accepted produced 0 forwarded cells. The driver ended `FAILED: integration-not-established`; clean shutdown at 19:15:21Z with 774 records, identity unchanged, ports free. First missing gate fact is inbound promotions; the resolved path has an unresolved send-observability defect (ignored send result, family-unmatched target selection, message-id-gated pump failure). Successor: Plan 612, now blocked at `integration-not-established`. **Advertises nothing.** |
+| 612 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/612-make-the-peer-tests-out-of-session-send-observable.md` | `plans/closure/network-participation/612-status.md` | Capability, blocked. Successor to blocked Plan 611. One 30-minute store-independent gate run on 2026-12-18 on identity `2ec1012d` (fresh baseline 774) held five of six facts (6 exploratory tunnels, 479 lookups, routing table 51→79, classed install `class_letter=N reachable=false`) but inbound NTCP2 promotions were 0 below 5. The deferred path ran 3 in-budget starts, 3 `charlie_lookup` deferrals and 3 `charlie_record` resolutions; the checked send is observable (resolved lines fire only after an accepted out-of-session Msg 6 send, 0 `charlie_send` refusals, 0 send failures) but 0 outcomes, 0 `confirmed_external_installed` and 0 forwarded cells across two accepted inbound builds followed. A post-shutdown start/deferral and `charlie_lookup_timeout` refusal (01:40:09Z) are excluded. Clean shutdown at 01:49:08Z with 887 records, identity unchanged, ports free. First missing gate fact is inbound NTCP2 promotions (external public-peer inbound dial demand); the unobserved outcome has no proven source defect; successor: Plan 613, closed blocked at `blocked-integration-not-established` (stock-compatible three-party peer test landed, a stock-confirmed outcome was observed, the six-fact gate failed and no `R` was earned). **Advertises nothing.** |
+| 613 | blocked | `blocked-integration-not-established` | `plans/implementation/network-participation/613-stock-compatible-three-party-peer-test.md` | `plans/closure/network-participation/613-status.md` | Capability, blocked. One 30-minute store-independent gate run on 2026-12-19 on identity `2ec1012d` and the unchanged committed trial file implemented the stock-compatible three-party codec, message order, helper eligibility and conservative result table (ADR 0051), and the exchange produced `DirectReachabilityConfirmed` and `confirmed_external_installed`, but the six-fact gate held only three facts (identity, 6 exploratory tunnels, 369 lookups) and failed the cache floor (0/77 below 500), the first routing-table tick (17 below 40) and inbound NTCP2 promotions (0 below 5). Driver exit 1 `FAILED: integration-not-established`, clean shutdown with 397 records, identity unchanged and ports free; no `R` and no forwarded-cell requirement. First missing fact is the cache floor; owner is external public-trial NetDB/cache population and public-peer inbound NTCP2 dial demand; no `B`, no unchanged replay. **Advertises nothing.** |
+| 614 | passed | `passed-publish-truthful-ssu2-capabilities-in-dual-transport-records` | `plans/implementation/network-participation/614-publish-truthful-ssu2-capabilities-in-dual-transport-records.md` | `plans/closure/network-participation/614-status.md` | Capability, passed. Plan 618 closed passed and satisfies the corrective prerequisite formerly blocked on Plan 613 (whose historical closure remains blocked and untouched); Plan 526's closure remains the live-only `C` authority. Runtime-authored `B` requires the enabled live peer test plus a usable bound family socket, `C` requires the live introducer role, and the install gate refuses stale `B`/`C` with typed counters. Direct composition emits `4`/`4B`/`4C`/`4BC` and `6`/`6B`/`6C`/`6BC`; observed material emits optional `B`/`C`/`BC` or none; introducer-only never carries `C`; the operator-bind base never manufactures `B` or `C`. Remote `Ssu2Capabilities::parse` stays stock-permissive; local qualifiers accept stock `B`/`C`/`BC`/`B4`/`B6` and family-optional/any-unique-order shapes with exclusive direct/role/introducer rules; Plan 495 self-tests cover the stock combinations without changing the `0.9.62` floor or selection verdict. Deterministic tests only, no new live window; no `caps=f`, new task, timer, socket, dependency, configuration key, crypto primitive or advertisement. **Advertises nothing.** |
+| 615 | passed | `passed-direct-exploratory-database-lookup-and-peer-rotation` | `plans/implementation/network-participation/615-direct-exploratory-database-lookups-and-peer-rotation.md` | `plans/closure/network-participation/615-status.md` | Capability, passed. ADR 0052 reconciles the forward policy with Plan 102's closed amendment and Plan 513's closure without rewriting either. Direct `from=self` (`delivery_flag=false`, no reply tunnel or reply encryption) for `RouterInfo`/`Exploratory` only when no inbound reply path exists and the selected peer has a live established session; reply-tunnel use remains the default; `LeaseSet2`/client stay reply-tunnel-only; i2pd's type-2 downgrade is refused; excluded peers are deduplicated and bounded at 256; direct replies are correlated and validated through the existing engine and grant no reachability. Deterministic/loopback proof only, no public live gate; no new task, timer, socket, dependency, configuration key or advertisement. **Advertises nothing.** |
+| 616 | passed | `passed-bounded-on-demand-transit-delivery-and-terminal-telemetry` | `plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md` | `plans/closure/network-participation/616-status.md` | Capability, passed. Holds both no-live-session cases in the existing `TransitAdmissionPolicy` pending ceilings with no new configuration key; adds only the two WP0 seams (bounded read-only validated-target resolver from `Bootstrap`'s store/snapshot and narrow `RouterDeliveryService` seam to the existing private `Ntcp2RouterDeliveryRegistry::request_outbound_dial`); reuses `deliver_inner`'s existing dial request without a second one; flushes on the existing pump tick/session hook; defers build rollback to a terminal non-`Accepted` outcome (forward-amending Plan 253/254) and rolls back immediately on queue/validation/dial refusal; releases on deadline/cancel/shutdown/session close; records no build-registration rollback for `TunnelData`; keeps `TransitBuildEvidence.delivery` terminal-only and corrects the honest snapshot. Deterministic/loopback proof only; preserves Plan 597; no new task, timer, socket, dependency, configuration key or outcome variant. **Advertises nothing.** |
+| 617 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/617-retrieve-a-shipped-indexer-page-after-stock-compatible-integration.md` | `plans/closure/network-participation/617-status.md` | Capability, blocked. Successor to blocked Plan 587; ran on 2026-12-20 after Plan 615's accepted ADR 0052 and passed closure (Plans 613, 614 and 616 independent). One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file, with an uncommitted overlay, outside-git seed and two shipped subscriptions; the Plan 589 gate opened at 05:41:56Z (reloaded 397-record cache, both exploratory directions, 3 post-baseline floodfills), and in budget there were 4 exploratory tunnel installs, 31 exploratory lookups (22 post-gate) and 10 new floodfills, but all 366 in-budget trial-destination build attempts were `delivery_rejected` with `delivery_family="unobserved"` and empty `delivery_links`, so the destination never reached `Publishing`/`LookingUp`, no indexer lookup or page fetch opened and `page_retrieved=0`; driver reason `page-not-retrieved` at 05:49:59Z; clean shutdown at 06:00:04Z with 453 records, identity unchanged and ports free. First missing fact is the destination tunnel pair; source owner is `trial_destination.rs` build selection/delivery; no source change, local indexer or clearnet replay; Plan 614 later closed passed after Plan 618's passed closure (truthful SSU2 capability publication). **Advertises nothing.** |
+| 618 | passed | `passed-public-integration-gate-and-fresh-peer-test-precedence` | `plans/implementation/network-participation/618-corrective-integration-gate-and-fresh-peer-test-precedence.md` | `plans/closure/network-participation/618-status.md` | Capability, passed. ADR 0053 makes a fresh same-family stock-confirmed peer test supersede only strictly older contradictions. The gate driver reads the last post-load baseline before bootstrap completion and counts authenticated remote NTCP2 link promotions in either direction (`gate_ntcp2_links`), preserving the Plan 589/595 cache/tunnel/lookup/table/budget floors. One bounded public gate-only window on identity `2ec1012d` and the unchanged trial file held all six facts (`gate_cache=565`, `gate_tunnels=6`, `gate_lookups=150`, `gate_ntcp2_links=67`, `gate_table_first=48`, `gate_table_max=57`, `gate_seconds=785`), observed stock `direct_reachability_confirmed` and `confirmed_external_installed`, and installed the classed dual-transport record with `class_letter=N reachable=true`; clean shutdown with 565 records, identity unchanged and ports free. Gate-only tier `ntcp2-integration`; no transit-forward claim. Plan 613 closure unchanged; Plan 614 prerequisite satisfied. **Advertises nothing.** |
+| 619 | blocked | `blocked-page-not-retrieved` | `plans/implementation/network-participation/619-corrective-trial-destination-build-peer-delivery.md` | `plans/closure/network-participation/619-status.md` | Capability, blocked. Corrective to blocked Plan 617; chose the trial destination build peer from authenticated live sessions/validated records (NTCP2 first) with bounded dial/wait/rotation and fresh wire IDs, decoupled from the distinct store/fetch floodfill pair. One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file: the destination built its tunnel pair and emitted its signed LeaseSet2 store through NTCP2 first hop, the Plan 589 gate opened at 17:41:50Z (552-record reload baseline, 3 new floodfills), both indexer page fetches opened and both destination lookups were sent, and 8 `leaseset2` DatabaseStore responses were recovered from the public network; but none was accepted as a validated streamable LeaseSet2, so 0 classic matches, 0 Streaming probe lookups completed, 0 SYN sent and `page_retrieved=0`; driver reason `page-not-retrieved` at 17:49:52Z, clean shutdown at 17:59:57Z with 490 records, identity unchanged and ports free. First missing fact is a validated streamable LeaseSet2; source-identified owner is `ValidatedLeaseSet2::from_lease_set2`/`verify_signature` (Ed25519-only; both shipped seeds carry legacy DSA-SHA1 or ECDSA-P256 signing with ElGamal crypto) with validation errors mapped to silent `Continue` and the exact failing stage not logged; no legacy crypto added, no local indexer or replay. **Advertises nothing.** |
+| 620 | passed | `passed-observable-leaseset2-validation-rejection-and-key-types` | `plans/implementation/network-participation/620-observe-leaseset2-validation-rejection-and-key-types.md` | `plans/closure/network-participation/620-status.md` | Infrastructure (observability), passed. Corrective successor to blocked Plan 619; adds a privacy-safe LeaseSet2 validation-rejection summary (stage, numeric algorithm, signing type, encryption-key count and type mask), an additive observed ingest outcome, bounded daemon counters and one sanitized log line without changing validation acceptance or adding crypto. One bounded public-trial window on unchanged identity `2ec1012d` and the unchanged committed trial file opened the Plan 589 gate at 09:37:31Z and recorded five in-budget `indexer leaseset2 validation rejected` lines (four DSA-SHA1 `signing_type=0`, one ECDSA-P256 `signing_type=1`), all `stage="unsupported-signing-algorithm"` with `encryption_key_count=2`, `encryption_key_type_mask=80` (X25519 + ML-KEM-768), `has_other_encryption_key_types=false`, `has_x25519=true`, `has_mlkem768=true`; `page_retrieved=0`, driver reason `typed-rejection-observed` at 09:40:36Z, clean shutdown at 09:50:44Z with 471 records, identity unchanged and ports free. Both LS2s satisfy the X25519 policy; the named successor is verification-only legacy signature verification with reviewed crypto dependencies. **Advertises nothing.** |
+| 621 | passed | `passed-verify-legacy-leaseset2-signatures` | `plans/implementation/network-participation/621-verify-legacy-leaseset2-signatures.md` | `plans/closure/network-participation/621-status.md` | Capability (verification-only), passed. DSA-SHA1 (type 0) and ECDSA-SHA256-P256 (type 1) verification with reviewed `dsa` 0.7, `p256` 0.14 and `sha1` 0.11 dependencies (ADR 0054); fixed I2P DSA parameters, big-endian keys/signatures, typed failures; Ed25519 default and validation order unchanged; types 2-6 stay `UnsupportedAlgorithm`; RFC 6979 P-256 vector and independently generated DSA-SHA1 vector; `cargo deny` green. Window 626: 0 typed rejections, both indexer lookups sent, both page SYNs over NTCP2, `notbob` page retrieved (HTTP 200, 261936 bytes, 486 entries); `i2p-projekt` SYN timeout open observation; clean shutdown 711 records, identity unchanged, ports free. **Advertises nothing.** |
+| 622 | passed | `passed-public-ntcp2-first-hop-indexer-page` | `plans/implementation/network-participation/622-corrective-trial-destination-first-hop-and-hybrid-ecies-delivery.md` | `plans/closure/network-participation/622-status.md` | Capability, passed. Corrective to blocked Plan 619: trial build peers are live NTCP2 peers only, dial candidates pass `admit_ntcp2_dial_target`, builds wait for an NTCP2 link and use `submit_ntcp2_only`, trial delivery uses `deliver_ntcp2_only_with_ticket` and refuses non-NTCP2; hybrid bound New Session carries the application clove; pending handshakes expire at 15 s with tag rollback; sanitized page stages. Window 626: gate open 06:34:11Z, 52/52 in-budget trial sends over NTCP2, both page SYNs over NTCP2, `notbob` page retrieved at 06:37:20Z (tier `ntcp2-indexer`, HTTP 200, 261936 bytes, 486 entries), sanitized evidence accepted; `i2p-projekt` SYN timeout open observation; clean shutdown 711 records, identity unchanged, ports free. **Advertises nothing.** |
+| 623 | passed | `passed-pinned-source-ntcp2-address-and-lease-gateway-audit` | `plans/implementation/network-participation/623-audit-i2p-projekt-ntcp2-address-and-lease-gateways.md` | `plans/closure/network-participation/623-status.md` | Infrastructure (read-only audit), passed. Plan 622's named successor; token names the audit deliverable only, not a timeout diagnosis. Exact-pinned Java I2P 2.13.0 and i2pd 2.61.0 sources checked clean; lease-expiry, selection, and NTCP2 address gates audited. Of three window 626 lease gateways, `4b75275b` and `c464facd` have stored RouterInfos carrying the fields the Java/i2pd/local gates require (NTCP2, `v=2`, 32-byte X25519 `s`, 16-byte `i`, literal public IPv4 host and nonzero port); `ea1bba75` has no stored RouterInfo and is unauditable. No LeaseSet2 persisted (`netdb/leasesets` absent), so exact lease end dates cannot be reconstructed; all three leases selected and attempted (nine in-budget `i2p-projekt` SYNs, 0 refused, 0 `NoUsableLease`). `transport="ntcp2"` is outer `TunnelData` delivery to first hop `0c0068bf`, not a direct session to a lease gateway; 591 exploratory-handler refusals are not trial-handler loss. No local address/selection defect proven; remote OBEP/gateway boundary remains open and needs a new measurement, not a repeated window 626. No production change, new window, or advertisement. **Advertises nothing.** |
+| 624 | passed | `passed-typed-obep-gateway-boundary-counters-and-syn-timeout-oracle` | `plans/implementation/network-participation/624-type-the-obep-gateway-boundary-and-the-syn-timeout-causes.md` | `plans/closure/network-participation/624-status.md` | Infrastructure (observability) plus one bounded public measurement, passed. Plan 623's named next owner: bounded typed counters and a pure oracle at the OBEP/gateway boundary this router can own — a bounded trial gateway-boundary probe (RouterInfo present, usable public NTCP2 address, one bounded dial, canonical `TunnelGateway` envelope from the composed `garlic_i2np_bytes`, typed `RouterDeliveryOutcome`, bounded SYN-ACK reply wait), mapping the snapshot to (a), (b), (c), `remote-obep-leg` or `unresolved`, plus a bounded explicit-request dial resolution outside the 256-record snapshot. Window 627: gate open 16:37:09Z on unchanged identity `2ec1012d` and the unchanged committed trial file, 8 probe attempts across 8 gateway prefixes — 6 `gateway_router_info_missing`, 2 (`f0beb2e9`, `f82a0981`) with a live NTCP2 link, accepted `TunnelGateway` delivery and elapsed 60 s reply deadline, 0 terminations, 0 delivery refusals, 0 `unresolved`; aggregate oracle (c) `no_inbound_syn_ack`; 25 admitted trial sends over `ntcp2` and 1 refused (`NoActiveSession`); `page_retrieved=0`; clean shutdown 16:55:18Z with `integration_store_count=303`, identity unchanged and ports free; sanitized evidence accepted by `scripts/check-public-join-gateway-boundary-evidence.sh`. The positive `remote_obep_leg` row was not observed. **Advertises nothing.** |
+| 625 | passed | `passed-typed-return-path-boundary-and-own-inbound-tunnel-echo` | `plans/implementation/network-participation/625-type-the-return-path-boundary-and-the-own-inbound-tunnel-echo.md` | `plans/closure/network-participation/625-status.md` | Infrastructure (observability) plus one bounded public measurement, passed. Plan 624's first named next owner: typed return-path boundary at i2pr's own inbound endpoint (inbound dispatch outcome/error classes, 19 garlic rejection classes, streaming packets, per-destination SYN-ACK stages), exact per-probe reply attribution (destination prefix and lease expiration at acceptance; new same-destination post-acceptance SYN-ACK within the 180 s trial page deadline required; pre-delivery cumulative check corrected), and a bounded once-per-window own-inbound-tunnel echo control over the published own lease and canonical `TunnelGateway` envelope; pure oracle with no forced cause. Window 628 on unchanged identity `2ec1012d` and unchanged committed trial file: gate open 08:08:25Z, 689 inbound messages considered (116 accepted `TunnelData` outcomes, 117 garlic messages recovered, 390 unknown-tunnel errors), 91 authenticated streaming packets and 1 accepted SYN-ACK on `notbob` (`6e27989e`), none on `i2p-projekt` (`a0ce38ce`, deadline); one echo attempt with an established NTCP2 link and accepted delivery but no echo received before its 180 s reply deadline (`echo_reply_deadline_elapsed=1`); all 8 gateway probes `gateway_router_info_missing`, oracle `no_ntcp2_link_router_info_missing`, `oracle_positive=0`; 44 admitted `ntcp2` trial sends, `page_retrieved=0`; clean shutdown 08:28:34Z with `integration_store_count=438`, identity unchanged and ports free; sanitized evidence `docs/operations/public-trial/ntcp2-return-path-boundary-2026-12-24.txt` accepted by `scripts/check-public-join-return-path-boundary-evidence.sh`. Inconclusive for the own-OBEP return-path separation; next owners: own-inbound gateway/echo path, RouterInfo acquisition/validation for sampled gateway prefixes, and the (b) peer-termination seam. **Advertises nothing.** |
+| 626 | passed | `passed-fix-inbound-ecies-ratchet-key-trim-panic` | `plans/implementation/network-participation/626-fix-inbound-ecies-ratchet-key-trim-panic.md` | `plans/closure/network-participation/626-status.md` | Correctness fix (crypto/session layer) plus one bounded public observation, passed. Plan 625 §8's required new plan-of-record. Typed `EciesError::TagSetIndexTrimmed` below the retained symmetric-key base, caller-owned key retention in `open_existing_session`, manager-owned bounded out-of-order tag window with an 800-index trim-behind watermark matching pinned i2pd 2.61.0; deterministic before/after tests (pre-fix panic at `ecies.rs:909:24`, post-fix out-of-order decrypt, replay rejection and 900-message skipped-tag expiry). Window 629 on unchanged identity `2ec1012d` and unchanged committed trial file: gate open 06:19:54Z, 0 panic lines, 150 authenticated and accepted inbound streaming packets, `notbob` page retrieved at 06:23:21Z (`http_status=200`, `body_bytes=261936`, `entries=486`, first hop `ntcp2`), 60/60 admitted trial sends over `ntcp2`, own-inbound echo returned (`echo_inbound_received=1`), `i2p-projekt` fetch deadline with `syn_ack_seen=false` and 0 inbound arrivals, 8 gateway probes (6 `gateway_router_info_missing`, `5a1e4c1b` link plus accepted delivery plus reply deadline, `29e18529` dial deadline), oracle `no-inbound-with-own-return-path-proven` with `oracle_positive=false`; clean shutdown 06:37:29Z with `integration_store_count=222`, identity unchanged and ports free. Not full router capability; next owners: `i2p-projekt` SYN-timeout measurement, RouterInfo acquisition/validation, accepted-delivery/gateway return-path separation, and (b) termination seam. Plan 625 closure/evidence/checker unchanged. **Advertises nothing.** |
+| 627 | passed | `passed-observe-lease-gateways-and-trial-reply-attribution` | `plans/implementation/network-participation/627-observe-lease-gateways-and-trial-reply-attribution.md` | `plans/closure/network-participation/627-status.md` | Infrastructure (observability) plus one bounded public measurement, passed. Plan 626's required new plan-of-record for window 630: per-LeaseSet2 lease-gateway observation at ingest (destination prefix, per-lease gateway prefix, local bootstrap validated RouterInfo presence, expiry and remaining seconds, aggregate counts), destination-prefix attribution on admitted trial sends and gateway-probe samples, and the reply-wait corrective that counts a dispatched SYN-ACK report as a new same-destination post-acceptance SYN-ACK without double-counting the page-task stage path. Window 630 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded three LeaseSet2 gateway summaries and nine per-lease rows (own lease gateway `de8e5689` locally present; all eight remote lease gateways `router_info_present=false`), 57/57 destination-attributed trial sends over `ntcp2`, eight destination-attributed probe samples, all eight gateway probes `gateway_router_info_missing`, the `notbob` page retrieved (`http_status=200`, `body_bytes=173744`, `entries=322`), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, `echo_reply_deadline_elapsed=1`, 61 `ecies_authentication` rejections, and oracle `no_ntcp2_link_router_info_missing` with `oracle_positive=false`; clean shutdown with `integration_store_count=317`, identity unchanged and ports free. Test-only floor alignment: the dependency-posture name allowlist and Cargo manifest/lock digest guards (with predecessor digest pins) were aligned to the already-locked ADR 0054 dependencies, with no dependency change. RouterInfo acquisition/validation for the eight sampled gateway prefixes, the `i2p-projekt` SYN-timeout measurement, the own-inbound echo observation and the (b) peer-termination seam remain separate owners. No advertisement, dependency, crypto, config or wire change. **Advertises nothing.** |
+| 628 | passed | `passed-resolve-lease-gateway-routerinfos` | `plans/implementation/network-participation/628-resolve-lease-gateway-routerinfos-before-gateway-probing.md` | `plans/closure/network-participation/628-status.md` | Capability (bounded on-demand lease-gateway RouterInfo acquisition and probe progression) plus one bounded public measurement, passed. Plan 627's named next owner: wires the existing shared `NetDbDiscoverySpine` into the trial destination runner; at probe start for a missing sampled gateway, requests one bounded targeted resolution through `request_resolution` (one trial target outstanding at a time, refusal retries capped at three total calls in a fixed 12 s wait), holds the begun attempt in a bounded wait instead of immediate `RouterInfoMissing`; record arrival uses the existing admission/dial path, wait expiry keeps `RouterInfoMissing`, shutdown keeps `ProbeUnresolved`, `discovery: None` preserves existing behavior, lease expiry stays at delivery; `GatewayBoundaryCounts`, oracle, shared spine limits and Plan 625 checker/evidence and Plans 626/627 closures unchanged. Window 631 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded 6/6 sampled gateways requested and resolved (0 refused, 0 wait-expired), zero `gateway_router_info_missing` terminals, five NTCP2 links with accepted gateway-boundary delivery, one dial deadline (`a50b9427`), five probe reply waits unproven at their 180 s deadline (`probe_reply_proven=0`, two other-destination and three pre-delivery SYN-ACKs ignored), gateway oracle `no_inbound_syn_ack`, the `notbob` page retrieved (`http_status=200`, `body_bytes=24223`, `entries=45`), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, the own-inbound echo returned (`echo_inbound_received=1`), and return-path oracle `no-inbound-with-own-return-path-proven` with `oracle_positive=false`; clean shutdown with `integration_store_count=344`, identity unchanged and ports free. Next owners: gateway-boundary accepted-delivery return-path separation, the `i2p-projekt` SYN-timeout measurement, the own-inbound echo observation and the (b) peer-termination seam. No advertisement, dependency, crypto, config or wire change. **Advertises nothing.** |
+| 629 | passed | `passed-probe-gateway-boundary-from-syn-samples` | `plans/implementation/network-participation/629-probe-gateway-boundary-from-syn-samples.md` | `plans/closure/network-participation/629-status.md` | Capability (typed gateway-probe sample selection and evidence) plus one bounded public measurement, passed. Forward corrective for window 631's payload-kind confound: the probe sampled the first admitted trial send per gateway, but the reply wait proves only on a new same-destination post-acceptance SYN-ACK. Window 631's verified first send kinds per sampled gateway were `7e193d67` Syn, `25be7167` Syn, `a50b9427` Syn, `b95aca60` Data, `785bd762` Ack and `108e0092` Ack; 3 of 5 accepted deliveries carried Data/Ack. Captured only `OutboundPacketKind::Syn` samples (non-SYN sends return before slot, bound and duplicate bookkeeping), added `send_kind` to `GatewayProbeSample` and logged `send_kind=Syn`; kept `GatewayBoundaryCounts` (27 fields), the oracle, terminal-total invariant, bounds, first-per-gateway dedup, RouterInfo wait, reply waits and echo unchanged. Deterministic tests include a pre-fix failing test for non-SYN capture. Window 632 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded five `send_kind=Syn` samples (29 Ack and 1 Data produced none), three requested/resolved lookups (0 refused, 0 wait-expired), five links with accepted delivery, five unproven 180 s reply waits (four other-destination and one pre-delivery SYN-ACKs ignored), gateway oracle `no_inbound_syn_ack`, return-path oracle `inbound-rejected-ecies_authentication` with `oracle_positive=false` and 90 `ecies_authentication` rejections, the `notbob` page retrieved (HTTP 200, 180055 bytes, 334 entries), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, echo reply-deadline elapsed, and clean shutdown with `integration_store_count=551`, identity unchanged and ports free. Five remote lease-gateway prefixes were unsampled (three carried only Data/Ack). Next owners: probe reply attribution after SYN-only sampling, `i2p-projekt` SYN timeout, inbound `ecies_authentication` rejections, own-inbound echo observation and (b) termination seam. No advertisement, dependency, crypto, config or wire change; Plans 625-628 closures/evidence/checkers unchanged. **Advertises nothing.** |
+| 630 | passed | `passed-exact-probe-reply-attribution-and-fresh-syn-probe` | `plans/implementation/network-participation/630-exact-probe-reply-attribution-and-fresh-syn-probe.md` | `plans/closure/network-participation/630-status.md` | Capability (exact event-time probe reply attribution, fresh current SYN probe composition and local delivery-writer outcomes) plus one bounded public measurement, passed. Forward corrective for two window 632 confounds: the cumulative reply-wait baseline counted one notbob SYN-ACK once per concurrent wait (`probe_reply_other_destination_synack_ignored=4`, corrected forward-only in the closure to one event) and again pre-delivery, while all five probes replayed sampled `garlic_i2np_bytes` whose ECIES tag or new-session ephemeral could be consumed. Replaced cumulative baselines with an event-time bounded wait registry (at most one wait per event, matched/other_stream/unidentified partition summing to seen, stage/report pairing once, pre-delivery drained once, other-destination and arrivals/rejections counted once, active-wait cap refusal, oracle positive requires matched); added `StreamingManager::build_probe_syn_request` and a bounded SYN-ACK originator-id ring, routing pin accessors, delivery-time `compose_router_probe_syn` (current session form, headroom refusal, pin restore, selected-lease verification, typed refusal terminal without replay fallback) and exclusive delivery-writer accepted/refused/unobserved counters; kept `GatewayBoundaryCounts` (27 fields), gateway oracle, terminal invariant and bounds unchanged. Deterministic tests include four pre-fix failing attribution tests (28 passed/4 failed then 36/36). Window 633 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded seven SYN samples, four fresh compositions (three new-session, one existing-session), two `NoSessionHeadroom` refusals, one RouterInfo wait expiry, four accepted deliveries and writer-accepted unproven 180 s waits (partition 0/0/0, two other-destination and two pre-delivery ignored), nine same-destination inbound arrivals all rejected `ecies_authentication`, gateway oracle `no_inbound_syn_ack`, return-path oracle `inbound-rejected-ecies_authentication` with `oracle_positive=false` and 10 total garlic `ecies_authentication` rejections, the `notbob` page retrieved over `ntcp2` (HTTP 200, 74084 bytes, 137 entries), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, echo reply-deadline elapsed, and clean shutdown with `integration_store_count=727`, identity unchanged and ports free. Next owners: fresh-probe reachability and reply separation after delivery, `i2p-projekt` SYN timeout, inbound `ecies_authentication` rejections, echo observation and (b) termination seam. No advertisement, dependency, crypto, config or wire change; Plans 625–629 closures/evidence/checkers unchanged. **Advertises nothing.** |
+| 631 | passed | `passed-inbound-ecies-rejection-form-and-probe-headroom-expiry` | `plans/implementation/network-participation/631-inbound-ecies-rejection-form-and-probe-headroom-expiry.md` | `plans/closure/network-participation/631-status.md` | Capability (inbound ECIES authentication-failure form observability, stale pending-handshake expiry before probe headroom and shutdown garlic-discard accounting) plus one bounded public measurement, passed. Plan 630's named next owner for window 633's inbound `ecies_authentication` rejections and `NoSessionHeadroom` probe refusals: added structure-driven inbound ECIES authentication-failure form counters on `DestinationDispatcher` (`new-session-reply`, `existing-session`, `new-session-candidate`, incremented only on `AuthenticationFailed`) and `garlic_rejection_form` on the daemon dispatch report without changing `InboundDispatchError`, per-form garlic and probe-reply counters, per-wait accumulation and six sanitized snapshot/`counts_by_field` entries with the 19 rejection classes, oracle, bounds and `GatewayBoundaryCounts` (27 fields) unchanged; exposed `expire_pending_handshakes` and called it in `compose_router_probe_syn` before the one-slot headroom check (15 s window unchanged); drained shutdown-queued `probe_garlic` into `garlic_discarded_before_dispatch` once; fixed the outside-git driver's quoted form-label regexes. Deterministic tests include pre-fix failing headroom-expiry (`NoSessionHeadroom` at `T+16`) and shutdown-discard (0 then 2, idempotent) tests; post-fix focused suites 7/1/37/15/50, full daemon library 1245 passed/0 failed/3 ignored, workspace 324/324 test-result lines ok. Window 634 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded four SYN samples, four requested/resolved RouterInfo lookups on attempt 1 (0 refused, 0 wait-expired), three fresh `form="new-session"` compositions and 0 composition refusals/0 `NoSessionHeadroom`, three accepted deliveries with writer-accepted unproven 180 s reply waits (partition 0/0/0, two other-destination SYN-ACKs ignored, zero same-destination arrivals during the waits), 96 garlic dispatch reports (88 authenticated, 8 rejected) plus 14 queue-full plus 8 shutdown-discarded closing exactly at 118 recovered, all 8 `ecies_authentication` rejections classified `new-session-candidate` (other 18 classes 0, 0 during probe waits), gateway oracle `no_inbound_syn_ack`, return-path oracle `own-gateway-control-unproven-with-trial-return` with `oracle_positive=false`, the `notbob` page retrieved over `ntcp2` (HTTP 200, 156499 bytes, 290 entries), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, echo reply-deadline elapsed, and clean shutdown with `integration_store_count=761`, identity unchanged and ports free. Next owners: inbound `new-session-candidate` `ecies_authentication` rejections, fresh-probe reachability and reply separation after delivery, `i2p-projekt` SYN timeout, echo observation and (b) termination seam. No advertisement, dependency, crypto, config or wire change; Plans 625–630 closures/evidence/checkers unchanged. **Advertises nothing.** |
+| 632 | passed | `passed-inbound-ecies-rejection-tag-provenance` | `plans/implementation/network-participation/632-inbound-ecies-rejection-tag-provenance.md` | `plans/closure/network-participation/632-status.md` | Diagnostic observability and bounded tag-provenance history plus one bounded public measurement, passed. Plan 631's forward diagnostic step for window 634's first open fact: added a bounded in-memory 512-entry tag-removal history and read-only `InboundTagProvenance` query on `EciesSessionManager` with nine fixed local-state labels, provenance capture before mutation, `InboundAuthenticationFailureProvenanceCounts` on `DestinationDispatcher` incremented only on `AuthenticationFailed`, `garlic_rejection_provenance` on `RouterInboundDispatchReport`, trial dispatch destination prefix plus label, and garlic/probe-reply provenance counters with 18 sanitized snapshot/`counts_by_field` entries; classification, acceptance, tag consumption, 15 s timeout, headroom, retry, resync, crypto, wire, config, 19 rejection classes, form counters, `GatewayBoundaryCounts` (27 fields), oracles, bounds and echo unchanged. Deterministic tests cover every label, history capacity 1/exact/max+1, read-only query, non-auth isolation, candidate discriminator, report propagation and return-path accumulation; focused suites 9/3/38/16/50, full daemon library 1247 passed/0 failed/3 ignored, workspace exit 0. Window 635 on unchanged identity `2ec1012d` and the unchanged committed trial file recorded five SYN-only probe samples, four RouterInfo lookups requested (0 refused, 3 resolved, 1 wait-expired), four fresh `form="new-session"` compositions (0 refusals/0 `NoSessionHeadroom`), four accepted deliveries with writer-accepted unproven 180 s reply waits (0 matched, 1 same-destination other-stream SYN-ACK, 0 unidentified; gateway oracle `no_inbound_syn_ack`), 227 garlic dispatch reports (179 authenticated, 48 rejected) with all 48 `ecies_authentication` rejections `new-session-candidate` on destination `6e27989e` and provenance 1 `pending-reply-accepted` plus 47 `unmatched` (other seven labels 0; garlic and probe-reply provenance totals equal form and class totals), 17 queue-full plus 8 discarded before dispatch plus the one echo-absorbed recovered reply giving 253 recovered (`echo_inbound_received=1`), return-path oracle `inbound-rejected-ecies_authentication` with `oracle_positive=false`, the `notbob` page retrieved over `ntcp2` (HTTP 200, 251660 bytes, 467 entries), `i2p-projekt` deadline with `syn_ack_seen=false` and zero inbound arrivals, clean shutdown with `integration_store_count=431`, identity/trial/overlay unchanged and ports free. Next owners: inbound candidate-form authentication failure origin including the single `pending-reply-accepted` case, fresh-probe reachability and reply separation, `i2p-projekt` SYN timeout, echo observation and (b) termination seam. No advertisement, dependency, crypto, config or wire change; Plans 625–631 closures/evidence/checkers unchanged. **Advertises nothing.** |
 ### Predecessor and dependency plans owned elsewhere
 
 These are **not** owned by this roadmap; they are the hard dependencies its
@@ -666,6 +1409,86 @@ peer-eligibility receipt a live product); **Plan 504 is closed** (`passed-live-t
 participation qualification) remains registered blocked** on the authorized
 two-host topology, and Plan 494 is blocked on 493. The prior axis — Plans 477–480 and
 485–487 — is closed and is not reopened here.
+
+The 2026-12-12 audit of `197f59e4` registered two correctives on this line.
+Plan 593 passed: it makes the closed 588–591 records and the 589 evidence agree
+with the tree and the commands that produced them, with the tracked two-process
+driver, the §4.2 shutdown comparator, and `new_floodfills` equal to the distinct
+stored prefixes; the shutdown count already existed as `integration_store_count`,
+so no production field was added. Plan 594 passed, and it took the line's tree
+to a green workspace clippy floor and closed the `O` hole in the published
+`caps` authority, with one production behavior change that narrowed rather
+than widened. Plan 587 is blocked at not-integrating after its 2026-12-14 early integration stop (one outbound exploratory tunnel, zero lookups sent, gate never opened) and Plan 592 is blocked at exploration-slow, Plan 588
+remains blocked at `no-unsolicited-build`, and neither corrective changes a
+token outside its own row. The 2026-12-14 follow-up registration adds two
+correctives to Plan 592: Plan 596 installs the classed dual-transport NTCP2
+record with a named failing check and branch, and Plan 597 ends new transit
+build admission at graceful shutdown and labels the ingress tier; both passed.
+Plan 595 ran its one store-independent window and closed blocked at
+`integration-not-established` (loaded cache 77 below 500, first routing-table
+tick 25 below 40, inbound promotions 0 below 5); Plan 602 ran the next bounded
+gate, fixed the classed-publication start race, held cache 692, 8 tunnels, 423
+lookups, and table 54→76 but closed blocked at `integration-not-established`
+with 1 inbound promotion below 5 and 795 records at shutdown; Plan 603 held
+five of six facts on the now-802-record fresh store (6 tunnels, 387 lookups,
+table 55→75) but closed blocked at `integration-not-established` with 0
+inbound promotions below 5 and 908 records at shutdown. Plan 604 ran its
+fresh gate on 2026-12-17 and held all six facts (fresh baseline 529, 6
+exploratory tunnels, 524 lookups, routing table 47→74, 5 inbound NTCP2
+promotions), with classed install `class_letter=N reachable=false`, but the
+peer test never confirmed: Bob's Msg 4 named a Charlie absent from the
+validated store and there was no bounded lookup path, giving 0 outcomes, 18
+`no_charlie_record` refusals, 0 `R` installs and 0 forwarded cells; it closed
+blocked at `peer-test-not-confirmed`. Plan 611 ran its 2026-12-17 gate on
+the fresh 662-record store and held five of six facts (6 exploratory tunnels,
+294 lookups, routing table 47→66) with classed install `class_letter=N
+reachable=false`, but inbound promotions were 0 below 5 and its three deferred
+resolutions produced 0 outcomes, so it closed blocked at
+`integration-not-established` with 774 records at shutdown; Plan 612 ran its
+2026-12-18 gate on the fresh 774-record store and held five of six facts
+(6 exploratory tunnels, 479 lookups, routing table 51→79) with classed
+install `class_letter=N reachable=false`, and its send fix is observable
+(3 accepted Msg 6 sends, 0 `charlie_send` refusals, 0 send failures), but
+inbound NTCP2 promotions were 0 below 5 and still 0 outcomes and no `R`
+followed, so it closed blocked at `integration-not-established` with 887
+records at shutdown. Plan 613 ran on 2026-12-19 and closed blocked at
+`blocked-integration-not-established`: the stock-compatible three-party
+peer test landed and the exchange produced `DirectReachabilityConfirmed`
+and `confirmed_external_installed`, but the six-fact gate held only three
+facts (identity, 6 exploratory tunnels, 369 lookups) and failed the cache
+floor (0/77), the first routing-table tick (17) and inbound NTCP2
+promotions (0), so no `R` was earned. Plan 614 closed passed at
+`passed-publish-truthful-ssu2-capabilities-in-dual-transport-records` after
+Plan 618's passed closure (ADR 0053; truthful SSU2 capability publication
+with runtime-authored live `B`, live-only `C` and stock local qualifiers;
+no new live window). Plan 615
+passed deterministic/loopback direct exploratory DatabaseLookup and peer
+rotation (ADR 0052); Plan 616 passed deterministic/loopback bounded
+on-demand transit delivery and terminal telemetry; Plan 617 ran after
+Plan 615's closure and closed blocked at `blocked-page-not-retrieved`
+(the Plan 589 gate opened with 31 in-budget exploratory lookups, but no
+destination tunnel or indexer fetch opened; Plans 613, 614 and 616 are
+independent); Plan 618 closed passed on 2026-12-20 (public gate-only held
+all six facts, fresh stock confirmation and classed `N` `reachable=true`,
+565 records at shutdown); and Plan 619 closed blocked at
+`blocked-page-not-retrieved` (corrected destination build/delivery emitted
+its signed store over NTCP2 and both indexer lookups sent, 8 recovered
+`leaseset2` stores, 0 accepted streamable LeaseSet2; source-identified
+legacy-LeaseSet2/Ed25519-only validation owner, exact failing stage
+unlogged; Plans 613/614/616 independent of 617/619). Plan 620 closed
+passed at `passed-observable-leaseset2-validation-rejection-and-key-types`
+(one bounded public window opened the gate at 09:37:31Z and recorded five
+in-budget typed rejections — four DSA-SHA1 and one ECDSA-P256, all
+`stage="unsupported-signing-algorithm"` with two encryption keys and mask
+80 (X25519 + ML-KEM-768); 0 pages, clean shutdown at 09:50:44Z with 471
+records; the X25519 policy is satisfiable and the named successor is
+verification-only legacy signature verification).
+ADR 0050's `R` gate, the six-fact gate and the 30-minute budget are
+unchanged, and the live gate still waits on external peers. Plans 598–601 are
+registered parity work: public NAT
+hole-punching, IPv6 SSU2 independent interoperability, a public NTCP2-only
+peer, and classic long and variable tunnel-build records. None changes a status
+token or advertises anything.
 
 **The qualification gate is itself a plan-of-record.** Plan 495
 (`plans/closure/core-router-recovery/495-status.md`, `passed-peer-eligibility-gate-and-first-failure-owner`;

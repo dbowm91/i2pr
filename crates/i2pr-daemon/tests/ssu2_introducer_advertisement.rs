@@ -52,7 +52,7 @@ use i2pr_netdb::{
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress, RouterInfo};
 use i2pr_runtime::{
     CancellationToken, ChildFailurePolicy, ChildScope, IntroKey, Ssu2IdentityMaterial,
-    Ssu2PublicationForm, Ssu2PublicationMaterial,
+    Ssu2PublicationForm, Ssu2PublicationMaterial, Ssu2PublicationUnavailable,
 };
 use i2pr_transport::PeerId;
 use rand_core::{OsRng, TryRngCore};
@@ -80,6 +80,12 @@ const PUBLISH_ENABLED: &str = "schema_version = 1\n[router]\ndata_dir = \"./stat
 /// The router's own posture, with the introducer role **on**: it serves the
 /// role and therefore advertises it.
 const ROLE_ENABLED: &str = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nadvertise = true\nintroducer_service = true\n";
+
+/// Peer test live with publication, without the introducer role.
+const PEER_TEST_PUBLISH_ENABLED: &str = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nadvertise = true\npeer_test = true\n";
+
+/// Both truthful capability letters live with publication.
+const PEER_TEST_ROLE_ENABLED: &str = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nadvertise = true\npeer_test = true\nintroducer_service = true\n";
 
 /// The peer's own posture: it is willing to **be** an introducer, so it
 /// answers a relay-tag request.
@@ -485,6 +491,52 @@ async fn the_published_capability_carries_the_role_letter_only_while_the_role_is
 }
 
 #[tokio::test]
+async fn the_published_capability_adds_b_only_while_peer_test_is_live() {
+    let without = Fixture::start(&daemon_ssu2_config(PUBLISH_ENABLED), make_router_keys()).await;
+    assert_eq!(
+        without
+            .handle
+            .service()
+            .advertised_capabilities()
+            .expect("capability")
+            .as_str(),
+        "4",
+        "peer_test defaults off, so B must be withheld"
+    );
+    without.shutdown().await;
+
+    let peer_test = Fixture::start(
+        &daemon_ssu2_config(PEER_TEST_PUBLISH_ENABLED),
+        make_router_keys(),
+    )
+    .await;
+    let caps = peer_test
+        .handle
+        .service()
+        .advertised_capabilities()
+        .expect("capability");
+    assert_eq!(caps.as_str(), "4B");
+    assert!(caps.supports_peer_test());
+    assert!(!caps.supports_relay());
+    peer_test.shutdown().await;
+
+    let both = Fixture::start(
+        &daemon_ssu2_config(PEER_TEST_ROLE_ENABLED),
+        make_router_keys(),
+    )
+    .await;
+    let caps = both
+        .handle
+        .service()
+        .advertised_capabilities()
+        .expect("capability");
+    assert_eq!(caps.as_str(), "4BC");
+    assert!(caps.supports_peer_test());
+    assert!(caps.supports_relay());
+    both.shutdown().await;
+}
+
+#[tokio::test]
 async fn the_introducer_only_form_never_carries_the_role_letter() {
     // This router has the role **live** and it holds an introducer, so the
     // introducer-only form is the form it would publish. The form publishes
@@ -568,6 +620,53 @@ fn plain_address(now: u64) -> RouterAddress {
     .expect("address")
 }
 
+/// A direct or role-bearing address with an optional capability string.
+fn address_with_optional_caps(now: u64, caps: Option<&str>) -> RouterAddress {
+    let mut entries = vec![
+        ("host".to_string(), "127.0.0.1".to_string()),
+        ("i".to_string(), i2p_b64_encode(&[9_u8; 32])),
+        ("mtu".to_string(), "1280".to_string()),
+        ("port".to_string(), "12345".to_string()),
+        ("s".to_string(), i2p_b64_encode(&[7_u8; 32])),
+        ("v".to_string(), "2".to_string()),
+    ];
+    if let Some(caps) = caps {
+        entries.push(("caps".to_string(), caps.to_string()));
+    }
+    entries.sort();
+    RouterAddress::new(
+        10,
+        Date::from_millis(now),
+        "SSU2".to_string(),
+        Mapping::from_entries(entries).expect("options"),
+    )
+    .expect("address")
+}
+
+/// An introducer-only address with an optional capability string.
+fn introducer_with_optional_caps(now: u64, caps: Option<&str>) -> RouterAddress {
+    let mut entries = vec![
+        ("i".to_string(), i2p_b64_encode(&[9_u8; 32])),
+        ("iexp0".to_string(), "1800000000".to_string()),
+        ("ih0".to_string(), i2p_b64_encode(&[5_u8; 32])),
+        ("itag0".to_string(), "12345".to_string()),
+        ("mtu".to_string(), "1280".to_string()),
+        ("s".to_string(), i2p_b64_encode(&[7_u8; 32])),
+        ("v".to_string(), "2".to_string()),
+    ];
+    if let Some(caps) = caps {
+        entries.push(("caps".to_string(), caps.to_string()));
+    }
+    entries.sort();
+    RouterAddress::new(
+        10,
+        Date::from_millis(now),
+        "SSU2".to_string(),
+        Mapping::from_entries(entries).expect("options"),
+    )
+    .expect("address")
+}
+
 /// The introducer-only address.
 fn introducer_address(now: u64) -> RouterAddress {
     let mut entries = vec![
@@ -626,30 +725,161 @@ fn the_netdb_third_rule_is_exact() {
         "the third rule must refuse the introducer-only address"
     );
 
-    // Every other capability string is refused: the rule is exact.
-    for caps in ["BC", "4CB", "46C", "C", "4", "6", "4C6", ""] {
-        let mut entries = vec![
-            ("caps".to_string(), caps.to_string()),
-            ("host".to_string(), "127.0.0.1".to_string()),
-            ("i".to_string(), i2p_b64_encode(&[9_u8; 32])),
-            ("mtu".to_string(), "1280".to_string()),
-            ("port".to_string(), "12345".to_string()),
-            ("s".to_string(), i2p_b64_encode(&[7_u8; 32])),
-            ("v".to_string(), "2".to_string()),
-        ];
-        entries.sort();
-        let address = RouterAddress::new(
-            10,
-            Date::from_millis(now),
-            "SSU2".to_string(),
-            Mapping::from_entries(entries).expect("options"),
-        )
-        .expect("address");
+    // The stock alphabet is accepted in any unique order and the
+    // family digit is optional when the host defines the family, while the
+    // three local forms stay exclusive and the third rule stays C-only.
+    for caps in [
+        Some("C"),
+        Some("BC"),
+        Some("CB"),
+        Some("4C"),
+        Some("C4"),
+        Some("4BC"),
+        Some("4CB"),
+        Some("B4C"),
+        Some("46C"),
+        Some("C46"),
+        Some("4C6"),
+        Some("6CB4"),
+    ] {
+        let address = address_with_optional_caps(now, caps);
+        assert!(
+            is_qualified_ssu2_relay_role_address(&address),
+            "the third rule must accept the stock role caps {caps:?}"
+        );
+        assert!(
+            !is_qualified_ssu2_address(&address),
+            "the direct rule must refuse the role caps {caps:?}"
+        );
+        assert!(
+            !is_qualified_ssu2_introducer_address(&address),
+            "the introducer rule must refuse the role caps {caps:?}"
+        );
+    }
+    for caps in [
+        None,
+        Some(""),
+        Some("4"),
+        Some("6"),
+        Some("B"),
+        Some("4B"),
+        Some("6C"),
+        Some("6BC"),
+        Some("C6"),
+        Some("6CB"),
+        Some("CC"),
+        Some("4C4"),
+        Some("BCB"),
+        Some("4CB4"),
+        Some("46BC4"),
+        Some("4CR"),
+        Some("4Cf"),
+        Some("fC"),
+        Some("4N"),
+        Some("4O"),
+        Some("4R"),
+        Some("46fC"),
+    ] {
+        let address = address_with_optional_caps(now, caps);
         assert!(
             !is_qualified_ssu2_relay_role_address(&address),
             "the third rule must refuse the capability string {caps:?}"
         );
     }
+
+    // Direct form: optional family and optional B, never C, and an absent
+    // caps option is the stock direct shape.
+    for caps in [
+        None,
+        Some("4"),
+        Some("B"),
+        Some("4B"),
+        Some("B4"),
+        Some("46"),
+        Some("B46"),
+    ] {
+        let address = address_with_optional_caps(now, caps);
+        assert!(
+            is_qualified_ssu2_address(&address),
+            "the direct rule must accept the stock direct caps {caps:?}"
+        );
+        assert!(
+            !is_qualified_ssu2_relay_role_address(&address),
+            "the direct caps {caps:?} must stay out of the role rule"
+        );
+    }
+    for caps in [
+        Some(""),
+        Some("6"),
+        Some("6B"),
+        Some("BC"),
+        Some("C"),
+        Some("4C"),
+        Some("4R"),
+        Some("4f"),
+        Some("4N"),
+        Some("4O"),
+        Some("44"),
+        Some("B4B"),
+    ] {
+        let address = address_with_optional_caps(now, caps);
+        assert!(
+            !is_qualified_ssu2_address(&address),
+            "the direct rule must refuse the capability string {caps:?}"
+        );
+    }
+
+    // Introducer-only form: hostless, family digit required, optional B,
+    // never C.
+    for caps in [
+        Some("4"),
+        Some("6"),
+        Some("46"),
+        Some("64"),
+        Some("B4"),
+        Some("B6"),
+        Some("4B"),
+        Some("6B"),
+        Some("B46"),
+    ] {
+        let address = introducer_with_optional_caps(now, caps);
+        assert!(
+            is_qualified_ssu2_introducer_address(&address),
+            "the introducer rule must accept the stock introducer caps {caps:?}"
+        );
+        assert!(
+            !is_qualified_ssu2_address(&address),
+            "the introducer caps {caps:?} must stay out of the direct rule"
+        );
+        assert!(
+            !is_qualified_ssu2_relay_role_address(&address),
+            "the introducer caps {caps:?} must stay out of the role rule"
+        );
+    }
+    for caps in [
+        None,
+        Some(""),
+        Some("B"),
+        Some("C"),
+        Some("BC"),
+        Some("4C"),
+        Some("4BC"),
+        Some("44"),
+        Some("4X"),
+        Some("4f"),
+        Some("R4"),
+        Some("N4"),
+    ] {
+        let address = introducer_with_optional_caps(now, caps);
+        assert!(
+            !is_qualified_ssu2_introducer_address(&address),
+            "the introducer rule must refuse the capability string {caps:?}"
+        );
+    }
+    assert!(
+        !is_qualified_ssu2_introducer_address(&plain_address(now)),
+        "a host/port direct address must stay out of the introducer rule"
+    );
 }
 
 #[test]
@@ -860,24 +1090,88 @@ async fn the_role_rule_s_refusal_is_counted_under_its_own_reason() {
 async fn the_install_gate_refuses_a_stale_role_letter() {
     let a = Fixture::start(&daemon_ssu2_config(PUBLISH_ENABLED), make_router_keys()).await;
     let now = wall_ms();
-    let stale = a.record_with_caps(Some("4C"), now);
+    let stale_role = a.record_with_caps(Some("4C"), now);
 
     // The role is **not** live, so the record's claim cannot be honoured
-    // and the gate refuses it outright.
-    assert!(
+    // and the gate refuses it outright with its typed reason and counter.
+    assert_eq!(
         a.handle
             .service()
-            .install_local_router_info(stale.clone(), now)
-            .is_err(),
+            .install_local_router_info(stale_role.clone(), now),
+        Err(Ssu2PublicationUnavailable::StaleIntroducerRole),
         "a role-bearing record must be refused while the role is not live"
     );
+    let snapshot = a.handle.service().snapshot();
+    assert_eq!(snapshot.install_refused_stale_introducer_role, 1);
+    assert_eq!(snapshot.install_refused_stale_peer_test, 0);
     let installed = a
         .handle
         .service()
         .installed_local_router_info()
         .expect("the seeded record");
-    assert_ne!(installed, stale, "the refused record must not be installed");
+    assert_ne!(
+        installed, stale_role,
+        "the refused record must not be installed"
+    );
 
+    let stale_peer_test = a.record_with_caps(Some("4B"), now);
+    assert_eq!(
+        a.handle
+            .service()
+            .install_local_router_info(stale_peer_test.clone(), now),
+        Err(Ssu2PublicationUnavailable::StalePeerTestCapability),
+        "a peer-test-bearing record must be refused without live eligibility"
+    );
+    let snapshot = a.handle.service().snapshot();
+    assert_eq!(snapshot.install_refused_stale_introducer_role, 1);
+    assert_eq!(snapshot.install_refused_stale_peer_test, 1);
+    let installed = a
+        .handle
+        .service()
+        .installed_local_router_info()
+        .expect("the seeded record");
+    assert_ne!(
+        installed, stale_peer_test,
+        "the stale peer-test record must not be installed"
+    );
+
+    a.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_install_gate_accepts_b_only_while_peer_test_is_live() {
+    let a = Fixture::start(
+        &daemon_ssu2_config(PEER_TEST_PUBLISH_ENABLED),
+        make_router_keys(),
+    )
+    .await;
+    let now = wall_ms();
+    let live_peer_test = a.record_with_caps(Some("4B"), now);
+    assert_eq!(
+        a.handle
+            .service()
+            .install_local_router_info(live_peer_test.clone(), now),
+        Ok(()),
+        "a live peer-test record installs"
+    );
+    assert_eq!(
+        a.handle
+            .service()
+            .installed_local_router_info()
+            .expect("installed"),
+        live_peer_test
+    );
+    let role_claim = a.record_with_caps(Some("4BC"), now);
+    assert_eq!(
+        a.handle
+            .service()
+            .install_local_router_info(role_claim, now),
+        Err(Ssu2PublicationUnavailable::StaleIntroducerRole),
+        "B never earns C"
+    );
+    let snapshot = a.handle.service().snapshot();
+    assert_eq!(snapshot.install_refused_stale_introducer_role, 1);
+    assert_eq!(snapshot.install_refused_stale_peer_test, 0);
     a.shutdown().await;
 }
 

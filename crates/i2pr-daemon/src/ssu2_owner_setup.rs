@@ -284,6 +284,7 @@ pub(crate) async fn build_normal_ssu2_owner(
                     service_id,
                     data_dir: data_dir.clone(),
                     bootstrap: live_bootstrap.clone(),
+                    discovery: discovery.clone(),
                     peer_profiles: Some(peer_profiles.clone()),
                     reconcile_period_ms,
                     exploratory_builds,
@@ -294,6 +295,12 @@ pub(crate) async fn build_normal_ssu2_owner(
                     addressbook: addressbook.shared(),
                     addressbook_manager: Arc::clone(addressbook),
                     indexer_subscriptions: addressbook.startup_subscriptions(),
+                    gateway_boundary: std::sync::Arc::new(
+                        crate::gateway_boundary::GatewayBoundaryCounters::new(),
+                    ),
+                    return_path: std::sync::Arc::new(
+                        crate::return_path_boundary::ReturnPathBoundaryCounters::new(),
+                    ),
                 },
             ) {
                 Ok(runner) => Some(std::sync::Arc::new(tokio::sync::Mutex::new(runner))),

@@ -2,6 +2,11 @@
 //!
 //! This module owns only local lifecycle phase/timing information. It carries no
 //! peer, Destination, address, or tunnel identifiers.
+//!
+//! The shared `admit_new_sessions` flag is cleared on both `request_graceful`
+//! and `request_hard`. Consumers that admit new work — not only the dialing
+//! tasks — read it so a graceful shutdown stops new admission at the signal
+//! while established work drains by the existing retirement semantics.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -132,6 +137,9 @@ impl ServiceLifecycleController {
         );
     }
 
+    /// Requests graceful shutdown: clears the shared admission flag first
+    /// (new dials and transit builds stop at the signal), then publishes the
+    /// graceful command without cancelling already established work.
     pub(crate) fn request_graceful(&self) {
         self.admit_new_sessions.store(false, Ordering::Release);
         if *self.command.borrow() == LifecycleCommand::Running {

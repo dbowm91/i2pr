@@ -90,7 +90,9 @@ fn encoded_new_session(outbound: &i2pr_client::EciesOutboundMessage) -> Vec<u8> 
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode ns"),
         i2pr_client::EciesOutboundMessage::Existing(_)
-        | i2pr_client::EciesOutboundMessage::NewSessionReply(_) => {
+        | i2pr_client::EciesOutboundMessage::NewSessionReply(_)
+        | i2pr_client::EciesOutboundMessage::HybridNewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSessionReply(_) => {
             panic!("expected a fresh bound New Session")
         }
     }
@@ -102,6 +104,8 @@ fn encoded_existing(outbound: &i2pr_client::EciesOutboundMessage) -> Vec<u8> {
             .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
             .expect("encode es"),
         i2pr_client::EciesOutboundMessage::NewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSession { .. }
+        | i2pr_client::EciesOutboundMessage::HybridNewSessionReply(_)
         | i2pr_client::EciesOutboundMessage::NewSessionReply(_) => {
             panic!("expected an Existing Session message")
         }
@@ -146,6 +150,8 @@ fn established_pair(
         .expect("seal reply");
     let reply_bytes = reply
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("encode nsr");
 
@@ -220,6 +226,8 @@ fn plan_126_full_manager_lifecycle_bidirectional_exact_once() {
     assert_eq!(bob_manager.established_sessions(), 1);
     let reply_bytes = reply_outbound
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("encode nsr");
 
@@ -380,6 +388,8 @@ fn plan_126_new_session_reply_after_acceptance_is_rejected() {
         .expect("seal reply");
     let reply_bytes = reply
         .message
+        .as_ref()
+        .expect("classical reply")
         .encode_to_vec(MAX_I2NP_PAYLOAD_SIZE)
         .expect("enc");
 
@@ -501,6 +511,66 @@ fn plan_126_pending_capacity_is_typed() {
         exhausted.unwrap_err(),
         EciesSessionError::PendingHandshakeCapacity { maximum: 2 }
     );
+}
+
+/// A silent remote does not fill the bounded pending table: a
+/// retransmitted SYN past the establish timeout drops the stale
+/// pending handshake and allocates a fresh one.
+#[test]
+fn plan_126_pending_handshake_expires_at_establish_timeout() {
+    let mut rng = ChaCha8Rng::seed_from_u64(0x126_009);
+    let alice = identity_with_static(0xAE);
+    let remote = identity_with_static(0xBE);
+    let config = EciesSessionConfig::try_new(8, 1, 4, 600).expect("config");
+    let mut manager = EciesSessionManager::new(config);
+
+    let first = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x10),
+            NOW_SECONDS,
+            &mut rng,
+        )
+        .expect("first handshake");
+    encoded_new_session(&first);
+    assert_eq!(manager.pending_handshake_count(), 1);
+
+    // Exactly at the establish timeout the pending window is still
+    // live, so the capacity ceiling still applies.
+    let exhausted = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x11),
+            NOW_SECONDS + 15,
+            &mut rng,
+        )
+        .unwrap_err();
+    assert_eq!(
+        exhausted,
+        EciesSessionError::PendingHandshakeCapacity { maximum: 1 }
+    );
+
+    // One second later the stale pending handshake expires and the
+    // retransmission allocates a fresh one.
+    let retransmitted = manager
+        .encrypt_to_remote(
+            alice.id,
+            &alice.secret,
+            &remote.public,
+            &remote.public,
+            &payload_for(0x12),
+            NOW_SECONDS + 16,
+            &mut rng,
+        )
+        .expect("fresh handshake after the establish timeout");
+    encoded_new_session(&retransmitted);
+    assert_eq!(manager.pending_handshake_count(), 1);
 }
 
 /// Idle expiry drops stale sessions and pendings; a subsequent

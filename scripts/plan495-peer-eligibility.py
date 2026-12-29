@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import ipaddress
 import json
 import re
 import sys
@@ -232,6 +233,58 @@ def caps_contain(caps: object, letter: str) -> bool | None:
     return letter in caps
 
 
+#: The stock SSU2 address capability alphabet (Java 2.13.0
+#: UDPAddress.java:41-43, i2pd 2.61.0 RouterInfo.cpp:561-584): known flags in
+#: any unique order.
+STOCK_SSU2_CAPS = frozenset("46BC")
+
+
+def parse_address_caps(value: object) -> frozenset[str] | None:
+    """Strictly parse a stock SSU2 address caps string.
+
+    Returns the capability set for unique known letters in any order, or
+    ``None`` for a non-string, an explicit empty value, duplicate known
+    letters or an unknown letter (including ``f``, ``R`` and class
+    letters). Remote stock parsing tolerates unknown bytes; Plan 495
+    deliberately refuses a malformed local profile rather than letting it look
+    satisfied.
+    """
+    if not isinstance(value, str):
+        return None
+    if not value or len(value) > len(STOCK_SSU2_CAPS):
+        return None
+    if any(letter not in STOCK_SSU2_CAPS for letter in value):
+        return None
+    if len(set(value)) != len(value):
+        return None
+    return frozenset(value)
+
+
+def parsed_address_caps(row: dict) -> tuple[frozenset[str], str | None] | None:
+    """Parse a profile address row's caps and resolve its family.
+
+    The host/port endpoint's IP family is authoritative; family digits are
+    optional for stock ``B``/``C``/``BC`` shapes. When family digits
+    are present, at least one must cover the parseable host family. Returns
+    ``None`` for malformed caps or a family/host mismatch.
+    """
+    caps = parse_address_caps(row.get("address_caps"))
+    if caps is None:
+        return None
+    host_family: str | None = None
+    host = row.get("host")
+    if isinstance(host, str):
+        try:
+            host_family = "4" if ipaddress.ip_address(host).version == 4 else "6"
+        except ValueError:
+            host_family = None
+    digit_families = frozenset(letter for letter in caps if letter in ("4", "6"))
+    if host_family is not None and digit_families and host_family not in digit_families:
+        return None
+    family = "4" if "4" in digit_families else "6" if "6" in digit_families else host_family
+    return caps, family
+
+
 # ---------------------------------------------------------------------------
 # The predicate catalogue.
 #
@@ -416,7 +469,10 @@ def _i2pd_reachable_from_peer(ctx: Context) -> str:
     """A published address whose transport the peer supports.
 
     ``IsReachableFrom`` is a transport-set intersection; an introducer-only
-    address is reachable but not published, and i2pd will not dial it.
+    address is reachable but not published, and i2pd will not dial it. Stock
+    SSU2 address caps are parsed strictly in any unique order; malformed,
+    duplicate or unknown-letter caps and family/host mismatches are refused as
+    ``unsatisfied`` rather than allowed to look reachable.
     """
     supported = ctx.peer.get("supported_transports")
     if not isinstance(supported, list):
@@ -432,8 +488,12 @@ def _i2pd_reachable_from_peer(ctx: Context) -> str:
             return UNKNOWN
         if not isinstance(address_caps, str):
             return UNKNOWN
-        # 'C' marks an introducer-only address: reachable, but never dialled.
-        if "C" in address_caps:
+        parsed = parsed_address_caps(row)
+        if parsed is None:
+            return UNSATISFIED
+        caps, _ = parsed
+        # 'C' marks an introducer/relay address: reachable, but never dialled.
+        if "C" in caps:
             continue
         return SATISFIED
     return UNSATISFIED
@@ -452,7 +512,9 @@ def _i2pd_floodfill_eligible(ctx: Context) -> str:
     ``RouterInfo::IsEligibleFloodfill`` requires the version floor, a
     published (or reachable-then-published) IPv4 address and a non-DSA
     signing key. Below the floor the peer never files us as a floodfill,
-    so an exploratory request can never target us.
+    so an exploratory request can never target us. Stock SSU2 address caps
+    are parsed strictly in any unique order; a family-optional address takes
+    its family from the row's host, and malformed caps are refused.
     """
     number = i2pd_version_number(ctx.profile.get("router_version"))
     floor = i2pd_version_number(ctx.peer.get("min_floodfill_version"))
@@ -477,12 +539,18 @@ def _i2pd_floodfill_eligible(ctx: Context) -> str:
         address_caps = row.get("address_caps")
         if not isinstance(address_caps, str):
             return UNKNOWN
-        if "C" in address_caps:
+        parsed = parsed_address_caps(row)
+        if parsed is None:
+            return UNSATISFIED
+        caps, family = parsed
+        if "C" in caps:
             continue
-        if "4" in address_caps:
+        if family is None:
+            return UNKNOWN
+        if family == "4":
             reachable_v4 = True
             published_v4 = True
-        if "6" in address_caps:
+        else:
             published_v6 = True
     if published_v4 or (reachable_v4 and published_v6):
         return SATISFIED
@@ -494,7 +562,10 @@ def _i2pd_peer_test_cap(ctx: Context) -> str:
 
     i2pd strips the ``eSSUTesting`` address cap from a RouterInfo whose
     version is below ``NETDB_MIN_PEER_TEST_VERSION``, so a profile below
-    that floor can never be picked for a peer-test session.
+    that floor can never be picked for a peer-test session. Stock
+    ``B``/``BC``/``B4``/``B6`` and i2pr ``4B``/``6B``/``4BC``/``6BC``
+    shapes are parsed strictly in any unique order; B-less (including
+    ``C``-only) and malformed caps are unsatisfied.
     """
     number = i2pd_version_number(ctx.profile.get("router_version"))
     floor = i2pd_version_number(ctx.peer.get("min_peer_test_version"))
@@ -506,7 +577,11 @@ def _i2pd_peer_test_cap(ctx: Context) -> str:
     address_caps = address.get("address_caps")
     if not isinstance(address_caps, str):
         return UNKNOWN
-    if "B" not in address_caps:
+    parsed = parsed_address_caps(address)
+    if parsed is None:
+        return UNSATISFIED
+    caps, _ = parsed
+    if "B" not in caps:
         return UNSATISFIED
     if number < floor:
         # i2pd strips the cap before the peer ever sees it.
@@ -1474,6 +1549,164 @@ def run_self_test() -> int:
             verdict["outcome_class"] != "pass",
             f"negative-case-reported-pass:{identifier}",
         )
+
+    # -- Plan 614: stock SSU2 address caps and truthful combinations -------
+    def caps_states(
+        address_caps: object, host: str = "192.168.44.10"
+    ) -> dict[str, str]:
+        profile = _profile(
+            published_addresses=[
+                {
+                    "transport": "SSU2",
+                    "version": 2,
+                    "host": host,
+                    "port": 19001,
+                    "address_caps": address_caps,
+                }
+            ]
+        )
+        report = evaluate(profile, _peer())
+        return {row["id"]: row["state"] for row in report["predicates"]}
+
+    # Stock B/C/BC/B4/B6 and i2pr 4B/6B/4BC/6BC satisfy the peer-test cap
+    # whenever B is present and the unchanged 0.9.62 floor is met, in any
+    # unique order.
+    for caps, host in (
+        ("B", "192.168.44.10"),
+        ("BC", "192.168.44.10"),
+        ("B4", "192.168.44.10"),
+        ("4B", "192.168.44.10"),
+        ("4BC", "192.168.44.10"),
+        ("CB4", "192.168.44.10"),
+        ("C4B", "192.168.44.10"),
+        ("B6", "2001:db8::10"),
+        ("6B", "2001:db8::10"),
+        ("6BC", "2001:db8::10"),
+        ("CB6", "2001:db8::10"),
+        ("BC6", "2001:db8::10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-peer-test-cap") == SATISFIED,
+            f"plan614-peer-test-not-satisfied:{caps}:{states.get('i2pd-peer-test-cap')}",
+        )
+
+    # B-less addresses, including C-only and family-only, stay unsatisfied.
+    for caps, host in (
+        ("C", "192.168.44.10"),
+        ("4", "192.168.44.10"),
+        ("6", "2001:db8::10"),
+        ("46", "192.168.44.10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-peer-test-cap") == UNSATISFIED,
+            f"plan614-peer-test-should-be-unsatisfied:{caps}:{states.get('i2pd-peer-test-cap')}",
+        )
+
+    # Below the unchanged 0.9.62 peer-test floor B is stripped.
+    report = evaluate(
+        _profile(
+            router_version="0.9.61",
+            published_addresses=[
+                {
+                    "transport": "SSU2",
+                    "version": 2,
+                    "host": "192.168.44.10",
+                    "port": 19001,
+                    "address_caps": "4B",
+                }
+            ],
+        ),
+        _peer(),
+    )
+    states = {row["id"]: row["state"] for row in report["predicates"]}
+    check(
+        states.get("i2pd-peer-test-cap") == UNSATISFIED,
+        f"plan614-peer-test-floor-changed:{states.get('i2pd-peer-test-cap')}",
+    )
+
+    # Reachability accepts valid non-C stock shapes in any order and skips
+    # every C-bearing (introducer/relay) address.
+    for caps, host in (
+        ("B", "192.168.44.10"),
+        ("B4", "192.168.44.10"),
+        ("4B", "192.168.44.10"),
+        ("4", "192.168.44.10"),
+        ("6", "2001:db8::10"),
+        ("46", "192.168.44.10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-reachable-from-peer") == SATISFIED,
+            f"plan614-reachability-not-satisfied:{caps}:{states.get('i2pd-reachable-from-peer')}",
+        )
+    for caps, host in (
+        ("C", "192.168.44.10"),
+        ("BC", "192.168.44.10"),
+        ("4C", "192.168.44.10"),
+        ("4BC", "192.168.44.10"),
+        ("CB4", "192.168.44.10"),
+        ("6BC", "2001:db8::10"),
+        ("46C", "192.168.44.10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-reachable-from-peer") == UNSATISFIED,
+            f"plan614-c-bearing-reachable:{caps}:{states.get('i2pd-reachable-from-peer')}",
+        )
+
+    # Floodfill accepts stock family-optional B on an IPv4 host and any
+    # unique family+optional order, and skips C-bearing rows.
+    for caps, host in (
+        ("B", "192.168.44.10"),
+        ("B4", "192.168.44.10"),
+        ("4B", "192.168.44.10"),
+        ("4", "192.168.44.10"),
+        ("46", "192.168.44.10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-floodfill-eligible") == SATISFIED,
+            f"plan614-floodfill-not-satisfied:{caps}:{states.get('i2pd-floodfill-eligible')}",
+        )
+    for caps, host in (
+        ("C", "192.168.44.10"),
+        ("BC", "192.168.44.10"),
+        ("4C", "192.168.44.10"),
+        ("4BC", "192.168.44.10"),
+        ("6", "2001:db8::10"),
+    ):
+        states = caps_states(caps, host)
+        check(
+            states.get("i2pd-floodfill-eligible") == UNSATISFIED,
+            f"plan614-floodfill-should-be-unsatisfied:{caps}:{states.get('i2pd-floodfill-eligible')}",
+        )
+
+    # A family digit that does not cover the host family is malformed locally.
+    states = caps_states("6B", "192.168.44.10")
+    for identifier in (
+        "i2pd-reachable-from-peer",
+        "i2pd-floodfill-eligible",
+        "i2pd-peer-test-cap",
+    ):
+        check(
+            states.get(identifier) == UNSATISFIED,
+            f"plan614-family-mismatch-not-refused:{identifier}:{states.get(identifier)}",
+        )
+
+    # Malformed, duplicate, empty and non-stock letters are refused.
+    for caps in ("", "BB", "4B4", "B6B", "4X", "4f", "4R", "4 ", "RN", "N"):
+        states = caps_states(caps)
+        for identifier in (
+            "i2pd-reachable-from-peer",
+            "i2pd-floodfill-eligible",
+            "i2pd-peer-test-cap",
+        ):
+            check(
+                states.get(identifier) == UNSATISFIED,
+                f"plan614-malformed-caps-not-refused:{caps}:{identifier}:{states.get(identifier)}",
+            )
 
     # -- an unknown predicate refuses a lane-ready verdict ------------------
     report = evaluate(_profile(signature_valid=None), _peer())

@@ -63,6 +63,43 @@ check_file() {
     grep -E -x 'floodfill_prefix=[0-9a-f]{8}' "${file}" | sort -u | wc -l | tr -d ' '
   )"
   [[ "${distinct_floodfills}" -ge 3 ]] || fail "floodfill prefixes must be distinct"
+  # The growth count is the number of distinct stored prefixes, so the
+  # count and the list are one fact rather than two.
+  [[ "${new_floodfills}" -eq "${distinct_floodfills}" ]] \
+    || fail "new_floodfills must equal the distinct floodfill_prefix count"
+
+  # The reload proof is the on-disk cache the first process left: the
+  # second process reloads at least what the first held at clean
+  # shutdown, and its own post-load count is at least its load count.
+  local first_shutdown
+  first_shutdown="$(grep -E -x 'first_shutdown_records=[0-9]+' "${file}" | head -n1 | cut -d= -f2)"
+  [[ -n "${first_shutdown}" ]] || fail "first_shutdown_records must be present"
+  local second_loaded
+  second_loaded="$(grep -E -x 'second_cache_loaded_records=[0-9]+' "${file}" | head -n1 | cut -d= -f2)"
+  [[ -n "${second_loaded}" ]] || fail "second_cache_loaded_records must be present"
+  [[ "${second_loaded}" -ge "${first_shutdown}" ]] \
+    || fail "the second cache load must be at least the first shutdown count"
+  local second_post_load
+  second_post_load="$(grep -E -x 'post_load_second=[0-9]+' "${file}" | head -n1 | cut -d= -f2)"
+  [[ -n "${second_post_load}" ]] || fail "post_load_second must be present"
+  [[ "${second_post_load}" -ge "${second_loaded}" ]] \
+    || fail "the second post-load count must be at least its cache-load count"
+
+  # The publication target is a different event on a different line. It
+  # may be recorded, and it is never one of the growth rows.
+  local target_lines
+  target_lines="$(count_matching_lines "${file}" 'publication_target=[0-9a-f]{8}')"
+  if [[ "${target_lines}" -gt 0 ]]; then
+    [[ "${target_lines}" -eq 1 ]] || fail "at most one publication_target line is allowed"
+    local target
+    target="$(grep -E -x 'publication_target=[0-9a-f]{8}' "${file}" | head -n1 | cut -d= -f2)"
+    if grep -F -x -q "floodfill_prefix=${target}" "${file}"; then
+      fail "the publication target must not be a floodfill_prefix row"
+    fi
+    if [[ "${new_floodfills}" -ne "${distinct_floodfills}" ]]; then
+      fail "the publication target was counted as growth"
+    fi
+  fi
 
   if grep -F -q -x 'starts=1' "${file}"; then
     fail "a single start must be rejected"
@@ -127,11 +164,36 @@ published_lan_host=0
 second_router=0
 shutdown=1
 baseline_excluded=1
+first_shutdown_records=185
+second_cache_loaded_records=185
+post_load_first=185
+post_load_second=187
+publication_target=29eb2e52
 floodfill_prefix=11111111
 floodfill_prefix=22222222
 floodfill_prefix=33333333
 EOF
   check_file "${dir}/pass.txt"
+
+  awk '$0 == "first_shutdown_records=185" { next } { print }' \
+    "${dir}/pass.txt" >"${dir}/no-shutdown-count-bad.txt"
+  must_reject "${dir}/no-shutdown-count-bad.txt" "a missing shutdown count must be rejected"
+
+  awk '$0 == "second_cache_loaded_records=185" { print "second_cache_loaded_records=184"; next } { print }' \
+    "${dir}/pass.txt" >"${dir}/short-reload-bad.txt"
+  must_reject "${dir}/short-reload-bad.txt" "a cache load below the shutdown count must be rejected"
+
+  awk '$0 == "post_load_second=187" { print "post_load_second=184"; next } { print }' \
+    "${dir}/pass.txt" >"${dir}/short-post-load-bad.txt"
+  must_reject "${dir}/short-post-load-bad.txt" "a post-load count below the cache load must be rejected"
+
+  awk '$0 == "new_floodfills=3" { print "new_floodfills=4"; next } { print }' \
+    "${dir}/pass.txt" >"${dir}/count-mismatch-bad.txt"
+  must_reject "${dir}/count-mismatch-bad.txt" "a count that differs from the rows must be rejected"
+
+  awk '$0 == "floodfill_prefix=33333333" { print "floodfill_prefix=29eb2e52"; next } { print }' \
+    "${dir}/pass.txt" >"${dir}/target-row-bad.txt"
+  must_reject "${dir}/target-row-bad.txt" "a publication target listed as a prefix must be rejected"
 
   awk '$0 == "starts=2" { print "starts=1"; next } { print }' \
     "${dir}/pass.txt" >"${dir}/single-start-bad.txt"
@@ -167,6 +229,10 @@ published_lan_host=0
 second_router=0
 shutdown=1
 baseline_excluded=1
+first_shutdown_records=185
+second_cache_loaded_records=185
+post_load_first=185
+post_load_second=187
 floodfill_prefix=11111111
 published_host=192.168.1.1
 floodfill_prefix=22222222

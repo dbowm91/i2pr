@@ -67,7 +67,10 @@ pub use bucket_set::{
     ROUTING_TABLE_PROJECTION_VERSION, RotationReport, RoutingTableProjectionError, TableCandidate,
     TableEntry, TableInsertOutcome,
 };
-pub use databaselookup::{DatabaseLookupBuildError, build_databaselookup};
+pub use databaselookup::{
+    DatabaseLookupBuildError, build_databaselookup, build_databaselookup_direct,
+    validate_direct_databaselookup,
+};
 pub use els2::{
     BlindedStorageKey, BlindingIdentity, BlindingSchedule, BlindingScheduleConfig, DailyBlinding,
     DecryptedEls2, ELS2_AUTH_CLIENT_LENGTH, ELS2_CREDENTIAL_PERSONALIZATION,
@@ -89,8 +92,9 @@ pub use els2_transcript::{
 };
 pub use floodfill_role::{
     FloodfillAdvertisementPermit, FloodfillEligibilitySnapshot, FloodfillRoleController,
-    FloodfillRoleEffect, FloodfillRoleState, LoopbackReachabilityProof, is_qualified_ssu2_address,
-    is_qualified_ssu2_introducer_address, is_qualified_ssu2_relay_role_address,
+    FloodfillRoleEffect, FloodfillRoleState, LoopbackReachabilityProof, PeerTestReachabilityProof,
+    is_qualified_ssu2_address, is_qualified_ssu2_introducer_address,
+    is_qualified_ssu2_relay_role_address,
 };
 pub use floodfill_service::{
     FloodfillAck, FloodfillIngress, FloodfillLookupEffect, FloodfillReplyIntent, FloodfillRole,
@@ -104,13 +108,15 @@ pub use lease_set::{
     ValidatedLeaseSet, ValidatedMetaLeaseSet,
 };
 pub use lease_set2::{
-    DestinationHash, LeaseSet2InsertOutcome, LeaseSet2Store, LeaseSet2StoreConfig,
-    LeaseSet2StoreStats, LeaseSet2ValidationContext, LeaseSet2ValidationError,
-    LeaseSet2ValidationPolicy, LeaseSetDisclosureBlock, ValidatedLeaseSet2,
+    DestinationHash, LeaseSet2InsertOutcome, LeaseSet2KeySummary, LeaseSet2Rejection,
+    LeaseSet2RejectionStage, LeaseSet2Store, LeaseSet2StoreConfig, LeaseSet2StoreStats,
+    LeaseSet2ValidationContext, LeaseSet2ValidationError, LeaseSet2ValidationPolicy,
+    LeaseSetDisclosureBlock, ValidatedLeaseSet2,
 };
 pub use local::{
     BandwidthClass, BandwidthClassError, CONTROLLED_NET_ID, CONTROLLED_ROUTER_VERSION,
     LocalRouterInfo, LocalRouterInfoBuilder, LocalRouterInfoError, controlled_router_options,
+    is_published_ntcp2_address,
 };
 pub use lookup_action::{
     DecompressionError, LOOKUP_EXCLUDED_PEER_BUDGET, LookupAction, LookupFinalState, LookupOutcome,
@@ -118,10 +124,11 @@ pub use lookup_action::{
     decompress_router_info,
 };
 pub use lookup_engine::{
-    CoalescedRouterInfoLookup, DeliveryOutcome, LookupDiagnostics, LookupEngineError, LookupResult,
-    MAX_PINNED_CANDIDATES, ResponseOutcome, RouterInfoLookup, StartOutcome, handle_database_store,
-    handle_database_store_lease_set2, handle_databasestore_message, handle_delivery_outcome,
-    handle_search_reply, handle_searchreply_message,
+    CoalescedRouterInfoLookup, DeliveryOutcome, LeaseSet2IngestOutcome, LookupDiagnostics,
+    LookupEngineError, LookupResult, MAX_PINNED_CANDIDATES, ResponseOutcome, RouterInfoLookup,
+    StartOutcome, handle_database_store, handle_database_store_lease_set2,
+    handle_database_store_lease_set2_observed, handle_databasestore_message,
+    handle_delivery_outcome, handle_search_reply, handle_searchreply_message,
 };
 
 pub use exploration::{
@@ -132,9 +139,9 @@ pub use exploration::{
     MIN_EXPLORATION_DEADLINE_MS,
 };
 pub use lookup_id::{
-    CoalescedTargets, LookupId, LookupKind, MAX_COALESCED_LOOKUPS, MAX_WAITERS_PER_LOOKUP,
-    ReplyPath, ReplyPathError, ReplyPathProvider, WaiterSet, router_hash_from_destination,
-    router_hash_from_proto_hash,
+    CoalescedTargets, DirectLookupMode, LookupId, LookupKind, MAX_COALESCED_LOOKUPS,
+    MAX_DIRECT_ELIGIBLE_PEERS, MAX_WAITERS_PER_LOOKUP, ReplyPath, ReplyPathError,
+    ReplyPathProvider, WaiterSet, router_hash_from_destination, router_hash_from_proto_hash,
 };
 pub use lookup_policy::{
     DEFAULT_MAX_CANDIDATES_CONSIDERED, DEFAULT_MAX_PEERS_PER_LOOKUP, DEFAULT_MAX_SUGGESTED_HASHES,

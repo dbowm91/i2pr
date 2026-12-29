@@ -115,13 +115,13 @@ pub use ssu2_runtime::{
     Ssu2DialTargetError, Ssu2EstablishedLink, Ssu2IdentityMaterial, Ssu2InboundBatch,
     Ssu2InboundHolePunch, Ssu2InboundI2np, Ssu2InboundPeerTest, Ssu2InboundRelay,
     Ssu2InboundRequesterEvent, Ssu2InboundTarget, Ssu2LimitKind, Ssu2LinkHandle,
-    Ssu2NetworkCondition, Ssu2PeerTestEvidenceError, Ssu2PeerTestMessages, Ssu2PeerTestVerdict,
-    Ssu2PublicationForm, Ssu2PublicationMaterial, Ssu2PublicationUnavailable, Ssu2RelayCounters,
-    Ssu2RelayEvent, Ssu2RelayQueueError, Ssu2RelayRequestState, Ssu2RelayTargetError,
-    Ssu2RuntimeConfig, Ssu2RuntimeConfigError, Ssu2RuntimeDeadlines, Ssu2RuntimeLimits,
-    Ssu2RuntimeReachability, Ssu2RuntimeService, Ssu2SendOutcome, Ssu2ServiceHandle, Ssu2Snapshot,
-    Ssu2SocketConfig, Ssu2TagRequestError, Ssu2TestFaults, explicit_bind_refresh_due,
-    may_publish_bound_address,
+    Ssu2LiveCapabilities, Ssu2NetworkCondition, Ssu2PeerTestEvidenceError, Ssu2PeerTestMessages,
+    Ssu2PeerTestReachability, Ssu2PeerTestVerdict, Ssu2PublicationForm, Ssu2PublicationMaterial,
+    Ssu2PublicationUnavailable, Ssu2RelayCounters, Ssu2RelayEvent, Ssu2RelayQueueError,
+    Ssu2RelayRequestState, Ssu2RelayTargetError, Ssu2RuntimeConfig, Ssu2RuntimeConfigError,
+    Ssu2RuntimeDeadlines, Ssu2RuntimeLimits, Ssu2RuntimeReachability, Ssu2RuntimeService,
+    Ssu2SendOutcome, Ssu2ServiceHandle, Ssu2Snapshot, Ssu2SocketConfig, Ssu2TagRequestError,
+    Ssu2TestFaults, explicit_bind_refresh_due, may_publish_bound_address,
 };
 // Daemon-owned SSU2 relay re-exports: the daemon owns the
 // introducer (Bob) role and must reach the relay blocks without a
@@ -141,8 +141,9 @@ pub use i2pr_transport_ssu2::{
 // can inspect/evidenced-log the parsed schemes without pulling in the
 // transport crate directly.
 pub use i2pr_transport_ssu2::{
-    IntroKey, MAX_PEER_TESTS_GLOBAL, PeerTestBlock, PeerTestOutcome, PeerTestRole, PeerTestState,
-    PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress, constants, peer_test_preimage,
+    IntroKey, MAX_PEER_TESTS_GLOBAL, PEER_TEST_TIMEOUT_MS, PeerTestBlock, PeerTestOutcome,
+    PeerTestRole, PeerTestState, PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress,
+    constants, peer_test_preimage,
 };
 pub use supervisor::{
     MAX_SHUTDOWN_DEADLINE, ShutdownOutcome, ShutdownReport, Supervisor, SupervisorConfigError,

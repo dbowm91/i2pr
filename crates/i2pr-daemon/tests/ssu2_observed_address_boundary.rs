@@ -423,8 +423,8 @@ fn the_retry_is_not_a_reachability_observation() {
 fn the_guard_reports_a_responder_that_publishes_its_own_address() {
     let mut violating = source_of(TRANSPORT_SSU2_STATE_MACHINE);
     violating = violating.replace(
-        "    pub local_mtu: u16,\n}",
-        "    pub local_mtu: u16,\n    /// Responder address block echoed in Retry payloads.\n    pub local_address: AddressBlock,\n}",
+        "    pub local_mtu: u16,\n    /// When true, SessionRequest/Created long headers `3`/`4` are admitted.\n    pub accept_hybrid: bool,\n}",
+        "    pub local_mtu: u16,\n    /// Responder address block echoed in Retry payloads.\n    pub local_address: AddressBlock,\n    /// When true, SessionRequest/Created long headers `3`/`4` are admitted.\n    pub accept_hybrid: bool,\n}",
     );
     assert_ne!(
         violating,

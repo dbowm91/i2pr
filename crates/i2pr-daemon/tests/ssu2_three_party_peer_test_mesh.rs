@@ -31,8 +31,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use i2pr_crypto::{RouterIdentityBundle, X25519PrivateKey};
 use i2pr_daemon::bootstrap::Bootstrap;
 use i2pr_daemon::config::ReseedConfig;
+use i2pr_daemon::netdb_participation::{
+    NetDbDiscoverySpine, RoutingTableConfig, RoutingTableConsumer, RoutingTableDriver,
+};
 use i2pr_daemon::peer_test_three_party::ThreePartyPeerTest;
-use i2pr_netdb::{RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
+use i2pr_netdb::{
+    LookupPolicy, RouterHash, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext,
+};
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
 use i2pr_runtime::{
     CancellationToken, ChildFailurePolicy, ChildScope, IntroKey, PeerTestIngressKind,
@@ -139,14 +144,21 @@ impl RouterKeys {
 
     /// The published SSU2 address, naming the real bound endpoint.
     fn direct_address(&self, bound: SocketAddr) -> RouterAddress {
-        let options = Mapping::from_entries(vec![
+        self.direct_address_with_caps(bound, Some("B"))
+    }
+
+    fn direct_address_with_caps(&self, bound: SocketAddr, caps: Option<&str>) -> RouterAddress {
+        let mut entries = vec![
             ("host".to_string(), bound.ip().to_string()),
             ("port".to_string(), bound.port().to_string()),
             ("v".to_string(), "2".to_string()),
             ("s".to_string(), i2p_b64_encode(&self.static_public_bytes)),
             ("i".to_string(), i2p_b64_encode(&self.intro_bytes)),
-        ])
-        .expect("options");
+        ];
+        if let Some(caps) = caps {
+            entries.push(("caps".to_string(), caps.to_string()));
+        }
+        let options = Mapping::from_entries(entries).expect("options");
         RouterAddress::new(
             10,
             Date::from_millis(9_999_999_999_999),
@@ -165,7 +177,7 @@ fn validated_record(keys: &RouterKeys, address: RouterAddress) -> ValidatedRoute
             Date::from_millis(wall_ms()),
             vec![address],
             Vec::new(),
-            Mapping::empty(),
+            router_version_options(),
         )
         .expect("sign");
     ValidatedRouterInfo::from_router_info(
@@ -174,6 +186,12 @@ fn validated_record(keys: &RouterKeys, address: RouterAddress) -> ValidatedRoute
         ValidationContext::new(Date::from_millis(wall_ms())),
     )
     .expect("validate")
+}
+
+/// The stock peer-test version floor: a published 0.9.62 record.
+fn router_version_options() -> Mapping {
+    Mapping::from_entries(vec![("router.version".to_string(), "0.9.62".to_string())])
+        .expect("options")
 }
 
 /// One running router: its service, its own NetDB, and its own driver.
@@ -197,7 +215,7 @@ impl Router {
                 Date::from_millis(wall_ms()),
                 vec![keys.direct_address(bound)],
                 Vec::new(),
-                Mapping::empty(),
+                router_version_options(),
             )
             .expect("sign")
             .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
@@ -279,7 +297,12 @@ impl Router {
 
 /// Drains one router authenticated peer-test inbox into its driver, exactly as
 /// the daemon group tick does. Returns the number of blocks taken.
-fn pump(router: &mut Router, now_secs: u64) -> usize {
+fn pump(
+    router: &mut Router,
+    now_secs: u64,
+    now_ms: u64,
+    discovery: Option<&i2pr_daemon::netdb_participation::NetDbDiscoverySpine>,
+) -> usize {
     let batch = router.service.take_inbound_peer_tests();
     let taken = batch.len();
     for ingress in batch {
@@ -288,16 +311,19 @@ fn pump(router: &mut Router, now_secs: u64) -> usize {
                 &router.keys.bundle,
                 &router.service,
                 Some(&router.bootstrap),
+                discovery,
                 *peer.hash().as_bytes(),
                 ingress.source,
                 &ingress.block,
                 now_secs,
+                now_ms,
             ),
             PeerTestIngressKind::OutOfSession => router.driver.on_out_of_session_block(
                 &router.keys.bundle,
                 &router.service,
                 Some(&router.bootstrap),
                 ingress.source,
+                ingress.address,
                 &ingress.block,
                 now_secs,
             ),
@@ -330,6 +356,22 @@ async fn wait_until_linked(from: &Router, to: &Router) {
         );
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Builds one discovery spine for a mesh router.
+///
+/// The routing table is disabled here: this lane proves the driver's
+/// deferral and completion, and the discovery spine's own selection and
+/// validation are proved by the discovery lane. The spine still owns the
+/// bounded requested queue the driver calls.
+fn discovery_spine(keys: &RouterKeys) -> NetDbDiscoverySpine {
+    let driver = RoutingTableDriver::new(
+        RouterHash::from_bytes(*keys.hash.as_bytes()),
+        Date::from_millis(wall_ms()),
+        RoutingTableConfig::default(),
+    );
+    let table = Arc::new(RoutingTableConsumer::new(driver, false));
+    NetDbDiscoverySpine::new(table, LookupPolicy::default())
 }
 
 #[tokio::test]
@@ -387,13 +429,14 @@ async fn three_routers_complete_one_exchange_over_udp() {
             &routers[0].keys.bundle,
             &routers[0].service,
             Some(&routers[0].bootstrap),
+            None,
             &routers[0].token,
             now_secs,
             now_ms,
         );
         let mut drained = 0;
         for router in routers.iter_mut() {
-            drained += pump(router, now_secs);
+            drained += pump(router, now_secs, now_ms, None);
         }
         if drained == 0 {
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -455,6 +498,429 @@ async fn three_routers_complete_one_exchange_over_udp() {
             "helping must not corroborate the helper's own reachability"
         );
     }
+    // The direct same-family path resolves a dialable target and accepts its
+    // out-of-session send, so none of the new refusals is counted.
+    let counters = routers[0].driver.counters();
+    assert_eq!(counters.refused_charlie_target, 0);
+    assert_eq!(counters.refused_charlie_send, 0);
+    assert_eq!(counters.refused_charlie_record, 0);
+    assert_eq!(counters.refused_charlie_signature, 0);
+    assert_eq!(counters.completed_charlie_lookups, 0);
+    for router in routers {
+        router.shutdown().await;
+    }
+}
+
+/// Inserts every router's validated record into every other router's store.
+fn populate_peer_records(routers: &mut [Router]) {
+    let records: Vec<ValidatedRouterInfo> = routers
+        .iter()
+        .map(|router| validated_record(&router.keys, router.keys.direct_address(router.bound())))
+        .collect();
+    for (index, router) in routers.iter_mut().enumerate() {
+        for (other, record) in records.iter().enumerate() {
+            if index == other {
+                continue;
+            }
+            router
+                .bootstrap
+                .lock()
+                .expect("bootstrap")
+                .store_mut()
+                .insert(record.clone());
+        }
+    }
+}
+
+/// Alice has no session to Charlie; Bob relays and selects Charlie himself.
+#[tokio::test]
+async fn alice_without_a_session_to_charlie_completes_the_exchange() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    populate_peer_records(&mut routers);
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[1], &routers[2]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[1], &routers[2]).await;
+    assert!(
+        !routers[0].sees(&routers[2].keys.hash),
+        "Alice holds no session to Charlie"
+    );
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the chain exchange never confirmed: alice={:?} bob={:?} charlie={:?} peers={}/{}/{}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[2].driver.counters(),
+                routers[0].service.active_peer_hashes().len(),
+                routers[1].service.active_peer_hashes().len(),
+                routers[2].service.active_peer_hashes().len(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            None,
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for router in routers.iter_mut() {
+            drained += pump(router, now_secs, now_ms, None);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    assert_eq!(routers[0].driver.counters().confirmed, 1);
+    assert_eq!(routers[1].driver.counters().relays, 2);
+    assert!(
+        routers[2].driver.counters().answers >= 2,
+        "Charlie answered the request and sent the observation"
+    );
+    let published = *routers[0]
+        .driver
+        .counters_cell()
+        .lock()
+        .expect("counters cell");
+    assert_eq!(published, routers[0].driver.counters());
+    assert_eq!(published.confirmed, 1);
+    for router in routers {
+        router.shutdown().await;
+    }
+}
+
+/// Bob chooses a Charlie that is not in Alice's own established helper set.
+#[tokio::test]
+async fn divergent_helper_chosen_by_bob_completes_the_exchange() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    populate_peer_records(&mut routers);
+    // Diamond: Alice--{Bob, Decoy}, both helpers--Charlie, no Alice--Charlie.
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[0], &routers[2]).await;
+    dial(&routers[1], &routers[3]).await;
+    dial(&routers[2], &routers[3]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[0], &routers[2]).await;
+    wait_until_linked(&routers[1], &routers[3]).await;
+    wait_until_linked(&routers[2], &routers[3]).await;
+    assert!(
+        !routers[0].sees(&routers[3].keys.hash),
+        "Alice holds no session to the Charlie Bob selects"
+    );
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the divergent-helper exchange never confirmed: alice={:?} first={:?} second={:?} charlie={:?}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[2].driver.counters(),
+                routers[3].driver.counters(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            None,
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for router in routers.iter_mut() {
+            drained += pump(router, now_secs, now_ms, None);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    assert_eq!(routers[0].driver.counters().confirmed, 1);
+    let relays: Vec<u64> = routers[1..3]
+        .iter()
+        .map(|router| router.driver.counters().relays)
+        .collect();
+    assert!(
+        relays.iter().any(|count| *count >= 2),
+        "one of Alice's two peers relayed both messages: {relays:?}"
+    );
+    assert!(
+        routers[3].driver.counters().answers >= 2,
+        "the Charlie Bob selected answered the request and sent the observation"
+    );
+    for router in routers {
+        router.shutdown().await;
+    }
+}
+
+/// Bob selects a Charlie Alice does not hold, and the driver defers Msg 4.
+///
+/// Alice has no session to Charlie and no validated Charlie record. The
+/// driver requests the bounded RouterInfo lookup, and the exchange
+/// completes only after a validated record is in Alice's store.
+#[tokio::test]
+async fn bob_selects_a_charlie_absent_from_alice_store_and_the_record_completes_the_exchange() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    let records: Vec<ValidatedRouterInfo> = routers
+        .iter()
+        .map(|router| validated_record(&router.keys, router.keys.direct_address(router.bound())))
+        .collect();
+    // Alice holds Bob only; Bob holds Alice and Charlie; Charlie holds
+    // Alice, which it needs to observe her.
+    routers[0]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(records[1].clone());
+    routers[1]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(records[0].clone());
+    routers[1]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(records[2].clone());
+    routers[2]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(records[0].clone());
+    let charlie_hash = routers[2].keys.hash;
+    let charlie_key = RouterHash::from_bytes(*charlie_hash.as_bytes());
+    assert!(
+        !routers[0]
+            .bootstrap
+            .lock()
+            .expect("bootstrap")
+            .store()
+            .contains(&charlie_key),
+        "Alice must not hold Charlie's record before the exchange"
+    );
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[1], &routers[2]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[1], &routers[2]).await;
+    assert!(
+        !routers[0].sees(&charlie_hash),
+        "Alice holds no session to Charlie"
+    );
+
+    let spine = discovery_spine(&routers[0].keys);
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().deferred_charlie_lookups == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the Msg 4 was never deferred: alice={:?} bob={:?} charlie={:?}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[2].driver.counters(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            Some(&spine),
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for (index, router) in routers.iter_mut().enumerate() {
+            let discovery = (index == 0).then_some(&spine);
+            drained += pump(router, now_secs, now_ms, discovery);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    let deferred = routers[0].driver.counters();
+    assert_eq!(deferred.deferred_charlie_lookups, 1);
+    assert_eq!(
+        deferred.refused_charlie_record, 0,
+        "a deferral is not counted as a premature refusal"
+    );
+    assert_eq!(deferred.completed_charlie_lookups, 0);
+    assert_eq!(deferred.confirmed, 0);
+    assert!(
+        spine.requested_resolutions().contains(&charlie_key),
+        "the driver must request the bounded Charlie lookup"
+    );
+    assert!(
+        !routers[0]
+            .bootstrap
+            .lock()
+            .expect("bootstrap")
+            .store()
+            .contains(&charlie_key),
+        "the record has not arrived yet"
+    );
+
+    // The validated record arrives; the driver completes on its tick.
+    routers[0]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(records[2].clone());
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the deferred exchange never confirmed: alice={:?} bob={:?} charlie={:?}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[2].driver.counters(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            Some(&spine),
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for (index, router) in routers.iter_mut().enumerate() {
+            let discovery = (index == 0).then_some(&spine);
+            drained += pump(router, now_secs, now_ms, discovery);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    let completed = routers[0].driver.counters();
+    assert_eq!(completed.completed_charlie_lookups, 1);
+    assert_eq!(completed.confirmed, 1);
+    assert_eq!(completed.refused_charlie_lookup_timeout, 0);
+    assert!(
+        routers[1].driver.counters().relays >= 2,
+        "Bob relayed both the request and the answer"
+    );
+    assert!(
+        routers[2].driver.counters().answers >= 2,
+        "Charlie answered the request and sent the observation"
+    );
+    for router in routers {
+        router.shutdown().await;
+    }
+}
+
+/// Bob skips an ineligible helper, counts it and selects the next one.
+#[tokio::test]
+async fn ineligible_helper_is_skipped_and_counted_for_the_next_helper() {
+    let mut routers = [
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+        Router::start(RouterKeys::new()).await,
+    ];
+    populate_peer_records(&mut routers);
+    // Alice links only to Bob; Bob links to both helper candidates.
+    dial(&routers[0], &routers[1]).await;
+    dial(&routers[1], &routers[2]).await;
+    dial(&routers[1], &routers[3]).await;
+    wait_until_linked(&routers[0], &routers[1]).await;
+    wait_until_linked(&routers[1], &routers[2]).await;
+    wait_until_linked(&routers[1], &routers[3]).await;
+    let invalid = if *routers[2].keys.hash.as_bytes() < *routers[3].keys.hash.as_bytes() {
+        2
+    } else {
+        3
+    };
+    let valid = if invalid == 2 { 3 } else { 2 };
+    // Bob holds a validated record for the first candidate, but without B
+    // the stock helper predicate must skip it and count the refusal.
+    let without_b = validated_record(
+        &routers[invalid].keys,
+        routers[invalid]
+            .keys
+            .direct_address_with_caps(routers[invalid].bound(), None),
+    );
+    routers[1]
+        .bootstrap
+        .lock()
+        .expect("bootstrap")
+        .store_mut()
+        .insert(without_b);
+    let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+    while routers[0].driver.counters().confirmed == 0 {
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "the eligible helper was not selected: alice={:?} bob={:?} invalid={:?} valid={:?}",
+                routers[0].driver.counters(),
+                routers[1].driver.counters(),
+                routers[invalid].driver.counters(),
+                routers[valid].driver.counters(),
+            );
+        }
+        let now_secs = wall_secs();
+        let now_ms = wall_ms();
+        routers[0].driver.drive(
+            &routers[0].keys.bundle,
+            &routers[0].service,
+            Some(&routers[0].bootstrap),
+            None,
+            &routers[0].token,
+            now_secs,
+            now_ms,
+        );
+        let mut drained = 0;
+        for router in routers.iter_mut() {
+            drained += pump(router, now_secs, now_ms, None);
+        }
+        if drained == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    assert_eq!(routers[0].driver.counters().confirmed, 1);
+    assert!(
+        routers[1].driver.counters().refused_helper_ineligible >= 1,
+        "Bob counted the helper without B as ineligible"
+    );
+    assert_eq!(routers[1].driver.counters().relays, 2);
+    assert_eq!(
+        routers[invalid].driver.counters().answers,
+        0,
+        "the ineligible helper was never selected"
+    );
+    assert!(
+        routers[valid].driver.counters().answers >= 2,
+        "the later eligible helper answered the request and sent the observation"
+    );
     for router in routers {
         router.shutdown().await;
     }

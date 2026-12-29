@@ -636,6 +636,29 @@ impl LeaseSetLifecycle {
     }
 }
 
+fn ls2_publication_encryption_keys(
+    identity: &DestinationIdentity,
+    hybrid: bool,
+) -> Result<Vec<LeaseSet2EncryptionKey>, LeaseSetError> {
+    let static_public = identity.static_public_bytes().to_vec();
+    if hybrid {
+        // Publish ML-KEM-768 (type 6) then classical X25519 (type 4).
+        // Both entries are the destination's existing 32-byte static
+        // public key. The identity certificate stays type 4.
+        Ok(vec![
+            LeaseSet2EncryptionKey::new(CryptoKeyType::MlKem768X25519, static_public.clone())
+                .map_err(|_| LeaseSetError::EmptyEncryptionKey)?,
+            LeaseSet2EncryptionKey::new(DESTINATION_LS2_CRYPTO_TYPE, static_public)
+                .map_err(|_| LeaseSetError::EmptyEncryptionKey)?,
+        ])
+    } else {
+        Ok(vec![
+            LeaseSet2EncryptionKey::new(DESTINATION_LS2_CRYPTO_TYPE, static_public)
+                .map_err(|_| LeaseSetError::EmptyEncryptionKey)?,
+        ])
+    }
+}
+
 /// Builds and signs a canonical Standard LeaseSet2 for the supplied
 /// destination and inbound lease sources.
 ///
@@ -675,16 +698,77 @@ pub fn build_signed_lease_set2(
     }
     let offset = u16::try_from(latest_expiry.saturating_sub(published_seconds))
         .map_err(|_| LeaseSetError::ExpirationOffsetOverflow)?;
-    // LS2 encryption stays X25519/type 4 sourced from the
-    // owned static secret, never from `destination.public_key()` (legacy
-    // ElGamal filler after the corrective).
-    let encryption_keys = vec![
-        LeaseSet2EncryptionKey::new(
-            DESTINATION_LS2_CRYPTO_TYPE,
-            identity.static_public_bytes().to_vec(),
-        )
-        .map_err(|_| LeaseSetError::EmptyEncryptionKey)?,
-    ];
+    let encryption_keys = ls2_publication_encryption_keys(identity, true)?;
+    let placeholder = SignatureValue::new(
+        i2pr_crypto::ROUTER_SIGNING_KEY_TYPE,
+        vec![0_u8; i2pr_crypto::SIGNATURE_LENGTH],
+    )?;
+    let header = LeaseSet2Header::new(
+        identity.destination().clone(),
+        published_seconds,
+        offset,
+        LeaseSet2Flags::from_raw(0),
+    )?;
+    let unsigned = LeaseSet2::new(
+        header,
+        Mapping::empty(),
+        encryption_keys.clone(),
+        lease2.clone(),
+        placeholder,
+    )?;
+    let signature = identity.sign(&unsigned.signature_preimage())?;
+    let header = LeaseSet2Header::new(
+        identity.destination().clone(),
+        published_seconds,
+        offset,
+        LeaseSet2Flags::from_raw(0),
+    )?;
+    Ok(LeaseSet2::new(
+        header,
+        Mapping::empty(),
+        encryption_keys,
+        lease2,
+        signature,
+    )?)
+}
+
+/// Builds and signs a classical (X25519-only) LeaseSet2 for deterministic
+/// tests that exercise legacy single-cell garlic trajectories.
+pub fn build_signed_lease_set2_classical(
+    identity: &DestinationIdentity,
+    leases: &[InboundLeaseSource],
+    published_seconds: u32,
+) -> Result<LeaseSet2, LeaseSetError> {
+    if leases.is_empty() {
+        return Err(LeaseSetError::NoUsableInboundTunnels);
+    }
+    let mut lease2 = Vec::with_capacity(leases.len());
+    let mut latest_expiry = published_seconds;
+    for source in leases {
+        let end = u32::try_from(source.advertised_expires_seconds())
+            .map_err(|_| LeaseSetError::TimestampOverflow)?;
+        if end <= published_seconds {
+            return Err(LeaseSetError::LeaseAlreadyExpired {
+                published_seconds,
+                lease_end_seconds: end,
+            });
+        }
+        if source.advertised_expires_seconds() > source.tunnel_expires_seconds() {
+            return Err(LeaseSetError::LeaseOutlivesTunnel {
+                lease_end_seconds: source.advertised_expires_seconds(),
+                tunnel_end_seconds: source.tunnel_expires_seconds(),
+            });
+        }
+        latest_expiry = latest_expiry.max(end);
+        lease2.push(Lease2::new(
+            source.gateway(),
+            source.gateway_receive_tunnel_id(),
+            Date32::from_seconds(end),
+        ));
+    }
+    let offset = u16::try_from(latest_expiry.saturating_sub(published_seconds))
+        .map_err(|_| LeaseSetError::ExpirationOffsetOverflow)?;
+    let encryption_keys = ls2_publication_encryption_keys(identity, false)?;
     let placeholder = SignatureValue::new(
         i2pr_crypto::ROUTER_SIGNING_KEY_TYPE,
         vec![0_u8; i2pr_crypto::SIGNATURE_LENGTH],
@@ -919,7 +1003,8 @@ fn map_key_selection_error(error: LeaseSet2KeySelectionError) -> LeaseSetError {
         LeaseSet2KeySelectionError::NoKeys => {
             LeaseSetError::UnsupportedEncryptionKeyType { key_type: 0 }
         }
-        LeaseSet2KeySelectionError::DuplicateX25519 => {
+        LeaseSet2KeySelectionError::DuplicateX25519
+        | LeaseSet2KeySelectionError::DuplicateMlKem768 => {
             LeaseSetError::UnsupportedEncryptionKeyType { key_type: 4 }
         }
         LeaseSet2KeySelectionError::X25519NotFound => {
@@ -989,7 +1074,7 @@ mod tests {
             .usable_x25519_key()
             .expect("x25519 key");
         assert_eq!(key.as_bytes(), &identity.static_public_bytes()[..]);
-        assert_eq!(key.key_type().code(), 4);
+        assert_eq!(key.key_type().code(), 6);
         i2pr_crypto::verify_lease_set2(current.lease_set2()).expect("signature verifies");
         assert!(lifecycle.publication_pending());
     }
@@ -1010,12 +1095,29 @@ mod tests {
         let leases = pool.inbound_lease_sources(2_000);
         let signed = build_signed_lease_set2(&identity, &leases, 2_000).expect("ls2");
         assert_eq!(i2pr_proto::LEASE_SET2_DATABASE_STORE_TYPE, 0x03);
-        assert_eq!(signed.encryption_keys().len(), 1);
-        let key = &signed.encryption_keys()[0];
-        assert_eq!(key.key_type(), crate::identity::DESTINATION_LS2_CRYPTO_TYPE);
-        assert_eq!(key.key_type().code(), 4);
-        assert_eq!(key.as_bytes().len(), 32);
-        assert_eq!(key.as_bytes(), &identity.static_public_bytes()[..]);
+        assert_eq!(signed.encryption_keys().len(), 2);
+        assert_eq!(signed.encryption_keys()[0].key_type().code(), 6);
+        assert_eq!(
+            signed.encryption_keys()[1].key_type(),
+            crate::identity::DESTINATION_LS2_CRYPTO_TYPE
+        );
+        assert_eq!(signed.encryption_keys()[1].key_type().code(), 4);
+        assert_eq!(
+            signed.encryption_keys()[0].as_bytes(),
+            &identity.static_public_bytes()[..]
+        );
+        assert_eq!(
+            signed.encryption_keys()[1].as_bytes(),
+            &identity.static_public_bytes()[..]
+        );
+        assert_eq!(
+            signed
+                .usable_x25519_key()
+                .expect("hybrid preferred")
+                .key_type()
+                .code(),
+            6
+        );
         i2pr_crypto::verify_lease_set2(&signed).expect("signature verifies");
     }
 

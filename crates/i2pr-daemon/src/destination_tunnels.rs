@@ -74,10 +74,10 @@ use std::sync::Arc;
 
 use i2pr_client::DestinationTunnelPool;
 use i2pr_netdb::{
-    DestinationHash, InsertOutcome, LeaseSet2Store, LookupAction, LookupId, LookupPolicy,
-    ReplyPath, ReplyPathError, ResponseOutcome, RouterHash, RouterInfoStore, RouterInfoStoreConfig,
-    VersionGatedFloodfillSelection, router_hash_from_destination, select_floodfill_candidates,
-    select_version_gated_floodfills,
+    DestinationHash, InsertOutcome, LeaseSet2Rejection, LeaseSet2RejectionStage, LeaseSet2Store,
+    LookupAction, LookupId, LookupPolicy, ReplyPath, ReplyPathError, ResponseOutcome, RouterHash,
+    RouterInfoStore, RouterInfoStoreConfig, VersionGatedFloodfillSelection,
+    router_hash_from_destination, select_floodfill_candidates, select_version_gated_floodfills,
 };
 use i2pr_proto::{
     Date, Hash, I2npBody, I2npMessage, MAX_COMMON_STRUCTURE_SIZE, MAX_I2NP_PAYLOAD_SIZE,
@@ -321,6 +321,15 @@ pub struct DestinationTunnelCounters {
     /// Diagnostic — DatabaseStore LS2 records rejected
     /// at the signature-verification layer (invariants).
     pub ls2_records_signature_rejected: u64,
+    /// Diagnostic — DatabaseStore LS2 records rejected by the
+    /// LeaseSet2 validation path with a typed summary.
+    pub ls2_records_validation_rejected: u64,
+    /// Diagnostic — rejected LS2 records whose effective signing
+    /// algorithm is not verified by this implementation.
+    pub ls2_records_unsupported_signing: u64,
+    /// Diagnostic — rejected LS2 records that carried no usable
+    /// X25519 encryption key.
+    pub ls2_records_no_usable_x25519: u64,
     /// Diagnostic — tunnel-recovered inbound cells that
     /// produced a complete Garlic envelope for a destination delivery.
     pub inbound_cells_garlic_completed: u64,
@@ -406,6 +415,14 @@ pub enum LeaseStoreIngestOutcome {
     Continue,
     /// The state machine was already terminal; the response was ignored.
     Ignored,
+    /// Validation refused the record; the lookup remains active and
+    /// the summary is privacy-safe.
+    Rejected {
+        /// Pending lookup identity.
+        lookup_id: LookupId,
+        /// Privacy-safe validation rejection summary.
+        rejection: LeaseSet2Rejection,
+    },
     /// A bounded **type-5** `DatabaseStore` arrived for a pending
     /// encrypted lookup and is ready for the ELS2 owner.
     ///
@@ -1571,6 +1588,51 @@ impl DestinationTunnelCoordinator {
                     ))
                 }
             },
+            crate::netdb_seam::LeaseSet2ResponseOutcome::Rejected(rejection) => {
+                self.counters.ls2_records_validation_rejected = self
+                    .counters
+                    .ls2_records_validation_rejected
+                    .saturating_add(1);
+                match rejection.stage {
+                    LeaseSet2RejectionStage::UnsupportedSignatureAlgorithm => {
+                        self.counters.ls2_records_unsupported_signing = self
+                            .counters
+                            .ls2_records_unsupported_signing
+                            .saturating_add(1);
+                        self.counters.ls2_records_signature_rejected = self
+                            .counters
+                            .ls2_records_signature_rejected
+                            .saturating_add(1);
+                    }
+                    LeaseSet2RejectionStage::InvalidSignature => {
+                        self.counters.ls2_records_signature_rejected = self
+                            .counters
+                            .ls2_records_signature_rejected
+                            .saturating_add(1);
+                    }
+                    LeaseSet2RejectionStage::NoUsableX25519 => {
+                        self.counters.ls2_records_no_usable_x25519 =
+                            self.counters.ls2_records_no_usable_x25519.saturating_add(1);
+                    }
+                    _ => {}
+                }
+                tracing::info!(
+                    stage = rejection.stage.as_str(),
+                    algorithm_present = rejection.algorithm.is_some(),
+                    algorithm = rejection.algorithm.unwrap_or(0),
+                    signing_type = rejection.keys.signing_type,
+                    encryption_key_count = rejection.keys.encryption_key_count,
+                    encryption_key_type_mask = rejection.keys.encryption_key_type_mask,
+                    has_other_encryption_key_types = rejection.keys.has_other_encryption_key_types,
+                    has_x25519 = rejection.keys.has_x25519(),
+                    has_mlkem768 = rejection.keys.has_mlkem768(),
+                    "indexer leaseset2 validation rejected"
+                );
+                Ok(LeaseStoreIngestOutcome::Rejected {
+                    lookup_id: pending.lookup_id,
+                    rejection,
+                })
+            }
             crate::netdb_seam::LeaseSet2ResponseOutcome::Continue => {
                 // Mismatched key, stale/invalid signature, or
                 // unsupported-encryption responses all surface as
@@ -1651,6 +1713,34 @@ impl DestinationTunnelCoordinator {
         self.retained_paths.remove(&request_id);
         self.seam.cancel_lease_set2_lookup();
         self.counters.cancellations = self.counters.cancellations.saturating_add(1);
+        Ok(())
+    }
+
+    /// Completes one pending ordinary LeaseSet lookup when a classic
+    /// LeaseSet for its destination arrives.
+    ///
+    /// A classic LeaseSet identifies the destination but carries no ECIES
+    /// lease, so it is not installed in the LeaseSet2 cache. The pending
+    /// lookup and its retained reply path are released so the walk stops;
+    /// a mismatched destination or unknown request id fails closed.
+    pub fn complete_classic_lease_lookup(
+        &mut self,
+        request_id: u64,
+        destination: DestinationHash,
+    ) -> Result<(), DestinationTunnelError> {
+        let pending = self
+            .pending
+            .get(&request_id)
+            .ok_or(DestinationTunnelError::UnknownLookup)?;
+        if pending.destination != Some(destination) {
+            self.counters.mismatched_rejected = self.counters.mismatched_rejected.saturating_add(1);
+            return Err(DestinationTunnelError::LookupEngine(
+                "classic leaseset destination mismatch".to_owned(),
+            ));
+        }
+        self.pending.remove(&request_id);
+        self.retained_paths.remove(&request_id);
+        self.seam.cancel_lease_set2_lookup();
         Ok(())
     }
 

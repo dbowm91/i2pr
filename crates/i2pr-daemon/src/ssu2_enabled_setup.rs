@@ -37,6 +37,10 @@ pub(crate) struct Ssu2ServiceState {
     pub(crate) transit_config: crate::config::TransitConfig,
     pub(crate) transit_bandwidth_config: crate::config::BandwidthConfig,
     pub(crate) ntcp2_max_active_links: usize,
+    /// Whether this process enabled the NTCP2 transport. A router with NTCP2
+    /// off has no NTCP2 dial path, so participant I2NP falls back to the
+    /// established SSU2 session instead of waiting for an NTCP2 link.
+    pub(crate) ntcp2_enabled: bool,
     /// Operator authority for publishing the bound NTCP2 address. It is the
     /// only authority that would put an NTCP2 address where another router
     /// can read it. This composition binds no NTCP2 surface, so there is no
@@ -46,6 +50,8 @@ pub(crate) struct Ssu2ServiceState {
     /// socket behind it would be a false claim. The seam for a composition
     /// that does bind one is `SelfPublicationOwner::refresh_ntcp2`.
     pub(crate) ntcp2_publish_bound_address: bool,
+    /// Operator opt-in for NTCP2 hybrid ML-KEM-768 (`pq=4`).
+    pub(crate) ntcp2_pq_hybrid_enabled: bool,
     /// Scope the separately bound NTCP2 endpoint is allowed to live in.
     /// The controlled floodfill profile keeps loopback; the guarded operator
     /// profile carries the RFC1918 scope. The two are mutually exclusive:
@@ -143,7 +149,9 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         transit_config,
         transit_bandwidth_config,
         ntcp2_max_active_links,
+        ntcp2_enabled,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         ntcp2_endpoint_scope,
         controlled_ntcp2_endpoint,
         composed_ntcp2_endpoint,
@@ -283,6 +291,10 @@ pub(crate) async fn prepare_ssu2_enabled_service(
     // through the inspection plane. The counters carry
     // counts only.
     inspection.publish_peer_test_counters(peer_test.counters_cell());
+    // Publish the three-party driver's counters beside the I2NP owner's,
+    // so a refused start or unbound helper is observable through the
+    // same inspection seam. The counters carry counts only.
+    inspection.publish_three_party_peer_test_counters(three_party.counters_cell());
     // The product needs the **live** bootstrap
     // handle so its reconcile can snapshot the router's
     // real peer population. The handle is cloned before
@@ -341,11 +353,12 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         lab_peers: &lab_peers,
         bundle: &bundle,
         data_dir: &data_dir,
-        base_router_info: &base_router_info,
         live_bootstrap: &live_bootstrap,
         ssu2_config: &ssu2_config,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         controlled_ntcp2_endpoint,
+        base_router_info: &base_router_info,
         composed_ntcp2_endpoint,
         publication_ntcp2_scope,
         ntcp2_endpoint_scope,
@@ -371,6 +384,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         &children,
         group_lifecycle.admit_new_sessions_flag(),
         ntcp2_max_active_links,
+        ntcp2_enabled,
     ) {
         owner.shutdown().await;
         return Err(result);
@@ -386,6 +400,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
             delivery: Some(owner.handle().delivery().clone()),
             cancellation: Some(cancellation.clone()),
             identity: Some(bundle.as_ref()),
+            admit_new_sessions: Some(group_lifecycle.admit_new_sessions_flag()),
             bootstrap: &bootstrap,
             inspection: &inspection,
         },
@@ -458,6 +473,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         request_driven_lookup_probe_enabled,
         children,
         bootstrap,
+        discovery,
         local_router_info_rx,
         ntcp2_delivery,
         ntcp2_max_active_links,
@@ -510,6 +526,7 @@ struct RouterInfoPublicationSpawn<'a> {
     live_bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     ssu2_config: &'a crate::config::Ssu2Config,
     ntcp2_publish_bound_address: bool,
+    ntcp2_pq_hybrid_enabled: bool,
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
     composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
@@ -543,6 +560,7 @@ async fn spawn_router_info_publication(
         live_bootstrap,
         ssu2_config,
         ntcp2_publish_bound_address,
+        ntcp2_pq_hybrid_enabled,
         controlled_ntcp2_endpoint,
         composed_ntcp2_endpoint,
         publication_ntcp2_scope,
@@ -618,6 +636,7 @@ async fn spawn_router_info_publication(
         admit_new_sessions,
         capacity_bandwidth,
         bandwidth_share_percent,
+        ntcp2_pq_hybrid_enabled,
     };
     if children
         .spawn(move |cancellation| async move {

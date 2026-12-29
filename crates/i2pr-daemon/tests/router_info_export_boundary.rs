@@ -52,19 +52,19 @@ const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "0e89becab9237046ac7cec794f87e8a0846add631fbbb0c2be3b10bfb1d3563e";
+    "3c06b8f1123b85765b2849158bef2598d2d9fa80937ed20637ab7861282d4e23";
 /// PLAN543_LANE, byte for byte.
 const PLAN543_LANE_SHA256: &str =
     "04cad0198ce4a94c7b0d8629ed7a3c4b26f0f93170a93fd5c82c1327e53be1f0";
 /// PLAN543_GUARD, byte for byte.
 const PLAN543_GUARD_SHA256: &str =
-    "41852e084a7b58090e5d05e7c2b244627cc404f96c7a95e975079e538201cb87";
+    "fb5ecc12ecf2a0dd82b33168447a780500e4ca6046f96d0dc1786f9d34df5ff5";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "3582187db45771f79085a7386a04c8df1a65f71d319e72c2f4d0306a00988bbf";
+const CARGO_TOML_SHA256: &str = "aedeff758f84c054a9db4646c8e59a83e31d9a95279236818a80d0180dc16d81";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "9a226fd37b3b270a139d33f393fc19773c1a313653f325b945ebcf97d32cdb54";
+const CARGO_LOCK_SHA256: &str = "074f66cbf5212fa93db15890f91a0bec51aefa9a684d26fc829bf0f2fa919b49";
 
 /// The helper's definition, as `item_body` anchors it.
 const EXPORT_SIGNATURE: &str = "pub fn export_local_router_info(";

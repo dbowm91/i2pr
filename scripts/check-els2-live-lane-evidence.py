@@ -349,8 +349,8 @@ REQUIRED_IN_PRODUCTION: list[tuple[str, str, str]] = [
     ),
     (
         "crates/i2pr-daemon/src/service_tunnels.rs",
-        "server_syns_observed_total",
-        "Plan 397: expose a bounded cumulative count of inbound server SYNs observed",
+        "pub server_syns_observed_total: u64,",
+        "Plan 397: expose a bounded cumulative count of inbound server SYNs observed as a declared observation",
     ),
     (
         "crates/i2pr-daemon/src/service_tunnels.rs",
@@ -379,8 +379,8 @@ REQUIRED_IN_PRODUCTION: list[tuple[str, str, str]] = [
     ),
     (
         "crates/i2pr-daemon/src/service_product.rs",
-        "service_garlic_authenticated",
-        "Plan 400: distinguish authenticated Garlic from inbound owner attribution",
+        "pub service_garlic_authenticated: u64,",
+        "Plan 400: distinguish authenticated Garlic from inbound owner attribution in the declared diagnostics",
     ),
     (
         "crates/i2pr-daemon/src/service_product.rs",
@@ -389,8 +389,8 @@ REQUIRED_IN_PRODUCTION: list[tuple[str, str, str]] = [
     ),
     (
         "crates/i2pr-daemon/src/service_product.rs",
-        "service_sender_ls2_freshness_rejected",
-        "Plan 400: retain bounded sender-LeaseSet2 freshness rejection attribution",
+        "pub service_sender_ls2_freshness_rejected: u64,",
+        "Plan 400: retain bounded sender-LeaseSet2 freshness rejection attribution in the declared diagnostics",
     ),
     (
         "crates/i2pr-daemon/src/service_product.rs",
@@ -426,6 +426,11 @@ REQUIRED_IN_PRODUCTION: list[tuple[str, str, str]] = [
         "crates/i2pr-daemon/src/sam/streams.rs",
         "RouterGarlicRejection::UnknownDestination",
         "Plan 400: distinguish unknown local destination from sender binding failures",
+    ),
+    (
+        "crates/i2pr-daemon/src/sam/streams.rs",
+        "RouterGarlicRejection::LeaseSet2CryptoProtocol",
+        "Plan 400: keep LeaseSet2 protocol-crypto failures distinct from generic crypto rejection",
     ),
     (
         "tests/integration/els2/els2-tunnels-conf.sh",
@@ -604,9 +609,9 @@ def check(report: Report) -> None:
         "ExploratoryBuildCoordinator::new_with_service_destination_capacity",
     )
     publication_cancel = ".cancel_ls2_publication(request_id)"
-    if product.count(publication_cancel) < 3:
+    if product.count(publication_cancel) < 7:
         report.failures.append(
-            "Plan 393: compose, request-construction, and delivery failures must cancel publication intent"
+            "Plan 393: all seven publication failure paths must cancel their coordinator intent"
         )
 
     # ------------------------------------------------------------------

@@ -5654,9 +5654,12 @@ impl ServiceTunnelManager {
             })?;
         let lease_set_encryption_matches = match group_spec.crypto.lease_set_encryption {
             i2pr_service_tunnels::DestinationLeaseSetEncryptionPolicy::X25519 => {
-                product.lease_set2.encryption_keys().len() == 1
-                    && product.lease_set2.encryption_keys()[0].key_type().code() == 4
+                product.lease_set2.encryption_keys().len() == 2
+                    && product.lease_set2.encryption_keys()[0].key_type().code() == 6
+                    && product.lease_set2.encryption_keys()[1].key_type().code() == 4
                     && product.lease_set2.encryption_keys()[0].as_bytes()
+                        == identity.static_public_bytes()
+                    && product.lease_set2.encryption_keys()[1].as_bytes()
                         == identity.static_public_bytes()
             }
         };
@@ -11336,6 +11339,8 @@ mod plan212_router_backed_service_destination_tests {
         let report = RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 1,
             streaming_packets_accepted: 1,
             streaming_rejected: 0,
@@ -11358,6 +11363,8 @@ mod plan212_router_backed_service_destination_tests {
         let report = RouterInboundDispatchReport {
             garlic_authenticated: true,
             garlic_rejection: None,
+            garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 3,
             streaming_packets_accepted: 2,
             streaming_rejected: 1,

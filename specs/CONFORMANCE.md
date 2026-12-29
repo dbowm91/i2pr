@@ -879,10 +879,11 @@ What is claimed, and what is not:
   (≤ 16) all have fixed ceilings.
 - **The published introducer-only address form follows the specification.**
   An address that publishes introducers omits `host`/`port` and carries the
-  `4`/`6` family capability alongside the introducer groups, at most three
+  `4`/`6` family capability (with optional truthful `B` from the runtime seam
+  under Plan 614) alongside the introducer groups, at most three
   introducers in the deterministic order. The builder adds only the family
   flag implied by the reachability snapshot; it never invents a role
-  capability and never publishes `caps=f`.
+  capability, never carries `C` on this form, and never publishes `caps=f`.
 - **Receipts and evidence carry counts only.** A relay receipt never names
   a peer: no hash, no address, no tag value, no key, no payload. The private
   controlled-mesh lane asserts this against the rendered receipt and
@@ -3261,9 +3262,9 @@ published before.
 
 **The decision has exactly one owner.** The transport's
 `build_publication_snapshot` renders the direct form — host, port, the
-family capability and the transport's MTU — only when the reachability
-state is `Reachable` and the policy allows it; otherwise it renders the
-endpoint-less form. The runtime applies that builder to the router's own
+runtime-authored capability string and the transport's MTU — only when the
+reachability state is `Reachable` and the policy allows it; otherwise it
+renders the endpoint-less form. The runtime applies that builder to the router's own
 evidence, and the daemon's owner **asks the runtime** for the material: it
 never builds a snapshot, never writes an address's options, and never
 records a reachability signal of its own. The daemon owns the opt-in, the
@@ -3579,8 +3580,9 @@ and the introducer-only form has none. The gate now binds the router's
 expiry is the **earliest** expiry among the introducers it publishes, so the
 form is withdrawn the moment its first listed introducer dies and the next
 publication cycle re-selects. The family capability is derived from the
-router's **bound** socket rather than hardcoded, so the router never claims
-a family it has no socket for.
+router's **bound** socket rather than hardcoded — with optional truthful `B`
+from the runtime seam and never `C` under Plan 614 — so the router never
+claims a family it has no socket for.
 
 **What is deliberately not claimed.** No configuration key is added:
 `ssu2.advertise` already means "the router publishes its own SSU2 address",
@@ -3807,10 +3809,11 @@ introducer rule — which refuses any role letter — enforces the exclusion
 without being weakened.
 
 **The tree publishes the combination, not the reference's role-only form.** The
-reference's published form carries `"C"`; the tree's carries `"4C"`, because
-the tree's stricter rule requires the capability string to name the address's
-own family. Both are inside the specification's alphabet, and both references
-parse a combination: i2pd's `ExtractAddressCaps` is a per-character switch
+reference's published form carries `"C"`; the tree publishes the family letter
+with truthful `B`/`C` in its own order (Plan 526's `"4C"`/`"6C"`; with live
+peer test also `"4B"`/`"4BC"`/`"6B"`/`"6BC"`, Plan 614). Both are inside the
+specification's alphabet, and both references parse a combination: i2pd's
+`ExtractAddressCaps` is a per-character switch
 (`libi2pd/RouterInfo.cpp:562`-`:581`), and the pinned Java I2P 2.13.0 reads the
 capability with a containment test
 (`router/java/src/net/i2p/router/transport/udp/UDPTransport.java:2588`,
@@ -3824,12 +3827,17 @@ role-bearing record while the role is not live, so a stale letter cannot reach
 the wire and the installed record cannot stand with a claim the router has
 stopped making.
 
-**The netdb gains a third rule and a third builder**, beside the untouched
-direct and introducer rules. The third rule is **exact** — the address's own
-family letter followed by the role letter — so an unearned role cannot reach
-the wire through a permissive rule, and the third builder carries no floodfill
-permit, which matches the reference, which clears the role for a floodfill
-router (`libi2pd/RouterContext.cpp:655`).
+**The netdb gains a third rule and a third builder**, beside the direct and
+introducer rules. Plan 526 initially made the third rule exact (`4C`/`6C`);
+Plan 614 makes all three local rules stock-aware without collapsing their
+exclusivity: the role-bearing rule requires `C` with optional `B` and optional
+family digits covering the host in any unique order (`C`, `BC`, `4C`, `6C`,
+`4BC`, `6BC`), the direct rule refuses `C`, and the introducer rule requires a
+family digit with optional `B` and never `C`. Duplicates, explicit empty,
+unknown/`f`/`R`/class letters and family/host mismatches are refused locally
+while remote `Ssu2Capabilities::parse` stays stock-permissive. The third
+builder carries no floodfill permit, which matches the reference, which clears
+the role for a floodfill router (`libi2pd/RouterContext.cpp:655`).
 
 **The registration recorded a latent defect.** The composition refused the
 SSU2 service outright whenever `ssu2.introducer_service` was set, so the role
@@ -3842,14 +3850,14 @@ and in the registry row.
 
 **What is deliberately not claimed.** No configuration key is added:
 `ssu2.introducer_service` is the role's switch and `ssu2.advertise` is the
-publication's switch, and the `C` rides both. The **`B`** (peer-test)
-advertisement is out of scope. The advertisement is confined to the
-**controlled loopback profile**, because `ssu2.advertise` is refused outside
-it, so the `C` is a local qualification claim and not yet a network-reachable
-one. Nothing is advertised in the inventory sense: `router.version` stays
-`0.9.62`, the inventory's advertised count stays **zero**, and `Cargo.toml` and
-`Cargo.lock` are byte-identical. The **stock-peer** half needs Plan 493's
-authorized two-host topology.
+publication's switch, and the `C` rides both. The advertisement is confined to
+the **controlled loopback profile**, because `ssu2.advertise` is refused
+outside it, so `C` is a local qualification claim and not yet a
+network-reachable one. Plan 614 later adds truthful `B` from the runtime live
+seam without opening a new live window. Nothing is advertised in the inventory
+sense: `router.version` stays `0.9.62`, the inventory's advertised count stays
+**zero**, and `Cargo.toml` and `Cargo.lock` are byte-identical. The
+**stock-peer** half needs Plan 493's authorized two-host topology.
 
 Evidence: `crates/i2pr-runtime/src/ssu2_runtime.rs`,
 `crates/i2pr-netdb/src/floodfill_role.rs`, `crates/i2pr-netdb/src/local.rs`,
@@ -5302,3 +5310,250 @@ compiled default stays NTCP2 off. Live evidence is a router already
 operating on the public network. Operating a second router is not the
 proof. `router.version` stays `0.9.62`. `specs/support.toml` does not gain
 `advertised = true`. Plan 435's matrix stays `not claimed`.
+
+### Peer-test-confirmed public reachability (ADR 0050)
+
+`docs/adr/0050-peer-test-confirmed-public-reachability.md` amends ADR 0030's
+public-`R` prohibition and ADR 0043 D3's R3 ladder for the reachability
+letter `R` only, and Plan 604 implements it. The ordinary public
+dual-transport RouterInfo may carry `R` only when all of these hold at the
+publication decision: the transport reachability snapshot is fresh and
+`Reachable`; its supporting classes include class 3 (`peer-test-result`) and
+exceed the corroboration floor of 2; `confirmed_external` equals the exact
+endpoint the record names (the configured `ssu2.external_ipv4` on `ssu2.port`,
+globally routable, with NTCP2 on the same host and port); the derived
+bandwidth class is present, so the caps is the class letter plus `R` (for
+example `RN`, never `R` alone); and `ssu2.peer_test` is enabled with the
+service not shutting down. The letter is minted through the sealed
+`PeerTestReachabilityProof` at one site in the daemon's publication task and
+withdrawn on expiry, contradiction, loss of `Reachable`, loss of class 3,
+loss of the matching `confirmed_external`, shutdown, or peer-test disable.
+Caller-supplied `R` stays refused and configuration cannot grant it.
+Address-level SSU2 caps, floodfill builders, `caps=f`, the bandwidth-class
+gate, `router.version`, and the support inventory are unchanged; stock
+selection or dialing is a source-derived expectation until a stock peer is
+observed to select the router. This does not claim the public-join gate passed
+or that the router is publicly reachable without that evidence.
+
+## The stock-compatible three-party peer test's tested subset (Plan 613)
+
+ADR 0051 (accepted 2026-12-18) decides the stock Java I2P 2.13.0 and i2pd
+2.61.0 peer-test shape. Plan 613 implements the tested subset: the
+out-of-session Msg 5/6/7 datagram carries `DateTime` first, `Address`
+next (optional for Msg 5, required for Msg 6/7), `PeerTest` next and
+optional `Padding` last, with an 8-byte minimum and no 1280-byte floor;
+unknown, duplicate, extra or out-of-order blocks and trailing bytes are
+typed refusals, and the blocks present are consumed exactly. Msgs 5–7
+accept a fresh unsigned body or a copied signed Msg 1–4 block; Msg 1–4
+signatures and signed Msg 5 data remain verified, and no reachability is
+claimed from an unsigned datagram alone.
+
+The stock order is accepted: Charlie sends Msg 5 on an accepted Msg 2 and
+Msg 7 on an accepted Msg 6; Alice accepts Msg 5 before Msg 4 in one
+bounded pending entry, sends Msg 6 after the stock delay once Msg 4 exists
+even without Msg 5, discards a Msg 5 after the accepted Msg 6, absorbs
+duplicate Msg 5/7, and requires an accepted Msg 6 before Msg 7. The Msg 7
+outer `Address` is the authoritative observed endpoint compared with
+Alice's claimed endpoint; the specification's `4 y, 5 n, 7 y` row maps
+conservatively to `Inconclusive` and never grants `R`. A
+`DirectReachabilityConfirmed` requires the correlated exchange, Msg 5
+seen and the observed endpoint matching the claim, and records only the
+existing class-3/class-1 facts.
+
+Helper eligibility requires a record from the validated store at or above
+the `0.9.62` peer-test version floor, a same-family SSU2 address
+carrying the `B` capability, and the local endpoint posture (unspecified,
+multicast, mismatched-family and too-close endpoints are refused; a
+loopback or private bind admits lab observations). i2pr keeps no
+public-routability predicate and no i2pd-only `IsReachableSSU` gate, and
+does not describe its local endpoint posture as stock.
+
+The bounded live gate did **not** pass on 2026-12-19: identity, 6
+exploratory tunnels and 369 exploratory lookups held, and the exchange
+observed `DirectReachabilityConfirmed` and `confirmed_external_installed`,
+but the cache was 0/77 below 500, the first routing-table tick was 17
+below 40 and inbound NTCP2 promotions were 0 below 5. The gate ended
+`FAILED: integration-not-established` and no `R` was earned; this section
+claims only the tested deterministic subset, not stock-peer interoperability,
+a passing six-fact window or public readiness. Plan 618 later closed passed
+(ADR 0053, fresh stock confirmation and classed `reachable=true` install),
+satisfying Plan 614's corrective prerequisite; Plan 614's truthful capability
+subset is recorded below.
+
+Evidence: `crates/i2pr-transport-ssu2/src/peer_test.rs`,
+`crates/i2pr-transport-ssu2/tests/peer_relay.rs`,
+`crates/i2pr-runtime/src/ssu2_runtime.rs`,
+`crates/i2pr-runtime/src/ssu2_peer_relay.rs`,
+`crates/i2pr-daemon/src/peer_test_three_party.rs`,
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test.rs`,
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_mesh.rs`, and
+`crates/i2pr-daemon/tests/ssu2_three_party_peer_test_boundary.rs`.
+The plan of record is
+`plans/implementation/network-participation/613-stock-compatible-three-party-peer-test.md`;
+its closure is `plans/closure/network-participation/613-status.md`.
+
+## Direct exploratory DatabaseLookup (Plan 615)
+
+ADR 0052 (accepted 2026-12-18) reconciles the forward policy with Plan
+102's closed amendment and Plan 513's closure without rewriting either:
+whenever an inbound exploratory reply path exists from the caller or the
+existing provider, the lookup keeps the outbound exploratory tunnel and
+reply tunnel. Direct mode is a fallback only when no reply path exists;
+that trigger is i2pr's stricter local policy and not a claim about stock
+Java's broader behavior.
+
+The tested direct shape is `from = self`, `delivery_flag = false`,
+`reply_tunnel_id = None` and `ReplyEncryption::None` for `RouterInfo`
+(wire type 2) and `Exploratory` (wire type 3) only; a missing or
+non-self `from`, a true delivery flag, a reply tunnel id, non-`None`
+reply encryption, an unsupported kind, or a malformed, oversized or
+duplicate excluded list is a typed refusal. Direct eligibility is limited
+to `RouterInfo`/`Exploratory`, a lookup with no stored reply path and a
+selected peer with a live established session in the bounded snapshot
+(`MAX_DIRECT_ELIGIBLE_PEERS = 256`); `LeaseSet2`, `EncryptedLeaseSet2`
+and client lookups stay reply-tunnel-only with no direct fallback, and no
+new dial, socket or transport task is opened.
+
+One active lookup and the existing total deadline govern rotation; failed,
+unanswered, timed-out, cancelled or no-session direct attempts release
+the active entry and rotate only to another eligible candidate.
+`excluded_peers` remains deduplicated and bounded at
+`LOOKUP_EXCLUDED_PEER_BUDGET = 256`: exactly `256` is accepted and
+`257` is a typed refusal. A direct reply is accepted only when it matches
+the active direct lookup's kind and target and passes the existing
+engine's validation before any store or reachability change; stale,
+unsolicited, wrong-target, wrong-kind, malformed, post-cancel and
+post-shutdown replies are counted or ignored and never mutate state. A
+direct reply grants no reachability and no peer-test result.
+
+Plan 615 claims no public live gate and no stock-peer direct-lookup
+interoperability; deterministic and loopback proof is its evidence. The
+later Plan 617 bounded public-trial window opened the Plan 589 gate and
+sent 31 in-budget exploratory lookups, but its trial destination
+installed no tunnel pair and no indexer fetch opened, so it closed blocked
+at `blocked-page-not-retrieved` and makes no live conformance claim.
+
+Evidence: `crates/i2pr-netdb/src/databaselookup.rs`,
+`crates/i2pr-netdb/src/lookup_id.rs`,
+`crates/i2pr-netdb/src/lookup_engine.rs`,
+`crates/i2pr-daemon/src/netdb_seam.rs`,
+`crates/i2pr-daemon/src/netdb_participation.rs`,
+`crates/i2pr-daemon/tests/netdb_discovery_live.rs`,
+`crates/i2pr-daemon/tests/netdb_discovery_boundary.rs`, and
+`crates/i2pr-daemon/tests/lookup_target_version_boundary.rs`.
+The plan of record is
+`plans/implementation/network-participation/615-direct-exploratory-database-lookups-and-peer-rotation.md`;
+its closure is `plans/closure/network-participation/615-status.md`.
+
+## Bounded on-demand transit delivery and terminal telemetry (Plan 616)
+
+Plan 616 holds both no-live-session cases in the existing
+`TransitAdmissionPolicy` pending ceilings (`max_pending` and
+`max_pending_per_peer`) with no new configuration key: exact capacity is
+accepted and capacity plus one is a typed refusal, counted per peer and
+globally. Two bounded seams are added to existing types:
+`ValidatedTransitTarget` with `TransitTargetRefusal`
+(`Unknown`, `Unvalidated`, `Unavailable`) and a read-only
+`ValidatedTransitTargetResolver` from the `Bootstrap` store snapshot;
+and `RouterDeliveryService::request_outbound_dial` wrapping the existing
+private `Ntcp2RouterDeliveryRegistry::request_outbound_dial`. A bare hash
+is never a peer, and no new task, socket or dial worker is added.
+
+A `TransitServiceError::NoActiveSession` from a `peer_index` miss
+queues one pending entry and issues exactly one bounded dial request; a
+delivery `RouterDeliveryOutcome::NoActiveSession` reuses
+`deliver_inner`'s existing request and issues no second request. A
+validated target with an accepted dial request keeps the receive-tunnel
+registration live and waits under the existing 30-second deadline, flushing
+on the existing pump tick/session hook through `install_peer_at` and
+`flush_pending_for_peer_at`. A validation, queue or dial refusal rolls
+back a just-committed registration immediately; a pending dispatch rolls
+back only on a terminal non-`Accepted` outcome, forward-amending Plan
+253/254's rollback timing without rewriting either closure. `TunnelData`
+has no build-registration rollback and keeps the same bounds, flush and
+terminal-`Accepted` volume gating. Expiry, session close, cancellation,
+graceful/hard shutdown and service cancel release pending work and never
+deliver afterwards; a restart starts with no pending work.
+`TransitBuildEvidence.delivery` stays terminal-only (no `Pending`
+variant) and no terminal evidence or forwarded volume is recorded while
+pending.
+
+This is deterministic and loopback proof only; no live transit delivery,
+forwarded-cell volume, public participation or stock-peer interoperability
+is claimed. Plan 597's shutdown admission, Plan 502's owner, Plan 604's
+classed install/`R` gate, Plan 612's checked send and Plan 589's gate are
+unchanged; `router.version` stays `0.9.62` and support-surface
+advertisement stays zero.
+
+Evidence: `crates/i2pr-daemon/src/transit_compose.rs`,
+`crates/i2pr-daemon/src/transit_composition.rs`,
+`crates/i2pr-daemon/src/transit_owner.rs`,
+`crates/i2pr-daemon/src/router_i2np.rs`,
+`crates/i2pr-daemon/src/ssu2_transit_setup.rs`, and
+`crates/i2pr-daemon/src/ssu2_pump.rs`.
+The plan of record is
+`plans/implementation/network-participation/616-bounded-on-demand-transit-delivery-and-terminal-telemetry.md`;
+its closure is `plans/closure/network-participation/616-status.md`.
+
+## Truthful SSU2 capability publication (Plan 614)
+
+Plan 614 publishes only SSU2 capability letters the runtime can honour,
+using the stock `[4, 6, B, C]` alphabet. `Ssu2LiveCapabilities` is the
+runtime-authored seam: `peer_test` is true only while the runtime is running,
+the existing `peer_test` opt-in is enabled, and a usable socket for the
+queried family is bound (non-unspecified address, non-zero port, matching
+family); `introducer_role` is Plan 526's live introducer role. Configuration
+opt-in alone is not eligibility. Direct publication composes the family
+letter followed by truthful `B` and `C` in i2pr's own order (`4`, `4B`, `4C`,
+`4BC`, `6`, `6B`, `6C`, `6BC`, unknown family refused); the introducer-only
+form composes family plus optional `B` (`4`, `4B`, `6`, `6B`) and can never
+carry `C`; the observed peer-test-confirmed direct form emits optional
+`B`/`C`/`BC` and omits `caps` when neither letter is live. The daemon's
+dual-transport builder and operator-bind published path read the runtime seam
+and rebuild from current state rather than trusting a base record's old
+`caps`; the unpublished hostless base emits the bind family only. The old
+unconditional `B` is removed.
+
+The install gate refuses a stale `C` with `StaleIntroducerRole` (keeping
+priority) and a stale `B` with `StalePeerTestCapability`, increments typed
+counters and leaves the installed record untouched. It also enforces local
+stock strictness: an absent `caps` is accepted for the direct form, any
+unique order of known letters is accepted, and an explicit empty string,
+duplicate/unknown/`f`/`R`/class letters, a family digit that does not cover
+the endpoint host, `C` on a hostless form, and an unpublished family without
+a matching bound family and port are refused. Remote `Ssu2Capabilities::parse`
+stays stock-permissive (any unique known order, unknown bytes ignored,
+duplicate known refused, absent empty). The netdb's three local rules stay
+exclusive: direct accepts absent or unique `4`/`6`/`B` with no `C` and host
+family coverage; role-bearing requires `C` with optional `B` and family
+digits covering the host; introducer-only requires a family digit with
+optional `B` and never `C`. The Plan 495 peer-eligibility script parses the
+stock alphabet strictly for all three predicates, takes the host family when
+family digits are absent, skips `C`-bearing rows for reachability, refuses
+malformed/duplicate/unknown/family-mismatched caps as unsatisfied, and keeps
+`B`-less and below-`0.9.62` rows unsatisfied with the selection verdict and
+version floor unchanged.
+
+This section claims only the tested deterministic subset, no live window, no
+stock-peer interoperability beyond the earlier Plan 618 gate (which did not
+publish `B`), and no new advertisement. `specs/support.toml` keeps zero
+advertised entries, `router.version` stays `0.9.62`, `caps=f` stays refused,
+and no new task, timer, socket, dependency, configuration key, crypto
+primitive or `unsafe` is added. Plan 526's live-only `C`, Plan 604/ADR 0050
+`R` gate, Plan 612 checked send, Plan 589/595 thresholds, Plan 591 retry and
+Plan 597 shutdown admission are unchanged.
+
+Evidence: `crates/i2pr-netdb/src/floodfill_role.rs`,
+`crates/i2pr-netdb/src/local.rs`, `crates/i2pr-runtime/src/ssu2_runtime.rs`,
+`crates/i2pr-daemon/src/router_i2np.rs`,
+`crates/i2pr-daemon/src/self_publication.rs`,
+`crates/i2pr-daemon/src/ssu2_bind.rs`,
+`crates/i2pr-daemon/src/router_info_publication_task.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_advertisement.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_advertisement_boundary.rs`,
+`crates/i2pr-daemon/tests/router_info_publication_address.rs`,
+`crates/i2pr-daemon/tests/router_info_publication_address_boundary.rs`,
+`crates/i2pr-daemon/tests/ssu2_introducer_publication_boundary.rs`, and
+`scripts/plan495-peer-eligibility.py`. The plan of record is
+`plans/implementation/network-participation/614-publish-truthful-ssu2-capabilities-in-dual-transport-records.md`;
+its closure is `plans/closure/network-participation/614-status.md`.

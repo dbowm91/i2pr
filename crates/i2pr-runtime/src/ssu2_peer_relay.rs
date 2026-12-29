@@ -260,7 +260,7 @@ impl Ssu2PeerRelayService {
         role: PeerTestRole,
         alice_hash: [u8; 32],
         bob_hash: [u8; 32],
-        charlie_hash: [u8; 32],
+        charlie_hash: Option<[u8; 32]>,
         alice_endpoint: Ssu2Endpoint,
         now_ms: u64,
     ) -> Result<(), i2pr_transport_ssu2::PeerTestError> {
@@ -336,6 +336,33 @@ impl Ssu2PeerRelayService {
             sender_endpoint,
             bob_hash,
             alice_hash_for_3_4,
+            None,
+            now_secs,
+            now_ms,
+        )
+    }
+
+    /// Feeds one authenticated peer-test block with the outer Address
+    /// endpoint observed on the datagram, when the carrier supplied one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_peer_test_observed(
+        &self,
+        block: &PeerTestBlock,
+        sender_hash: &[u8; 32],
+        sender_endpoint: Ssu2Endpoint,
+        bob_hash: &[u8; 32],
+        alice_hash_for_3_4: Option<&[u8; 32]>,
+        observed: Option<Ssu2Endpoint>,
+        now_secs: u64,
+        now_ms: u64,
+    ) -> Result<Option<PeerTestOutcome>, i2pr_transport_ssu2::PeerTestError> {
+        self.on_peer_test_with_keys(
+            block,
+            sender_hash,
+            sender_endpoint,
+            bob_hash,
+            alice_hash_for_3_4,
+            observed,
             now_secs,
             now_ms,
         )
@@ -350,6 +377,7 @@ impl Ssu2PeerRelayService {
         sender_endpoint: Ssu2Endpoint,
         bob_hash: &[u8; 32],
         alice_hash_for_3_4: Option<&[u8; 32]>,
+        observed: Option<Ssu2Endpoint>,
         now_secs: u64,
         now_ms: u64,
     ) -> Result<Option<PeerTestOutcome>, i2pr_transport_ssu2::PeerTestError> {
@@ -387,7 +415,7 @@ impl Ssu2PeerRelayService {
                 .peer_tests
                 .lock()
                 .map_err(|_| PeerTestError::TooManyTests)?
-                .ingest(
+                .ingest_observed(
                     block,
                     sender_hash,
                     sender_endpoint,
@@ -395,6 +423,7 @@ impl Ssu2PeerRelayService {
                     alice_hash_for_3_4,
                     None,
                     &[],
+                    observed,
                     now_secs,
                     now_ms,
                 )?;
@@ -415,7 +444,7 @@ impl Ssu2PeerRelayService {
                 .lock()
                 .map_err(|_| PeerTestError::TooManyTests)?
                 .clone();
-            match trial.ingest(
+            match trial.ingest_observed(
                 block,
                 sender_hash,
                 sender_endpoint,
@@ -423,6 +452,7 @@ impl Ssu2PeerRelayService {
                 alice_hash_for_3_4,
                 Some(key),
                 &signature,
+                observed,
                 now_secs,
                 now_ms,
             ) {
@@ -1102,6 +1132,7 @@ impl Ssu2PeerRelayService {
         alice_hash_for_3_4: Option<&[u8; 32]>,
         signer: &SigningPublicKey,
         signature: &[u8],
+        observed: Option<Ssu2Endpoint>,
         now_secs: u64,
         now_ms: u64,
     ) -> Result<Option<PeerTestOutcome>, i2pr_transport_ssu2::PeerTestError> {
@@ -1112,7 +1143,7 @@ impl Ssu2PeerRelayService {
             .lock()
             .map_err(|_| PeerTestError::TooManyTests)?
             .clone();
-        match trial.ingest(
+        match trial.ingest_observed(
             block,
             sender_hash,
             sender_endpoint,
@@ -1120,6 +1151,7 @@ impl Ssu2PeerRelayService {
             alice_hash_for_3_4,
             Some(signer),
             signature,
+            observed,
             now_secs,
             now_ms,
         ) {
@@ -1140,6 +1172,22 @@ impl Ssu2PeerRelayService {
                 Err(error)
             }
         }
+    }
+
+    /// Records that Alice's out-of-session Msg 6 was accepted for send.
+    ///
+    /// A Msg 5 received afterwards is discarded and a Msg 7 is accepted
+    /// without a Msg 5 under the stock `4 y, 5 n, 7 y` row, read
+    /// conservatively as inconclusive.
+    pub fn note_msg6_sent(
+        &self,
+        nonce: u32,
+        now_ms: u64,
+    ) -> Result<(), i2pr_transport_ssu2::PeerTestError> {
+        self.peer_tests
+            .lock()
+            .map_err(|_| i2pr_transport_ssu2::PeerTestError::TooManyTests)?
+            .note_msg6_sent(nonce, now_ms)
     }
 
     /// Marks one test inconclusive (third-peer refusal/timeout) without
@@ -1439,7 +1487,7 @@ mod tests {
                     PeerTestRole::Alice,
                     [0xA1; 32],
                     bob,
-                    [0xC4; 32],
+                    None,
                     observed,
                     0,
                 )
@@ -1451,7 +1499,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0xFF; 32],
-                [0xC4; 32],
+                None,
                 observed,
                 0
             ),
@@ -1526,7 +1574,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0x0B; 32],
-                [0xC4; 32],
+                None,
                 endpoint(10, 40000),
                 100,
             )
@@ -1546,7 +1594,7 @@ mod tests {
                 PeerTestRole::Alice,
                 [0xA1; 32],
                 [0x0B; 32],
-                [0xC4; 32],
+                None,
                 observed,
                 0,
             )

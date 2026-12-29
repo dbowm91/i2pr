@@ -239,7 +239,26 @@ fn check_the_firewalled_verdict_is_first_class(reachability: &str) -> Option<Str
     let Some(recompute) = item_body(reachability, "fn recompute(&mut self, now: Duration)") else {
         return Some("the reachability recompute is absent".to_owned());
     };
-    if !recompute.contains("is_firewalled_verdict()") {
+    // The recompute consults the classifier either directly or through the
+    // active-verdict helper that applies fresh-confirmation precedence. The
+    // helper, when used, must still call the classifier and require an active
+    // contradiction.
+    if recompute.contains("active_firewalled_verdict()") {
+        let Some(active) = item_body(reachability, "fn active_firewalled_verdict(&self) -> bool")
+        else {
+            return Some("the active firewalled-verdict helper is absent".to_owned());
+        };
+        if !active.contains("is_firewalled_verdict()") {
+            return Some(
+                "the active firewalled-verdict helper must consult the verdict".to_owned(),
+            );
+        }
+        if !active.contains("contradiction_is_active(") {
+            return Some(
+                "an active firewalled verdict must respect contradiction precedence".to_owned(),
+            );
+        }
+    } else if !recompute.contains("is_firewalled_verdict()") {
         return Some("the reachability must consult the firewalled verdict".to_owned());
     }
     if !recompute.contains("ReachabilityState::Firewalled") {
@@ -614,6 +633,22 @@ fn the_guard_reports_a_firewalled_verdict_that_is_not_first_class() {
     assert!(
         reason.is_some(),
         "a firewalled verdict that is not first class must be reported"
+    );
+}
+
+#[test]
+fn the_guard_reports_a_firewalled_verdict_helper_that_bypasses_the_classifier() {
+    let mut violating = source_of(TRANSPORT_REACHABILITY_MODULE);
+    violating = violating.replace("entry.signal.is_firewalled_verdict()", "false");
+    assert_ne!(
+        violating,
+        source_of(TRANSPORT_REACHABILITY_MODULE),
+        "the mutation must change the source"
+    );
+    let reason = check_the_firewalled_verdict_is_first_class(&violating);
+    assert!(
+        reason.is_some(),
+        "a firewalled-verdict helper that bypasses the classifier must be reported"
     );
 }
 

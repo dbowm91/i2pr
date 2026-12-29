@@ -518,6 +518,8 @@ async fn every_outcome_is_counted_under_its_own_reason() {
         Ssu2PublicationUnavailable::ReachabilityUnqualified,
         Ssu2PublicationUnavailable::InvalidPublication,
         Ssu2PublicationUnavailable::NoIntroducers,
+        Ssu2PublicationUnavailable::StalePeerTestCapability,
+        Ssu2PublicationUnavailable::StaleIntroducerRole,
     ] {
         let _ = owner.decide(&fixture.bundle, Some(&installed), Err(reason), now);
     }
@@ -528,14 +530,18 @@ async fn every_outcome_is_counted_under_its_own_reason() {
     assert_eq!(counters.withheld_reachability_unqualified, 1);
     assert_eq!(counters.withheld_invalid_publication, 1);
     assert_eq!(counters.withheld_no_introducers, 1);
+    assert_eq!(counters.withheld_stale_peer_test, 1);
+    assert_eq!(counters.withheld_stale_introducer_role, 1);
     assert_eq!(
         counters.withheld_reachability_unqualified
             + counters.withheld_closed
             + counters.withheld_no_bound_socket
             + counters.withheld_state_unavailable
             + counters.withheld_invalid_publication
-            + counters.withheld_no_introducers,
-        6,
+            + counters.withheld_no_introducers
+            + counters.withheld_stale_peer_test
+            + counters.withheld_stale_introducer_role,
+        8,
         "every refusal must be counted under its own reason"
     );
     fixture.shutdown().await;

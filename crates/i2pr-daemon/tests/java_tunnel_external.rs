@@ -4715,7 +4715,9 @@ async fn destination_message_plane_against_java() {
                     ),
                 );
             }
-            LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {
+            LeaseStoreIngestOutcome::Continue
+            | LeaseStoreIngestOutcome::Ignored
+            | LeaseStoreIngestOutcome::Rejected { .. } => {
                 let post_counters = dest.counters();
                 let outcome_label = if pre_ingest_counters.lookup_key_mismatches
                     != post_counters.lookup_key_mismatches
@@ -10174,7 +10176,9 @@ async fn streaming_through_java() {
             LeaseStoreIngestOutcome::Completed { summary, .. } => {
                 lease_summary = Some(summary);
             }
-            LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
+            LeaseStoreIngestOutcome::Continue
+            | LeaseStoreIngestOutcome::Ignored
+            | LeaseStoreIngestOutcome::Rejected { .. } => {}
             // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record

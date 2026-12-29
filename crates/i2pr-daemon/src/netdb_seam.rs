@@ -41,10 +41,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use i2pr_netdb::{
-    DestinationHash, LeaseSet2Store, LeaseSet2ValidationContext, LookupAction, LookupFinalState,
-    LookupId, LookupKind, LookupOutcome, LookupPolicy, ReplyPath, ReplyPathProvider, RouterHash,
-    RouterInfoLookup, RouterInfoStore, RouterInfoStoreConfig, StartOutcome, ValidationContext,
-    handle_database_store_lease_set2, router_hash_from_destination,
+    DestinationHash, DirectLookupMode, LeaseSet2IngestOutcome, LeaseSet2Store,
+    LeaseSet2ValidationContext, LookupAction, LookupFinalState, LookupId, LookupKind,
+    LookupOutcome, LookupPolicy, ReplyPath, ReplyPathProvider, RouterHash, RouterInfoLookup,
+    RouterInfoStore, RouterInfoStoreConfig, StartOutcome, ValidationContext,
+    handle_database_store_lease_set2_observed, router_hash_from_destination,
 };
 use i2pr_proto::{DatabaseStoreMessage, I2npBody, I2npMessage};
 use i2pr_tunnel::data_plane_registry::DataPlaneRegistry;
@@ -71,6 +72,27 @@ pub enum LeaseSet2ResponseOutcome {
     /// The state machine was already terminal; the response was
     /// ignored.
     Ignored,
+    /// Validation refused the record; the lookup remains active.
+    Rejected(i2pr_netdb::LeaseSet2Rejection),
+}
+
+/// Maps the observed LeaseSet2 ingest outcome into the seam vocabulary
+/// without discarding a rejection summary.
+fn map_lease_set2_ingest_outcome(outcome: LeaseSet2IngestOutcome) -> LeaseSet2ResponseOutcome {
+    match outcome {
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Completed(result)) => {
+            LeaseSet2ResponseOutcome::Completed(result)
+        }
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Continue) => {
+            LeaseSet2ResponseOutcome::Continue
+        }
+        LeaseSet2IngestOutcome::Response(i2pr_netdb::ResponseOutcome::Ignored) => {
+            LeaseSet2ResponseOutcome::Ignored
+        }
+        LeaseSet2IngestOutcome::Rejected(rejection) => {
+            LeaseSet2ResponseOutcome::Rejected(rejection)
+        }
+    }
 }
 
 /// Typed seam errors.
@@ -549,20 +571,14 @@ impl NetDbSeam {
             _ => return Err(NetDbSeamError::UnsupportedBody),
         };
         let context = LeaseSet2ValidationContext::new(self.lease_set2_context_seconds);
-        let outcome = handle_database_store_lease_set2(
+        let outcome = handle_database_store_lease_set2_observed(
             &mut self.lease_set2_lookup,
             store,
             lookup_id,
             body,
             context,
         )?;
-        match outcome {
-            i2pr_netdb::ResponseOutcome::Completed(result) => {
-                Ok(LeaseSet2ResponseOutcome::Completed(result))
-            }
-            i2pr_netdb::ResponseOutcome::Continue => Ok(LeaseSet2ResponseOutcome::Continue),
-            i2pr_netdb::ResponseOutcome::Ignored => Ok(LeaseSet2ResponseOutcome::Ignored),
-        }
+        Ok(map_lease_set2_ingest_outcome(outcome))
     }
 
     /// Ingest a LeaseSet2 `DatabaseStore` response
@@ -576,20 +592,14 @@ impl NetDbSeam {
             .active_lease_set2_lookup()
             .ok_or(NetDbSeamError::NoActiveLeaseSet2Lookup)?;
         let context = LeaseSet2ValidationContext::new(self.lease_set2_context_seconds);
-        let outcome = handle_database_store_lease_set2(
+        let outcome = handle_database_store_lease_set2_observed(
             &mut self.lease_set2_lookup,
             store,
             lookup_id,
             store_message,
             context,
         )?;
-        match outcome {
-            i2pr_netdb::ResponseOutcome::Completed(result) => {
-                Ok(LeaseSet2ResponseOutcome::Completed(result))
-            }
-            i2pr_netdb::ResponseOutcome::Continue => Ok(LeaseSet2ResponseOutcome::Continue),
-            i2pr_netdb::ResponseOutcome::Ignored => Ok(LeaseSet2ResponseOutcome::Ignored),
-        }
+        Ok(map_lease_set2_ingest_outcome(outcome))
     }
 
     /// Ingest a `DatabaseSearchReply` response into
@@ -777,6 +787,104 @@ impl NetDbSeam {
         }
     }
 
+    /// Begin a RouterInfo-kind lookup with ADR 0052 direct fallback
+    /// eligibility.
+    ///
+    /// The reply-tunnel path remains the default: when the caller supplies
+    /// a reply path or the injected provider yields one, that path is used
+    /// and `direct` is ignored. Only when no reply path is available may
+    /// `direct` select the stock direct shape (`from=self`,
+    /// `delivery_flag=false`, `reply_tunnel_id=None`). A direct mode
+    /// that the state machine refuses leaves the lookup cancelled and the
+    /// existing refusal action intact.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_routerinfo_lookup_with_direct(
+        &mut self,
+        store: &RouterInfoStore,
+        request_id: u64,
+        target: RouterHash,
+        routing_key: &RouterHash,
+        preferred: Option<&[RouterHash]>,
+        reply_path: Option<ReplyPath>,
+        direct: Option<DirectLookupMode>,
+    ) -> LookupAction {
+        let lookup_id = LookupId::new(request_id, LookupKind::RouterInfo, target);
+        let outcome = match preferred {
+            Some(preferred) => {
+                self.lookup
+                    .start_with_preferred(store, lookup_id, routing_key, preferred)
+            }
+            None => self.lookup.start(store, lookup_id, routing_key),
+        };
+        match outcome {
+            StartOutcome::PendingAttempt(action) => action,
+            StartOutcome::NeedsReplyPath(action) => {
+                let supplied = reply_path.or_else(|| {
+                    self.provider
+                        .as_ref()
+                        .and_then(|provider| provider.provide_reply_path())
+                });
+                if let Some(path) = supplied {
+                    if self.lookup.accept_reply_path(lookup_id, path) {
+                        let advanced = self.advance_after_path(store, routing_key);
+                        if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
+                            self.cancel();
+                        }
+                        advanced
+                    } else {
+                        self.cancel();
+                        action
+                    }
+                } else if let Some(mode) = direct
+                    && self.lookup.accept_direct_lookup(lookup_id, mode)
+                {
+                    let advanced = self.advance_after_path(store, routing_key);
+                    if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
+                        self.cancel();
+                    }
+                    advanced
+                } else {
+                    self.cancel();
+                    action
+                }
+            }
+            StartOutcome::Terminal(result) => {
+                let final_state = match *result {
+                    i2pr_netdb::LookupResult::Failure { final_state, .. } => final_state,
+                    i2pr_netdb::LookupResult::Success { .. }
+                    | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                    i2pr_netdb::LookupResult::EncryptedLeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                };
+                LookupAction::Complete {
+                    lookup_id,
+                    outcome: LookupOutcome::new(
+                        lookup_id.kind(),
+                        lookup_id.target(),
+                        final_state,
+                        0,
+                        0,
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Returns whether the active RouterInfo-kind lookup is in ADR 0052
+    /// direct mode.
+    pub fn routerinfo_lookup_is_direct(&self) -> bool {
+        self.lookup.is_direct_lookup()
+    }
+
+    /// Returns whether the active Exploratory-kind lookup is in ADR
+    /// 0052 direct mode.
+    pub fn exploratory_lookup_is_direct(&self) -> bool {
+        self.exploratory_lookup.is_direct_lookup()
+    }
+
     /// Drive the active lookup to its next action after the reply
     /// path has been accepted. The helper replaces the post-path
     /// placeholder. The
@@ -864,6 +972,84 @@ impl NetDbSeam {
                     if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
                         // A path that still cannot be used must not occupy the
                         // engine. The next exploration has to be able to start.
+                        self.cancel_exploratory_lookup();
+                    }
+                    advanced
+                } else {
+                    self.cancel_exploratory_lookup();
+                    action
+                }
+            }
+            StartOutcome::Terminal(result) => {
+                let final_state = match *result {
+                    i2pr_netdb::LookupResult::Failure { final_state, .. } => final_state,
+                    i2pr_netdb::LookupResult::Success { .. }
+                    | i2pr_netdb::LookupResult::LeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                    i2pr_netdb::LookupResult::EncryptedLeaseSet2Success { .. } => {
+                        LookupFinalState::Success
+                    }
+                };
+                LookupAction::Complete {
+                    lookup_id,
+                    outcome: LookupOutcome::new(
+                        lookup_id.kind(),
+                        lookup_id.target(),
+                        final_state,
+                        0,
+                        0,
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Begin an Exploratory-kind lookup with ADR 0052 direct
+    /// fallback eligibility.
+    ///
+    /// The reply-tunnel default wins whenever a caller or provider path
+    /// exists. With no path, `direct` may select the stock direct shape;
+    /// the lookup kind stays wire type `3` (there is no type-2
+    /// downgrade).
+    pub fn begin_exploratory_lookup_with_direct(
+        &mut self,
+        request_id: u64,
+        search_key: RouterHash,
+        floodfill: RouterHash,
+        reply_path: Option<ReplyPath>,
+        direct: Option<DirectLookupMode>,
+    ) -> LookupAction {
+        let lookup_id = LookupId::new(request_id, LookupKind::Exploratory, search_key);
+        let outcome = self
+            .exploratory_lookup
+            .start_with_candidates(lookup_id, &[floodfill]);
+        match outcome {
+            StartOutcome::PendingAttempt(action) => action,
+            StartOutcome::NeedsReplyPath(action) => {
+                let supplied = reply_path.or_else(|| {
+                    self.exploratory_provider
+                        .as_ref()
+                        .and_then(|provider| provider.provide_reply_path())
+                });
+                if let Some(path) = supplied {
+                    if self.exploratory_lookup.accept_reply_path(lookup_id, path) {
+                        let advanced = self.advance_exploratory_after_path();
+                        if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
+                            self.cancel_exploratory_lookup();
+                        }
+                        advanced
+                    } else {
+                        self.cancel_exploratory_lookup();
+                        action
+                    }
+                } else if let Some(mode) = direct
+                    && self
+                        .exploratory_lookup
+                        .accept_direct_lookup(lookup_id, mode)
+                {
+                    let advanced = self.advance_exploratory_after_path();
+                    if matches!(advanced, LookupAction::NeedExploratoryReplyPath { .. }) {
                         self.cancel_exploratory_lookup();
                     }
                     advanced

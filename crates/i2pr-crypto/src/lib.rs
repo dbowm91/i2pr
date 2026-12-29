@@ -49,6 +49,8 @@ pub use zeroize::Zeroizing;
 pub mod chacha;
 pub mod ecies;
 pub mod hkdf;
+mod legacy_signature;
+mod mlkem;
 pub mod red25519;
 pub mod red25519_deployed;
 
@@ -58,15 +60,29 @@ pub use chacha::{
 };
 pub use ecies::{
     BOUND_NEW_SESSION_MIN_LENGTH, BoundNewSessionMessage, BoundNewSessionSender,
-    ECIES_NOISE_PROTOCOL_NAME, EXISTING_SESSION_MIN_LENGTH, EciesEphemeralKeypair,
-    EciesEphemeralRepresentative, EciesEphemeralSecret, EciesError, EciesTagSet, EciesTagSetEntry,
-    ExistingSessionMessage, MAX_NEW_SESSION_CIPHERTEXT, NEW_SESSION_REPLY_MIN_LENGTH,
-    NewSessionReplyMessage, NewSessionResponder, OpenedBoundNewSession, OpenedNewSessionReply,
-    REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH, STATIC_PUBLIC_LENGTH, SealedNewSessionReply,
-    decode_representative, open_bound_new_session, open_existing_session, open_new_session_reply,
-    seal_bound_new_session, seal_existing_session, seal_new_session_reply,
+    ECIES_HYBRID_MLKEM768_PROTOCOL_NAME, ECIES_NOISE_PROTOCOL_NAME, EXISTING_SESSION_MIN_LENGTH,
+    EciesEphemeralKeypair, EciesEphemeralRepresentative, EciesEphemeralSecret, EciesError,
+    EciesTagSet, EciesTagSetEntry, ExistingSessionMessage, HYBRID_NEW_SESSION_CLASSIFY_MIN,
+    HYBRID_NEW_SESSION_MIN_LENGTH, HYBRID_NEW_SESSION_REPLY_MIN_LENGTH,
+    HybridBoundNewSessionMessage, HybridBoundNewSessionSender, HybridNewSessionReplyMessage,
+    HybridNewSessionResponder, MAX_NEW_SESSION_CIPHERTEXT, NEW_SESSION_REPLY_MIN_LENGTH,
+    NewSessionReplyMessage, NewSessionResponder, OpenedBoundNewSession,
+    OpenedHybridBoundNewSession, OpenedHybridNewSessionReply, OpenedNewSessionReply,
+    REPRESENTATIVE_LENGTH, SESSION_TAG_LENGTH, STATIC_PUBLIC_LENGTH, SealedHybridNewSessionReply,
+    SealedNewSessionReply, decode_representative, hybrid_new_session_candidate,
+    open_bound_new_session, open_bound_new_session_hybrid, open_existing_session,
+    open_new_session_reply, open_new_session_reply_hybrid, seal_bound_new_session,
+    seal_bound_new_session_hybrid, seal_existing_session, seal_new_session_reply,
+    seal_new_session_reply_hybrid,
 };
 pub use hkdf::{HkdfError, MAX_HKDF_OUTPUT_LEN, hkdf_sha256_32, hkdf_sha256_extract_and_expand};
+pub use mlkem::{
+    MLKEM512_CIPHERTEXT_LEN, MLKEM512_ENCAP_KEY_LEN, MLKEM768_CIPHERTEXT_LEN,
+    MLKEM768_ENCAP_KEY_LEN, MLKEM768_SHARED_SECRET_LEN, MlKem512DecapsulationKey, MlKem512Keypair,
+    MlKem768DecapsulationKey, MlKem768Encapsulation, MlKem768Keypair, MlKemError,
+    decapsulate_mlkem512, decapsulate_mlkem768, encapsulate_mlkem512, encapsulate_mlkem768,
+    generate_mlkem512, generate_mlkem768,
+};
 pub use red25519::{
     ALPHA_HKDF_INFO, ALPHA_SALT_PERSONALIZATION, BLINDED_SIGNING_KEY_TYPE, BLINDING_DAY_LENGTH,
     BlindedPrivateScalar, BlindingDay, BlindingScalar, ED25519_SIGNING_KEY_TYPE, HASH_LENGTH,
@@ -452,24 +468,46 @@ fn build_router_identity_with_padding(
     RouterIdentity::new(keys).map_err(CryptoError::Protocol)
 }
 
-/// Verifies an Ed25519 signature against an explicitly supplied message region.
+/// Verifies a signature against an explicitly supplied message region.
+///
+/// Ed25519 is the generated algorithm. DSA-SHA1 and ECDSA-SHA256-P256 are
+/// accepted for verification only when the signature's declared type matches
+/// the public key's declared type; every other type is unsupported.
 pub fn verify_signature(
     public_key: &SigningPublicKey,
     message: &[u8],
     signature: &SignatureValue,
 ) -> Result<(), CryptoError> {
     if public_key.key_type() != ROUTER_SIGNING_KEY_TYPE {
-        return Err(CryptoError::UnsupportedAlgorithm {
-            algorithm: public_key.key_type().code(),
-            context: "signature verification",
-        });
+        return match public_key.key_type() {
+            SigningKeyType::DsaSha1 | SigningKeyType::EcdsaSha256P256 => {
+                if signature.key_type() != public_key.key_type() {
+                    return Err(CryptoError::InvalidSignature);
+                }
+                legacy_signature::verify_legacy_signature(
+                    public_key.key_type(),
+                    public_key.as_bytes(),
+                    message,
+                    signature.as_bytes(),
+                )
+            }
+            other => Err(CryptoError::UnsupportedAlgorithm {
+                algorithm: other.code(),
+                context: "signature verification",
+            }),
+        };
     }
     if signature.key_type() != ROUTER_SIGNING_KEY_TYPE {
-        return Err(CryptoError::UnsupportedAlgorithm {
-            algorithm: signature.key_type().code(),
-            context: "signature verification",
-        });
+        return Err(CryptoError::InvalidSignature);
     }
+    verify_ed25519_signature(public_key, message, signature)
+}
+
+fn verify_ed25519_signature(
+    public_key: &SigningPublicKey,
+    message: &[u8],
+    signature: &SignatureValue,
+) -> Result<(), CryptoError> {
     let public_bytes: [u8; PRIVATE_KEY_LENGTH] =
         public_key
             .as_bytes()
@@ -699,6 +737,162 @@ mod tests {
         assert_eq!(
             verify_signature(other.identity().signing_key(), message, &signature),
             Err(CryptoError::InvalidSignature)
+        );
+    }
+
+    const DSA_VECTOR_PUBLIC: [u8; 128] = [
+        0x3e, 0x4f, 0xa5, 0xa4, 0x25, 0x74, 0xa9, 0x4a, 0x2c, 0x13, 0x0c, 0x5f, 0x37, 0x3a, 0x31,
+        0xdc, 0xe4, 0x66, 0xf3, 0x76, 0x69, 0xe9, 0x9a, 0xba, 0x33, 0xfa, 0xf1, 0x47, 0x31, 0x82,
+        0x9b, 0x78, 0x4b, 0x43, 0xc6, 0x2c, 0xdf, 0xb0, 0xef, 0x9e, 0x0e, 0x5e, 0x2d, 0xb8, 0xa2,
+        0xea, 0xc0, 0x85, 0xb5, 0x10, 0x76, 0x72, 0x74, 0x54, 0xb5, 0xf6, 0xfb, 0x74, 0x76, 0xa5,
+        0xe5, 0x7f, 0xba, 0x7a, 0xd3, 0x05, 0x3b, 0x36, 0x5e, 0xbf, 0xba, 0x62, 0xe2, 0x54, 0xf3,
+        0xbb, 0x77, 0xc7, 0x44, 0x59, 0xcc, 0xc5, 0x90, 0x06, 0xfd, 0xff, 0xd3, 0x85, 0xc1, 0x1a,
+        0x32, 0x85, 0xc1, 0xb1, 0x4d, 0xc9, 0xf7, 0x8e, 0x72, 0x08, 0xd5, 0x68, 0x92, 0xec, 0xff,
+        0x44, 0x16, 0x5a, 0x15, 0x6a, 0xbc, 0x8a, 0xc2, 0x51, 0x5d, 0xf3, 0x7b, 0x9e, 0x7f, 0xe4,
+        0xb8, 0xe1, 0x2a, 0xc7, 0x1b, 0x45, 0x68, 0x55,
+    ];
+    const DSA_VECTOR_SIGNATURE: [u8; 40] = [
+        0x7b, 0x7f, 0x68, 0x24, 0x4f, 0xba, 0xc2, 0x2f, 0x5d, 0x0e, 0x05, 0x15, 0xde, 0x6f, 0x94,
+        0x85, 0xbb, 0x71, 0xb9, 0xe9, 0x24, 0xc8, 0xc2, 0xbe, 0xe9, 0x6d, 0x97, 0x59, 0x38, 0x12,
+        0xf2, 0xb2, 0xaf, 0x38, 0x8c, 0x35, 0x76, 0xc4, 0xdf, 0x68,
+    ];
+    const DSA_VECTOR_MESSAGE: &[u8] = b"i2pr legacy dsa-sha1 lease set2 verification vector";
+    const P256_VECTOR_PUBLIC: [u8; 64] = [
+        0x60, 0xfe, 0xd4, 0xba, 0x25, 0x5a, 0x9d, 0x31, 0xc9, 0x61, 0xeb, 0x74, 0xc6, 0x35, 0x6d,
+        0x68, 0xc0, 0x49, 0xb8, 0x92, 0x3b, 0x61, 0xfa, 0x6c, 0xe6, 0x69, 0x62, 0x2e, 0x60, 0xf2,
+        0x9f, 0xb6, 0x79, 0x03, 0xfe, 0x10, 0x08, 0xb8, 0xbc, 0x99, 0xa4, 0x1a, 0xe9, 0xe9, 0x56,
+        0x28, 0xbc, 0x64, 0xf2, 0xf1, 0xb2, 0x0c, 0x2d, 0x7e, 0x9f, 0x51, 0x77, 0xa3, 0xc2, 0x94,
+        0xd4, 0x46, 0x22, 0x99,
+    ];
+    const P256_VECTOR_SIGNATURE: [u8; 64] = [
+        0xef, 0xd4, 0x8b, 0x2a, 0xac, 0xb6, 0xa8, 0xfd, 0x11, 0x40, 0xdd, 0x9c, 0xd4, 0x5e, 0x81,
+        0xd6, 0x9d, 0x2c, 0x87, 0x7b, 0x56, 0xaa, 0xf9, 0x91, 0xc3, 0x4d, 0x0e, 0xa8, 0x4e, 0xaf,
+        0x37, 0x16, 0xf7, 0xcb, 0x1c, 0x94, 0x2d, 0x65, 0x7c, 0x41, 0xd4, 0x36, 0xc7, 0xa1, 0xb6,
+        0xe2, 0x9f, 0x65, 0xf3, 0xe9, 0x00, 0xdb, 0xb9, 0xaf, 0xf4, 0x06, 0x4d, 0xc4, 0xab, 0x2f,
+        0x84, 0x3a, 0xcd, 0xa8,
+    ];
+    const P256_OTHER_PUBLIC: [u8; 64] = [
+        0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40,
+        0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98,
+        0xc2, 0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c,
+        0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68,
+        0x37, 0xbf, 0x51, 0xf5,
+    ];
+
+    #[test]
+    fn legacy_dsa_sha1_vector_verifies_and_rejects_mutations() {
+        let public = SigningPublicKey::new(SigningKeyType::DsaSha1, DSA_VECTOR_PUBLIC.to_vec())
+            .expect("dsa public");
+        let signature = SignatureValue::new(SigningKeyType::DsaSha1, DSA_VECTOR_SIGNATURE.to_vec())
+            .expect("dsa signature");
+        verify_signature(&public, DSA_VECTOR_MESSAGE, &signature).expect("dsa vector verifies");
+
+        let mut message = DSA_VECTOR_MESSAGE.to_vec();
+        message[0] ^= 1;
+        assert_eq!(
+            verify_signature(&public, &message, &signature),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let mut changed = DSA_VECTOR_SIGNATURE;
+        changed[0] ^= 1;
+        let changed =
+            SignatureValue::new(SigningKeyType::DsaSha1, changed.to_vec()).expect("changed");
+        assert_eq!(
+            verify_signature(&public, DSA_VECTOR_MESSAGE, &changed),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let zero = SignatureValue::new(SigningKeyType::DsaSha1, vec![0_u8; 40]).expect("zero");
+        assert_eq!(
+            verify_signature(&public, DSA_VECTOR_MESSAGE, &zero),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let wrong_type = SignatureValue::new(
+            SigningKeyType::EcdsaSha256P256,
+            P256_VECTOR_SIGNATURE.to_vec(),
+        )
+        .expect("p256 signature");
+        assert_eq!(
+            verify_signature(&public, DSA_VECTOR_MESSAGE, &wrong_type),
+            Err(CryptoError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn legacy_ecdsa_p256_vector_verifies_and_rejects_mutations() {
+        let public =
+            SigningPublicKey::new(SigningKeyType::EcdsaSha256P256, P256_VECTOR_PUBLIC.to_vec())
+                .expect("p256 public");
+        let signature = SignatureValue::new(
+            SigningKeyType::EcdsaSha256P256,
+            P256_VECTOR_SIGNATURE.to_vec(),
+        )
+        .expect("p256 signature");
+        verify_signature(&public, b"sample", &signature).expect("p256 vector verifies");
+
+        let mut changed = P256_VECTOR_SIGNATURE;
+        changed[63] ^= 1;
+        let changed = SignatureValue::new(SigningKeyType::EcdsaSha256P256, changed.to_vec())
+            .expect("changed");
+        assert_eq!(
+            verify_signature(&public, b"sample", &changed),
+            Err(CryptoError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_signature(&public, b"sampld", &signature),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let zero =
+            SignatureValue::new(SigningKeyType::EcdsaSha256P256, vec![0_u8; 64]).expect("zero");
+        assert_eq!(
+            verify_signature(&public, b"sample", &zero),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let other =
+            SigningPublicKey::new(SigningKeyType::EcdsaSha256P256, P256_OTHER_PUBLIC.to_vec())
+                .expect("other public");
+        assert_eq!(
+            verify_signature(&other, b"sample", &signature),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        let wrong_type =
+            SignatureValue::new(SigningKeyType::DsaSha1, DSA_VECTOR_SIGNATURE.to_vec())
+                .expect("dsa signature");
+        assert_eq!(
+            verify_signature(&public, b"sample", &wrong_type),
+            Err(CryptoError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn unsupported_signing_types_keep_their_numeric_code() {
+        let p384 = SigningPublicKey::new(SigningKeyType::EcdsaSha384P384, vec![0x11; 96])
+            .expect("p384 public");
+        let signature =
+            SignatureValue::new(SigningKeyType::EcdsaSha384P384, vec![0x22; 96]).expect("sig");
+        assert_eq!(
+            verify_signature(&p384, b"sample", &signature),
+            Err(CryptoError::UnsupportedAlgorithm {
+                algorithm: 2,
+                context: "signature verification",
+            })
+        );
+
+        let rsa = SigningPublicKey::new(SigningKeyType::RsaSha2562048, vec![0x11; 256])
+            .expect("rsa public");
+        let signature =
+            SignatureValue::new(SigningKeyType::RsaSha2562048, vec![0x22; 256]).expect("sig");
+        assert_eq!(
+            verify_signature(&rsa, b"sample", &signature),
+            Err(CryptoError::UnsupportedAlgorithm {
+                algorithm: 4,
+                context: "signature verification",
+            })
         );
     }
 

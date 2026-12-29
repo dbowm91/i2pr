@@ -21,7 +21,11 @@ What the crate owns:
 - **Signature verification over protocol records.** `verify_router_info`,
   `verify_lease_set2`, and `verify_meta_lease_set` verify the exact retained
   signed byte regions of the owning `i2pr-proto` structures, including the
-  offline-delegation form.
+  offline-delegation form. Verification also dispatches the two legacy signing
+  types DSA-SHA1 (type 0) and ECDSA-SHA256-P256 (type 1) through
+  `legacy_signature.rs`; that module verifies only, uses the fixed I2P
+  1024/160 DSA group, and returns `UnsupportedAlgorithm` with the numeric
+  code for every other signing type (ADR 0054).
 - **A bounded NetDB supplied-key ECIES reply primitive**
   (`seal_netdb_ecies_reply` / `open_netdb_ecies_reply`) — one narrow
   ChaCha20-Poly1305 seam, deliberately not an ECIES session.
@@ -76,11 +80,12 @@ Line counts are `wc -l` against current source.
 
 | Module | File | Lines | Responsibility | Key public types / items |
 | --- | --- | --- | --- | --- |
-| crate root | `lib.rs` | 773 | Identity key wrappers, identity bundle, RouterInfo/LS2/MLS2 verification, the RouterInfo re-sign, SHA-256 helpers, constant-time compare, bounded NetDB reply AEAD, algorithm constants | `CryptoError`, `X25519PrivateKey`, `X25519SharedSecret`, `TransportStaticKey`, `SigningPrivateKey`, `EncryptionPrivateKey`, `RouterIdentityBundle`, `verify_signature`, `verify_router_info`, `verify_lease_set2`, `verify_meta_lease_set`, `resign_router_info_with_published`, `sha256`, `router_identity_hash`, `constant_time_eq`, `seal_netdb_ecies_reply`, `open_netdb_ecies_reply` |
+| crate root | `lib.rs` | 967 | Identity key wrappers, identity bundle, RouterInfo/LS2/MLS2 verification, the RouterInfo re-sign, SHA-256 helpers, constant-time compare, bounded NetDB reply AEAD, algorithm constants | `CryptoError`, `X25519PrivateKey`, `X25519SharedSecret`, `TransportStaticKey`, `SigningPrivateKey`, `EncryptionPrivateKey`, `RouterIdentityBundle`, `verify_signature`, `verify_router_info`, `verify_lease_set2`, `verify_meta_lease_set`, `resign_router_info_with_published`, `sha256`, `router_identity_hash`, `constant_time_eq`, `seal_netdb_ecies_reply`, `open_netdb_ecies_reply` |
 | `hkdf` | `hkdf.rs` | 188 | RFC 5869 HKDF-SHA256 extract-and-expand, one-shot and 32-byte wrappers, `Zeroizing` returns | `HkdfError`, `MAX_HKDF_OUTPUT_LEN`, `hkdf_sha256_extract_and_expand`, `hkdf_sha256_32` |
 | `ecies` | `ecies.rs` | 2968 | ECIES-X25519-AEAD-Ratchet destination session layer: ephemeral keypair, Elligator2 representative codec, Noise transcript, directional tag-set ratchets, bound NS/NSR/ES codecs, 41 inline tests + frozen vector module | `EciesError`, `EciesEphemeralKeypair`, `EciesEphemeralRepresentative`, `EciesEphemeralSecret`, `EciesTagSet`, `EciesTagSetEntry`, `BoundNewSessionMessage`, `BoundNewSessionSender`, `NewSessionResponder`, `SealedNewSessionReply`, `OpenedNewSessionReply`, `OpenedBoundNewSession`, `NewSessionReplyMessage`, `ExistingSessionMessage`, `seal_bound_new_session`, `open_bound_new_session`, `seal_new_session_reply`, `open_new_session_reply`, `seal_existing_session`, `open_existing_session`, `decode_representative` |
 | `chacha` | `chacha.rs` | 258 | Raw RFC 8439 keystream pinned to the I2P layer initial block counter 1, with a zeroizing key owner | `ChachaError`, `LayerCipherKey`, `chacha20_xor_layer`, `chacha20_xor_layer_owned` |
 | `red25519` | `red25519.rs` | 758 | Independent I2P Red25519 (RedDSA, signature type 11) composition: domain-separated `HStar`, daily alpha derivation, blinding, randomized signing, cofactor-aware verification, blinded DHT storage key. **No inline unit tests** — all evidence lives in `tests/` | `Red25519Error`, `Red25519PrivateScalar`, `BlindingScalar`, `BlindedPrivateScalar`, `Red25519PublicKey`, `Red25519Signature`, `BlindingDay`, `LookupSecret`, `convert_ed25519_private`, `generate_private`, `derive_public_key`, `derive_blinded_public_key`, `generate_alpha`, `blind_public_key`, `blind_private_key`, `sign`, `sign_with_nonce`, `verify`, `verify_blinded`, `blinded_storage_key` |
+| `legacy_signature` | `legacy_signature.rs` | 167 | Verification-only legacy I2P signatures: fixed 1024/160 DSA-SHA1 group (`p`, `q`, `g`), big-endian `y` and `r||s` decoding, 0x04-prefixed P-256 SEC1 point and `r||s` decoding, SHA-1/SHA-256 prehash. Private module with no re-export; no generation, signing, or key container | `verify_legacy_signature` (`pub(crate)`), `verify_dsa_sha1`, `verify_ecdsa_p256`, `dsa_components` (private) |
 | integration | `tests/*.rs` | 1999 | 7 differential / vector / adversarial binaries, plus `tests/data/*.json` fixtures | _(test-only)_ |
 
 ## Public surface
@@ -123,7 +128,7 @@ each re-exports its public items at the crate root:
 | `SigningPrivateKey` | struct, `lib.rs:210` | Ed25519 seed, zeroizing |
 | `EncryptionPrivateKey` | struct, `lib.rs:248` | X25519 seed, zeroizing, **no DH method** |
 | `RouterIdentityBundle` | struct, `lib.rs:275` | no `Debug` at all |
-| `verify_signature`, `verify_router_info`, `verify_lease_set2`, `verify_meta_lease_set` | fns | typed rejection of wrong key type / bad length / failed verification |
+| `verify_signature`, `verify_router_info`, `verify_lease_set2`, `verify_meta_lease_set` | fns | typed rejection of wrong key type / bad length / failed verification. `verify_signature` dispatches Ed25519, DSA-SHA1 (0) and ECDSA-SHA256-P256 (1), requires the declared signature type to match the public key type, and returns `UnsupportedAlgorithm` with the numeric key code for every other type |
 | `resign_router_info_with_published` | fn | **Plan 518**: re-dates and re-signs an encoded RouterInfo with the router's own key, then decodes and verifies the result before returning it. Only the date and the signature change |
 | `sha256`, `router_identity_hash`, `constant_time_eq` | fns | |
 | `seal_netdb_ecies_reply`, `open_netdb_ecies_reply` | fns | narrow supplied-key ECIES reply |
@@ -360,7 +365,10 @@ production workspace dependency is `i2pr-proto` only).
 | `chacha20poly1305` | 0.10.1, `default-features = false`, `alloc` | The two AEAD seams this crate owns: ECIES session payloads and the NetDB supplied-key reply. |
 | `chacha20` | 0.9.1, `default-features = false` | The raw RFC 8439 layer stream for encrypted LeaseSet2 (an AEAD would be wrong here). |
 | `hmac` | 0.12.1, `default-features = false` | HKDF-SHA256 extract/expand primitive. |
-| `sha2` | 0.10 | SHA-256 (identity/storage digests, HKDF backing) and SHA-512 (`HStar`, `CONVERT_ED25519_PRIVATE`). |
+| `dsa` | 0.7, `default-features = false` | Verification-only fixed I2P DSA 1024/160 group (`Components::from_components`, `VerifyingKey::from_components`, `Signature::from_components`, `PrehashVerifier::verify_prehash`). Reviewed in ADR 0054; no generation, signing, or key container. |
+| `p256` | 0.14, `default-features = false`, `ecdsa` | Verification-only ECDSA-SHA256-P256 (`VerifyingKey::from_sec1_bytes`, `Signature::from_slice`, `verify_prehash`). Reviewed in ADR 0054; the `ecdsa` feature pulls `ecdsa` 0.17 (and transitively `rfc6979`/`hmac` 0.13 and `sha2` 0.11), but only verification is called. No generation or signing. |
+| `sha1` | 0.11, `default-features = false` | SHA-1 prehash for DSA-SHA1 verification only. ADR 0054. |
+| `sha2` | 0.10 | SHA-256 (identity/storage digests, HKDF backing, legacy P-256 prehash) and SHA-512 (`HStar`, `CONVERT_ED25519_PRIVATE`). |
 | `subtle` | 2.6, `default-features = false` | `ConstantTimeEq` for integrity comparison. |
 | `zeroize` | 1.8 range, `default-features = false`, `derive` | Secret erasure and the `Zeroizing` return type. |
 | `rand_core` | 0.9, `default-features = false`, `os_rng` | Injected `TryCryptoRng` seam plus the `OsRng` re-export for callers. |
@@ -390,7 +398,7 @@ production workspace dependency is `i2pr-proto` only).
 
 | File | Tests | Coverage |
 | --- | --- | --- |
-| `lib.rs` | 6 | `deterministic_generation_is_reproducible_only_with_injected_rng` (seeds 7/11/12/13 via `ChaCha8Rng::seed_from_u64`), `signature_vectors_reject_message_signature_and_key_mutations`, `hash_and_constant_time_helpers_are_stable`, `x25519_rejects_an_all_zero_shared_secret`, `router_info_signing_uses_retained_signed_bytes`, `netdb_ecies_reply_uses_supplied_tag_as_associated_data` (frozen ciphertext vector, wrong-tag and wrong-key negatives, redacted `Debug`) |
+| `lib.rs` | 9 | `deterministic_generation_is_reproducible_only_with_injected_rng` (seeds 7/11/12/13 via `ChaCha8Rng::seed_from_u64`), `signature_vectors_reject_message_signature_and_key_mutations`, `hash_and_constant_time_helpers_are_stable`, `x25519_rejects_an_all_zero_shared_secret`, `router_info_signing_uses_retained_signed_bytes`, `netdb_ecies_reply_uses_supplied_tag_as_associated_data` (frozen ciphertext vector, wrong-tag and wrong-key negatives, redacted `Debug`), `legacy_dsa_sha1_vector_verifies_and_rejects_mutations` (independent DSA-SHA1 vector; message/signature/zero/wrong-type mutation rejection), `legacy_ecdsa_p256_vector_verifies_and_rejects_mutations` (RFC 6979 A.2.5 P-256 vector; mutation/zero/other-key/wrong-type rejection), `unsupported_signing_types_keep_their_numeric_code` (P-384 code 2 and RSA-2048 code 4) |
 | `hkdf.rs` | 6 | determinism, input sensitivity, 32-byte wrapper, extract-then-expand equals one-shot, oversized-output rejection, zero-length output |
 | `chacha.rs` | 6 | RFC 8439 §2.4.2 published vector, counter-0 control value (`COUNTER_ZERO_CONTROL`) proving the pinned counter, symmetry, counter-1 ≠ counter-0, distinct key/nonce keystreams, empty input |
 | `ecies.rs` | 41 | frozen Plan 126 vector module (`fixed_vectors`, 31 constants from an independent Python reference), full production-function handshakes, wire-layout offset assertions for NS/NSR/ES, unbound/tamper/wrong-key/wrong-tag negatives, Plan 130 high-bit randomization, Plan 131 inverse-map branch and high-bit sweeps, Plan 132 canonical-threshold boundary rows, entropy-failure typed error, redacted-`Debug` checks |
@@ -464,6 +472,11 @@ outside this crate in `tests/fixtures/ntcp2/crypto/`, including
 12. **Randomness failure is never protocol invalidity.** Each of the three
     modules has its own `RandomnessUnavailable` variant precisely so a retry
     loop cannot mask a real rejection.
+13. **Legacy signatures are verified, never produced.** DSA-SHA1 and
+    ECDSA-SHA256-P256 exist only in `verify_signature`'s dispatch. The DSA
+    group is the fixed I2P 1024/160 domain; types 2-6 stay
+    `UnsupportedAlgorithm` with their numeric code; key generation, signing,
+    and advertisement remain Ed25519/X25519 (ADR 0054).
 
 ## Cross-references
 
@@ -497,6 +510,9 @@ outside this crate in `tests/fixtures/ntcp2/crypto/`, including
   (reviewed direct crypto dependencies; amended by Plan 329 for
   `curve25519-dalek`, Plan 131 for the Elligator2 switch, and Plan 336 for
   the type-11 transcript decision)
+- [ADR 0054 — Legacy signature verification dependencies](../../docs/adr/0054-legacy-signature-verification-dependencies.md)
+  (reviewed `dsa`, `p256`, and `sha1` as verification-only additions;
+  signing types 0 and 1 only)
 - [ADR 0006 — Private identity storage](../../docs/adr/0006-private-identity-storage.md)
 
 **Plans and specifications**

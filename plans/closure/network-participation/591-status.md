@@ -48,3 +48,17 @@ An in-process drop is retried. No live indexer page was fetched. A LeaseSet with
 ## Findings
 
 None at critical or high. The implementation lands with this record.
+
+## Correction — 2026-12-12 (Plan 593)
+
+The unblock audit above says "Plan 587 stays blocked on Plan 589." The same
+commit — `197f59e4` — closes Plan 589, so Plan 587 is ready rather than
+blocked. Readiness is not a result: Plan 587's own window is still unrun.
+
+The pinned lease's documentation in `crates/i2pr-client/src/routing.rs`
+described the pin as one-shot and as setting only the next composed send.
+That was wrong about the code: a pin serves every send until it expires,
+until its tunnel leaves the installed LeaseSet2, or until
+`forget_remote` clears it. Plan 594 corrects the comments and adds a test
+that fails against a one-shot implementation. The behavior this record
+relies on does not change.

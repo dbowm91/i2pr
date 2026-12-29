@@ -170,14 +170,18 @@ in the runtime, which composes the capability; in the netdb, which qualifies
 the role-bearing address; and in the daemon, which publishes it. The `git
 diff` over `crates/i2pr-transport-ssu2/` for the plan is empty.
 
-The tree publishes the **combination** `"4C"` rather than the reference's
-role-only `"C"`. The reference publishes the role letters on the published
-form only (`libi2pd/RouterInfo.cpp:1350`-`:1373`) and keeps the family
-letters on the form that carries no endpoint; the tree publishes the family
-letter on **both** forms, because its netdb requires the capability string to
-name the address's own family. Adding the role letter to the family letter
-rather than replacing it keeps that stricter check intact, and the result is
-inside the alphabet both references parse.
+The tree publishes the **combination** `"4C"` (and `"4BC"` when peer test is
+also truthful) rather than the reference's role-only `"C"`. The reference
+publishes the role letters on the published form only
+(`libi2pd/RouterInfo.cpp:1350`-`:1373`) and keeps the family letters on the
+form that carries no endpoint; the tree publishes the family letter on
+**both** forms, with optional truthful `B` and (on the direct form only) `C`
+composed by the runtime. Plan 614 made the netdb's local qualifiers accept the
+stock alphabet in any unique order and family-optional shapes, so the
+family-first composition is i2pr's own publication order, not a rule imposed
+on peers. This crate still needed no change for either plan: its parser
+accepts any unique known order, ignores unknown bytes, refuses duplicate
+known letters and treats absent `caps` as empty.
 
 ## The observed endpoint survives the event (Plan 527)
 
@@ -302,6 +306,47 @@ transport's typed outcome of a *live* exchange — is untouched, and so is the
 `PeerTestTable` state machine that produces it. Plan 528 adds the
 specification's **verdict** vocabulary beside it; it does not change the
 exchange.
+
+## The stock-compatible three-party peer test (Plan 613)
+
+The out-of-session Msg 5/6/7 datagram accepts the stock shape instead of
+the i2pr-only signed copy. `MIN_OUT_OF_SESSION_PEER_TEST_PAYLOAD` is 8
+bytes — there is no 1280-byte floor.
+
+- **Exact datagram shape.** `parse_out_of_session_peer_test_datagram`
+  accepts `DateTime` first, `Address` next (optional for Msg 5, required
+  for Msg 6/7), `PeerTest` next and optional `Padding` last. Unknown,
+  duplicate, extra or out-of-order blocks and trailing bytes are typed
+  refusals, and the blocks present are consumed exactly; the returned
+  `OutOfSessionPeerTest` exposes the authenticated header, the timestamp,
+  the optional outer endpoint and the block.
+- **Builders.** `build_out_of_session_peer_test_to` writes a stock
+  datagram under the receiver intro key with a DateTime block, a destination
+  Address block and the supplied PeerTest block, and adds no 1280-byte
+  padding. `build_out_of_session_peer_test` addresses the block's own
+  endpoint (Msgs 5/7); Msg 6 uses the destination form because its outer
+  Address names Charlie's destination, not Alice's claimed endpoint.
+- **Signed or unsigned bodies.** Msgs 5–7 accept a fresh unsigned body or a
+  copied signed Msg 1–4 block; a copied block need not match its outer
+  Address. Msg 1–4 signatures and the signed Msg 5 data remain verified,
+  and no reachability claim is made from an unsigned datagram alone.
+- **Stock order.** Charlie sends Msg 5 on an accepted Msg 2 and Msg 7 on an
+  accepted Msg 6. Alice accepts Msg 5 before Msg 4 in one bounded pending
+  entry, sends Msg 6 after the stock delay once Msg 4 exists even when
+  Msg 5 has not arrived, discards a Msg 5 after `note_msg6_sent`,
+  absorbs duplicate Msg 5/7, and requires an accepted Msg 6 before Msg 7.
+  `ingest_observed` keeps the outer endpoint for Msg 7 and compares it
+  with the claimed Msg 4 endpoint: a mismatch is `AddressMismatch`, never
+  confirmation.
+- **Conservative result.** The transcribed `4/5/7` table maps
+  `4 y, 5 n, 7 y` — the specification's FIREWALLED-or-SYMNAT row — to
+  `Inconclusive` at the unchanged endpoint; it never grants `R`. A
+  `DirectReachabilityConfirmed` requires the correlated exchange with
+  Msg 5 seen and the outer observed endpoint matching the claim.
+
+The bounded table, the 10-second timeout and the existing global/per-peer
+limits are unchanged; the transport adds no task, timer, socket, dependency,
+configuration key or advertisement.
 
 ## Module layout
 
@@ -863,8 +908,9 @@ State sets are **private** enums (`src/state_machine.rs:366-370`,
   family capability the specification demands alongside the introducer
   groups, the local intro and static keys, the MTU, and the version.
   The builder adds only the family flag implied by the reachability
-  snapshot; it never invents a role capability (`B`, `C`) and never drops
-  a flag the caller asked for.
+  snapshot; it never invents a capability the caller did not pass and
+  never drops a flag the caller asked for. Plan 614's runtime may pass
+  optional truthful `B`; the introducer-only form still never carries `C`.
 - **Plan 523 — the introducer groups are the specification's.** The
   groups are `ihN` (the introducer's router hash), `iexpN` (its expiry,
   omitted when zero) and `itagN` (its relay tag). The SSU 1 groups
@@ -908,8 +954,10 @@ State sets are **private** enums (`src/state_machine.rs:366-370`,
   `Rejected`. Msg 4 alone never confirms; unsigned Msgs 5–7 never
   confirm alone; contradiction yields mismatch, never last-write-wins.
 - Out-of-session type-7 codecs (`peer_test_conn_ids`,
-  `build/parse_out_of_session_peer_test`) under the receiver intro key
-  with nonce-derived connection IDs.
+  `build_out_of_session_peer_test_to`, `build_out_of_session_peer_test`,
+  `parse_out_of_session_peer_test_datagram`, `parse_out_of_session_peer_test`)
+  under the receiver intro key with nonce-derived connection IDs; the stock
+  datagram shape, body forms and message order are below.
 - Redacted `Debug`/counters (counts only, no hashes/nonces/endpoints).
 
 ### Relay roles (`relay.rs`)

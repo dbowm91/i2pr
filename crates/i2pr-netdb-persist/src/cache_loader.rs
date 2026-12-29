@@ -318,9 +318,32 @@ fn router_info_name_hash(name: &str) -> Option<RouterHash> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use i2pr_netdb::RouterInfoStore;
-    use i2pr_proto::Date;
+    use i2pr_netdb::{DEFAULT_MAX_AGE, RouterInfoStore, router_hash};
+    use i2pr_proto::{Date, Mapping, RouterInfo};
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
     use tempfile::tempdir;
+
+    fn cache_name(hash: RouterHash) -> String {
+        hash.as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn signed_router_info(
+        bundle: &i2pr_crypto::RouterIdentityBundle,
+        published_ms: u64,
+    ) -> RouterInfo {
+        bundle
+            .sign_router_info(
+                Date::from_millis(published_ms),
+                Vec::new(),
+                Vec::new(),
+                Mapping::empty(),
+            )
+            .expect("sign router info")
+    }
 
     fn data_dir_with_parents(directory: &tempfile::TempDir) -> std::path::PathBuf {
         let data_dir = directory.path().join("state");
@@ -375,5 +398,55 @@ mod tests {
             .load_into(&mut store, ValidationContext::new(Date::from_millis(1)))
             .expect("loader runs and reports bad entries");
         assert_eq!(report.unreadable + report.invalid, 1);
+    }
+
+    #[test]
+    fn cache_loader_counts_fresh_inserted_and_stale_invalid() {
+        let directory = tempdir().expect("directory");
+        let data_dir = data_dir_with_parents(&directory);
+        let cache = ByteCache::in_data_dir(&data_dir);
+        cache.prepare().expect("prepare");
+        let now_ms = 1_700_000_000_000_u64;
+        let max_age_ms = DEFAULT_MAX_AGE.as_millis() as u64;
+        let mut rng = ChaCha8Rng::seed_from_u64(0x602);
+        let fresh_bundle = i2pr_crypto::RouterIdentityBundle::generate(&mut rng).expect("fresh");
+        let stale_bundle = i2pr_crypto::RouterIdentityBundle::generate(&mut rng).expect("stale");
+        let fresh = signed_router_info(&fresh_bundle, now_ms - 60_000);
+        let stale = signed_router_info(&stale_bundle, now_ms - max_age_ms - 1_000);
+        let fresh_hash = router_hash(fresh.router_identity()).expect("fresh hash");
+        let stale_hash = router_hash(stale.router_identity()).expect("stale hash");
+        let fresh_name = cache_name(fresh_hash);
+        let stale_name = cache_name(stale_hash);
+        let fresh_bytes = fresh
+            .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode fresh");
+        let stale_bytes = stale
+            .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .expect("encode stale");
+        cache.write(&fresh_name, &fresh_bytes).expect("write fresh");
+        cache.write(&stale_name, &stale_bytes).expect("write stale");
+
+        let loader = CacheLoader::new(cache);
+        let mut store = RouterInfoStore::default();
+        let report = loader
+            .load_into(
+                &mut store,
+                ValidationContext::new(Date::from_millis(now_ms)),
+            )
+            .expect("loader runs");
+        assert_eq!(report.entries_inspected, 2);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.invalid, 1);
+        assert_eq!(report.unreadable, 0);
+        assert!(matches!(
+            report.record(&fresh_name).map(|record| &record.state),
+            Some(LoadedCacheState::Inserted { .. })
+        ));
+        assert!(matches!(
+            report.record(&stale_name).map(|record| &record.state),
+            Some(LoadedCacheState::Invalid { error }) if error.contains("exceeds")
+        ));
+        assert!(store.get(&fresh_hash).is_some());
+        assert!(store.get(&stale_hash).is_none());
     }
 }

@@ -33,14 +33,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use i2pr_netdb::{
-    BucketSet, BucketSetConfig, Candidate, ExplorationJob, ExplorationPolicy, ExplorationReport,
-    ExplorationStop, LookupAction, LookupEngineError, LookupFinalState, LookupId, LookupKind,
-    LookupPolicy, MaintenanceReport, ObserveOutcome, OptimizedPlan, ParticipationLedger,
-    ProfileInsertOutcome, ProfileProjection, ProfileProjectionError, ProfileStore,
-    ProfileStoreConfig, ProfileStoreStats, ReplyPath, ResponseOutcome, RotationReport, RouterHash,
-    RouterInfoLookup, RouterInfoStore, RoutingTableProjectionError, SelectionConstraints,
-    StartOutcome, TableInsertOutcome, ValidatedRouterInfo, ValidationContext, VersionRefusalCounts,
-    daily_routing_key, plan_optimized_lookup, select_candidates, select_candidates_with_report,
+    BucketSet, BucketSetConfig, Candidate, DirectLookupMode, ExplorationJob, ExplorationPolicy,
+    ExplorationReport, ExplorationStop, LookupAction, LookupEngineError, LookupFinalState,
+    LookupId, LookupKind, LookupPolicy, MAX_DIRECT_ELIGIBLE_PEERS, MaintenanceReport,
+    ObserveOutcome, OptimizedPlan, ParticipationLedger, ProfileInsertOutcome, ProfileProjection,
+    ProfileProjectionError, ProfileStore, ProfileStoreConfig, ProfileStoreStats, ReplyPath,
+    ResponseOutcome, RotationReport, RouterHash, RouterInfoLookup, RouterInfoStore,
+    RoutingTableProjectionError, SelectionConstraints, StartOutcome, TableInsertOutcome,
+    ValidatedRouterInfo, ValidationContext, VersionRefusalCounts, daily_routing_key,
+    plan_optimized_lookup, select_candidates, select_candidates_with_report,
 };
 use i2pr_proto::{
     DatabaseLookupMessage, DatabaseSearchReplyMessage, DatabaseStoreMessage, Date, Hash,
@@ -69,6 +70,14 @@ pub const MAX_MAINTENANCE_PERIOD: Duration = Duration::from_secs(3600);
 /// unresolved peers is bounded so a long exploration cannot make the
 /// spine's memory grow without bound.
 pub const MAX_PENDING_RESOLUTIONS: usize = 64;
+
+/// The maximum number of requested RouterInfo-kind resolutions the
+/// discovery spine queues.
+///
+/// A peer test asks by name for one helper's record; those requests are
+/// bounded so a stream of named helpers cannot make the queue grow without
+/// bound.
+pub const MAX_REQUESTED_RESOLUTIONS: usize = 8;
 
 /// The kind of event a receipt describes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1358,6 +1367,14 @@ pub struct NetDbDiscoveryCounters {
     /// RouterInfo-kind lookups the wire never answered before the lookup
     /// policy's total deadline passed.
     pub resolutions_expired: u64,
+    /// Requested RouterInfo-kind resolutions the spine queued.
+    pub requested_resolutions_queued: u64,
+    /// Requested RouterInfo-kind resolutions refused because the bounded
+    /// requested queue was full.
+    pub requested_resolutions_refused_bound: u64,
+    /// Requested RouterInfo-kind resolutions cleared from the queue after
+    /// their lookup ended.
+    pub requested_resolutions_cleared: u64,
     /// Exploratory requests the routing table named **no**
     /// floodfill to ask.
     ///
@@ -1365,6 +1382,20 @@ pub struct NetDbDiscoveryCounters {
     /// redirected to an arbitrary peer: a router that asks somebody it did
     /// not choose is not exploring, it is probing.
     pub explorations_refused_no_target: u64,
+    /// ADR 0052 direct lookups the spine started (stock direct shape,
+    /// no reply path).
+    pub direct_lookups_started: u64,
+    /// RouterInfo/Exploratory lookups that used the reply-tunnel default
+    /// because an inbound exploratory reply path existed.
+    pub reply_path_default_lookups: u64,
+    /// Lookups refused without a direct mode because the router had no
+    /// live-session snapshot or no self hash to carry in `from`.
+    pub direct_refused_no_session: u64,
+    /// Direct RouterInfo lookups that a validated store completed.
+    pub direct_replies_accepted: u64,
+    /// Direct replies observed but not accepted (stale, wrong target,
+    /// wrong kind or post-terminal).
+    pub direct_replies_rejected: u64,
 }
 
 /// The live NetDB discovery spine.
@@ -1419,6 +1450,12 @@ struct NetDbDiscoveryState {
     /// until a RouterInfo-kind lookup has returned its signed record. The
     /// queue is bounded by [`MAX_PENDING_RESOLUTIONS`].
     pending_resolutions: VecDeque<RouterHash>,
+    /// The RouterInfo-kind resolutions a caller requested by name.
+    ///
+    /// These are checked before the exploration's named peers, so a peer
+    /// test's helper lookup is not queued behind an exploration. The queue
+    /// is bounded by [`MAX_REQUESTED_RESOLUTIONS`].
+    requested_resolutions: VecDeque<RouterHash>,
     /// The peer the active RouterInfo-kind lookup is resolving.
     ///
     /// One resolution at a time: the router asks one peer at a time, so the
@@ -1431,6 +1468,13 @@ struct NetDbDiscoveryState {
     /// passes, so one unanswered request cannot stall the discovery cycle
     /// forever.
     resolving_expires_ms: u64,
+    /// The router's own hash carried as `from=self` in an ADR 0052
+    /// direct lookup. `None` keeps the legacy reply-path-only behavior.
+    direct_self_hash: Option<RouterHash>,
+    /// The bounded, deduplicated snapshot of peers with a live established
+    /// direct session when a direct lookup is composed. Refreshed from the
+    /// existing transport session view; never an unbounded channel.
+    direct_live_sessions: Vec<RouterHash>,
 }
 
 /// The active exploration's bounded state.
@@ -1479,6 +1523,35 @@ impl std::fmt::Display for DiscoveryError {
 
 impl std::error::Error for DiscoveryError {}
 
+impl NetDbDiscoveryState {
+    /// Clears one resolution target from both queues and counts a
+    /// requested target once.
+    fn clear_resolution_target(&mut self, target: RouterHash) {
+        let before = self.requested_resolutions.len();
+        self.requested_resolutions.retain(|peer| *peer != target);
+        if self.requested_resolutions.len() != before {
+            self.counters.requested_resolutions_cleared = self
+                .counters
+                .requested_resolutions_cleared
+                .saturating_add(1);
+        }
+        self.pending_resolutions.retain(|peer| *peer != target);
+    }
+
+    /// Builds the ADR 0052 direct-lookup eligibility snapshot.
+    ///
+    /// Returns `None` when the router's own hash is unknown or when no
+    /// live established direct session exists; direct mode is never
+    /// selected in either case.
+    fn direct_lookup_mode(&self) -> Option<DirectLookupMode> {
+        let self_hash = self.direct_self_hash?;
+        if self.direct_live_sessions.is_empty() {
+            return None;
+        }
+        DirectLookupMode::new(self_hash, &self.direct_live_sessions)
+    }
+}
+
 impl NetDbDiscoverySpine {
     /// Constructs a spine over the shared routing table.
     pub fn new(table: Arc<RoutingTableConsumer>, policy: LookupPolicy) -> Self {
@@ -1493,11 +1566,49 @@ impl NetDbDiscoverySpine {
                 reply_path: None,
                 dispatch: None,
                 pending_resolutions: VecDeque::new(),
+                requested_resolutions: VecDeque::new(),
                 resolving: None,
                 resolving_expires_ms: 0,
+                direct_self_hash: None,
+                direct_live_sessions: Vec::new(),
             }),
             drive_gate: Mutex::new(()),
         }
+    }
+
+    /// Records the router's own hash for ADR 0052 direct lookups.
+    pub fn set_direct_self_hash(&self, self_hash: Option<RouterHash>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.direct_self_hash = self_hash;
+        }
+    }
+
+    /// Replaces the bounded live-session snapshot used for direct-lookup
+    /// eligibility. Duplicates are collapsed and the snapshot is capped at
+    /// [`MAX_DIRECT_ELIGIBLE_PEERS`].
+    pub fn set_direct_live_sessions(&self, sessions: &[RouterHash]) {
+        let mut bounded = Vec::new();
+        for peer in sessions.iter().copied() {
+            if bounded.len() >= MAX_DIRECT_ELIGIBLE_PEERS {
+                break;
+            }
+            if bounded.contains(&peer) {
+                continue;
+            }
+            bounded.push(peer);
+        }
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.direct_live_sessions = bounded;
+        }
+    }
+
+    /// Returns the number of peers in the bounded live-session snapshot.
+    pub fn direct_live_session_count(&self) -> usize {
+        self.inner
+            .lock()
+            .ok()
+            .map(|guard| guard.direct_live_sessions.len())
+            .unwrap_or(0)
     }
 
     /// Takes the gate that keeps two ticks from starting the same cycle.
@@ -1584,7 +1695,7 @@ impl NetDbDiscoverySpine {
             // queue would ask the same floodfill again and stall every
             // later name. The cycle moves on to the next name.
             if let Some(target) = guard.resolving.take() {
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
             }
             guard.resolving_expires_ms = 0;
             guard.seam.cancel();
@@ -1652,17 +1763,69 @@ impl NetDbDiscoverySpine {
             .unwrap_or(false)
     }
 
+    /// Requests one RouterInfo-kind resolution for a peer named by the
+    /// peer test.
+    ///
+    /// A requested peer is checked before the exploration's named peers, so
+    /// one helper lookup is not held behind an exploration. A target already
+    /// resolving or queued is a duplicate: it is not queued twice. A full
+    /// requested queue is refused and counted. This never writes the store
+    /// and never starts a lookup itself.
+    pub fn request_resolution(&self, target: RouterHash) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        if guard.resolving == Some(target)
+            || guard.requested_resolutions.contains(&target)
+            || guard.pending_resolutions.contains(&target)
+        {
+            return true;
+        }
+        if guard.requested_resolutions.len() >= MAX_REQUESTED_RESOLUTIONS {
+            guard.counters.requested_resolutions_refused_bound = guard
+                .counters
+                .requested_resolutions_refused_bound
+                .saturating_add(1);
+            return false;
+        }
+        guard.requested_resolutions.push_back(target);
+        guard.counters.requested_resolutions_queued = guard
+            .counters
+            .requested_resolutions_queued
+            .saturating_add(1);
+        true
+    }
+
+    /// Returns the first requested peer the store does not hold.
+    pub fn targeted_resolution_target(&self, store: &RouterInfoStore) -> Option<RouterHash> {
+        let guard = self.inner.lock().ok()?;
+        guard
+            .requested_resolutions
+            .iter()
+            .copied()
+            .find(|peer| !store.contains(peer))
+    }
+
+    /// The unresolved peers a caller requested by name.
+    pub fn requested_resolutions(&self) -> Vec<RouterHash> {
+        self.inner
+            .lock()
+            .map(|guard| guard.requested_resolutions.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
     /// Returns the named peer the router should resolve next.
     ///
-    /// The peer is one an exploration named and the router has not yet
-    /// resolved. A peer already in the store is not returned: the router
-    /// does not ask for a record it already holds.
+    /// A requested peer is checked first, then the peers an exploration
+    /// named. A peer already in the store is not returned: the router does
+    /// not ask for a record it already holds.
     pub fn pending_resolution_target(&self, store: &RouterInfoStore) -> Option<RouterHash> {
         let guard = self.inner.lock().ok()?;
         guard
-            .pending_resolutions
+            .requested_resolutions
             .iter()
             .copied()
+            .chain(guard.pending_resolutions.iter().copied())
             .find(|peer| !store.contains(peer))
     }
 
@@ -1774,9 +1937,26 @@ impl NetDbDiscoverySpine {
         let request_id = guard.next_request_id;
         guard.next_request_id = guard.next_request_id.saturating_add(1);
         let reply_path = reply_path.or(guard.reply_path);
-        let action = guard
-            .seam
-            .begin_exploratory_lookup(request_id, search_key, floodfill, reply_path);
+        let direct = if reply_path.is_some() {
+            guard.counters.reply_path_default_lookups =
+                guard.counters.reply_path_default_lookups.saturating_add(1);
+            None
+        } else {
+            guard.direct_lookup_mode()
+        };
+        let direct_requested = reply_path.is_none() && guard.direct_self_hash.is_some();
+        let action = match direct.clone() {
+            Some(mode) => guard.seam.begin_exploratory_lookup_with_direct(
+                request_id,
+                search_key,
+                floodfill,
+                reply_path,
+                Some(mode),
+            ),
+            None => guard
+                .seam
+                .begin_exploratory_lookup(request_id, search_key, floodfill, reply_path),
+        };
         let dispatch = discovery_dispatch_from_action(action, DiscoveryDelivery::Direct);
         if let DiscoveryDispatch::Send { peer, .. } = &dispatch {
             let mut job = job;
@@ -1786,8 +1966,18 @@ impl NetDbDiscoverySpine {
                 asked: Some(*peer),
             });
             guard.counters.explorations_started += 1;
-        } else if let DiscoveryDispatch::NeedsReplyPath { .. } = &dispatch {
-            guard.counters.fell_back_no_reply_path += 1;
+            if guard.seam.exploratory_lookup_is_direct() {
+                guard.counters.direct_lookups_started =
+                    guard.counters.direct_lookups_started.saturating_add(1);
+            }
+        } else {
+            if matches!(&dispatch, DiscoveryDispatch::NeedsReplyPath { .. }) {
+                guard.counters.fell_back_no_reply_path += 1;
+            }
+            if direct_requested {
+                guard.counters.direct_refused_no_session =
+                    guard.counters.direct_refused_no_session.saturating_add(1);
+            }
         }
         dispatch
     }
@@ -1842,19 +2032,46 @@ impl NetDbDiscoverySpine {
         let request_id = guard.next_request_id;
         guard.next_request_id = guard.next_request_id.saturating_add(1);
         let reply_path = reply_path.or(guard.reply_path);
-        let action = guard.seam.begin_routerinfo_lookup(
-            store,
-            request_id,
-            target,
-            &routing_key,
-            Some(&preferred),
-            reply_path,
-        );
-        let dispatch =
-            discovery_dispatch_from_action(action, DiscoveryDelivery::OutboundExploratoryTunnel);
+        let direct = if reply_path.is_some() {
+            guard.counters.reply_path_default_lookups =
+                guard.counters.reply_path_default_lookups.saturating_add(1);
+            None
+        } else {
+            guard.direct_lookup_mode()
+        };
+        let direct_requested = reply_path.is_none() && guard.direct_self_hash.is_some();
+        let action = match direct.clone() {
+            Some(mode) => guard.seam.begin_routerinfo_lookup_with_direct(
+                store,
+                request_id,
+                target,
+                &routing_key,
+                Some(&preferred),
+                reply_path,
+                Some(mode),
+            ),
+            None => guard.seam.begin_routerinfo_lookup(
+                store,
+                request_id,
+                target,
+                &routing_key,
+                Some(&preferred),
+                reply_path,
+            ),
+        };
+        let delivery = if guard.seam.routerinfo_lookup_is_direct() {
+            DiscoveryDelivery::Direct
+        } else {
+            DiscoveryDelivery::OutboundExploratoryTunnel
+        };
+        let dispatch = discovery_dispatch_from_action(action, delivery);
         match &dispatch {
             DiscoveryDispatch::Send { .. } => {
                 guard.counters.resolutions_started += 1;
+                if guard.seam.routerinfo_lookup_is_direct() {
+                    guard.counters.direct_lookups_started =
+                        guard.counters.direct_lookups_started.saturating_add(1);
+                }
                 // One resolution at a time: the peer this lookup is
                 // resolving is remembered until its record arrives, and
                 // the lookup is abandoned when its deadline passes.
@@ -1865,13 +2082,21 @@ impl NetDbDiscoverySpine {
             }
             DiscoveryDispatch::NeedsReplyPath { .. } => {
                 guard.counters.fell_back_no_reply_path += 1;
+                if direct_requested {
+                    guard.counters.direct_refused_no_session =
+                        guard.counters.direct_refused_no_session.saturating_add(1);
+                }
             }
             DiscoveryDispatch::Terminal { .. } => {
                 guard.counters.fell_back_no_candidate += 1;
+                if direct_requested {
+                    guard.counters.direct_refused_no_session =
+                        guard.counters.direct_refused_no_session.saturating_add(1);
+                }
                 // The name cannot be asked. Leaving it at the head of the
                 // queue makes every later cycle retry the same refusal and
                 // never start an exploration.
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
                 // A start refused because a lookup is already active does
                 // not take that lookup. When this spine has no walk
                 // recorded, the leftover lookup blocks every later start.
@@ -1903,6 +2128,7 @@ impl NetDbDiscoverySpine {
         let Ok(mut guard) = self.inner.lock() else {
             return Err(DiscoveryError::NoActiveExploration);
         };
+        let direct_lookup = guard.seam.routerinfo_lookup_is_direct();
         let target = guard.resolving;
         let outcome = guard
             .seam
@@ -1911,12 +2137,27 @@ impl NetDbDiscoverySpine {
         let resolved = matches!(outcome, i2pr_netdb::ResponseOutcome::Completed(_));
         if resolved {
             guard.counters.records_ingested += 1;
+            if direct_lookup {
+                guard.counters.direct_replies_accepted =
+                    guard.counters.direct_replies_accepted.saturating_add(1);
+            }
             if let Some(target) = target {
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
             }
             guard.resolving = None;
         } else if !guard.seam.is_active() {
-            guard.resolving = None;
+            if direct_lookup {
+                guard.counters.direct_replies_rejected =
+                    guard.counters.direct_replies_rejected.saturating_add(1);
+            }
+            if let Some(target) = guard.resolving.take() {
+                guard.clear_resolution_target(target);
+            }
+        } else if direct_lookup && guard.seam.is_active() {
+            // An unrelated or malformed store leaves the direct lookup in
+            // flight; it is counted as rejected, never accepted.
+            guard.counters.direct_replies_rejected =
+                guard.counters.direct_replies_rejected.saturating_add(1);
         }
         Ok(DiscoveryOutcome {
             resolved,
@@ -1945,8 +2186,13 @@ impl NetDbDiscoverySpine {
         let Ok(mut guard) = self.inner.lock() else {
             return None;
         };
+        let direct_lookup = guard.seam.routerinfo_lookup_is_direct();
         let target = guard.resolving?;
         if reply.key.as_bytes() != target.as_bytes() {
+            if direct_lookup {
+                guard.counters.direct_replies_rejected =
+                    guard.counters.direct_replies_rejected.saturating_add(1);
+            }
             return None;
         }
         let action = match guard
@@ -1968,15 +2214,19 @@ impl NetDbDiscoverySpine {
             }
             guard.pending_resolutions.push_back(peer);
         }
-        let dispatch =
-            discovery_dispatch_from_action(action, DiscoveryDelivery::OutboundExploratoryTunnel);
+        let delivery = if guard.seam.routerinfo_lookup_is_direct() {
+            DiscoveryDelivery::Direct
+        } else {
+            DiscoveryDelivery::OutboundExploratoryTunnel
+        };
+        let dispatch = discovery_dispatch_from_action(action, delivery);
         match &dispatch {
             DiscoveryDispatch::Send { .. } => {
                 guard.dispatch = Some(dispatch.clone());
             }
             DiscoveryDispatch::NeedsReplyPath { .. } | DiscoveryDispatch::Terminal { .. } => {
                 guard.resolving = None;
-                guard.pending_resolutions.retain(|peer| *peer != target);
+                guard.clear_resolution_target(target);
                 guard.seam.cancel();
             }
         }
@@ -1998,6 +2248,7 @@ impl NetDbDiscoverySpine {
         let Ok(mut guard) = self.inner.lock() else {
             return Err(DiscoveryError::NoActiveExploration);
         };
+        let direct_lookup = guard.seam.exploratory_lookup_is_direct();
         let source = RouterHash::from_hash(reply.from);
         let suggested: Vec<RouterHash> = reply
             .peer_hashes
@@ -2027,6 +2278,15 @@ impl NetDbDiscoverySpine {
             }
             None => (Vec::new(), suggested.len(), true),
         };
+        if direct_lookup {
+            if unknown_peer {
+                guard.counters.direct_replies_rejected =
+                    guard.counters.direct_replies_rejected.saturating_add(1);
+            } else {
+                guard.counters.direct_replies_accepted =
+                    guard.counters.direct_replies_accepted.saturating_add(1);
+            }
+        }
         // The exploration asked one peer and got its answer: it is
         // finished. A finished exploration never blocks the next round.
         guard.exploration = None;

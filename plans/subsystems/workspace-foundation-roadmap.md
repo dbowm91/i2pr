@@ -115,6 +115,7 @@ product-path defect that outlived them.
 | 555 | passed | infrastructure — green advisory gate, installable artifact, operator health surface | plans/closure/workspace-foundation/555-status.md (`passed-advisory-gate-green-by-real-bumps-packaging-and-offline-health-surface`) |
 | 556 | passed | decision — production posture ADR + capability snapshot re-baseline | plans/closure/workspace-foundation/556-status.md (`passed-production-posture-decided-snapshot-re-baselined-and-registry-drift-guard-landed`) |
 | 372 | passed | invariant — provision the CI guard's own dependency; make inventory drift fail closed | plans/closure/workspace-foundation/372-status.md (`passed-ci-guard-dependencies-provisioned-and-inventory-drift-now-fails-closed`) |
+| 608 | passed | invariant — locked JSON parser clears the advisory gate | plans/closure/workspace-foundation/608-status.md (`passed-locked-json-parser-clears-the-advisory-gate`; lockfile-only `serde_json` 1.0.151 → 1.0.157, `cargo deny` advisory gate green, no exception, manifest unchanged, MSRV 1.89 green) |
 
 **Plan 372 extends the same theme one level further up.** The Plan 365 guard was
 correct, and it still never ran on macOS: it needs PyYAML, nothing installed it, and it

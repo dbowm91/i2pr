@@ -430,7 +430,7 @@ async fn peer_test_direct_over_real_udp_with_nat_rewrite() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed,
             0,
         )
@@ -529,6 +529,9 @@ async fn peer_test_direct_over_real_udp_with_nat_rewrite() {
         ),
         Ok(None)
     );
+    alice_service
+        .note_msg6_sent(nonce, 250)
+        .expect("accepted Msg 6 send");
     // Msg 7 completes with direct confirmation (observed matches).
     let msg7 = PeerTestBlock::new(
         7,
@@ -593,7 +596,7 @@ async fn peer_test_mismatch_and_inconclusive_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             first,
             0,
         )
@@ -670,7 +673,7 @@ async fn peer_test_mismatch_and_inconclusive_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             first,
             300,
         )
@@ -1077,7 +1080,7 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed_a,
             0,
         )
@@ -1088,7 +1091,7 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
             PeerTestRole::Alice,
             [0xA1; 32],
             [0x0B; 32],
-            [0xC4; 32],
+            None,
             observed_b,
             0,
         )
@@ -1156,6 +1159,9 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
             )
             .expect("msg5");
     }
+    service
+        .note_msg6_sent(0xA11CE001, 250)
+        .expect("accepted Msg 6 send A");
     // Complete A; B must still be awaiting Msg 7 (not corrupted).
     let msg7a = PeerTestBlock::new(
         7,
@@ -1184,6 +1190,9 @@ async fn concurrent_peer_tests_stay_isolated_over_real_udp() {
         outcome,
         PeerTestOutcome::DirectReachabilityConfirmed { .. }
     ));
+    service
+        .note_msg6_sent(0xA11CE002, 260)
+        .expect("accepted Msg 6 send B");
     let msg7b = PeerTestBlock::new(
         7,
         0,

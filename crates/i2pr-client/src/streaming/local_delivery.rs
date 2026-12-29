@@ -444,12 +444,27 @@ fn drive_to_dispatch<R: CryptoRng + RngCore>(
             receiver.now_seconds,
             rng,
         )?;
-        sender.session.accept_new_session_reply(
-            sender.identity.id(),
-            sender.identity.static_secret_bytes(),
-            &reply.message,
-            sender.now_seconds,
-        )?;
+        if let Some(message) = reply.message.as_ref() {
+            sender.session.accept_new_session_reply(
+                sender.identity.id(),
+                sender.identity.static_secret_bytes(),
+                message,
+                sender.now_seconds,
+            )?;
+        } else if let Some(message) = reply.hybrid_message.as_ref() {
+            sender.session.accept_hybrid_new_session_reply(
+                sender.identity.id(),
+                sender.identity.static_secret_bytes(),
+                message,
+                sender.now_seconds,
+            )?;
+        } else {
+            return Err(LocalDeliveryError::Session(
+                crate::session::EciesSessionError::Protocol(
+                    "new session reply carried neither classical nor hybrid bytes",
+                ),
+            ));
+        }
     }
     Ok(outcome)
 }

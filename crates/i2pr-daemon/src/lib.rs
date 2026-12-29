@@ -29,6 +29,7 @@ pub mod error;
 pub mod exploratory_build;
 pub mod exploratory_driver;
 pub mod floodfill;
+mod gateway_boundary;
 pub mod health;
 pub mod i2cp;
 pub mod i2pcontrol;
@@ -60,6 +61,7 @@ pub mod relay_establishment_task;
 pub mod relay_requester;
 pub mod relay_session_peer;
 pub mod relay_target;
+mod return_path_boundary;
 pub mod router_i2np;
 pub mod router_info_publication;
 pub mod router_info_publication_task;
@@ -163,6 +165,32 @@ fn revalidate_ntcp2_peer_snapshot(
             .ok()
         })
         .collect()
+}
+
+/// Resolves the outbound NTCP2 dial candidates for one wake.
+///
+/// An explicit request names one peer, so that single validated record is
+/// looked up in the bootstrap store. The capped group-provider snapshot
+/// exposes only the lowest router hashes, and a lease gateway outside that
+/// prefix must still be dialable. The periodic wake keeps the capped
+/// snapshot unchanged.
+fn resolve_outbound_dial_candidates(
+    bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+    requested_peer: Option<i2pr_transport::PeerId>,
+) -> Vec<i2pr_netdb::ValidatedRouterInfo> {
+    let Some(bootstrap) = bootstrap else {
+        return Vec::new();
+    };
+    let Ok(owner) = bootstrap.lock() else {
+        return Vec::new();
+    };
+    match requested_peer {
+        Some(peer) => {
+            let key = i2pr_netdb::RouterHash::from_bytes(*peer.hash().as_bytes());
+            owner.store().get(&key).cloned().into_iter().collect()
+        }
+        None => owner.validated_router_info_snapshot(),
+    }
 }
 
 fn spawn_controlled_request_driven_lookup(
@@ -2079,6 +2107,10 @@ impl NetDbParticipation {
             Arc::clone(&routing_table),
             i2pr_netdb::LookupPolicy::default(),
         ));
+        // ADR 0052: the spine carries the router's own hash as the
+        // direct lookup's `from=self`. Without a live-session snapshot
+        // the spine still refuses a lookup that has no reply path.
+        discovery.set_direct_self_hash(Some(local_hash));
         Self {
             profiles: crate::netdb_participation::PeerParticipationHandle::new(
                 crate::netdb_participation::PeerParticipationDriver::new(profile_store),
@@ -2289,39 +2321,29 @@ pub(crate) fn drive_live_discovery(
     let Ok(bootstrap) = bootstrap.lock() else {
         return;
     };
-    // One request at a time: a request the wire has not answered yet
-    // is awaited, never replaced.
-    if discovery.resolution_in_flight() || discovery.exploration_in_flight() {
+    // One RouterInfo-kind resolution at a time: a request the wire has
+    // not answered yet is awaited, never replaced. An exploration is a
+    // separate state machine and may stay in flight beside it.
+    if discovery.resolution_in_flight() {
         return;
     }
     let store = bootstrap.store();
+    // A peer test's requested helper is resolved first, ahead of the
+    // exploration's named peers and even while an exploration is in
+    // flight.
+    if let Some(target) = discovery.targeted_resolution_target(store) {
+        start_peer_resolution(discovery, store, target, routing_table_len, now_ms);
+        return;
+    }
+    // An exploration in flight is awaited before another named peer is
+    // resolved or a new exploration starts.
+    if discovery.exploration_in_flight() {
+        return;
+    }
     // Resolve a named peer an earlier exploration found. The router
     // asks a floodfill it already knows for that peer's record.
     if let Some(target) = discovery.pending_resolution_target(store) {
-        let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
-            Ok(hash) => RouterHash::from_hash(hash),
-            Err(_) => return,
-        };
-        let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
-        match &dispatch {
-            crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
-            crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
-                tracing::info!(
-                    reason = "terminal",
-                    final_state = final_state.label(),
-                    routing_table_len,
-                    "RouterInfo lookup not started"
-                );
-            }
-            other => {
-                tracing::info!(
-                    reason = dispatch_reason(other),
-                    routing_table_len,
-                    "RouterInfo lookup not started"
-                );
-            }
-        }
-        discovery.set_dispatch(dispatch);
+        start_peer_resolution(discovery, store, target, routing_table_len, now_ms);
         return;
     }
     // The exploratory request is the operator's to switch.
@@ -2365,6 +2387,40 @@ pub(crate) fn drive_live_discovery(
                 routing_table_len,
                 reply_path_present = discovery.reply_path().is_some(),
                 "exploratory DatabaseLookup refused"
+            );
+        }
+    }
+    discovery.set_dispatch(dispatch);
+}
+
+/// Starts one RouterInfo-kind resolution and records its dispatch.
+fn start_peer_resolution(
+    discovery: &crate::netdb_participation::NetDbDiscoverySpine,
+    store: &RouterInfoStore,
+    target: RouterHash,
+    routing_table_len: usize,
+    now_ms: u64,
+) {
+    let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
+        Ok(hash) => RouterHash::from_hash(hash),
+        Err(_) => return,
+    };
+    let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
+    match &dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
+        crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+            tracing::info!(
+                reason = "terminal",
+                final_state = final_state.label(),
+                routing_table_len,
+                "RouterInfo lookup not started"
+            );
+        }
+        other => {
+            tracing::info!(
+                reason = dispatch_reason(other),
+                routing_table_len,
+                "RouterInfo lookup not started"
             );
         }
     }
@@ -3262,6 +3318,7 @@ fn register_ntcp2_service(
                 "normalized NTCP2 admission prefixes are invalid".to_owned(),
             )
         })?,
+        pq_hybrid_enabled: config.pq_hybrid_enabled,
     };
     let spec = service_spec(
         NTCP2_SERVICE_NAME,
@@ -3545,15 +3602,10 @@ fn register_ntcp2_service(
                             {
                                 continue;
                             }
-                            let outbound_peers = outbound_bootstrap
-                                .as_ref()
-                                .and_then(|bootstrap| {
-                                    bootstrap
-                                        .lock()
-                                        .ok()
-                                        .map(|owner| owner.validated_router_info_snapshot())
-                                })
-                                .unwrap_or_default();
+                            let outbound_peers = resolve_outbound_dial_candidates(
+                                outbound_bootstrap.as_ref(),
+                                requested_peer,
+                            );
                             let now_ms = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .ok()
@@ -4030,7 +4082,9 @@ fn register_ssu2_service(
         transit_config: config.transit,
         transit_bandwidth_config: config.bandwidth,
         ntcp2_max_active_links: config.transport.ntcp2.max_active_links,
+        ntcp2_enabled: config.transport.ntcp2.enabled,
         ntcp2_publish_bound_address: config.transport.ntcp2.publish_bound_address,
+        ntcp2_pq_hybrid_enabled: config.transport.ntcp2.pq_hybrid_enabled,
         ntcp2_endpoint_scope: match config.transport.ntcp2.qualification_profile {
             crate::config::Ntcp2QualificationProfile::PrivateLanQualification => {
                 i2pr_runtime::Ntcp2DialScope::PrivateLan
@@ -4732,6 +4786,107 @@ mod tests {
         let eligible = revalidate_ntcp2_peer_snapshot(vec![stale, current.clone()], now_ms);
 
         assert_eq!(eligible, [current]);
+    }
+
+    #[test]
+    fn explicit_dial_request_resolves_a_record_outside_the_capped_snapshot() {
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let now_ms = 3 * 24 * 60 * 60 * 1000;
+        let mut bootstrap = bootstrap::Bootstrap::new(
+            i2pr_netdb::RouterInfoStoreConfig::default(),
+            crate::config::ReseedConfig {
+                enabled: false,
+                max_sources: 4,
+                max_su3_bytes: 1024,
+                sources: Vec::new(),
+            },
+        );
+        let make_public_ntcp2_record = |seed: u64| {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let bundle =
+                i2pr_crypto::RouterIdentityBundle::generate(&mut rng).expect("router identity");
+            let address_options = i2pr_proto::Mapping::from_entries(vec![
+                ("host".to_owned(), "8.8.8.8".to_owned()),
+                ("port".to_owned(), "12345".to_owned()),
+                ("v".to_owned(), "2".to_owned()),
+                (
+                    "s".to_owned(),
+                    i2pr_netdb::encode(&[0x41; 32]).expect("static key"),
+                ),
+                ("i".to_owned(), i2pr_netdb::encode(&[0x42; 16]).expect("iv")),
+            ])
+            .expect("address options");
+            let address = i2pr_proto::RouterAddress::new(
+                3,
+                Date::from_millis(0),
+                "NTCP2".to_owned(),
+                address_options,
+            )
+            .expect("address");
+            let mut options = i2pr_proto::Mapping::builder();
+            options
+                .insert(
+                    "router.version".to_owned(),
+                    i2pr_netdb::CONTROLLED_ROUTER_VERSION.to_owned(),
+                )
+                .expect("router.version");
+            let info = bundle
+                .sign_router_info(
+                    Date::from_millis(now_ms - 60_000),
+                    vec![address],
+                    Vec::new(),
+                    options.build().expect("options"),
+                )
+                .expect("signed RouterInfo");
+            i2pr_netdb::ValidatedRouterInfo::from_router_info(
+                info,
+                None,
+                ValidationContext::new(Date::from_millis(now_ms)),
+            )
+            .expect("validated RouterInfo")
+        };
+        let mut keys = Vec::new();
+        for seed in 1..=(crate::bootstrap::MAX_GROUP_PROVIDER_ROUTER_INFOS as u64 + 1) {
+            let record = make_public_ntcp2_record(seed);
+            let key = record.key();
+            assert!(matches!(
+                bootstrap.store_mut().insert(record),
+                i2pr_netdb::InsertOutcome::Inserted
+            ));
+            keys.push(key);
+        }
+        let bootstrap = Arc::new(Mutex::new(bootstrap));
+        let snapshot = resolve_outbound_dial_candidates(Some(&bootstrap), None);
+        assert_eq!(
+            snapshot.len(),
+            crate::bootstrap::MAX_GROUP_PROVIDER_ROUTER_INFOS
+        );
+        let outside = keys
+            .iter()
+            .copied()
+            .find(|key| !snapshot.iter().any(|record| record.key() == *key))
+            .expect("a record outside the capped snapshot");
+        assert!(
+            !bootstrap
+                .lock()
+                .expect("bootstrap")
+                .validated_router_info_snapshot()
+                .iter()
+                .any(|record| record.key() == outside)
+        );
+        let peer =
+            i2pr_transport::PeerId::from_hash(i2pr_proto::Hash::from_bytes(*outside.as_bytes()));
+        let resolved = resolve_outbound_dial_candidates(Some(&bootstrap), Some(peer));
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].key(), outside);
+        let revalidated = revalidate_ntcp2_peer_snapshot(resolved, now_ms);
+        assert_eq!(revalidated.len(), 1);
+        assert!(
+            crate::ssu2_admission::admit_ntcp2_dial_target(&revalidated[0], true).is_ok(),
+            "an explicit request still revalidates and admits its record"
+        );
     }
 
     #[test]
@@ -5725,5 +5880,134 @@ mod tests {
             Some(i2pr_netdb::ProfileState::Answered),
             "the current projection must be applied"
         );
+    }
+
+    /// A peer test's requested helper resolves first, and may resolve
+    /// while an exploration is in flight; the exploration's named peer
+    /// waits behind it.
+    #[test]
+    fn drive_live_discovery_prioritises_a_requested_resolution() {
+        let config_text = format!("{PARTICIPATION_ENABLED_CONFIG}exploration_enabled = true\n");
+        let (config, participation) = participation_for(&config_text);
+        participation.discovery.set_reply_path(Some(
+            i2pr_netdb::ReplyPath::new(RouterHash::from_bytes([0x53; 32]), 0x0051_4008)
+                .expect("reply path"),
+        ));
+        let mut bootstrap =
+            bootstrap::Bootstrap::new(RouterInfoStoreConfig::default(), config.reseed.clone());
+        let floodfill = participation_floodfill(0x5140_0002);
+        let floodfill_key = floodfill.key();
+        let _ = bootstrap.store_mut().insert(floodfill.clone());
+        assert_eq!(
+            participation.routing_table.index(&floodfill),
+            Some(i2pr_netdb::TableInsertOutcome::Inserted)
+        );
+        let bootstrap = Arc::new(Mutex::new(bootstrap));
+
+        let key_for = |hash: &RouterHash| {
+            i2pr_netdb::daily_routing_key(hash, Date::from_millis(1_000))
+                .map(RouterHash::from_hash)
+                .expect("routing key")
+        };
+        let named = RouterHash::from_bytes([0x6B; 32]);
+        let requested = RouterHash::from_bytes([0x6A; 32]);
+        assert_ne!(named, floodfill_key);
+        assert_ne!(requested, floodfill_key);
+
+        let search_key = RouterHash::from_bytes([0x5E; 32]);
+        let first = {
+            let guard = bootstrap.lock().expect("bootstrap");
+            participation.discovery.begin_exploration(
+                guard.store(),
+                search_key,
+                key_for(&search_key),
+                None,
+            )
+        };
+        let asked = match first {
+            crate::netdb_participation::DiscoveryDispatch::Send { peer, .. } => peer,
+            other => panic!("the exploration must be dispatchable: {other:?}"),
+        };
+        let reply = i2pr_proto::DatabaseSearchReplyMessage {
+            key: *search_key.as_hash(),
+            peer_hashes: vec![*named.as_hash()],
+            from: *asked.as_hash(),
+        };
+        participation
+            .discovery
+            .ingest_search_reply(&reply)
+            .expect("the exploration reply is ingested");
+        assert!(
+            participation
+                .discovery
+                .pending_resolutions()
+                .contains(&named)
+        );
+        assert!(!participation.discovery.exploration_in_flight());
+
+        assert!(participation.discovery.request_resolution(requested));
+        let second_key = RouterHash::from_bytes([0x5F; 32]);
+        let second = {
+            let guard = bootstrap.lock().expect("bootstrap");
+            participation.discovery.begin_exploration(
+                guard.store(),
+                second_key,
+                key_for(&second_key),
+                None,
+            )
+        };
+        assert!(
+            matches!(
+                second,
+                crate::netdb_participation::DiscoveryDispatch::Send { .. }
+            ),
+            "the second exploration must be dispatchable: {second:?}"
+        );
+        assert!(participation.discovery.exploration_in_flight());
+        let store = bootstrap.lock().expect("bootstrap");
+        assert_eq!(
+            participation
+                .discovery
+                .pending_resolution_target(store.store()),
+            Some(requested),
+            "the requested target is offered before the exploration's named peer"
+        );
+        drop(store);
+
+        participation.drive_discovery(Some(&bootstrap), 1_000);
+        let dispatch = participation
+            .discovery
+            .take_dispatch()
+            .expect("the requested resolution must be composed");
+        let crate::netdb_participation::DiscoveryDispatch::Send { message, .. } = dispatch else {
+            panic!("the requested resolution must be dispatchable: {dispatch:?}");
+        };
+        assert_eq!(message.lookup_type, 2);
+        assert_eq!(message.key, *requested.as_hash());
+        assert!(participation.discovery.resolution_in_flight());
+        assert!(
+            participation.discovery.exploration_in_flight(),
+            "the exploration stays in flight beside the requested resolution"
+        );
+        assert!(
+            participation
+                .discovery
+                .pending_resolutions()
+                .contains(&named),
+            "the exploration's named peer is not consumed by the requested resolution"
+        );
+        assert!(
+            participation
+                .discovery
+                .requested_resolutions()
+                .contains(&requested),
+            "the requested target stays queued until its lookup ends"
+        );
+
+        // A second tick while the requested lookup is in flight starts
+        // no second resolution and leaves the exploration untouched.
+        participation.drive_discovery(Some(&bootstrap), 1_001);
+        assert!(participation.discovery.take_dispatch().is_none());
+        assert!(participation.discovery.exploration_in_flight());
     }
 }

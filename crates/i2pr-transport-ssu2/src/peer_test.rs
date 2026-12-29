@@ -68,6 +68,8 @@ pub const PEER_TEST_TIMEOUT_MS: u64 = 10_000;
 pub const PEER_TEST_MAX_CLOCK_SKEW_SECONDS: u64 = 120;
 /// Spec prologue for the peer-test signature preimage (not on wire).
 pub const PEER_TEST_SIGNATURE_PROLOGUE: &[u8; 16] = b"PeerTestValidate";
+/// Minimum stock out-of-session payload size (DateTime plus PeerTest).
+pub const MIN_OUT_OF_SESSION_PEER_TEST_PAYLOAD: usize = 8;
 
 /// Which role this router plays in one test.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -438,13 +440,54 @@ pub fn peer_test_conn_ids(nonce: u32, alice_to_charlie: bool) -> (u64, u64) {
     }
 }
 
-/// Builds one out-of-session PeerTest datagram (type 7, long header)
-/// under the receiver's intro key: header plus AEAD payload carrying
-/// exactly the supplied PeerTest block. `packet_number` is
-/// random/ignored per spec and supplied by the caller (production: OS
-/// randomness via the runtime).
-pub fn build_out_of_session_peer_test(
+/// A parsed stock out-of-session Msg 5/6/7 datagram.
+///
+/// The specification shape is DateTime first, Address next (optional
+/// for Msg 5, required for Msg 6/7), PeerTest next and optional
+/// Padding last. Unknown, duplicate, extra or out-of-order blocks are
+/// typed refusals and the blocks present are consumed exactly.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutOfSessionPeerTest {
+    header: crate::header::LongHeader,
+    timestamp: u32,
+    address: Option<Ssu2Endpoint>,
+    block: PeerTestBlock,
+}
+
+impl OutOfSessionPeerTest {
+    /// Returns the authenticated long header.
+    pub const fn header(&self) -> &crate::header::LongHeader {
+        &self.header
+    }
+
+    /// Returns the DateTime block timestamp.
+    pub const fn timestamp(&self) -> u32 {
+        self.timestamp
+    }
+
+    /// Returns the outer Address block endpoint (absent for Msg 5 when
+    /// the sender omitted it).
+    pub const fn address(&self) -> Option<Ssu2Endpoint> {
+        self.address
+    }
+
+    /// Returns the PeerTest block.
+    pub const fn block(&self) -> &PeerTestBlock {
+        &self.block
+    }
+}
+
+/// Builds one stock out-of-session PeerTest datagram (type 7, long
+/// header) under the receiver's intro key: header plus AEAD payload
+/// carrying DateTime, the destination Address (`address`), and the
+/// supplied PeerTest block. No 1280-byte padding is added; stock
+/// peers accept the smaller form. `packet_number` is random/ignored
+/// per spec and supplied by the caller (production: OS randomness via
+/// the runtime).
+#[allow(clippy::too_many_arguments)]
+pub fn build_out_of_session_peer_test_to(
     receiver_intro: &crate::crypto::IntroKey,
+    address: Ssu2Endpoint,
     src_conn_id: u64,
     dst_conn_id: u64,
     packet_number: u32,
@@ -456,8 +499,12 @@ pub fn build_out_of_session_peer_test(
     if !(5..=7).contains(&block.message()) {
         return Err(PeerTestError::WrongRole);
     }
-    let payload = crate::block::encode_blocks(vec![crate::block::Block::PeerTest(block)])
-        .map_err(|_| PeerTestError::WrongRole)?;
+    let payload = crate::block::encode_blocks(vec![
+        crate::block::Block::Timestamp(crate::block::TimestampBlock::new(block.timestamp())),
+        crate::block::Block::Address(crate::block::AddressBlock::new(address)),
+        crate::block::Block::PeerTest(block),
+    ])
+    .map_err(|_| PeerTestError::WrongRole)?;
     let header = crate::header::LongHeader::new(
         dst_conn_id,
         packet_number,
@@ -486,14 +533,38 @@ pub fn build_out_of_session_peer_test(
     Ok(datagram)
 }
 
-/// Parses one inbound out-of-session PeerTest datagram after cheap
-/// prevalidation: intro-key header deprotection, exact header decode,
-/// version/network/type checks, minimum tail, AEAD open, and exactly
-/// one PeerTest block.
-pub fn parse_out_of_session_peer_test(
+/// Builds one stock out-of-session PeerTest datagram addressed to the
+/// block's own endpoint (Msgs 5/7 and loopback shapes). Msg 6 must use
+/// [`build_out_of_session_peer_test_to`] with Charlie's destination
+/// endpoint, which differs from the block body's Alice endpoint.
+pub fn build_out_of_session_peer_test(
+    receiver_intro: &crate::crypto::IntroKey,
+    src_conn_id: u64,
+    dst_conn_id: u64,
+    packet_number: u32,
+    block: PeerTestBlock,
+) -> Result<Vec<u8>, PeerTestError> {
+    let address = block.endpoint();
+    build_out_of_session_peer_test_to(
+        receiver_intro,
+        address,
+        src_conn_id,
+        dst_conn_id,
+        packet_number,
+        block,
+    )
+}
+
+/// Parses one inbound stock out-of-session PeerTest datagram after
+/// cheap prevalidation: intro-key header deprotection, exact header
+/// decode, version/network/type checks, minimum payload, AEAD open,
+/// and the stock block order — DateTime first, Address next (optional
+/// for Msg 5, required for Msg 6/7), PeerTest next, optional Padding
+/// last — with exact consumption and no unknown blocks.
+pub fn parse_out_of_session_peer_test_datagram(
     datagram: &mut [u8],
     receiver_intro: &crate::crypto::IntroKey,
-) -> Result<(crate::header::LongHeader, PeerTestBlock), PeerTestError> {
+) -> Result<OutOfSessionPeerTest, PeerTestError> {
     let pre = crate::handshake::prevalidate_long_datagram(
         datagram,
         receiver_intro,
@@ -510,25 +581,70 @@ pub fn parse_out_of_session_peer_test(
         sealed,
     )
     .map_err(|_| PeerTestError::InvalidSignature)?;
-    let parsed = crate::block::parse_blocks(&payload).map_err(|_| PeerTestError::WrongRole)?;
-    if parsed.blocks().len() != 1 {
+    if payload.len() < MIN_OUT_OF_SESSION_PEER_TEST_PAYLOAD {
         return Err(PeerTestError::WrongRole);
     }
-    match &parsed.blocks()[0] {
-        crate::block::DecodedBlock::PeerTest(block) => Ok((header, block.clone())),
-        _ => Err(PeerTestError::WrongRole),
+    let parsed = crate::block::parse_blocks(&payload).map_err(|_| PeerTestError::WrongRole)?;
+    if parsed.unknown_bytes() != 0 {
+        return Err(PeerTestError::WrongRole);
     }
+    let blocks = parsed.blocks();
+    let mut index = 0usize;
+    let Some(crate::block::DecodedBlock::Timestamp(timestamp)) = blocks.get(index) else {
+        return Err(PeerTestError::WrongRole);
+    };
+    let timestamp = timestamp.seconds();
+    index += 1;
+    let mut address = None;
+    if let Some(crate::block::DecodedBlock::Address(value)) = blocks.get(index) {
+        address = Some(value.endpoint());
+        index += 1;
+    }
+    let Some(crate::block::DecodedBlock::PeerTest(block)) = blocks.get(index) else {
+        return Err(PeerTestError::WrongRole);
+    };
+    let block = block.clone();
+    index += 1;
+    if let Some(crate::block::DecodedBlock::Padding { .. }) = blocks.get(index) {
+        index += 1;
+    }
+    if index != blocks.len() {
+        return Err(PeerTestError::WrongRole);
+    }
+    if block.message() != 5 && address.is_none() {
+        return Err(PeerTestError::WrongRole);
+    }
+    Ok(OutOfSessionPeerTest {
+        header,
+        timestamp,
+        address,
+        block,
+    })
+}
+
+/// Parses one inbound out-of-session PeerTest datagram and returns its
+/// header and block. Prefer [`parse_out_of_session_peer_test_datagram`]
+/// when the outer Address or DateTime timestamp is needed.
+pub fn parse_out_of_session_peer_test(
+    datagram: &mut [u8],
+    receiver_intro: &crate::crypto::IntroKey,
+) -> Result<(crate::header::LongHeader, PeerTestBlock), PeerTestError> {
+    let parsed = parse_out_of_session_peer_test_datagram(datagram, receiver_intro)?;
+    Ok((parsed.header, parsed.block))
 }
 
 /// One bounded active peer test.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct PeerTestEntry {
     nonce: u32,
     role: PeerTestRole,
     state: PeerTestState,
     alice_hash: [u8; 32],
     bob_hash: [u8; 32],
-    charlie_hash: [u8; 32],
+    /// Charlie's hash: `None` for Alice until the signed Msg 4
+    /// names the Charlie Bob selected; `Some` for Bob and Charlie at
+    /// start.
+    charlie_hash: Option<[u8; 32]>,
     /// The endpoint under test (Alice's claimed external address).
     alice_endpoint: Ssu2Endpoint,
     /// First authenticated observed endpoint (for mismatch detection).
@@ -536,6 +652,10 @@ struct PeerTestEntry {
     /// Highest peer-test message number accepted so far (duplicate /
     /// reorder idempotency without replaying effects).
     high_message: u8,
+    /// Whether Alice accepted Charlie's Msg 5 (before or after Msg 4).
+    msg5_seen: bool,
+    /// Whether Alice sent Msg 6; a later Msg 5 is discarded.
+    msg6_sent: bool,
     /// Monotonic creation time (ms).
     created_ms: u64,
     /// Monotonic deadline (ms).
@@ -545,14 +665,14 @@ struct PeerTestEntry {
 }
 
 impl PeerTestEntry {
-    fn peer_key(self) -> [u8; 32] {
+    fn peer_key(&self) -> [u8; 32] {
         match self.role {
             PeerTestRole::Alice => self.bob_hash,
             PeerTestRole::Bob | PeerTestRole::Charlie => self.alice_hash,
         }
     }
 
-    fn expired(self, now_ms: u64) -> bool {
+    fn expired(&self, now_ms: u64) -> bool {
         now_ms >= self.deadline_ms
     }
 }
@@ -640,12 +760,24 @@ impl PeerTestTable {
         role: PeerTestRole,
         alice_hash: [u8; 32],
         bob_hash: [u8; 32],
-        charlie_hash: [u8; 32],
+        charlie_hash: Option<[u8; 32]>,
         alice_endpoint: Ssu2Endpoint,
         now_ms: u64,
     ) -> Result<(), PeerTestError> {
         if nonce == 0 {
             return Err(PeerTestError::DuplicateNonce);
+        }
+        // Alice does not know which Charlie Bob will choose: the signed
+        // Msg 4 binds it. Bob has already picked one and Charlie knows
+        // its own hash, so both require it at start.
+        match role {
+            PeerTestRole::Alice if charlie_hash.is_some() => {
+                return Err(PeerTestError::WrongRole);
+            }
+            PeerTestRole::Bob | PeerTestRole::Charlie if charlie_hash.is_none() => {
+                return Err(PeerTestError::WrongRole);
+            }
+            _ => {}
         }
         self.expire_locked(now_ms);
         if self.entries.contains_key(&nonce) {
@@ -685,6 +817,8 @@ impl PeerTestTable {
                 alice_endpoint,
                 observed_first: None,
                 high_message: 0,
+                msg5_seen: false,
+                msg6_sent: false,
                 created_ms: now_ms,
                 deadline_ms: now_ms.saturating_add(PEER_TEST_TIMEOUT_MS),
                 outcome: None,
@@ -725,6 +859,42 @@ impl PeerTestTable {
         now_secs: u64,
         now_ms: u64,
     ) -> Result<Option<PeerTestOutcome>, PeerTestError> {
+        self.ingest_observed(
+            block,
+            sender_hash,
+            sender_endpoint,
+            bob_hash,
+            alice_hash_for_3_4,
+            signer,
+            signature,
+            None,
+            now_secs,
+            now_ms,
+        )
+    }
+
+    /// Ingests one authenticated peer-test block with the outer Address
+    /// endpoint observed on the datagram, if the carrier supplied one.
+    ///
+    /// `observed` is the Msg 7 outer Address block (Alice's actual
+    /// source endpoint as Charlie saw Msg 6). It is authoritative for
+    /// the Msg 7 reachability comparison; the Msg 7 body may be a
+    /// copied signed block carrying Alice's claimed endpoint or a fresh
+    /// unsigned body. Other messages ignore it and use the block body.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ingest_observed(
+        &mut self,
+        block: &PeerTestBlock,
+        sender_hash: &[u8; 32],
+        sender_endpoint: Ssu2Endpoint,
+        bob_hash: &[u8; 32],
+        alice_hash_for_3_4: Option<&[u8; 32]>,
+        signer: Option<&SigningPublicKey>,
+        signature: &[u8],
+        observed: Option<Ssu2Endpoint>,
+        now_secs: u64,
+        now_ms: u64,
+    ) -> Result<Option<PeerTestOutcome>, PeerTestError> {
         self.expire_locked(now_ms);
         let nonce = block.nonce();
         let Some(entry) = self.entries.get_mut(&nonce) else {
@@ -744,44 +914,59 @@ impl PeerTestTable {
         }
         // Role/state gate first: concurrent tests cannot consume each
         // other's messages even when nonces somehow collide across
-        // roles, because the expected message per state is exact.
-        let expected = match (entry.role, entry.state) {
-            (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg4) => Some(4_u8),
-            (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg5) => Some(5_u8),
-            (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg7) => Some(7_u8),
-            (PeerTestRole::Bob, PeerTestState::BobAwaitingMsg3) => Some(3_u8),
-            (PeerTestRole::Charlie, PeerTestState::CharlieAwaitingMsg6) => Some(6_u8),
-            _ => None,
-        };
-        let Some(expected_message) = expected else {
+        // roles. The stock order accepts Msg 5 before Msg 4 and Msg 7
+        // without Msg 5 once Msg 4 exists; every other state accepts
+        // only its own message.
+        let expected = matches!(
+            (entry.role, entry.state, block.message()),
+            (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg4, 4 | 5)
+                | (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg5, 5 | 7)
+                | (PeerTestRole::Alice, PeerTestState::AliceAwaitingMsg7, 5 | 7)
+                | (PeerTestRole::Bob, PeerTestState::BobAwaitingMsg3, 3)
+                | (PeerTestRole::Charlie, PeerTestState::CharlieAwaitingMsg6, 6)
+        );
+        if !expected {
             self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
             return Err(PeerTestError::WrongRole);
-        };
-        if block.message() != expected_message {
-            // Duplicate of an already-absorbed lower message is
-            // idempotent where the protocol permits (Msgs 5–7
-            // retransmits); anything else is a wrong-role attempt.
-            if block.message() < expected_message && block.message() >= 5 {
-                self.counters.duplicates_absorbed =
-                    self.counters.duplicates_absorbed.saturating_add(1);
-                return Ok(None);
-            }
+        }
+        // Alice requires an accepted Msg 6 send before a Msg 7 can
+        // correlate; a Msg 7 that arrives earlier cannot complete a test
+        // whose Msg 6 was never sent.
+        if entry.role == PeerTestRole::Alice && block.message() == 7 && !entry.msg6_sent {
             self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
             return Err(PeerTestError::WrongRole);
         }
         // Sender gate: the datagram sender must be the expected peer
-        // for this transition.
-        let expected_sender: &[u8; 32] = match (entry.role, block.message()) {
-            (PeerTestRole::Alice, 4) => &entry.bob_hash,
-            (PeerTestRole::Alice, 5 | 7) => &entry.charlie_hash,
-            (PeerTestRole::Bob, 3) => &entry.charlie_hash,
-            (PeerTestRole::Charlie, 6) => &entry.alice_hash,
+        // for this transition. Alice's Msg 4 arrives from Bob and names
+        // the Charlie Bob selected; her Msgs 5/7 must match the hash
+        // that signed Msg 4 bound. A Msg 5 before Msg 4 is one bounded
+        // pending answer and cannot bind a helper yet.
+        let expected_sender: Option<&[u8; 32]> = match (entry.role, block.message()) {
+            (PeerTestRole::Alice, 4) => Some(&entry.bob_hash),
+            (PeerTestRole::Alice, 5) => entry.charlie_hash.as_ref(),
+            (PeerTestRole::Alice, 7) => match entry.charlie_hash.as_ref() {
+                Some(charlie_hash) => Some(charlie_hash),
+                None => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+            },
+            (PeerTestRole::Bob, 3) => match entry.charlie_hash.as_ref() {
+                Some(charlie_hash) => Some(charlie_hash),
+                None => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+            },
+            (PeerTestRole::Charlie, 6) => Some(&entry.alice_hash),
             _ => {
                 self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
                 return Err(PeerTestError::WrongRole);
             }
         };
-        if sender_hash != expected_sender {
+        if let Some(expected_sender) = expected_sender
+            && sender_hash != expected_sender
+        {
             self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
             return Err(PeerTestError::SenderMismatch);
         }
@@ -792,7 +977,7 @@ impl PeerTestTable {
         // enforce family separation — v4 evidence never satisfies a
         // v6 test and vice versa).
         if sender_endpoint.family() != entry.alice_endpoint.family()
-            && matches!(block.message(), 4 | 5 | 7)
+            && matches!(block.message(), 3..=7)
         {
             self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
             return Err(PeerTestError::SenderMismatch);
@@ -829,6 +1014,28 @@ impl PeerTestTable {
                     _ => {}
                 })?;
         }
+        // Charlie-binding gate: Alice learns the helper's identity from
+        // the signed Msg 4 alone, and only after freshness and signature
+        // verification. The hash must name a third peer, and a later
+        // Msg 4 naming another Charlie is refused.
+        if matches!((entry.role, block.message()), (PeerTestRole::Alice, 4)) {
+            let Some(charlie_hash) = block.router_hash().copied() else {
+                self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                return Err(PeerTestError::WrongRole);
+            };
+            if charlie_hash == entry.alice_hash || charlie_hash == entry.bob_hash {
+                self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                return Err(PeerTestError::WrongRole);
+            }
+            match entry.charlie_hash {
+                Some(bound) if bound != charlie_hash => {
+                    self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+                    return Err(PeerTestError::WrongRole);
+                }
+                Some(_) => {}
+                None => entry.charlie_hash = Some(charlie_hash),
+            }
+        }
         // Status-code gate: non-zero codes are explicit refusals, never
         // confirmations.
         if block.code() != 0 {
@@ -840,8 +1047,26 @@ impl PeerTestTable {
             self.counters.completed = self.counters.completed.saturating_add(1);
             return Ok(Some(outcome));
         }
-        // Per-message state advance with mismatch tracking.
-        let observed = block.endpoint();
+        // Duplicate Msg 5 comes before any endpoint check: stock peers
+        // ignore a duplicate Msg 5 completely, including any IP/port
+        // mismatch, and discard a Msg 5 received after Msg 6 was sent.
+        if entry.role == PeerTestRole::Alice
+            && block.message() == 5
+            && (entry.msg5_seen || entry.msg6_sent)
+        {
+            entry.high_message = entry.high_message.max(5);
+            self.counters.duplicates_absorbed = self.counters.duplicates_absorbed.saturating_add(1);
+            return Ok(None);
+        }
+        // Per-message state advance with mismatch tracking. For Msg 7
+        // the outer Address block (observed) is authoritative; for
+        // Msg 4/5 the body endpoint is Alice's claimed endpoint as the
+        // signed data carries it.
+        let observed = if block.message() == 7 {
+            observed.unwrap_or_else(|| block.endpoint())
+        } else {
+            block.endpoint()
+        };
         if entry.observed_first.is_none() {
             entry.observed_first = Some(observed);
         }
@@ -863,50 +1088,49 @@ impl PeerTestTable {
         match (entry.role, block.message()) {
             (PeerTestRole::Alice, 4) => {
                 entry.high_message = 4;
-                // Msg 4 alone never confirms: Alice must still see
-                // out-of-session corroboration (Msgs 5/7) or a second
-                // independent helper before the policy layer can
-                // publish. Advance to await Msg 5.
+                // Msg 4 alone never confirms: Alice must still see the
+                // stock out-of-session corroboration. Advance to await
+                // Msg 5; the driver decides whether Msg 6 is sent now
+                // or after the stock delay.
                 entry.state = PeerTestState::AliceAwaitingMsg5;
                 Ok(None)
             }
             (PeerTestRole::Alice, 5) => {
                 entry.high_message = 5;
-                // Unsigned Msg 5 is corroboration-only: advance but do
-                // not complete. A signed Msg 5 still needs Msg 7 for
-                // the direct-confirmation quorum in this pass.
-                entry.state = PeerTestState::AliceAwaitingMsg7;
+                entry.msg5_seen = true;
+                // A Msg 5 accepted before Msg 4 stays in that state
+                // until Msg 4 binds the helper; after Msg 4 it moves
+                // to await Msg 7.
+                if entry.state == PeerTestState::AliceAwaitingMsg5 {
+                    entry.state = PeerTestState::AliceAwaitingMsg7;
+                }
                 Ok(None)
             }
             (PeerTestRole::Alice, 7) => {
                 entry.high_message = 7;
-                // Full corroboration: Msg 4 (in-session, signed) plus
-                // Msgs 5 and 7 (out-of-session) with matching observed
-                // endpoints. Compare against the configured endpoint:
-                // agreement confirms, disagreement is a mismatch (kept
-                // terminal above), and unsigned 5/7 downgrades to
-                // inconclusive rather than false confirmation.
                 let family = entry.alice_endpoint.family();
-                let outcome = if observed == entry.alice_endpoint {
-                    if signed {
-                        PeerTestOutcome::DirectReachabilityConfirmed {
-                            family,
-                            observed,
-                            evidence_peers: 2,
-                        }
-                    } else {
-                        PeerTestOutcome::Inconclusive { family }
-                    }
-                } else {
-                    // Observed address differs from configuration: the
-                    // router is reachable, but not where it claims.
-                    // Report mismatch rather than confirming the
-                    // configured address.
+                // Compare the Msg 7 outer observed endpoint with the
+                // claimed Msg 4 endpoint. Agreement with Msg 5 seen is
+                // the stock OK row; agreement without Msg 5 is the
+                // stock FIREWALLED-or-SYMNAT row, read conservatively
+                // as Inconclusive and never as direct reachability.
+                // Signed and fresh unsigned Msg 7 are both stock; the
+                // correlation above already verified any carried
+                // signature.
+                let outcome = if observed != entry.alice_endpoint {
                     PeerTestOutcome::AddressMismatch {
                         family,
                         first: entry.alice_endpoint,
                         second: observed,
                     }
+                } else if peer_test_result(true, entry.msg5_seen, true) == PeerTestResult::Ok {
+                    PeerTestOutcome::DirectReachabilityConfirmed {
+                        family,
+                        observed,
+                        evidence_peers: 2,
+                    }
+                } else {
+                    PeerTestOutcome::Inconclusive { family }
                 };
                 entry.outcome = Some(outcome);
                 entry.state = PeerTestState::Completed;
@@ -942,6 +1166,31 @@ impl PeerTestTable {
                 Err(PeerTestError::WrongRole)
             }
         }
+    }
+
+    /// Records that Alice sent Msg 6 for one live test.
+    ///
+    /// The runtime calls this only after an accepted out-of-session
+    /// send. A Msg 5 received afterwards is discarded, and Msg 7 is
+    /// then accepted without a Msg 5 under the stock `4 y, 5 n, 7 y`
+    /// row.
+    pub fn note_msg6_sent(&mut self, nonce: u32, now_ms: u64) -> Result<(), PeerTestError> {
+        self.expire_locked(now_ms);
+        let Some(entry) = self.entries.get_mut(&nonce) else {
+            return Err(PeerTestError::UnknownTest);
+        };
+        if entry.role != PeerTestRole::Alice {
+            self.counters.role_rejections = self.counters.role_rejections.saturating_add(1);
+            return Err(PeerTestError::WrongRole);
+        }
+        if entry.outcome.is_some() {
+            return Ok(());
+        }
+        entry.msg6_sent = true;
+        if entry.state == PeerTestState::AliceAwaitingMsg5 {
+            entry.state = PeerTestState::AliceAwaitingMsg7;
+        }
+        Ok(())
     }
 
     /// Records a timeout/refusal-driven inconclusive outcome for one
@@ -1206,6 +1455,327 @@ mod tests {
         assert_eq!(short.len(), preimage.len() - 32);
     }
 
+    fn msg4_with_hash(
+        nonce: u32,
+        timestamp: u32,
+        endpoint: Ssu2Endpoint,
+        router_hash: Option<[u8; 32]>,
+    ) -> PeerTestBlock {
+        PeerTestBlock::new(
+            4,
+            0,
+            router_hash,
+            2,
+            nonce,
+            timestamp,
+            endpoint,
+            sign_charlie_msg(4, nonce, timestamp, endpoint),
+        )
+        .expect("msg4")
+    }
+
+    #[test]
+    fn start_requires_charlie_only_for_bob_and_charlie() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        assert_eq!(
+            table.start(
+                701,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.start(
+                702,
+                PeerTestRole::Bob,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.start(
+                703,
+                PeerTestRole::Charlie,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            ),
+            Err(PeerTestError::WrongRole)
+        );
+        assert!(table.is_empty());
+        table
+            .start(
+                704,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("Alice starts without a Charlie");
+        table
+            .start(
+                705,
+                PeerTestRole::Bob,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            )
+            .expect("Bob starts with his selected Charlie");
+        table
+            .start(
+                706,
+                PeerTestRole::Charlie,
+                ALICE_HASH,
+                BOB_HASH,
+                Some(CHARLIE_HASH),
+                observed,
+                0,
+            )
+            .expect("Charlie starts with its own hash");
+        assert_eq!(table.len(), 3);
+    }
+
+    #[test]
+    fn alice_msg4_binds_charlie_and_refuses_missing_or_foreign_hash() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                711,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+
+        fn ingest_m4(
+            table: &mut PeerTestTable,
+            block: &PeerTestBlock,
+        ) -> Result<Option<PeerTestOutcome>, PeerTestError> {
+            table.ingest(
+                block,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                block.signature(),
+                1000,
+                100,
+            )
+        }
+
+        assert!(
+            PeerTestBlock::new(
+                4,
+                0,
+                None,
+                2,
+                711,
+                1000,
+                observed,
+                sign_charlie_msg(4, 711, 1000, observed),
+            )
+            .is_err(),
+            "a Msg 4 without a router hash cannot even be constructed"
+        );
+        let self_hash = msg4_with_hash(711, 1000, observed, Some(ALICE_HASH));
+        assert_eq!(
+            ingest_m4(&mut table, &self_hash),
+            Err(PeerTestError::WrongRole)
+        );
+        let bob_hash = msg4_with_hash(711, 1000, observed, Some(BOB_HASH));
+        assert_eq!(
+            ingest_m4(&mut table, &bob_hash),
+            Err(PeerTestError::WrongRole)
+        );
+        let valid = msg4(711, 1000, observed);
+        assert_eq!(ingest_m4(&mut table, &valid), Ok(None));
+        assert_eq!(
+            table.entries.get(&711).and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH)
+        );
+        let different = msg4_with_hash(711, 1000, observed, Some([0xD5; 32]));
+        assert_eq!(
+            ingest_m4(&mut table, &different),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            table.entries.get(&711).and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH),
+            "a later Msg 4 cannot rebind another Charlie"
+        );
+        // A bound entry still refuses a Msg 4 naming another helper, even
+        // while it is awaiting the first Msg 4 (defense in depth).
+        let mut rebound = PeerTestTable::new();
+        rebound
+            .start(
+                712,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        rebound.entries.get_mut(&712).expect("entry").charlie_hash = Some(CHARLIE_HASH);
+        let other = msg4_with_hash(712, 1000, observed, Some([0xD5; 32]));
+        assert_eq!(
+            ingest_m4(&mut rebound, &other),
+            Err(PeerTestError::WrongRole)
+        );
+        assert_eq!(
+            rebound
+                .entries
+                .get(&712)
+                .and_then(|entry| entry.charlie_hash),
+            Some(CHARLIE_HASH)
+        );
+    }
+
+    #[test]
+    fn alice_msg5_and_msg7_sender_gate_uses_the_bound_charlie() {
+        let observed = endpoint(10, 40000);
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                721,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        let m5 = msg5(721, 1001, observed, true);
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Ok(None),
+            "a Msg 5 before Msg 4 is accepted without binding a helper"
+        );
+        assert_eq!(
+            table.entries.get(&721).and_then(|entry| entry.charlie_hash),
+            None
+        );
+        assert!(
+            table.entries.get(&721).is_some_and(|entry| entry.msg5_seen),
+            "the pending Msg 5 is retained until Msg 4 binds the helper"
+        );
+        let m4 = msg4(721, 1000, observed);
+        assert_eq!(
+            table.ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                100,
+            ),
+            Ok(None)
+        );
+        let other = [0xD5; 32];
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &other,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Err(PeerTestError::SenderMismatch)
+        );
+        assert_eq!(
+            table.ingest(
+                &m5,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5.signature(),
+                1001,
+                200,
+            ),
+            Ok(None)
+        );
+        table.note_msg6_sent(721, 250).expect("msg6 sent");
+        let m7 = msg7(721, 1002, observed, true);
+        assert_eq!(
+            table.ingest(
+                &m7,
+                &other,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m7.signature(),
+                1002,
+                300,
+            ),
+            Err(PeerTestError::SenderMismatch)
+        );
+        let outcome = table
+            .ingest(
+                &m7,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m7.signature(),
+                1002,
+                300,
+            )
+            .expect("m7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
+            PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed,
+                evidence_peers: 2,
+            }
+        );
+    }
+
     #[test]
     fn alice_full_trajectory_confirms_direct() {
         let mut table = PeerTestTable::new();
@@ -1216,7 +1786,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1250,6 +1820,7 @@ mod tests {
             )
             .expect("msg5");
         assert_eq!(outcome, None);
+        table.note_msg6_sent(111, 250).expect("msg6 sent");
         let outcome = table
             .ingest(
                 &msg7(111, 1002, observed, true),
@@ -1276,7 +1847,7 @@ mod tests {
     }
 
     #[test]
-    fn unsigned_msg7_never_confirms() {
+    fn stock_unsigned_msg7_confirms_with_msg5() {
         let mut table = PeerTestTable::new();
         let observed = endpoint(10, 40000);
         table
@@ -1285,7 +1856,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1316,6 +1887,7 @@ mod tests {
                 200,
             )
             .expect("msg5");
+        table.note_msg6_sent(112, 250).expect("msg6 sent");
         let outcome = table
             .ingest(
                 &msg7(112, 1002, observed, false),
@@ -1332,11 +1904,495 @@ mod tests {
             .expect("outcome");
         assert_eq!(
             outcome,
+            PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed,
+                evidence_peers: 2,
+            }
+        );
+        assert!(outcome.supports_reachability());
+    }
+
+    fn msg6(nonce: u32, timestamp: u32, endpoint: Ssu2Endpoint) -> PeerTestBlock {
+        PeerTestBlock::new(6, 0, None, 2, nonce, timestamp, endpoint, Vec::new()).expect("msg6")
+    }
+
+    #[test]
+    fn stock_order_accepts_msg5_before_msg4_and_msg7_without_msg5() {
+        let mut table = PeerTestTable::new();
+        let observed = endpoint(10, 40000);
+        table
+            .start(
+                801,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        let before = msg5(801, 1001, observed, true);
+        assert_eq!(
+            table.ingest(
+                &before,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                before.signature(),
+                1001,
+                100,
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            table.test_state(801),
+            Some(PeerTestState::AliceAwaitingMsg4)
+        );
+        let m4 = msg4(801, 1000, observed);
+        assert_eq!(
+            table.ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                110,
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            table.test_state(801),
+            Some(PeerTestState::AliceAwaitingMsg5)
+        );
+        table.note_msg6_sent(801, 115).expect("msg6 sent");
+        let m7 = msg7(801, 1002, observed, false);
+        let outcome = table
+            .ingest(
+                &m7,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                None,
+                &[],
+                1002,
+                120,
+            )
+            .expect("msg7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
+            PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed,
+                evidence_peers: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn stock_msg7_without_msg5_is_ambiguous_never_confirmed() {
+        let mut table = PeerTestTable::new();
+        let observed = endpoint(10, 40000);
+        table
+            .start(
+                802,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                observed,
+                0,
+            )
+            .expect("start");
+        let m4 = msg4(802, 1000, observed);
+        table
+            .ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                100,
+            )
+            .expect("msg4");
+        table.note_msg6_sent(802, 110).expect("msg6 sent");
+        assert_eq!(
+            table.test_state(802),
+            Some(PeerTestState::AliceAwaitingMsg7)
+        );
+        // A Msg 5 after Msg 6 is discarded, even with a different
+        // endpoint; it never becomes corroborating evidence.
+        let late5 = msg5(802, 1001, endpoint(11, 40001), true);
+        assert_eq!(
+            table.ingest(
+                &late5,
+                &CHARLIE_HASH,
+                endpoint(11, 40001),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                late5.signature(),
+                1001,
+                120,
+            ),
+            Ok(None)
+        );
+        assert!(!table.entries.get(&802).is_some_and(|entry| entry.msg5_seen));
+        let m7 = msg7(802, 1002, observed, false);
+        let outcome = table
+            .ingest(
+                &m7,
+                &CHARLIE_HASH,
+                observed,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                None,
+                &[],
+                1002,
+                130,
+            )
+            .expect("msg7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
             PeerTestOutcome::Inconclusive {
                 family: AddressFamily::Ipv4
             }
         );
         assert!(!outcome.supports_reachability());
+        assert_eq!(table.counters().duplicates_absorbed, 1);
+    }
+
+    #[test]
+    fn stock_msg7_outer_observed_endpoint_is_authoritative() {
+        let claimed = endpoint(10, 40000);
+        let actual = endpoint(11, 40001);
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                803,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                claimed,
+                0,
+            )
+            .expect("start");
+        let m4 = msg4(803, 1000, claimed);
+        table
+            .ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                100,
+            )
+            .expect("msg4");
+        let m5b = msg5(803, 1001, claimed, true);
+        table
+            .ingest(
+                &m5b,
+                &CHARLIE_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m5b.signature(),
+                1001,
+                110,
+            )
+            .expect("msg5");
+        table.note_msg6_sent(803, 115).expect("msg6 sent");
+        // The body is a copied signed block naming the claimed endpoint;
+        // the outer Address block names the observed endpoint.
+        let m7 = msg7(803, 1002, claimed, true);
+        let outcome = table
+            .ingest_observed(
+                &m7,
+                &CHARLIE_HASH,
+                actual,
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m7.signature(),
+                Some(actual),
+                1002,
+                120,
+            )
+            .expect("msg7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
+            PeerTestOutcome::AddressMismatch {
+                family: AddressFamily::Ipv4,
+                first: claimed,
+                second: actual,
+            }
+        );
+        // With the outer observed endpoint matching the claim, the
+        // body's endpoint is ignored (fresh unsigned body).
+        let mut table = PeerTestTable::new();
+        table
+            .start(
+                804,
+                PeerTestRole::Alice,
+                ALICE_HASH,
+                BOB_HASH,
+                None,
+                claimed,
+                0,
+            )
+            .expect("start");
+        let m4 = msg4(804, 1000, claimed);
+        table
+            .ingest(
+                &m4,
+                &BOB_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                Some(&ALICE_HASH),
+                Some(&charlie_pub()),
+                m4.signature(),
+                1000,
+                100,
+            )
+            .expect("msg4");
+        let m5 = msg5(804, 1001, claimed, false);
+        table
+            .ingest(
+                &m5,
+                &CHARLIE_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                None,
+                None,
+                &[],
+                1001,
+                110,
+            )
+            .expect("msg5");
+        table.note_msg6_sent(804, 115).expect("msg6 sent");
+        let m7 = msg7(804, 1002, actual, false);
+        let outcome = table
+            .ingest_observed(
+                &m7,
+                &CHARLIE_HASH,
+                endpoint(20, 5000),
+                &BOB_HASH,
+                None,
+                None,
+                &[],
+                Some(claimed),
+                1002,
+                120,
+            )
+            .expect("msg7")
+            .expect("outcome");
+        assert_eq!(
+            outcome,
+            PeerTestOutcome::DirectReachabilityConfirmed {
+                family: AddressFamily::Ipv4,
+                observed: claimed,
+                evidence_peers: 2,
+            }
+        );
+    }
+
+    fn intro_key(byte: u8) -> crate::crypto::IntroKey {
+        crate::crypto::IntroKey::new([byte; 32])
+    }
+
+    fn seal_stock_datagram(
+        intro: &crate::crypto::IntroKey,
+        nonce: u32,
+        alice_to_charlie: bool,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        let (dest, src) = peer_test_conn_ids(nonce, alice_to_charlie);
+        let packet_number = 0x0102_0304;
+        let header = crate::header::LongHeader::new(
+            dest,
+            packet_number,
+            crate::header::MessageType::PeerTest,
+            src,
+            0,
+        )
+        .expect("header");
+        let header_bytes = header.encode();
+        let sealed =
+            crate::crypto::seal_token_payload(intro, packet_number, &header_bytes, payload)
+                .expect("seal");
+        let mut datagram = Vec::new();
+        datagram.extend_from_slice(&header_bytes);
+        datagram.extend_from_slice(&sealed);
+        crate::crypto::apply_header_protection(
+            &mut datagram,
+            crate::constants::LONG_HEADER_LENGTH,
+            intro.as_bytes(),
+            intro.as_bytes(),
+            false,
+        )
+        .expect("protect");
+        datagram
+    }
+
+    fn stock_payload(
+        timestamp: u32,
+        address: Option<Ssu2Endpoint>,
+        block: &PeerTestBlock,
+        padding: usize,
+    ) -> Vec<u8> {
+        let mut blocks = vec![crate::block::Block::Timestamp(
+            crate::block::TimestampBlock::new(timestamp),
+        )];
+        if let Some(address) = address {
+            blocks.push(crate::block::Block::Address(
+                crate::block::AddressBlock::new(address),
+            ));
+        }
+        blocks.push(crate::block::Block::PeerTest(block.clone()));
+        if padding > 0 {
+            blocks.push(crate::block::Block::Padding(
+                crate::block::PaddingBlock::new(vec![0u8; padding]).expect("padding"),
+            ));
+        }
+        crate::block::encode_blocks(blocks).expect("payload")
+    }
+
+    #[test]
+    fn stock_out_of_session_codec_shapes_are_exact() {
+        let intro = intro_key(0xA0);
+        let alice_endpoint = endpoint(10, 40000);
+        let charlie_endpoint = endpoint(20, 5000);
+        let m5 = msg5(901, 1001, alice_endpoint, true);
+        let m6 = msg6(901, 1002, alice_endpoint);
+        let m7 = msg7(901, 1003, alice_endpoint, false);
+        // Msg 5 omits the optional Address and is accepted smaller
+        // than 1280.
+        let mut d5 = seal_stock_datagram(&intro, 901, false, &stock_payload(1001, None, &m5, 0));
+        let parsed = parse_out_of_session_peer_test_datagram(&mut d5, &intro).expect("msg5");
+        assert_eq!(parsed.timestamp(), 1001);
+        assert_eq!(parsed.address(), None);
+        assert_eq!(parsed.block(), &m5);
+        assert!(d5.len() < 1280);
+        // Msg 6 carries Charlie's destination AddressBlock while its
+        // body carries Alice's claimed endpoint.
+        let (dest, src) = peer_test_conn_ids(901, true);
+        let mut d6 = build_out_of_session_peer_test_to(
+            &intro,
+            charlie_endpoint,
+            src,
+            dest,
+            0x0102_0304,
+            m6.clone(),
+        )
+        .expect("msg6");
+        let parsed6 = parse_out_of_session_peer_test_datagram(&mut d6, &intro).expect("msg6 parse");
+        assert_eq!(parsed6.address(), Some(charlie_endpoint));
+        assert_eq!(parsed6.block().endpoint(), alice_endpoint);
+        assert_eq!(parsed6.block(), &m6);
+        // Msg 6 and Msg 7 require the outer Address block.
+        let mut missing6 =
+            seal_stock_datagram(&intro, 901, true, &stock_payload(1002, None, &m6, 0));
+        assert!(parse_out_of_session_peer_test_datagram(&mut missing6, &intro).is_err());
+        let mut missing7 =
+            seal_stock_datagram(&intro, 901, false, &stock_payload(1003, None, &m7, 0));
+        assert!(parse_out_of_session_peer_test_datagram(&mut missing7, &intro).is_err());
+        // Java's 1280-byte padded form is accepted too.
+        let base = stock_payload(1003, Some(alice_endpoint), &m7, 0);
+        let padding = 1280 - crate::constants::LONG_HEADER_LENGTH - 16 - base.len() - 3;
+        let padded_payload = stock_payload(1003, Some(alice_endpoint), &m7, padding);
+        let mut padded = seal_stock_datagram(&intro, 901, false, &padded_payload);
+        assert_eq!(padded.len(), 1280);
+        let parsed_padded =
+            parse_out_of_session_peer_test_datagram(&mut padded, &intro).expect("padded msg7");
+        assert_eq!(parsed_padded.address(), Some(alice_endpoint));
+        assert_eq!(parsed_padded.block(), &m7);
+        // A wrong intro key fails closed.
+        let mut wrong = d5.clone();
+        assert!(parse_out_of_session_peer_test_datagram(&mut wrong, &intro_key(0xAF)).is_err());
+    }
+
+    #[test]
+    fn stock_out_of_session_codec_rejects_malformed_shapes() {
+        let intro = intro_key(0xA1);
+        let alice_endpoint = endpoint(10, 40000);
+        let m5 = msg5(902, 1001, alice_endpoint, false);
+        let ts = || crate::block::Block::Timestamp(crate::block::TimestampBlock::new(1001));
+        let addr = || crate::block::Block::Address(crate::block::AddressBlock::new(alice_endpoint));
+        let peer = || crate::block::Block::PeerTest(m5.clone());
+        for blocks in [
+            vec![addr(), ts(), peer()],
+            vec![ts(), addr(), peer(), addr()],
+            vec![ts(), addr(), peer(), peer()],
+        ] {
+            let payload = crate::block::encode_blocks(blocks).expect("payload");
+            let mut datagram = seal_stock_datagram(&intro, 902, false, &payload);
+            assert!(parse_out_of_session_peer_test_datagram(&mut datagram, &intro).is_err());
+        }
+        // Unknown blocks are refused, never skipped and counted.
+        let mut with_unknown = crate::block::encode_blocks(vec![ts(), addr()]).expect("prefix");
+        with_unknown.extend_from_slice(&[250, 0, 1, 0xAA]);
+        with_unknown
+            .extend_from_slice(&crate::block::encode_blocks(vec![peer()]).expect("peer block"));
+        let mut datagram = seal_stock_datagram(&intro, 902, false, &with_unknown);
+        assert!(parse_out_of_session_peer_test_datagram(&mut datagram, &intro).is_err());
+        // The minimum payload is 8 bytes; neither the AEAD seal nor
+        // header protection will produce a datagram below it.
+        let (dest, src) = peer_test_conn_ids(902, false);
+        let short_header = crate::header::LongHeader::new(
+            dest,
+            0x0102_0304,
+            crate::header::MessageType::PeerTest,
+            src,
+            0,
+        )
+        .expect("header")
+        .encode();
+        assert_eq!(
+            crate::crypto::seal_token_payload(&intro, 0x0102_0304, &short_header, &[0; 7]),
+            Err(crate::crypto::Ssu2CryptoError::FieldTooLarge)
+        );
+        let mut short = vec![0_u8; constants::LONG_HEADER_LENGTH + 7 + constants::AUTH_TAG_LENGTH];
+        assert_eq!(
+            crate::crypto::apply_header_protection(
+                &mut short,
+                constants::LONG_HEADER_LENGTH,
+                intro.as_bytes(),
+                intro.as_bytes(),
+                false,
+            ),
+            Err(crate::crypto::Ssu2CryptoError::FieldTooLarge)
+        );
+        // A truncated datagram fails closed.
+        let mut valid = seal_stock_datagram(
+            &intro,
+            902,
+            false,
+            &stock_payload(
+                1001,
+                Some(alice_endpoint),
+                &msg5(902, 1001, alice_endpoint, false),
+                0,
+            ),
+        );
+        valid.truncate(valid.len() - 4);
+        assert!(parse_out_of_session_peer_test_datagram(&mut valid, &intro).is_err());
     }
 
     #[test]
@@ -1350,7 +2406,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 first,
                 0,
             )
@@ -1396,7 +2452,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1503,7 +2559,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1571,7 +2627,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 first,
                 0,
             )
@@ -1582,7 +2638,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 second,
                 0,
             )
@@ -1631,6 +2687,7 @@ mod tests {
                 200,
             )
             .expect("121 msg5");
+        table.note_msg6_sent(121, 250).expect("121 msg6 sent");
         let outcome = table
             .ingest(
                 &msg7(121, 1002, first, true),
@@ -1682,7 +2739,7 @@ mod tests {
                     PeerTestRole::Alice,
                     ALICE_HASH,
                     peer,
-                    CHARLIE_HASH,
+                    None,
                     observed,
                     0,
                 )
@@ -1697,7 +2754,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 peer,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0
             ),
@@ -1712,7 +2769,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1723,7 +2780,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1734,7 +2791,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0
             ),
@@ -1752,7 +2809,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1763,7 +2820,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1787,7 +2844,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1831,7 +2888,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1857,7 +2914,7 @@ mod tests {
                 PeerTestRole::Alice,
                 ALICE_HASH,
                 BOB_HASH,
-                CHARLIE_HASH,
+                None,
                 observed,
                 0,
             )
@@ -1899,15 +2956,7 @@ mod tests {
         .expect("v6 bob");
         let mut table = PeerTestTable::new();
         table
-            .start(
-                601,
-                PeerTestRole::Alice,
-                ALICE_HASH,
-                BOB_HASH,
-                CHARLIE_HASH,
-                v6,
-                0,
-            )
+            .start(601, PeerTestRole::Alice, ALICE_HASH, BOB_HASH, None, v6, 0)
             .expect("start");
         let m4 = PeerTestBlock::new(
             4,
@@ -1959,6 +3008,7 @@ mod tests {
                 200,
             )
             .expect("m5");
+        table.note_msg6_sent(601, 250).expect("msg6 sent");
         let m7 = PeerTestBlock::new(
             7,
             0,

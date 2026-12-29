@@ -98,6 +98,7 @@ fn default_shaped_config() -> Ntcp2Config {
         listen_port: 0,
         public_bind: false,
         public_dial: false,
+        pq_hybrid_enabled: false,
         connect_timeout: Duration::from_millis(5_000),
         handshake_timeout: Duration::from_millis(30_000),
         read_idle_timeout: Duration::from_millis(120_000),
