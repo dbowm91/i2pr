@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from ntcp2_key_agreement import require_key_agreement, require_pq4
+from ntcp2_stage_diagnostics import summarize_ntcp2_stages
 
 
 PIN = "635b013a612ff47278ef02acf8580a28e10e26c5"
@@ -694,14 +695,7 @@ password = {json.dumps(PASSWORD)}
                 outbound_dial_failures = diagnostic_text.count(
                     "NTCP2 outbound peer dial attempt did not authenticate"
                 )
-                outbound_failure_stages = re.findall(
-                    r"stage=\"([a-z_]+)\"",
-                    diagnostic_text,
-                )
-                outbound_rejection_stages = re.findall(
-                    r"stage=\"([a-z_]+)\"[^\n]*controlled NTCP2 outbound dial rejected",
-                    diagnostic_text,
-                )
+                stage_diagnostics = summarize_ntcp2_stages(daemon_text)
                 initiator_lookup_submitted = daemon_text.count(
                     "controlled request-driven DatabaseLookup submitted over authenticated NTCP2"
                 )
@@ -843,8 +837,9 @@ password = {json.dumps(PASSWORD)}
                 print("plan461_ntcp2_product_deliveries=" + str(selected_ntcp2_deliveries))
                 print("plan459_max_outbound_peer_snapshot=" + str(max(outbound_snapshots, default=0)))
                 print("plan459_outbound_dial_failures=" + str(outbound_dial_failures))
-                print("plan459_outbound_failure_stages=" + ",".join(outbound_failure_stages))
-                print("plan461_outbound_rejection_stages=" + ",".join(outbound_rejection_stages))
+                print("plan459_outbound_failure_stages=" + ",".join(stage_diagnostics["outbound_handshake_failure"]))
+                print("plan461_outbound_rejection_stages=" + ",".join(stage_diagnostics["outbound_dial_rejection"]))
+                print("plan468_ntcp2_stage_diagnostics=" + json.dumps(stage_diagnostics, sort_keys=True, separators=(",", ":")))
                 print("plan459_database_lookup_submitted=" + str(initiator_lookup_submitted))
                 print("plan459_database_lookup_correlated=" + str(initiator_lookup_correlated))
                 print("plan461_request_route_misses=" + str(initiator_lookup_route_misses))

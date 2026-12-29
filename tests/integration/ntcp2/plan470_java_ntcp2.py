@@ -24,6 +24,7 @@ import tempfile
 import time
 
 from ntcp2_key_agreement import require_key_agreement, require_pq4
+from ntcp2_stage_diagnostics import summarize_ntcp2_stages
 
 
 JAVA_PIN = "9134f808337b401e8e53c73734c81fab04280c9d"
@@ -802,19 +803,9 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                         )
                     }, sort_keys=True, separators=(",", ":"))
                 print(attribution, file=sys.stderr)
-                failure_stages = re.findall(
-                    r'failure_stage=["\']?([a-z_]+)', daemon_text
-                )
-                handshake_stage_io = re.findall(
-                    r'controlled NTCP2 outbound handshake stage.*?stage=["\']?([a-z_]+).*?'
-                    r'io_result=["\']?([a-z-]+)',
-                    daemon_text,
-                )
-                inbound_handshake_stage_io = re.findall(
-                    r'controlled NTCP2 inbound handshake stage.*?stage=["\']?([a-z_]+).*?'
-                    r'io_result=["\']?([a-z-]+)',
-                    daemon_text,
-                )
+                phase1_stages = summarize_ntcp2_stages(daemon_text_phase1)
+                phase2_stages = summarize_ntcp2_stages(phase2_diagnostic)
+                combined_stages = summarize_ntcp2_stages(daemon_text)
                 token_counts = {
                     # Counts only: the stock flood lines contain RouterHashes,
                     # which must never leave the private scratch log.
@@ -922,30 +913,13 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     "daemon_outbound_link_logs": daemon_text.count(
                         "NTCP2 authenticated outbound link promoted"
                     ),
-                    "daemon_outbound_dial_rejection_stages": dict(sorted(
-                        (stage, len(re.findall(
-                            rf'stage=[\"\']?{re.escape(stage)}(?:[\"\']|[, ])', daemon_text
-                        )))
-                        for stage in (
-                            "router_info_signature", "network_id", "router_hash",
-                            "router_hash_mismatch", "clock_unavailable",
-                            "no_loopback_ntcp2_address", "tcp_connect", "ephemeral_key",
-                            "initiator_state", "noise_handshake",
-                            "authenticated_peer_mismatch", "link_promotion",
-                        )
-                    )),
-                    "daemon_outbound_handshake_failure_stages": dict(sorted(
-                        (stage, failure_stages.count(stage))
-                        for stage in set(failure_stages)
-                    )),
-                    "daemon_outbound_handshake_stage_io": dict(sorted(
-                        (f"{stage}:{io_result}", handshake_stage_io.count((stage, io_result)))
-                        for stage, io_result in set(handshake_stage_io)
-                    )),
-                    "daemon_inbound_handshake_stage_io": dict(sorted(
-                        (f"{stage}:{io_result}", inbound_handshake_stage_io.count((stage, io_result)))
-                        for stage, io_result in set(inbound_handshake_stage_io)
-                    )),
+                    "daemon_phase1_ntcp2_stage_diagnostics": phase1_stages,
+                    "daemon_phase2_ntcp2_stage_diagnostics": phase2_stages,
+                    "daemon_outbound_dial_rejection_stages": combined_stages["outbound_dial_rejection"],
+                    "daemon_outbound_handshake_failure_stages": combined_stages["outbound_handshake_failure"],
+                    "daemon_outbound_handshake_stage_io": combined_stages["outbound_handshake_stage_io"],
+                    "daemon_inbound_handshake_stage_io": combined_stages["inbound_handshake_stage_io"],
+                    "daemon_inbound_failure_stages": combined_stages["inbound_handshake_failure"],
                     "java_ntcp2_log_tokens": {
                         token: java_text.lower().count(token)
                         for token in (
@@ -956,9 +930,6 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                         )
                     },
                 }
-                token_counts["daemon_inbound_failure_stages"] = dict(
-                    sorted((stage, failure_stages.count(stage)) for stage in set(failure_stages))
-                )
                 print("plan470_sanitized_log_counts=" + json.dumps(token_counts, sort_keys=True, separators=(",", ":")))
                 return 1
         finally:
