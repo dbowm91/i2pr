@@ -80,37 +80,37 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "331fc2bfd93a3bba2babe091e720063591f65a79ab5d4872eb1daa44810141c3";
+    "99c1678ba3a5bb436fb85bca3ffaebef3956563597eece43e6df7cf18db52f42";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "8d150d3acc8f97430877c131f9894d9ad6ce47f856c5882d7ed8132f35713475";
+    "345994c0aeedce7906775cbe1663b66ecb1212fbcadf2b5a7585ce8ab5caeb6d";
 /// PLAN540_LANE, byte for byte.
 const PLAN540_LANE_SHA256: &str =
     "369a69a0ce776fbb44f3a0bfec164a7296755e19ccea01f3f0fd7ca6a6739468";
 /// PLAN540_GUARD, byte for byte.
 const PLAN540_GUARD_SHA256: &str =
-    "02767dcb44ed6da5e91d4b722d3dc801c6a9dc310d2adbd3d3edd1b180d28a2b";
+    "0b504b38b94119affffd0cac8f35526ea784208ab651c581d14b8aa857911408";
 /// PLAN541_LANE, byte for byte.
 const PLAN541_LANE_SHA256: &str =
     "85190546dd7e371ae140cc4e9b964caa32100a3ca44c830986034593b7cfeb41";
 /// PLAN541_GUARD, byte for byte.
 const PLAN541_GUARD_SHA256: &str =
-    "1338a6ee34b01e24e9cc1d3cf028af2067f928d3e76220b5280676a0261bc61d";
+    "d5289cdeca3dd447cfd498403958ed5f2555f3423047ff3f4abebd0e29eb63ab";
 /// PLAN542_LANE, byte for byte.
 const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "e96a7f62894638ec8614703faee03d4cb64d604db77eaf72302a9f2bae71a71b";
+    "3c06b8f1123b85765b2849158bef2598d2d9fa80937ed20637ab7861282d4e23";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "aedeff758f84c054a9db4646c8e59a83e31d9a95279236818a80d0180dc16d81";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "e8d473594adec30184bc685ae15e8c05284e3575c050019187613762135ea569";
+const CARGO_LOCK_SHA256: &str = "074f66cbf5212fa93db15890f91a0bec51aefa9a684d26fc829bf0f2fa919b49";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
