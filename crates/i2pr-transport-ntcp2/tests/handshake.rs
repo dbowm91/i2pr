@@ -9,7 +9,7 @@ use i2pr_transport_ntcp2::handshake::{
     ClockSkewPolicy, HandshakeError, ReplayDecision, SessionConfirmed, validate_router_info,
 };
 use i2pr_transport_ntcp2::state_machine::{
-    AuthenticatedHandshake, HandshakeAction, HandshakeInput, InitiatorState, PaddingMessage,
+    AuthenticatedHandshake, HandshakeAction, HandshakeInput, InitiatorState, KeyAgreement, PaddingMessage,
     ResponderState,
 };
 
@@ -231,6 +231,8 @@ fn deterministic_initiator_and_responder_complete_with_matching_data_keys() {
 
     assert_eq!(initiator_result.role(), Role::Initiator);
     assert_eq!(responder_result.role(), Role::Responder);
+    assert_eq!(initiator_result.key_agreement(), KeyAgreement::X25519);
+    assert_eq!(responder_result.key_agreement(), KeyAgreement::X25519);
     assert_eq!(initiator_result.peer().router_hash, bob_hash);
     assert_eq!(responder_result.peer().router_hash, alice_hash);
 
@@ -297,6 +299,29 @@ fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys
         .expect("confirmed padding");
     let request = write_bytes(step.actions);
     let initiator_after_request = step.state;
+
+    let disabled = ResponderState::new(
+        X25519PrivateKey::from_bytes([0x42; 32]),
+        X25519PrivateKey::from_bytes([0x31; 32]),
+        Some(alice_hash),
+        *bob_hash.as_bytes(),
+        [0x55; 16],
+        2,
+        skew,
+    )
+    .expect("classical responder");
+    let step = disabled.start().expect("classical responder start");
+    let step = step
+        .state
+        .transition(HandshakeInput::Bytes(
+            request[..MIN_HANDSHAKE_MESSAGE_LENGTH].to_vec(),
+        ))
+        .expect("request prefix");
+    assert!(matches!(
+        step.state
+            .transition(HandshakeInput::Replay(ReplayDecision::Fresh)),
+        Err(HandshakeError::HybridDisabled)
+    ));
 
     let responder = ResponderState::new_hybrid_acceptor(
         bob_static,
@@ -376,6 +401,8 @@ fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys
 
     assert_eq!(initiator_result.role(), Role::Initiator);
     assert_eq!(responder_result.role(), Role::Responder);
+    assert_eq!(initiator_result.key_agreement(), KeyAgreement::X25519MlKem768);
+    assert_eq!(responder_result.key_agreement(), KeyAgreement::X25519MlKem768);
     assert_eq!(initiator_result.peer().router_hash, bob_hash);
     assert_eq!(responder_result.peer().router_hash, alice_hash);
 
@@ -393,6 +420,19 @@ fn deterministic_hybrid_initiator_and_responder_complete_with_matching_data_keys
             .open(&frame, &[])
             .expect("open data"),
         b"deterministic-hybrid-data"
+    );
+    let reply = responder_keys
+        .split_keys()
+        .transmit()
+        .seal(b"deterministic-hybrid-reply", &[])
+        .expect("seal reply");
+    assert_eq!(
+        initiator_keys
+            .split_keys()
+            .receive()
+            .open(&reply, &[])
+            .expect("open reply"),
+        b"deterministic-hybrid-reply"
     );
 }
 

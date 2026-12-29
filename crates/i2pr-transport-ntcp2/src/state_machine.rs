@@ -241,11 +241,31 @@ pub struct NegotiatedParameters {
     pub session_confirmed_plaintext_length: usize,
 }
 
+/// Key agreement actually completed in the authenticated NTCP2 transcript.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyAgreement {
+    /// Classical X25519.
+    X25519,
+    /// X25519 plus ML-KEM-768 (Proposal 169).
+    X25519MlKem768,
+}
+
+impl KeyAgreement {
+    /// Stable metadata-only observation label.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X25519 => "x25519",
+            Self::X25519MlKem768 => "x25519-mlkem768",
+        }
+    }
+}
+
 /// The authenticated result handed to the later data-phase owner.
 pub struct AuthenticatedHandshake {
     role: Role,
     peer: AuthenticatedPeer,
     negotiated: NegotiatedParameters,
+    key_agreement: KeyAgreement,
     split_keys: SplitKeys,
 }
 
@@ -263,6 +283,11 @@ impl AuthenticatedHandshake {
     /// Returns the bounded negotiated parameters.
     pub const fn negotiated(&self) -> NegotiatedParameters {
         self.negotiated
+    }
+
+    /// Returns completed key agreement, not the configured preference or peer hint.
+    pub const fn key_agreement(&self) -> KeyAgreement {
+        self.key_agreement
     }
 
     /// Borrows the consuming data-phase key owners.
@@ -1000,6 +1025,11 @@ impl InitiatorState {
                 let peer_hash = common
                     .expected_peer_hash
                     .ok_or(HandshakeError::PeerIdentityMismatch)?;
+                let key_agreement = if transcript.hybrid_kem_mixed() {
+                    KeyAgreement::X25519MlKem768
+                } else {
+                    KeyAgreement::X25519
+                };
                 let split_keys = transcript.split().map_err(map_crypto)?;
                 let result = AuthenticatedHandshake {
                     role: Role::Initiator,
@@ -1014,6 +1044,7 @@ impl InitiatorState {
                         session_created_padding_length: created_padding_length,
                         session_confirmed_plaintext_length: confirmed_plaintext.len(),
                     },
+                    key_agreement,
                     split_keys,
                 };
                 Ok(transition(
@@ -1517,6 +1548,11 @@ impl ResponderState {
                     common.expected_peer_hash,
                     initiator_static,
                 )?;
+                let key_agreement = if transcript.hybrid_kem_mixed() {
+                    KeyAgreement::X25519MlKem768
+                } else {
+                    KeyAgreement::X25519
+                };
                 let split_keys = transcript.split().map_err(map_crypto)?;
                 let result = AuthenticatedHandshake {
                     role: Role::Responder,
@@ -1528,6 +1564,7 @@ impl ResponderState {
                         session_created_padding_length: created_padding_length,
                         session_confirmed_plaintext_length: plaintext.len(),
                     },
+                    key_agreement,
                     split_keys,
                 };
                 Ok(transition(

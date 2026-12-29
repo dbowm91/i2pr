@@ -372,7 +372,7 @@ fn router_info_summary_command(
             host.parse::<IpAddr>().ok() == Some(expected.ip()) && port == Some(expected.port())
         });
         addresses.push(format!(
-            "{{\"style\":\"{}\",\"loopback\":{},\"port_valid\":{},\"listener_port_matches\":{},\"expected_endpoint_matches\":{},\"static_key\":{},\"i_key\":{}}}",
+            "{{\"style\":\"{}\",\"loopback\":{},\"port_valid\":{},\"listener_port_matches\":{},\"expected_endpoint_matches\":{},\"static_key\":{},\"i_key\":{},\"ntcp2_mlkem768\":{}}}",
             address.transport_style(),
             host.parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.is_loopback()),
@@ -380,7 +380,8 @@ fn router_info_summary_command(
             listener_port_matches,
             expected_endpoint_matches,
             has_static_key,
-            has_iv_or_intro_key
+            has_iv_or_intro_key,
+            address.transport_style() == "NTCP2" && options.get("pq") == Some("4")
         ));
     }
     let result = format!(

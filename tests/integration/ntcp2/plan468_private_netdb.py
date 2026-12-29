@@ -19,6 +19,8 @@ import sys
 import tempfile
 import time
 
+from ntcp2_key_agreement import require_key_agreement, require_pq4
+
 
 PIN = "635b013a612ff47278ef02acf8580a28e10e26c5"
 PASSWORD = "plan468-controlled-local-test-only"
@@ -148,6 +150,7 @@ def stock_config(
     *,
     ssu2_enabled: bool = True,
     ntcp2_enabled: bool = True,
+    ntcp2_version: int | None = None,
 ) -> None:
     path.write_text(f'''daemon = false
 loglevel = debug
@@ -170,6 +173,7 @@ port = {udp_port}
 enabled = {str(ntcp2_enabled).lower()}
 published = true
 port = {tcp_port}
+{f"version = {ntcp2_version}" if ntcp2_version is not None else ""}
 [http]
 enabled = false
 [httpproxy]
@@ -225,7 +229,16 @@ def main() -> int:
         action="store_true",
         help="restart i2pr from a fresh private cache to qualify route-miss-triggered NTCP2 delivery",
     )
+    parser.add_argument(
+        "--key-agreement", choices=("classical", "hybrid"),
+        help="require signed pq=4 stock inventory and authenticated key agreement in both NTCP2 roles",
+    )
     arguments = parser.parse_args()
+    if arguments.key_agreement and (arguments.stock_ssu2_only or arguments.request_driven):
+        parser.error("--key-agreement requires the bidirectional NTCP2 product lane")
+    hybrid = arguments.key_agreement == "hybrid"
+    expected_agreement = "x25519-mlkem768" if hybrid else "x25519"
+    stock_version = 4 if arguments.key_agreement else None
     root = Path(__file__).resolve().parents[3]
     i2pd = Path(os.environ.get(
         "I2PR_PLAN468_I2PD_BIN",
@@ -262,6 +275,7 @@ data_dir = {json.dumps(str(daemon_data))}
 [transport.ntcp2]
 enabled = true
 qualification_profile = "controlled_loopback"
+pq_hybrid_enabled = {str(hybrid).lower()}
 bind_address = "127.0.0.1"
 listen_port = {tcp}
 [ssu2]
@@ -350,6 +364,8 @@ password = {json.dumps(PASSWORD)}
                     or candidate_summary.get("floodfill") is not True
                     or candidate_summary.get("address_count") != 2):
                     raise RuntimeError("candidate failed static netId/version/caps/address preflight")
+                if arguments.key_agreement:
+                    require_pq4(candidate_summary, hybrid, "i2pr")
 
                 # This first process exists only to create and inspect the
                 # signed local RouterInfo. The qualification process starts
@@ -370,7 +386,7 @@ password = {json.dumps(PASSWORD)}
                     port = reserve(socket.SOCK_STREAM)
                     udp_port = reserve(socket.SOCK_DGRAM)
                     config = work / f"stock-{index}.conf"
-                    stock_config(config, port, udp_port)
+                    stock_config(config, port, udp_port, ntcp2_version=stock_version)
                     log = work / f"stock-{index}.log"
                     with (work / f"stock-{index}.stdout").open("wb") as output:
                         child = subprocess.Popen([str(i2pd), f"--conf={config}", f"--datadir={data}",
@@ -409,6 +425,8 @@ password = {json.dumps(PASSWORD)}
                                            and address["static_key"] and address["i_key"]
                                            for address in stock_summary["addresses"])):
                                 raise RuntimeError("stock owner RouterInfo failed dual-transport floodfill preflight")
+                            if arguments.key_agreement:
+                                require_pq4(stock_summary, True, "stock-i2pd")
                             ident = (base64.b64encode(bytes.fromhex(validated["router_hash_sha256"])).decode()
                                      .replace("+", "-").replace("/", "~").rstrip("="))
                             stock_hash = bytes.fromhex(validated["router_hash_sha256"])
@@ -471,6 +489,7 @@ password = {json.dumps(PASSWORD)}
                         own_udp_port,
                         ssu2_enabled=arguments.stock_ssu2_only,
                         ntcp2_enabled=not arguments.stock_ssu2_only,
+                        ntcp2_version=stock_version,
                     )
                     log = work / f"healthy-{index}.log"
                     child = subprocess.Popen([str(i2pd), f"--conf={config}", f"--datadir={data}",
@@ -757,6 +776,13 @@ password = {json.dumps(PASSWORD)}
                     )
                 )
                 chain_complete = request_dial_complete if arguments.request_driven else stock_product_chain_complete
+                if arguments.key_agreement:
+                    inbound_agreement = require_key_agreement(daemon_text, "inbound", expected_agreement)
+                    outbound_agreement = require_key_agreement(daemon_text, "outbound", expected_agreement)
+                    chain_complete = bool(chain_complete and inbound_agreement and outbound_agreement)
+                    print("plan634_expected_key_agreement=" + expected_agreement)
+                    print("plan634_i2pd_inbound_key_agreement=" + str(inbound_agreement))
+                    print("plan634_i2pd_outbound_key_agreement=" + str(outbound_agreement))
                 print("plan468_reference_pin=635b013a612ff47278ef02acf8580a28e10e26c5")
                 print("plan468_candidate_ri_present=1")
                 print("plan468_candidate_ri_valid=1")

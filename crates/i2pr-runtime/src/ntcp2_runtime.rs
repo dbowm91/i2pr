@@ -2703,9 +2703,16 @@ impl Ntcp2RuntimeService {
         let (stream, permit, family) = inbound.into_parts();
         let peer_key =
             BandwidthPeerKey::from_hash(*handshake.authenticated.peer().router_hash.as_bytes());
+        let key_agreement = handshake.authenticated.key_agreement();
         let (transmit, receive) = handshake.authenticated.into_data_phase();
         let link =
             self.start_authenticated_link(scope, stream, family, id, transmit, receive, peer_key)?;
+        tracing::info!(
+            direction = "inbound",
+            link_generation = id,
+            key_agreement = key_agreement.as_str(),
+            "NTCP2 authenticated key agreement completed"
+        );
         drop(permit);
         Ok(link)
     }
@@ -2724,8 +2731,17 @@ impl Ntcp2RuntimeService {
         let stream = attempt.into_stream();
         let peer_key =
             BandwidthPeerKey::from_hash(*handshake.authenticated.peer().router_hash.as_bytes());
+        let key_agreement = handshake.authenticated.key_agreement();
         let (transmit, receive) = handshake.authenticated.into_data_phase();
-        self.start_authenticated_link(scope, stream, family, id, transmit, receive, peer_key)
+        let link =
+            self.start_authenticated_link(scope, stream, family, id, transmit, receive, peer_key)?;
+        tracing::info!(
+            direction = "outbound",
+            link_generation = id,
+            key_agreement = key_agreement.as_str(),
+            "NTCP2 authenticated key agreement completed"
+        );
+        Ok(link)
     }
 
     /// Returns active-link lease counters.

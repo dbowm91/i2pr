@@ -328,6 +328,11 @@ jobs:
       - name: Test constrained-host lane contracts
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_execution_lane.py'
+      - name: Test controlled NTCP2 hybrid qualification gates
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_ntcp2_key_agreement.py'
+          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_plan468_inventory.py'
 
   msrv:
     name: MSRV (Ubuntu)
