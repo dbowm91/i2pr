@@ -359,8 +359,18 @@ async fn runtime_negotiates_authenticated_version_from_peer_address() {
         for (enabled, local_mtu, peer_mtu, expected) in [
             (true, 1500, 1500, constants::SSU2_VERSION_HYBRID_MLKEM768),
             (true, 1500, 1280, constants::SSU2_VERSION_HYBRID_MLKEM512),
-            (true, spec_floor, 1500, constants::SSU2_VERSION_HYBRID_MLKEM512),
-            (true, 1500, spec_floor, constants::SSU2_VERSION_HYBRID_MLKEM512),
+            (
+                true,
+                spec_floor,
+                1500,
+                constants::SSU2_VERSION_HYBRID_MLKEM512,
+            ),
+            (
+                true,
+                1500,
+                spec_floor,
+                constants::SSU2_VERSION_HYBRID_MLKEM512,
+            ),
             (false, 1500, 1500, constants::SSU2_VERSION),
         ] {
             let a = start_fixture_with_family(
@@ -503,7 +513,8 @@ async fn refused_created_does_not_retain_inbound_admission() {
     let established = dial(&c, &b.keys, b.addr()).await;
     wait_for_active(&b, 1).await;
     assert_eq!(
-        c.service.session_handshake_version(established.link.link_id()),
+        c.service
+            .session_handshake_version(established.link.link_id()),
         Some(constants::SSU2_VERSION)
     );
     a.shutdown_scope().await;

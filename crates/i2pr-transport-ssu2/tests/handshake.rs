@@ -441,7 +441,11 @@ fn sealed_handshake_datagrams_respect_actual_family_mtu() {
                 )
                 .unwrap();
             assert!(write_bytes(&refused).is_empty());
-            assert_eq!(store.len(), 1, "Created budget rejection must retain the token");
+            assert_eq!(
+                store.len(),
+                1,
+                "Created budget rejection must retain the token"
+            );
 
             let mut cfg = responder_config(&world);
             cfg.accept_hybrid = true;

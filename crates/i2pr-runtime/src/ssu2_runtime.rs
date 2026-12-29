@@ -7207,11 +7207,7 @@ impl Ssu2RuntimeService {
         }
     }
 
-    fn release_pending_inbound_accounting(
-        &self,
-        state: &mut ServiceState,
-        entry: &PendingInbound,
-    ) {
+    fn release_pending_inbound_accounting(&self, state: &mut ServiceState, entry: &PendingInbound) {
         let ip = entry.source.ip();
         count_down(&mut state.pending_ip, &ip);
         subnet_down(
@@ -7564,7 +7560,6 @@ impl Ssu2RuntimeService {
                     if collect_confirmed {
                         confirmed.push(bytes.as_bytes().to_vec());
                     }
-
                 }
                 HandshakeAction::ArmDeadline { kind, at_ms } => {
                     if kind != DeadlineKind::Handshake {
