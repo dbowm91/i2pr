@@ -22,7 +22,7 @@ jobs:
       matrix:
         reference: [i2pd, java]
     env:
-      I2PR_PRODUCT_PIN: ad0eb11a399d894740b4c61b5f2ff9caeb617bd6
+      I2PR_PRODUCT_PIN: 71bfed77ca51f68d0c41173b2c8a6e091efc3a1a
       I2PD_PIN: 635b013a612ff47278ef02acf8580a28e10e26c5
       JAVA_PIN: 9134f808337b401e8e53c73734c81fab04280c9d
       OPENSSL_PIN: 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
@@ -39,7 +39,7 @@ jobs:
           git diff --name-only "$I2PR_PRODUCT_PIN" HEAD > "$RUNNER_TEMP/ntcp2-pq-changed-paths.txt"
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/pqc-stock-reference-lanes.yml|scripts/interop/run-contained-stock-pq.sh|scripts/interop/controlled-stock-pq-loopback.py|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/636-contained-stock-reference-lanes.md) ;;
+              .github/workflows/pqc-stock-reference-lanes.yml|scripts/interop/run-contained-stock-pq.sh|scripts/interop/controlled-stock-pq-loopback.py|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|docs/architecture/tooling.md|plans/implementation/ntcp2-transport/636-contained-stock-reference-lanes.md) ;;
               *) echo "product pin drift: $path" >&2; exit 1 ;;
             esac
           done < "$RUNNER_TEMP/ntcp2-pq-changed-paths.txt"

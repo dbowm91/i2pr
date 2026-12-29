@@ -4,7 +4,9 @@
 Plan 634/606 WP4 remains blocked until both official stock implementations
 complete both controlled product roles, classical and hybrid, with authenticated
 I2NP effects and reply correlation. Run the exact Plan 634 product baseline
-`ad0eb11a399d894740b4c61b5f2ff9caeb617bd6` on the isolated stock CI branch.
+`ad0eb11a399d894740b4c61b5f2ff9caeb617bd6`, with the exactly documented
+inventory-only successor `71bfed77ca51f68d0c41173b2c8a6e091efc3a1a` as
+the workflow baseline, on the isolated stock CI branch.
 Do not change product source, packet behavior, peers, defaults, or advertisement.
 
 The owner will run public-network qualification separately. GUARDRAILS.md
