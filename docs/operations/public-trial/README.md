@@ -541,3 +541,49 @@ unchanged and TCP/UDP 17654 free. This is one bounded observation, not full
 router capability and not an advertisement; no separate evidence file or new
 checker was added (the sanitized facts are recorded in
 `plans/closure/network-participation/631-status.md`).
+
+
+## Inbound ECIES rejection tag provenance window on 2026-12-28
+
+One bounded public-trial window (`run-indexer-635`, identity `2ec1012d`,
+unchanged committed trial file, the same uncommitted overlay as windows
+628–634 and the outside-git seed) opened the Plan 589 gate at 23:16:41Z with
+TCP/UDP 17654 forwarded. Five gateway-probe samples were captured, all
+`send_kind=Syn` (`679d246f`, `7f76b940`, `f82a6361`, `5a1e4c1b` on destination
+`a0ce38ce`; `19a3b528` on destination `6e27989e`). Four RouterInfo lookups
+were requested (0 refused, 3 resolved, 1 wait-expired on `5a1e4c1b`), and one
+probe ended `gateway_router_info_missing=1`. Four fresh payloads were composed
+at delivery time (all `form="new-session"`, `fresh=true`), with 0 composition
+refusals and 0 `NoSessionHeadroom` refusals; all four were delivered and
+writer-accepted (`probe_reply_writer_accepted=4`, `probe_reply_writer_refused=0`,
+`probe_reply_writer_unobserved=0`) and all four 180-second reply waits ended
+unproven (`probe_reply_proven=0`, `probe_reply_unproven_deadline=4`, 0 matched,
+1 same-destination SYN-ACK from another stream, 0 unidentified; 0
+other-destination and 0 pre-delivery SYN-ACKs ignored). The gateway oracle
+records `no_inbound_syn_ack`. The `notbob` page was retrieved at 23:19:48Z
+(`http_status=200`, `body_bytes=251660`, `entries=467`, first hop `ntcp2`),
+and `i2p-projekt` reached its deadline at 23:19:41Z with `syn_ack_seen=false`,
+`response_bytes=0` and 0 inbound arrivals. The own-inbound echo returned
+(`echo_inbound_received=1`, `echo_terminal_total=1`), after not returning in
+windows 632–634.
+
+Inbound garlic: 227 dispatch reports (179 authenticated, 48 rejected) plus 17
+queue-full plus 8 discarded before dispatch plus 0 unavailable plus 0 refused
+equals 252 dispatch dispositions; the remaining 1 of `garlic_recovered=253`
+is the own-inbound echo reply absorbed before the dispatch queue
+(`echo_inbound_received=1`). All 48 `ecies_authentication` rejections were
+classified `new-session-candidate` on destination `6e27989e` (other two forms
+0; other 18 classes 0); local leading 8-byte tag provenance was 1
+`pending-reply-accepted` and 47 `unmatched` (the other seven labels 0), and
+the aggregate garlic and probe-reply provenance counts (1 + 47 = 48) match the
+form and class totals. The probe-reply snapshot recorded 227 same-destination
+inbound arrivals and 48 rejections against the active wait. The return-path
+oracle records `inbound-rejected-ecies_authentication` with
+`oracle_positive=false`. Three lease-gateway summaries and twelve per-lease
+rows were recorded. The window recorded 0 panic lines, 0 validation
+rejections, 0 `ERROR` lines and 2 `WARN` lines. Shutdown was clean at
+23:32:55Z with `integration_store_count=431`, identity mtime unchanged,
+committed trial md5 unchanged, overlay md5 unchanged and TCP/UDP 17654 free.
+This is one bounded observation, not full router capability and not an
+advertisement; no separate evidence file or new checker was added (the
+sanitized facts are recorded in `plans/closure/network-participation/632-status.md`).

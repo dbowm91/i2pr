@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex as StdMutex;
 
-use i2pr_client::InboundEciesForm;
+use i2pr_client::{InboundEciesForm, InboundTagProvenance};
 
 use crate::gateway_boundary::{
     GatewayBoundaryOutcome, GatewayBoundarySnapshot, GatewayBoundarySubReason,
@@ -546,6 +546,51 @@ impl GarlicRejectionFormCounts {
     }
 }
 
+/// Fixed-size inbound ECIES authentication-failure provenance counters,
+/// one per local tag-state label.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct GarlicRejectionProvenanceCounts {
+    counts: [u64; 9],
+}
+
+impl GarlicRejectionProvenanceCounts {
+    const fn index(provenance: InboundTagProvenance) -> usize {
+        match provenance {
+            InboundTagProvenance::PendingReplyLive => 0,
+            InboundTagProvenance::PendingReplyExpired => 1,
+            InboundTagProvenance::PendingReplyAccepted => 2,
+            InboundTagProvenance::PendingReplyFailed => 3,
+            InboundTagProvenance::PairedInboundLive => 4,
+            InboundTagProvenance::PairedInboundOpened => 5,
+            InboundTagProvenance::PairedInboundFailed => 6,
+            InboundTagProvenance::PairedInboundEvicted => 7,
+            InboundTagProvenance::Unmatched => 8,
+        }
+    }
+
+    fn add(&mut self, provenance: InboundTagProvenance, amount: u64) {
+        let slot = &mut self.counts[Self::index(provenance)];
+        *slot = slot.saturating_add(amount);
+    }
+
+    /// Adds every counter of another set, saturating.
+    pub(crate) fn add_counts(&mut self, other: &Self) {
+        for (slot, value) in self.counts.iter_mut().zip(other.counts.iter()) {
+            *slot = slot.saturating_add(*value);
+        }
+    }
+
+    /// Returns the count for one provenance label.
+    pub(crate) fn count(&self, provenance: InboundTagProvenance) -> u64 {
+        self.counts[Self::index(provenance)]
+    }
+
+    /// Returns the total across every provenance label.
+    pub(crate) fn total(&self) -> u64 {
+        self.counts.iter().copied().fold(0_u64, u64::saturating_add)
+    }
+}
+
 /// Bounded counters for recovered garlic and its Streaming dispatch.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct GarlicStreamingCounts {
@@ -558,6 +603,7 @@ pub(crate) struct GarlicStreamingCounts {
     pub(crate) garlic_authenticated: u64,
     pub(crate) garlic_rejected_by_class: GarlicRejectionCounts,
     pub(crate) garlic_rejected_by_form: GarlicRejectionFormCounts,
+    pub(crate) garlic_rejected_by_provenance: GarlicRejectionProvenanceCounts,
     pub(crate) payloads_dequeued: u64,
     pub(crate) streaming_packets_accepted: u64,
     pub(crate) streaming_rejected: u64,
@@ -578,6 +624,9 @@ impl GarlicStreamingCounts {
         }
         if let Some(form) = report.garlic_rejection_form {
             self.garlic_rejected_by_form.add(form, 1);
+        }
+        if let Some(provenance) = report.garlic_rejection_provenance {
+            self.garlic_rejected_by_provenance.add(provenance, 1);
         }
         self.payloads_dequeued = self
             .payloads_dequeued
@@ -679,6 +728,36 @@ impl GarlicStreamingCounts {
             self.garlic_rejected_by_form
                 .count(InboundEciesForm::CandidateNewSession),
         );
+        for provenance in InboundTagProvenance::ALL {
+            let name = match provenance {
+                InboundTagProvenance::PendingReplyLive => {
+                    "garlic_rejected_provenance_pending_reply_live"
+                }
+                InboundTagProvenance::PendingReplyExpired => {
+                    "garlic_rejected_provenance_pending_reply_expired"
+                }
+                InboundTagProvenance::PendingReplyAccepted => {
+                    "garlic_rejected_provenance_pending_reply_accepted"
+                }
+                InboundTagProvenance::PendingReplyFailed => {
+                    "garlic_rejected_provenance_pending_reply_failed"
+                }
+                InboundTagProvenance::PairedInboundLive => {
+                    "garlic_rejected_provenance_paired_inbound_live"
+                }
+                InboundTagProvenance::PairedInboundOpened => {
+                    "garlic_rejected_provenance_paired_inbound_opened"
+                }
+                InboundTagProvenance::PairedInboundFailed => {
+                    "garlic_rejected_provenance_paired_inbound_failed"
+                }
+                InboundTagProvenance::PairedInboundEvicted => {
+                    "garlic_rejected_provenance_paired_inbound_evicted"
+                }
+                InboundTagProvenance::Unmatched => "garlic_rejected_provenance_unmatched",
+            };
+            counts.insert(name, self.garlic_rejected_by_provenance.count(provenance));
+        }
         counts
     }
 }
@@ -744,6 +823,7 @@ struct ActiveReplyWait {
     inbound_arrivals: u64,
     rejected: GarlicRejectionCounts,
     rejected_by_form: GarlicRejectionFormCounts,
+    rejected_by_provenance: GarlicRejectionProvenanceCounts,
 }
 
 /// Terminal state of one accepted-probe reply wait.
@@ -780,6 +860,7 @@ pub(crate) struct ProbeReplyCounts {
     pub(crate) probe_reply_same_destination_inbound_rejected: u64,
     pub(crate) probe_reply_rejected_by_class: GarlicRejectionCounts,
     pub(crate) probe_reply_rejected_by_form: GarlicRejectionFormCounts,
+    pub(crate) probe_reply_rejected_by_provenance: GarlicRejectionProvenanceCounts,
     pub(crate) probe_reply_writer_accepted: u64,
     pub(crate) probe_reply_writer_refused: u64,
     pub(crate) probe_reply_writer_unobserved: u64,
@@ -893,6 +974,39 @@ impl ProbeReplyCounts {
             self.probe_reply_rejected_by_form
                 .count(InboundEciesForm::CandidateNewSession),
         );
+        for provenance in InboundTagProvenance::ALL {
+            let name = match provenance {
+                InboundTagProvenance::PendingReplyLive => {
+                    "probe_reply_rejected_provenance_pending_reply_live"
+                }
+                InboundTagProvenance::PendingReplyExpired => {
+                    "probe_reply_rejected_provenance_pending_reply_expired"
+                }
+                InboundTagProvenance::PendingReplyAccepted => {
+                    "probe_reply_rejected_provenance_pending_reply_accepted"
+                }
+                InboundTagProvenance::PendingReplyFailed => {
+                    "probe_reply_rejected_provenance_pending_reply_failed"
+                }
+                InboundTagProvenance::PairedInboundLive => {
+                    "probe_reply_rejected_provenance_paired_inbound_live"
+                }
+                InboundTagProvenance::PairedInboundOpened => {
+                    "probe_reply_rejected_provenance_paired_inbound_opened"
+                }
+                InboundTagProvenance::PairedInboundFailed => {
+                    "probe_reply_rejected_provenance_paired_inbound_failed"
+                }
+                InboundTagProvenance::PairedInboundEvicted => {
+                    "probe_reply_rejected_provenance_paired_inbound_evicted"
+                }
+                InboundTagProvenance::Unmatched => "probe_reply_rejected_provenance_unmatched",
+            };
+            counts.insert(
+                name,
+                self.probe_reply_rejected_by_provenance.count(provenance),
+            );
+        }
         counts.insert("probe_reply_terminal_total", self.terminal_total());
         counts
     }
@@ -1648,6 +1762,9 @@ impl ReturnPathBoundaryCounters {
                 if let Some(form) = report.garlic_rejection_form {
                     wait.rejected_by_form.add(form, 1);
                 }
+                if let Some(provenance) = report.garlic_rejection_provenance {
+                    wait.rejected_by_provenance.add(provenance, 1);
+                }
             }
             let events = report.synack_observed;
             if events > 0 {
@@ -1807,6 +1924,7 @@ impl ReturnPathBoundaryCounters {
             inbound_arrivals: 0,
             rejected: GarlicRejectionCounts::default(),
             rejected_by_form: GarlicRejectionFormCounts::default(),
+            rejected_by_provenance: GarlicRejectionProvenanceCounts::default(),
         });
         Some(ReplyWaitBaseline { prefix, wait_id })
     }
@@ -1892,6 +2010,12 @@ impl ReturnPathBoundaryCounters {
                     .probe_reply
                     .probe_reply_rejected_by_form
                     .add_counts(&wait.rejected_by_form);
+            }
+            if wait.rejected_by_provenance.total() > 0 {
+                state
+                    .probe_reply
+                    .probe_reply_rejected_by_provenance
+                    .add_counts(&wait.rejected_by_provenance);
             }
         }
         match terminal {
@@ -1999,6 +2123,33 @@ impl ReturnPathBoundaryCounters {
             garlic_rejected_form_candidate_new_session = garlic
                 .garlic_rejected_by_form
                 .count(InboundEciesForm::CandidateNewSession),
+            garlic_rejected_provenance_pending_reply_live = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyLive),
+            garlic_rejected_provenance_pending_reply_expired = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyExpired),
+            garlic_rejected_provenance_pending_reply_accepted = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyAccepted),
+            garlic_rejected_provenance_pending_reply_failed = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyFailed),
+            garlic_rejected_provenance_paired_inbound_live = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundLive),
+            garlic_rejected_provenance_paired_inbound_opened = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundOpened),
+            garlic_rejected_provenance_paired_inbound_failed = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundFailed),
+            garlic_rejected_provenance_paired_inbound_evicted = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundEvicted),
+            garlic_rejected_provenance_unmatched = garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::Unmatched),
             payloads_dequeued = garlic.payloads_dequeued,
             streaming_packets_accepted = garlic.streaming_packets_accepted,
             streaming_rejected = garlic.streaming_rejected,
@@ -2044,6 +2195,33 @@ impl ReturnPathBoundaryCounters {
             probe_reply_rejected_form_candidate_new_session = probe
                 .probe_reply_rejected_by_form
                 .count(InboundEciesForm::CandidateNewSession),
+            probe_reply_rejected_provenance_pending_reply_live = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyLive),
+            probe_reply_rejected_provenance_pending_reply_expired = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyExpired),
+            probe_reply_rejected_provenance_pending_reply_accepted = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyAccepted),
+            probe_reply_rejected_provenance_pending_reply_failed = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyFailed),
+            probe_reply_rejected_provenance_paired_inbound_live = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundLive),
+            probe_reply_rejected_provenance_paired_inbound_opened = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundOpened),
+            probe_reply_rejected_provenance_paired_inbound_failed = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundFailed),
+            probe_reply_rejected_provenance_paired_inbound_evicted = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PairedInboundEvicted),
+            probe_reply_rejected_provenance_unmatched = probe
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::Unmatched),
             probe_reply_writer_accepted = probe.probe_reply_writer_accepted,
             probe_reply_writer_refused = probe.probe_reply_writer_refused,
             probe_reply_writer_unobserved = probe.probe_reply_writer_unobserved,
@@ -2417,6 +2595,7 @@ mod tests {
                 garlic_authenticated: false,
                 garlic_rejection: Some(*rejection),
                 garlic_rejection_form: None,
+                garlic_rejection_provenance: None,
                 payloads_dequeued: 0,
                 streaming_packets_accepted: 0,
                 synack_observed: 0,
@@ -2453,6 +2632,7 @@ mod tests {
             garlic_authenticated: true,
             garlic_rejection: None,
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 2,
             streaming_packets_accepted: 2,
             streaming_rejected: 1,
@@ -2501,6 +2681,7 @@ mod tests {
             garlic_authenticated: true,
             garlic_rejection: None,
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2576,6 +2757,7 @@ mod tests {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2619,6 +2801,7 @@ mod tests {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
             garlic_rejection_form: Some(InboundEciesForm::ExistingSession),
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2658,6 +2841,7 @@ mod tests {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::SessionTag),
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -2718,6 +2902,211 @@ mod tests {
         assert_eq!(
             garlic_fields["garlic_rejected_form_candidate_new_session"],
             0
+        );
+    }
+
+    #[test]
+    fn garlic_and_probe_reply_rejection_provenance_accumulates() {
+        let counters = ReturnPathBoundaryCounters::new();
+        let prefix = destination_prefix(0x41);
+        counters.note_probe_delivery_accepted(false);
+        let baseline = counters
+            .begin_probe_reply_wait_with_probe(prefix, Some(7))
+            .expect("probe wait");
+        let rejected = RouterInboundDispatchReport {
+            garlic_authenticated: false,
+            garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
+            garlic_rejection_form: Some(InboundEciesForm::CandidateNewSession),
+            garlic_rejection_provenance: Some(InboundTagProvenance::PendingReplyAccepted),
+            payloads_dequeued: 0,
+            streaming_packets_accepted: 0,
+            streaming_rejected: 0,
+            synack_observed: 0,
+            synack_accepted: 0,
+            datagrams_accepted: 0,
+        };
+        counters.note_garlic_dispatch_report(prefix, &rejected);
+        let during = counters.snapshot();
+        assert_eq!(
+            during
+                .garlic
+                .garlic_rejected_by_class
+                .count(GarlicRejectionClass::EciesAuthentication),
+            1
+        );
+        assert_eq!(
+            during
+                .garlic
+                .garlic_rejected_by_form
+                .count(InboundEciesForm::CandidateNewSession),
+            1
+        );
+        assert_eq!(during.garlic.garlic_rejected_by_form.total(), 1);
+        assert_eq!(
+            during
+                .garlic
+                .garlic_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyAccepted),
+            1
+        );
+        assert_eq!(during.garlic.garlic_rejected_by_provenance.total(), 1);
+        assert_eq!(during.garlic.garlic_rejected_total(), 1);
+        assert_eq!(during.garlic.garlic_dispatch_reports, 1);
+        assert_eq!(during.garlic.garlic_authenticated, 0);
+        assert_eq!(during.garlic.garlic_recovered, 0);
+        assert_eq!(during.destinations[0].inbound_arrivals, 1);
+        assert_eq!(during.probe_reply.probe_reply_rejected_by_form.total(), 0);
+        assert_eq!(
+            during
+                .probe_reply
+                .probe_reply_rejected_by_provenance
+                .total(),
+            0
+        );
+
+        counters.finish_probe_reply_wait(&baseline, ProbeReplyTerminal::Deadline);
+        let after = counters.snapshot();
+        assert_eq!(
+            after
+                .probe_reply
+                .probe_reply_rejected_by_class
+                .count(GarlicRejectionClass::EciesAuthentication),
+            1
+        );
+        assert_eq!(
+            after
+                .probe_reply
+                .probe_reply_rejected_by_form
+                .count(InboundEciesForm::CandidateNewSession),
+            1
+        );
+        assert_eq!(after.probe_reply.probe_reply_rejected_by_form.total(), 1);
+        assert_eq!(
+            after
+                .probe_reply
+                .probe_reply_rejected_by_provenance
+                .count(InboundTagProvenance::PendingReplyAccepted),
+            1
+        );
+        assert_eq!(
+            after.probe_reply.probe_reply_rejected_by_provenance.total(),
+            1
+        );
+        assert_eq!(
+            after
+                .probe_reply
+                .probe_reply_same_destination_inbound_rejected,
+            1
+        );
+        assert_eq!(
+            after
+                .probe_reply
+                .probe_reply_same_destination_inbound_arrivals,
+            1
+        );
+        assert_eq!(
+            after.garlic.garlic_rejected_by_provenance.total(),
+            after.garlic.garlic_rejected_by_form.total()
+        );
+        assert_eq!(
+            after.probe_reply.probe_reply_rejected_by_provenance.total(),
+            after.probe_reply.probe_reply_rejected_by_form.total()
+        );
+        assert_eq!(
+            after.probe_reply.terminal_total(),
+            after.probe_reply.accepted_total()
+        );
+        let gateway = snapshot_with_gateway_accepted();
+        assert_eq!(
+            classify_return_path_boundary(&after, &gateway),
+            ReturnPathBoundaryOutcome::InboundRejected(GarlicRejectionClass::EciesAuthentication)
+        );
+
+        let garlic_fields = after.garlic.counts_by_field();
+        let garlic_expected = [
+            ("garlic_rejected_provenance_pending_reply_live", 0_u64),
+            ("garlic_rejected_provenance_pending_reply_expired", 0),
+            ("garlic_rejected_provenance_pending_reply_accepted", 1),
+            ("garlic_rejected_provenance_pending_reply_failed", 0),
+            ("garlic_rejected_provenance_paired_inbound_live", 0),
+            ("garlic_rejected_provenance_paired_inbound_opened", 0),
+            ("garlic_rejected_provenance_paired_inbound_failed", 0),
+            ("garlic_rejected_provenance_paired_inbound_evicted", 0),
+            ("garlic_rejected_provenance_unmatched", 0),
+        ];
+        for (name, expected) in garlic_expected {
+            assert_eq!(
+                garlic_fields.get(name),
+                Some(&expected),
+                "missing or wrong {name}"
+            );
+        }
+        let probe_fields = after.probe_reply.counts_by_field();
+        let probe_expected = [
+            ("probe_reply_rejected_provenance_pending_reply_live", 0_u64),
+            ("probe_reply_rejected_provenance_pending_reply_expired", 0),
+            ("probe_reply_rejected_provenance_pending_reply_accepted", 1),
+            ("probe_reply_rejected_provenance_pending_reply_failed", 0),
+            ("probe_reply_rejected_provenance_paired_inbound_live", 0),
+            ("probe_reply_rejected_provenance_paired_inbound_opened", 0),
+            ("probe_reply_rejected_provenance_paired_inbound_failed", 0),
+            ("probe_reply_rejected_provenance_paired_inbound_evicted", 0),
+            ("probe_reply_rejected_provenance_unmatched", 0),
+        ];
+        for (name, expected) in probe_expected {
+            assert_eq!(
+                probe_fields.get(name),
+                Some(&expected),
+                "missing or wrong {name}"
+            );
+        }
+
+        let provenance_none = RouterInboundDispatchReport {
+            garlic_authenticated: false,
+            garlic_rejection: Some(RouterGarlicRejection::SessionTag),
+            garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
+            payloads_dequeued: 0,
+            streaming_packets_accepted: 0,
+            streaming_rejected: 0,
+            synack_observed: 0,
+            synack_accepted: 0,
+            datagrams_accepted: 0,
+        };
+        counters.note_garlic_dispatch_report(destination_prefix(0x42), &provenance_none);
+        let unchanged = counters.snapshot();
+        assert_eq!(
+            unchanged.garlic.garlic_rejected_by_provenance,
+            after.garlic.garlic_rejected_by_provenance
+        );
+        assert_eq!(
+            unchanged.probe_reply.probe_reply_rejected_by_provenance,
+            after.probe_reply.probe_reply_rejected_by_provenance
+        );
+        assert_eq!(unchanged.garlic.garlic_rejected_by_provenance.total(), 1);
+        assert_eq!(unchanged.garlic.garlic_rejected_by_form.total(), 1);
+        assert_eq!(
+            unchanged.garlic.garlic_rejected_by_provenance.total(),
+            unchanged.garlic.garlic_rejected_by_form.total()
+        );
+        assert_eq!(
+            unchanged
+                .garlic
+                .garlic_rejected_by_class
+                .count(GarlicRejectionClass::SessionTag),
+            1
+        );
+        assert_eq!(
+            unchanged
+                .garlic
+                .garlic_rejected_by_class
+                .count(GarlicRejectionClass::EciesAuthentication),
+            1
+        );
+        assert_eq!(unchanged.garlic.garlic_rejected_total(), 2);
+        assert_eq!(
+            classify_return_path_boundary(&unchanged, &gateway),
+            ReturnPathBoundaryOutcome::InboundRejected(GarlicRejectionClass::EciesAuthentication)
         );
     }
 
@@ -2990,6 +3379,7 @@ mod tests {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::SessionTag),
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,
@@ -3219,6 +3609,7 @@ mod tests {
             garlic_authenticated: false,
             garlic_rejection: Some(RouterGarlicRejection::EciesAuthentication),
             garlic_rejection_form: None,
+            garlic_rejection_provenance: None,
             payloads_dequeued: 0,
             streaming_packets_accepted: 0,
             streaming_rejected: 0,

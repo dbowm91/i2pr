@@ -62,6 +62,10 @@ pub const DEFAULT_SESSION_IDLE_SECONDS: u32 = 600;
 /// leave its pending slot occupied forever.
 pub const PENDING_HANDSHAKE_TIMEOUT_SECONDS: u32 = 15;
 
+/// Hard ceiling on removed inbound tag provenance entries kept in
+/// process memory.
+const MAX_INBOUND_TAG_PROVENANCE_ENTRIES: usize = 512;
+
 /// Configuration for [`EciesSessionManager`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EciesSessionConfig {
@@ -221,6 +225,122 @@ impl RemoteStaticKey {
     }
 }
 
+/// Local tag-state provenance of the leading tag value on an inbound
+/// ECIES authentication failure.
+///
+/// Labels describe only which local tag state matched or removed the
+/// value. They do not assert remote cause, authenticity, or that an
+/// unmatched value was never issued.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InboundTagProvenance {
+    /// The tag is live in a pending New Session Reply window.
+    PendingReplyLive,
+    /// The tag was removed when its pending handshake expired.
+    PendingReplyExpired,
+    /// The tag was removed when its pending reply was accepted.
+    PendingReplyAccepted,
+    /// The tag was removed when its pending reply failed after removal.
+    PendingReplyFailed,
+    /// The tag is live in a paired inbound session window.
+    PairedInboundLive,
+    /// The tag was consumed by an accepted Existing Session open.
+    PairedInboundOpened,
+    /// The tag was consumed by an Existing Session open that failed.
+    PairedInboundFailed,
+    /// The tag was removed from a paired inbound window by trim,
+    /// idle expiry, or session replacement.
+    PairedInboundEvicted,
+    /// The tag was neither live nor among the most recent removals.
+    Unmatched,
+}
+
+impl InboundTagProvenance {
+    /// Every provenance label in fixed order.
+    pub const ALL: [Self; 9] = [
+        Self::PendingReplyLive,
+        Self::PendingReplyExpired,
+        Self::PendingReplyAccepted,
+        Self::PendingReplyFailed,
+        Self::PairedInboundLive,
+        Self::PairedInboundOpened,
+        Self::PairedInboundFailed,
+        Self::PairedInboundEvicted,
+        Self::Unmatched,
+    ];
+
+    /// Returns the stable sanitized label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PendingReplyLive => "pending-reply-live",
+            Self::PendingReplyExpired => "pending-reply-expired",
+            Self::PendingReplyAccepted => "pending-reply-accepted",
+            Self::PendingReplyFailed => "pending-reply-failed",
+            Self::PairedInboundLive => "paired-inbound-live",
+            Self::PairedInboundOpened => "paired-inbound-opened",
+            Self::PairedInboundFailed => "paired-inbound-failed",
+            Self::PairedInboundEvicted => "paired-inbound-evicted",
+            Self::Unmatched => "unmatched",
+        }
+    }
+
+    /// Returns the fixed array index for this label.
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::PendingReplyLive => 0,
+            Self::PendingReplyExpired => 1,
+            Self::PendingReplyAccepted => 2,
+            Self::PendingReplyFailed => 3,
+            Self::PairedInboundLive => 4,
+            Self::PairedInboundOpened => 5,
+            Self::PairedInboundFailed => 6,
+            Self::PairedInboundEvicted => 7,
+            Self::Unmatched => 8,
+        }
+    }
+}
+
+/// One removed inbound tag and the local state that removed it.
+#[derive(Clone, Copy, Debug)]
+struct InboundTagProvenanceEntry {
+    tag: [u8; SESSION_TAG_LENGTH],
+    provenance: InboundTagProvenance,
+}
+
+/// Bounded in-memory history of removed inbound tags.
+#[derive(Debug)]
+struct InboundTagProvenanceHistory {
+    entries: VecDeque<InboundTagProvenanceEntry>,
+    capacity: usize,
+}
+
+impl InboundTagProvenanceHistory {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    fn record(&mut self, tag: [u8; SESSION_TAG_LENGTH], provenance: InboundTagProvenance) {
+        if self.capacity == 0 {
+            return;
+        }
+        while self.entries.len() >= self.capacity {
+            let _ = self.entries.pop_front();
+        }
+        self.entries
+            .push_back(InboundTagProvenanceEntry { tag, provenance });
+    }
+
+    fn lookup(&self, tag: &[u8; SESSION_TAG_LENGTH]) -> Option<InboundTagProvenance> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.tag == *tag)
+            .map(|entry| entry.provenance)
+    }
+}
+
 /// Bounded inbound tag window over one tag set: a fixed look-ahead
 /// of pre-derived tags with remove-on-hit replay rejection.
 #[derive(Debug)]
@@ -269,12 +389,21 @@ impl InboundTagWindow {
     /// then every key below the oldest still-retained tag is dropped.
     /// A tag whose key was already trimmed can no longer be presented
     /// by the window; direct primitive opens fail with a typed error.
-    fn trim_after_open(&mut self, index: u32) {
+    fn trim_after_open(&mut self, index: u32) -> Vec<[u8; SESSION_TAG_LENGTH]> {
         self.highest_opened = self.highest_opened.max(index);
         let watermark = self.highest_opened.saturating_sub(INBOUND_TAG_TRIM_BEHIND);
+        let mut dropped = Vec::new();
         if watermark > 0 {
-            self.entries
-                .retain(|_, entry_index| *entry_index >= watermark);
+            let stale: Vec<[u8; SESSION_TAG_LENGTH]> = self
+                .entries
+                .iter()
+                .filter_map(|(tag, entry_index)| (*entry_index < watermark).then_some(*tag))
+                .collect();
+            for tag in stale {
+                if self.entries.remove(&tag).is_some() {
+                    dropped.push(tag);
+                }
+            }
         }
         let trim_below = self
             .entries
@@ -283,6 +412,11 @@ impl InboundTagWindow {
             .copied()
             .unwrap_or_else(|| self.tag_set.issued_entries());
         self.tag_set.trim_keys_below(trim_below);
+        dropped
+    }
+
+    fn tags(&self) -> impl Iterator<Item = [u8; SESSION_TAG_LENGTH]> + '_ {
+        self.entries.keys().copied()
     }
 }
 
@@ -364,6 +498,8 @@ pub struct EciesSessionManager {
     /// is not retried as type 4. Local destinations publish both,
     /// so the default is true.
     type4_fallback: bool,
+    /// Bounded in-memory history of removed inbound tags.
+    inbound_tag_provenance_history: InboundTagProvenanceHistory,
 }
 
 impl EciesSessionManager {
@@ -378,6 +514,9 @@ impl EciesSessionManager {
             seen_new_session_ephemerals: VecDeque::new(),
             hybrid_remotes: BTreeSet::new(),
             type4_fallback: true,
+            inbound_tag_provenance_history: InboundTagProvenanceHistory::new(
+                MAX_INBOUND_TAG_PROVENANCE_ENTRIES,
+            ),
         }
     }
 
@@ -420,6 +559,49 @@ impl EciesSessionManager {
     /// Returns the number of provisional inbound responders.
     pub fn provisional_responder_count(&self) -> usize {
         self.provisional_responders.len()
+    }
+
+    /// Returns the local tag-state provenance of a leading tag value.
+    ///
+    /// This read-only query checks live pending-reply membership first,
+    /// then live paired inbound windows, then the bounded removal
+    /// history newest-first, then reports unmatched.
+    pub(crate) fn inbound_tag_provenance(
+        &self,
+        tag: &[u8; SESSION_TAG_LENGTH],
+    ) -> InboundTagProvenance {
+        if self.pending_reply_tags.contains_key(tag) {
+            return InboundTagProvenance::PendingReplyLive;
+        }
+        if self
+            .sessions
+            .values()
+            .any(|session| session.inbound.contains(tag))
+        {
+            return InboundTagProvenance::PairedInboundLive;
+        }
+        self.inbound_tag_provenance_history
+            .lookup(tag)
+            .unwrap_or(InboundTagProvenance::Unmatched)
+    }
+
+    fn record_removed_inbound_tag(
+        &mut self,
+        tag: [u8; SESSION_TAG_LENGTH],
+        provenance: InboundTagProvenance,
+    ) {
+        self.inbound_tag_provenance_history.record(tag, provenance);
+    }
+
+    fn evict_replaced_paired_session(&mut self, remote_key: RemoteStaticKey) {
+        let tags: Vec<[u8; SESSION_TAG_LENGTH]> = self
+            .sessions
+            .get(&remote_key)
+            .map(|session| session.inbound.tags().collect())
+            .unwrap_or_default();
+        for tag in tags {
+            self.record_removed_inbound_tag(tag, InboundTagProvenance::PairedInboundEvicted);
+        }
     }
 
     /// Reports the destination-scoped outbound form the manager
@@ -523,14 +705,21 @@ impl EciesSessionManager {
             });
         }
         let remote_key = RemoteStaticKey::from_public(remote_static_public);
+        let mut expired_tags: Option<Vec<[u8; SESSION_TAG_LENGTH]>> = None;
         if let Some(session) = self.sessions.get_mut(&remote_key) {
             if now_seconds.saturating_sub(session.last_used_seconds) <= self.config.idle_seconds {
                 session.last_used_seconds = now_seconds;
                 let message = seal_existing_session(&mut session.outbound, payload)?;
                 return Ok(EciesOutboundMessage::Existing(message));
             }
+            expired_tags = Some(session.inbound.tags().collect());
+        }
+        if let Some(tags) = expired_tags {
             // The paired session expired; drop it and re-initiate.
             self.sessions.remove(&remote_key);
+            for tag in tags {
+                self.record_removed_inbound_tag(tag, InboundTagProvenance::PairedInboundEvicted);
+            }
         }
 
         if self.pending_handshake_count() >= self.config.max_pending_handshakes as usize {
@@ -721,6 +910,7 @@ impl EciesSessionManager {
             ResponderState::Hybrid(responder) => {
                 let hybrid =
                     seal_new_session_reply_hybrid(&responder, local_static_secret, payload, rng)?;
+                self.evict_replaced_paired_session(remote_key);
                 self.sessions.insert(
                     remote_key,
                     PairedSession {
@@ -742,6 +932,7 @@ impl EciesSessionManager {
             sealed.inbound_tag_set,
             self.config.max_tag_look_ahead as usize,
         )?;
+        self.evict_replaced_paired_session(remote_key);
         self.sessions.insert(
             remote_key,
             PairedSession {
@@ -777,39 +968,62 @@ impl EciesSessionManager {
         let pending = self.pending_initiated[slot]
             .take()
             .ok_or(EciesSessionError::NoPendingHandshake)?;
-        self.pending_reply_tags.retain(|_, index| *index != slot);
+        let mut removed_pending_tags = Vec::new();
+        self.pending_reply_tags.retain(|tag, index| {
+            let keep = *index != slot;
+            if !keep {
+                removed_pending_tags.push(*tag);
+            }
+            keep
+        });
         let remote_static_public = *pending.sender.bob_static_public();
-        let PendingSender::Classical(sender) = pending.sender else {
-            return Err(EciesSessionError::Protocol(
-                "hybrid handshake cannot open a classical New Session Reply",
-            ));
+        let result = (|| -> Result<
+            (AcceptedNewSessionReply, RemoteStaticKey, PairedSession),
+            EciesSessionError,
+        > {
+            let PendingSender::Classical(sender) = pending.sender else {
+                return Err(EciesSessionError::Protocol(
+                    "hybrid handshake cannot open a classical New Session Reply",
+                ));
+            };
+            let opened = open_new_session_reply(&sender, local_static_secret, reply)?;
+            let remote_key = RemoteStaticKey::from_public(&remote_static_public);
+            if self.sessions.len() >= self.config.max_peers as usize
+                && !self.sessions.contains_key(&remote_key)
+            {
+                return Err(EciesSessionError::PeerCapacity {
+                    maximum: self.config.max_peers,
+                });
+            }
+            let inbound = InboundTagWindow::new(
+                opened.inbound_tag_set,
+                self.config.max_tag_look_ahead as usize,
+            )?;
+            Ok((
+                AcceptedNewSessionReply {
+                    payload: opened.payload,
+                    remote_static_public,
+                },
+                remote_key,
+                PairedSession {
+                    outbound: opened.outbound_tag_set,
+                    inbound,
+                    last_used_seconds: now_seconds,
+                },
+            ))
+        })();
+        let provenance = if result.is_ok() {
+            InboundTagProvenance::PendingReplyAccepted
+        } else {
+            InboundTagProvenance::PendingReplyFailed
         };
-        let opened = open_new_session_reply(&sender, local_static_secret, reply)?;
-        if self.sessions.len() >= self.config.max_peers as usize
-            && !self
-                .sessions
-                .contains_key(&RemoteStaticKey::from_public(&remote_static_public))
-        {
-            return Err(EciesSessionError::PeerCapacity {
-                maximum: self.config.max_peers,
-            });
+        for tag in &removed_pending_tags {
+            self.record_removed_inbound_tag(*tag, provenance);
         }
-        let inbound = InboundTagWindow::new(
-            opened.inbound_tag_set,
-            self.config.max_tag_look_ahead as usize,
-        )?;
-        self.sessions.insert(
-            RemoteStaticKey::from_public(&remote_static_public),
-            PairedSession {
-                outbound: opened.outbound_tag_set,
-                inbound,
-                last_used_seconds: now_seconds,
-            },
-        );
-        Ok(AcceptedNewSessionReply {
-            payload: opened.payload,
-            remote_static_public,
-        })
+        let (accepted, remote_key, paired) = result?;
+        self.evict_replaced_paired_session(remote_key);
+        self.sessions.insert(remote_key, paired);
+        Ok(accepted)
     }
 
     /// Opens a hybrid New Session and retains the encapsulation key
@@ -926,39 +1140,62 @@ impl EciesSessionManager {
         let pending = self.pending_initiated[slot]
             .take()
             .ok_or(EciesSessionError::NoPendingHandshake)?;
-        self.pending_reply_tags.retain(|_, index| *index != slot);
+        let mut removed_pending_tags = Vec::new();
+        self.pending_reply_tags.retain(|tag, index| {
+            let keep = *index != slot;
+            if !keep {
+                removed_pending_tags.push(*tag);
+            }
+            keep
+        });
         let remote_static_public = *pending.sender.bob_static_public();
-        let PendingSender::Hybrid(sender) = pending.sender else {
-            return Err(EciesSessionError::Protocol(
-                "classical handshake cannot open a hybrid New Session Reply",
-            ));
+        let result = (|| -> Result<
+            (AcceptedNewSessionReply, RemoteStaticKey, PairedSession),
+            EciesSessionError,
+        > {
+            let PendingSender::Hybrid(sender) = pending.sender else {
+                return Err(EciesSessionError::Protocol(
+                    "classical handshake cannot open a hybrid New Session Reply",
+                ));
+            };
+            let opened = open_new_session_reply_hybrid(&sender, local_static_secret, reply)?;
+            let remote_key = RemoteStaticKey::from_public(&remote_static_public);
+            if self.sessions.len() >= self.config.max_peers as usize
+                && !self.sessions.contains_key(&remote_key)
+            {
+                return Err(EciesSessionError::PeerCapacity {
+                    maximum: self.config.max_peers,
+                });
+            }
+            let inbound = InboundTagWindow::new(
+                opened.inbound_tag_set,
+                self.config.max_tag_look_ahead as usize,
+            )?;
+            Ok((
+                AcceptedNewSessionReply {
+                    payload: opened.payload,
+                    remote_static_public,
+                },
+                remote_key,
+                PairedSession {
+                    outbound: opened.outbound_tag_set,
+                    inbound,
+                    last_used_seconds: now_seconds,
+                },
+            ))
+        })();
+        let provenance = if result.is_ok() {
+            InboundTagProvenance::PendingReplyAccepted
+        } else {
+            InboundTagProvenance::PendingReplyFailed
         };
-        let opened = open_new_session_reply_hybrid(&sender, local_static_secret, reply)?;
-        if self.sessions.len() >= self.config.max_peers as usize
-            && !self
-                .sessions
-                .contains_key(&RemoteStaticKey::from_public(&remote_static_public))
-        {
-            return Err(EciesSessionError::PeerCapacity {
-                maximum: self.config.max_peers,
-            });
+        for tag in &removed_pending_tags {
+            self.record_removed_inbound_tag(*tag, provenance);
         }
-        let inbound = InboundTagWindow::new(
-            opened.inbound_tag_set,
-            self.config.max_tag_look_ahead as usize,
-        )?;
-        self.sessions.insert(
-            RemoteStaticKey::from_public(&remote_static_public),
-            PairedSession {
-                outbound: opened.outbound_tag_set,
-                inbound,
-                last_used_seconds: now_seconds,
-            },
-        );
-        Ok(AcceptedNewSessionReply {
-            payload: opened.payload,
-            remote_static_public,
-        })
+        let (accepted, remote_key, paired) = result?;
+        self.evict_replaced_paired_session(remote_key);
+        self.sessions.insert(remote_key, paired);
+        Ok(accepted)
     }
 
     /// Decrypts an inbound Existing Session message against the
@@ -967,18 +1204,32 @@ impl EciesSessionManager {
         &mut self,
         message: &ExistingSessionMessage,
     ) -> Result<AcceptedExistingSession, EciesSessionError> {
+        let mut matched = None;
         for (remote_key, session) in self.sessions.iter_mut() {
             if let Some(index) = session.inbound.consume(&message.tag) {
                 let opened = open_existing_session(&mut session.inbound.tag_set, index, message);
-                session.inbound.trim_after_open(index);
-                let payload = opened?;
-                return Ok(AcceptedExistingSession {
-                    payload,
-                    remote_static_public: *remote_key.public(),
-                });
+                let dropped_tags = session.inbound.trim_after_open(index);
+                matched = Some((*remote_key, opened, dropped_tags));
+                break;
             }
         }
-        Err(EciesSessionError::UnknownSessionTag)
+        let Some((remote_key, opened, dropped_tags)) = matched else {
+            return Err(EciesSessionError::UnknownSessionTag);
+        };
+        let provenance = if opened.is_ok() {
+            InboundTagProvenance::PairedInboundOpened
+        } else {
+            InboundTagProvenance::PairedInboundFailed
+        };
+        self.record_removed_inbound_tag(message.tag, provenance);
+        for tag in dropped_tags {
+            self.record_removed_inbound_tag(tag, InboundTagProvenance::PairedInboundEvicted);
+        }
+        let payload = opened?;
+        Ok(AcceptedExistingSession {
+            payload,
+            remote_static_public: *remote_key.public(),
+        })
     }
 
     /// Drops pending outbound handshakes whose establish window
@@ -1011,8 +1262,17 @@ impl EciesSessionManager {
         }
         if dropped > 0 {
             let live: Vec<bool> = self.pending_initiated.iter().map(Option::is_some).collect();
-            self.pending_reply_tags
-                .retain(|_, index| live.get(*index).copied().unwrap_or(false));
+            let mut expired_tags = Vec::new();
+            self.pending_reply_tags.retain(|tag, index| {
+                let keep = live.get(*index).copied().unwrap_or(false);
+                if !keep {
+                    expired_tags.push(*tag);
+                }
+                keep
+            });
+            for tag in expired_tags {
+                self.record_removed_inbound_tag(tag, InboundTagProvenance::PendingReplyExpired);
+            }
         }
         dropped
     }
@@ -1022,13 +1282,18 @@ impl EciesSessionManager {
     pub fn advance_time(&mut self, now_seconds: u32) -> EciesAdvanceReport {
         let idle = self.config.idle_seconds;
         let mut expired = 0_usize;
+        let mut evicted_tags = Vec::new();
         self.sessions.retain(|_, session| {
             let alive = now_seconds.saturating_sub(session.last_used_seconds) <= idle;
             if !alive {
                 expired = expired.saturating_add(1);
+                evicted_tags.extend(session.inbound.tags());
             }
             alive
         });
+        for tag in evicted_tags {
+            self.record_removed_inbound_tag(tag, InboundTagProvenance::PairedInboundEvicted);
+        }
         let dropped_pending = self.expire_pending_handshakes(now_seconds);
         let before_provisional = self.provisional_responders.len();
         self.provisional_responders.retain(|_, provisional| {
@@ -1301,4 +1566,474 @@ pub enum EciesPayloadError {
         /// Accepted maximum.
         maximum: usize,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::DestinationIdentity;
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
+
+    fn corrupt_last_byte(mut bytes: Vec<u8>) -> Vec<u8> {
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x01;
+        bytes
+    }
+
+    fn initiate_new_session(
+        alice_session: &mut EciesSessionManager,
+        alice: &DestinationIdentity,
+        bob: &DestinationIdentity,
+        now_seconds: u32,
+        rng: &mut ChaCha8Rng,
+    ) -> i2pr_crypto::BoundNewSessionMessage {
+        let outbound = alice_session
+            .encrypt_to_remote(
+                alice.id(),
+                alice.static_secret_bytes(),
+                &[0x22; 32],
+                &bob.static_public_bytes(),
+                &[0x55; 16],
+                now_seconds,
+                rng,
+            )
+            .expect("initiate bound new session");
+        match outbound {
+            EciesOutboundMessage::NewSession { message } => message,
+            other => panic!("expected bound new session, got {}", other.form_name()),
+        }
+    }
+
+    fn paired_managers(
+        seed: u64,
+        now_seconds: u32,
+    ) -> (
+        DestinationIdentity,
+        DestinationIdentity,
+        EciesSessionManager,
+        EciesSessionManager,
+        ChaCha8Rng,
+    ) {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let alice = DestinationIdentity::generate(&mut rng).expect("alice identity");
+        let bob = DestinationIdentity::generate(&mut rng).expect("bob identity");
+        let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+        let message = initiate_new_session(&mut alice_session, &alice, &bob, now_seconds, &mut rng);
+        bob_session
+            .accept_new_session(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &bob.static_public_bytes(),
+                &message,
+                now_seconds,
+            )
+            .expect("bob accepts new session");
+        let reply = bob_session
+            .seal_new_session_reply_for(
+                bob.id(),
+                bob.static_secret_bytes(),
+                &alice.static_public_bytes(),
+                &[0x66; 16],
+                now_seconds,
+                &mut rng,
+            )
+            .expect("bob seals reply");
+        alice_session
+            .accept_new_session_reply(
+                alice.id(),
+                alice.static_secret_bytes(),
+                reply.message.as_ref().expect("classical reply"),
+                now_seconds,
+            )
+            .expect("alice accepts reply");
+        (alice, bob, alice_session, bob_session, rng)
+    }
+
+    fn existing_from_alice(
+        alice: &DestinationIdentity,
+        bob: &DestinationIdentity,
+        alice_session: &mut EciesSessionManager,
+        now_seconds: u32,
+        rng: &mut ChaCha8Rng,
+        payload: &[u8],
+    ) -> ExistingSessionMessage {
+        let outbound = alice_session
+            .encrypt_to_remote(
+                alice.id(),
+                alice.static_secret_bytes(),
+                &[0x22; 32],
+                &bob.static_public_bytes(),
+                payload,
+                now_seconds,
+                rng,
+            )
+            .expect("seal existing session");
+        match outbound {
+            EciesOutboundMessage::Existing(message) => message,
+            other => panic!("expected existing session, got {}", other.form_name()),
+        }
+    }
+
+    #[test]
+    fn inbound_tag_provenance_history_is_bounded() {
+        assert_eq!(MAX_INBOUND_TAG_PROVENANCE_ENTRIES, 512);
+        assert_eq!(InboundTagProvenance::ALL.len(), 9);
+        assert_eq!(
+            InboundTagProvenance::ALL.map(InboundTagProvenance::label),
+            [
+                "pending-reply-live",
+                "pending-reply-expired",
+                "pending-reply-accepted",
+                "pending-reply-failed",
+                "paired-inbound-live",
+                "paired-inbound-opened",
+                "paired-inbound-failed",
+                "paired-inbound-evicted",
+                "unmatched",
+            ]
+        );
+
+        let tag_a = [0x11; SESSION_TAG_LENGTH];
+        let tag_b = [0x22; SESSION_TAG_LENGTH];
+        let mut capacity_one = InboundTagProvenanceHistory::new(1);
+        capacity_one.record(tag_a, InboundTagProvenance::PendingReplyLive);
+        assert_eq!(capacity_one.entries.len(), 1);
+        assert_eq!(
+            capacity_one.lookup(&tag_a),
+            Some(InboundTagProvenance::PendingReplyLive)
+        );
+        capacity_one.record(tag_b, InboundTagProvenance::PendingReplyExpired);
+        assert_eq!(capacity_one.entries.len(), 1);
+        assert_eq!(capacity_one.lookup(&tag_a), None);
+        assert_eq!(
+            capacity_one.lookup(&tag_b),
+            Some(InboundTagProvenance::PendingReplyExpired)
+        );
+
+        let mut exact = InboundTagProvenanceHistory::new(MAX_INBOUND_TAG_PROVENANCE_ENTRIES);
+        let tag_for = |index: usize| {
+            let mut tag = [0_u8; SESSION_TAG_LENGTH];
+            tag[..4].copy_from_slice(&(index as u32).to_be_bytes());
+            tag
+        };
+        for index in 0..MAX_INBOUND_TAG_PROVENANCE_ENTRIES {
+            exact.record(tag_for(index), InboundTagProvenance::PairedInboundEvicted);
+        }
+        assert_eq!(exact.entries.len(), MAX_INBOUND_TAG_PROVENANCE_ENTRIES);
+        assert_eq!(
+            exact.lookup(&tag_for(0)),
+            Some(InboundTagProvenance::PairedInboundEvicted)
+        );
+        assert_eq!(
+            exact.lookup(&tag_for(MAX_INBOUND_TAG_PROVENANCE_ENTRIES - 1)),
+            Some(InboundTagProvenance::PairedInboundEvicted)
+        );
+
+        let overflow_tag = tag_for(MAX_INBOUND_TAG_PROVENANCE_ENTRIES);
+        exact.record(overflow_tag, InboundTagProvenance::PendingReplyFailed);
+        assert_eq!(exact.entries.len(), MAX_INBOUND_TAG_PROVENANCE_ENTRIES);
+        assert_eq!(exact.lookup(&tag_for(0)), None);
+        assert_eq!(
+            exact.lookup(&overflow_tag),
+            Some(InboundTagProvenance::PendingReplyFailed)
+        );
+
+        exact.record(overflow_tag, InboundTagProvenance::PendingReplyAccepted);
+        assert_eq!(
+            exact.lookup(&overflow_tag),
+            Some(InboundTagProvenance::PendingReplyAccepted)
+        );
+    }
+
+    #[test]
+    fn inbound_tag_provenance_records_every_removal_origin() {
+        let now = 1_000_000_u32;
+
+        // Pending reply live (read-only across repeated queries) and accepted.
+        {
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0101);
+            let alice = DestinationIdentity::generate(&mut rng).expect("alice identity");
+            let bob = DestinationIdentity::generate(&mut rng).expect("bob identity");
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let message = initiate_new_session(&mut alice_session, &alice, &bob, now, &mut rng);
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now,
+                )
+                .expect("bob accepts new session");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x66; 16],
+                    now,
+                    &mut rng,
+                )
+                .expect("bob seals reply");
+            let reply_message = reply.message.expect("classical reply");
+            let reply_tag = reply_message.tag;
+            for _ in 0..3 {
+                assert_eq!(
+                    alice_session.inbound_tag_provenance(&reply_tag),
+                    InboundTagProvenance::PendingReplyLive
+                );
+            }
+            alice_session
+                .accept_new_session_reply(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &reply_message,
+                    now,
+                )
+                .expect("read-only queries preserve reply acceptance");
+            assert_eq!(
+                alice_session.inbound_tag_provenance(&reply_tag),
+                InboundTagProvenance::PendingReplyAccepted
+            );
+        }
+
+        // Pending reply failed after removal.
+        {
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0102);
+            let alice = DestinationIdentity::generate(&mut rng).expect("alice identity");
+            let bob = DestinationIdentity::generate(&mut rng).expect("bob identity");
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let mut bob_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let message = initiate_new_session(&mut alice_session, &alice, &bob, now, &mut rng);
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now,
+                )
+                .expect("bob accepts new session");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x66; 16],
+                    now,
+                    &mut rng,
+                )
+                .expect("bob seals reply");
+            let reply_message = reply.message.expect("classical reply");
+            let corrupted = corrupt_last_byte(
+                reply_message
+                    .encode_to_vec(i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode reply"),
+            );
+            let corrupted_reply =
+                NewSessionReplyMessage::decode(&corrupted, i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("decode corrupted reply");
+            assert_eq!(
+                alice_session.inbound_tag_provenance(&corrupted_reply.tag),
+                InboundTagProvenance::PendingReplyLive
+            );
+            let error = alice_session
+                .accept_new_session_reply(
+                    alice.id(),
+                    alice.static_secret_bytes(),
+                    &corrupted_reply,
+                    now,
+                )
+                .expect_err("corrupted reply fails");
+            assert!(matches!(
+                error,
+                EciesSessionError::Ecies(EciesError::AuthenticationFailed)
+            ));
+            assert_eq!(
+                alice_session.inbound_tag_provenance(&corrupted_reply.tag),
+                InboundTagProvenance::PendingReplyFailed
+            );
+        }
+
+        // Pending reply expired.
+        {
+            let mut rng = ChaCha8Rng::seed_from_u64(0x6320_0103);
+            let alice = DestinationIdentity::generate(&mut rng).expect("alice identity");
+            let bob = DestinationIdentity::generate(&mut rng).expect("bob identity");
+            let mut alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let _ = initiate_new_session(&mut alice_session, &alice, &bob, now, &mut rng);
+            let tag = *alice_session
+                .pending_reply_tags
+                .keys()
+                .next()
+                .expect("pending reply tag");
+            assert_eq!(
+                alice_session.inbound_tag_provenance(&tag),
+                InboundTagProvenance::PendingReplyLive
+            );
+            assert_eq!(
+                alice_session.expire_pending_handshakes(
+                    now.saturating_add(PENDING_HANDSHAKE_TIMEOUT_SECONDS)
+                        .saturating_add(1)
+                ),
+                1
+            );
+            assert_eq!(
+                alice_session.inbound_tag_provenance(&tag),
+                InboundTagProvenance::PendingReplyExpired
+            );
+        }
+
+        // Paired inbound live (read-only across repeated queries) and opened.
+        {
+            let (alice, bob, mut alice_session, mut bob_session, mut rng) =
+                paired_managers(0x6320_0104, now);
+            let message =
+                existing_from_alice(&alice, &bob, &mut alice_session, now, &mut rng, &[0x71; 16]);
+            for _ in 0..3 {
+                assert_eq!(
+                    bob_session.inbound_tag_provenance(&message.tag),
+                    InboundTagProvenance::PairedInboundLive
+                );
+            }
+            let accepted = bob_session
+                .accept_existing_session(&message)
+                .expect("read-only queries preserve existing open");
+            assert_eq!(accepted.remote_static_public, alice.static_public_bytes());
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&message.tag),
+                InboundTagProvenance::PairedInboundOpened
+            );
+        }
+
+        // Paired inbound failed after consume.
+        {
+            let (alice, bob, mut alice_session, mut bob_session, mut rng) =
+                paired_managers(0x6320_0105, now);
+            let message =
+                existing_from_alice(&alice, &bob, &mut alice_session, now, &mut rng, &[0x72; 16]);
+            let tag = message.tag;
+            let corrupted = corrupt_last_byte(
+                message
+                    .encode_to_vec(i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("encode existing session"),
+            );
+            let corrupted_message =
+                ExistingSessionMessage::decode(&corrupted, i2pr_proto::MAX_I2NP_PAYLOAD_SIZE)
+                    .expect("decode corrupted existing session");
+            assert_eq!(corrupted_message.tag, tag);
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&tag),
+                InboundTagProvenance::PairedInboundLive
+            );
+            let error = bob_session
+                .accept_existing_session(&corrupted_message)
+                .expect_err("corrupted existing session fails");
+            assert!(matches!(
+                error,
+                EciesSessionError::Ecies(EciesError::AuthenticationFailed)
+            ));
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&tag),
+                InboundTagProvenance::PairedInboundFailed
+            );
+        }
+
+        // Paired inbound evicted by idle expiry.
+        {
+            let (alice, bob, mut alice_session, mut bob_session, mut rng) =
+                paired_managers(0x6320_0106, now);
+            let message =
+                existing_from_alice(&alice, &bob, &mut alice_session, now, &mut rng, &[0x73; 16]);
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&message.tag),
+                InboundTagProvenance::PairedInboundLive
+            );
+            let idle = bob_session.config().idle_seconds();
+            let report = bob_session.advance_time(now.saturating_add(idle).saturating_add(1));
+            assert_eq!(report.expired_sessions, 1);
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&message.tag),
+                InboundTagProvenance::PairedInboundEvicted
+            );
+        }
+
+        // Paired inbound evicted by replacement at session insertion.
+        {
+            let (alice, bob, mut alice_session, mut bob_session, mut rng) =
+                paired_managers(0x6320_0107, now);
+            let old_message =
+                existing_from_alice(&alice, &bob, &mut alice_session, now, &mut rng, &[0x74; 16]);
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&old_message.tag),
+                InboundTagProvenance::PairedInboundLive
+            );
+            let mut fresh_alice_session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let message =
+                initiate_new_session(&mut fresh_alice_session, &alice, &bob, now, &mut rng);
+            bob_session
+                .accept_new_session(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &bob.static_public_bytes(),
+                    &message,
+                    now,
+                )
+                .expect("bob accepts replacement handshake");
+            let reply = bob_session
+                .seal_new_session_reply_for(
+                    bob.id(),
+                    bob.static_secret_bytes(),
+                    &alice.static_public_bytes(),
+                    &[0x75; 16],
+                    now,
+                    &mut rng,
+                )
+                .expect("bob seals replacement reply");
+            assert!(reply.message.is_some());
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&old_message.tag),
+                InboundTagProvenance::PairedInboundEvicted
+            );
+        }
+
+        // Paired inbound evicted by trim after opening a high index.
+        {
+            let (alice, bob, mut alice_session, mut bob_session, mut rng) =
+                paired_managers(0x6320_0108, now);
+            let lookahead = bob_session.config().max_tag_look_ahead();
+            assert!(lookahead >= 2);
+            let mut held_tag = [0_u8; SESSION_TAG_LENGTH];
+            let mut deliver = Vec::new();
+            for index in 0..=801_usize {
+                let payload = index.to_be_bytes();
+                let message =
+                    existing_from_alice(&alice, &bob, &mut alice_session, now, &mut rng, &payload);
+                if index == 0 {
+                    held_tag = message.tag;
+                }
+                if index >= lookahead - 1 {
+                    deliver.push(message);
+                }
+            }
+            for message in &deliver {
+                bob_session
+                    .accept_existing_session(message)
+                    .expect("ordered existing session opens");
+            }
+            assert_eq!(
+                bob_session.inbound_tag_provenance(&held_tag),
+                InboundTagProvenance::PairedInboundEvicted
+            );
+        }
+
+        let empty = EciesSessionManager::new(EciesSessionConfig::balanced());
+        assert_eq!(
+            empty.inbound_tag_provenance(&[0xEE; SESSION_TAG_LENGTH]),
+            InboundTagProvenance::Unmatched
+        );
+    }
 }

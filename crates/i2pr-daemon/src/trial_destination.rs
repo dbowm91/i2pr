@@ -2492,7 +2492,12 @@ impl TrialProbeDelivery {
                             .garlic_rejection_form
                             .map(i2pr_client::InboundEciesForm::label)
                             .unwrap_or("none");
+                        let garlic_rejection_provenance = report
+                            .garlic_rejection_provenance
+                            .map(i2pr_client::InboundTagProvenance::label)
+                            .unwrap_or("none");
                         tracing::info!(
+                            destination_prefix = %prefix_label(prefix),
                             garlic_authenticated = report.garlic_authenticated,
                             payloads_dequeued = report.payloads_dequeued,
                             streaming_packets_accepted = report.streaming_packets_accepted,
@@ -2501,6 +2506,7 @@ impl TrialProbeDelivery {
                             synack_accepted = report.synack_accepted,
                             garlic_rejection = ?report.garlic_rejection,
                             garlic_rejection_form = garlic_rejection_form,
+                            garlic_rejection_provenance = garlic_rejection_provenance,
                             "trial inbound garlic dispatched"
                         )
                     }
