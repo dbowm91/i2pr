@@ -2,7 +2,7 @@
 # Network-enabled image construction: code acquisition and build only.
 # Do not invoke stock router binaries, even for a version probe, here.
 set -euo pipefail
-[[ $# -eq 1 && ( "$1" == i2pd || "$1" == java ) ]] || exit 64
+[[ $# -eq 1 && ( "$1" == i2pd || "$1" == java || "$1" == java-current ) ]] || exit 64
 reference="$1"
 root="$PWD"
 
@@ -66,12 +66,20 @@ case "$reference" in
         printf '%s\n' 'make -j2 USE_UPNP=no DEBUG=0' > "$cache/build-command.txt"
         sha256sum "$cache/bin/i2pd" | tee "$cache/build-sha256.txt"
         ;;
-    java)
-        pin=9134f808337b401e8e53c73734c81fab04280c9d
+    java|java-current)
+        if [[ "$reference" == java-current ]]; then
+            pin=a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7
+            tag_object=1e85daffd1d5ab4add91a0fc7af30525dcca2808
+            version=2.14.1
+        else
+            pin=9134f808337b401e8e53c73734c81fab04280c9d
+            tag_object=3dce17b4ff55f8d7674d25eb3c742b9c84e2581e
+            version=2.13.0
+        fi
         source="$root/target/interop/m6-java-sources/i2p.i2p-$pin"
         cache="$root/target/interop/cache/m6-java/$pin"
-        fetch_tag https://github.com/i2p/i2p.i2p.git i2p-2.13.0 \
-            3dce17b4ff55f8d7674d25eb3c742b9c84e2581e "$pin" "$source"
+        fetch_tag https://github.com/i2p/i2p.i2p.git "i2p-$version" \
+            "$tag_object" "$pin" "$source"
         if ! (cd "$source" && ant -DnoExe=true -Dwith-gettext-base=false \
                 -Dwith-libgetopt-java=false updater preppkg) > /work/java-build.log 2>&1; then
             tail -50 /work/java-build.log >&2
@@ -82,7 +90,7 @@ case "$reference" in
         mkdir -p "$cache"
         cp -a "$source/pkg-temp/." "$cache/"
         test -f "$cache/lib/router.jar"
-        python3 -B -c 'import sys, zipfile; m=zipfile.ZipFile(sys.argv[1]).read("META-INF/MANIFEST.MF"); sys.exit(0 if b"Implementation-Version: 2.13.0-0" in m else 2)' "$cache/lib/router.jar"
+        python3 -B -c 'import sys, zipfile; m=zipfile.ZipFile(sys.argv[1]).read("META-INF/MANIFEST.MF"); sys.exit(0 if ("Implementation-Version: "+sys.argv[2]+"-0").encode() in m else 2)' "$cache/lib/router.jar" "$version"
         sha256sum "$cache/lib/router.jar" "$cache/lib/i2p.jar" | tee "$cache/build-sha256.txt"
         ;;
 esac
