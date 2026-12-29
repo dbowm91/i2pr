@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# Plan 264 work package A — per-epoch fresh-mesh composition gate,
-# extended by Plan 265 into the fixed-budget opportunity-qualified
-# closure composer.
+# Per-epoch fresh-mesh composition gate, extended into the
+# fixed-budget opportunity-qualified closure composer.
 #
-# Plan 264 (retained): closure composes ONLY from per-epoch manifests:
+# Retained contract: closure composes ONLY from per-epoch manifests:
 # every mandatory epoch needs two same-SHA passes (distinct
 # epoch_pass), each pass on its own fresh mesh, with no cross-epoch or
 # cross-pass merge. A single-mesh full-matrix run (manifest epoch
 # "full-matrix") is diagnostic-only and can never satisfy counted
 # closure.
 #
-# Plan 265 (current authority): closure composes from the three frozen
+# Current authority: closure composes from the three frozen
 # scenario families, each with EXACTLY eight retained fresh-mesh
 # attempts on one qualification SHA, plus the integrity-checked
-# retained Plan 264 five-epoch evidence. The input-side opportunity
+# retained five-epoch evidence. The input-side opportunity
 # predicate is what separates "the reference never supplied the input"
 # from "i2pr mishandled the input it was given"; every dispatched
 # attempt stays in the denominator and any semantic contradiction
@@ -23,16 +22,16 @@
 #   bash scripts/check-m11-per-epoch-composition.sh
 #     Static invariants only (routine CI): driver composition helpers
 #     + unit rows, runner manifest shape, workflow epoch/pass/scenario
-#     inputs, frozen lane numerics, the Plan 265 vocabulary and the
-#     retained Plan 264 evidence index.
+#     inputs, frozen lane numerics, the current vocabulary and the
+#     retained evidence index.
 #   bash scripts/check-m11-per-epoch-composition.sh --compose DIR...
-#     Additionally validate the Plan 264 per-epoch composition over
+#     Additionally validate the retained per-epoch composition over
 #     the given per-epoch evidence roots.
 #   bash scripts/check-m11-per-epoch-composition.sh --compose-265 \
 #       --retained DIR --retained DIR ... -- DIR DIR ...
-#     The Plan 265 closure composition. Every DIR after the bare `--`
-#     is one Plan 265 attempt evidence root; every `--retained DIR` is
-#     one retained Plan 264 manifest root. Both sets are mandatory.
+#     The current closure composition. Every DIR after the bare `--`
+#     is one attempt evidence root; every `--retained DIR` is
+#     one retained manifest root. Both sets are mandatory.
 #   bash scripts/check-m11-per-epoch-composition.sh --self-test
 #     Run the negative/positive composition fixtures against the real
 #     composer. Exits non-zero if any fixture's expected verdict is
@@ -42,6 +41,15 @@
 # independently and only its own declared facts count.
 
 set -euo pipefail
+
+# This script uses `mapfile`, which bash 4 added. Declaring the requirement
+# here makes an older shell exit 2 with this message instead of a parse error
+# hundreds of lines further down.
+if (( BASH_VERSINFO[0] < 4 )); then
+  printf '%s: requires bash 4 or newer for `mapfile`; running %s\n' \
+    "$(basename "${BASH_SOURCE[0]}")" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&2
+  exit 2
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DRIVER="${REPO_ROOT}/crates/i2pr-daemon/tests/m11_transit_i2pd_external.rs"

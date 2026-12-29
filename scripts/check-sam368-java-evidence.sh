@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies the sanitized result record emitted by the Plan 368 Java lane.
+# Verifies the sanitized result record emitted by the Java lane.
 
 set -euo pipefail
 

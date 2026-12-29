@@ -1,4 +1,4 @@
-//! Plan 104 SU3/reseed ingest composition.
+//! SU3/reseed ingest composition.
 //!
 //! The ingest composition accepts verified SU3 bytes (or the verified
 //! archive bytes after SU3 trust verification), runs the
@@ -6,7 +6,7 @@
 //! validated records through the normal [`RouterInfoStore::insert`]
 //! path. The composition never opens sockets, never accepts plain
 //! HTTP bytes, and never marks a record as trusted unless it passes
-//! the Plan 103 validator.
+//! the validator.
 
 use i2pr_netdb::{
     InsertOutcome, ReseedEntryReport, ReseedEntryState, ReseedLimits, ReseedSignerTrustSet,
@@ -23,6 +23,9 @@ pub enum ReseedIngestError {
     /// The trust-set lookup rejected the signer identifier.
     #[error("reseed signer not in trust set")]
     UnknownSigner,
+    /// The signer certificate was outside its validity interval.
+    #[error("reseed signer certificate is outside its validity interval")]
+    CertificateExpired,
     /// The bundle could not be parsed or verified.
     #[error("reseed bundle failed verification: {0}")]
     Verification(String),
@@ -112,7 +115,7 @@ pub struct ReseedSummary {
     pub rejected_filename: usize,
     /// Records rejected for decode failure.
     pub rejected_decode: usize,
-    /// Records rejected for Plan 103 validation.
+    /// Records rejected by validation.
     pub rejected_validation: usize,
 }
 
@@ -132,7 +135,7 @@ impl From<&ReseedBundleReport> for ReseedSummary {
     }
 }
 
-/// The Plan 104 reseed ingestor. The type holds only the trust set
+/// The reseed ingestor. The type holds only the trust set
 /// and limits; every run consumes fresh state from the store.
 #[derive(Debug)]
 pub struct ReseedIngestor<'a> {
@@ -186,28 +189,21 @@ impl<'a> ReseedIngestor<'a> {
             validation_context,
         )
         .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-        if matches!(
-            verifier_report.outcome,
-            ReseedVerifyOutcome::RejectedTrust { .. }
-        ) {
-            return Err(ReseedIngestError::UnknownSigner);
+        match &verifier_report.outcome {
+            ReseedVerifyOutcome::RejectedTrust { reason } if *reason == "certificate_expired" => {
+                return Err(ReseedIngestError::CertificateExpired);
+            }
+            ReseedVerifyOutcome::RejectedTrust { .. } => {
+                return Err(ReseedIngestError::UnknownSigner);
+            }
+            _ => {}
         }
         if verifier_report.accepted.is_empty() {
             return Err(ReseedIngestError::EmptyResult);
         }
         let inserts = insert_validated(&verifier_report.accepted, store);
         if let Some(cache_loader) = cache {
-            for validated in &verifier_report.accepted {
-                let encoded = validated
-                    .encoded(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
-                    .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-                let hash = validated.key();
-                let hex = hex_lower(hash.as_bytes());
-                cache_loader
-                    .cache()
-                    .write(&hex, &encoded)
-                    .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-            }
+            persist_store_winners(cache_loader, store, &verifier_report.accepted)?;
         }
         Ok(ReseedBundleReport {
             verifier: verifier_report,
@@ -232,23 +228,38 @@ impl<'a> ReseedIngestor<'a> {
         }
         let inserts = insert_validated(&report.accepted, store);
         if let Some(cache_loader) = cache {
-            for validated in &report.accepted {
-                let encoded = validated
-                    .encoded(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
-                    .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-                let hash = validated.key();
-                let hex = hex_lower(hash.as_bytes());
-                cache_loader
-                    .cache()
-                    .write(&hex, &encoded)
-                    .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
-            }
+            persist_store_winners(cache_loader, store, &report.accepted)?;
         }
         Ok(ReseedBundleReport {
             verifier: report,
             inserts,
         })
     }
+}
+
+/// Writes the store's current record for each accepted key.
+///
+/// An existing file is replaced. A stale RouterInfo left under the same
+/// name would otherwise survive an insert-only write and fail the next load.
+fn persist_store_winners(
+    cache: &CacheLoader,
+    store: &RouterInfoStore,
+    accepted: &[ValidatedRouterInfo],
+) -> Result<(), ReseedIngestError> {
+    for validated in accepted {
+        let Some(stored) = store.get(&validated.key()) else {
+            continue;
+        };
+        let encoded = stored
+            .encoded(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
+        let hex = hex_lower(stored.key().as_bytes());
+        cache
+            .cache()
+            .replace(&hex, &encoded)
+            .map_err(|error| ReseedIngestError::Verification(error.to_string()))?;
+    }
+    Ok(())
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

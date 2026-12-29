@@ -1,4 +1,4 @@
-//! Plan 167 real-loopback I2CP integration tests.
+//! Real-loopback I2CP integration tests.
 //!
 //! Each test in this module binds the I2CP listener to `127.0.0.1:0`
 //! (ephemeral port) and drives the listener through a real

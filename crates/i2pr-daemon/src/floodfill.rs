@@ -1,6 +1,7 @@
 //! Controlled floodfill role composition. Normal daemon configuration never constructs a permit.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -18,10 +19,12 @@ use i2pr_proto::{
 };
 use i2pr_transport::{LinkId, PeerId};
 
+use crate::advertisement::{AdvertisementClaim, verify_advertisement_evidence};
+
 /// Builds a class-bearing floodfill record only after the healthy shared
 /// shaper, active floodfill role, and qualified SSU2 address all pass their
 /// independent gates. This remains a private construction path; the normal
-/// daemon does not publish a bandwidth tier under Plan 101.
+/// daemon does not publish a bandwidth tier.
 #[allow(dead_code)]
 fn build_floodfill_with_capacity(
     builder: &i2pr_netdb::LocalRouterInfoBuilder<'_>,
@@ -167,7 +170,7 @@ pub async fn deliver_floodfill_effect_with_dial(
         && let Some(transport) = first_transport
     {
         match transport {
-            crate::router_i2np::RouterDeliveryTransport::Ssu2 => tracing::info!(
+            crate::router_i2np::RouterDeliveryTransport::Ssu2(_) => tracing::info!(
                 transport_family = transport.as_str(),
                 "authenticated floodfill I2NP reply delivered"
             ),
@@ -203,7 +206,7 @@ pub async fn deliver_floodfill_effect_with_dial(
         && let Some(transport) = transport
     {
         match transport {
-            crate::router_i2np::RouterDeliveryTransport::Ssu2 => tracing::info!(
+            crate::router_i2np::RouterDeliveryTransport::Ssu2(_) => tracing::info!(
                 transport_family = transport.as_str(),
                 "authenticated floodfill I2NP reply delivered"
             ),
@@ -370,7 +373,7 @@ fn wrap_reply_body(body: I2npBody, reply_tunnel_id: Option<u32>, now_ms: u64) ->
 
 /// Encodes one outbound floodfill effect in the 9-byte NTCP2/SSU2 short-transport form.
 ///
-/// Plan 302: the SSU2 session layer (`queue_i2np_message`) reads every outbound byte
+/// The SSU2 session layer (`queue_i2np_message`) reads every outbound byte
 /// string as `[type(1)][message id(4)][expiration seconds(4)][body]`. The previous
 /// standard-header encoding placed a u64 millisecond expiration at bytes 5-12, so the
 /// exact-pinned reference read the high 4 bytes of millisecond time as seconds
@@ -616,14 +619,13 @@ pub struct ControlledActivation {
     /// controller. Thread it into withdrawal; it cannot be forged.
     pub permit: i2pr_netdb::FloodfillAdvertisementPermit,
     /// The installed floodfill RouterInfo bytes (`caps=fR`: the `R`
-    /// rides on the peer-test-confirmed reachability proof, Plan 306 /
-    /// ADR 0030).
+    /// rides on the peer-test-confirmed reachability proof, ADR 0030).
     pub router_info: Vec<u8>,
     /// The above-floor publication material that opened activation.
     pub material: i2pr_runtime::Ssu2PublicationMaterial,
 }
 
-/// Runs the controlled activation sequence (Plan 283 §5).
+/// Runs the controlled activation sequence.
 ///
 /// Explicit-bind recording, then the peer-test evidence exchange,
 /// then above-floor publication material, then eligibility, then
@@ -687,6 +689,10 @@ pub async fn activate_controlled(
     })
     .await
     .map_err(ControlledActivationError::EvidenceFailed)?;
+    // The driver now returns every verdict as a typed fact,
+    // so this branch is a genuine refusal -- the exchange proved
+    // something, but not the confirmation this activation needs to mint
+    // the reachability proof. The refusal stays fail-closed.
     if !matches!(
         outcome,
         i2pr_runtime::ControlledPeerTestOutcome::Confirmed { .. }
@@ -695,7 +701,7 @@ pub async fn activate_controlled(
             i2pr_runtime::ControlledPeerTestError::ExchangeNotConfirmed,
         ));
     }
-    // Plan 306 / ADR 0030: the Confirmed outcome just proved inbound
+    // / ADR 0030: the Confirmed outcome just proved inbound
     // SSU2 acceptance of our bound address by an independent reference,
     // so `R` is truthful in controlled/loopback scope for this
     // activation. The proof is minted here — the only non-test mint
@@ -717,6 +723,7 @@ pub async fn activate_controlled(
         snapshot,
         address: material.address.clone(),
         reachability_proof: Some(reachability_proof),
+        capability: CapabilityForm::Qualification,
         service,
         wall_now_ms: params.wall_now_ms,
     });
@@ -750,7 +757,7 @@ pub async fn activate_controlled(
 ///
 /// Requires the opaque activation permit plus an Active or Draining
 /// role: no other path can publish, and the permit cannot be forged.
-/// Peer origination of the record belongs to Plan 278 (real
+/// Peer origination of the record belongs to real
 /// floodfill peers); here the planner honestly yields no reflood
 /// actions for a locally-published record.
 #[derive(Debug, Eq, PartialEq)]
@@ -822,7 +829,7 @@ pub struct ControlledWithdrawalParams<'a> {
     pub cancellation: &'a i2pr_runtime::CancellationToken,
 }
 
-/// Runs the controlled health-withdrawal sequence (Plan 283 §5).
+/// Runs the controlled health-withdrawal sequence.
 ///
 /// Failing eligibility stops admission (Draining), then the same
 /// qualified address is re-installed and re-published without
@@ -926,6 +933,13 @@ pub struct NormalReadiness<'a> {
     /// Current live SSU2 publication material, if the runtime could
     /// produce any on this tick.
     pub material: Option<&'a i2pr_runtime::Ssu2PublicationMaterial>,
+    /// Whether the operator permitted publication of the router's own
+    /// **bound** address.
+    ///
+    /// When true, the runtime has already qualified the address, so the
+    /// floodfill role accepts the material's own address; when false the
+    /// material can only be loopback and the routability arm refuses it.
+    pub bound_address_publishable: bool,
     /// Wall-clock milliseconds of this tick.
     pub wall_now_ms: u64,
     /// The serving NetDB passed persistence revalidation.
@@ -989,9 +1003,22 @@ fn is_unique_local(host: &std::net::Ipv6Addr) -> bool {
 /// is loopback-scoped on the current tree, so this is false for every
 /// address the runtime can produce there — normal activation stays
 /// unreachable by construction until a public bind exists.
-fn is_normal_qualified_address(material: &i2pr_runtime::Ssu2PublicationMaterial) -> bool {
+fn is_normal_qualified_address(
+    material: &i2pr_runtime::Ssu2PublicationMaterial,
+    bound_address_publishable: bool,
+) -> bool {
     if !is_qualified_ssu2_address(&material.address) {
         return false;
+    }
+    // With the operator's explicit opt-in, the runtime has already
+    // decided this address may be published -- it checked reachability, the
+    // expiry, and that the bound socket is not unspecified. Re-testing
+    // routability here would be a second authority for one question, and two
+    // authorities either agree (dead code) or disagree (a bug). Without the
+    // opt-in the material can only be loopback, and the routability arm below
+    // is what refuses it.
+    if bound_address_publishable {
+        return true;
     }
     let Some(host) = material.address.options().get("host") else {
         return false;
@@ -1008,8 +1035,8 @@ fn is_normal_qualified_address(material: &i2pr_runtime::Ssu2PublicationMaterial)
 /// `controlled_qualification_permit` carries the operator opt-in: on
 /// the normal path the field gates activation on authorization, and
 /// the authorization is the operator's explicit request on a build
-/// whose floodfill surface passed two-family qualification (Plan 279
-/// closure, recorded in `specs/support.toml`). Intent alone never
+/// whose floodfill surface passed two-family qualification (recorded
+/// in `specs/support.toml`). Intent alone never
 /// activates — every other field is measured, and the snapshot
 /// AND-gate still decides. The returned reasons name each failing
 /// signal categorically for status reporting.
@@ -1021,7 +1048,9 @@ pub fn evaluate_normal_eligibility(
     if !intent {
         reasons.push(NormalIneligibility::NotRequested);
     }
-    let qualified_address = readiness.material.is_some_and(is_normal_qualified_address);
+    let qualified_address = readiness.material.is_some_and(|material| {
+        is_normal_qualified_address(material, readiness.bound_address_publishable)
+    });
     if !qualified_address {
         reasons.push(NormalIneligibility::AddressUnqualified);
     }
@@ -1073,7 +1102,14 @@ pub fn evaluate_normal_eligibility(
 pub struct PreparedNormalActivation {
     /// The opaque advertisement permit minted by the role controller.
     pub permit: i2pr_netdb::FloodfillAdvertisementPermit,
-    /// The encoded floodfill RouterInfo bytes (`caps=f`).
+    /// What the capability claim rests on.
+    ///
+    /// `Evidenced` means `router_info` carries `caps=f`; `Withheld` means it
+    /// was built in the withdrawal form, which keeps the qualified address and
+    /// drops the capability letter.
+    pub claim: AdvertisementClaim,
+    /// The encoded RouterInfo this activation installs: `caps=f` only when
+    /// the claim is evidenced.
     pub router_info: Vec<u8>,
     /// The publicly reachable SSU2 address the record advertises.
     pub address: i2pr_proto::RouterAddress,
@@ -1087,6 +1123,7 @@ pub fn prepare_normal_activation(
     bundle: &i2pr_crypto::RouterIdentityBundle,
     intent: bool,
     readiness: &NormalReadiness<'_>,
+    evidence: Option<&Path>,
 ) -> Result<PreparedNormalActivation, NormalActivationError> {
     if !intent {
         return Err(NormalActivationError::NotRequested);
@@ -1116,20 +1153,40 @@ pub fn prepare_normal_activation(
         coordinator.fail_activation();
         NormalActivationError::ActivationFailed
     })?;
-    let built = i2pr_netdb::LocalRouterInfoBuilder::new(bundle)
-        .build_floodfill(
-            Date::from_millis(readiness.wall_now_ms),
-            controlled_router_options().map_err(|error| {
+    // `F` is a capability claim, so it is asserted only through the
+    // advertisement rule. Without a permit the same qualified address is
+    // rebuilt in the withdrawal form: the route survives, the letter does not.
+    // A refusal degrades the claim and never aborts the activation.
+    let claim = verify_advertisement_evidence(evidence, &coordinator.local_router()).into_claim();
+    let builder = i2pr_netdb::LocalRouterInfoBuilder::new(bundle);
+    let options = controlled_router_options().map_err(|error| {
+        coordinator.fail_activation();
+        NormalActivationError::BuildFailed(error)
+    })?;
+    let built = match &claim {
+        AdvertisementClaim::Evidenced(_) => builder
+            .build_floodfill(
+                Date::from_millis(readiness.wall_now_ms),
+                options,
+                material.address.clone(),
+                &permit,
+            )
+            .map_err(|error| {
                 coordinator.fail_activation();
                 NormalActivationError::BuildFailed(error)
             })?,
-            material.address.clone(),
-            &permit,
-        )
-        .map_err(|error| {
-            coordinator.fail_activation();
-            NormalActivationError::BuildFailed(error)
-        })?;
+        AdvertisementClaim::Withheld(_) => builder
+            .build_floodfill_withdrawal(
+                Date::from_millis(readiness.wall_now_ms),
+                options,
+                material.address.clone(),
+                &permit,
+            )
+            .map_err(|error| {
+                coordinator.fail_activation();
+                NormalActivationError::BuildFailed(error)
+            })?,
+    };
     let encoded = built
         .encoded(MAX_CONTROLLED_ROUTER_INFO_BYTES)
         .map_err(|_| {
@@ -1140,6 +1197,7 @@ pub fn prepare_normal_activation(
         })?;
     Ok(PreparedNormalActivation {
         permit,
+        claim,
         router_info: encoded,
         address: material.address.clone(),
     })
@@ -1172,7 +1230,7 @@ pub struct NormalActivation {
     pub address: i2pr_proto::RouterAddress,
 }
 
-/// Runs the normal activation sequence (Plan 279 §4).
+/// Runs the normal activation sequence.
 ///
 /// Explicit intent plus measured live readiness, then the shared
 /// activation tail (eligibility update, role begin/complete,
@@ -1205,6 +1263,11 @@ pub async fn activate_normal(
         address: material.address.clone(),
         // Normal path: no peer-test evidence, so no `R` (ADR 0030).
         reachability_proof: None,
+        // This entry point carries no resolved evidence record, so it
+        // withholds the capability letter rather than asserting one. The live
+        // router composition activates through `prepare_normal_activation`,
+        // which consults the rule with the resolved record.
+        capability: CapabilityForm::Withheld,
         service: params.handle.service(),
         wall_now_ms: params.readiness.wall_now_ms,
     });
@@ -1303,7 +1366,7 @@ pub struct NormalWithdrawalParams<'a> {
     pub cancellation: &'a i2pr_runtime::CancellationToken,
 }
 
-/// Runs the normal health-withdrawal sequence (Plan 279 §4C–§4D).
+/// Runs the normal health-withdrawal sequence.
 ///
 /// Failing eligibility stops admission (Draining), then the same
 /// qualified address is re-installed and re-published without
@@ -1365,7 +1428,7 @@ pub struct FloodfillServiceStatus {
     pub reasons: Vec<NormalIneligibility>,
 }
 
-/// Long-lived normal-path floodfill service state (Plan 279 §4).
+/// Long-lived normal-path floodfill service state.
 ///
 /// Owns the coordinator and the operator intent, evaluates measured
 /// readiness on every bounded tick, and reports the requested /
@@ -1385,6 +1448,20 @@ pub struct FloodfillServiceState {
     reasons: Vec<NormalIneligibility>,
     pending_snapshot: Option<FloodfillEligibilitySnapshot>,
     last_queue_full_drops: u64,
+    /// Set once the tiered addressed non-floodfill form is published
+    /// after a below-floor refusal; later ticks skip republishing.
+    /// Clears only on restart (fresh state) like every other field.
+    controlled_tiered_addressed_published: bool,
+    /// The resolved advertisement-evidence record.
+    ///
+    /// A location, not a verdict. The record is re-read on every activation,
+    /// so editing or deleting it demotes the claim on the next evaluation and
+    /// nothing has to be invalidated by hand.
+    advertisement_evidence: Option<PathBuf>,
+    /// How many capability claims this state has withheld since start-up.
+    advertisement_refusals: u64,
+    /// The last withheld label, kept only so a repeated tick logs once.
+    last_advertisement_refusal: Option<&'static str>,
 }
 
 /// Bounded inputs for applying one floodfill withdrawal transition.
@@ -1428,7 +1505,21 @@ impl FloodfillServiceState {
             reasons: Vec::new(),
             pending_snapshot: None,
             last_queue_full_drops: 0,
+            controlled_tiered_addressed_published: false,
+            advertisement_evidence: None,
+            advertisement_refusals: 0,
+            last_advertisement_refusal: None,
         })
+    }
+
+    /// Installs the operator's authorized lab peers.
+    ///
+    /// The service owns the same closed set the publication uses as its target
+    /// fallback, so the peers this router may publish to are exactly the peers
+    /// whose stores it will answer. Setting it on a router whose role is
+    /// `Disabled` is the point: the lab has no floodfill to be.
+    pub fn set_lab_peers(&mut self, lab_peers: Vec<Hash>) {
+        self.coordinator.set_lab_peers(lab_peers);
     }
 
     /// Returns the current operator intent.
@@ -1464,6 +1555,14 @@ impl FloodfillServiceState {
                 self.config_invalid = false;
                 let changed = self.intent != config.floodfill.enabled;
                 self.intent = config.floodfill.enabled;
+                // The evidence record's location is derived from the
+                // same parse that carries operator intent. The record lives
+                // under the configured data directory and is the only input
+                // the advertisement rule reads; no key in this configuration
+                // can grant a claim.
+                self.advertisement_evidence = Some(crate::advertisement::evidence_record_path(
+                    &config.router.data_dir,
+                ));
                 Ok(changed)
             }
             Err(error) => {
@@ -1490,6 +1589,19 @@ impl FloodfillServiceState {
     /// activated and has not yet withdrawn.
     pub fn active_address(&self) -> Option<&i2pr_proto::RouterAddress> {
         self.active_address.as_ref()
+    }
+
+    /// The advertisement-evidence record this state would verify.
+    ///
+    /// `None` means no location has been resolved yet, which the rule treats
+    /// exactly like an absent record: the claim is withheld, not assumed.
+    pub fn advertisement_evidence_path(&self) -> Option<&Path> {
+        self.advertisement_evidence.as_deref()
+    }
+
+    /// How many capability claims this state has withheld.
+    pub const fn advertisement_refusals(&self) -> u64 {
+        self.advertisement_refusals
     }
 
     /// Evaluates one tick: applies the measured snapshot to the role
@@ -1552,7 +1664,10 @@ impl FloodfillServiceState {
             controlled_qualification_permit: self.intent && dual_router_info_ready,
             qualified_ssu2_address: dual_router_info_ready,
             // This bit is the role controller's activation gate. The
-            // controlled qualification builder still emits only `f`.
+            // controlled qualification builder emits `f`, plus the
+            // enforced tier beside it when bandwidth enforcement is
+            // enabled (a below-floor tier publishes the addressed
+            // non-floodfill form instead and never reaches this bit).
             direct_reachability: true,
             netdb_ready: readiness.netdb_ready,
             storage_ready: readiness.storage_ready,
@@ -1600,10 +1715,21 @@ impl FloodfillServiceState {
         // `evaluate` (same tick, same material): preparation performs
         // begin/complete against the Eligible role it opened.
         let intent = self.intent;
-        let prepared = prepare_normal_activation(&mut self.coordinator, bundle, intent, readiness)
-            .inspect_err(|_| {
-                self.reasons = vec![NormalIneligibility::ActivationFailed];
-            })?;
+        // The resolved record travels into the build, which consults
+        // the one rule. A refusal is recorded here, where the state lives, so
+        // it is counted and logged exactly once rather than per tick.
+        let evidence = self.advertisement_evidence.clone();
+        let prepared = prepare_normal_activation(
+            &mut self.coordinator,
+            bundle,
+            intent,
+            readiness,
+            evidence.as_deref(),
+        )
+        .inspect_err(|_| {
+            self.reasons = vec![NormalIneligibility::ActivationFailed];
+        })?;
+        self.note_advertisement_claim(&prepared.claim);
         if handle
             .service()
             .install_local_router_info(prepared.router_info.clone(), readiness.wall_now_ms)
@@ -1635,9 +1761,94 @@ impl FloodfillServiceState {
         Ok(prepared.router_info)
     }
 
+    /// Records one capability verdict.
+    ///
+    /// A refusal is counted and logged **once per label**, never per tick: the
+    /// floodfill tick is bounded and a withheld letter is not a retryable
+    /// failure. An issued permit clears the transition marker so a later
+    /// refusal is logged again rather than swallowed.
+    fn note_advertisement_claim(&mut self, claim: &AdvertisementClaim) {
+        match claim {
+            AdvertisementClaim::Evidenced(permit) => {
+                self.last_advertisement_refusal = None;
+                tracing::info!(
+                    tier = permit.tier().label(),
+                    "capability advertisement evidence admitted"
+                );
+            }
+            AdvertisementClaim::Withheld(refusal) => {
+                self.advertisement_refusals = self.advertisement_refusals.saturating_add(1);
+                if self.last_advertisement_refusal != Some(refusal.label()) {
+                    self.last_advertisement_refusal = Some(refusal.label());
+                    tracing::warn!(
+                        reason = refusal.label(),
+                        "capability letter withheld: no verified advertisement evidence"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Maps a derived class to its controlled publication form. Pure
+    /// so the tier split is unit-testable without a socket.
+    pub const fn controlled_capacity_form(
+        class: i2pr_netdb::BandwidthClass,
+    ) -> ControlledCapacityForm {
+        if class.supports_floodfill_role() {
+            ControlledCapacityForm::Floodfill
+        } else {
+            ControlledCapacityForm::Addressed
+        }
+    }
+
+    /// Resolves the capacity class for one controlled activation tick.
+    /// `Ok(None)` is the legacy classless path (bandwidth enforcement
+    /// disabled: both inputs absent). Any half-present or stale
+    /// combination fails closed — a bandwidth-enabled daemon must
+    /// never publish the classless `f` form.
+    pub fn resolve_controlled_capacity(
+        eligibility: Option<&crate::bandwidth_eligibility::CapacityEligibility>,
+        governor: Option<&i2pr_runtime::BandwidthGovernor>,
+    ) -> Result<Option<i2pr_netdb::BandwidthClass>, NormalActivationError> {
+        match (eligibility, governor) {
+            (None, None) => Ok(None),
+            (Some(eligibility), Some(governor)) => eligibility
+                .current_class(Some(governor))
+                .ok_or(NormalActivationError::InvalidConfig)
+                .map(Some),
+            (Some(_), None) | (None, Some(_)) => Err(NormalActivationError::InvalidConfig),
+        }
+    }
+
+    /// Builds the tiered addressed non-floodfill record for a
+    /// below-floor class: dual loopback addresses, the truthful tier
+    /// letter, no `f`. Pure so the comparator form is unit-testable
+    /// without a socket; the caller installs the returned bytes.
+    pub fn build_controlled_tiered_addressed_record(
+        bundle: &i2pr_crypto::RouterIdentityBundle,
+        addresses: Vec<i2pr_proto::RouterAddress>,
+        class: i2pr_netdb::BandwidthClass,
+        wall_now_ms: u64,
+    ) -> Result<Vec<u8>, i2pr_netdb::LocalRouterInfoError> {
+        let local = i2pr_netdb::LocalRouterInfoBuilder::new(bundle)
+            .build_controlled_addressed_with_bandwidth_class(
+                i2pr_proto::Date::from_millis(wall_now_ms),
+                i2pr_netdb::controlled_router_options()?,
+                addresses,
+                class,
+            )?;
+        local
+            .encoded(MAX_CONTROLLED_ROUTER_INFO_BYTES)
+            .map_err(|_| i2pr_netdb::LocalRouterInfoError::InvalidMapping { context: "encode" })
+    }
+
     /// Activates the controlled loopback role over the already signed dual
-    /// transport record. It adds only `caps=f` after the role controller
-    /// grants its opaque permit.
+    /// transport record. With enforcement disabled it adds only `caps=f`
+    /// after the role controller grants its opaque permit; with a current
+    /// capacity class it appends the enforced tier beside `f`, and a
+    /// below-floor tier refuses with `TierBelowFloodfillFloor` before the
+    /// role opens activation.
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_controlled_dual_activation(
         &mut self,
         handle: &crate::router_i2np::Ssu2DaemonHandle,
@@ -1646,6 +1857,8 @@ impl FloodfillServiceState {
         ntcp2_endpoint: std::net::SocketAddr,
         readiness: &NormalReadiness<'_>,
         cancellation: &i2pr_runtime::CancellationToken,
+        eligibility: Option<&crate::bandwidth_eligibility::CapacityEligibility>,
+        governor: Option<&i2pr_runtime::BandwidthGovernor>,
     ) -> Result<Vec<u8>, NormalActivationError> {
         if cancellation.is_cancelled() || !self.controlled_loopback {
             return Err(NormalActivationError::Cancelled);
@@ -1657,36 +1870,19 @@ impl FloodfillServiceState {
         if !snapshot.eligible() || self.coordinator.role_state() != FloodfillRoleState::Eligible {
             return Err(NormalActivationError::InvalidConfig);
         }
-        let decoded = RouterInfo::decode(dual_router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
-            .map_err(|_| NormalActivationError::InvalidConfig)?;
-        i2pr_crypto::verify_router_info(&decoded)
-            .map_err(|_| NormalActivationError::InvalidConfig)?;
-        let addresses = decoded.addresses().to_vec();
-        if addresses.len() != 2
-            || addresses
-                .iter()
-                .filter(|address| address.transport_style() == "SSU2")
-                .count()
-                != 1
-            || addresses
-                .iter()
-                .filter(|address| address.transport_style() == "NTCP2")
-                .count()
-                != 1
-            || addresses.iter().any(|address| {
-                address
-                    .options()
-                    .get("host")
-                    .and_then(|host| host.parse::<std::net::IpAddr>().ok())
-                    .is_none_or(|host| !host.is_loopback())
-                    || address
-                        .options()
-                        .get("port")
-                        .and_then(|port| port.parse::<u16>().ok())
-                        .is_none_or(|port| port < 1024)
-            })
+        let addresses = Self::decode_controlled_dual_addresses(dual_router_info)?;
+        // A bandwidth-enabled daemon must consult the
+        // enforced class before the role opens activation. A
+        // below-floor class returns before begin/complete so the
+        // coordinator stays Eligible-but-unadvertised; the caller
+        // publishes the tiered addressed form instead. A stale or
+        // half-present capacity gate fails closed: the classless `f`
+        // form is only available with enforcement disabled.
+        let capacity_class = Self::resolve_controlled_capacity(eligibility, governor)?;
+        if let Some(class) = capacity_class
+            && Self::controlled_capacity_form(class) == ControlledCapacityForm::Addressed
         {
-            return Err(NormalActivationError::InvalidConfig);
+            return Err(NormalActivationError::TierBelowFloodfillFloor(class));
         }
         if !self.coordinator.begin_activation() {
             self.coordinator.fail_activation();
@@ -1700,13 +1896,26 @@ impl FloodfillServiceState {
             self.coordinator.fail_activation();
             return Err(NormalActivationError::ActivationFailed);
         };
-        let local = match i2pr_netdb::LocalRouterInfoBuilder::new(bundle)
-            .build_controlled_floodfill_with_dual_loopback_addresses(
-                Date::from_millis(readiness.wall_now_ms),
-                controlled_router_options().map_err(|_| NormalActivationError::InvalidConfig)?,
+        let builder = i2pr_netdb::LocalRouterInfoBuilder::new(bundle);
+        let published = Date::from_millis(readiness.wall_now_ms);
+        let options =
+            controlled_router_options().map_err(|_| NormalActivationError::InvalidConfig)?;
+        let local = match capacity_class {
+            Some(class) => builder.build_controlled_floodfill_with_bandwidth_class_dual(
+                published,
+                options,
                 addresses.clone(),
                 &permit,
-            ) {
+                class,
+            ),
+            None => builder.build_controlled_floodfill_with_dual_loopback_addresses(
+                published,
+                options,
+                addresses.clone(),
+                &permit,
+            ),
+        };
+        let local = match local {
             Ok(local) => local,
             Err(error) => {
                 self.coordinator.fail_activation();
@@ -1768,6 +1977,95 @@ impl FloodfillServiceState {
         self.active_addresses = Some(addresses);
         self.active_permit = Some(permit);
         Ok(encoded)
+    }
+
+    /// Publishes the tiered addressed non-floodfill record after a
+    /// `TierBelowFloodfillFloor` activation refusal: builds the
+    /// comparator form from the already-validated dual addresses,
+    /// installs it on the runtime through the same endpoint-bound
+    /// gate as the floodfill form (the NTCP2 address must name the
+    /// bound loopback endpoint; the caps letter is not part of that
+    /// gate), and records the publication so later ticks do not
+    /// republish. The role coordinator is never touched: no permit
+    /// is minted, no role activates, and no floodfill advertisement
+    /// exists to withdraw. Fails closed on build or install; the
+    /// caller reports the refusal.
+    pub fn publish_controlled_tiered_addressed(
+        &mut self,
+        handle: &crate::router_i2np::Ssu2DaemonHandle,
+        bundle: &i2pr_crypto::RouterIdentityBundle,
+        addresses: Vec<i2pr_proto::RouterAddress>,
+        class: i2pr_netdb::BandwidthClass,
+        wall_now_ms: u64,
+        ntcp2_endpoint: std::net::SocketAddr,
+    ) -> Result<Vec<u8>, NormalActivationError> {
+        if !self.controlled_loopback {
+            return Err(NormalActivationError::InvalidConfig);
+        }
+        if Self::controlled_capacity_form(class) != ControlledCapacityForm::Addressed {
+            return Err(NormalActivationError::InvalidConfig);
+        }
+        let encoded = Self::build_controlled_tiered_addressed_record(
+            bundle,
+            addresses.clone(),
+            class,
+            wall_now_ms,
+        )
+        .map_err(NormalActivationError::BuildFailed)?;
+        handle
+            .install_controlled_dual_router_info(encoded.clone(), wall_now_ms, ntcp2_endpoint)
+            .map_err(|_| NormalActivationError::InstallFailed)?;
+        self.active_addresses = Some(addresses);
+        self.controlled_tiered_addressed_published = true;
+        Ok(encoded)
+    }
+
+    /// Whether the tiered addressed form is already published; later
+    /// activation ticks skip republishing while the tier holds.
+    pub const fn controlled_tiered_addressed_published(&self) -> bool {
+        self.controlled_tiered_addressed_published
+    }
+
+    /// Decodes the already-signed dual-transport record and enforces
+    /// the controlled loopback shape: exactly one SSU2 and one NTCP2
+    /// address, every host loopback, every port at least 1024.
+    /// Shared by the floodfill activation and the tiered addressed
+    /// fallback so both compositions gate identical material.
+    pub fn decode_controlled_dual_addresses(
+        dual_router_info: &[u8],
+    ) -> Result<Vec<i2pr_proto::RouterAddress>, NormalActivationError> {
+        let decoded = RouterInfo::decode(dual_router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
+            .map_err(|_| NormalActivationError::InvalidConfig)?;
+        i2pr_crypto::verify_router_info(&decoded)
+            .map_err(|_| NormalActivationError::InvalidConfig)?;
+        let addresses = decoded.addresses().to_vec();
+        if addresses.len() != 2
+            || addresses
+                .iter()
+                .filter(|address| address.transport_style() == "SSU2")
+                .count()
+                != 1
+            || addresses
+                .iter()
+                .filter(|address| address.transport_style() == "NTCP2")
+                .count()
+                != 1
+            || addresses.iter().any(|address| {
+                address
+                    .options()
+                    .get("host")
+                    .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+                    .is_none_or(|host| !host.is_loopback())
+                    || address
+                        .options()
+                        .get("port")
+                        .and_then(|port| port.parse::<u16>().ok())
+                        .is_none_or(|port| port < 1024)
+            })
+        {
+            return Err(NormalActivationError::InvalidConfig);
+        }
+        Ok(addresses)
     }
 
     /// Builds the withdrawal record for the active address without
@@ -2072,6 +2370,12 @@ pub enum NormalActivationError {
     BuildFailed(i2pr_netdb::LocalRouterInfoError),
     /// The RouterInfo install failed; the role was failed closed.
     InstallFailed,
+    /// The enforced capacity tier sits below the pinned Java
+    /// floodfill floor, so no `f` record may be built. The caller
+    /// publishes the tiered addressed non-floodfill form instead;
+    /// the role coordinator is left untouched. Carries the derived
+    /// class (public caps material only, never a secret).
+    TierBelowFloodfillFloor(i2pr_netdb::BandwidthClass),
     /// The local publish failed; the role was failed closed.
     PublishFailed,
     /// The withdrawal sequence failed; the role stays Draining and
@@ -2090,6 +2394,9 @@ impl std::fmt::Display for NormalActivationError {
             Self::ActivationFailed => "normal role activation failed",
             Self::BuildFailed(_) => "normal RouterInfo build failed",
             Self::InstallFailed => "normal RouterInfo install failed",
+            Self::TierBelowFloodfillFloor(_) => {
+                "normal capacity tier below floodfill floor; non-floodfill addressed form applies"
+            }
             Self::PublishFailed => "normal local publish failed",
             Self::WithdrawalFailed => "normal withdrawal failed",
         })
@@ -2097,6 +2404,19 @@ impl std::fmt::Display for NormalActivationError {
 }
 
 impl std::error::Error for NormalActivationError {}
+
+/// Which RouterInfo form a derived capacity class selects on the
+/// controlled loopback path. No secret material: the class is a
+/// public caps letter.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum ControlledCapacityForm {
+    /// N-or-higher: the floodfill role may advertise `f` beside
+    /// the enforced tier.
+    Floodfill,
+    /// Below the pinned Java floor: only the addressed,
+    /// tier-bearing, non-floodfill record may be published.
+    Addressed,
+}
 
 /// Shared tail of both activation compositions: eligibility update,
 /// role begin/complete, permit-gated floodfill build, atomic install,
@@ -2122,14 +2442,33 @@ struct ActivationInput<'a> {
     bundle: &'a i2pr_crypto::RouterIdentityBundle,
     snapshot: FloodfillEligibilitySnapshot,
     address: i2pr_proto::RouterAddress,
-    /// Peer-test-confirmed reachability proof (Plan 306, ADR 0030).
+    /// Peer-test-confirmed reachability proof.
     /// `Some` on the controlled path (where `activate_controlled`
     /// minted it beside a `Confirmed` outcome), `None` on the normal
     /// path, which stays `caps=f`. The option is the evidence switch:
     /// `R` is supplied only when the decided evidence holds.
     reachability_proof: Option<i2pr_netdb::LoopbackReachabilityProof>,
+    /// Whether this composition may assert a capability letter.
+    capability: CapabilityForm,
     service: &'a i2pr_runtime::Ssu2RuntimeService,
     wall_now_ms: u64,
+}
+
+/// Whether one activation composition may assert a capability letter.
+///
+/// This is not a bypass around the rule: the normal daemon seam never
+/// constructs [`CapabilityForm::Qualification`], and the only composition that
+/// does is the controlled-loopback qualification lane, which builds its own
+/// record under the permit and cannot run outside that profile. A
+/// composition with no advertisement permit names [`CapabilityForm::Withheld`]
+/// and receives the withdrawal shape, so an un-evidenced claim can never reach
+/// the wire by accident.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CapabilityForm {
+    /// The controlled qualification lane asserts its own qualification letter.
+    Qualification,
+    /// No advertisement permit: build the record without a capability letter.
+    Withheld,
 }
 
 fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, ActivationTailError> {
@@ -2154,28 +2493,13 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
         input.coordinator.fail_activation();
         ActivationTailError::Activation
     })?;
-    let built = match input.reachability_proof.as_ref() {
-        // Controlled path with peer-test-confirmed reachability:
-        // advertise `fR` (Plan 306, ADR 0030).
-        Some(proof) => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
-            .build_floodfill_reachable(
-                Date::from_millis(input.wall_now_ms),
-                controlled_router_options().map_err(|error| {
-                    input.coordinator.fail_activation();
-                    ActivationTailError::Build(error)
-                })?,
-                input.address.clone(),
-                &permit,
-                proof,
-            )
-            .map_err(|error| {
-                input.coordinator.fail_activation();
-                ActivationTailError::Build(error)
-            })?,
-        // Normal path (or any future path without the decided
-        // evidence): `caps=f`, unchanged.
-        None => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
-            .build_floodfill(
+    let built = match input.capability {
+        // A composition without an advertisement permit rebuilds the
+        // same qualified address in the withdrawal shape. The route survives
+        // and the capability letter does not, which is the honest record for
+        // evidence that does not exist.
+        CapabilityForm::Withheld => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+            .build_floodfill_withdrawal(
                 Date::from_millis(input.wall_now_ms),
                 controlled_router_options().map_err(|error| {
                     input.coordinator.fail_activation();
@@ -2188,6 +2512,43 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
                 input.coordinator.fail_activation();
                 ActivationTailError::Build(error)
             })?,
+        // The controlled qualification lane builds its own record under its
+        // own permit, and only inside the loopback qualification profile.
+        CapabilityForm::Qualification => match input.reachability_proof.as_ref() {
+            // Controlled path with peer-test-confirmed reachability:
+            // advertise `fR`.
+            Some(proof) => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+                .build_floodfill_reachable(
+                    Date::from_millis(input.wall_now_ms),
+                    controlled_router_options().map_err(|error| {
+                        input.coordinator.fail_activation();
+                        ActivationTailError::Build(error)
+                    })?,
+                    input.address.clone(),
+                    &permit,
+                    proof,
+                )
+                .map_err(|error| {
+                    input.coordinator.fail_activation();
+                    ActivationTailError::Build(error)
+                })?,
+            // Normal path (or any future path without the decided
+            // evidence): `caps=f`, unchanged.
+            None => i2pr_netdb::LocalRouterInfoBuilder::new(input.bundle)
+                .build_floodfill(
+                    Date::from_millis(input.wall_now_ms),
+                    controlled_router_options().map_err(|error| {
+                        input.coordinator.fail_activation();
+                        ActivationTailError::Build(error)
+                    })?,
+                    input.address.clone(),
+                    &permit,
+                )
+                .map_err(|error| {
+                    input.coordinator.fail_activation();
+                    ActivationTailError::Build(error)
+                })?,
+        },
     };
     let encoded = built
         .encoded(MAX_CONTROLLED_ROUTER_INFO_BYTES)
@@ -2212,8 +2573,8 @@ fn activation_tail(input: ActivationInput<'_>) -> Result<ActivationTail, Activat
     if publish_local_router_info(input.coordinator, &encoded, &permit, time).is_err() {
         // The fR-RI is already installed on the runtime: install the
         // same-address non-f record (the permit-gated withdrawal form)
-        // so a publish failure cannot leave a live advertisement behind
-        // (Plan 283 invariant 6). Best-effort: shutdown racing it owns
+        // so a publish failure cannot leave a live advertisement behind.
+        // Best-effort: shutdown racing it owns
         // the sockets anyway. Nothing is published to the coordinator
         // NetDB; the failed activation publishes nothing.
         if let Ok(withdrawn) = controlled_router_options().and_then(|options| {
@@ -2360,6 +2721,10 @@ pub struct FloodfillCoordinatorStats {
     pub queued_bytes: usize,
     pub delivered_effects: u64,
     pub failed_effects: u64,
+    /// Stores admitted from a listed lab peer while the role was
+    /// `Disabled`. Counted apart from `accepted_stores` so a lab exchange can
+    /// never be read as floodfill service.
+    pub lab_scoped_stores: u64,
 }
 
 /// Owns floodfill policy and bounded effects. A runtime owner drains effects over authenticated
@@ -2381,6 +2746,9 @@ pub struct FloodfillCoordinator {
     queued_bytes: usize,
     stats: FloodfillCoordinatorStats,
     maintenance_cursor: Option<i2pr_netdb::RecordId>,
+    /// The operator's authorized lab peers. A store from one of
+    /// these is admitted while the role is `Disabled`, and nothing else is.
+    lab_peers: Vec<Hash>,
 }
 
 impl FloodfillCoordinator {
@@ -2403,7 +2771,7 @@ impl FloodfillCoordinator {
     }
 
     /// Creates the coordinator around a preloaded ServerNetDb. Startup may use this after
-    /// Plan 276 persistence has revalidated each restored record and narrowed its provenance.
+    /// Persistence has revalidated each restored record and narrowed its provenance.
     pub fn new_with_netdb(
         local_router: Hash,
         netdb: ServerNetDb,
@@ -2431,7 +2799,42 @@ impl FloodfillCoordinator {
             queued_bytes: 0,
             stats: FloodfillCoordinatorStats::default(),
             maintenance_cursor: None,
+            lab_peers: Vec::new(),
         })
+    }
+
+    /// Installs the operator's authorized lab peers.
+    ///
+    /// The set is the **same** list the publication uses as its target
+    /// fallback, which is what makes the exchange two-sided: the peers this
+    /// router may publish to are the peers whose stores it will answer.
+    pub fn set_lab_peers(&mut self, lab_peers: Vec<Hash>) {
+        self.lab_peers = lab_peers;
+    }
+
+    /// The authorized lab peers this coordinator was given.
+    pub fn lab_peers(&self) -> &[Hash] {
+        &self.lab_peers
+    }
+
+    /// Whether one inbound store is admitted by the lab rule.
+    ///
+    /// Narrow by construction, and it must stay that way: a **direct** peer
+    /// whose hash the operator listed, and a **RouterInfo** store. Every other
+    /// combination keeps the role's answer. Nothing here can admit a lookup --
+    /// lookups do not pass through this function.
+    fn admits_lab_store(&self, peer: Hash, message: &DatabaseStoreMessage) -> bool {
+        if self.lab_peers.is_empty() || !self.lab_peers.contains(&peer) {
+            return false;
+        }
+        matches!(
+            message.data,
+            i2pr_proto::DatabaseStoreData::RouterInfoCompressed(_)
+                | i2pr_proto::DatabaseStoreData::Deferred {
+                    store_type: i2pr_proto::DatabaseStoreType::RouterInfo,
+                    ..
+                }
+        )
     }
 
     pub fn update_eligibility(
@@ -2520,8 +2923,17 @@ impl FloodfillCoordinator {
         time: FloodfillTime,
     ) -> FloodfillStoreEffect {
         if !self.role.accepts_new_work() {
-            self.stats.rejected_inactive = self.stats.rejected_inactive.saturating_add(1);
-            return FloodfillStoreEffect::Disabled;
+            // A listed lab peer's RouterInfo store is admitted even
+            // though this router's role is `Disabled`. The admission is
+            // narrower than the role and never widens it: one store kind, from
+            // one closed set of operator-named peers, counted separately. A
+            // lookup cannot reach this point, so floodfill service is
+            // unchanged.
+            if !self.admits_lab_store(peer.hash(), message) {
+                self.stats.rejected_inactive = self.stats.rejected_inactive.saturating_add(1);
+                return FloodfillStoreEffect::Disabled;
+            }
+            self.stats.lab_scoped_stores = self.stats.lab_scoped_stores.saturating_add(1);
         }
         let Some(_request) = self
             .resources
@@ -2606,7 +3018,21 @@ impl FloodfillCoordinator {
         time: FloodfillTime,
     ) -> Result<FloodfillDispatchOutcome, crate::router_i2np::RouterI2npError> {
         if !self.role.accepts_new_work() {
-            return Ok(FloodfillDispatchOutcome::Ignored(outcome));
+            // A listed lab peer's RouterInfo store still reaches
+            // `handle_store`, even though the role is `Disabled`. This gate is
+            // the one the live SSU2 path hits first, so without it the
+            // coordinator's lab admission would be dead code and a lab peer's
+            // store would come back `Ignored` -- which looks like packet loss
+            // rather than a policy refusal. Every other body, and every other
+            // peer, keeps today's answer.
+            let lab_store = matches!(
+                &body,
+                Some(crate::router_i2np::FloodfillControlBody::DatabaseStore(message))
+                    if self.admits_lab_store(peer.hash(), message)
+            );
+            if !lab_store {
+                return Ok(FloodfillDispatchOutcome::Ignored(outcome));
+            }
         }
         let message_id = match &outcome {
             crate::router_i2np::RouterI2npOutcome::RouterControl { message_id, .. } => *message_id,
@@ -2866,6 +3292,137 @@ mod tests {
         ));
     }
 
+    /// The tier split is total: every class maps to
+    /// exactly one controlled form, with the floor at N.
+    #[test]
+    fn controlled_capacity_form_splits_every_class_at_java_floor() {
+        use i2pr_netdb::BandwidthClass as Class;
+        for class in [Class::N, Class::O, Class::P, Class::X] {
+            assert_eq!(
+                FloodfillServiceState::controlled_capacity_form(class),
+                ControlledCapacityForm::Floodfill,
+                "class {class:?} must keep the floodfill form"
+            );
+        }
+        for class in [Class::K, Class::L, Class::M] {
+            assert_eq!(
+                FloodfillServiceState::controlled_capacity_form(class),
+                ControlledCapacityForm::Addressed,
+                "class {class:?} must take the addressed form"
+            );
+        }
+    }
+
+    fn capacity_governor(inbound: u64, outbound: u64) -> i2pr_runtime::BandwidthGovernor {
+        i2pr_runtime::BandwidthGovernor::new(i2pr_runtime::BandwidthGovernorConfig {
+            inbound_bytes_per_second: inbound,
+            outbound_bytes_per_second: outbound,
+            burst_bytes: 128 * 1024,
+            control_reserve_percent: 10,
+            max_pending_requests: 16,
+            max_pending_per_peer: 2,
+        })
+        .expect("enabled shaper")
+    }
+
+    /// Resolution is total and fail-closed: absent
+    /// enforcement stays legacy, a current class resolves, and stale
+    /// or half-present gates refuse instead of publishing classless.
+    #[test]
+    fn resolve_controlled_capacity_stays_legacy_or_current_or_refused() {
+        assert_eq!(
+            FloodfillServiceState::resolve_controlled_capacity(None, None),
+            Ok(None)
+        );
+        let governor = capacity_governor(512 * 1024, 256 * 1024);
+        let eligibility = CapacityEligibility::issue(Some(&governor), 50).expect("class permit");
+        assert_eq!(
+            FloodfillServiceState::resolve_controlled_capacity(Some(&eligibility), Some(&governor)),
+            Ok(Some(i2pr_netdb::BandwidthClass::N))
+        );
+        let replacement = capacity_governor(1024 * 1024, 1024 * 1024);
+        assert_eq!(
+            FloodfillServiceState::resolve_controlled_capacity(
+                Some(&eligibility),
+                Some(&replacement)
+            ),
+            Err(NormalActivationError::InvalidConfig)
+        );
+        assert_eq!(
+            FloodfillServiceState::resolve_controlled_capacity(Some(&eligibility), None),
+            Err(NormalActivationError::InvalidConfig)
+        );
+        assert_eq!(
+            FloodfillServiceState::resolve_controlled_capacity(None, Some(&governor)),
+            Err(NormalActivationError::InvalidConfig)
+        );
+    }
+
+    /// The below-floor refusal is a pure per-tick decision:
+    /// repeated resolution with L-class inputs yields the addressed
+    /// form on every tick, so no evaluation tick can drift into
+    /// activation. (The live shape phases prove the caller maps this
+    /// refusal to the tiered addressed publication instead.)
+    #[test]
+    fn tier_below_floor_refuses_identically_every_tick() {
+        let governor = capacity_governor(131_072, 131_072);
+        let eligibility = CapacityEligibility::issue(Some(&governor), 25).expect("class permit");
+        for _ in 0..3 {
+            let class = FloodfillServiceState::resolve_controlled_capacity(
+                Some(&eligibility),
+                Some(&governor),
+            )
+            .expect("current class resolves")
+            .expect("bandwidth-enabled tick carries a class");
+            assert_eq!(class, i2pr_netdb::BandwidthClass::L);
+            assert_eq!(
+                FloodfillServiceState::controlled_capacity_form(class),
+                ControlledCapacityForm::Addressed
+            );
+        }
+    }
+
+    fn controlled_ntcp2_test_address() -> i2pr_proto::RouterAddress {
+        let options = i2pr_proto::Mapping::from_entries(vec![
+            ("host".to_string(), "127.0.0.1".to_string()),
+            ("i".to_string(), i2p_b64(&[3; 16])),
+            ("port".to_string(), "23456".to_string()),
+            ("s".to_string(), i2p_b64(&[4; 32])),
+            ("v".to_string(), "2".to_string()),
+        ])
+        .expect("test ntcp2 address options");
+        i2pr_proto::RouterAddress::new(
+            10,
+            Date::from_millis(9_999_999_999_999),
+            "NTCP2".to_string(),
+            options,
+        )
+        .expect("test ntcp2 address")
+    }
+
+    /// The below-floor record carries the truthful tier
+    /// with both loopback addresses, no `f`, and a valid signature.
+    #[test]
+    fn tiered_addressed_record_carries_truthful_tier_without_f() {
+        let bundle = test_bundle();
+        let addresses = vec![
+            test_material("127.0.0.1", true).address,
+            controlled_ntcp2_test_address(),
+        ];
+        let encoded = FloodfillServiceState::build_controlled_tiered_addressed_record(
+            &bundle,
+            addresses,
+            i2pr_netdb::BandwidthClass::L,
+            TEST_WALL_MS,
+        )
+        .expect("tiered addressed record");
+        let decoded = i2pr_proto::RouterInfo::decode(&encoded, MAX_CONTROLLED_ROUTER_INFO_BYTES)
+            .expect("record decodes");
+        i2pr_crypto::verify_router_info(&decoded).expect("record verifies");
+        assert_eq!(decoded.options().get("caps"), Some("L"));
+        assert_eq!(decoded.addresses().len(), 2);
+    }
+
     fn coordinator() -> FloodfillCoordinator {
         FloodfillCoordinator::new(
             Hash::from_bytes([9; 32]),
@@ -3063,7 +3620,7 @@ mod tests {
         let mut leased = coordinator.pop_effect().expect("leased ack");
         let (peer, bytes) = encode_floodfill_effect(&mut leased, 1000).expect("encode ack");
         assert_eq!(peer.hash(), gateway);
-        // Plan 302 pin: the outer envelope must be the 9-byte short-transport form the
+        // Pin: the outer envelope must be the 9-byte short-transport form the
         // SSU2 session layer reads, never the 16-byte standard header whose millisecond
         // expiration the reference misreads as seconds and drops as expired.
         assert_short_transport_form(&bytes, 1000);
@@ -3150,7 +3707,7 @@ mod tests {
         assert_eq!(store.reply_gateway, None);
     }
 
-    /// Plan 302 pin: asserts `bytes` carry the 9-byte short-transport header with a
+    /// Pin: asserts `bytes` carry the 9-byte short-transport header with a
     /// sane seconds expiration derived from `now_ms`, and reject the 16-byte
     /// standard parse. The pre-fix encoder fails this pin: its millisecond
     /// expiration makes the session-layer seconds read land in 1970.
@@ -3206,7 +3763,7 @@ mod tests {
 
     #[test]
     fn reference_short_header_layout_matches_session_parse_offsets() {
-        // Plan 302 cross-check, built without our encoder: the exact-pinned
+        // Cross-check, built without our encoder: the exact-pinned
         // reference (`I2NPProtocol.h` short-header offsets, consumed by
         // `SSU2Session::HandleI2NPMsg`) lays out `[type(1)][message id(4 BE)]
         // [expiration seconds(4 BE)][body]`. The session layer parses exactly
@@ -3233,7 +3790,7 @@ mod tests {
         assert!(I2npMessage::decode_standard(&wire, MAX_FLOODFILL_EFFECT_BYTES).is_err());
     }
 
-    // ------------------------------------------ Plan 279 normal path ----
+    // ------------------------------------------ Normal path ----
 
     use i2pr_crypto::RouterIdentityBundle;
     use rand_chacha::ChaCha8Rng;
@@ -3295,6 +3852,11 @@ mod tests {
         .expect("test router address");
         i2pr_runtime::Ssu2PublicationMaterial {
             address,
+            form: i2pr_runtime::Ssu2PublicationForm::Direct,
+            // The floodfill path never advertises the
+            // introducer role -- the reference clears the role for a
+            // floodfill router (`libi2pd/RouterContext.cpp:655`).
+            advertises_introducer_role: false,
             evidence_expires_at: Duration::from_secs(3600),
             reachability: if reachable {
                 i2pr_transport::ReachabilityState::Reachable
@@ -3309,9 +3871,33 @@ mod tests {
         }
     }
 
+    /// Writes a schema-1, two-family, r3 evidence record for the test
+    /// coordinator's local hash (see `coordinator()`), plus the closure record
+    /// it cites, and returns the temp-dir guard with the record path.
+    fn evidence_record() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("evidence temp dir");
+        std::fs::write(dir.path().join("550-status.md"), "closure record\n")
+            .expect("closure record");
+        let subject = crate::advertisement::router_identity_hex(&Hash::from_bytes([9; 32]));
+        let mut record = format!("schema = 1\ntier = \"r3\"\nrouter_identity = \"{subject}\"\n");
+        for (family, commit) in [
+            ("i2pd", crate::advertisement::I2PD_REFERENCE_COMMIT),
+            ("java", crate::advertisement::JAVA_I2P_REFERENCE_COMMIT),
+        ] {
+            record.push_str(&format!(
+                "[[evidence]]\nfamily = \"{family}\"\ndirection = \"inbound\"\nclosure_record = \"550-status.md\"\ncommit = \"{commit}\"\ncounts_hash = \"{}\"\n",
+                "ab".repeat(32)
+            ));
+        }
+        let path = dir.path().join("evidence.toml");
+        std::fs::write(&path, record).expect("evidence record");
+        (dir, path)
+    }
+
     fn ready(material: Option<&i2pr_runtime::Ssu2PublicationMaterial>) -> NormalReadiness<'_> {
         NormalReadiness {
             material,
+            bound_address_publishable: false,
             wall_now_ms: TEST_WALL_MS,
             netdb_ready: true,
             storage_ready: true,
@@ -3324,7 +3910,7 @@ mod tests {
 
     #[test]
     fn normal_default_intent_off_never_activates() {
-        // Plan 279 §10: default-off. Even with a publicly reachable
+        // Default-off. Even with a publicly reachable
         // address and every measured signal true, no intent means no
         // eligibility, no role movement, no permit.
         let material = test_material("198.51.100.7", true);
@@ -3343,7 +3929,7 @@ mod tests {
         // Preparation without intent fails before touching the role.
         let mut coordinator = coordinator();
         assert!(matches!(
-            prepare_normal_activation(&mut coordinator, &test_bundle(), false, &readiness),
+            prepare_normal_activation(&mut coordinator, &test_bundle(), false, &readiness, None),
             Err(NormalActivationError::NotRequested)
         ));
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Disabled);
@@ -3351,7 +3937,7 @@ mod tests {
 
     #[test]
     fn normal_loopback_material_stays_disabled_without_f() {
-        // Plan 279 §10: explicit opt-in but ineligible. A loopback
+        // Explicit opt-in but ineligible. A loopback
         // address can never be publicly reachable, so the role stays
         // Disabled with categorical reasons and no permit exists.
         let material = test_material("127.0.0.1", true);
@@ -3366,7 +3952,7 @@ mod tests {
         assert_eq!(state.role_state(), FloodfillRoleState::Disabled);
         let mut coordinator = coordinator();
         assert!(matches!(
-            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness),
+            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness, None),
             Err(NormalActivationError::EligibilityFailed(_))
         ));
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Disabled);
@@ -3458,7 +4044,7 @@ mod tests {
 
     #[test]
     fn normal_eligible_prepares_caps_f_record() {
-        // Plan 279 §10: eligible intent prepares a signed `caps=f`
+        // Eligible intent prepares a signed `caps=f`
         // record through the real permit-gated builder — no socket.
         let material = test_material("198.51.100.7", true);
         let readiness = ready(Some(&material));
@@ -3471,8 +4057,10 @@ mod tests {
         assert_eq!(state.role_state(), FloodfillRoleState::Eligible);
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
         let decoded = RouterInfo::decode(&prepared.router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
             .expect("decode prepared RouterInfo");
@@ -3489,16 +4077,52 @@ mod tests {
     }
 
     #[test]
+    fn normal_without_evidence_withholds_the_capability() {
+        // Eligibility and the role permit are necessary but no longer
+        // sufficient. With no evidence record the same qualified address is
+        // prepared in the withdrawal form, the claim names the refusal, and the
+        // activation still completes -- a refusal degrades the claim, it never
+        // aborts the router.
+        let material = test_material("198.51.100.7", true);
+        let readiness = ready(Some(&material));
+        let mut coordinator = coordinator();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &test_bundle(), true, &readiness, None)
+                .expect("prepare degrades rather than aborting");
+        assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
+        assert_eq!(
+            prepared.claim.refusal(),
+            Some(crate::advertisement::AdvertisementRefusal::NoRecord)
+        );
+        assert!(!prepared.claim.is_evidenced());
+        let decoded = RouterInfo::decode(&prepared.router_info, MAX_CONTROLLED_ROUTER_INFO_BYTES)
+            .expect("decode prepared RouterInfo");
+        assert!(
+            decoded
+                .capabilities()
+                .expect("capabilities")
+                .is_none_or(|caps| !caps.as_str().contains('f')),
+            "an un-evidenced activation must not advertise f"
+        );
+        assert_eq!(
+            decoded.addresses()[0].options().get("host"),
+            Some("198.51.100.7")
+        );
+    }
+
+    #[test]
     fn normal_withdrawal_prepare_removes_f_and_keeps_address() {
-        // Plan 279 §10: health loss withdraws `f` while keeping the
+        // Health loss withdraws `f` while keeping the
         // same qualified address. Mirrors the controlled drain
         // semantics without a socket.
         let material = test_material("198.51.100.7", true);
         let readiness = ready(Some(&material));
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         assert_eq!(coordinator.role_state(), FloodfillRoleState::Active);
         // Health loss: reachability evidence lapses.
         let lapsed = test_material("198.51.100.7", false);
@@ -3545,15 +4169,17 @@ mod tests {
 
     #[test]
     fn normal_recovery_requires_fresh_eligibility_not_stale_state() {
-        // Plan 279 §10: after a drain completes, the role is Disabled
+        // After a drain completes, the role is Disabled
         // and only a fresh eligible tick re-opens activation. Stale
         // Active state is never restored.
         let material = test_material("198.51.100.7", true);
         let readiness = ready(Some(&material));
         let bundle = test_bundle();
         let mut coordinator = coordinator();
-        let prepared = prepare_normal_activation(&mut coordinator, &bundle, true, &readiness)
-            .expect("prepare");
+        let (_evidence_dir, record) = evidence_record();
+        let prepared =
+            prepare_normal_activation(&mut coordinator, &bundle, true, &readiness, Some(&record))
+                .expect("prepare");
         let (loss_snapshot, _) =
             evaluate_normal_eligibility(true, &ready(Some(&test_material("198.51.100.7", false))));
         let _ = prepare_normal_withdrawal(
@@ -3583,7 +4209,7 @@ mod tests {
 
     #[test]
     fn normal_status_reports_requested_effective_and_reasons() {
-        // Plan 279 §4F: requested intent, effective role, categorical
+        // Requested intent, effective role, categorical
         // reasons. Reason labels are stable and carry no peer data.
         let material = test_material("127.0.0.1", true);
         let readiness = ready(Some(&material));
@@ -3605,7 +4231,7 @@ mod tests {
 
     #[test]
     fn normal_refresh_intent_applies_valid_change_and_freezes_on_invalid() {
-        // Plan 279 §4D/§4E: a valid true->false re-read applies
+        // A valid true->false re-read applies
         // immediately (next tick withdraws); an invalid re-read keeps
         // the previous intent and records ConfigInvalid without
         // mutating anything else.

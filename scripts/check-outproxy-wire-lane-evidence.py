@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 342 evidence-integrity check for the loopback outproxy wire lane.
+"""Evidence-integrity check for the loopback outproxy wire lane.
 
 The shell wrapper ``scripts/check-outproxy-wire-lane-evidence.sh`` documents the
 boundary and execs this file.

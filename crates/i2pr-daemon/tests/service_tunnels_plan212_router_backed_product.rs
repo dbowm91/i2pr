@@ -1,8 +1,8 @@
-//! Plan 213 — M10 router-backed generic Direction A + Direction B
+//! M10 router-backed generic Direction A + Direction B
 //! product qualification driver.
 //!
-//! Consumes the same production composition API that Plan 211
-//! consumes ([`ServiceProduct::start`] / `poll_inbound` /
+//! Consumes the same production composition API that the
+//! application drivers consume ([`ServiceProduct::start`] / `poll_inbound` /
 //! `remote_counters`). The driver never constructs or drives lower
 //! router/tunnel/Streaming objects:
 //!
@@ -21,8 +21,8 @@
 //!
 //! Run against exact-pinned unmodified i2pd 2.61.0
 //! (`635b013a612ff47278ef02acf8580a28e10e26c5`) in the controlled
-//! interop environment via the standalone Plan 213 runner
-//! (`tests/integration/service-tunnels/run-plan213-generic.sh`).
+//! interop environment via the standalone generic runner
+//! (under `tests/integration/service-tunnels/`).
 //!
 //! ### Direction A — i2pr generic client -> i2pd STREAM service
 //!
@@ -52,11 +52,11 @@
 //!
 //! Both directions are mandatory. Without the exact-pinned
 //! environment the test fails closed with a clear message (no
-//! silent pass). Evidence keys follow Plan 212 §21 (retained
-//! where useful) plus the Plan 213 §13 mandatory facts. No
+//! silent pass). Evidence keys follow §21 where useful, plus the
+//! §13 mandatory facts. No
 //! mandatory fact is a literal success: every row derives from
 //! executed I/O, typed product summaries, counter deltas, or
-//! subprocess exit codes. Exactly one `plan213-terminal-classification`
+//! subprocess exit codes. Exactly one terminal-classification
 //! row (`P213-{A..N}`) is recorded per run.
 //!
 //! Required environment:
@@ -168,7 +168,7 @@ fn large_payload() -> Vec<u8> {
 /// Parses `KEY=VALUE` facts text strictly: every required key must
 /// appear exactly once with a single consistent value; duplicates
 /// with conflicting values and missing keys are rejected
-/// (Plan 213 §15 items 17–18).
+///.
 fn parse_facts_strict(text: &str, required: &[&str]) -> Result<HashMap<String, String>, String> {
     let mut facts: HashMap<String, String> = HashMap::new();
     for line in text.lines() {
@@ -280,7 +280,7 @@ fn build_generic_server(target: SocketAddr) -> ServiceTunnelSpec {
 }
 
 /// Drives one future to completion while the production inbound
-/// pipeline keeps pumping (Plan 213 §A2). Inbound SSU2/TunnelData/
+/// pipeline keeps pumping. Inbound SSU2/TunnelData/
 /// Garlic/Streaming replies must keep entering
 /// `ServiceProduct::poll_inbound()` while the local TCP client
 /// awaits bytes; this combinator is the bounded pattern that
@@ -307,7 +307,7 @@ struct DirectionAOutcome {
 }
 
 /// Real local TCP application I/O through the M10 GenericClient
-/// listener (Plan 213 §A1): two sequential connections (small,
+/// listener: two sequential connections (small,
 /// then large so the target attributes one digest per
 /// connection), exact-length reads, SHA-256 comparison, orderly
 /// half-close after each response.
@@ -317,7 +317,7 @@ struct DirectionAOutcome {
 /// composed and delivered (observed through the typed
 /// `remote_outbound_composed` counter), so the harness-only
 /// fixture registers its `STREAM ACCEPT` after data is in flight —
-/// the accept ordering the proven Plan 193 lane uses.
+/// the accept ordering the proven streaming lane uses.
 async fn direction_a_exchange(
     product: &mut ServiceProduct,
     client_port: u16,
@@ -348,7 +348,7 @@ async fn direction_a_exchange(
             .map_err(|error| format!("direction-a {label} write failed: {error}"))?;
         // Wait until the production sweep composed the SYN/DATA
         // cells for this connection before arming the reference
-        // ACCEPT (Plan 193 accept-after-data ordering).
+        // ACCEPT.
         let compose_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
             pump_while(product, tokio::time::sleep(Duration::from_millis(100))).await;
@@ -393,7 +393,7 @@ struct DirectionBOutcome {
     large_sha: String,
 }
 
-/// Independent i2pd STREAM CONNECT initiation (Plan 213 §C2).
+/// Independent i2pd STREAM CONNECT initiation.
 /// Spawns the harness-only SAM fixture in `connect` mode as a
 /// child process and keeps polling `ServiceProduct::poll_inbound()`
 /// while i2pd attempts the connection and moves bytes.
@@ -503,11 +503,11 @@ async fn direction_b_exchange(
     })
 }
 
-/// Plan 213 generic Direction A + Direction B product lane.
+/// Generic Direction A + Direction B product lane.
 ///
 /// Fail-closed without the exact-pinned environment. With the
 /// environment, drives the production composition end-to-end and
-/// emits the documented Plan 212 §21 + Plan 213 §13 evidence keys.
+/// emits the documented §21 and §13 evidence keys.
 /// Never constructs the forbidden lower-stack types (enforced by
 /// the static checker).
 #[tokio::test(flavor = "current_thread")]
@@ -544,12 +544,12 @@ async fn plan212_router_backed_generic_directions() {
 
     // Destination reference for the generic client spec.
     //
-    // Plan 213 §A — full configured destination material (not a
+    // Full configured destination material (not a
     // bare b32 hash): only the `ConfiguredDestination` shape
     // resolves to a remote-capable target at supervisor start
     // (real signing key from the i2pd public encoding; ECIES
     // delivery uses the provision-installed LS2 leases, mirroring
-    // the proven Plan 193 construction). A non-co-owned
+    // the proven streaming construction). A non-co-owned
     // `Base32Hash` stops at `LookupRequired` and the service
     // never serves its listener.
     let generic_dest_ref =
@@ -581,7 +581,7 @@ async fn plan212_router_backed_generic_directions() {
     let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("router bundle");
     let data_dir = tempfile::tempdir().expect("temp data dir");
 
-    // Plan 212 §8 — router-only reference peer (no application
+    // Router-only reference peer (no application
     // destination hash). Per-service lookup derives from the
     // generic client spec destination inside the production
     // composition.
@@ -602,6 +602,17 @@ async fn plan212_router_backed_generic_directions() {
         options: Default::default(),
         addressbook: i2pr_daemon::addressbook::SharedAddressBook::new(),
         shared_manager: None,
+
+        // This lane does not enable the exploratory
+        // build posture, so it owns no driver.
+        exploratory_driver: None,
+        // The integration lane owns no bootstrap store and
+        // no peer-profile handle, so its reconcile has no source.
+        bootstrap: None,
+        peer_profiles: None,
+        reconcile_period_ms: i2pr_daemon::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
+        // The qualification lane owns no discovery spine.
+        discovery: None,
     };
     let mut product = match ServiceProduct::start(spec).await {
         Ok(product) => product,
@@ -623,7 +634,7 @@ async fn plan212_router_backed_generic_directions() {
     // Listener + router-backed provisioning proofs. The production
     // composition installed real router-backed material per service
     // before supervisors started; the driver reads only typed
-    // surfaces (Plan 213 §E2). Failure here classifies P213-D.
+    // surfaces. Failure here classifies P213-D.
     let client_port = product
         .client_listener_port(PLAN213_CLIENT_SPEC_ID)
         .expect("Plan 213 generic client listener was not bound");
@@ -713,7 +724,7 @@ async fn plan212_router_backed_generic_directions() {
     );
 
     // Lookup rows derive from the operation-boundary counters the
-    // provisioning pass advanced (Plan 213 §E3).
+    // provisioning pass advanced.
     let before_a = product.remote_counters().await;
     write_subfact(
         &evidence_dir,
@@ -737,7 +748,7 @@ async fn plan212_router_backed_generic_directions() {
 
     // ---- Direction A -------------------------------------------------
     // Real local TCP application I/O through the M10 GenericClient
-    // listener with concurrent inbound pumping (Plan 213 §A).
+    // listener with concurrent inbound pumping.
     let direction_a = tokio::time::timeout(
         DIRECTION_TIMEOUT,
         direction_a_exchange(&mut product, client_port, accept_trigger.as_deref()),
@@ -812,7 +823,7 @@ async fn plan212_router_backed_generic_directions() {
         if direction_a.large_match { "1" } else { "0" },
     );
     // Target-side observation comes from the fixture facts file,
-    // never from the driver's own echo (Plan 213 §D).
+    // never from the driver's own echo.
     let a_facts = poll_facts_file(&a_target_facts, &["conn0_sha", "conn1_sha"]);
     let (a_target_small, a_target_large) = match a_facts {
         Some(facts) => (
@@ -876,9 +887,9 @@ async fn plan212_router_backed_generic_directions() {
 
     // ---- Direction B -------------------------------------------------
     // The i2pr GenericServer public Destination comes from the
-    // read-only product surface (Plan 213 §C1); the independent
+    // read-only product surface; the independent
     // i2pd fixture initiates through ordinary `STREAM CONNECT`
-    // (Plan 213 §C2) while inbound keeps pumping.
+    // while inbound keeps pumping.
     let server_info = product
         .service_destination_public_info(PLAN213_SERVER_SPEC_ID)
         .expect("Plan 213 server public destination must resolve");
@@ -938,7 +949,7 @@ async fn plan212_router_backed_generic_directions() {
     );
     // The reference connected through ordinary lookup, so the
     // server LS2 publication path is proven functionally
-    // (Plan 213 criterion 14): the value derives from the
+    //: the value derives from the
     // independent initiator's exit code plus its digest matches.
     write_subfact(
         &evidence_dir,
@@ -950,7 +961,7 @@ async fn plan212_router_backed_generic_directions() {
         },
     );
     // Target-side observation from the harness-owned echo target
-    // (Plan 213 §D): the pass requires the target to have seen
+    //: the pass requires the target to have seen
     // the same digests the initiator sent.
     let b_facts = poll_facts_file(&b_target_facts, &["conn0_request_sha", "conn1_request_sha"]);
     let (b_target_small, b_target_large) = match b_facts {
@@ -1001,7 +1012,7 @@ async fn plan212_router_backed_generic_directions() {
         &b_inbound_delta.to_string(),
     );
     // Inbound dispatch advanced only through the owner-resolved
-    // canonical path (Plan 213 criterion 15/16 + P213-J); an
+    // canonical path; an
     // orphaned receive would have incremented the typed orphan
     // counter instead.
     write_subfact(
@@ -1026,7 +1037,7 @@ async fn plan212_router_backed_generic_directions() {
         panic!("Plan 213 Direction B response-path composition missing");
     }
 
-    // Zero-delta integrity over the whole run (Plan 213 §E3). The
+    // Zero-delta integrity over the whole run. The
     // operation-boundary counters are monotonic, so a whole-run
     // zero implies per-direction zero (criteria 8–10).
     let coowned_delta = after_b
@@ -1058,7 +1069,7 @@ async fn plan212_router_backed_generic_directions() {
         panic!("Plan 213 counter integrity violated");
     }
 
-    // Cleanup is a checked result, not a literal (Plan 213 §E4).
+    // Cleanup is a checked result, not a literal.
     let shutdown_ok = product.shutdown().await.is_ok();
     write_subfact(
         &evidence_dir,
@@ -1074,7 +1085,7 @@ async fn plan212_router_backed_generic_directions() {
         panic!("Plan 213 product shutdown failed");
     }
 
-    // Exactly one terminal classification per run (Plan 213 §14).
+    // Exactly one terminal classification per run.
     append_evidence(
         &evidence_dir,
         "plan213-terminal-classification",
@@ -1084,7 +1095,7 @@ async fn plan212_router_backed_generic_directions() {
 
 #[cfg(test)]
 mod plan213_driver_unit_tests {
-    //! Plan 213 §15 — focused unit rows for the qualification
+    //! Focused unit rows for the qualification
     //! driver's pure evidence helpers (no network, routine CI).
     //!
     //! 3. Direction A evidence aggregation rejects no-I/O scaffold;
@@ -1159,7 +1170,7 @@ mod plan213_driver_unit_tests {
     #[test]
     fn plan213_monotonic_zero_implies_per_window_zero() {
         // Whole-run zero over monotonic counters implies each
-        // sub-window is zero (Plan 213 §E3 criteria 8–10).
+        // sub-window is zero.
         let (before_a, after_a, after_b) = (4_u64, 4_u64, 4_u64);
         assert_eq!(after_a.saturating_sub(before_a), 0);
         assert_eq!(after_b.saturating_sub(after_a), 0);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Plan 379 -- repository-wide license-metadata drift guard.
+"""Repository-wide license-metadata drift guard.
 
-Plan 379's registration commit added an owner-selected MIT `LICENSE`, the README
+The registration commit added an owner-selected MIT `LICENSE`, the README
 license section, and `license = "MIT"` under `[workspace.package]`. That is the
 *legal* half. The *metadata* half is separate and was, at that commit, silently
 absent: not one of the 26 workspace member manifests inherited the workspace

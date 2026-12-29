@@ -1,4 +1,4 @@
-//! Plan 187 live destination message-plane trajectory.
+//! Live destination message-plane trajectory.
 //!
 //! Drives the daemon-owned
 //! [`DestinationTunnelCoordinator`] end-to-end through real
@@ -406,7 +406,7 @@ impl Side {
             .dispatcher
             .pop_payload(self.identity.id())
             .expect("application payload");
-        // Plan 192: the queued Garlic Clove bytes are now the
+        // The queued Garlic Clove bytes are now the
         // i2pd-compatible 9-byte short-transport Data envelope whose
         // body is the i2pd-compatible I2CP-style Data wire shape.
         // The dispatcher surfaces the inner Data body bytes verbatim;
@@ -828,8 +828,11 @@ fn local_ls2_publication_traverses_tunnel_with_protocol_ack() {
         .expect("compose publication");
     assert!(proof.via_tunnel);
     // Protocol-derived DeliveryStatus acknowledgement completes the row.
-    let acked = coord.correlate_ls2_publication_status(0xE064).expect("ack");
-    assert_eq!(acked, request_id);
+    let acked = coord
+        .correlate_ls2_publication_status(0xE064, 0x5252)
+        .expect("ack");
+    assert_eq!(acked.request_id, request_id);
+    assert_eq!(acked.inbound_tunnel_id, 0x5252);
     assert_eq!(coord.counters().publications_acked, 1);
 }
 

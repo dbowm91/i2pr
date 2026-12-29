@@ -24,6 +24,9 @@ The official protocol is based on `Noise_XK_25519_ChaChaPoly_SHA256` with I2P-sp
 
 - Parse and validate NTCP2 RouterAddress options, including host/port, static key and initialization-vector material.
 - Generate persistent transport static keys independently from ephemeral handshake keys.
+- On a public path, a published NTCP2 address names `ssu2.external_ipv4` and `transport.ntcp2.listen_port`; when that declaration is absent the address is withheld and the NAT bind is not substituted.
+- When `transport.ntcp2.public_dial` is set, outbound NTCP2 dial candidacy requires a transport-parsable NTCP2 address whose host is a globally routable unicast address, production `netId` `2` when present, and `router.version` at least at the same floodfill floor the SSU2 peer pool uses. The SSU2 peer pool does not apply this predicate. It admits only SSU2 dial targets and still counts a router with no qualified SSU2 address as `skipped_no_ssu2`. This rule does not assert protocol support or interoperability.
+- I2NP delivery uses an established NTCP2 link ahead of SSU2. A peer that publishes a qualified public NTCP2 address is dialed on NTCP2, and that message is not also sent on SSU2. SSU2 is used when that address is absent, and on a later message after the NTCP2 dial has failed and the peer also has qualified SSU2. `skipped_no_ssu2` remains the SSU2 pool's count. This rule does not assert protocol support or interoperability.
 - Publish only addresses actually reachable under the router’s current policy.
 - Keep address observation and RouterInfo mutation outside the transport codec/state machine.
 

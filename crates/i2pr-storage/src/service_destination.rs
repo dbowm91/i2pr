@@ -1,4 +1,4 @@
-//! Plan 175 §3 persistent router-owned service destination identity storage.
+//! Persistent router-owned service destination identity storage.
 //!
 //! Each enabled server-tunnel service owns one stable router-owned
 //! destination. Its private material (Ed25519 signing seed, X25519
@@ -55,16 +55,16 @@ pub const SERVICE_DESTINATIONS_SUBDIR: &str = "service_destinations";
 pub const MAX_SERVICE_DESTINATION_FILE_SIZE: usize = 4096;
 /// Version of the explicit private service destination format.
 ///
-/// Plan 223: v1 files carry the pre-corrective X25519 Destination shape
+/// V1 files carry the pre-corrective X25519 Destination shape
 /// (320-byte padding, no legacy filler) and reconstruct byte-identical
 /// X25519 Destinations on load. v2 files carry the Java-compatible legacy
 /// identity shape (256-byte public filler + 96-byte padding) and
 /// reconstruct ElGamal/type-0 Destinations. New generations write v2;
 /// v1 decodes are preserved with no silent hash change.
 pub const SERVICE_DESTINATION_FORMAT_VERSION: u16 = 2;
-/// Legacy v1 version (pre-Plan-223 X25519 Destination shape).
+/// Legacy v1 version (X25519 Destination shape).
 pub const SERVICE_DESTINATION_FORMAT_VERSION_V1: u16 = 1;
-/// Current v2 version (Plan-223 legacy ElGamal Destination shape).
+/// Current v2 version.
 pub const SERVICE_DESTINATION_FORMAT_VERSION_V2: u16 = 2;
 /// Legacy ElGamal public-filler length for v2 records.
 pub const SERVICE_DESTINATION_LEGACY_FILLER_LENGTH: usize = 256;
@@ -167,7 +167,7 @@ pub enum ServiceDestinationStorageError {
 
 /// A loaded service destination identity.
 ///
-/// Plan 223: v1 records (no filler, 320-byte padding) reconstruct the
+/// V1 records (no filler, 320-byte padding) reconstruct the
 /// legacy X25519 Destination shape byte-identically. v2 records carry the
 /// 256-byte public legacy filler plus 96-byte padding and reconstruct the
 /// ElGamal/type-0 Destination shape. The filler is public non-secret
@@ -219,7 +219,7 @@ impl ServiceDestinationRecord {
         self.legacy_filler.as_deref()
     }
 
-    /// Whether this record is a v2 (Plan-223 ElGamal) record.
+    /// Whether this record is a v2 record.
     pub fn is_v2(&self) -> bool {
         self.legacy_filler.is_some()
     }
@@ -497,7 +497,7 @@ fn validate_key_reference(value: &str) -> Result<(), ServiceDestinationStorageEr
 fn generate_record<R: TryCryptoRng + ?Sized>(
     rng: &mut R,
 ) -> Result<ServiceDestinationRecord, ServiceDestinationStorageError> {
-    // Plan 223: new service destinations are v2 (ElGamal legacy identity
+    // New service destinations are v2 (ElGamal legacy identity
     // shape). Filler is public non-secret CSPRNG material, never derived
     // from secrets.
     let mut signing_seed = Zeroizing::new([0_u8; PRIVATE_KEY_LENGTH]);
@@ -556,7 +556,7 @@ fn encode_service_destination(
         }
         return Ok(Zeroizing::new(bytes));
     }
-    // v1 legacy path: exact-byte preservation for pre-Plan-223 files.
+    // v1 legacy path: exact-byte preservation for earlier files.
     if record.padding().len() != crate::IDENTITY_PADDING_LENGTH {
         return Err(ServiceDestinationStorageError::Malformed {
             context: "padding length",
@@ -913,7 +913,7 @@ mod tests {
         let data_dir = directory.path();
         let s = store(data_dir, "alpha");
         let original = record(1);
-        // Plan 223: new records are v2 with legacy filler + 96-byte padding.
+        // New records are v2 with legacy filler + 96-byte padding.
         assert!(original.is_v2());
         assert_eq!(
             original.padding().len(),
@@ -1020,7 +1020,7 @@ mod tests {
 
     #[test]
     fn v1_legacy_record_preserves_x25519_shape() {
-        // Plan 223 §15: v1 files (320-byte padding, no filler) must decode
+        // V1 files (320-byte padding, no filler) must decode
         // without silent hash change. Construct a v1 payload manually via
         // the legacy encoder path (filler None).
         let mut rng = ChaCha8Rng::seed_from_u64(99);

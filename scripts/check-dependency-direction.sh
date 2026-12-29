@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
-set -euo pipefail
+GUARD_NAME="check-dependency-direction"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-prologue.sh" || {
+  echo "check-dependency-direction: cannot source scripts/lib/guard-prologue.sh" >&2
+  exit 2
+}
+cd "${GUARD_ROOT}"
+
+guard_mode=""
+case "${1:-}" in
+  "") ;;
+  --self-test) guard_mode="self-test" ;;
+  *)
+    echo "check-dependency-direction: unknown argument: ${1}" >&2
+    exit 2
+    ;;
+esac
 
 # Keep this check dependency-free: cargo metadata is the source of truth for
 # the workspace manifests and Python is used only from the standard library.
@@ -157,3 +172,79 @@ if unmapped:
 
 print("dependency direction: ok")
 '
+
+# --- mutation self-test -----------------------------------------------------
+#
+# The base tree must be clean before a mutation proves anything, so this runs
+# after the real check. Each arm copies the checker into a throwaway root with
+# the shared prologue beside it, mutates the expected map, and requires the
+# specific message from the rule that map feeds. A guard that cannot fail is a
+# comment; the arms are the evidence that this one can.
+self_test() {
+  local tmp base lane out rc
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/i2pr-dep-direction.XXXXXX")"
+  mkdir -p "${tmp}/scripts/lib"
+  cp scripts/lib/guard-prologue.sh "${tmp}/scripts/lib/guard-prologue.sh"
+  cp "${BASH_SOURCE[0]}" "${tmp}/scripts/candidate.sh"
+  base="${tmp}/scripts/candidate.sh"
+
+  cargo metadata --no-deps --format-version 1 > "${tmp}/metadata.json"
+
+  cat > "${tmp}/cargo" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = metadata ]; then
+  cat "${tmp}/metadata.json"
+  exit 0
+fi
+exec "$(command -v cargo)" "\${@}"
+EOF
+  chmod +x "${tmp}/cargo"
+
+  out=$(PATH="${tmp}:${PATH}" bash "${base}" 2>&1); rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    echo "dependency-direction self-test: the unmutated copy failed: ${out}" >&2
+    return 1
+  fi
+
+  mutate() {
+    local name="$1" transform="$2" expect="$3"
+    python3 - "${base}" "${tmp}/scripts/${name}.sh" "${transform}" <<'PY'
+import pathlib, sys
+source, target, transform = sys.argv[1], sys.argv[2], sys.argv[3]
+text = pathlib.Path(source).read_text()
+original = text
+if transform == "drop-member":
+    text = text.replace('    "i2pr-console": set(),\n', "")
+elif transform == "narrow-member":
+    text = text.replace(
+        '    "i2pr-api": {\n'
+        '        "i2pr-client", "i2pr-crypto", "i2pr-proto", "i2pr-tunnel"\n'
+        "    },\n",
+        '    "i2pr-api": set(),\n',
+    )
+else:
+    raise SystemExit(f"unknown mutation: {transform}")
+if text == original:
+    raise SystemExit(f"mutation {transform} changed nothing")
+pathlib.Path(target).write_text(text)
+PY
+    out=$(PATH="${tmp}:${PATH}" bash "${tmp}/scripts/${name}.sh" 2>&1); rc=$?
+    if [ "${rc}" -eq 0 ]; then
+      echo "dependency-direction self-test: ${name} was accepted" >&2
+      return 1
+    fi
+    if ! printf '%s' "${out}" | grep -Fq "${expect}"; then
+      echo "dependency-direction self-test: ${name} failed for the wrong reason: ${out}" >&2
+      return 1
+    fi
+    echo "dependency-direction self-test: ${name} rejected (${expect})"
+  }
+
+  mutate drop-member "drop-member" "workspace members absent from the expected map"
+  mutate narrow-member "narrow-member" "i2pr-api has forbidden direct workspace dependencies"
+}
+
+if [ "${guard_mode}" = "self-test" ]; then
+  self_test || exit 1
+  echo "dependency-direction self-test: ok"
+fi

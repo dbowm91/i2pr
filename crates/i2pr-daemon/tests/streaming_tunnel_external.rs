@@ -1,4 +1,4 @@
-//! Plan 193 — M6 i2pd mixed-router Streaming qualification external lane.
+//! M6 i2pd mixed-router Streaming qualification external lane.
 //!
 //! Fail-closed driver against exact-pinned i2pd 2.61.0 on loopback:
 //!
@@ -118,7 +118,7 @@ const IBGW_NEXT: u32 = 0x9602;
 
 const LOCAL_STREAM_PORT: u16 = 0;
 const REMOTE_STREAM_PORT: u16 = 0;
-// Plan 193 interop note: the external lane addresses the reference
+// Interop note: the external lane addresses the reference
 // SAM STREAM destination on the default-port tuple (0, 0).
 // Exact-pinned i2pd 2.61.0 answers SYN packets from its default
 // `StreamingDestination` (`m_LocalPort = 0`) and addresses every
@@ -126,7 +126,7 @@ const REMOTE_STREAM_PORT: u16 = 0;
 // for responder-side streams: `Streaming.cpp` inbound constructor),
 // so its SYN-ACK I2CP envelope is (fromPort = 0, toPort = 0). A
 // nonzero requested tuple can never match the reference reply, and
-// the originator-side exact-tuple check (Plan 131 §7 D2) would
+// the originator-side exact-tuple check would
 // discard it. Nonzero-port streaming stays proven by the local
 // suites (`streaming_tunnel_unit`, `streaming_tunnel_live`); the
 // external lane proves wire interop in the reference's
@@ -191,7 +191,7 @@ impl FingerprintRole {
     }
 }
 
-/// Plan 312 captures only public Streaming handshake metadata. It
+/// Captures only public Streaming handshake metadata. It
 /// discards packet bytes, Destination material, and stream identifiers;
 /// sequence and ACK values are normalized to per-role origins.
 struct FingerprintCapture {
@@ -814,7 +814,7 @@ async fn accept_inbound_syn_response(
     if streaming.listener_backlog(0) < 1 {
         return None;
     }
-    let inbound_id = streaming.accept(0).expect("accept inbound SYN");
+    let inbound_id = streaming.accept(0, wall_ms()).expect("accept inbound SYN");
     let (peer_bytes, peer_key, inbound_local, inbound_remote) = {
         let inbound = streaming
             .get_connection(inbound_id)
@@ -1384,7 +1384,7 @@ async fn streaming_through_i2pd() {
                 lease_summary = Some(summary);
             }
             LeaseStoreIngestOutcome::Continue | LeaseStoreIngestOutcome::Ignored => {}
-            // Plan 351: an ordinary (b32) destination lookup must never
+            // An ordinary (b32) destination lookup must never
             // receive a type-5 record. Reaching this arm means the lane's
             // premise is wrong — the reference published an encrypted record
             // under a blinded storage key — so it stops rather than counting
@@ -1522,7 +1522,7 @@ async fn streaming_through_i2pd() {
     assert_eq!(syn_queue.len(), 1, "connect must emit exactly one SYN");
     let syn_request = syn_queue.remove(0);
     fingerprint_capture.record_outbound(FingerprintRole::I2prClient, &syn_request);
-    // Plan 193 interop note: one RNG instance serves every transport
+    // Interop note: one RNG instance serves every transport
     // send in this lane. Reseeding per call with second-resolution
     // wall time hands every send inside the same second the identical
     // stream, so rapid-fire messages (the multipacket burst) would
@@ -1674,7 +1674,7 @@ async fn streaming_through_i2pd() {
     // The reference ACCEPT socket receives exactly our bytes. Issue
     // STREAM ACCEPT after the data is in flight so the reference
     // delivers the buffered stream without a concurrent-accept race.
-    // Plan 193 interop note: STREAM ACCEPT must arrive over a FRESH
+    // Interop note: STREAM ACCEPT must arrive over a FRESH
     // SAM socket. The session-creation socket is already bound to the
     // STREAM session (`m_SocketType != Unknown`), so exact-pinned
     // i2pd 2.61.0 rejects ACCEPT on it with `Socket already in use`

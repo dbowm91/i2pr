@@ -1,0 +1,13 @@
+tier=ntcp2-exploratory
+transport=ntcp2
+tunnel_installed=1
+peer_hash_prefix=9ecf3154
+first_hop_prefix=9ecf3154
+peer_scope=public
+message_id=2091852371
+build_reply=accepted
+exploration_default=0
+published_lan_host=0
+local_caps_f=0
+second_router=0
+shutdown=1

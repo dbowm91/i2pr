@@ -1,14 +1,14 @@
-//! Plan 159 path-validation trajectories through real sealed packets.
+//! Path-validation trajectories through real sealed packets.
 //!
-//! Two paired [`Ssu2Session`] endpoints (built exactly like the Plan
-//! 157 data-phase suite: a real Noise transcript dance to matching
+//! Two paired [`Ssu2Session`] endpoints (built exactly like the
+//! data-phase suite: a real Noise transcript dance to matching
 //! directional keys) exchange byte-identical wire datagrams through
 //! [`PathValidator`] machines. The harness simulates the runtime's
 //! source tracking: a validator is consulted only when the receiving
 //! session authenticated the datagram, and migration applies the
 //! session's [`Ssu2Session::note_path_migrated`] congestion reset.
 //!
-//! Coverage maps to the plan's §§2–4, §10, and §11: spoof/replay
+//! Coverage: spoof/replay
 //! rejection without migration, bounded candidates, wrong-response
 //! rejection, exact-once legitimate migration, timeout retention of
 //! the old path, IPv4/IPv6 separation, conservative candidate MTU,
@@ -129,6 +129,7 @@ fn paired_sessions() -> (Ssu2Session, Ssu2Session) {
             initial_send_packet_number: 0,
             max_payload_bytes: SessionConfig::max_payload_for_mtu(1280, false),
             idle_timeout_ms: 300_000,
+            keepalive_interval_ms: None,
         },
         alice_keys,
     )
@@ -142,6 +143,7 @@ fn paired_sessions() -> (Ssu2Session, Ssu2Session) {
             initial_send_packet_number: 0,
             max_payload_bytes: SessionConfig::max_payload_for_mtu(1280, false),
             idle_timeout_ms: 300_000,
+            keepalive_interval_ms: None,
         },
         bob_keys,
     )

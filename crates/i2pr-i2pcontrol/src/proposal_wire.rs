@@ -36,7 +36,7 @@ pub struct ProposalRouterInfoField {
     /// Exact declared return type.
     pub value_type: ProposalValueType,
     /// Existing typed owner adapter. `None` means the selector is valid
-    /// wire vocabulary but its truthful source belongs to a later plan.
+    /// wire vocabulary but it has no truthful source yet.
     pub adapter: Option<RouterInfoSelector>,
 }
 

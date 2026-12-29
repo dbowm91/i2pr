@@ -1,4 +1,4 @@
-//! Plan 290 runtime-neutral HTTP server profile filter.
+//! Runtime-neutral HTTP server profile filter.
 //!
 //! Java I2PTunnel's HTTP server mode ("Creates a destination to a
 //! local HTTP server ip:port") filters inbound requests before they
@@ -200,8 +200,8 @@ pub fn valid_spoofed_host(host: &str) -> bool {
     })
 }
 
-/// Presentation policy for the HTTP server profile (Plan 292
-/// `address_helper` / `jump_list`). Both gates restrict which
+/// Presentation policy for the HTTP server profile (the
+/// `address_helper` / `jump_list` gates). Both gates restrict which
 /// request classes the server forwards to the local target; the
 /// defaults preserve the historical forward-everything behavior
 /// so enabling either gate only ever refuses more.
@@ -263,7 +263,7 @@ impl HttpServerPolicy {
 }
 
 /// Presentation class of one origin-form server request target
-/// (Plan 292 `address_helper` / `jump_list` gates).
+///.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PresentationClass {
     /// Ordinary site content: always forwarded.

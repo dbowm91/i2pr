@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Plan 189 §8 — static evidence-integrity check for the M6 mixed-router
-# (two-family) acceptance lane.
+# Static evidence-integrity check for the M6 mixed-router (two-family)
+# acceptance lane.
 #
 # Rejects known dangerous bookkeeping that would let the M6 mixed-router
 # claim be marked `passed` without an executed command/test behind it.
@@ -13,19 +13,19 @@
 #   3. `m6_key_row` / `ref_row` / `blocked_row` — key-gated variants used
 #      by the destination and tunnel harnesses;
 #   4. `cross_family_row "<label>" "<family>" "<detail>" "<rc>"` —
-#      cross-family aggregator helper that Plan 189 §8 adds on top of
-#      the per-layer record_guarded family.
+#      cross-family aggregator helper layered on top of the per-layer
+#      record_guarded family.
 # A literal `record "<required-label>" passed` line (indented or not)
 # in any of the four per-layer harnesses or in the cross-family
 # aggregator fails this check. `failed`/`blocked` literals are
 # fail-closed and permitted.
 #
-# Plan 194 extends the Plan 189 §8 scaffolding with:
-#   tests/integration/m6-interop/run-streaming.sh (Plan 193 first-family)
-#   tests/integration/m6-interop/run-java.sh (Plan 194 second-family)
-#   scripts/interop/fetch-m6-java.sh (Plan 194 second-family fetch)
+# The second family extends the cross-family scaffolding with:
+#   tests/integration/m6-interop/run-streaming.sh (first-family streaming)
+#   tests/integration/m6-interop/run-java.sh (second-family Streaming)
+#   scripts/interop/fetch-m6-java.sh (second-family fetch)
 #
-# Guarded cross-family labels (Plan 189 §8 mandatory row set):
+# Guarded cross-family labels (mandatory row set):
 #   external-daemon-strict-profile
 #   external-reference-verified-i2pd
 #   external-reference-verified-java
@@ -5284,9 +5284,9 @@ if [[ -f "${P244_DRIVER_TEST}" ]]; then
   # historical classifier, never use the tunnel-handoff counter as
   # dispatch proof, and never fail open — while keeping the
   # epoch/delta/correlation vocabulary (deltas, never absolutes).
-  p244_section="$(awk '/Plan 244 .*\(begin\)\./{flag=1} flag{print} /Plan 244 .*\(end\)\./{flag=0}' "${P244_DRIVER_TEST}")"
+  p244_section="$(awk '/Live correlation \(begin\)\.|Continuous response attribution \(begin\)\./{flag=1} flag{print} /Live correlation \(end\)\.|Continuous response attribution \(end\)\./{flag=0}' "${P244_DRIVER_TEST}")"
   if [[ -z "${p244_section}" ]]; then
-    echo "m6 mixed-router evidence check failed: ${P244_DRIVER_TEST} lacks delimited Plan 244 ranges" >&2
+    echo "m6 mixed-router evidence check failed: ${P244_DRIVER_TEST} lacks its delimited live-correlation range" >&2
     failures=$((failures + 1))
   else
     for forbidden in \
@@ -5433,9 +5433,9 @@ if [[ -f "${P245_DRIVER_TEST}" ]]; then
   # classifier inputs, never uses the tunnel-handoff counter as
   # dispatch proof, and never fails open — while keeping the new
   # Plan-245 epoch/delta vocabulary.
-  p245_section="$(awk '/Plan 245 .*\(begin\)\./{flag=1} flag{print} /Plan 245 .*\(end\)\./{flag=0}' "${P245_DRIVER_TEST}")"
+  p245_section="$(awk '/Stock-response construction-signal attribution \(begin\)\./{flag=1} flag{print} /Stock-response construction-signal attribution \(end\)\./{flag=0}' "${P245_DRIVER_TEST}")"
   if [[ -z "${p245_section}" ]]; then
-    echo "m6 mixed-router evidence check failed: ${P245_DRIVER_TEST} lacks delimited Plan 245 ranges" >&2
+    echo "m6 mixed-router evidence check failed: ${P245_DRIVER_TEST} lacks its delimited construction-signal range" >&2
     failures=$((failures + 1))
   else
     for forbidden in \
@@ -5637,9 +5637,9 @@ if [[ -f "${P246_DRIVER_TEST}" ]]; then
   # never reads the historical P236 classifier inputs, never uses
   # the Plan-244 retransmit-timer proxy as a construction proxy, and
   # never fails open — while keeping the new Plan-246 vocabulary.
-  p246_section="$(awk '/Plan 246 .*\(begin\)\./{flag=1} flag{print} /Plan 246 .*\(end\)\./{flag=0}' "${P246_DRIVER_TEST}")"
+  p246_section="$(awk '/Delayed-ACK timer attribution \(begin\)\./{flag=1} flag{print} /Delayed-ACK timer attribution \(end\)\./{flag=0}' "${P246_DRIVER_TEST}")"
   if [[ -z "${p246_section}" ]]; then
-    echo "m6 mixed-router evidence check failed: ${P246_DRIVER_TEST} lacks delimited Plan 246 ranges" >&2
+    echo "m6 mixed-router evidence check failed: ${P246_DRIVER_TEST} lacks its delimited delayed-ACK range" >&2
     failures=$((failures + 1))
   else
     for forbidden in \
@@ -5869,9 +5869,9 @@ if [[ -f "${P247_DRIVER_TEST}" ]]; then
   # shared `p246_parse_timer_stats` function in the Plan-246 range;
   # the static checker also asserts the parser uses the corrected
   # schema across the full driver file below.
-  p247_section="$(awk '/Plan 247 .*\(begin\)\./{flag=1} flag{print} /Plan 247 .*\(end\)\./{flag=0}' "${P247_DRIVER_TEST}")"
+  p247_section="$(awk '/Observation-window\/parser corrective \(begin\)\./{flag=1} flag{print} /Observation-window\/parser corrective \(end\)\./{flag=0}' "${P247_DRIVER_TEST}")"
   if [[ -z "${p247_section}" ]]; then
-    echo "m6 mixed-router evidence check failed: ${P247_DRIVER_TEST} lacks delimited Plan 247 ranges" >&2
+    echo "m6 mixed-router evidence check failed: ${P247_DRIVER_TEST} lacks its delimited observation-window range" >&2
     failures=$((failures + 1))
   else
     for required in \

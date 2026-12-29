@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Plan 342 static evidence-integrity check for the self-composed loopback
-# outproxy wire lane.
+# Static evidence-integrity check for the self-composed loopback outproxy
+# wire lane.
 #
 # ## What this asserts
 #
 # The lane in `crates/i2pr-daemon/tests/outproxy_loopback_wire.rs` is
-# Plan 342's *runtime* evidence: the request-path guard
+# the *runtime* evidence: the request-path guard
 # (`scripts/check-outproxy-request-path.sh`) pins the shape of the code, and
 # this pins the properties of the evidence itself, so a green lane cannot be
 # produced by something weaker than it looks.
@@ -17,10 +17,10 @@
 #      closed and why an in-tree lane must not be allowed to borrow the idiom;
 #   3. the lane opens no non-loopback socket and resolves no name, so
 #      "a clearnet request succeeded" cannot mean "the test process held a
-#      clearnet capability" — which would invert Plan 342 invariant 1 at the
+#      clearnet capability" — which would invert invariant 1 at the
 #      layer meant to enforce it;
 #   4. no dynamic library loading and no command execution anywhere in the lane
-#      *or* in the production modules it exercises, which is Plan 342's
+#      *or* in the production modules it exercises, which is the
 #      "no plugin loading and no command execution from control input" row
 #      stated as a checked property;
 #   5. the lane's own failure idioms are absent — `|| true`,

@@ -1,4 +1,4 @@
-//! Plan 176 HTTP/1.1 hard ceilings.
+//! HTTP/1.1 hard ceilings.
 //!
 //! All parser/storage ceilings live in one place so every other
 //! module can import them by name. Conservative defaults that
@@ -19,12 +19,12 @@
 //!
 //! Every ceiling is also a hard maximum: callers must reject inputs
 //! at or beyond the ceiling. The `default_*` helpers return the
-//! Plan 176 values; tests use `custom` to verify exact-boundary
+//! Values; tests use `custom` to verify exact-boundary
 //! rejection.
 
 #![forbid(unsafe_code)]
 
-/// Central hard ceilings for the Plan 176 HTTP parser.
+/// Central hard ceilings for the HTTP parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HttpLimits {
     /// Maximum bytes for one request line, including the trailing CRLF.
@@ -46,7 +46,7 @@ pub struct HttpLimits {
 }
 
 impl HttpLimits {
-    /// Plan 176 conservative defaults compatible with ordinary
+    /// Conservative defaults compatible with ordinary
     /// browsers and `curl`.
     pub fn defaults() -> Self {
         Self {

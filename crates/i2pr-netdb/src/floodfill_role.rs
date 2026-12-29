@@ -1,5 +1,7 @@
 //! Daemon-owned floodfill eligibility and advertisement authority vocabulary.
 
+use std::collections::BTreeMap;
+
 use i2pr_proto::RouterAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,7 +164,7 @@ impl std::fmt::Debug for FloodfillAdvertisementPermit {
 }
 
 /// Opaque proof that a controlled peer-test exchange confirmed inbound
-/// reachability of the advertised bound address (Plan 306, ADR 0030).
+/// reachability of the advertised bound address.
 ///
 /// The token carries no evidence itself: only the controlled activation
 /// owner may mint it, and only beside a
@@ -192,47 +194,35 @@ impl std::fmt::Debug for LoopbackReachabilityProof {
 }
 
 /// Validates the final RouterAddress style at the typed advertisement boundary.
-pub fn is_qualified_ssu2_address(address: &RouterAddress) -> bool {
+/// The SSU2 address fields shared by the direct and relay-role forms.
+struct Ssu2Fields<'a> {
+    host: core::net::IpAddr,
+    caps: &'a str,
+}
+
+/// Parses and validates the host/port/mtu/version/key prologue shared by the
+/// direct and relay-role SSU2 address forms. Returns `None` when a field is
+/// missing, malformed, non-canonical, or outside the accepted bounds.
+fn parse_ssu2_fields(address: &RouterAddress) -> Option<Ssu2Fields<'_>> {
     if address.transport_style() != "SSU2" {
-        return false;
+        return None;
     }
     let options = address.options();
-    let Some(host) = options
-        .get("host")
-        .and_then(|value| value.parse::<core::net::IpAddr>().ok())
-    else {
-        return false;
-    };
-    let Some(port) = options
-        .get("port")
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|port| *port != 0)
-    else {
-        return false;
-    };
-    let Some(mtu) = options
-        .get("mtu")
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|mtu| (1280..=9000).contains(mtu))
-    else {
-        return false;
-    };
-    let Some(version) = options.get("v") else {
-        return false;
-    };
-    let Some(caps) = options.get("caps") else {
-        return false;
-    };
-    let (Some(static_key), Some(intro_key)) = (
-        options
-            .get("s")
-            .and_then(|value| crate::base64::decode(value).ok()),
-        options
-            .get("i")
-            .and_then(|value| crate::base64::decode(value).ok()),
-    ) else {
-        return false;
-    };
+    let host = options.get("host")?.parse::<core::net::IpAddr>().ok()?;
+    let port = options
+        .get("port")?
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)?;
+    let mtu = options
+        .get("mtu")?
+        .parse::<u16>()
+        .ok()
+        .filter(|mtu| (1280..=9000).contains(mtu))?;
+    let version = options.get("v")?;
+    let caps = options.get("caps")?;
+    let static_key = crate::base64::decode(options.get("s")?).ok()?;
+    let intro_key = crate::base64::decode(options.get("i")?).ok()?;
     if host.is_unspecified()
         || port.to_string() != options.get("port").unwrap_or_default()
         || mtu.to_string() != options.get("mtu").unwrap_or_default()
@@ -243,19 +233,223 @@ pub fn is_qualified_ssu2_address(address: &RouterAddress) -> bool {
         || intro_key.iter().all(|byte| *byte == 0)
         || caps.is_empty()
         || host.to_string() != options.get("host").unwrap_or_default()
-        || match host {
-            core::net::IpAddr::V4(_) => caps != "4",
-            core::net::IpAddr::V6(_) => caps != "6",
-        }
     {
-        return false;
+        return None;
     }
-    options.entries().iter().all(|entry| {
+    Some(Ssu2Fields { host, caps })
+}
+
+/// Whether every option belongs to the SSU2 address vocabulary.
+fn has_ssu2_option_vocabulary(address: &RouterAddress) -> bool {
+    address.options().entries().iter().all(|entry| {
         matches!(
             entry.key(),
             "host" | "port" | "mtu" | "v" | "caps" | "s" | "i"
         )
     })
+}
+
+/// Validates the final RouterAddress style at the typed advertisement boundary.
+pub fn is_qualified_ssu2_address(address: &RouterAddress) -> bool {
+    let Some(fields) = parse_ssu2_fields(address) else {
+        return false;
+    };
+    if match fields.host {
+        core::net::IpAddr::V4(_) => fields.caps != "4",
+        core::net::IpAddr::V6(_) => fields.caps != "6",
+    } {
+        return false;
+    }
+    has_ssu2_option_vocabulary(address)
+}
+
+/// Validates an SSU2 address in the **role-bearing** direct form.
+///
+/// The specification's Relay capability is advertised with a
+/// `"C"` in the address's `caps` option, and the reference publishes it on
+/// the **published** form only (`libi2pd/RouterInfo.cpp:1350`-`1373`),
+/// because its peer-side check demands an endpoint for an introducer
+/// (`libi2pd/RouterInfo.cpp:1059`).
+///
+/// The **direct** rule demands the capability string be *exactly* the
+/// address's own family, so a router that advertises the role cannot be
+/// qualified by it. This is the netdb's **third** rule, beside
+/// [`is_qualified_ssu2_address`] and
+/// [`is_qualified_ssu2_introducer_address`], and neither of the first two
+/// is weakened by it: the direct rule still refuses a role-bearing address
+/// and the introducer rule still refuses any role letter at all.
+///
+/// The capability string is **exact**: the address's own family letter
+/// followed by the role letter, and nothing else. `"BC"`, `"4CB"`, `"46C"`
+/// and the bare family letters are all refused, so an unearned role cannot
+/// reach the wire through a permissive rule.
+pub fn is_qualified_ssu2_relay_role_address(address: &RouterAddress) -> bool {
+    let Some(fields) = parse_ssu2_fields(address) else {
+        return false;
+    };
+    if match fields.host {
+        core::net::IpAddr::V4(_) => fields.caps != "4C",
+        core::net::IpAddr::V6(_) => fields.caps != "6C",
+    } {
+        return false;
+    }
+    has_ssu2_option_vocabulary(address)
+}
+
+/// Validates an SSU2 address in the specification's introducer-only form.
+///
+/// The SSU2 specification forbids publishing a host or a port
+/// in an address that publishes introducers, and defines the SSU2
+/// introducer group as `ih[N]` (the introducer's router hash), `iexp[N]`
+/// (its expiry) and `itag[N]` (its relay tag). The SSU 1 introducer
+/// options (`ihost`/`iport`/`ikey`) are not part of an SSU2 address and
+/// are refused here.
+///
+/// This is the netdb's **own** rule, beside
+/// [`is_qualified_ssu2_address`]. The direct form and the introducer-only
+/// form are exclusive, and neither rule is weakened by the other: the
+/// direct rule still demands a host and a port, and this one still
+/// forbids them.
+/// Parses and validates the mtu/version/capability/key prologue of the
+/// introducer-only SSU2 address form, which forbids a host and a port.
+fn parse_ssu2_introducer_fields(address: &RouterAddress) -> Option<()> {
+    if address.transport_style() != "SSU2" {
+        return None;
+    }
+    let options = address.options();
+    // The specification forbids a host or a port in an address that
+    // publishes introducers.
+    if options.get("host").is_some() || options.get("port").is_some() {
+        return None;
+    }
+    let mtu = options
+        .get("mtu")?
+        .parse::<u16>()
+        .ok()
+        .filter(|mtu| (1280..=9000).contains(mtu))?;
+    if mtu.to_string() != options.get("mtu").unwrap_or_default() {
+        return None;
+    }
+    if options.get("v") != Some("2") {
+        return None;
+    }
+    // The specification demands the family capability alongside
+    // introducers, and nothing else: the role capabilities are a separate
+    // decision.
+    let caps = options.get("caps")?;
+    if caps.is_empty() || !caps.bytes().all(|byte| byte == b'4' || byte == b'6') {
+        return None;
+    }
+    let static_key = crate::base64::decode(options.get("s")?).ok()?;
+    let intro_key = crate::base64::decode(options.get("i")?).ok()?;
+    if static_key.len() != 32
+        || static_key.iter().all(|byte| *byte == 0)
+        || intro_key.len() != 32
+        || intro_key.iter().all(|byte| *byte == 0)
+    {
+        return None;
+    }
+    Some(())
+}
+
+pub fn is_qualified_ssu2_introducer_address(address: &RouterAddress) -> bool {
+    if parse_ssu2_introducer_fields(address).is_none() {
+        return false;
+    }
+    let options = address.options();
+
+    // Every option must be part of the SSU2 vocabulary, and every
+    // introducer group must be complete.
+    let mut hashes: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut expiries: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut tags: BTreeMap<usize, bool> = BTreeMap::new();
+    for entry in options.entries().iter() {
+        match entry.key() {
+            "s" | "i" | "v" | "caps" | "mtu" => {}
+            key => {
+                let Some((index, kind)) = introducer_option(key) else {
+                    return false;
+                };
+                if index >= MAX_SSU2_PUBLISHED_INTRODUCERS {
+                    return false;
+                }
+                let valid = match kind {
+                    IntroducerOptionKind::Hash => crate::base64::decode(entry.value())
+                        .map(|bytes| bytes.len() == 32 && !bytes.iter().all(|byte| *byte == 0))
+                        .unwrap_or(false),
+                    IntroducerOptionKind::Expiry => canonical_decimal(entry.value()).is_some(),
+                    IntroducerOptionKind::Tag => canonical_decimal(entry.value())
+                        .filter(|tag| *tag != 0)
+                        .is_some(),
+                };
+                if !valid {
+                    return false;
+                }
+                let slot = match kind {
+                    IntroducerOptionKind::Hash => &mut hashes,
+                    IntroducerOptionKind::Expiry => &mut expiries,
+                    IntroducerOptionKind::Tag => &mut tags,
+                };
+                if slot.insert(index, true).is_some() {
+                    // A duplicated introducer option.
+                    return false;
+                }
+            }
+        }
+    }
+
+    // At least one complete group: a hash and a tag. The expiry is
+    // optional in the specification's address table.
+    hashes.keys().any(|index| tags.contains_key(index))
+}
+
+/// The maximum number of introducer groups the specification's address
+/// table allows (`[0-2]`).
+const MAX_SSU2_PUBLISHED_INTRODUCERS: usize = 3;
+
+/// One indexed introducer option of an SSU2 address.
+#[derive(Clone, Copy)]
+enum IntroducerOptionKind {
+    /// `ih[N]`: the introducer's router hash.
+    Hash,
+    /// `iexp[N]`: the introducer's expiry.
+    Expiry,
+    /// `itag[N]`: the introducer's relay tag.
+    Tag,
+}
+
+/// Classifies one indexed introducer option key.
+///
+/// The SSU 1 introducer options (`ihostN`/`iportN`/`ikeyN`) do not
+/// classify: `ih` only matches a one-digit suffix, so `ihost0` falls
+/// through and is refused as an unknown option.
+fn introducer_option(key: &str) -> Option<(usize, IntroducerOptionKind)> {
+    const KINDS: [(&str, IntroducerOptionKind); 3] = [
+        ("ih", IntroducerOptionKind::Hash),
+        ("iexp", IntroducerOptionKind::Expiry),
+        ("itag", IntroducerOptionKind::Tag),
+    ];
+    for (prefix, kind) in KINDS {
+        if let Some(suffix) = key.strip_prefix(prefix)
+            && suffix.len() == 1
+            && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Some((usize::from(suffix.bytes().next()? - b'0'), kind));
+        }
+    }
+    None
+}
+
+/// Parses a canonical decimal value: digits only, no leading zeros, no
+/// sign, and a bounded width.
+fn canonical_decimal(value: &str) -> Option<u64> {
+    if value.is_empty() || value.len() > 20 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if value.len() > 1 && value.starts_with('0') {
+        return None;
+    }
+    value.parse::<u64>().ok()
 }
 
 #[cfg(test)]

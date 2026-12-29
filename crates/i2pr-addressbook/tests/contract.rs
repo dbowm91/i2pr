@@ -1,4 +1,4 @@
-//! Plan 294 owner bounds remain separate from the canonical Proposal 170
+//! Owner bounds remain separate from the canonical Proposal 170
 //! wire inventory, which the daemon translates into these internal keys.
 
 use i2pr_addressbook::{

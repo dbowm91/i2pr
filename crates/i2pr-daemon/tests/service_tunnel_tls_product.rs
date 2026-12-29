@@ -1,4 +1,4 @@
-//! Plan 297 `use_ssl` product tests.
+//! `Use_ssl` product tests.
 //!
 //! Black-box over loopback TCP only: a generic server with
 //! `use_ssl` negotiates TLS to its loopback target under the
@@ -8,6 +8,11 @@
 //! instead of silently downgrading.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -24,13 +29,6 @@ use i2pr_service_tunnels::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 fn build_manager(
     data_dir: &Path,

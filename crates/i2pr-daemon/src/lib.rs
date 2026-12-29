@@ -8,6 +8,7 @@
 
 pub mod addressbook;
 mod addressbook_fetch;
+pub mod advertisement;
 pub mod app_gateway;
 pub mod app_manager_bridge;
 pub mod app_runtime;
@@ -26,23 +27,44 @@ pub mod encrypted_service_resolver;
 pub mod encrypted_target_credential;
 pub mod error;
 pub mod exploratory_build;
+pub mod exploratory_driver;
 pub mod floodfill;
+pub mod health;
 pub mod i2cp;
 pub mod i2pcontrol;
 pub mod i2pcontrol_dispatch;
 pub mod i2pcontrol_inspection;
 pub mod i2pcontrol_tunnels;
 pub mod inbound_dispatch;
+mod indexer_page;
+pub mod integration_snapshot;
+pub mod introducer_request;
+pub mod netdb_participation;
 pub mod netdb_seam;
 pub mod netdb_tunnels;
 mod news;
+pub mod ntcp2_activation;
+mod ntcp2_inbound_log;
 pub mod outbound_lookup;
 pub mod outbound_secret;
 pub mod outproxy_options;
 pub mod outproxy_route;
+pub mod peer_pool;
+pub mod peer_pool_task;
+pub mod peer_reconcile;
 pub mod peer_test;
+pub mod peer_test_runtime;
+pub mod peer_test_three_party;
+pub mod relay_establishment;
+pub mod relay_establishment_task;
+pub mod relay_requester;
+pub mod relay_session_peer;
+pub mod relay_target;
 pub mod router_i2np;
+pub mod router_info_publication;
+pub mod router_info_publication_task;
 pub mod sam;
+pub mod self_publication;
 pub mod service_delivery;
 pub mod service_els2;
 pub mod service_generation;
@@ -58,10 +80,29 @@ pub mod service_tunnels_socks5;
 pub mod service_tunnels_socks_irc;
 pub mod service_tunnels_streamr;
 pub mod service_tunnels_tls;
+pub mod ssu2_admission;
+mod ssu2_bind;
+mod ssu2_enabled_setup;
+pub mod ssu2_introducer;
+mod ssu2_owner_setup;
+mod ssu2_pump;
+pub mod ssu2_qualification_export;
+pub mod ssu2_qualification_receipts;
+pub mod ssu2_relay_drain;
+mod ssu2_relay_roles;
+mod ssu2_supervision;
+mod ssu2_timers;
+mod ssu2_transit_setup;
+mod stream_probe;
 pub mod transit_compose;
+pub mod transit_composition;
+pub mod transit_local;
 pub mod transit_owner;
+pub mod transit_participation;
 pub mod transit_volume;
+mod trial_destination;
 pub mod tunnel_liveness;
+pub mod version_eligibility;
 
 pub use error::DaemonError;
 pub use i2cp::{I2cpServiceError, I2cpServiceSnapshot, I2cpServiceState};
@@ -72,19 +113,24 @@ pub use netdb_seam::{
 };
 pub use sam::{SamServiceError, SamServiceState, StreamingPools};
 
-use cli::{CheckConfigArgs, Cli, Command, IdentityCommand, RunArgs};
+use cli::{
+    AdvertisementCommand, AdvertisementVerifyArgs, CheckConfigArgs, Cli, Command, HealthArgs,
+    IdentityCommand, ReseedAnchorsCommand, ReseedAnchorsVerifyArgs, RunArgs,
+};
 use config::Config;
 use i2pr_crypto::{OsRng, RouterIdentityBundle};
 use i2pr_netdb::{
-    LocalRouterInfoBuilder, RouterInfoStore, RouterInfoStoreConfig, ValidationContext,
+    BucketSetConfig, ExplorationBudget, ExplorationPolicy, LocalRouterInfoBuilder,
+    ProfileStoreConfig, RouterHash, RouterInfoStore, RouterInfoStoreConfig, ValidationContext,
 };
 use i2pr_netdb_persist::{ReseedIngestLimits, ReseedIngestor};
 use i2pr_proto::Date;
 use i2pr_runtime::{ServiceClassification, ServiceName, ServiceSpec};
-use i2pr_storage::{IdentityStore, Ssu2TransportIdentityStore};
+use i2pr_storage::IdentityStore;
 use rand_core::TryRngCore;
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -93,7 +139,7 @@ use std::time::Duration;
 /// The supervisor treats a startup or readiness timeout as fatal for the
 /// whole graph, so every service this composition root registers must
 /// report readiness inside this deadline. The value is reported verbatim in
-/// the startup diagnostic (Plan 360 scope item 2).
+/// the startup diagnostic.
 const SERVICE_STARTUP_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Bounded deadline for the initial readiness signal of one service attempt.
@@ -153,13 +199,14 @@ fn spawn_controlled_request_driven_lookup(
                 }
             }
         };
-        // Let the controlled peer fixture finish binding its listener before
-        // the first request-driven attempt. This delay is confined to the
-        // opt-in qualification probe and remains below the dial deadline.
+        // Let the controlled peer finish its stock-initiated StoreJob exchange
+        // before this independent outbound-initiator phase. This delay is
+        // confined to the opt-in qualification probe; it prevents simultaneous
+        // duplicate-link races from making either role's evidence ambiguous.
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => return Ok(()),
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = tokio::time::sleep(Duration::from_secs(15)) => {}
         }
         let local_info = i2pr_proto::RouterInfo::decode(
             local_router_info.as_ref(),
@@ -399,6 +446,7 @@ fn readiness_expectation(service: &str) -> &'static str {
         CONSOLE_SERVICE_NAME => "loopback router console listener bound and accepting",
         ADDRESSBOOK_REFRESH_SERVICE_NAME => "address-book refresh cadence loop running",
         SIGNED_NEWS_REFRESH_SERVICE_NAME => "signed-news refresh cadence loop running",
+        NETDB_PARTICIPATION_SERVICE_NAME => "NetDB participation owner running",
         NTCP2_SERVICE_NAME => "controlled NTCP2 TCP listener bound with local RouterInfo ready",
         SSU2_SERVICE_NAME => "authenticated router I2NP owner running",
         APP_RUNTIME_SERVICE_NAME => {
@@ -452,6 +500,21 @@ fn signal_running(
             detail,
         ))
     })
+}
+
+/// Maps an inbound NTCP2 handshake failure to a closed, non-secret stage
+/// label. The responder phase label originates in the protocol driver; no
+/// peer bytes, identity, socket address, or error detail is logged.
+fn ntcp2_inbound_failure_stage(error: &i2pr_runtime::HandshakeDriverError) -> &'static str {
+    use i2pr_runtime::HandshakeDriverError;
+    match error {
+        HandshakeDriverError::ResponderStage { phase_label, .. } => phase_label,
+        HandshakeDriverError::Io(_) => "io",
+        HandshakeDriverError::Protocol(_) => "protocol",
+        HandshakeDriverError::InvalidAction => "invalid_action",
+        HandshakeDriverError::PaddingOutOfRange => "padding_out_of_range",
+        HandshakeDriverError::RouterInfoTooLarge => "router_info_too_large",
+    }
 }
 
 /// Binds one supervised loopback listener, reports readiness, then serves.
@@ -572,6 +635,43 @@ pub enum CommandOutcome {
         /// The normalized snapshot used for execution.
         config: Config,
     },
+    /// The configured reseed anchors were audited offline.
+    ///
+    /// This is the operator's pre-flight. It reports the counts
+    /// and one stable reason per refusal and makes no network call. A
+    /// refusal is reported, not swallowed: the command fails with
+    /// `ExitCode::ConfigSemantic` so a script cannot mistake an unusable
+    /// anchor set for a usable one.
+    AnchorsVerified {
+        /// Anchors the operator configured.
+        configured: usize,
+        /// Anchors the trust rules admitted.
+        verified: usize,
+        /// Refusals, one per stable reason, sorted by label.
+        refusals: Vec<bootstrap::AnchorRefusalCount>,
+    },
+    /// The advertisement evidence record was verified offline.
+    ///
+    /// The counts are what the same read of the same record produced, and the
+    /// tier is the rung the record satisfied. This outcome exists only when
+    /// the rule issued a permit; a refusal leaves as
+    /// `DaemonError::AdvertisementRefused` so a script cannot read it as an
+    /// admission.
+    AdvertisementVerified {
+        /// Counts from the one read of the record.
+        counts: advertisement::AdvertisementEvidenceCounts,
+        /// The rung the record satisfied.
+        tier: advertisement::AdvertisementTier,
+    },
+    /// The offline health report.
+    ///
+    /// Carries counts and stable labels only. An empty peer set is *data*,
+    /// not an error: the operator asked what the router knows, and "nothing
+    /// yet" is an answer.
+    HealthReported {
+        /// The collected report.
+        report: health::HealthReport,
+    },
 }
 
 /// Non-secret summary returned by identity inspection.
@@ -624,6 +724,72 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
             }
             Ok(CommandOutcome::RunReady { config })
         }
+        Command::ReseedAnchors {
+            command: ReseedAnchorsCommand::Verify(ReseedAnchorsVerifyArgs { config }),
+        } => {
+            // The audit runs on the **normalized** config, so it
+            // sees exactly the source set start-up will see, and it applies
+            // the same verification rule `build_trust_set` applies.
+            let config = Config::load(&config)?;
+            let (verified, configured, refusals) =
+                bootstrap::audit_reseed_anchors(&config.reseed.sources);
+            if !refusals.is_empty() {
+                return Err(DaemonError::AnchorsRefused {
+                    configured,
+                    verified,
+                    refusals,
+                });
+            }
+            Ok(CommandOutcome::AnchorsVerified {
+                configured,
+                verified,
+                refusals,
+            })
+        }
+        Command::Advertisement {
+            command: AdvertisementCommand::Verify(AdvertisementVerifyArgs { config }),
+        } => {
+            // The pre-flight runs the **same** rule, over the **same**
+            // record path, that the daemon's capability seam runs. Nothing is
+            // bound, dialed, spawned or written; the record is one bounded
+            // read. A refusal is an error here because a script must not be
+            // able to read an inadmissible record as an admission.
+            let config = Config::load(&config)?;
+            let record = advertisement::evidence_record_path(&config.router.data_dir);
+            let store = IdentityStore::in_data_dir(&config.router.data_dir);
+            // The record names the router it is evidence for, so the rule
+            // needs this router's own hash to decide `foreign-identity`.
+            let bundle = store
+                .load()
+                .map_err(|_| DaemonError::AdvertisementIdentityMissing)?;
+            let subject = bundle
+                .identity()
+                .hash()
+                .map_err(|_| DaemonError::AdvertisementIdentityMissing)?;
+            let verification =
+                advertisement::verify_advertisement_evidence(Some(&record), &subject);
+            let counts = verification.counts();
+            match verification.verdict() {
+                Ok(permit) => Ok(CommandOutcome::AdvertisementVerified {
+                    counts,
+                    tier: permit.tier(),
+                }),
+                Err(refusal) => Err(DaemonError::AdvertisementRefused { refusal, counts }),
+            }
+        }
+        Command::Health(HealthArgs { config }) => {
+            // Offline by construction. The report is built from the
+            // configuration and the data directory; nothing is bound, dialed
+            // or written, and no lock is held across an await because there
+            // is no await.
+            // The report is an *answer*, so it is always produced: an operator
+            // with no identity must still see the rest of the facts. Whether
+            // that answer is an error is decided by the caller, which owns the
+            // exit code and prints the report before failing.
+            let config = Config::load(&config)?;
+            let report = health::HealthReport::inspect(&config);
+            Ok(CommandOutcome::HealthReported { report })
+        }
     }
 }
 
@@ -631,13 +797,13 @@ pub fn execute(cli: Cli) -> Result<CommandOutcome, DaemonError> {
 ///
 /// Returns the graph so callers and tests can inspect the registered services
 /// without starting the supervisor loop. The graph is transport-neutral:
-/// no `ntcp2-transport` service is registered under the current Plan 101
+/// no `ntcp2-transport` service is registered under the current
 /// activation guard.
 pub fn build_daemon_graph(config: &Config) -> Result<i2pr_runtime::ServiceGraph, DaemonError> {
     build_daemon_graph_with_inspection(config).map(|(graph, _)| graph)
 }
 
-/// Builds the daemon service graph plus the shared Plan 288 inspection
+/// Builds the daemon service graph plus the shared inspection
 /// handles.
 ///
 /// The handles carry static configuration truth (network id, service
@@ -687,17 +853,22 @@ fn build_daemon_graph_inner(
             "enabled service tunnels require service_tunnels.enabled = true".to_owned(),
         ));
     }
+    // The blanket "controlled-loopback only" refusal at the
+    // composition root is replaced by the same profile-aware gate the NTCP2
+    // service uses, so there is one authority for the decision. Every
+    // configuration the old guard rejected is still rejected, and the
+    // refusal now names its own reason.
     if config.transport.ntcp2.enabled
-        && config.transport.ntcp2.qualification_profile
-            != crate::config::Ntcp2QualificationProfile::ControlledLoopback
+        && let Err(refusal) =
+            crate::ntcp2_activation::ntcp2_activation_scope(&config.transport.ntcp2)
     {
         return Err(DaemonError::RuntimeSupervisorFailed(
-            "enabled NTCP2 requires the controlled-loopback qualification profile".to_string(),
+            refusal.reason().to_owned(),
         ));
     }
     if config.transport.ntcp2.enabled && config.network.network_id > u16::from(u8::MAX) {
         return Err(DaemonError::RuntimeSupervisorFailed(
-            "controlled NTCP2 network ID exceeds the handshake width".to_owned(),
+            "NTCP2 network ID exceeds the handshake width".to_owned(),
         ));
     }
 
@@ -735,7 +906,7 @@ fn build_daemon_graph_inner(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // Plan 360 readiness contract: this service owns no
+                    // Readiness contract: this service owns no
                     // listener and no work item — it is the cancellation-
                     // scoped anchor that keeps the supervisor's lifetime
                     // tied to the daemon. It is up the instant it is
@@ -762,7 +933,7 @@ fn build_daemon_graph_inner(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // The Plan 106 netdb-bootstrap service is a
+                    // The netdb-bootstrap service is a
                     // long-lived observability owner that keeps the
                     // supervisor alive while the daemon is healthy.
                     // The actual bootstrap pipeline runs synchronously
@@ -772,7 +943,7 @@ fn build_daemon_graph_inner(
                     // cancellation-aware wait that ties the supervisor
                     // lifetime to the lifecycle signal.
                     //
-                    // Plan 360: readiness deliberately does **not** wait
+                    // Readiness deliberately does **not** wait
                     // on that pipeline, on NetDB population, or on a
                     // reseed source. Those have already run (or failed
                     // non-fatally) before the supervisor is constructed,
@@ -790,7 +961,7 @@ fn build_daemon_graph_inner(
             DaemonError::RuntimeSupervisorFailed(format!("failed to register service: {e}"))
         })?;
 
-    // Plan 294: activate the canonical address-book subsystem before
+    // Activate the canonical address-book subsystem before
     // any service factory runs so every consumer installs the same
     // shared resolver cell. Disabled (default) activation never
     // touches the filesystem and publishes nothing; consumers keep
@@ -800,21 +971,26 @@ fn build_daemon_graph_inner(
     ));
     inspection.publish_addressbook(addressbook.shared());
 
-    // Plan 295: install the control-plane source owners and attest the
+    // Install the control-plane source owners and attest the
     // static rows. Live rows (log ring, metrics, SSU2) are read per
     // request; rows with no owner in this graph attest empty at
     // composition (the owners were consulted: none exist in the
     // default graph), never fabricated.
     inspection.publish_log_ring(crate::control_sources::LogRing::global());
     inspection.publish_metrics(Arc::new(crate::control_sources::ControlMetrics::new()));
-    // Plan 340: the product's transit participation posture. Production
-    // composition never constructs a transit data-plane owner — the
-    // inbound path consults `controlled_transit_disabled_probe` instead —
-    // so this router relays nothing and says so. The `Disabled` variant
-    // owns no counters, so the zeros the three transit selectors report
-    // are a property of the enforced posture rather than a substituted
-    // measurement. Enabling participation is a separate decision and is
-    // deliberately not reachable from here.
+    // The product's transit participation posture. The
+    // composition root publishes the `Disabled` posture, which owns **no
+    // counters**, so the zeros the three transit selectors report are a
+    // property of the enforced posture rather than a substituted
+    // measurement.
+    //
+    // The posture is no longer the end of the story. The
+    // default profile still constructs **no** transit data-plane owner and
+    // still relays nothing; but the SSU2 service now installs the owner
+    // when the operator opted in, and republishes the posture as `Enabled`
+    // with that service's own volume counters. The default stays the
+    // default: participation is still an explicit operator decision, and
+    // it is still not advertised.
     inspection.publish_transit_participation(crate::transit_volume::TransitParticipation::Disabled);
     let bans = crate::control_sources::BanLedger::new();
     if inspection.publish_bans(bans.attested()).is_err() {
@@ -843,10 +1019,10 @@ fn build_daemon_graph_inner(
     // separate Tunnel Build Message queue is authoritatively empty.
     inspection.publish_tbm_queue(0);
 
-    // Plan 337: build the ONE service-tunnel manager here and inject the
+    // Build the ONE service-tunnel manager here and inject the
     // same `Arc` into both owners — the I2PControl control state and the
-    // destination-group product. Plan 289 required "one existing M10
-    // `ServiceTunnelManager`"; until now each owner built a private one,
+    // destination-group product. The module contract requires "one existing M10
+    // `ServiceTunnelManager`"; each owner used to build a private one,
     // so a control-created server was never on the publication path.
     //
     // Construction is filesystem-only and touches no network. The
@@ -895,6 +1071,28 @@ fn build_daemon_graph_inner(
         register_news_refresh_service(&mut builder, config, inspection)?;
     }
 
+    // The daemon owns the NetDB participation state. The shared
+    // routing-table consumer is built here so that the composition
+    // of the NetDB tunnel-building coordinator takes this exact `Arc`
+    // through `NetDbTunnelCoordinator::with_routing_table`.
+    //
+    // That coordinator is **not** created in this phase, and must not be:
+    // Owns the composition of the NetDB / destination-tunnel
+    // coordinator into the service graph and is registered blocked on an
+    // external acquisition contract. Composing it here would take a scope
+    // this plan does not own.
+    let participation = Arc::new(NetDbParticipation::new(
+        config,
+        local_router_hash(bootstrap.as_ref()),
+        wall_clock_ms(),
+    ));
+    register_netdb_participation_service(
+        &mut builder,
+        config,
+        bootstrap.clone(),
+        Arc::clone(&participation),
+    )?;
+
     // NTCP2 and SSU2 feed one bounded router-I2NP ingress owner. Keeping
     // the bridge here makes the composition explicit: the NTCP2 link task
     // authenticates and frames bytes, while the existing router product
@@ -910,6 +1108,8 @@ fn build_daemon_graph_inner(
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
         tokio::sync::watch::channel::<Option<Arc<Vec<u8>>>>(None);
+    let (composed_ntcp2_tx, composed_ntcp2_rx) =
+        tokio::sync::watch::channel::<Option<std::net::SocketAddr>>(None);
     let ntcp2_ingress = Ntcp2IngressOwner {
         sender: router_ingress_tx.clone(),
         byte_budget: router_ingress_budget,
@@ -931,6 +1131,7 @@ fn build_daemon_graph_inner(
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
                 local_router_info: local_router_info_tx.clone(),
+                composed_ntcp2_endpoint: composed_ntcp2_tx.clone(),
             },
         )?;
     }
@@ -950,6 +1151,16 @@ fn build_daemon_graph_inner(
             ntcp2_ingress.delivery.clone(),
             local_router_info_tx,
             local_router_info_rx,
+            composed_ntcp2_rx,
+            // The peer-profile handle the exploratory build
+            // driver selects its peers through and records its
+            // observations into.
+            participation.profiles.clone(),
+            // The live NetDB discovery spine. The group's
+            // product tick delivers the request the NetDB participation
+            // owner composes, and the two owners share one routing
+            // table.
+            Some(participation.discovery()),
         )?;
     }
 
@@ -958,9 +1169,9 @@ fn build_daemon_graph_inner(
         .map_err(|e| DaemonError::RuntimeSupervisorFailed(format!("invalid service graph: {e}")))
 }
 
-/// Registers the supervised managed-application manager child (Plan 369).
+/// Registers the supervised managed-application manager child.
 ///
-/// The service is `Restartable`, not `Essential`: invariant 1 requires the
+/// The service is `Restartable`, not `Essential`: the invariant requires the
 /// router to stay fully usable when the app runtime is disabled, absent, or
 /// broken, so a manager that cannot be resolved, cannot be spawned, or dies
 /// repeatedly must degrade this feature only. `RestartPolicy::Degrade` on
@@ -969,7 +1180,7 @@ fn build_daemon_graph_inner(
 /// into an availability dependency.
 ///
 /// It is additionally registered with [`i2pr_core::StartupRequirement::Optional`]
-/// (Plan 371), which is a different guarantee from the restart policy. The
+///, which is a different guarantee from the restart policy. The
 /// restart policy covers *repeated failure*; the startup requirement covers a
 /// manager that never becomes usable at all — a handshake that never completes
 /// before the readiness deadline, for instance. Without it, such a manager
@@ -998,7 +1209,7 @@ fn register_app_runtime_service(
     };
     // Preflight the manager before registering the service.
     //
-    // The service is startup-optional (Plan 371), so an unresolvable sibling
+    // The service is startup-optional, so an unresolvable sibling
     // would no longer abort the router — it would degrade silently. That is the
     // right behaviour for a manager that is *present but broken*, and the wrong
     // one for a feature the operator explicitly enabled without installing its
@@ -1105,12 +1316,18 @@ fn register_sam_service(
                     if sam_product_mode == crate::config::SamProductMode::RouterNetwork
                         && let Some(manager) = shared_service_manager
                     {
+                        // The SAM side owns the manager edge
+                        // (`attach_router_network_manager`); the
+                        // manager side owns the waiter-query edge so
+                        // the router-inbound dispatch seam can route
+                        // parked-ACCEPT SYNs to the receiver mirror.
+                        manager.attach_sam_stream_registry(state.stream_registry());
                         state.attach_router_network_manager(manager);
                     }
-                    // Publish the live owner for the Plan 288
+                    // Publish the live owner for the
                     // inspection plane (read-only snapshot access).
                     inspection.publish_sam(Arc::clone(&state));
-                    // Install the Plan 294 canonical resolver cell (a
+                    // Install the canonical resolver cell (a
                     // no-op empty cell unless the subsystem is active).
                     state.set_addressbook_handle(addressbook.shared());
                     let token = cancellation.clone();
@@ -1191,7 +1408,7 @@ fn register_console_service(
                 // fails the service promptly. The serving phase then runs
                 // until cancellation: wrapping the listener lifetime in a
                 // timeout would abort a healthy console after one second.
-                // Plan 360: readiness is signalled after the bind succeeds
+                // Readiness is signalled after the bind succeeds
                 // and before serving, so a ready console provably owns a
                 // bound loopback socket.
                 let token = cancellation.clone();
@@ -1229,7 +1446,7 @@ fn register_console_service(
 /// Registers the supervised loopback I2CP service in the supplied
 /// builder. The factory captures the [`I2cpServiceState`] so the
 /// per-connection tokio tasks own Arc clones that share the same
-/// session/destination registries. Plan 167 keeps I2CP experimental,
+/// session/destination registries. I2CP stays experimental,
 /// loopback-only, and disabled by default.
 fn register_i2cp_service(
     builder: &mut i2pr_runtime::ServiceGraphBuilder,
@@ -1265,7 +1482,7 @@ fn register_i2cp_service(
                             );
                         }
                     };
-                    // Publish the live owner for the Plan 288
+                    // Publish the live owner for the
                     // inspection plane (read-only snapshot access).
                     inspection.publish_i2cp(Arc::clone(&state));
                     let token = cancellation.clone();
@@ -1302,7 +1519,7 @@ fn register_i2cp_service(
     Ok(())
 }
 
-/// Builds the one shared service-tunnel manager (Plan 337), or `None`
+/// Builds the one shared service-tunnel manager, or `None`
 /// when this configuration can never own a service runtime.
 ///
 /// Both owners receive the same instance: the I2PControl control state
@@ -1310,7 +1527,7 @@ fn register_i2cp_service(
 /// every service runtime, and a control-created server is delivered and
 /// published through the same path as a startup-configured one.
 ///
-/// Plan 297: the explicit TLS identity/trust policy is installed here,
+/// The explicit TLS identity/trust policy is installed here,
 /// before any service prepares, so `use_ssl` tunnels dial under it from
 /// their first connection. While each owner built a private manager only
 /// the control-owned one ever saw the policy, so startup-owned `use_ssl`
@@ -1357,7 +1574,7 @@ pub fn build_shared_service_manager(
     Ok(Some(Arc::new(manager)))
 }
 
-/// Builds the one outbound-credential owner for this router (Plan 342).
+/// Builds the one outbound-credential owner for this router.
 ///
 /// Derived **once**, here, and shared as the same `Arc` by the control plane
 /// (which seals a credential into a generation file) and every tunnel runtime
@@ -1376,7 +1593,7 @@ pub fn build_shared_service_manager(
 /// credential field is refused at create/edit time — before any listener or
 /// destination is allocated — rather than accepted and silently unusable.
 ///
-/// Plan 380 widens the return type to `RouterSecretOwner`, the supertrait that
+/// Widens the return type to `RouterSecretOwner`, the supertrait that
 /// adds the ELS2 consumer-credential domain. One derivation, one `Arc`, two
 /// sealed domains: the composition root still derives the owner exactly once,
 /// and a caller that only needs the outproxy half keeps an ordinary
@@ -1396,14 +1613,14 @@ pub fn build_outbound_secret_store(
 
 /// Whether the shared network product owner must come up for this configuration.
 ///
-/// Plan 337: the destination-group product owns the one shared
+/// The destination-group product owns the one shared
 /// `ServiceTunnelManager`, so it must exist whenever a service tunnel can
 /// be created — including through the I2PControl control plane, which is
 /// how an operator adds the *first* service tunnel to a router that has
-/// none configured. Before Plan 337 the gate was "at least one startup
+/// none configured. The gate used to be "at least one startup
 /// tunnel is enabled", which meant a control-created tunnel had no product
 /// to be published through. I2PControl is disabled by default, so an
-/// ordinary profile is unaffected. Plan 458 also starts the shared owner
+/// ordinary profile is unaffected. The shared owner also starts
 /// for enabled router-network SAM, without eagerly creating service groups.
 fn service_tunnels_active(config: &Config) -> bool {
     config.i2pcontrol.enabled
@@ -1417,8 +1634,8 @@ fn service_tunnels_active(config: &Config) -> bool {
             .any(|tunnel| tunnel.enabled)
 }
 
-/// Stable identifier of the supervised SSU2 router service. Plan 337
-/// makes the I2PControl service depend on it, so the two must not drift
+/// Stable identifier of the supervised SSU2 router service. The I2PControl
+/// service depends on it, so the two must not drift
 /// apart; [`register_ssu2_service`] registers this exact name.
 const SSU2_SERVICE_NAME: &str = "ssu2-router";
 /// Stable supervisor identifier for the controlled loopback NTCP2 owner.
@@ -1426,13 +1643,12 @@ const NTCP2_SERVICE_NAME: &str = "ntcp2-router";
 // A signed placeholder is required by the runtime constructor before the
 // socket exists. It is overwritten from the OS-reported endpoint before the
 // service reports readiness or hands the owner to a product consumer.
-const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
 
-/// Supervisor service name for the loopback router console (Plan 356).
+/// Supervisor service name for the loopback router console.
 const CONSOLE_SERVICE_NAME: &str = "router-console";
 
-/// Supervisor service name for the managed-application manager child
-/// (Plan 369). This service owns no listener: its "running" state is a live
+/// Supervisor service name for the managed-application manager child.
+/// This service owns no listener: its "running" state is a live
 /// `i2pr-appd` process that has completed the manager-protocol handshake over
 /// the inherited anonymous transport.
 const APP_RUNTIME_SERVICE_NAME: &str = "app-runtime";
@@ -1449,8 +1665,8 @@ const APP_RUNTIME_RESTART_MAX_DELAY: Duration = Duration::from_secs(5);
 /// Sustained-ready window after which the attempt counter may reset.
 const APP_RUNTIME_RESTART_RESET: Duration = Duration::from_secs(300);
 
-/// Stable identifiers of the remaining supervised services. Plan 360 keeps
-/// them in one place so the readiness contract and the registered graph
+/// Stable identifiers of the remaining supervised services. They live in
+/// one place so the readiness contract and the registered graph
 /// cannot drift apart.
 const LIFECYCLE_SERVICE_NAME: &str = "lifecycle";
 const NETDB_BOOTSTRAP_SERVICE_NAME: &str = "netdb-bootstrap";
@@ -1459,11 +1675,14 @@ const I2CP_SERVICE_NAME: &str = "i2cp-bridge";
 const I2PCONTROL_SERVICE_NAME: &str = "i2pcontrol";
 const ADDRESSBOOK_REFRESH_SERVICE_NAME: &str = "addressbook-refresh";
 const SIGNED_NEWS_REFRESH_SERVICE_NAME: &str = "signed-news-refresh";
+/// The supervised owner of the daemon's NetDB participation
+/// state.
+const NETDB_PARTICIPATION_SERVICE_NAME: &str = "netdb-participation";
 
 /// Registers the supervised I2PControl HTTPS service in the supplied
 /// builder. The factory captures the [`I2pControlServiceState`] so the
 /// per-connection tokio tasks own Arc clones that share the same token
-/// and throttle tables. Plan 287 keeps I2PControl experimental,
+/// and throttle tables. I2PControl stays experimental,
 /// loopback-by-default, and disabled by default with no plaintext
 /// fallback.
 fn register_i2pcontrol_service(
@@ -1475,12 +1694,12 @@ fn register_i2pcontrol_service(
 ) -> Result<(), DaemonError> {
     let i2pcontrol_config = config.i2pcontrol.clone();
     let address = i2pcontrol_config.bind_socket();
-    // Plan 289/337: the control state is built here over the **one**
+    // : the control state is built here over the **one**
     // shared manager the product layer also owns, with the store beneath
     // the router data dir. Construction touches only the filesystem;
     // definitions load and reconcile at service startup. A construction
     // failure fails the service fail-closed without touching the network.
-    // Plan 342: one derived owner, handed to the control plane. The same
+    // One derived owner, handed to the control plane. The same
     // `Arc` reaches the per-tunnel runtimes through `control.outbound_secrets()`.
     let outbound_secrets = build_outbound_secret_store(config);
     let control =
@@ -1527,7 +1746,7 @@ fn register_i2pcontrol_service(
                 };
                 state.set_control_manager(Arc::clone(&control));
                 state.set_addressbook_manager(Arc::clone(&addressbook));
-                // Plan 289 control startup runs before the listener binds so
+                // Control startup runs before the listener binds so
                 // restored tunnels are serving when the control plane
                 // answers. Per-definition failures isolate; they never fail
                 // the service. (This is the same phase
@@ -1539,7 +1758,7 @@ fn register_i2pcontrol_service(
                     tracing::warn!(tunnel = %name, reason = %reason, "control tunnel failed at startup");
                 }
                 control.spawn_idle_sweeper(&children, &cancellation);
-                // Plan 360: readiness after a successful bind, so a ready
+                // Readiness after a successful bind, so a ready
                 // I2PControl service provably owns a bound loopback socket.
                 let token = cancellation.clone();
                 let binder = Arc::clone(&state);
@@ -1567,7 +1786,7 @@ fn register_i2pcontrol_service(
             })
         },
     );
-    // Plan 337: the graph's default order is lexical, which starts
+    // The graph's default order is lexical, which starts
     // `i2pcontrol` before `ssu2`. The control state reconciles onto the
     // shared manager, so it must run after the product has prepared that
     // manager and installed the executable router delivery backend.
@@ -1581,7 +1800,7 @@ fn register_i2pcontrol_service(
     })?;
     Ok(())
 }
-/// Registers the Plan 321 subscription-refresh worker. The manager owns
+/// Registers the subscription-refresh worker. The manager owns
 /// queue state and the narrow fetch capability; the daemon service owns
 /// cadence and cancellation. Dropping an in-flight fetch cancels its
 /// socket operation and releases the queue's active slot.
@@ -1602,7 +1821,7 @@ fn register_addressbook_refresh_service(
                 let readiness = ctx.readiness();
                 Box::pin(async move {
                     if !manager.is_active() {
-                        // Plan 360: an inactive subsystem is a real,
+                        // An inactive subsystem is a real,
                         // named reason this worker cannot run. Failing
                         // loudly beats a service that quietly reports
                         // ready while owning no cadence.
@@ -1617,7 +1836,7 @@ fn register_addressbook_refresh_service(
                             ),
                         );
                     }
-                    // Plan 360: readiness means the cadence loop is running.
+                    // Readiness means the cadence loop is running.
                     // It deliberately does not wait for a subscription fetch,
                     // which is remote, bounded, and failure-tolerant.
                     if let Err(failure) =
@@ -1691,7 +1910,7 @@ fn register_news_refresh_service(
                 let cancellation = ctx.cancellation().clone();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
-                    // Plan 360: readiness means the refresh cadence loop is
+                    // Readiness means the refresh cadence loop is
                     // running. It deliberately does not wait for the first
                     // remote fetch, whose outcome is non-fatal by design.
                     if let Err(failure) =
@@ -1719,8 +1938,837 @@ fn register_news_refresh_service(
         })?;
     Ok(())
 }
-/// Bounded Plan 279 normal-path evaluation period.
-const NORMAL_FLOODFILL_EVALUATION_PERIOD: Duration = Duration::from_secs(30);
+/// The directory, under the router data directory, that holds the persisted
+/// peer-profile projection.
+const PROFILE_PROJECTION_DIRECTORY: &str = "peer-profiles";
+
+/// The prefix of one persisted peer-profile projection file.
+const PROFILE_PROJECTION_FILE_PREFIX: &str = "profile-projection-";
+
+/// The suffix of one persisted peer-profile projection file.
+const PROFILE_PROJECTION_FILE_SUFFIX: &str = ".txt";
+
+/// The maximum number of directory entries the startup projection scan
+/// examines.
+///
+/// The scan is bounded so a hostile or accidental directory cannot turn the
+/// router's startup into an unbounded walk.
+const PROFILE_PROJECTION_SCAN_LIMIT: usize = 64;
+
+/// Returns the daemon's wall-clock reading in milliseconds.
+fn wall_clock_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+/// Returns the local router's hash, or the null hash when the router has no
+/// identity yet.
+///
+/// The null hash anchors the routing table at a fixed position. It is only
+/// reachable before the router publishes an identity, and an empty table
+/// cannot answer a lookup with it.
+fn local_router_hash(bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>) -> RouterHash {
+    bootstrap
+        .and_then(|bootstrap| bootstrap.lock().ok())
+        .and_then(|bootstrap| bootstrap.local_hash())
+        .unwrap_or_else(|| RouterHash::from_bytes([0u8; 32]))
+}
+
+/// The daemon's NetDB participation state.
+///
+/// The daemon owns one peer-profile store and one floodfill-indexed
+/// routing table:
+///
+/// * the **participation owner** drives the profile maintenance cadence and
+///   owns the persisted peer-profile projection;
+/// * the **routing table** is a cache of derived state. The flat peer map
+///   stays the **authority**: a table that cannot answer a key falls back
+///   to today's selection, and every fallback is counted by reason.
+///
+/// Owns the composition of the NetDB tunnel-building coordinator
+/// into the daemon's service graph, and that coordinator is **not** created
+/// here: the coordinator waits on an external acquisition
+/// contract. The shared consumer is built here so that the eventual
+/// composition takes this exact `Arc` through
+/// `NetDbTunnelCoordinator::with_routing_table`; until then the consumer is
+/// reachable only from this crate.
+struct NetDbParticipation {
+    /// The shared peer-profile handle the maintenance owner drives.
+    profiles: crate::netdb_participation::PeerParticipationHandle,
+    /// The shared routing-table consumer the lookup path consults.
+    routing_table: Arc<crate::netdb_participation::RoutingTableConsumer>,
+    /// The live NetDB discovery spine. The owner starts an
+    /// exploration on its existing cadence and hands the composed request
+    /// to the transport owner.
+    discovery: Arc<crate::netdb_participation::NetDbDiscoverySpine>,
+    /// Whether the router runs exploratory lookups.
+    ///
+    /// This is `netdb.exploration_enabled`, and it was **never read**:
+    /// the key was parsed, defaulted and cross-validated, and the
+    /// exploration ran whenever the routing table was on. The switch now
+    /// gates the exploratory request, exactly as the key's own doc
+    /// comment says it should.
+    exploration_enabled: bool,
+    /// The number of projections the startup load applied.
+    restored_projections: AtomicU32,
+    /// The number of projections the startup load refused to apply.
+    discarded_projections: AtomicU32,
+    /// The NetDB's retention counters. The retention step is the
+    /// **only** writer, so a count can never be attributed to a step that
+    /// did not run.
+    retention: Arc<crate::netdb_participation::NetDbRetentionCounters>,
+    /// The number of times the routing table's population could
+    /// not be read.
+    ///
+    /// The owner owns the number and the **source** increments it, so the
+    /// count stays with the owner that owns the routing table. A refusal is
+    /// a fact about **this router** -- it has no usable validated store --
+    /// and it is never written into a peer's profile.
+    population_refusals: AtomicU32,
+}
+
+impl NetDbParticipation {
+    /// Builds the daemon's participation state.
+    ///
+    /// The routing table is a **cache**: it is populated from the daemon's
+    /// own NetDB and it never removes a peer the flat store could serve.
+    /// When the operator has not enabled the table the consumer is built
+    /// disabled, so every request answers
+    /// [`RoutingTableFallback::Disabled`](crate::netdb_participation::RoutingTableFallback::Disabled)
+    /// and the lookup path falls back to the flat store exactly as it does
+    /// today.
+    fn new(config: &Config, local_hash: RouterHash, now_ms: u64) -> Self {
+        let router_info =
+            RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes);
+        let profile_store = ProfileStoreConfig {
+            router_info,
+            max_profiles: config
+                .netdb
+                .max_records
+                .min(ProfileStoreConfig::default().max_profiles),
+            ..ProfileStoreConfig::default()
+        };
+        let driver = crate::netdb_participation::RoutingTableDriver::new(
+            local_hash,
+            Date::from_millis(now_ms),
+            crate::netdb_participation::RoutingTableConfig {
+                table: BucketSetConfig {
+                    max_entries: config.netdb.routing_table_max_entries,
+                    max_bucket_size: config.netdb.routing_table_max_bucket_size,
+                },
+                exploration: ExplorationPolicy {
+                    budget: ExplorationBudget {
+                        max_peers: config.netdb.exploration_max_peers,
+                        deadline_ms: config.netdb.exploration_deadline_ms,
+                    },
+                    ..ExplorationPolicy::default()
+                },
+                ..crate::netdb_participation::RoutingTableConfig::default()
+            },
+        );
+        let routing_table = Arc::new(crate::netdb_participation::RoutingTableConsumer::new(
+            driver,
+            config.netdb.routing_table_enabled,
+        ));
+        // The discovery spine shares the **one** routing table with
+        // the participation owner, so the table's preference and the
+        // exploration's suggestions are the same state.
+        let discovery = Arc::new(crate::netdb_participation::NetDbDiscoverySpine::new(
+            Arc::clone(&routing_table),
+            i2pr_netdb::LookupPolicy::default(),
+        ));
+        Self {
+            profiles: crate::netdb_participation::PeerParticipationHandle::new(
+                crate::netdb_participation::PeerParticipationDriver::new(profile_store),
+            ),
+            routing_table,
+            discovery,
+            exploration_enabled: config.netdb.exploration_enabled,
+            restored_projections: AtomicU32::new(0),
+            discarded_projections: AtomicU32::new(0),
+            population_refusals: AtomicU32::new(0),
+            retention: Arc::new(crate::netdb_participation::NetDbRetentionCounters::default()),
+        }
+    }
+
+    /// Starts the NetDB's retention cadence.
+    ///
+    /// The step runs under the service's child scope, so the task has an
+    /// owner and a cancellation path, and it rides the **participation**
+    /// maintenance period the router already configures rather than adding
+    /// a second knob. It is started whenever the NetDB is enabled, which is
+    /// independent of the routing table's switch.
+    fn start_retention(
+        self: &Arc<Self>,
+        bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+        children: &i2pr_runtime::ChildScope,
+        period: Duration,
+    ) {
+        let bootstrap = bootstrap.cloned();
+        let counters = Arc::clone(&self.retention);
+        if let Err(error) = children.spawn(move |child_cancellation| async move {
+            let exit = crate::netdb_participation::run_netdb_retention(
+                bootstrap,
+                counters,
+                child_cancellation,
+                period,
+            )
+            .await;
+            match exit {
+                crate::netdb_participation::NetDbRetentionExit::Cancelled => Ok(()),
+                crate::netdb_participation::NetDbRetentionExit::InvalidPeriod => {
+                    Err(i2pr_runtime::ChildTaskFailure::Explicit)
+                }
+            }
+        }) {
+            tracing::warn!(
+                transition = "netdb_retention_spawn_refused",
+                reason = %error,
+                "the NetDB retention cadence could not be started"
+            );
+        }
+    }
+
+    /// Returns the NetDB's retention counters.
+    fn retention_snapshot(&self) -> crate::netdb_participation::NetDbRetentionSnapshot {
+        self.retention.snapshot()
+    }
+
+    /// Starts the participation owner.
+    ///
+    /// The owner applies the persisted projection when it is present and
+    /// current, populates the routing table from the daemon's own NetDB,
+    /// advances the driver's clock so the daily rotation can happen, and
+    /// then runs the maintenance cadence under the service's child scope.
+    /// Every step is bounded and local: none of them can fail the router's
+    /// startup.
+    fn start(
+        self: &Arc<Self>,
+        bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+        projection_directory: &Path,
+        children: &i2pr_runtime::ChildScope,
+        period: Duration,
+    ) {
+        let now_ms = wall_clock_ms();
+        // Apply the persisted projection when it is present and
+        // current; discard it otherwise.
+        self.load_projection(projection_directory, now_ms);
+        // Advance the driver's clock first, so every peer the table holds
+        // is indexed with today's date and the daily rotation can happen.
+        self.routing_table.advance_time(now_ms);
+        // Populate the routing table from the daemon's own NetDB.
+        // The source releases the router's NetDB lock before the
+        // population's read returns, so the indexing holds no NetDB lock.
+        let population = crate::netdb_participation::ValidatedStorePopulationSource::new(
+            bootstrap,
+            &self.population_refusals,
+        );
+        self.populate_routing_table(&population, &[]);
+        // Feed the peer-profile store from the daemon's own
+        // NetDB, so the exploratory build driver's selection has the
+        // router's real peer population to draw from.
+        self.learn_bootstrap_peers(bootstrap, now_ms);
+
+        // The profile maintenance owner runs on the configured cadence under
+        // the service's child scope, so the task has an owner and a
+        // cancellation path.
+        let profiles = self.profiles.clone();
+        if let Err(error) = children.spawn(move |child_cancellation| async move {
+            let exit = crate::netdb_participation::run_profile_maintenance(
+                profiles,
+                child_cancellation,
+                period,
+            )
+            .await;
+            match exit {
+                crate::netdb_participation::ProfileMaintenanceExit::Cancelled => Ok(()),
+                crate::netdb_participation::ProfileMaintenanceExit::InvalidPeriod => {
+                    Err(i2pr_runtime::ChildTaskFailure::Explicit)
+                }
+            }
+        }) {
+            tracing::warn!("the NetDB participation maintenance owner was not registered: {error}");
+        }
+
+        // The routing-table owner runs on the same cadence: it refreshes the
+        // table from the daemon's own NetDB, advances the table's clock so
+        // the daily rotation can happen, and persists the peer-profile
+        // projection.
+        let participation = Arc::clone(self);
+        let bootstrap = bootstrap.cloned();
+        let projection_directory = projection_directory.to_path_buf();
+        if let Err(error) = children.spawn(move |child_cancellation| async move {
+            let mut ticker = tokio::time::interval(period);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = child_cancellation.cancelled() => return Ok(()),
+                    _ = ticker.tick() => {
+                        let now_ms = wall_clock_ms();
+                        // The clock moves first, so the peers the table
+                        // holds are indexed with today's date.
+                        participation.routing_table.advance_time(now_ms);
+                        participation.discovery.advance_time(now_ms);
+                        tracing::info!(
+                            routing_table_len = participation.routing_table.len(),
+                            "netdb participation tick"
+                        );
+                        // The owner advances the discovery spine
+                        // on its existing cadence. The composed request
+                        // waits in a bounded slot for the transport owner.
+                        participation.drive_discovery(bootstrap.as_ref(), now_ms);
+                        let population =
+                            crate::netdb_participation::ValidatedStorePopulationSource::new(
+                                bootstrap.as_ref(),
+                                &participation.population_refusals,
+                            );
+                        participation.populate_routing_table(&population, &[]);
+                        participation.persist_projection(&projection_directory, now_ms);
+                    }
+                }
+            }
+        }) {
+            tracing::warn!("the NetDB routing-table owner was not registered: {error}");
+        }
+    }
+
+    /// Advances the live NetDB discovery spine.
+    ///
+    /// The spine's cycle is bounded and one step at a time:
+    ///
+    /// 1. a RouterInfo-kind lookup that is in flight is awaited;
+    /// 2. an exploration that is in flight is awaited;
+    /// 3. a named peer an earlier exploration found is resolved;
+    /// 4. otherwise a new exploration starts.
+    ///
+    /// The order is not arbitrary. An exploration's answer is peer
+    /// **hashes**, and a hash the router cannot resolve is a name, not a
+    /// peer: so the resolution is the enabling half, and the exploration
+    /// that produces names to resolve comes first in the cycle.
+    ///
+    /// The composed request waits in a bounded slot for the transport
+    /// owner. A request that is still waiting when the next request starts
+    /// is dropped: the owner never queues without bound.
+    ///
+    /// The exploration needs an **inbound** exploratory tunnel to take the
+    /// reply. When the router holds none, the request is refused and the
+    /// refusal is counted by the spine.
+    fn drive_discovery(&self, bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>, now_ms: u64) {
+        let Some(bootstrap) = bootstrap else {
+            return;
+        };
+        drive_live_discovery(
+            &self.discovery,
+            bootstrap,
+            self.exploration_enabled,
+            self.routing_table.len(),
+            now_ms,
+        );
+    }
+}
+
+/// Starts the next discovery step when none is in flight.
+///
+/// The maintenance tick and the transport tick both call this. The
+/// spine's drive gate makes the two calls one step: a lookup the wire
+/// has not answered is left alone, and an idle cycle composes at most
+/// one request.
+pub(crate) fn drive_live_discovery(
+    discovery: &crate::netdb_participation::NetDbDiscoverySpine,
+    bootstrap: &std::sync::Mutex<bootstrap::Bootstrap>,
+    exploration_enabled: bool,
+    routing_table_len: usize,
+    now_ms: u64,
+) {
+    let Ok(_drive) = discovery.lock_drive() else {
+        return;
+    };
+    let Ok(bootstrap) = bootstrap.lock() else {
+        return;
+    };
+    // One request at a time: a request the wire has not answered yet
+    // is awaited, never replaced.
+    if discovery.resolution_in_flight() || discovery.exploration_in_flight() {
+        return;
+    }
+    let store = bootstrap.store();
+    // Resolve a named peer an earlier exploration found. The router
+    // asks a floodfill it already knows for that peer's record.
+    if let Some(target) = discovery.pending_resolution_target(store) {
+        let routing_key = match i2pr_netdb::daily_routing_key(&target, Date::from_millis(now_ms)) {
+            Ok(hash) => RouterHash::from_hash(hash),
+            Err(_) => return,
+        };
+        let dispatch = discovery.begin_peer_resolution(store, target, routing_key, None);
+        match &dispatch {
+            crate::netdb_participation::DiscoveryDispatch::Send { .. } => {}
+            crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+                tracing::info!(
+                    reason = "terminal",
+                    final_state = final_state.label(),
+                    routing_table_len,
+                    "RouterInfo lookup not started"
+                );
+            }
+            other => {
+                tracing::info!(
+                    reason = dispatch_reason(other),
+                    routing_table_len,
+                    "RouterInfo lookup not started"
+                );
+            }
+        }
+        discovery.set_dispatch(dispatch);
+        return;
+    }
+    // The exploratory request is the operator's to switch.
+    // The switch gates the exploratory request only. RouterInfo-kind
+    // resolution above stays live, so the routing table keeps its reader.
+    if !exploration_enabled {
+        return;
+    }
+    // Start an exploration. The request is an exploratory
+    // DatabaseLookup whose key is a fresh random search key. It is
+    // addressed directly to the floodfill being asked.
+    let mut bytes = [0_u8; 32];
+    if i2pr_crypto::OsRng.try_fill_bytes(&mut bytes).is_err() {
+        return;
+    }
+    let search_key = RouterHash::from_hash(i2pr_proto::Hash::from_bytes(bytes));
+    let routing_key = match i2pr_netdb::daily_routing_key(&search_key, Date::from_millis(now_ms)) {
+        Ok(hash) => RouterHash::from_hash(hash),
+        Err(_) => return,
+    };
+    let dispatch = discovery.begin_exploration(store, search_key, routing_key, None);
+    match &dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { peer, .. } => {
+            tracing::info!(
+                exploratory_lookup_sent = true,
+                peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.as_bytes()),
+                search_key_prefix = %ntcp2_inbound_log::peer_hash_prefix(search_key.as_bytes()),
+                "exploratory DatabaseLookup sent"
+            );
+        }
+        crate::netdb_participation::DiscoveryDispatch::NeedsReplyPath { .. } => {
+            tracing::info!(
+                reason = "no-reply-path",
+                routing_table_len,
+                "exploratory DatabaseLookup refused"
+            );
+        }
+        crate::netdb_participation::DiscoveryDispatch::Terminal { final_state, .. } => {
+            tracing::info!(
+                reason = ?final_state,
+                routing_table_len,
+                reply_path_present = discovery.reply_path().is_some(),
+                "exploratory DatabaseLookup refused"
+            );
+        }
+    }
+    discovery.set_dispatch(dispatch);
+}
+
+fn dispatch_reason(dispatch: &crate::netdb_participation::DiscoveryDispatch) -> &'static str {
+    match dispatch {
+        crate::netdb_participation::DiscoveryDispatch::Send { .. } => "send",
+        crate::netdb_participation::DiscoveryDispatch::NeedsReplyPath { .. } => "no-reply-path",
+        crate::netdb_participation::DiscoveryDispatch::Terminal { .. } => "terminal",
+    }
+}
+
+impl NetDbParticipation {
+    /// Returns the live NetDB discovery spine.
+    ///
+    /// The composition root hands this exact spine to the product, so the
+    /// product's tick delivers the request the owner composes and the two
+    /// owners share **one** routing table.
+    pub(crate) fn discovery(&self) -> Arc<crate::netdb_participation::NetDbDiscoverySpine> {
+        Arc::clone(&self.discovery)
+    }
+
+    /// Populates the routing table from the daemon's own NetDB.
+    ///
+    /// Every validated floodfill the NetDB holds is indexed with **its own
+    /// signed evidence**. A peer whose own record does not advertise `f` is
+    /// refused: the table never accepts one peer's advertisement of another
+    /// as evidence for it.
+    ///
+    /// The population is read through a **source**, and the read is
+    /// one self-contained read whose guard is released before it returns. The
+    /// indexing therefore happens with **no** NetDB lock held, so the router's
+    /// NetDB lock never wraps the routing table's own mutex.
+    ///
+    /// A peer a verified floodfill *suggested* is indexed as a suggestion,
+    /// never as signed evidence: the suggesting peer must itself be indexed
+    /// with signed evidence, or the table refuses the suggestion. The daemon
+    /// has no suggestion source yet — the exploration is not
+    /// composed into the service graph — so the list is empty. The rule is
+    /// enforced here so that a suggestion is never mistaken for evidence
+    /// when that source arrives.
+    fn populate_routing_table(
+        &self,
+        source: &dyn crate::netdb_participation::RoutingTablePopulationSource,
+        suggestions: &[(RouterHash, RouterHash)],
+    ) {
+        // The read is taken through the source, and the source
+        // releases the router's NetDB lock **before the read returns**. The
+        // indexing below therefore runs with **no** NetDB lock held, and the
+        // router's NetDB lock never wraps the routing table's own mutex.
+        let Ok(advertisers) = source.advertisers() else {
+            // The source counted this refusal under its own reason, in the
+            // counter this owner handed it. The population is not skipped
+            // silently, and no NetDB lock is held here.
+            return;
+        };
+        for peer in &advertisers {
+            self.routing_table.index(peer);
+        }
+        for (peer, from) in suggestions {
+            self.routing_table.index_suggested(*peer, from);
+        }
+    }
+
+    /// Feeds the peer-profile store from the daemon's own NetDB.
+    ///
+    /// The exploratory build driver selects its peers through this store, so
+    /// the store must hold the router's **real** peer population. The
+    /// records come from the bootstrap snapshot — the same population the
+    /// routing table is populated from — so the driver's selection and its
+    /// peer-material resolver can never disagree about which peer exists.
+    ///
+    /// The snapshot is the bounded one the bootstrap already publishes, and
+    /// the batch is learned with **one** receipt, so a large NetDB cannot
+    /// churn the bounded receipt log.
+    fn learn_bootstrap_peers(
+        &self,
+        bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+        now_ms: u64,
+    ) {
+        let Some(bootstrap) = bootstrap else {
+            return;
+        };
+        // The snapshot is taken under the bootstrap's lock and the batch is
+        // learned outside it, so the two locks are never held at once.
+        let records = {
+            let Ok(bootstrap) = bootstrap.lock() else {
+                return;
+            };
+            bootstrap.validated_router_info_snapshot()
+        };
+        self.profiles.with(|profiles| {
+            profiles.advance_time(now_ms);
+            profiles.learn_all(records);
+        });
+    }
+
+    /// Loads the persisted peer-profile projection at startup.
+    ///
+    /// A projection is applied only when it is **present** and
+    /// **current**: it must name the current UTC day and it must decode. A
+    /// corrupt projection, an oversized projection, or one built for a
+    /// different UTC day is **discarded and counted**; it is never applied,
+    /// and it never fails the router's startup.
+    fn load_projection(&self, directory: &Path, now_ms: u64) {
+        let Some(today) = projection_day(now_ms) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.take(PROFILE_PROJECTION_SCAN_LIMIT) {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(day) = projection_day_of(name) else {
+                continue;
+            };
+            if day == today {
+                self.apply_projection(&entry.path());
+            } else {
+                // A projection built for another UTC day is stale: it is
+                // discarded and counted, and it is never applied.
+                self.discard_projection("stale-day");
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Applies one persisted projection, or discards and counts it.
+    fn apply_projection(&self, path: &Path) {
+        let Ok(bytes) = read_bounded(path, i2pr_netdb::DEFAULT_MAX_PROJECTION_BYTES) else {
+            self.discard_projection("unreadable");
+            return;
+        };
+        let outcome = self
+            .profiles
+            .with(|driver| driver.load_projection(&bytes))
+            .unwrap_or(
+                crate::netdb_participation::ProjectionLoadOutcome::Discarded {
+                    reason: "unavailable",
+                },
+            );
+        match outcome {
+            crate::netdb_participation::ProjectionLoadOutcome::Restored { .. } => {
+                self.restored_projections.fetch_add(1, Ordering::Relaxed);
+            }
+            crate::netdb_participation::ProjectionLoadOutcome::Discarded { reason } => {
+                self.discard_projection(reason);
+            }
+        }
+    }
+
+    /// Counts one projection the startup load refused to apply.
+    ///
+    /// The driver keeps its own decode-failure counter; this counter is the
+    /// daemon's own view of **every** projection the startup load refused,
+    /// whichever layer refused it.
+    fn discard_projection(&self, reason: &'static str) {
+        self.discarded_projections.fetch_add(1, Ordering::Relaxed);
+        tracing::warn!("a persisted peer-profile projection was discarded: {reason}");
+    }
+
+    /// Persists the peer-profile projection for the current UTC day.
+    ///
+    /// The bytes are the store's own bounded encoding: the daemon adds no
+    /// framing of its own. The projection is written to a temporary file and
+    /// renamed into place, so a reader never sees a half-written
+    /// projection.
+    fn persist_projection(&self, directory: &Path, now_ms: u64) {
+        let Some(day) = projection_day(now_ms) else {
+            return;
+        };
+        let Some(bytes) = self
+            .profiles
+            .with(|driver| driver.encode_projection().ok())
+            .flatten()
+        else {
+            return;
+        };
+        if bytes.len() > i2pr_netdb::DEFAULT_MAX_PROJECTION_BYTES {
+            return;
+        }
+        if std::fs::create_dir_all(directory).is_err() {
+            return;
+        }
+        let path = directory.join(format!(
+            "{PROFILE_PROJECTION_FILE_PREFIX}{day}{PROFILE_PROJECTION_FILE_SUFFIX}"
+        ));
+        let temporary = directory.join(format!(
+            "{PROFILE_PROJECTION_FILE_PREFIX}{day}{PROFILE_PROJECTION_FILE_SUFFIX}.tmp"
+        ));
+        if std::fs::write(&temporary, &bytes).is_err() {
+            return;
+        }
+        if std::fs::rename(&temporary, &path).is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+    }
+
+    /// Reports the participation counters when the owner stops.
+    fn report(&self) {
+        let counters = self.routing_table.counters();
+        // The retention counts are the owner's, so they are
+        // reported with the owner's other counts. A pass that could not run
+        // is a count, never a silent skip.
+        let retention = self.retention_snapshot();
+        tracing::info!(
+            "NetDB participation owner stopped: restored_projections={} discarded_projections={} population_refusals={} routing_table_answered={} routing_table_fell_back={} retention_runs={} retention_removed={} retention_unavailable={} retention_not_applicable={}",
+            self.restored_projections.load(Ordering::Relaxed),
+            self.discarded_projections.load(Ordering::Relaxed),
+            self.population_refusals.load(Ordering::Relaxed),
+            counters.answered,
+            counters.fell_back(),
+            retention.runs,
+            retention.removed,
+            retention.unavailable,
+            retention.not_applicable,
+        );
+    }
+}
+
+/// Exports the router's own signed RouterInfo for an out-of-band peer handoff.
+///
+/// A two-host private-LAN qualification run has no floodfill to
+/// publish the router's record to, and the SSU2 publication path is
+/// loopback-clamped by design, so the record reaches the peer the way a lab
+/// handoff always does: the operator copies a file.
+///
+/// The file is written under **the name the peer's cache loader requires**,
+/// which is the lowercase hexadecimal router hash: the loader derives its
+/// expected key from the filename (`crates/i2pr-netdb-persist/src/cache_loader.rs`),
+/// so a record under any other name is refused as a key mismatch. Writing the
+/// hash here means the operator's step is a copy, and the name is not
+/// re-derived by hand.
+///
+/// The path is `<data_dir>/export/`. It is deliberately **not**
+/// `netdb/routers/`: that directory is the cache the router loads into its own
+/// store at startup, and a router that found itself there would hold its own
+/// record as a peer.
+///
+/// Returns `None` when the record carries no derivable hash, which is a
+/// local, counted condition rather than a failure of the export.
+///
+/// Public because the lane (`tests/router_info_export.rs`) is an
+/// integration test: it must exercise the **same** helper production calls,
+/// not a re-implementation of the naming rule. The helper opens no socket,
+/// reads no configuration and touches nothing outside `data_dir`.
+pub fn export_local_router_info(
+    data_dir: &std::path::Path,
+    encoded: &[u8],
+) -> std::io::Result<Option<(String, std::path::PathBuf)>> {
+    let Ok(router_info) = i2pr_proto::RouterInfo::decode(encoded, encoded.len()) else {
+        return Ok(None);
+    };
+    let Ok(hash) = i2pr_netdb::router_hash(router_info.router_identity()) else {
+        return Ok(None);
+    };
+    let mut hex = String::with_capacity(64);
+    for byte in hash.as_bytes() {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    let directory = data_dir.join("export");
+    std::fs::create_dir_all(&directory)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let path = directory.join(&hex);
+    std::fs::write(&path, encoded)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(Some((hex, path)))
+}
+
+/// Returns the UTC day key of one instant, as `yyyyMMdd`.
+///
+/// The key is the routing table's own daily rotation key, so a projection
+/// and the table agree on what "today" is.
+fn projection_day(now_ms: u64) -> Option<String> {
+    let key = i2pr_netdb::format_daily_key(Date::from_millis(now_ms)).ok()?;
+    String::from_utf8(key.to_vec()).ok()
+}
+
+/// Returns the UTC day a projection file name names, if it names one.
+fn projection_day_of(name: &str) -> Option<String> {
+    let day = name
+        .strip_prefix(PROFILE_PROJECTION_FILE_PREFIX)?
+        .strip_suffix(PROFILE_PROJECTION_FILE_SUFFIX)?;
+    if day.len() == 8 && day.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some(day.to_owned())
+    } else {
+        None
+    }
+}
+
+/// Reads at most `maximum` bytes from one file.
+///
+/// A file larger than the ceiling is refused rather than read: the
+/// projection is a bounded cache, and an oversized file is a hostile input.
+fn read_bounded(path: &Path, maximum: usize) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let limit = u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1);
+    let mut reader = file.take(limit);
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Registers the supervised NetDB participation owner.
+///
+/// The service is `Optional` and carries
+/// [`i2pr_core::StartupRequirement::Optional`]: a participation owner that
+/// cannot start degrades the routing table's feature and nothing else. The
+/// router still starts and still serves.
+///
+/// When `netdb.routing_table_enabled` is `false` — the default — the owner
+/// is deliberately **inert**: it populates nothing, it ticks nothing, and
+/// the shared consumer answers every request with
+/// [`RoutingTableFallback::Disabled`](crate::netdb_participation::RoutingTableFallback::Disabled),
+/// so the lookup path falls back to the flat store exactly as it does today.
+fn register_netdb_participation_service(
+    builder: &mut i2pr_runtime::ServiceGraphBuilder,
+    config: &Config,
+    bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
+    participation: Arc<NetDbParticipation>,
+) -> Result<(), DaemonError> {
+    let enabled = config.netdb.routing_table_enabled;
+    // Retention is a property of holding a NetDB, so its switch is
+    // the NetDB's own and **not** the routing table's.
+    let netdb_retention_enabled = config.netdb.enabled;
+    let period = Duration::from_millis(config.netdb.participation_maintenance_period_ms);
+    let projection_directory = config.router.data_dir.join(PROFILE_PROJECTION_DIRECTORY);
+    builder
+        .register(
+            service_spec(
+                NETDB_PARTICIPATION_SERVICE_NAME,
+                ServiceClassification::Optional,
+                move |ctx| {
+                    let participation = Arc::clone(&participation);
+                    let bootstrap = bootstrap.clone();
+                    let projection_directory = projection_directory.clone();
+                    let cancellation = ctx.cancellation().clone();
+                    let readiness = ctx.readiness();
+                    let children = ctx.children();
+                    Box::pin(async move {
+                        // Readiness contract: readiness means the
+                        // participation owner is running. It deliberately
+                        // does not wait for the first maintenance pass, the
+                        // first table population, or the projection load:
+                        // each is bounded, local and failure-tolerant.
+                        if let Err(failure) =
+                            signal_running(NETDB_PARTICIPATION_SERVICE_NAME, &readiness)
+                        {
+                            return failure;
+                        }
+                        if enabled {
+                            participation.start(
+                                bootstrap.as_ref(),
+                                &projection_directory,
+                                &children,
+                                period,
+                            );
+                        }
+                        // The router's retention policy is a
+                        // property of holding a NetDB, not of the routing
+                        // table. The step runs whenever the NetDB does, so a
+                        // router that runs no service-tunnel group still
+                        // turns its peer knowledge over instead of refusing
+                        // every new peer for ever once its store is full.
+                        // The routing table, the exploration job, the
+                        // profile feed and the discovery spine keep their
+                        // own switches: this does not make the router's
+                        // ability to *use* its NetDB the condition of its
+                        // ability to *forget*.
+                        if netdb_retention_enabled {
+                            participation.start_retention(bootstrap.as_ref(), &children, period);
+                        }
+                        cancellation.cancelled().await;
+                        participation.report();
+                        i2pr_runtime::ServiceResult::RequestedShutdown
+                    })
+                },
+            )
+            .startup_requirement(i2pr_core::StartupRequirement::Optional),
+        )
+        .map_err(|error| {
+            DaemonError::RuntimeSupervisorFailed(format!(
+                "failed to register NetDB participation service: {error}"
+            ))
+        })?;
+    Ok(())
+}
+
 /// Serving-NetDB record age ceiling for the normal path (mirrors the
 /// controlled coordinator default).
 const NORMAL_FLOODFILL_MAX_RECORD_AGE_MS: u64 = 60 * 60 * 1000;
@@ -1750,7 +2798,7 @@ fn allocate_ntcp2_link_generation() -> Option<u64> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AuthenticatedRouterTransport {
+pub(crate) enum AuthenticatedRouterTransport {
     Ntcp2,
     Ssu2,
 }
@@ -1759,7 +2807,7 @@ enum AuthenticatedRouterTransport {
 /// normal router product. The NTCP2 byte lease follows its payload until the
 /// product finishes processing it.
 #[derive(Debug)]
-struct AuthenticatedRouterIngress {
+pub(crate) struct AuthenticatedRouterIngress {
     transport: AuthenticatedRouterTransport,
     inbound: i2pr_runtime::Ssu2InboundI2np,
     _byte_lease: Option<i2pr_core::ResourceLease>,
@@ -1772,68 +2820,28 @@ struct Ntcp2IngressOwner {
     delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
 }
 
-/// One inbound queue owner for the normal daemon. The group product wraps
-/// the same SSU2 handle; it never starts another transport or receiver.
-enum NormalSsu2Owner {
-    Router(crate::router_i2np::Ssu2DaemonHandle),
-    Groups(Box<crate::service_product::ServiceProduct>),
-}
-
-impl NormalSsu2Owner {
-    fn handle(&self) -> &crate::router_i2np::Ssu2DaemonHandle {
-        match self {
-            Self::Router(handle) => handle,
-            Self::Groups(product) => product.ssu2_handle(),
-        }
-    }
-
-    async fn next_inbound(&mut self) -> Option<i2pr_runtime::Ssu2InboundI2np> {
-        match self {
-            Self::Router(handle) => handle.next_inbound().await,
-            Self::Groups(product) => product.next_inbound().await,
-        }
-    }
-
-    async fn process_group_inbound(
-        &mut self,
-        inbound: &i2pr_runtime::Ssu2InboundI2np,
-        outcome: crate::router_i2np::RouterI2npOutcome,
-        message: Option<&i2pr_proto::I2npMessage>,
-    ) -> Result<(), crate::service_product::ServiceProductError> {
-        if let Self::Groups(product) = self {
-            product.process_inbound(inbound, outcome, message).await;
-            product.advance_destination_pools().await?;
-        }
-        Ok(())
-    }
-
-    async fn advance_groups(&mut self) -> Result<(), crate::service_product::ServiceProductError> {
-        if let Self::Groups(product) = self {
-            product.advance_destination_pools().await?;
-        }
-        Ok(())
-    }
-
-    async fn shutdown(self) {
-        match self {
-            Self::Router(handle) => handle.shutdown(),
-            Self::Groups(product) => {
-                let _ = (*product).shutdown().await;
-            }
-        }
-    }
-}
-
 struct FloodfillEvaluationContext<'a> {
     data_dir: &'a std::path::Path,
     config_path: Option<&'a std::path::Path>,
     controlled_profile: bool,
+    /// May the router publish its own bound SSU2 address?
+    bound_address_publishable: bool,
     controlled_ntcp2_endpoint: Option<std::net::SocketAddr>,
     local_router_info: &'a tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     inspection: &'a Arc<InspectionHandles>,
+    /// The router's participation posture, computed once from the
+    /// settled bootstrap snapshot. `netdb_ready` is derived from it, so the
+    /// floodfill role cannot be claimed while the validated peer set is
+    /// empty.
+    participation: bootstrap::ParticipationPosture,
+    /// Shared shaper for the controlled capacity gate.
+    /// `None` preserves the legacy classless controlled form.
+    bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
+    /// Configured shared-capacity fraction feeding class derivation.
+    bandwidth_share_percent: u8,
 }
 
-/// Runs one bounded Plan 279 evaluation tick for the router-owned
+/// Runs one bounded evaluation tick for the router-owned
 /// floodfill state: re-reads operator intent, gathers live signals,
 /// evaluates, and applies the resulting step. Status output is
 /// categorical (requested intent, effective role, reason labels); no
@@ -1849,9 +2857,13 @@ async fn run_floodfill_evaluation(
         data_dir,
         config_path,
         controlled_profile,
+        bound_address_publishable,
         controlled_ntcp2_endpoint,
         local_router_info,
         inspection,
+        participation,
+        bandwidth,
+        bandwidth_share_percent,
     } = context;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1885,11 +2897,18 @@ async fn run_floodfill_evaluation(
     );
     let readiness = crate::floodfill::NormalReadiness {
         material: material.as_ref(),
+        // The operator's own statement that this host is directly
+        // reachable at its bind. The runtime is the authority on whether the
+        // address may be published; this only says whether the floodfill role
+        // may accept the runtime's answer.
+        bound_address_publishable,
         wall_now_ms: now_ms,
-        // The serving NetDB is constructed with the state and the
-        // persistent cache passed revalidation in the bootstrap
-        // pipeline before the supervisor started.
-        netdb_ready: true,
+        // The serving NetDB passed persistence revalidation in the
+        // bootstrap pipeline **and** holds at least one validated peer. The
+        // second half is the participation precondition: a router with an
+        // empty NetDB cannot serve a floodfill request for anyone, so it may
+        // not claim the role.
+        netdb_ready: participation.is_claimable(),
         storage_ready: std::fs::metadata(data_dir).is_ok(),
         // This tick just ran the maintenance batch above.
         maintenance_ready: true,
@@ -1906,8 +2925,16 @@ async fn run_floodfill_evaluation(
     match step {
         crate::floodfill::FloodfillServiceStep::Idle => {}
         crate::floodfill::FloodfillServiceStep::Activate => {
+            // The capacity gate is issued fresh per tick so a
+            // replaced or degraded shaper cannot lend a stale class.
+            let capacity_eligibility = bandwidth.as_ref().and_then(|governor| {
+                crate::bandwidth_eligibility::CapacityEligibility::issue(
+                    Some(governor),
+                    bandwidth_share_percent,
+                )
+            });
             let activation = if controlled_profile {
-                match dual_router_info {
+                match dual_router_info.clone() {
                     Some(info) => match controlled_ntcp2_endpoint {
                         Some(endpoint) => {
                             state
@@ -1918,6 +2945,8 @@ async fn run_floodfill_evaluation(
                                     endpoint,
                                     &readiness,
                                     cancellation,
+                                    capacity_eligibility.as_ref(),
+                                    bandwidth.as_ref(),
                                 )
                                 .await
                         }
@@ -1930,41 +2959,101 @@ async fn run_floodfill_evaluation(
                     .apply_activation(handle, bundle, &readiness, cancellation)
                     .await
             };
-            match activation {
-                Ok(encoded) => {
-                    if controlled_profile {
-                        match i2pr_netdb::encode_router_info(&encoded) {
-                            Ok(info_b64) => match inspection
-                                .publish_local_router_info_b64(info_b64.trim_end_matches('='))
-                            {
-                                Ok(()) => tracing::info!(
-                                    router_info_bytes = encoded.len(),
-                                    "controlled floodfill RouterInfo inspection snapshot published"
+            // Below-floor tiers publish the addressed non-floodfill
+            // form exactly once instead of the floodfill activation.
+            // The role coordinator stays untouched; nothing is
+            // withdrawn later because nothing was advertised.
+            if controlled_profile
+                && !state.controlled_tiered_addressed_published()
+                && let Err(crate::floodfill::NormalActivationError::TierBelowFloodfillFloor(class)) =
+                    activation
+            {
+                let tiered = match dual_router_info.clone() {
+                    Some(info) => {
+                        match crate::floodfill::FloodfillServiceState::decode_controlled_dual_addresses(
+                            info.as_ref(),
+                        ) {
+                            Ok(addresses) => match controlled_ntcp2_endpoint {
+                                Some(endpoint) => state.publish_controlled_tiered_addressed(
+                                    handle,
+                                    bundle,
+                                    addresses,
+                                    class,
+                                    now_ms,
+                                    endpoint,
                                 ),
-                                Err(error) => tracing::warn!(
-                                    reason = %error,
-                                    "controlled floodfill RouterInfo inspection publication rejected"
+                                None => Err(
+                                    crate::floodfill::NormalActivationError::InvalidConfig,
                                 ),
                             },
-                            Err(error) => tracing::warn!(
-                                reason = %error,
-                                "controlled floodfill RouterInfo base64 encoding failed"
-                            ),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    None => Err(crate::floodfill::NormalActivationError::InvalidConfig),
+                };
+                match tiered {
+                    Ok(encoded) => {
+                        if let Ok(info_b64) = i2pr_netdb::encode_router_info(&encoded)
+                            && inspection
+                                .publish_local_router_info_b64(info_b64.trim_end_matches('='))
+                                .is_err()
+                        {
+                            tracing::warn!(
+                                "tiered addressed RouterInfo inspection publication rejected"
+                            );
                         }
                         let _ = local_router_info.send(Some(Arc::new(encoded)));
+                        tracing::info!(
+                            requested = true,
+                            role = "Addressed",
+                            tier = %class.as_capability(),
+                            "controlled tiered addressed RouterInfo published without floodfill role"
+                        );
                     }
-                    tracing::info!(
+                    Err(error) => tracing::warn!(
                         requested = true,
-                        role = "Active",
-                        "floodfill qualification activated"
-                    );
+                        role = "Failed",
+                        reason = %error,
+                        "controlled tiered addressed publication failed closed"
+                    ),
                 }
-                Err(error) => tracing::warn!(
-                    requested = true,
-                    role = "Failed",
-                    reason = %error,
-                    "normal floodfill activation failed closed"
-                ),
+            } else {
+                match activation {
+                    Ok(encoded) => {
+                        if controlled_profile {
+                            match i2pr_netdb::encode_router_info(&encoded) {
+                                Ok(info_b64) => match inspection
+                                    .publish_local_router_info_b64(info_b64.trim_end_matches('='))
+                                {
+                                    Ok(()) => tracing::info!(
+                                        router_info_bytes = encoded.len(),
+                                        "controlled floodfill RouterInfo inspection snapshot published"
+                                    ),
+                                    Err(error) => tracing::warn!(
+                                        reason = %error,
+                                        "controlled floodfill RouterInfo inspection publication rejected"
+                                    ),
+                                },
+                                Err(error) => tracing::warn!(
+                                    reason = %error,
+                                    "controlled floodfill RouterInfo base64 encoding failed"
+                                ),
+                            }
+                            let _ = local_router_info.send(Some(Arc::new(encoded)));
+                        }
+                        tracing::info!(
+                            requested = true,
+                            role = "Active",
+                            "floodfill qualification activated"
+                        );
+                    }
+                    Err(error) => tracing::warn!(
+                        requested = true,
+                        role = "Failed",
+                        reason = %error,
+                        "normal floodfill activation failed closed"
+                    ),
+                }
             }
         }
         crate::floodfill::FloodfillServiceStep::Withdraw => {
@@ -1997,9 +3086,29 @@ async fn run_floodfill_evaluation(
                         }
                         let _ = local_router_info.send(Some(Arc::new(withdrawn)));
                     }
+                    // The withdrawal used to report the role and
+                    // nothing else, so a role that flapped every 30 s could be
+                    // read as a reachability lapse when the real cause was any
+                    // of the other readiness inputs. The categorical reasons
+                    // were already computed and stored; they are named here.
+                    let status = state.status();
+                    // The categorical reasons say *which* gate
+                    // refused; they cannot say *which corroboration class*
+                    // lapsed, and the two candidate causes -- a peer test
+                    // that stopped arriving versus a validated path that
+                    // expired -- have opposite remedies. The snapshot is
+                    // sampled here, at the withdrawal, so the line names the
+                    // classes present at this instant rather than a replay
+                    // of the evaluation that admitted the role.
+                    let evidence = handle.service().reachability_evidence();
                     tracing::info!(
                         requested = state.intent(),
                         role = "Disabled",
+                        reasons = ?status.reasons,
+                        reachability = ?evidence.state,
+                        supporting_classes = evidence.corroboration,
+                        supporting_class_set = %evidence.supporting_classes,
+                        missing_classes = %evidence.supporting_classes.missing(),
                         "floodfill advertisement withdrew"
                     );
                 }
@@ -2017,6 +3126,7 @@ fn ntcp2_service_failure(
     category: i2pr_core::ServiceFailureCategory,
     reason: &'static str,
 ) -> i2pr_runtime::ServiceResult {
+    tracing::warn!(reason, "NTCP2 service failed before it was ready");
     let detail = i2pr_core::HealthDetail::new(reason).ok();
     i2pr_runtime::ServiceResult::Failed(i2pr_core::ServiceFailure::new(category, detail))
 }
@@ -2089,6 +3199,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
+    composed_ntcp2_endpoint: tokio::sync::watch::Sender<Option<std::net::SocketAddr>>,
 }
 
 /// Registers the guarded loopback NTCP2 runtime owner.
@@ -2107,13 +3218,14 @@ fn register_ntcp2_service(
         bootstrap,
         ingress,
         local_router_info,
+        composed_ntcp2_endpoint,
     } = registration;
     use i2pr_runtime::{
         IpPrefixPolicy, Ntcp2RuntimeConfig, Ntcp2RuntimeDeadlines, Ntcp2RuntimeLimits,
         Ntcp2RuntimeService,
     };
     use i2pr_storage::{IdentityStore, Ntcp2TransportIdentityStore, Ssu2TransportIdentityStore};
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, SocketAddr};
     use zeroize::Zeroizing;
 
     let config = config.clone();
@@ -2164,6 +3276,7 @@ fn register_ntcp2_service(
             let ntcp2_delivery = ntcp2_delivery.clone();
             let bootstrap = bootstrap.clone();
             let local_router_info = local_router_info.clone();
+            let composed_ntcp2_endpoint = composed_ntcp2_endpoint.clone();
             let controlled_dual_transport = controlled_dual_transport;
             let send_initiator_lookup_probe = send_initiator_lookup_probe;
             let ntcp2_send_timeout = config.write_timeout;
@@ -2172,17 +3285,21 @@ fn register_ntcp2_service(
             let readiness = ctx.readiness();
             let outbound_dial_rx = Arc::clone(&outbound_dial_rx);
             Box::pin(async move {
-                if !config.enabled
-                    || config.qualification_profile
-                        != crate::config::Ntcp2QualificationProfile::ControlledLoopback
-                    || !config.bind_address.is_loopback()
-                    || config.listen_port < 1024
-                {
-                    return ntcp2_service_failure(
-                        i2pr_core::ServiceFailureCategory::InvalidState,
-                        "NTCP2 requires the explicit controlled-loopback profile",
-                    );
-                }
+                // The blanket "controlled-loopback only"
+                // refusal is replaced by a profile-aware gate. Every
+                // combination outside the two explicitly authorized profiles
+                // is still refused, and each refusal now names its own
+                // reason instead of one generic message. The address scope
+                // is derived from the profile and is never widened.
+                let dial_scope = match crate::ntcp2_activation::ntcp2_activation_scope(&config) {
+                    Ok(scope) => scope,
+                    Err(refusal) => {
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::InvalidState,
+                            refusal.reason(),
+                        );
+                    }
+                };
                 let runtime = match Ntcp2RuntimeService::new_with_bandwidth(
                     runtime_config,
                     bandwidth.clone(),
@@ -2212,6 +3329,7 @@ fn register_ntcp2_service(
                         );
                     }
                 };
+                let _ = composed_ntcp2_endpoint.send(Some(listener.local_addr()));
                 let bundle = match IdentityStore::in_data_dir(&data_dir).load() {
                     Ok(bundle) => bundle,
                     Err(_) => {
@@ -2244,7 +3362,51 @@ fn register_ntcp2_service(
                         );
                     }
                 };
-                let router_info_bytes = if controlled_dual_transport {
+                // The guarded operator profile composes one
+                // dual-transport record whose two endpoints are the
+                // operator's RFC1918 IPv4 private LAN. The record is held
+                // locally and is never published to the NetDB; the
+                // operator hands it to a lab peer out of band.
+                let private_lan_dual_transport = config.qualification_profile
+                    == crate::config::Ntcp2QualificationProfile::PrivateLanQualification;
+                let dual_transport = controlled_dual_transport || private_lan_dual_transport;
+                let router_info_bytes = if private_lan_dual_transport {
+                    let configured_ssu2 = ssu2_config
+                        .bind_ipv4
+                        .or(ssu2_config.bind_ipv6)
+                        .map(|address| SocketAddr::new(address, ssu2_config.port));
+                    let Some(ssu2_endpoint) = configured_ssu2.filter(|endpoint| {
+                        endpoint.port() >= 1024
+                            && matches!(endpoint.ip(), IpAddr::V4(ip) if ip.is_private())
+                            && endpoint.is_ipv4() == listener.local_addr().is_ipv4()
+                    }) else {
+                        listener.shutdown();
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::InvalidState,
+                            "private-LAN dual-transport profile has no matching fixed SSU2 endpoint",
+                        );
+                    };
+                    let ssu2_transport = match Ssu2TransportIdentityStore::in_data_dir(&data_dir)
+                        .load_or_generate(router_hash, &mut i2pr_crypto::OsRng)
+                    {
+                        Ok(material) => material,
+                        Err(_) => {
+                            listener.shutdown();
+                            return ntcp2_service_failure(
+                                i2pr_core::ServiceFailureCategory::InvalidState,
+                                "private-LAN dual-transport SSU2 identity-bound keys are unavailable",
+                            );
+                        }
+                    };
+                    crate::router_i2np::generate_private_lan_dual_transport_router_info(
+                        &bundle,
+                        ssu2_endpoint,
+                        &ssu2_transport,
+                        listener.local_addr(),
+                        &transport,
+                        network_id,
+                    )
+                } else if controlled_dual_transport {
                     let configured_ssu2 = ssu2_config
                         .bind_ipv4
                         .or(ssu2_config.bind_ipv6)
@@ -2280,6 +3442,25 @@ fn register_ntcp2_service(
                         &transport,
                         network_id,
                     )
+                } else if config.public_bind {
+                    // The public path's handshake record names
+                    // `ssu2.external_ipv4` on the listen port. The NAT bind is
+                    // the socket, not the host. NetDB publication stays on the
+                    // separate grant and is not this record.
+                    let Some(external) = ssu2_config.external_ipv4 else {
+                        listener.shutdown();
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::InvalidState,
+                            "public NTCP2 session requires ssu2.external_ipv4; the bind is not the host",
+                        );
+                    };
+                    crate::router_i2np::generate_public_path_ntcp2_session_router_info(
+                        &bundle,
+                        external,
+                        listener.local_addr().port(),
+                        network_id,
+                        &transport,
+                    )
                 } else {
                     crate::router_i2np::generate_controlled_ntcp2_router_info(
                         &bundle,
@@ -2299,16 +3480,15 @@ fn register_ntcp2_service(
                         );
                     }
                 };
-                if controlled_dual_transport
-                    && local_router_info.send(Some(Arc::clone(&router_info))).is_err()
+                if dual_transport && local_router_info.send(Some(Arc::clone(&router_info))).is_err()
                 {
                     listener.shutdown();
                     return ntcp2_service_failure(
                         i2pr_core::ServiceFailureCategory::Internal,
-                        "controlled dual-transport RouterInfo has no live SSU2 publisher",
+                        "dual-transport RouterInfo has no live SSU2 publisher",
                     );
                 }
-                let _clear_dual_router_info = controlled_dual_transport.then(|| {
+                let _clear_dual_router_info = dual_transport.then(|| {
                     ClearDualRouterInfoOnDrop(local_router_info.clone())
                 });
                 let local_router_info_rx = local_router_info.subscribe();
@@ -2331,8 +3511,15 @@ fn register_ntcp2_service(
                     let outbound_ingress_budget = router_ingress_budget.clone();
                     let outbound_delivery = ntcp2_delivery.clone();
                     let outbound_send_timeout = ntcp2_send_timeout;
+                    let outbound_public_dial = config.public_dial;
+                    let outbound_controlled_qualification = config.qualification_profile
+                        == crate::config::Ntcp2QualificationProfile::ControlledLoopback;
+                    let outbound_dial_scope = dial_scope;
+                    let outbound_lookup_capacity = config.max_active_links;
+                    let outbound_router_hash = router_hash;
                     let _ = children.spawn(move |task_cancel| async move {
                         let mut cursor = 0usize;
+                        let mut attempted_ntcp2_only = false;
                         let mut health_tick = tokio::time::interval(Duration::from_secs(15));
                         health_tick
                             .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2346,6 +3533,18 @@ fn register_ntcp2_service(
                                 } => peer,
                                 _ = health_tick.tick() => None,
                             };
+                            // A controlled-loopback qualification without public_dial
+                            // waits for an explicit request, so its initiating
+                            // phases do not collide with a stock Java StoreJob.
+                            // public_dial is the public-network grant. The
+                            // profile token is only the parse gate and does not
+                            // suppress a periodic dial of admitted public peers.
+                            if outbound_controlled_qualification
+                                && !outbound_public_dial
+                                && requested_peer.is_none()
+                            {
+                                continue;
+                            }
                             let outbound_peers = outbound_bootstrap
                                 .as_ref()
                                 .and_then(|bootstrap| {
@@ -2372,21 +3571,77 @@ fn register_ntcp2_service(
                             // the same RouterHash supersedes the old one.
                             let outbound_peers =
                                 revalidate_ntcp2_peer_snapshot(outbound_peers, now_ms);
+                            let (outbound_peers, ntcp2_admission_skips) =
+                                crate::ssu2_admission::filter_ntcp2_public_dial_peers(
+                                    outbound_peers,
+                                    config.public_dial,
+                                );
+                            if ntcp2_admission_skips.skipped_no_ntcp2 > 0
+                                || ntcp2_admission_skips.skipped_host_not_globally_routable > 0
+                                || ntcp2_admission_skips.skipped_router_version_below_floor > 0
+                                || ntcp2_admission_skips.skipped_net_id_not_production > 0
+                            {
+                                tracing::info!(
+                                    skipped_no_ntcp2 = ntcp2_admission_skips.skipped_no_ntcp2,
+                                    skipped_host_not_globally_routable =
+                                        ntcp2_admission_skips.skipped_host_not_globally_routable,
+                                    skipped_router_version_below_floor =
+                                        ntcp2_admission_skips.skipped_router_version_below_floor,
+                                    skipped_net_id_not_production =
+                                        ntcp2_admission_skips.skipped_net_id_not_production,
+                                    "NTCP2 public dial admission skipped peers"
+                                );
+                            }
+                            let ntcp2_only_routers = outbound_peers
+                                .iter()
+                                .filter(|peer| {
+                                    !crate::ssu2_admission::record_has_direct_ssu2(peer)
+                                })
+                                .count();
                             tracing::info!(
                                 validated_peer_records = outbound_peers.len(),
+                                ntcp2_only_routers,
                                 "controlled NTCP2 outbound peer snapshot refreshed"
                             );
                             if outbound_peers.is_empty() {
                                 continue;
                             }
                             let candidate = if let Some(peer) = requested_peer {
-                                outbound_peers.iter().find(|candidate| {
+                                let found = outbound_peers.iter().find(|candidate| {
                                     candidate.key().as_bytes() == peer.hash().as_bytes()
-                                })
+                                });
+                                if found.is_none() {
+                                    continue;
+                                }
+                                found
                             } else {
-                                let candidate = outbound_peers.get(cursor % outbound_peers.len());
-                                cursor = cursor.wrapping_add(1);
-                                candidate
+                                let preferred = if attempted_ntcp2_only {
+                                    None
+                                } else {
+                                    outbound_peers.iter().find(|peer| {
+                                        peer.key().as_bytes() != &router_hash
+                                            && !crate::ssu2_admission::record_has_direct_ssu2(peer)
+                                    })
+                                };
+                                if let Some(preferred) = preferred {
+                                    let preferred_peer = i2pr_transport::PeerId::from_hash(
+                                        i2pr_proto::Hash::from_bytes(*preferred.key().as_bytes()),
+                                    );
+                                    if outbound_delivery.has_outbound_peer_route(preferred_peer) {
+                                        attempted_ntcp2_only = true;
+                                        let round_robin =
+                                            outbound_peers.get(cursor % outbound_peers.len());
+                                        cursor = cursor.wrapping_add(1);
+                                        round_robin
+                                    } else {
+                                        Some(preferred)
+                                    }
+                                } else {
+                                    let round_robin =
+                                        outbound_peers.get(cursor % outbound_peers.len());
+                                    cursor = cursor.wrapping_add(1);
+                                    round_robin
+                                }
                             };
                             let Some(candidate) = candidate else {
                                 continue;
@@ -2400,6 +3655,16 @@ fn register_ntcp2_service(
                             if outbound_delivery.has_outbound_peer_route(peer) {
                                 continue;
                             }
+                            if !crate::ssu2_admission::record_has_direct_ssu2(candidate) {
+                                attempted_ntcp2_only = true;
+                                tracing::info!(
+                                    peer_prefix = %crate::ntcp2_inbound_log::peer_hash_prefix(
+                                        candidate.key().as_bytes()
+                                    ),
+                                    ntcp2_only = 1_u8,
+                                    "NTCP2 dial loop attempting a peer with no direct SSU2 address"
+                                );
+                            }
                             let static_key =
                                 i2pr_crypto::X25519PrivateKey::from_bytes(**outbound_static_secret);
                             let local_info = outbound_local_info_rx
@@ -2411,7 +3676,8 @@ fn register_ntcp2_service(
                                 return Ok(());
                             };
                             let mut link = match outbound_runtime
-                                .dial_authenticated_loopback_peer(
+                                .dial_authenticated_peer_in_scope(
+                                    outbound_dial_scope,
                                     &outbound_scope,
                                     candidate.router_info(),
                                     *candidate.key().as_bytes(),
@@ -2427,8 +3693,10 @@ fn register_ntcp2_service(
                                 Err(error) => {
                                     tracing::info!(
                                         error = ?error,
-                                        "controlled NTCP2 outbound peer dial attempt did not authenticate"
+                                        dial_scope = outbound_dial_scope.name(),
+                                        "NTCP2 outbound peer dial attempt did not authenticate"
                                     );
+                                    outbound_delivery.note_ntcp2_dial_failed(peer);
                                     continue;
                                 }
                             };
@@ -2441,10 +3709,22 @@ fn register_ntcp2_service(
                                 link.close();
                                 continue;
                             }
+                            outbound_delivery.clear_ntcp2_dial_failure(peer);
                             tracing::info!(
+                                direction = "outbound",
                                 link_generation = raw_id,
                                 "NTCP2 authenticated outbound link promoted"
                             );
+                            if let Some(outbound_bootstrap) = outbound_bootstrap.as_ref() {
+                                crate::router_i2np::hand_ntcp2_participant_lookup(
+                                    &outbound_delivery,
+                                    outbound_bootstrap.as_ref(),
+                                    i2pr_netdb::RouterHash::from_bytes(outbound_router_hash),
+                                    candidate.key(),
+                                    link_id,
+                                    outbound_lookup_capacity,
+                                );
+                            }
                             let link_delivery = outbound_delivery.clone();
                             let link_ingress = outbound_ingress.clone();
                             let link_ingress_budget = outbound_ingress_budget.clone();
@@ -2457,14 +3737,27 @@ fn register_ntcp2_service(
                                             biased;
                                             _ = link_cancel.cancelled() => break,
                                             message = send_rx.recv() => {
-                                                let Some(message) = message else { break; };
-                                                if link.send_i2np_message(
-                                                    message,
-                                                    link_send_timeout,
-                                                    &link_cancel,
-                                                ).await.is_err() {
-                                                    break;
+                                                let Some(mut message) = message else { break; };
+                                                let sent = if message.completion.is_some() {
+                                                    match link.send_i2np_message_with_receipt(
+                                                        message.bytes,
+                                                        link_send_timeout,
+                                                        &link_cancel,
+                                                    ).await {
+                                                        Ok(receipt) => receipt.await.is_ok(),
+                                                        Err(_) => false,
+                                                    }
+                                                } else {
+                                                    link.send_i2np_message(
+                                                        message.bytes,
+                                                        link_send_timeout,
+                                                        &link_cancel,
+                                                    ).await.is_ok()
+                                                };
+                                                if let Some(completion) = message.completion.take() {
+                                                    let _ = completion.send(sent);
                                                 }
+                                                if !sent { break; }
                                             }
                                             received = link.recv_i2np_messages(&link_cancel) => {
                                                 let Ok(Some(messages)) = received else { break; };
@@ -2538,7 +3831,16 @@ fn register_ntcp2_service(
                                     responder_identity,
                                     &task_cancel,
                                 ).await;
-                                let Ok((inbound, handshake)) = result else { return Ok(()); };
+                                let (inbound, handshake) = match result {
+                                    Ok(authenticated) => authenticated,
+                                    Err(error) => {
+                                        tracing::info!(
+                                            failure_stage = ntcp2_inbound_failure_stage(&error),
+                                            "controlled NTCP2 inbound handshake rejected"
+                                        );
+                                        return Ok(());
+                                    }
+                                };
                                 let peer = i2pr_transport::PeerId::from_hash(
                                     handshake.authenticated.peer().router_hash,
                                 );
@@ -2552,7 +3854,9 @@ fn register_ntcp2_service(
                                     &task_scope, inbound, handshake, raw_id,
                                 ) else { return Ok(()); };
                                 tracing::info!(
+                                    direction = "inbound",
                                     link_generation = raw_id,
+                                    peer_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
                                     "NTCP2 authenticated inbound link promoted"
                                 );
                             let (send_tx, mut send_rx) = tokio::sync::mpsc::channel(16);
@@ -2565,16 +3869,47 @@ fn register_ntcp2_service(
                                         biased;
                                         _ = task_cancel.cancelled() => break,
                                     message = send_rx.recv() => {
-                                        let Some(message) = message else { break; };
-                                        let _ = link.send_i2np_message(
-                                            message,
-                                            task_send_timeout,
-                                            &task_cancel,
-                                        ).await;
+                                        let Some(mut message) = message else { break; };
+                                        let sent = if message.completion.is_some() {
+                                            match link.send_i2np_message_with_receipt(
+                                                message.bytes,
+                                                task_send_timeout,
+                                                &task_cancel,
+                                            ).await {
+                                                Ok(receipt) => receipt.await.is_ok(),
+                                                Err(_) => false,
+                                            }
+                                        } else {
+                                            link.send_i2np_message(
+                                                message.bytes,
+                                                task_send_timeout,
+                                                &task_cancel,
+                                            ).await.is_ok()
+                                        };
+                                        if let Some(completion) = message.completion.take() {
+                                            let _ = completion.send(sent);
+                                        }
+                                        if !sent { break; }
                                     }
                                         received = link.recv_i2np_messages(&task_cancel) => {
                                             let Ok(Some(messages)) = received else { break; };
                                             for bytes in messages {
+                                                let peer_prefix =
+                                                    ntcp2_inbound_log::peer_hash_prefix(
+                                                        peer.hash().as_bytes(),
+                                                    );
+                                                let i2np_type =
+                                                    ntcp2_inbound_log::i2np_type_label(&bytes);
+                                                let accepting =
+                                                    !task_cancel.is_cancelled();
+                                                let counts = u8::from(
+                                                    ntcp2_inbound_log::inbound_i2np_counts(
+                                                        "inbound",
+                                                        accepting,
+                                                        i2np_type,
+                                                        peer_prefix.as_str(),
+                                                    ),
+                                                );
                                                 if !forward_authenticated_ntcp2_message(
                                                     &task_ingress,
                                                     peer,
@@ -2588,6 +3923,12 @@ fn register_ntcp2_service(
                                                     return Ok(());
                                                 }
                                                 tracing::info!(
+                                                    direction = "inbound",
+                                                    link_generation = raw_id,
+                                                    peer_prefix = %peer_prefix,
+                                                    i2np_type = i2np_type,
+                                                    accepting = u8::from(accepting),
+                                                    counts = counts,
                                                     "authenticated NTCP2 I2NP message forwarded to router ingress"
                                                 );
                                             }
@@ -2613,8 +3954,25 @@ fn register_ntcp2_service(
     Ok(())
 }
 
+/// The router's own RouterInfo publication, on its **own task**.
+///
+/// The publication used to run inside the SSU2 service's
+/// `select!` loop, where its delivery awaited a session establishment and
+/// stalled the loop's relay drain and its inbound acknowledgement owner.
+/// The publication now has its **own** task, with its own ownership, its
+/// own cancellation and its own bounded delivery timeout, and the
+/// transport's service loop never awaits it.
+///
+/// The reference never blocks its transport's loop on a handshake: i2pd
+/// 2.61.0 posts the send and ignores the returned future
+/// (`libi2pd/Transports.cpp:483-496`), and Java I2P 2.13.0 runs the
+/// publication as a job on its own pool (`PublishLocalRouterInfoJob`,
+/// `JobQueue.java:163`) whose store is handed to a `FloodfillStoreJob`
+/// with its own `PUBLISH_TIMEOUT`
+/// (`FloodfillNetworkDatabaseFacade.java:174`).
+///
 /// Registers the supervised loopback SSU2 router service in the
-/// supplied builder. Plan 184 owns the first daemon activation of
+/// supplied builder. This is the first daemon activation of
 /// the existing SSU2 runtime under the strict controlled profile
 /// (loopback bind, `advertise = false`, no introducer service). The
 /// factory loads the persistent router bundle, generates ephemeral
@@ -2638,68 +3996,100 @@ fn register_ssu2_service(
     ntcp2_delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     local_router_info_rx: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
+    composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
+    // The daemon's peer-profile handle. The exploratory build
+    // driver selects its peers through it and records its observations back
+    // into it, so the store is no longer empty in a live router.
+    peer_profiles: crate::netdb_participation::PeerParticipationHandle,
+    // The live NetDB discovery spine. The group's product tick
+    // delivers the request the NetDB participation owner composes.
+    discovery: Option<Arc<crate::netdb_participation::NetDbDiscoverySpine>>,
 ) -> Result<(), DaemonError> {
-    use crate::router_i2np::{
-        Ssu2DaemonService, decode_authenticated_router_i2np, floodfill_body_from_message,
-        generate_controlled_identity_with_keys, generate_private_lan_identity_with_keys,
+    use crate::router_i2np::decode_authenticated_router_i2np;
+    // The service closure is `'static`. Copy the configuration and the
+    // caller-owned handles before it is built. `lab_peers` is one list:
+    // the publication's target fallback and the floodfill admission set.
+    let lab_peers = config.floodfill.lab_peers.clone();
+    let reconcile_period_ms = config.netdb.participation_maintenance_period_ms;
+    let state = crate::ssu2_enabled_setup::Ssu2ServiceState {
+        ssu2_config: config.ssu2.clone(),
+        data_dir: config.router.data_dir.clone(),
+        router_info_store_config: RouterInfoStoreConfig::new(
+            config.netdb.max_records,
+            config.netdb.max_encoded_bytes,
+        ),
+        service_tunnels: config.service_tunnels.clone(),
+        service_runtime_active: service_tunnels_active(config),
+        addressbook: Arc::clone(addressbook),
+        floodfill_enabled: config.floodfill.enabled,
+        controlled_floodfill: config.floodfill.qualification_profile
+            == crate::config::FloodfillQualificationProfile::ControlledLoopback,
+        reply_token_probe_enabled: config.floodfill.send_reply_token_probe,
+        request_driven_lookup_probe_enabled: config.floodfill.send_initiator_lookup_probe,
+        bandwidth_share_percent: config.bandwidth.share_percent,
+        transit_config: config.transit,
+        transit_bandwidth_config: config.bandwidth,
+        ntcp2_max_active_links: config.transport.ntcp2.max_active_links,
+        ntcp2_publish_bound_address: config.transport.ntcp2.publish_bound_address,
+        ntcp2_endpoint_scope: match config.transport.ntcp2.qualification_profile {
+            crate::config::Ntcp2QualificationProfile::PrivateLanQualification => {
+                i2pr_runtime::Ntcp2DialScope::PrivateLan
+            }
+            _ => i2pr_runtime::Ntcp2DialScope::Loopback,
+        },
+        controlled_ntcp2_endpoint: (config.floodfill.qualification_profile
+            == crate::config::FloodfillQualificationProfile::ControlledLoopback
+            || config.transport.ntcp2.qualification_profile
+                == crate::config::Ntcp2QualificationProfile::PrivateLanQualification)
+            .then(|| {
+                std::net::SocketAddr::new(
+                    config.transport.ntcp2.bind_address,
+                    config.transport.ntcp2.listen_port,
+                )
+            }),
+        composed_ntcp2_endpoint,
+        publication_ntcp2_scope: if config.transport.ntcp2.enabled {
+            crate::ntcp2_activation::ntcp2_activation_scope(&config.transport.ntcp2)
+                .unwrap_or(i2pr_runtime::Ntcp2DialScope::Loopback)
+        } else {
+            i2pr_runtime::Ntcp2DialScope::Loopback
+        },
+        floodfill_config_path: config.source_path.clone(),
+        exploratory_builds: config.exploratory.builds,
+        exploration_enabled: config.netdb.exploration_enabled,
+        reconcile_period_ms,
+        publish_bound_address: config.ssu2.publish_bound_address,
+        lab_peers,
+        inspection: Arc::clone(inspection),
+        router_ingress: Arc::new(tokio::sync::Mutex::new(router_ingress)),
+        ntcp2_delivery,
+        local_router_info,
+        local_router_info_rx,
+        bandwidth,
+        bootstrap,
+        group_lifecycle,
+        shared_service_manager,
+        peer_profiles,
+        discovery,
+        trial_local_destination: config.netdb.trial_local_destination.clone(),
+        stream_probe_target: config.netdb.stream_probe_target,
     };
-    use crate::transit_owner::controlled_transit_disabled_probe;
-    let ssu2_config = config.ssu2.clone();
-    let data_dir = config.router.data_dir.clone();
-    let router_info_store_config =
-        RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes);
-    let service_tunnels = config.service_tunnels.clone();
-    // Plan 337: resolved once at composition, since the gate depends only
-    // on validated configuration and not on runtime state.
-    let service_runtime_active = service_tunnels_active(config);
-    let addressbook = Arc::clone(addressbook);
-    let floodfill_enabled = config.floodfill.enabled;
-    let controlled_floodfill = config.floodfill.qualification_profile
-        == crate::config::FloodfillQualificationProfile::ControlledLoopback;
-    let reply_token_probe_enabled = config.floodfill.send_reply_token_probe;
-    let request_driven_lookup_probe_enabled = config.floodfill.send_initiator_lookup_probe;
-    let ntcp2_max_active_links = config.transport.ntcp2.max_active_links;
-    let controlled_ntcp2_endpoint = controlled_floodfill.then(|| {
-        std::net::SocketAddr::new(
-            config.transport.ntcp2.bind_address,
-            config.transport.ntcp2.listen_port,
-        )
-    });
-    let floodfill_config_path = config.source_path.clone();
-    let inspection = Arc::clone(inspection);
-    let router_ingress = Arc::new(tokio::sync::Mutex::new(router_ingress));
     builder
         .register(service_spec(
             SSU2_SERVICE_NAME,
             ServiceClassification::Optional,
             move |ctx| {
-                let ssu2_config = ssu2_config.clone();
-                let data_dir = data_dir.clone();
-                let router_info_store_config = router_info_store_config;
-                let inspection = Arc::clone(&inspection);
-                let router_ingress = Arc::clone(&router_ingress);
+                let state = state.clone();
                 let _router_ingress_keepalive = router_ingress_keepalive.clone();
-                let ntcp2_delivery = ntcp2_delivery.clone();
-                let local_router_info = local_router_info.clone();
-                let mut local_router_info_rx = local_router_info_rx.clone();
-                let floodfill_config_path = floodfill_config_path.clone();
-                let controlled_floodfill = controlled_floodfill;
-                let reply_token_probe_enabled = reply_token_probe_enabled;
-                let request_driven_lookup_probe_enabled = request_driven_lookup_probe_enabled;
-                let ntcp2_max_active_links = ntcp2_max_active_links;
-                let controlled_ntcp2_endpoint = controlled_ntcp2_endpoint;
-                let bandwidth = bandwidth.clone();
-                let service_tunnels = service_tunnels.clone();
-                let service_runtime_active = service_runtime_active;
-                let bootstrap = bootstrap.clone();
-                let addressbook = Arc::clone(&addressbook);
-                let group_lifecycle = group_lifecycle.clone();
-                let shared_service_manager = shared_service_manager.clone();
                 let cancellation = ctx.cancellation().clone();
                 let children = ctx.children();
                 let readiness = ctx.readiness();
                 Box::pin(async move {
+                    let ssu2_config = state.ssu2_config.clone();
                     if !ssu2_config.enabled {
+                        let router_ingress = Arc::clone(&state.router_ingress);
+                        let ntcp2_delivery = state.ntcp2_delivery.clone();
+                        let bootstrap = state.bootstrap.clone();
                         if readiness.signal_ready().is_err() {
                             return i2pr_runtime::ServiceResult::Failed(
                                 i2pr_core::ServiceFailure::new(
@@ -2787,878 +4177,47 @@ fn register_ssu2_service(
                             }
                         }
                     }
-                    // Strict profile is enforced twice: once at config
-                    // parse time and again here so a future bypass
-                    // cannot reach socket ownership.
-                    if ssu2_config.advertise
-                        || ssu2_config.introducer_service
+                    // The SSU2 service's **profile** is enforced at the
+                    // socket boundary; see `ssu2_bind` for identity load,
+                    // socket start, and bound RouterInfo install.
+                    let crate::ssu2_bind::Ssu2BindOutcome {
+                        handle,
+                        bundle,
+                        router_hash,
+                        local_router_hash,
+                        base_router_info,
+                        transit_bandwidth,
+                    } = match crate::ssu2_bind::bind_ssu2_service(crate::ssu2_bind::Ssu2BindInputs {
+                        ssu2_config: ssu2_config.clone(),
+                        data_dir: state.data_dir.clone(),
+                        controlled_floodfill: state.controlled_floodfill,
+                        bandwidth: state.bandwidth.clone(),
+                        children: &children,
+                        inspection: &state.inspection,
+                    })
+                    .await
                     {
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 service requires the strict controlled profile",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    let store = IdentityStore::in_data_dir(&data_dir);
-                    let bundle = match store.load() {
-                        Ok(bundle) => bundle,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 router identity unavailable: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
+                        Ok(outcome) => outcome,
+                        Err(result) => return result,
                     };
-                    let bundle = Arc::new(bundle);
-                    let router_hash = match bundle.identity().hash() {
-                        Ok(hash) => hash,
-                        Err(_) => {
-                            let detail = i2pr_core::HealthDetail::new(
-                                "SSU2 router identity hash unavailable",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let transport_store = Ssu2TransportIdentityStore::in_data_dir(&data_dir);
-                    let transport_identity = match transport_store
-                        .load_or_generate(*router_hash.as_bytes(), &mut i2pr_crypto::OsRng)
-                    {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 transport identity unavailable: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    // Seed the runtime with a valid local identity, then replace
-                    // its RouterInfo from the OS-reported socket endpoint before
-                    // readiness or any owned product receives the handle.
-                    let bind_ip = ssu2_config.bind_ipv4.or(ssu2_config.bind_ipv6);
-                    let Some(bind_ip) = bind_ip else {
-                        let detail =
-                            i2pr_core::HealthDetail::new("SSU2 service has no loopback bind").ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    };
-                    let initial_host = bind_ip.to_string();
-                    let initial_port = if ssu2_config.port == 0 {
-                        SSU2_PREBIND_ROUTER_INFO_PORT
-                    } else {
-                        ssu2_config.port
-                    };
-                    let identity = match if ssu2_config.qualification_profile
-                        == crate::config::Ssu2QualificationProfile::PrivateLan
-                    {
-                        generate_private_lan_identity_with_keys(
-                            &bundle,
-                            &initial_host,
-                            initial_port,
-                            &transport_identity,
-                        )
-                    } else {
-                        generate_controlled_identity_with_keys(
-                            &bundle,
-                            &initial_host,
-                            initial_port,
-                            &transport_identity,
-                        )
-                    } {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 identity failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let daemon_service = match Ssu2DaemonService::new_with_bandwidth(
-                        &ssu2_config,
-                        identity,
-                        bandwidth,
-                    ) {
-                        Ok(service) => service,
-                        Err(error) => {
-                            tracing::warn!(reason = %error, "SSU2 service construction failed");
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 service failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let handle = match daemon_service.start(&children, &ssu2_config).await {
-                        Ok(handle) => handle,
-                        Err(error) => {
-                            tracing::warn!(reason = %error, "SSU2 service startup failed");
-                            let detail =
-                                i2pr_core::HealthDetail::new(format!("SSU2 bind failed: {error}"))
-                                    .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::Internal,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let bound = handle.local_v4().or_else(|| handle.local_v6());
-                    let Some(bound) = bound else {
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 runtime reported no bound endpoint",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    };
-                    if controlled_floodfill
-                        && ssu2_config
-                            .bind_ipv4
-                            .or(ssu2_config.bind_ipv6)
-                            .is_none_or(|ip| {
-                                std::net::SocketAddr::new(ip, ssu2_config.port) != bound
-                            })
-                    {
-                        tracing::warn!("controlled dual-transport SSU2 endpoint did not match the live bind");
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "controlled dual-transport SSU2 bound endpoint differs from configuration",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    let signed = match if ssu2_config.qualification_profile
-                        == crate::config::Ssu2QualificationProfile::PrivateLan
-                    {
-                        generate_private_lan_identity_with_keys(
-                            &bundle,
-                            &bound.ip().to_string(),
-                            bound.port(),
-                            &transport_identity,
-                        )
-                    } else {
-                        generate_controlled_identity_with_keys(
-                            &bundle,
-                            &bound.ip().to_string(),
-                            bound.port(),
-                            &transport_identity,
-                        )
-                    } {
-                        Ok(identity) => identity,
-                        Err(error) => {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "SSU2 bound RouterInfo failed: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-                        .unwrap_or(0);
-                    let base_router_info = signed.router_info.clone();
-                    if handle
-                        .service()
-                        .install_local_router_info(signed.router_info, now_ms)
-                        .is_err()
-                    {
-                        handle.shutdown();
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 bound RouterInfo did not match the live socket and keys",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    // Plan 295: publish the cloned runtime service so
-                    // the inspection plane reads session/error
-                    // snapshots and primes the metrics windows without
-                    // touching the pump path.
-                    inspection.publish_ssu2(handle.service().clone());
-                    // Central dispatcher pump: no task per message, no
-                    // unbounded retention. Outcomes are classified and
-                    // dropped; Plan 185/186 own the live tunnel/NetDB
-                    // hooks. Cancellation drains orderly.
-                    //
-                    // Plan 279: when the operator opts into normal
-                    // floodfill, the router service additionally owns a
-                    // FloodfillServiceState next to the socket. The
-                    // role starts Disabled with an empty serving NetDB
-                    // and evaluates upward from there on a bounded
-                    // tick; inbound control traffic routes through the
-                    // coordinator only while the role is Active,
-                    // otherwise the dispatcher below owns the message
-                    // exactly as before. On a loopback-only tree the
-                    // address gate keeps the role Disabled by
-                    // construction, so the branch is inert there.
-                    let local_hash = match bundle.identity().hash() {
-                        Ok(hash) => hash,
-                        Err(error) => {
-                            let detail = i2pr_core::HealthDetail::new(format!(
-                                "floodfill local hash unavailable: {error}"
-                            ))
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        }
-                    };
-                    let mut floodfill = if floodfill_enabled {
-                        match crate::floodfill::FloodfillServiceState::new_with_profile(
-                            local_hash,
-                            true,
-                            controlled_floodfill,
-                        ) {
-                            Ok(state) => {
-                                tracing::info!(
-                                    requested = true,
-                                    role = "Disabled",
-                                    "normal floodfill opted in; evaluating eligibility"
-                                );
-                                Some(state)
-                            }
-                            Err(error) => {
-                                let detail = i2pr_core::HealthDetail::new(format!(
-                                    "floodfill service state failed: {error:?}"
-                                ))
-                                .ok();
-                                return i2pr_runtime::ServiceResult::Failed(
-                                    i2pr_core::ServiceFailure::new(
-                                        i2pr_core::ServiceFailureCategory::InvalidState,
-                                        detail,
-                                    ),
-                                );
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    let mut evaluation = tokio::time::interval(
-                        NORMAL_FLOODFILL_EVALUATION_PERIOD,
-                    );
-                    evaluation
-                        .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut group_tick = tokio::time::interval(Duration::from_millis(250));
-                    group_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let pump_started = tokio::time::Instant::now();
-                    let mut reply_token_probe_sent = HashSet::new();
-                    let mut pending_reply_token_probes = HashMap::new();
-                    let token = cancellation.clone();
-                    // Plan 337: the destination-group product must come
-                    // up whenever a service tunnel can exist at all,
-                    // including when the only way to create one is
-                    // I2PControl. See `service_tunnels_active`.
-                    let has_enabled_groups = service_runtime_active;
-                    let mut owner = if has_enabled_groups {
-                        let Some(bootstrap) = bootstrap.as_ref() else {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(
-                                "validated bootstrap store unavailable for Destination groups",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        };
-                        let router_infos = match bootstrap.lock() {
-                            Ok(bootstrap) => bootstrap.validated_router_info_snapshot(),
-                            Err(_) => {
-                                handle.shutdown();
-                                let detail = i2pr_core::HealthDetail::new(
-                                    "validated bootstrap store unavailable for Destination groups",
-                                )
-                                .ok();
-                                return i2pr_runtime::ServiceResult::Failed(
-                                    i2pr_core::ServiceFailure::new(
-                                        i2pr_core::ServiceFailureCategory::InvalidState,
-                                        detail,
-                                    ),
-                                );
-                            }
-                        };
-                        let Some(ssu2_bind) = handle.local_v4().or_else(|| handle.local_v6()) else {
-                            handle.shutdown();
-                            let detail = i2pr_core::HealthDetail::new(
-                                "Destination groups require a bound loopback SSU2 endpoint",
-                            )
-                            .ok();
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    detail,
-                                ),
-                            );
-                        };
-                        let spec = crate::service_product::ServiceProductSpec {
-                            data_dir: data_dir.clone(),
-                            ssu2_bind,
-                            router_bundle: Arc::clone(&bundle),
-                            service_tunnels: Arc::new(service_tunnels.tunnels.clone()),
-                            aliases: Arc::new(service_tunnels.aliases.clone()),
-                            aggregate_connection_ceiling: service_tunnels
-                                .limits
-                                .max_active_connections_aggregate,
-                            per_service_connection_ceiling: service_tunnels
-                                .limits
-                                .max_active_connections_per_service,
-                            reference: None,
- extra_bootstrap_peers: Vec::new(),
-                            options: crate::service_product::ServiceProductOptions::default(),
-                            addressbook: addressbook.shared(),
-                            // Plan 337: the one shared manager, also held
-                            // by the I2PControl control state.
-                            shared_manager: shared_service_manager.clone(),
-                        };
-                        match crate::service_product::ServiceProduct::start_over_existing_daemon(
-                            spec,
+                    match crate::ssu2_enabled_setup::prepare_ssu2_enabled_service(
+                        crate::ssu2_enabled_setup::Ssu2EnabledSetupInputs {
+                            state,
+                            cancellation,
+                            children,
+                            readiness,
                             handle,
-                            children.clone(),
-                            token.clone(),
-                            router_infos,
-                            router_info_store_config,
-                            group_lifecycle.clone(),
-                        )
-                        .await
-                        {
-                            Ok(product) => NormalSsu2Owner::Groups(Box::new(product)),
-                            Err(error) => {
-                                let detail = i2pr_core::HealthDetail::new(format!(
-                                    "Destination-group product failed before readiness: {error}"
-                                ))
-                                .ok();
-                                return i2pr_runtime::ServiceResult::Failed(
-                                    i2pr_core::ServiceFailure::new(
-                                        i2pr_core::ServiceFailureCategory::InvalidState,
-                                        detail,
-                                    ),
-                                );
-                            }
-                        }
-                    } else {
-                        NormalSsu2Owner::Router(handle)
-                    };
-                    if !owner
-                        .handle()
-                        .delivery()
-                        .attach_ntcp2_registry(ntcp2_delivery.clone())
+                            bundle,
+                            router_hash,
+                            local_router_hash,
+                            base_router_info,
+                            transit_bandwidth,
+                        },
+                    )
+                    .await
                     {
-                        owner.shutdown().await;
-                        let detail = i2pr_core::HealthDetail::new(
-                            "NTCP2 router-delivery registry could not be attached",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::Internal,
-                                detail,
-                            ),
-                        );
-                    }
-                    if matches!(
-                        &owner,
-                        NormalSsu2Owner::Groups(product)
-                            if !product.readiness().router_ready()
-                    ) {
-                        owner.shutdown().await;
-                        let detail = i2pr_core::HealthDetail::new(
-                            "Destination-group readiness was not established",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    if readiness.signal_ready().is_err() {
-                        owner.shutdown().await;
-                        let detail = i2pr_core::HealthDetail::new(
-                            "SSU2 service readiness signal was rejected",
-                        )
-                        .ok();
-                        return i2pr_runtime::ServiceResult::Failed(
-                            i2pr_core::ServiceFailure::new(
-                                i2pr_core::ServiceFailureCategory::InvalidState,
-                                detail,
-                            ),
-                        );
-                    }
-                    if request_driven_lookup_probe_enabled {
-                        tracing::info!("controlled request-driven NTCP2 lookup worker scheduled");
-                        spawn_controlled_request_driven_lookup(
-                            &children,
-                            bootstrap.clone(),
-                            local_router_info_rx.clone(),
-                            owner.handle().delivery().clone(),
-                            ntcp2_delivery.clone(),
-                            ntcp2_max_active_links,
-                        );
-                    }
-                    loop {
-                        tokio::select! {
-                            biased;
-                            _ = token.cancelled() => {
-                                owner.shutdown().await;
-                                return i2pr_runtime::ServiceResult::RequestedShutdown;
-                            }
-                            changed = local_router_info_rx.changed() => {
-                                if changed.is_err() {
-                                    owner.shutdown().await;
-                                    return i2pr_runtime::ServiceResult::RequestedShutdown;
-                                }
-                                let info = local_router_info_rx.borrow().clone()
-                                    .unwrap_or_else(|| Arc::new(base_router_info.clone()));
-                                {
-                                    let installed = owner.handle().service().installed_local_router_info();
-                                    if installed.as_deref() != Some(info.as_ref()) {
-                                        let now_ms = std::time::SystemTime::now()
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-                                            .unwrap_or(0);
-                                        let installed_result = match controlled_ntcp2_endpoint {
-                                            Some(endpoint) => owner.handle()
-                                                .install_controlled_dual_router_info(
-                                                    info.as_ref().clone(),
-                                                    now_ms,
-                                                    endpoint,
-                                                ),
-                                            None => owner.handle().service()
-                                                .install_local_router_info(
-                                                    info.as_ref().clone(),
-                                                    now_ms,
-                                                ),
-                                        };
-                                        if installed_result.is_err() {
-                                            owner.shutdown().await;
-                                            let detail = i2pr_core::HealthDetail::new(
-                                                "shared NTCP2 RouterInfo failed SSU2 installation",
-                                            ).ok();
-                                            return i2pr_runtime::ServiceResult::Failed(
-                                                i2pr_core::ServiceFailure::new(
-                                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                                    detail,
-                                                ),
-                                            );
-                                        }
-                                    }
-                                }
-                                match i2pr_netdb::encode_router_info(info.as_ref()) {
-                                    Ok(encoded) => match inspection
-                                        .publish_local_router_info_b64(encoded.trim_end_matches('='))
-                                    {
-                                        Ok(()) => tracing::info!(
-                                            router_info_bytes = info.len(),
-                                            "updated local RouterInfo inspection snapshot published"
-                                        ),
-                                        Err(error) => tracing::warn!(
-                                            reason = %error,
-                                            "updated local RouterInfo inspection publication rejected"
-                                        ),
-                                    },
-                                    Err(error) => tracing::warn!(
-                                        reason = %error,
-                                        "updated local RouterInfo base64 encoding failed"
-                                    ),
-                                }
-                            }
-                            inbound = async {
-                                tokio::select! {
-                                    biased;
-                                    inbound = owner.next_inbound() => inbound.map(|inbound| {
-                                        AuthenticatedRouterIngress {
-                                            transport: AuthenticatedRouterTransport::Ssu2,
-                                            inbound,
-                                            _byte_lease: None,
-                                        }
-                                    }),
-                                    inbound = async {
-                                        router_ingress.lock().await.recv().await
-                                    } => inbound,
-                                }
-                            } => {
-                                let Some(inbound) = inbound else {
-                                    owner.shutdown().await;
-                                    return i2pr_runtime::ServiceResult::RequestedShutdown;
-                                };
-                                let transport = inbound.transport;
-                                let inbound = inbound.inbound;
-                                if transport == AuthenticatedRouterTransport::Ntcp2
-                                    && !ntcp2_delivery.is_current(inbound.peer, inbound.link_id)
-                                {
-                                    // The link may have closed after queue admission but
-                                    // before this receiver took the event. Never let a
-                                    // stale generation mutate router state.
-                                    continue;
-                                }
-                                let now_ms = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
-                                    .unwrap_or(0);
-                                let decoded = match decode_authenticated_router_i2np(&inbound, now_ms) {
-                                    Ok(decoded) => decoded,
-                                    Err(_) => continue,
-                                };
-                                let outcome = decoded.outcome();
-                                let message = decoded.message();
-                                if let (
-                                    Some(bootstrap),
-                                    Some(i2pr_proto::I2npBody::DatabaseStore(store)),
-                                ) = (
-                                    bootstrap.as_ref(),
-                                    message.map(i2pr_proto::I2npMessage::body),
-                                ) {
-                                    match bootstrap.lock() {
-                                        Ok(mut bootstrap) => match bootstrap
-                                            .ingest_authenticated_router_store(store, now_ms)
-                                        {
-                                            Ok(outcome) => tracing::info!(
-                                            transport_family = match transport {
-                                                AuthenticatedRouterTransport::Ntcp2 => "ntcp2",
-                                                AuthenticatedRouterTransport::Ssu2 => "ssu2",
-                                            },
-                                                inserted = matches!(
-                                                    outcome,
-                                                    i2pr_netdb::UnsolicitedStoreOutcome::Inserted(_)
-                                                ),
-                                                "authenticated RouterInfo store applied to bootstrap peer store"
-                                            ),
-                                            Err(error) => tracing::debug!(
-                                                reason = %error,
-                                                "authenticated unsolicited DatabaseStore refused"
-                                            ),
-                                        },
-                                        Err(_) => tracing::warn!(
-                                            "bootstrap NetDB lock poisoned; authenticated RouterInfo store refused"
-                                        ),
-                                    }
-                                }
-                                if transport == AuthenticatedRouterTransport::Ntcp2
-                                    && correlate_ntcp2_lookup_reply(
-                                        inbound.peer,
-                                        inbound.link_id,
-                                        message,
-                                        &ntcp2_delivery,
-                                        now_ms,
-                                    )
-                                {
-                                    tracing::info!(
-                                        link_generation = inbound.link_id.value(),
-                                        "controlled NTCP2 initiator DatabaseLookup response correlated"
-                                    );
-                                }
-                                reply_token_probe_sent.retain(|(peer, link_id)| {
-                                    ntcp2_delivery.is_current(*peer, *link_id)
-                                });
-                                pending_reply_token_probes.retain(|(peer, link_id), (_, expires_ms)| {
-                                    now_ms < *expires_ms
-                                        && ntcp2_delivery.is_current(*peer, *link_id)
-                                });
-                                if transport == AuthenticatedRouterTransport::Ntcp2
-                                    && let Some(i2pr_proto::I2npBody::DeliveryStatus(status)) =
-                                        message.map(i2pr_proto::I2npMessage::body)
-                                    && pending_reply_token_probes
-                                        .get(&(inbound.peer, inbound.link_id))
-                                        .is_some_and(|(token, expires_ms)| {
-                                            crate::router_i2np::reply_token_status_matches(
-                                                *token,
-                                                status.message_id,
-                                                status.timestamp.as_millis(),
-                                                now_ms,
-                                            )
-                                                && now_ms < *expires_ms
-                                        })
-                                {
-                                    pending_reply_token_probes
-                                        .remove(&(inbound.peer, inbound.link_id));
-                                    tracing::info!(
-                                        link_generation = inbound.link_id.value(),
-                                        "controlled NTCP2 RouterInfo DeliveryStatus correlation completed"
-                                    );
-                                }
-                                let mut served = false;
-                                if let Some(state) = floodfill.as_mut() {
-                                    let time = i2pr_netdb::FloodfillTime {
-                                        wall_ms: now_ms,
-                                        monotonic_ms: pump_started
-                                            .elapsed()
-                                            .as_millis()
-                                            .min(u128::from(u64::MAX))
-                                            as u64,
-                                    };
-                                    match state.handle_decoded_inbound(
-                                        inbound.peer,
-                                        inbound.link_id,
-                                        outcome,
-                                        floodfill_body_from_message(message),
-                                        time,
-                                    ) {
-                                        Ok(crate::floodfill::FloodfillDispatchOutcome::Ignored(_)) => {}
-                                        Ok(crate::floodfill::FloodfillDispatchOutcome::Lookup(Ok(()))) => {
-                                            tracing::info!(
-                                                "authenticated floodfill DatabaseLookup accepted and reply queued"
-                                            );
-                                            state
-                                                .drain_effects(
-                                                    owner.handle(),
-                                                    now_ms,
-                                                    NORMAL_FLOODFILL_MAX_RECORD_AGE_MS,
-                                                    &token,
-                                                )
-                                                .await;
-                                            served = true;
-                                        }
-                                        Ok(crate::floodfill::FloodfillDispatchOutcome::Store(
-                                            i2pr_netdb::FloodfillStoreEffect::Stored {
-                                                acknowledgement: Some(_),
-                                                ..
-                                            },
-                                        )) => {
-                                            tracing::info!(
-                                                transport_family = match transport {
-                                                    AuthenticatedRouterTransport::Ntcp2 => "ntcp2",
-                                                    AuthenticatedRouterTransport::Ssu2 => "ssu2",
-                                                },
-                                                "authenticated floodfill DatabaseStore accepted with response owed"
-                                            );
-                                            state
-                                                .drain_effects(
-                                                    owner.handle(),
-                                                    now_ms,
-                                                    NORMAL_FLOODFILL_MAX_RECORD_AGE_MS,
-                                                    &token,
-                                                )
-                                                .await;
-                                            served = true;
-                                            if reply_token_probe_enabled
-                                                && transport == AuthenticatedRouterTransport::Ntcp2
-                                                && !reply_token_probe_sent
-                                                    .contains(&(inbound.peer, inbound.link_id))
-                                                && reply_token_probe_sent.len()
-                                                    < ntcp2_max_active_links
-                                                && let Some(local_info) =
-                                                    local_router_info_rx.borrow().as_ref().cloned()
-                                            {
-                                                let mut rng = OsRng;
-                                                let mut token_bytes = [0_u8; 4];
-                                                let mut reply_token = 0;
-                                                for _ in 0..4 {
-                                                    if rng.try_fill_bytes(&mut token_bytes).is_err() {
-                                                        reply_token = 0;
-                                                        break;
-                                                    }
-                                                    reply_token = u32::from_be_bytes(token_bytes);
-                                                    if reply_token != 0
-                                                        && reply_token != u32::MAX
-                                                        && !pending_reply_token_probes.values().any(
-                                                            |(pending, _)| *pending == reply_token,
-                                                        )
-                                                    {
-                                                        break;
-                                                    }
-                                                    reply_token = 0;
-                                                }
-                                                if reply_token != 0
-                                                    && let Ok((_local_peer, bytes)) =
-                                                        crate::router_i2np::build_reply_token_router_info_probe(
-                                                            local_info.as_ref(),
-                                                            reply_token,
-                                                            now_ms,
-                                                        )
-                                                    && let Ok(request) =
-                                                        crate::router_i2np::RouterDeliveryRequest::new(
-                                                            inbound.peer,
-                                                            bytes,
-                                                            Duration::from_secs(10),
-                                                        )
-                                                {
-                                                    let delivery = owner
-                                                        .handle()
-                                                        .delivery()
-                                                        .deliver(request, &token);
-                                                    if delivery
-                                                        == crate::router_i2np::RouterDeliveryOutcome::Accepted
-                                                    {
-                                                        reply_token_probe_sent.insert((
-                                                            inbound.peer,
-                                                            inbound.link_id,
-                                                        ));
-                                                        pending_reply_token_probes.insert(
-                                                            (inbound.peer, inbound.link_id),
-                                                            (reply_token, now_ms.saturating_add(120_000)),
-                                                        );
-                                                        tracing::info!(
-                                                            link_generation = inbound.link_id.value(),
-                                                            "controlled NTCP2 RouterInfo reply-token probe submitted"
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Ok(_) => {
-                                            state
-                                                .drain_effects(
-                                                    owner.handle(),
-                                                    now_ms,
-                                                    NORMAL_FLOODFILL_MAX_RECORD_AGE_MS,
-                                                    &token,
-                                                )
-                                                .await;
-                                            served = true;
-                                        }
-                                        Err(_) => {}
-                                    }
-                                }
-                                if !served
-                                    && let Some(i2pr_proto::I2npBody::DatabaseStore(store)) =
-                                        message.map(i2pr_proto::I2npMessage::body)
-                                    && let Some(bootstrap) = bootstrap.as_ref()
-                                {
-                                    match bootstrap.lock() {
-                                        Ok(mut bootstrap) => match bootstrap
-                                            .ingest_authenticated_router_store(store, now_ms)
-                                        {
-                                            Ok(outcome) => tracing::debug!(
-                                                ?outcome,
-                                                "authenticated NTCP2/SSU2 RouterInfo store applied"
-                                            ),
-                                            Err(error) => tracing::debug!(
-                                                reason = %error,
-                                                "authenticated unsolicited DatabaseStore refused"
-                                            ),
-                                        },
-                                        Err(_) => tracing::warn!(
-                                            "bootstrap NetDB lock poisoned; authenticated RouterInfo store refused"
-                                        ),
-                                    }
-                                }
-                                if owner.process_group_inbound(&inbound, outcome, message).await.is_err() {
-                                    owner.shutdown().await;
-                                    let detail = i2pr_core::HealthDetail::new(
-                                        "Destination-group pool advancement failed",
-                                    )
-                                    .ok();
-                                    return i2pr_runtime::ServiceResult::Failed(
-                                        i2pr_core::ServiceFailure::new(
-                                            i2pr_core::ServiceFailureCategory::Internal,
-                                            detail,
-                                        ),
-                                    );
-                                }
-                                if !served {
-                                    // Bounded dispatch: success and failure
-                                    // both release the inbound bytes with the
-                                    // call frame. Unsupported bodies are an
-                                    // explicit disposition, not an error.
-                                    // Controlled transit stays disabled in
-                                    // ordinary product profiles: the live
-                                    // transit owner is consulted only as a
-                                    // disabled probe so the production
-                                    // caller references the live-owner
-                                    // module without dispatching.
-                                    let _ = controlled_transit_disabled_probe(&outcome);
-                                }
-                            }
-                            _ = evaluation.tick() => {
-                                if let Some(state) = floodfill.as_mut() {
-                                    run_floodfill_evaluation(
-                                        state,
-                                        owner.handle(),
-                                        &bundle,
-                                        FloodfillEvaluationContext {
-                                            data_dir: &data_dir,
-                                            config_path: floodfill_config_path.as_deref(),
-                                            controlled_profile: controlled_floodfill,
-                                            controlled_ntcp2_endpoint,
-                                            local_router_info: &local_router_info,
-                                            inspection: &inspection,
-                                        },
-                                        &token,
-                                    )
-                                    .await;
-                                }
-                            }
-                            _ = group_tick.tick() => {
-                                if owner.advance_groups().await.is_err() {
-                                    owner.shutdown().await;
-                                    let detail = i2pr_core::HealthDetail::new(
-                                        "Destination-group pool advancement failed",
-                                    )
-                                    .ok();
-                                    return i2pr_runtime::ServiceResult::Failed(
-                                        i2pr_core::ServiceFailure::new(
-                                            i2pr_core::ServiceFailureCategory::Internal,
-                                            detail,
-                                        ),
-                                    );
-                                }
-                            }
-                        }
+                        Ok(inputs) => crate::ssu2_pump::run_ssu2_central_pump(inputs).await,
+                        Err(result) => result,
                     }
                 })
             },
@@ -3669,7 +4228,7 @@ fn register_ssu2_service(
     Ok(())
 }
 
-/// Runs the Plan 106 bounded bootstrap pipeline synchronously and
+/// Runs the bounded bootstrap pipeline synchronously and
 /// returns the sanitized report.
 ///
 /// The pipeline:
@@ -3693,12 +4252,18 @@ fn bootstrap_daemon_inner(
     config: &Config,
     now_seconds: u64,
     offline_reseed_path: Option<std::path::PathBuf>,
-    online_reseed_bundle: Option<Vec<u8>>,
+    online_reseed_bundles: Option<Vec<Vec<u8>>>,
 ) -> Result<(bootstrap::BootstrapReport, Arc<Mutex<bootstrap::Bootstrap>>), DaemonError> {
     let store = IdentityStore::in_data_dir(&config.router.data_dir);
     let bundle = store.load().map_err(|e| {
         DaemonError::RuntimeIdentity(format!("failed to load router identity: {e}"))
     })?;
+    let router_hash = i2pr_crypto::router_identity_hash(bundle.identity())
+        .map_err(|error| DaemonError::RuntimeIdentity(error.to_string()))?;
+    tracing::info!(
+        router_prefix = %integration_snapshot::router_prefix_from_hash(&router_hash),
+        "router identity loaded"
+    );
     let builder = LocalRouterInfoBuilder::new(&bundle);
     let store_config =
         RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes);
@@ -3706,8 +4271,8 @@ fn bootstrap_daemon_inner(
     if let Some(path) = offline_reseed_path {
         bootstrap = bootstrap.with_offline_reseed_path(path);
     }
-    if let Some(bundle) = online_reseed_bundle {
-        bootstrap = bootstrap.with_online_reseed_bundle(bundle);
+    if let Some(bundles) = online_reseed_bundles {
+        bootstrap = bootstrap.with_online_reseed_bundles(bundles);
     }
     let policy = bootstrap::BootstrapPolicy::from_config(config);
     let report = bootstrap
@@ -3721,7 +4286,7 @@ async fn fetch_online_reseed(
     config: &Config,
     now_seconds: u64,
     minimum_new_records: usize,
-) -> Option<Vec<u8>> {
+) -> Vec<Vec<u8>> {
     if !config.reseed.enabled
         || !config
             .reseed
@@ -3729,13 +4294,13 @@ async fn fetch_online_reseed(
             .iter()
             .any(|source| source.url.is_some())
     {
-        return None;
+        return Vec::new();
     }
     let trust = match bootstrap::build_trust_set(&config.reseed.sources) {
         Ok(trust) => trust,
         Err(_) => {
             tracing::warn!("online reseed trust store is unavailable");
-            return None;
+            return Vec::new();
         }
     };
     let limits = ReseedIngestLimits {
@@ -3745,6 +4310,17 @@ async fn fetch_online_reseed(
             .min(bootstrap::MAX_RESEED_BYTES_HARD),
         ..ReseedIngestLimits::default()
     };
+    let mut probe = RouterInfoStore::with_config(RouterInfoStoreConfig::new(
+        config.netdb.max_records,
+        config.netdb.max_encoded_bytes,
+    ));
+    let ingestor = ReseedIngestor::with_limits(&trust, limits);
+    let validation_time = now_seconds.saturating_mul(1000);
+    let context = ValidationContext::new(Date::from_millis(validation_time));
+    // One verified record is enough to keep a source. The configured minimum
+    // decides when to stop asking further sources, and a shortfall is still kept.
+    let target = minimum_new_records.max(1);
+    let mut kept = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     for source in &config.reseed.sources {
         let Some(url) = source.url.as_deref() else {
@@ -3761,8 +4337,12 @@ async fn fetch_online_reseed(
             remaining.min(Duration::from_secs(20)),
         )
         .await;
-        let Ok(response) = response else {
-            continue;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::info!(reason = reseed_fetch_reason(error), "reseed source refused");
+                continue;
+            }
         };
         let framing = i2pr_su3::parse(
             &response.body,
@@ -3773,32 +4353,98 @@ async fn fetch_online_reseed(
             },
         );
         if !matches!(framing, Ok(ref header) if header.signer_id == source.signer_id) {
+            tracing::info!(reason = "signer-mismatch", "reseed source refused");
             continue;
         }
-        let mut probe = RouterInfoStore::with_config(RouterInfoStoreConfig::new(
-            config.netdb.max_records,
-            config.netdb.max_encoded_bytes,
-        ));
-        let ingestor = ReseedIngestor::with_limits(&trust, limits);
-        let validation_time = now_seconds.saturating_mul(1000);
-        if let Ok(report) = ingestor.ingest_su3_into(
-            &response.body,
-            now_seconds,
-            ValidationContext::new(Date::from_millis(validation_time)),
-            &mut probe,
-            None,
-        ) && report.verifier.accepted.len() >= minimum_new_records
-        {
-            return Some(response.body);
+        match ingestor.ingest_su3_into(&response.body, now_seconds, context, &mut probe, None) {
+            Ok(report) => {
+                let accepted = report.verifier.accepted.len();
+                kept.push(response.body);
+                let stored = probe.stats().record_count;
+                tracing::info!(accepted, stored, "reseed source accepted");
+                if stored >= target {
+                    return kept;
+                }
+            }
+            Err(error) => {
+                tracing::info!(
+                    reason = reseed_ingest_reason(&error),
+                    "reseed source refused"
+                );
+            }
         }
     }
-    tracing::warn!("all configured HTTPS reseed sources failed bounded verification");
-    None
+    if kept.is_empty() {
+        tracing::warn!("all configured HTTPS reseed sources failed bounded verification");
+    } else if probe.stats().record_count < minimum_new_records {
+        tracing::warn!(
+            accepted = probe.stats().record_count,
+            required = minimum_new_records,
+            "reseed kept a partial peer set"
+        );
+    }
+    kept
+}
+
+fn reseed_ingest_reason(
+    error: &i2pr_netdb_persist::reseed_ingest::ReseedIngestError,
+) -> &'static str {
+    use i2pr_netdb_persist::reseed_ingest::ReseedIngestError;
+    match error {
+        ReseedIngestError::UnknownSigner => "untrusted-signer",
+        ReseedIngestError::CertificateExpired => "certificate-expired",
+        ReseedIngestError::EmptyResult => "empty-result",
+        ReseedIngestError::Verification(text) if text.contains("signature verification failed") => {
+            "signature-invalid"
+        }
+        ReseedIngestError::Verification(_) => "verification-failed",
+    }
+}
+
+fn reseed_fetch_reason(error: crate::addressbook_fetch::FetchError) -> &'static str {
+    use crate::addressbook_fetch::FetchError;
+    match error {
+        FetchError::InvalidRequest => "invalid-request",
+        FetchError::Unavailable => "unavailable",
+        FetchError::ResponseOverBound => "response-over-bound",
+        FetchError::InvalidResponse => "invalid-response",
+        FetchError::Redirect => "redirect",
+        FetchError::Timeout => "timeout",
+    }
+}
+
+/// Waits for Ctrl-C, and on Unix also for SIGTERM. Either is one shutdown request.
+async fn operator_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    result = tokio::signal::ctrl_c() => {
+                        let _ = result;
+                    }
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "SIGTERM handler unavailable; Ctrl-C remains the shutdown signal"
+                );
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// Executes the live daemon run with Tokio runtime and supervisor.
 ///
-/// The function runs the Plan 106 bounded bootstrap pipeline
+/// The function runs the bounded bootstrap pipeline
 /// synchronously before starting the supervisor, then drives the
 /// supervisor loop until shutdown or failure.
 pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
@@ -3807,29 +4453,80 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     let (mut report, mut bootstrap_handle) = bootstrap_daemon(&config, now_seconds, None)?;
-    if matches!(
-        report.final_state,
-        bootstrap::BootstrapState::Empty | bootstrap::BootstrapState::ReseedRequired
-    ) && let Some(bundle) = fetch_online_reseed(
-        &config,
-        now_seconds,
-        config
-            .netdb
-            .min_router_infos
-            .saturating_sub(report.snapshot.record_count),
-    )
-    .await
-    {
-        (report, bootstrap_handle) =
-            bootstrap_daemon_inner(&config, now_seconds, None, Some(bundle))?;
+    // One fetch, and only when the store is sparse. A disabled reseed never
+    // reaches `fetch_online_reseed`. A store at or above both NetDB thresholds
+    // does not either. Sparse routers and sparse floodfills are counted
+    // separately; both may be true for the same single fetch.
+    let sparsity = bootstrap::reseed_sparsity(
+        config.reseed.enabled,
+        report.snapshot.record_count,
+        report.snapshot.floodfill_advertisers,
+        config.netdb.min_router_infos,
+        config.netdb.min_floodfill_advertisers,
+    );
+    let sparsity_counters = bootstrap::ReseedSparsityCounters::default().record(sparsity);
+    tracing::info!(
+        reseed_skipped_sufficient = sparsity_counters.reseed_skipped_sufficient,
+        reseed_attempted_sparse_routers = sparsity_counters.reseed_attempted_sparse_routers,
+        reseed_attempted_sparse_floodfills = sparsity_counters.reseed_attempted_sparse_floodfills,
+        "reseed sparsity decision"
+    );
+    if sparsity.fetches() {
+        let bundles = fetch_online_reseed(
+            &config,
+            now_seconds,
+            config
+                .netdb
+                .min_router_infos
+                .saturating_sub(report.snapshot.record_count),
+        )
+        .await;
+        if !bundles.is_empty() {
+            (report, bootstrap_handle) =
+                bootstrap_daemon_inner(&config, now_seconds, None, Some(bundles))?;
+        }
     }
+    // The anchor audit and the participation posture are reported
+    // together, because either alone is unactionable. An empty peer set with
+    // an empty anchor set is "you configured nothing"; an empty peer set with
+    // a verified anchor set is "the anchor answered nothing usable".
+    let refusals = report
+        .snapshot
+        .anchor_refusals
+        .iter()
+        .map(|refusal| format!("{} x{}", refusal.reason, refusal.count))
+        .collect::<Vec<_>>()
+        .join(",");
     tracing::info!(
         state = %report.final_state,
         record_count = report.snapshot.record_count,
         floodfill_advertisers = report.snapshot.floodfill_advertisers,
         reseed_attempts = report.snapshot.reseed_attempts,
+        anchors_configured = report.snapshot.anchors_configured,
+        anchors_verified = report.snapshot.anchors_verified,
+        anchor_bundles_acquired = report.snapshot.anchor_bundles_acquired,
+        anchor_refusals = %refusals,
         "bootstrap pipeline completed"
     );
+    let participation = report.snapshot.participation();
+    match participation.refusal() {
+        // A claim gate, not a listener gate. The router still
+        // starts and still binds its configured loopback listeners; it does
+        // not claim to be a participant of a network it has no peer in, and
+        // every participation claim below reads this one posture.
+        Some(reason) => tracing::warn!(
+            participation = "refused",
+            reason = reason.label(),
+            remedy = reason.remedy(),
+            validated_peers = participation.validated_peers(),
+            "the router will not claim network participation until it has a peer set"
+        ),
+        None => tracing::info!(
+            participation = "claimable",
+            validated_peers = participation.validated_peers(),
+            "the validated peer set is non-empty"
+        ),
+    }
 
     let inspection = Arc::new(InspectionHandles::from_config(&config));
     let service_lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
@@ -3859,7 +4556,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
             Err(error) => tracing::warn!(error = %error, "local RouterInfo encoding failed"),
         }
     }
-    // Publish the local router hash for the Plan 288 inspection plane.
+    // Publish the local router hash for the inspection plane.
     // The hash is public RouterInfo material; no secret crosses into the
     // control plane. When bootstrap built no local RouterInfo the row
     // stays publish-gated and `router.hash` fails explicitly.
@@ -3895,29 +4592,59 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                     DaemonError::RuntimeSupervisorFailed(describe_supervisor_error(&e))
                 })?;
             }
-            signal = tokio::signal::ctrl_c() => {
-                if signal.is_ok()
-                    && service_lifecycle.status()
-                        == crate::service_lifecycle::LifecycleStatus::Active
-                {
-                    service_lifecycle.request_graceful();
+            _ = operator_shutdown_signal() => {
+                service_lifecycle.request_graceful();
+                let started = tokio::time::Instant::now();
+                tracing::info!(
+                    allowance_secs = crate::service_lifecycle::SERVICE_RETIREMENT_TARGET.as_secs(),
+                    transport_sessions = service_lifecycle.transport_sessions(),
+                    "graceful shutdown: existing connections may close for up to 10 minutes; a second signal stops now"
+                );
+                let mut pace = tokio::time::interval(Duration::from_secs(1));
+                pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut confirmed_empty = false;
+                loop {
                     tokio::select! {
                         result = &mut supervisor_run => {
                             break 'running result.map_err(|e| {
                                 DaemonError::RuntimeSupervisorFailed(describe_supervisor_error(&e))
                             })?;
                         }
-                        _ = tokio::signal::ctrl_c() => {
+                        _ = operator_shutdown_signal() => {
                             service_lifecycle.request_hard();
+                            tracing::info!("hard shutdown requested");
                             handle.shutdown(i2pr_runtime::ShutdownReason::Signal);
+                            break;
                         }
-                        _ = service_lifecycle.wait_for_terminal_status() => {
-                            handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
+                        _ = pace.tick() => {
+                            let elapsed = started.elapsed();
+                            let sessions = service_lifecycle.transport_sessions();
+                            if sessions == 0 && !confirmed_empty && elapsed < Duration::from_secs(1)
+                            {
+                                confirmed_empty = true;
+                                continue;
+                            }
+                            if crate::service_lifecycle::graceful_shutdown_complete(
+                                service_lifecycle.status(),
+                                sessions,
+                                elapsed,
+                            ) {
+                                if sessions == 0 {
+                                    tracing::info!(
+                                        "graceful shutdown: no transport sessions remain"
+                                    );
+                                } else {
+                                    tracing::info!(
+                                        transport_sessions = sessions,
+                                        elapsed_secs = elapsed.as_secs(),
+                                        "graceful shutdown allowance elapsed"
+                                    );
+                                }
+                                handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
+                                break;
+                            }
                         }
                     }
-                } else {
-                    service_lifecycle.request_hard();
-                    handle.shutdown(i2pr_runtime::ShutdownReason::Requested);
                 }
             }
         }
@@ -3927,13 +4654,20 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         return Err(DaemonError::RuntimeShutdownTimeout);
     }
 
+    if let Ok(bootstrap) = bootstrap_handle.lock() {
+        tracing::info!(
+            integration_store_count = bootstrap.remote_record_count(),
+            "netdb store count at shutdown"
+        );
+    }
+
     Ok(())
 }
 
 /// Initializes the future daemon logging subscriber using validated settings.
 ///
 /// The subscriber layers the normal formatted stdout path (gated by
-/// the configured `EnvFilter`) with the Plan 295 [`control_sources`]
+/// the configured `EnvFilter`) with the [`control_sources`]
 /// log-ring feed (INFO and above, secret-marker redaction). Repeated
 /// initialization is intentionally harmless for embedding tests: the
 /// first installed subscriber wins and the global ring keeps feeding
@@ -3957,8 +4691,11 @@ mod tests {
 
     use clap::Parser;
 
+    /// The anchor audit's test reads the same SU3 fixture the
+    /// reseed lanes use, so the certificate the audit parses and the
+    /// certificate those lanes trust are produced by one helper.
     #[path = "support/reseed_fixture.rs"]
-    mod reseed_fixture;
+    pub(crate) mod reseed_fixture;
 
     use super::*;
     use crate::cli::{CheckConfigArgs, Command, IdentityArgs, IdentityCommand, RunArgs};
@@ -4129,7 +4866,7 @@ mod tests {
         assert!(
             fetch_online_reseed(&config, 1_800_000_000, 1)
                 .await
-                .is_none()
+                .is_empty()
         );
     }
 
@@ -4214,10 +4951,12 @@ mod tests {
             second_signer_path.to_string_lossy(),
         );
         let config = Config::parse(&config_text).expect("authorized two-source config");
-        let fetched = fetch_online_reseed(&config, now_seconds, 1)
-            .await
-            .expect("valid signed bundle fetched over trusted HTTPS");
-        assert_eq!(fetched, signed_bundle);
+        let fetched = fetch_online_reseed(&config, now_seconds, 50).await;
+        assert_eq!(
+            fetched,
+            vec![signed_bundle.clone()],
+            "a verified bundle shorter than the minimum is kept"
+        );
 
         let (report, bootstrap) = bootstrap_daemon_inner(&config, now_seconds, None, Some(fetched))
             .expect("cold-start bootstrap from online bundle");
@@ -4226,6 +4965,17 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(report.snapshot.record_count, 1);
+        // The lane's claim is that a documented procedure reaches a
+        // non-zero validated set **without** a hand-copied record. The anchor
+        // audit says why: both configured anchors verified, one bundle was
+        // acquired from them, and no anchor was refused.
+        assert_eq!(report.snapshot.anchors_configured, 2);
+        assert_eq!(report.snapshot.anchors_verified, 2);
+        assert!(report.snapshot.anchor_refusals.is_empty());
+        assert_eq!(report.snapshot.anchor_bundles_acquired, 1);
+        assert!(report.snapshot.participation().is_claimable());
+        // The only files under the NetDB are the ones the router wrote
+        // itself: the validated cache the loader persists after ingest.
         let cache_directory = data_dir.join("netdb").join("routers");
         assert!(cache_directory.is_dir(), "validated cache persisted");
         drop(bootstrap);
@@ -4237,6 +4987,71 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(restarted.snapshot.record_count, 1);
+    }
+
+    #[test]
+    fn reseed_anchors_verify_reports_counts_and_refuses_without_failing_differently() {
+        // The operator's pre-flight applies the same rule start-up
+        // applies. A usable anchor set verifies; an unusable one is a
+        // semantic configuration defect with its own stable exit code.
+        let directory = tempfile::tempdir().expect("temp directory");
+        let (_, certificate) =
+            reseed_fixture::signed_reseed_fixture(1_800_000_000, "anchor", 0x551_001);
+        let anchor_path = directory.path().join("anchor.der");
+        std::fs::write(&anchor_path, &certificate).expect("write anchor");
+
+        let config_path = directory.path().join("anchors.toml");
+        let text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[[reseed.sources]]\nsigner_id = \"anchor\"\ncertificate_path = {:?}\n",
+            directory.path().join("state").to_string_lossy(),
+            anchor_path.to_string_lossy(),
+        );
+        std::fs::write(&config_path, text).expect("write config");
+
+        let outcome = execute(Cli {
+            command: Command::ReseedAnchors {
+                command: crate::cli::ReseedAnchorsCommand::Verify(
+                    crate::cli::ReseedAnchorsVerifyArgs {
+                        config: config_path.clone(),
+                    },
+                ),
+            },
+        })
+        .expect("a usable anchor set verifies");
+        match outcome {
+            CommandOutcome::AnchorsVerified {
+                configured,
+                verified,
+                refusals,
+            } => {
+                assert_eq!(configured, 1);
+                assert_eq!(verified, 1);
+                assert!(refusals.is_empty());
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        let broken_path = directory.path().join("broken.toml");
+        let text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[[reseed.sources]]\nsigner_id = \"anchor\"\ncertificate_path = {:?}\n",
+            directory.path().join("state").to_string_lossy(),
+            directory.path().join("absent.der").to_string_lossy(),
+        );
+        std::fs::write(&broken_path, text).expect("write config");
+        let error = execute(Cli {
+            command: Command::ReseedAnchors {
+                command: crate::cli::ReseedAnchorsCommand::Verify(
+                    crate::cli::ReseedAnchorsVerifyArgs {
+                        config: broken_path,
+                    },
+                ),
+            },
+        })
+        .expect_err("an unusable anchor set must fail closed");
+        assert_eq!(error.exit_code(), ExitCode::ConfigSemantic);
+        let rendered = error.to_string();
+        assert!(rendered.contains("unreadable"), "{rendered}");
+        assert!(!rendered.contains("absent.der"), "no path may leak");
     }
 
     #[test]
@@ -4443,7 +5258,7 @@ mod tests {
         );
     }
 
-    /// Plan 360 scope item 2: a startup failure must name the service, the
+    /// Scope item 2: a startup failure must name the service, the
     /// deadline, and what the service was awaiting — for every completion
     /// variant, including the readiness timeout that produced the original
     /// defect.
@@ -4521,6 +5336,7 @@ mod tests {
             CONSOLE_SERVICE_NAME,
             ADDRESSBOOK_REFRESH_SERVICE_NAME,
             SIGNED_NEWS_REFRESH_SERVICE_NAME,
+            NETDB_PARTICIPATION_SERVICE_NAME,
             SSU2_SERVICE_NAME,
         ] {
             let expectation = readiness_expectation(service);
@@ -4533,5 +5349,381 @@ mod tests {
                 "{service} expectation exceeds the bounded health-detail limit"
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // The daemon's NetDB participation owner.
+    // -----------------------------------------------------------------------
+
+    /// A minimal configuration with the routing table off, which is the
+    /// shipped default.
+    const PARTICIPATION_DEFAULT_CONFIG: &str =
+        "schema_version = 1\n[router]\ndata_dir = \"./state\"\n";
+
+    /// A configuration with the routing table on.
+    const PARTICIPATION_ENABLED_CONFIG: &str = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[netdb]\nrouting_table_enabled = true\n";
+
+    /// Builds a validated floodfill RouterInfo.
+    fn participation_floodfill(seed: u64) -> i2pr_netdb::ValidatedRouterInfo {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_proto::Mapping;
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let signer = RouterIdentityBundle::generate(&mut rng).expect("deterministic test identity");
+        let published = Date::from_millis(1_000);
+        let mut options = Mapping::builder();
+        options.insert("caps".to_owned(), "Nf".to_owned()).unwrap();
+        let info = signer
+            .sign_router_info(published, Vec::new(), Vec::new(), options.build().unwrap())
+            .expect("sign");
+        i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(published),
+        )
+        .expect("validate")
+    }
+
+    /// Builds the participation state for one configuration.
+    fn participation_for(text: &str) -> (Config, NetDbParticipation) {
+        let config = Config::parse(text).expect("valid configuration");
+        let participation =
+            NetDbParticipation::new(&config, RouterHash::from_bytes([7u8; 32]), 1_000);
+        (config, participation)
+    }
+
+    /// The operator's switch is real.
+    ///
+    /// `netdb.exploration_enabled` says whether the router runs exploratory
+    /// lookups. Until this plan the key was read by **nothing** — it was
+    /// parsed, defaulted and cross-validated, and the exploration ran
+    /// whenever the routing table was on.
+    #[test]
+    fn the_operator_switch_starts_and_stops_the_exploratory_request() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let path = directory.path().join("not-created");
+        let base = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[netdb]\nrouting_table_enabled = true\n",
+            path.to_string_lossy()
+        );
+
+        /// A bootstrap that holds one validated floodfill, so the routing
+        /// table has a peer to name.
+        fn bootstrap_with_a_floodfill(config: &Config) -> Arc<Mutex<bootstrap::Bootstrap>> {
+            let mut bootstrap =
+                bootstrap::Bootstrap::new(RouterInfoStoreConfig::default(), config.reseed.clone());
+            let _ = bootstrap
+                .store_mut()
+                .insert(participation_floodfill(0x5140_0001));
+            Arc::new(Mutex::new(bootstrap))
+        }
+
+        // The switch off — the documented default: no exploratory request.
+        let config = Config::parse(&base).expect("valid configuration");
+        assert!(
+            !config.netdb.exploration_enabled,
+            "the exploration must be off by default"
+        );
+        let bootstrap = bootstrap_with_a_floodfill(&config);
+        let (_config, participation) = participation_for(&base);
+        let population = crate::netdb_participation::ValidatedStorePopulationSource::new(
+            Some(&bootstrap),
+            &participation.population_refusals,
+        );
+        participation.populate_routing_table(&population, &[]);
+        participation.drive_discovery(Some(&bootstrap), 1_000);
+        assert!(
+            participation.discovery.take_dispatch().is_none(),
+            "the operator switched the exploration off, so no request is composed"
+        );
+
+        // The switch on: the exploratory request is composed.
+        let enabled = format!("{base}exploration_enabled = true\n");
+        let config = Config::parse(&enabled).expect("valid configuration");
+        assert!(config.netdb.exploration_enabled);
+        let bootstrap = bootstrap_with_a_floodfill(&config);
+        let (_, participation) = participation_for(&enabled);
+        participation.discovery.set_reply_path(Some(
+            i2pr_netdb::ReplyPath::new(RouterHash::from_bytes([0x52; 32]), 0x0051_4007)
+                .expect("reply path"),
+        ));
+        let population = crate::netdb_participation::ValidatedStorePopulationSource::new(
+            Some(&bootstrap),
+            &participation.population_refusals,
+        );
+        participation.populate_routing_table(&population, &[]);
+        participation.drive_discovery(Some(&bootstrap), 1_000);
+        let dispatch = participation
+            .discovery
+            .take_dispatch()
+            .expect("the switched-on exploration must compose a request");
+        assert!(
+            matches!(
+                dispatch,
+                crate::netdb_participation::DiscoveryDispatch::Send { .. }
+            ),
+            "the request must be dispatchable: {dispatch:?}"
+        );
+        assert_eq!(
+            participation.discovery.counters().explorations_started,
+            1,
+            "one exploratory request must have been composed"
+        );
+    }
+
+    /// With the routing table off — the shipped default — the
+    /// shared consumer answers every request with `Disabled` and nothing
+    /// else happens: no table population, no maintenance tick, and no
+    /// counter other than the disabled fallback moves.
+    #[test]
+    fn the_default_off_netdb_participation_owner_is_inert() {
+        let (config, participation) = participation_for(PARTICIPATION_DEFAULT_CONFIG);
+        assert!(
+            !config.netdb.routing_table_enabled,
+            "the routing table must be off by default"
+        );
+        let consumer = Arc::clone(&participation.routing_table);
+        assert!(!consumer.is_enabled());
+        assert!(consumer.is_empty(), "an inert owner must populate no table");
+        assert_eq!(consumer.len(), 0);
+        assert_eq!(
+            consumer.counters(),
+            crate::netdb_participation::RoutingTableCounters::default(),
+            "an inert owner must not move any counter"
+        );
+        assert_eq!(
+            participation
+                .profiles
+                .with(|driver| driver.receipt_count())
+                .unwrap_or(0),
+            0,
+            "an inert owner must run no maintenance pass"
+        );
+        assert_eq!(
+            participation
+                .profiles
+                .with(|driver| driver.store().len())
+                .unwrap_or(0),
+            0,
+            "an inert owner must learn no peer"
+        );
+
+        let store = RouterInfoStore::with_config(RouterInfoStoreConfig::default());
+        let key = RouterHash::from_bytes([3u8; 32]);
+        assert_eq!(
+            consumer.candidates(&store, &key, &[]),
+            crate::netdb_participation::RoutingTableCandidates::Fallback(
+                crate::netdb_participation::RoutingTableFallback::Disabled
+            )
+        );
+        let counters = consumer.counters();
+        assert_eq!(counters.answered, 0);
+        assert_eq!(counters.fell_back_no_candidate, 0);
+        assert_eq!(counters.fell_back_disabled, 1);
+        assert_eq!(counters.fell_back(), 1);
+    }
+
+    /// With the routing table on, the consumer indexes a
+    /// validated floodfill with its own signed evidence and then answers
+    /// with the closest-first table, falling back with a counted reason for
+    /// a key it cannot serve.
+    #[test]
+    fn the_enabled_netdb_participation_owner_indexes_and_answers() {
+        let (config, participation) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        assert!(config.netdb.routing_table_enabled);
+        let consumer = Arc::clone(&participation.routing_table);
+        assert!(consumer.is_enabled());
+
+        let peer = participation_floodfill(0x4970_0001);
+        let peer_key = peer.key();
+        assert_eq!(
+            consumer.index(&peer),
+            Some(i2pr_netdb::TableInsertOutcome::Inserted),
+            "a validated floodfill enters the table with its own signed evidence"
+        );
+        assert_eq!(consumer.len(), 1);
+
+        // The NetDB holds the peer, so the table can answer with it.
+        let mut store = RouterInfoStore::with_config(RouterInfoStoreConfig::default());
+        store.insert(peer.clone());
+        let routing_key = i2pr_netdb::daily_routing_key(&peer_key, Date::from_millis(1_000))
+            .map(RouterHash::from_hash)
+            .expect("routing key");
+        match consumer.candidates(&store, &routing_key, &[]) {
+            crate::netdb_participation::RoutingTableCandidates::Table(candidates) => {
+                assert_eq!(candidates, vec![peer_key]);
+            }
+            other => panic!("the table must answer with its candidate: {other:?}"),
+        }
+        assert_eq!(consumer.counters().answered, 1);
+
+        // A key the table cannot serve — the peer is not in the NetDB, so it
+        // is pending rather than queryable — falls back with its reason.
+        let empty = RouterInfoStore::with_config(RouterInfoStoreConfig::default());
+        assert_eq!(
+            consumer.candidates(&empty, &routing_key, &[]),
+            crate::netdb_participation::RoutingTableCandidates::Fallback(
+                crate::netdb_participation::RoutingTableFallback::NoCandidate
+            )
+        );
+        let counters = consumer.counters();
+        assert_eq!(counters.answered, 1);
+        assert_eq!(counters.fell_back_no_candidate, 1);
+        assert_eq!(counters.fell_back_disabled, 0);
+        assert_eq!(counters.fell_back(), 1);
+    }
+
+    /// A peer whose own record does not advertise `f` never
+    /// enters the table on its own evidence.
+    #[test]
+    fn the_netdb_participation_owner_refuses_a_peer_that_is_not_a_floodfill() {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_proto::Mapping;
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let (_config, participation) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        let consumer = Arc::clone(&participation.routing_table);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4970_0002);
+        let signer = RouterIdentityBundle::generate(&mut rng).expect("deterministic test identity");
+        let published = Date::from_millis(1_000);
+        let mut options = Mapping::builder();
+        options.insert("caps".to_owned(), "N".to_owned()).unwrap();
+        let info = signer
+            .sign_router_info(published, Vec::new(), Vec::new(), options.build().unwrap())
+            .expect("sign");
+        let plain = i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            ValidationContext::new(published),
+        )
+        .expect("validate");
+        assert_eq!(
+            consumer.index(&plain),
+            Some(i2pr_netdb::TableInsertOutcome::RejectedNotFloodfill)
+        );
+        assert!(consumer.is_empty());
+    }
+
+    /// A corrupt projection and a projection built for another
+    /// UTC day are discarded and counted, and neither is ever applied.
+    #[test]
+    fn the_netdb_participation_owner_discards_a_corrupt_projection() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let now_ms = 1_700_000_000_000;
+        let day = projection_day(now_ms).expect("a UTC day");
+        let path = directory.path().join(format!(
+            "{PROFILE_PROJECTION_FILE_PREFIX}{day}{PROFILE_PROJECTION_FILE_SUFFIX}"
+        ));
+        std::fs::write(&path, b"not a projection").expect("write projection");
+
+        let (_config, participation) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        participation.load_projection(directory.path(), now_ms);
+        assert_eq!(
+            participation.discarded_projections.load(Ordering::Relaxed),
+            1
+        );
+        assert_eq!(
+            participation.restored_projections.load(Ordering::Relaxed),
+            0
+        );
+        assert_eq!(
+            participation
+                .profiles
+                .with(|driver| driver.store().len())
+                .unwrap_or(0),
+            0,
+            "a discarded projection must never be applied"
+        );
+    }
+
+    /// A projection built for another UTC day is stale. It is
+    /// discarded and counted, and it is never applied.
+    #[test]
+    fn the_netdb_participation_owner_discards_a_projection_from_another_day() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let now_ms = 1_700_000_000_000;
+        let stale_day = projection_day(now_ms - 24 * 60 * 60 * 1_000).expect("a UTC day");
+        assert_ne!(stale_day, projection_day(now_ms).expect("a UTC day"));
+        let path = directory.path().join(format!(
+            "{PROFILE_PROJECTION_FILE_PREFIX}{stale_day}{PROFILE_PROJECTION_FILE_SUFFIX}"
+        ));
+        std::fs::write(&path, b"a stale projection").expect("write projection");
+
+        let (_config, participation) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        participation.load_projection(directory.path(), now_ms);
+        assert_eq!(
+            participation.discarded_projections.load(Ordering::Relaxed),
+            1
+        );
+        assert_eq!(
+            participation.restored_projections.load(Ordering::Relaxed),
+            0
+        );
+        assert!(!path.exists(), "a stale projection must not be left behind");
+    }
+
+    /// A projection of the current UTC day is applied, and the
+    /// round trip survives a restart.
+    #[test]
+    fn the_netdb_participation_owner_applies_a_current_projection() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let now_ms = 1_700_000_000_000;
+        let day = projection_day(now_ms).expect("a UTC day");
+        let peer = participation_floodfill(0x4970_0003);
+        let peer_key = peer.key();
+
+        // Build a projection whose peer answered, and persist it.
+        let (_config, writer) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        writer.profiles.with(|driver| driver.advance_time(now_ms));
+        writer.profiles.with(|driver| driver.learn(peer.clone()));
+        writer
+            .profiles
+            .with(|driver| driver.observe_answered(&peer_key));
+        writer.persist_projection(directory.path(), now_ms);
+        let path = directory.path().join(format!(
+            "{PROFILE_PROJECTION_FILE_PREFIX}{day}{PROFILE_PROJECTION_FILE_SUFFIX}"
+        ));
+        assert!(path.exists(), "the projection must be persisted");
+
+        // A fresh owner that already holds the peer applies the projection
+        // and the peer's profile state comes back with it.
+        let (_config, reader) = participation_for(PARTICIPATION_ENABLED_CONFIG);
+        reader.profiles.with(|driver| driver.advance_time(now_ms));
+        reader.profiles.with(|driver| driver.learn(peer.clone()));
+        let state_before = reader
+            .profiles
+            .with(|driver| {
+                driver
+                    .store()
+                    .profile(&peer_key)
+                    .map(|profile| profile.state())
+            })
+            .flatten();
+        assert_eq!(
+            state_before,
+            Some(i2pr_netdb::ProfileState::NeverTried),
+            "a freshly learned peer has never been contacted"
+        );
+
+        reader.load_projection(directory.path(), now_ms);
+        assert_eq!(reader.restored_projections.load(Ordering::Relaxed), 1);
+        assert_eq!(reader.discarded_projections.load(Ordering::Relaxed), 0);
+        let state_after = reader
+            .profiles
+            .with(|driver| {
+                driver
+                    .store()
+                    .profile(&peer_key)
+                    .map(|profile| profile.state())
+            })
+            .flatten();
+        assert_eq!(
+            state_after,
+            Some(i2pr_netdb::ProfileState::Answered),
+            "the current projection must be applied"
+        );
     }
 }

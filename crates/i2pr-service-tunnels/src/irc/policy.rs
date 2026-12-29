@@ -1,8 +1,8 @@
-//! Plan 178 typed IRC command classification and allowlist.
+//! Typed IRC command classification and allowlist.
 //!
 //! Classifies an IRC command (post-tag core) into the typed
 //! [`IrcCommand`] identity. The classifier enforces the typed
-//! allowlist documented in Plan 178 §4:
+//! allowlist:
 //!
 //! ```text
 //! PASS CAP AUTHENTICATE NICK USER PING PONG
@@ -34,8 +34,8 @@ pub enum IrcCommandClass {
     Unknown,
 }
 
-/// Direction in which the line is moving. Plan 178 separates
-/// classification from direction so the daemon can apply
+/// Direction in which the line is moving. Classification is kept
+/// separate from direction so the daemon can apply
 /// per-direction policy (e.g. block user-issued OPER on the
 /// client tunnel even though OPER is a documented command).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,7 +208,7 @@ fn classify_command_name(name: &str) -> IrcCommandClass {
         "KICK" => IrcCommandClass::Known(IrcCommand::Kick),
         "USERHOST" => IrcCommandClass::Known(IrcCommand::Userhost),
         // Server-originated commands documented as accepted
-        // inbound (Plan 178 §4) but not classified as one of the
+        // inbound but not classified as one of the
         // above client-issued variants. The classification still
         // returns Known(ServerCommand) so the caller can apply
         // inbound allowlist policy.
@@ -291,9 +291,9 @@ fn parse_args(tail: &[u8]) -> (Vec<String>, bool) {
 /// the supplied direction. Used by the filter to make
 /// direction-specific disposition decisions.
 ///
-/// Client-to-server admits the full Plan 178 §4 client set.
+/// Client-to-server admits the full client command set.
 /// Server-to-client admits numeric replies, the documented
-/// server-originated commands (Plan 178 §4 inbound list), plus
+/// server-originated commands, plus
 /// the relayed channel/messaging commands ordinary operation
 /// requires (PRIVMSG/NOTICE still pass through the CTCP filter;
 /// PONG answers client lag-check PINGs).

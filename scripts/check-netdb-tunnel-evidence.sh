@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan 186 — static evidence-integrity check for the NetDB lane.
+# Static evidence-integrity check for the NetDB lane.
 #
 # Rejects known dangerous bookkeeping in
 # tests/integration/m6-interop/run-netdb.sh: required acceptance
@@ -14,7 +14,7 @@
 # means a row was hard-coded and fails this check. `failed` literals
 # are fail-closed and permitted.
 #
-# Guarded labels (Plan 186 final-row set):
+# Guarded labels (final-row set):
 #   local-netdb-tunnel-unit, local-netdb-tunnel-live,
 #   local-tunnel-liveness, external-daemon-strict-profile,
 #   external-reference-verified, external-reference-floodfill,

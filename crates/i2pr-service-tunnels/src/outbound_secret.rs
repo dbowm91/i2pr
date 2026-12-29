@@ -1,4 +1,4 @@
-//! Plan 341: the runtime-neutral capability that owns outbound proxy
+//! The runtime-neutral capability that owns outbound proxy
 //! secrets.
 //!
 //! [`crate::auth::ProxyCredentials`] is deliberately **one-way**: it keeps
@@ -7,8 +7,8 @@
 //! An I2P-routed outproxy is the opposite case — the router must *send* the
 //! credential upstream in a `Proxy-Authorization: Basic` header — so a
 //! verifier cannot produce it, and after a restart no plaintext exists to
-//! send. That asymmetry is why Plan 327 was closed blocked instead of
-//! partially built.
+//! send. That asymmetry is why outbound credential storage was blocked
+//! rather than partially built.
 //!
 //! This module is the policy half of the answer and holds no cryptography:
 //! `i2pr-service-tunnels` is permitted only `i2pr-client` and `i2pr-proto`
@@ -42,7 +42,7 @@ pub const OUTBOUND_SECRET_MARKER: &str = "$i2pr1o$";
 
 /// Marker prefix on every persisted ELS2 consumer-credential form.
 ///
-/// Plan 380 adds a second sealed secret under the same router identity, and it
+/// Adds a second sealed secret under the same router identity, and it
 /// gets its own marker for the same reason [`OUTBOUND_SECRET_MARKER`] is
 /// distinct from [`crate::auth::PROXY_VERIFIER_MARKER`]: three kinds of value
 /// that must never be mistaken for one another. A stored form carrying this
@@ -147,7 +147,7 @@ impl OutboundSecret {
 /// seals a credential into a generation file, and the tunnel runtime, which
 /// opens it while building a header — and the runtime's work happens inside a
 /// spawned task. A store that could not cross that boundary would have to be
-/// re-derived per task, which is precisely the "second key" Plan 342 rules out.
+/// re-derived per task, which is precisely the "second key" this design rules out.
 /// Every method takes `&self` and an implementation needs no interior
 /// mutability, so the bound costs nothing to honour.
 pub trait OutboundSecretStore: Send + Sync {
@@ -167,10 +167,10 @@ pub trait OutboundSecretStore: Send + Sync {
     fn is_available(&self) -> bool;
 }
 
-/// A router-bound owner of **both** sealed secret domains (Plan 380).
+/// A router-bound owner of **both** sealed secret domains.
 ///
-/// Plan 341 established one router-bound key for the outbound proxy credential.
-/// Plan 380 needs a second sealed secret — the ELS2 consumer client credential
+/// Established one router-bound key for the outbound proxy credential.
+/// Needs a second sealed secret — the ELS2 consumer client credential
 /// — under the same router identity, but deliberately **not** under the same
 /// key: the concrete implementation derives each domain from a distinct HKDF
 /// label and authenticates a distinct marker, so a stored form from one domain
@@ -218,7 +218,7 @@ impl OutboundSecretStore for NoOutboundSecrets {
     }
 }
 
-/// Plan 380: the fail-closed default refuses the consumer credential too, and
+/// The fail-closed default refuses the consumer credential too, and
 /// the reason is deliberately the same one an operator sees for an outproxy
 /// credential. "No secret owner is installed" is a composition-root fact, and
 /// the two domains are not distinguishable to an operator who has not fixed the
@@ -252,7 +252,7 @@ pub fn validate_stored_form(stored: &str) -> Result<(), ServiceTunnelError> {
     validate_sealed_form(stored, OUTBOUND_SECRET_MARKER)
 }
 
-/// The Plan 380 counterpart of [`validate_stored_form`] for the ELS2 consumer
+/// The ELS2 counterpart of [`validate_stored_form`] for the consumer
 /// credential domain.
 ///
 /// Separate rather than parameterized at the call sites so that the marker is

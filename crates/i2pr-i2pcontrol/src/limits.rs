@@ -29,11 +29,11 @@ pub const MAX_SUBSCRIPTION_URL_LEN: usize = 2_048;
 /// Maximum tunnel name length in bytes.
 pub const MAX_TUNNEL_NAME_LEN: usize = 64;
 
-/// Maximum HTTP request body in bytes (Plan 287 initial ceiling: 1 MiB).
+/// Maximum HTTP request body in bytes.
 pub const MAX_HTTP_BODY_BYTES: usize = 1_048_576;
-/// Maximum elements per JSON-RPC batch (Plan 287 initial ceiling).
+/// Maximum elements per JSON-RPC batch.
 pub const MAX_BATCH_ELEMENTS: usize = 32;
-/// Maximum concurrent in-flight I2PControl requests (Plan 287 ceiling).
+/// Maximum concurrent in-flight I2PControl requests.
 pub const MAX_INFLIGHT_REQUESTS: usize = 64;
 /// Maximum named-params keys per request object.
 pub const MAX_PARAMS_KEYS: usize = 64;

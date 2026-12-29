@@ -874,7 +874,6 @@ fn validate_timestamp(value: &str) -> Result<(), NewsError> {
 mod tests {
     use super::*;
     use crate::addressbook_fetch::FetchError;
-    use sad_rsa::signature::{SignatureEncoding, Signer};
     use std::future::Future;
     use std::pin::Pin;
 
@@ -920,9 +919,6 @@ mod tests {
         file_type: u8,
         content: &[u8],
     ) -> Vec<u8> {
-        let signing_key = sad_rsa::pkcs1v15::SigningKey::<sad_rsa::sha2::Sha512>::new(
-            identity.private_key.clone(),
-        );
         // The fixture key is generated as RSA-2048.
         let signature_length = 256_usize;
         let mut signed = Vec::new();
@@ -937,8 +933,9 @@ mod tests {
         signed.extend_from_slice(b"20261004\0\0\0\0\0\0\0\0");
         signed.extend_from_slice(signer_id.as_bytes());
         signed.extend_from_slice(content);
-        let signature = signing_key.sign(&signed);
-        signed.extend_from_slice(&signature.to_bytes());
+        let signature =
+            i2pr_su3::sign_rsa_sha512(&identity.private_key, &signed).expect("SU3 signature");
+        signed.extend_from_slice(&signature);
         signed
     }
 

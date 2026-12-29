@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Plan 351 static guard: the encrypted-service (`.b33`) consumer wiring boundary.
+# Static guard: the encrypted-service (`.b33`) consumer wiring boundary.
 #
-# Plan 349 built `EncryptedServiceResolver` with no production caller. Plan 351 supplies one.
+# `EncryptedServiceResolver` was built with no production caller. The consumer wiring adds one.
 # Three things would silently undo the containment that made adding a caller acceptable, and
 # none of them would fail a test on their own:
 #

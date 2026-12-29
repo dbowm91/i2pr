@@ -582,6 +582,7 @@ root-use:socks5::SOCKS4A_GRANTED
 root-use:socks5::SOCKS4A_REJECTED
 root-use:socks5::SOCKS4A_REPLY_LEN
 root-use:socks5::Socks4aOutcome
+root-use:socks5::Socks4aReplyCode
 root-use:socks5::Socks4aRequestParser
 root-use:socks5::Socks5ClientOptions
 root-use:socks5::Socks5Error
@@ -676,10 +677,12 @@ socks5::socks4a:const:SOCKS4A_RETAINED_MAX_BYTES
 socks5::socks4a:const:SOCKS4A_USERID_MAX_BYTES
 socks5::socks4a:const:SOCKS4A_VERSION
 socks5::socks4a:enum:Socks4aOutcome
+socks5::socks4a:enum:Socks4aReplyCode
 socks5::socks4a:fn:advance
 socks5::socks4a:fn:build_socks4a_reply
 socks5::socks4a:fn:new
 socks5::socks4a:fn:retained
+socks5::socks4a:fn:wire_byte
 socks5::socks4a:fn:with_policy
 socks5::socks4a:struct:Socks4aRequestParser
 streamr:const:DEFAULT_MAX_SUBSCRIBERS

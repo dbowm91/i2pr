@@ -1,5 +1,4 @@
-//! The I2P ECIES-X25519-AEAD-Ratchet destination session layer
-//! (Plan 126).
+//! The I2P ECIES-X25519-AEAD-Ratchet destination session layer.
 //!
 //! This module implements the bounded Milestone 6 subset of the
 //! current I2P end-to-end encryption specification for repliable
@@ -201,7 +200,7 @@ pub struct EciesEphemeralKeypair {
 impl EciesEphemeralKeypair {
     /// Generates a new ephemeral keypair for production wire use.
     ///
-    /// Plan 131: the on-wire Elligator2 representation is randomized
+    /// The on-wire Elligator2 representation is randomized
     /// exactly as current deployed Java I2P / i2pd encoders randomize
     /// it — the tweak's low bit selects the inverse-map pre-image
     /// branch (between `u` and `u+A`) and the tweak's top two bits
@@ -251,7 +250,7 @@ impl EciesEphemeralKeypair {
 
     /// Builds a keypair from an explicit seed and an explicit
     /// 8-bit tweak. The deterministic-vector constructor accepts
-    /// the tweak so frozen Plan 126 fixtures may continue to use
+    /// the tweak so frozen fixtures may continue to use
     /// `from_seed_bytes(seed)` (= `build(seed, 0)`) while a future
     /// branch-aware test may exercise other high-bit / branch
     /// combinations through this entry point. Production callers
@@ -299,7 +298,7 @@ impl EciesEphemeralKeypair {
         }
         // The deterministic test/vector constructor pins the
         // canonicalized secret to the clamped form so every frozen
-        // Plan 126 KDF/Noise vector remains byte-for-byte stable.
+        // KDF/Noise vector remains byte-for-byte stable.
         // Production generation does not consult this field, only
         // the representative.
         let mut canonical_seed = seed;
@@ -415,7 +414,7 @@ fn is_canonical_elligator_representative(masked: &[u8; REPRESENTATIVE_LENGTH]) -
 /// Decodes a 32-byte Elligator2 representative into the matching
 /// Montgomery public-key bytes.
 ///
-/// Plan 132 Phase A: the receive path mirrors the deployed-reference
+/// The receive path mirrors the deployed-reference
 /// acceptance rule. Before delegating to the reviewed
 /// `elligator2::from_representative` primitive (which is a total
 /// reverse map for every 32-byte input), the receiver:
@@ -840,7 +839,7 @@ impl EciesTagSet {
     /// keydata = HKDF(symmKey_chainKey, ZEROLEN, "SymmetricRatchet", 64)
     /// ```
     ///
-    /// Plan 152 D3: two separate ceilings apply. The absolute index
+    /// Two separate ceilings apply. The absolute index
     /// may run to the specification tag maximum (`MAX_TAG_SET_INDEX`)
     /// so long sessions survive tens of thousands of messages, while
     /// retained keys stay under `MAX_TAG_SET_RETAINED_KEYS` so a
@@ -1631,7 +1630,7 @@ pub fn seal_existing_session(
     let entry = tag_set.next_entry()?;
     let key = tag_set.symm_key(entry.index)?;
     let encrypted_payload_section = aead_encrypt(key, u64::from(entry.index), payload, &entry.tag)?;
-    // Plan 152 D3: the seal-only outbound set never re-opens, so the
+    // The seal-only outbound set never re-opens, so the
     // just-used key is trimmed immediately. Without this, every
     // sealed message retained one more key and the session died at
     // MAX_TAG_SET_RETAINED_KEYS seals with TagSetIndexBeyondCeiling.
@@ -1672,8 +1671,8 @@ pub fn open_existing_session(
     Ok(payload)
 }
 
-/// Frozen intermediate-value conformance vectors for the Plan 126
-/// destination ratchet (Plan 126 §11.2).
+/// Frozen intermediate-value conformance vectors for the
+/// destination ratchet.
 ///
 /// The constants were generated once by an independent Python
 /// reference implementation of the normative specification
@@ -1886,7 +1885,7 @@ mod tests {
 
     #[test]
     fn seal_existing_session_trims_sender_keys_past_retention_ceiling() {
-        // Plan 152 D3: the seal-only outbound set must survive far
+        // The seal-only outbound set must survive far
         // beyond MAX_TAG_SET_RETAINED_KEYS seals. Before the trim,
         // the 4097th seal failed with TagSetIndexBeyondCeiling and
         // killed the destination session mid-transfer.
@@ -2402,9 +2401,9 @@ mod tests {
         assert_eq!(recovered, expected);
     }
 
-    // ---- Plan 131: production Elligator2 representation randomization ----
+    // ---- Production Elligator2 representation randomization ----
 
-    /// Independent pure-Python reference fixtures (Plan 131 Phase A1).
+    /// Independent pure-Python reference fixtures.
     ///
     /// Generated once by `DECODE_ELG2`/`ENCODE_ELG2` implemented
     /// directly from the current I2P ECIES specification plus the
@@ -2465,7 +2464,7 @@ mod tests {
 
     #[test]
     fn production_generator_decodes_to_the_exact_intended_public_key() {
-        // Plan 131 B3.2/B3.6: every production representative must
+        // Every production representative must
         // decode to the canonical X25519 public key the secret will
         // actually use for DH; randomized branch or high bits never
         // change the transcript's decoded point.
@@ -2480,7 +2479,7 @@ mod tests {
 
     #[test]
     fn production_generator_randomizes_the_two_high_representation_bits() {
-        // Plan 131 B3.4: over a deterministic seeded-CSPRNG sample
+        // Over a deterministic seeded-CSPRNG sample
         // the two most significant on-wire bits are not fixed and
         // all four values occur. This is a regression/fingerprint
         // test with a fixed seed, not a randomness certification.
@@ -2499,7 +2498,7 @@ mod tests {
 
     #[test]
     fn production_generator_randomizes_the_inverse_map_branch_bit() {
-        // Plan 131 B3.5: production generation draws both branch and
+        // Production generation draws both branch and
         // high-bit randomization from the CSPRNG. Over a deterministic
         // sample every branch observation occurs. This is a
         // fingerprint-regression test, not a randomness certification.
@@ -2525,9 +2524,9 @@ mod tests {
 
     #[test]
     fn deterministic_constructor_keeps_the_fixed_vector_representation() {
-        // Plan 131 B3.1: the deterministic constructor still produces
+        // The deterministic constructor still produces
         // the implementation-fixed high-bit pattern (`00`) and the
-        // implementation-fixed branch bit so every frozen Plan 126
+        // implementation-fixed branch bit so every frozen
         // KDF/Noise vector remains reproducible. It is documented as
         // non-production precisely because of this.
         let keypair = EciesEphemeralKeypair::from_seed_bytes(fv::ALICE_EPHEMERAL_SEED)
@@ -2540,7 +2539,7 @@ mod tests {
 
     #[test]
     fn reference_high_bit_variants_all_decode_to_the_same_public_key() {
-        // Plan 131 B3.3/A1: representatives produced by the normative
+        // Representatives produced by the normative
         // ENCODE_ELG2 randomization (all four high-bit values) decode
         // through i2pr's decoder to exactly the intended public key.
         for representative in [
@@ -2557,7 +2556,7 @@ mod tests {
 
     #[test]
     fn both_reference_encode_branches_decode_to_the_same_public_key() {
-        // Plan 131 B3.5: Java I2P and i2pd additionally randomize the
+        // Java I2P and i2pd additionally randomize the
         // Elligator2 pre-image branch on encode. Both branches are
         // canonical least-square-root representatives after their
         // normalization step, and both decode through i2pr to the
@@ -2583,7 +2582,7 @@ mod tests {
 
     #[test]
     fn from_seed_bytes_with_tweak_produces_distinct_but_decoding_invariant_branches() {
-        // Plan 131 B3.5: the explicit-tweak constructor exercises the
+        // The explicit-tweak constructor exercises the
         // same API surface as production. The two branch values must
         // produce distinct on-wire bytes and decode to the same
         // Montgomery u-coordinate. Roughly half of all X25519 public
@@ -2677,7 +2676,7 @@ mod tests {
         );
     }
 
-    // ---- Plan 132 Phase A: canonical Elligator2 receive-domain tests ----
+    // ---- Phase A: canonical Elligator2 receive-domain tests ----
 
     /// The strict I2P canonical lower-half threshold, in little-endian
     /// bytes. Used by the boundary tests below to construct exact
@@ -2805,7 +2804,7 @@ mod tests {
     fn high_bits_cannot_invalidate_valid_canonical_r() {
         // Conversely, a canonical `r` must remain canonical under
         // any of the four legal high-bit combinations. Use the
-        // Plan 131 frozen reference coordinate `REPRESENTATIVE_HIGH_00`
+        // Frozen reference coordinate `REPRESENTATIVE_HIGH_00`
         // (masked byte 31 = 0x0e, well below 0x3f) and exercise all
         // four high-bit encodings.
         for representative in [

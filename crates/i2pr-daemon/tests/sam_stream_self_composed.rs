@@ -1,4 +1,4 @@
-//! Plan 149 §10 — self-composed SAM 3.1 black-box product test.
+//! Self-composed SAM 3.1 black-box product test.
 //!
 //! This is the canonical Milestone 7 self-composition evidence. The
 //! test drives the SAM listener through TCP and SAM protocol commands
@@ -255,7 +255,7 @@ async fn plan149_self_composed_black_box_connects_and_transfers_bytes() {
         "ACCEPT peer destination was not the authenticated CONNECT destination"
     );
 
-    // Bidirectional byte exchange: the same shape as Plan 147 §10
+    // Bidirectional byte exchange: the same shape as the raw-driver lane
     // but driven through the self-composed listener. Split each
     // application socket so its writer can keep draining the peer's
     // response; writing both multi-megabyte payloads to completion

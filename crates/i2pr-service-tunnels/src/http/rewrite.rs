@@ -1,10 +1,10 @@
-//! Plan 176 header rewrite policy.
+//! Header rewrite policy.
 //!
 //! Implements the conservative first-profile hop-by-hop + privacy
 //! rewrite. The output is the sequence of header lines the proxy
 //! forwards to the remote service.
 //!
-//! ## Rules (Plan 176 §6)
+//! ## Rules
 //!
 //! 1. parse the `Connection` field value as a bounded list of
 //!    case-insensitive field names;

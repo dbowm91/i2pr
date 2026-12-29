@@ -1,4 +1,4 @@
-//! Plan 334: the frozen Proposal 170 LeaseSet security mode mapping.
+//! The frozen Proposal 170 LeaseSet security mode mapping.
 //!
 //! Proposal 170 revision 2026-05-20 names ten `EncryptLeaseSet` values plus
 //! `OptionalLookup` and `LeaseSetClientAuths`, and defines **nothing** about

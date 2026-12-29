@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Plan 099 NTCP2 interoperability static boundary check.
+# NTCP2 interoperability static boundary check.
 #
-# This script enforces the durable invariants the Plan 099 active
-# development interop surface relies on. It does **not** enforce
-# plan-token presence, plan-history status markers, or any other
+# This script enforces the durable invariants the NTCP2 development
+# interop surface relies on. It does **not** enforce plan-token
+# presence, plan-history status markers, or any other
 # plan-specific execution vocabulary. Historical plan documents
 # remain in the repository as audit records but are not part of
 # this checker's contract.

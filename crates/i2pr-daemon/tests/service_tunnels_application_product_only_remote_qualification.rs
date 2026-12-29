@@ -1,8 +1,8 @@
-//! Plan 214 — M10 product-only remote HTTP/IRC application
+//! M10 product-only remote HTTP/IRC application
 //! interop requalification external driver (evidence hardening over
-//! the retained Plan 211 harness, final M10 closure authority).
+//! the retained M10 harness, final M10 closure authority).
 //!
-//! Plan 211 retains real enabled HTTP/IRC service specs and real
+//! Retains real enabled HTTP/IRC service specs and real
 //! curl/jaraco clients, but its evidence path is not terminal
 //! authority: the counted driver constructed a placeholder
 //! `ServiceTunnelManager`, stamped pin/privacy facts as literals,
@@ -12,7 +12,7 @@
 //! blocking subprocesses without guaranteed concurrent
 //! `ServiceProduct::poll_inbound()` progress.
 //!
-//! Plan 214 corrects the harness boundary without replacing the M10
+//! Corrects the harness boundary without replacing the M10
 //! HTTP/IRC product code:
 //!
 //! ```text
@@ -36,14 +36,12 @@
 //! The driver is `#[ignore]`-gated for ordinary libtest execution
 //! and runs only through the dedicated external invocation:
 //!
-//! ```text
-//! bash tests/integration/service-tunnels/run-plan214-applications.sh
-//! ```
+//! the dedicated service-tunnels application runner under `tests/integration/service-tunnels/`.
 //!
 //! Without the exact-pinned external i2pd environment, the test
 //! fails closed with a clear message (no silent pass).
 //!
-//! Required environment (Plan 214 §13):
+//! Required environment:
 //!   - `I2PD_ROUTER_INFO` (i2pd 2.61.0 router.info file path),
 //!   - `I2PD_SSU2_ENDPOINT` (`127.0.0.1:port`),
 //!   - `I2PR_SSU2_BIND` (`127.0.0.1:port`, fixed bind),
@@ -71,9 +69,9 @@
 //!     `PLAN214_IRC_DEST_B32` (analogous for the IRC server).
 //!
 //! The driver writes sanitized TSV evidence at
-//! `${EVIDENCE_DIR}/plan214-driver/driver-evidence.tsv`. Each row
+//! a per-run `driver-evidence.tsv` under `${EVIDENCE_DIR}`. Each row
 //! has the shape `{label}\t{value}` where `{label}` is a documented
-//! Plan 214 §16/§17 fact and `{value}` is the command/fixture/
+//! documented fact and `{value}` is the command/fixture/
 //! counter-derived fact. No payload bytes, peer PUB material, or
 //! private keys ever reach the file. Aggregate pass rows and the
 //! terminal `P214-*` classification are runner-owned; the driver
@@ -122,7 +120,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn append_evidence(dir: &Path, label: &str, value: &str) {
     let sanitized = value.replace(['\t', '\n'], " ");
-    // Plan 214 §13 — failure excerpts (subprocess stderr, product
+    // Failure excerpts (subprocess stderr, product
     // errors) stay bounded so the runner's overlong-token audit
     // keeps meaning key material: values longer than 350 chars are
     // truncated with a marker (the full text remains in the
@@ -154,7 +152,7 @@ fn env_path(name: &str) -> PathBuf {
 }
 
 /// Parses a 64-char hex destination hash supplied by the harness.
-/// Plan 210 §C — the value must be the actual remote destination
+/// The value must be the actual remote destination
 /// hash, not a router identity derivation.
 fn parse_dest_hash(value: &str) -> [u8; 32] {
     let trimmed = value.trim();
@@ -186,7 +184,7 @@ fn python_bin() -> String {
 
 /// Parses the exact bytes curl's `-w '%{http_code}'` frame emits.
 ///
-/// Plan 214 §D1 — the HTTP status is captured from curl's actual
+/// The HTTP status is captured from curl's actual
 /// status frame, never approximated from exit code or body length.
 /// The frame must be exactly three ASCII digits after trimming;
 /// anything else (empty, `000`, mixed body bytes) is rejected.
@@ -318,15 +316,15 @@ fn records_after(facts_text: &str, baseline: u64) -> Vec<&str> {
         .collect()
 }
 
-/// Positive-delta predicate for operation-scoped counter windows
-/// (Plan 214 §9/§11): the window must show strictly more composed
-/// / delivered / accepted work after the bounded operation.
+/// Positive-delta predicate for operation-scoped counter windows: the
+/// window must show strictly more composed, delivered or accepted work
+/// after the bounded operation.
 fn delta_after(before: u64, after: u64) -> u64 {
     after.saturating_sub(before)
 }
 
 /// Finds the first duplicated evidence label in TSV text, if any.
-/// Plan 214 §19.17 — duplicate/conflicting evidence keys fail
+/// Duplicate/conflicting evidence keys fail
 /// aggregation.
 fn find_duplicate_label(tsv: &str) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
@@ -357,7 +355,7 @@ struct PumpedOutput {
 }
 
 /// Runs one synchronous child process to completion while the
-/// production inbound pipeline keeps pumping (Plan 214 §7).
+/// production inbound pipeline keeps pumping.
 ///
 /// The child is spawned with piped stdio; optional `stdin_bytes`
 /// are written up front (bounded, small); the driver then loops on
@@ -429,7 +427,7 @@ async fn run_pumped(
 /// Reserves one OS-selected ephemeral loopback port for a client
 /// listener spec.
 ///
-/// Plan 214 §5 — the runtime-neutral `ServiceTunnelSet::validate`
+/// The runtime-neutral `ServiceTunnelSet::validate`
 /// preflight rejects two specs sharing the literal
 /// `127.0.0.1:0` socket value, while production binds each
 /// listener's ephemeral port independently at prepare time. The
@@ -443,7 +441,7 @@ fn reserve_loopback_port() -> u16 {
     socket.local_addr().expect("reserved port").port()
 }
 
-/// Builds the Plan 214 §5 real enabled `HttpClient` service spec
+/// Builds the §5 real enabled `HttpClient` service spec
 /// with a reserved loopback listener port and the validated
 /// remote destination.
 fn build_http_spec(port: u16, destination: DestinationRef) -> ServiceTunnelSpec {
@@ -481,7 +479,7 @@ fn build_http_spec(port: u16, destination: DestinationRef) -> ServiceTunnelSpec 
     }
 }
 
-/// Builds the Plan 214 §5 real enabled `IrcClient` service spec
+/// Builds the §5 real enabled `IrcClient` service spec
 /// with a reserved loopback listener port and the validated
 /// remote destination.
 fn build_irc_spec(port: u16, destination: DestinationRef) -> ServiceTunnelSpec {
@@ -519,7 +517,7 @@ fn build_irc_spec(port: u16, destination: DestinationRef) -> ServiceTunnelSpec {
 }
 
 /// Emits the per-service startup LeaseSet2/installation rows
-/// (Plan 214 §9): the typed routing decision for the exact
+///: the typed routing decision for the exact
 /// target hash (proving the manager addresses this destination
 /// through the remote router backend, never a local fallback),
 /// the installed real lease count, the inbound-owner
@@ -532,7 +530,7 @@ async fn emit_startup_rows(
     spec_id: &str,
     expected_hash: &[u8; 32],
 ) {
-    // Plan 214 §9 — the summary's own hash is the LOCAL service
+    // The summary's own hash is the LOCAL service
     // destination, so exact-target addressing is proved through
     // the typed `RoutingDecision`, not by comparing hashes.
     write_subfact(
@@ -578,7 +576,7 @@ async fn emit_startup_rows(
     );
 }
 
-/// Drives the Plan 214 §8 curl cases against the live i2pr HTTP
+/// Drives the §8 curl cases against the live i2pr HTTP
 /// client listener while the production inbound pump stays active.
 /// Emits the documented §16 HTTP fact rows. Every positive fact is
 /// bound to a fresh target-fixture record after a per-case
@@ -996,7 +994,7 @@ fn client_fact(stdout: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Drives the Plan 214 §10 jaraco/irc case against the live i2pr
+/// Drives the §10 jaraco/irc case against the live i2pr
 /// IRC client listener while the production inbound pump stays
 /// active. Emits the documented §17 IRC fact rows. Registration,
 /// privacy, PING/PONG, PRIVMSG, ACTION, and DCC facts are all
@@ -1137,7 +1135,7 @@ async fn run_irc_case(
 
     // F.6 privacy rewrite derived from the target-observed USER
     // line + booleans (never a literal success row, never PII).
-    // The client profile's documented contract (Plan 178, locked
+    // The client profile's documented contract (locked
     // by the i2pr-service-tunnels unit suite) rewrites
     // `USER alice 0 * :Alice` to the neutral shape
     // `USER alice i2p localhost :Alice`: jaraco never emits the
@@ -1344,7 +1342,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
         i2pd_endpoint.ip().is_loopback(),
         "i2pd endpoint must be loopback"
     );
-    // Plan 212 §8 — router bootstrap is independent of
+    // Router bootstrap is independent of
     // application Destination lookup. The reference peer carries
     // only router transport/bootstrap metadata (router.info +
     // endpoint); per-service remote target hashes derive from the
@@ -1366,7 +1364,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
     std::fs::create_dir_all(&evidence_dir).expect("evidence dir");
     std::fs::create_dir_all(evidence_dir.join("plan214-driver")).ok();
     let evidence_dir = evidence_dir.join("plan214-driver");
-    // Plan 214 §13 — the counted driver consumes harness-owned
+    // The counted driver consumes harness-owned
     // fixture-facts paths; target ports are runner-only facts and
     // are never read here (§15.9 rejects unused env plumbing).
     let http_facts = env_path("PLAN214_HTTP_FIXTURE_FACTS");
@@ -1388,7 +1386,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
     let irc_channel = env_value("PLAN214_IRC_CHANNEL");
     let irc_token = env_value("PLAN214_IRC_TOKEN");
 
-    // Plan 214 §6 — pin facts are runner-derived command output.
+    // Pin facts are runner-derived command output.
     // The driver consumes the runner-verified booleans only as a
     // precondition before any network process runs; final pin
     // authority stays in the runner's rows, never in a literal
@@ -1410,7 +1408,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
         panic!("Plan 214 jaraco pin precondition not satisfied (runner must verify the exact pin)");
     }
 
-    // Plan 214 §5 mandates real enabled service specs whose
+    // Mandates real enabled service specs whose
     // destinations are the actual remote destinations. The b32
     // form decodes through the Base32Hash variant which never
     // carries private material across the trust boundary.
@@ -1432,7 +1430,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
 
     // Verify the destination hashes match the SHA-256 of the
     // canonical public destination encoding. Fail closed on any
-    // divergence (no fake destinations, Plan 211 §3).
+    // divergence (no fake destinations).
     let http_dest_bytes = base64_decode(&http_dest_b64);
     let irc_dest_bytes = base64_decode(&irc_dest_b64);
     let http_dest_hash_computed = *i2pr_crypto::sha256(&http_dest_bytes).as_bytes();
@@ -1460,7 +1458,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
     // private material.
     let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("router bundle");
 
-    // Plan 214 §5 — build a real enabled ServiceTunnelSet with
+    // Build a real enabled ServiceTunnelSet with
     // one HttpClient and one IrcClient spec. The static alias
     // table maps `alpha-test.i2p` to the i2pd HTTP destination
     // so curl addresses the i2pd-hosted service through a stable
@@ -1483,7 +1481,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
         .expect("http alias insert");
     let alias_table = Arc::new(alias_table);
 
-    // Plan 212 §8 — router-only reference peer (no application
+    // Router-only reference peer (no application
     // destination hash). Per-service lookup keys derive from the
     // HttpClient/IrcClient spec destinations above.
     let reference = i2pr_daemon::service_product::ReferencePeer {
@@ -1504,6 +1502,17 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
         options: ServiceProductOptions::default(),
         addressbook: i2pr_daemon::addressbook::SharedAddressBook::new(),
         shared_manager: None,
+
+        // This lane does not enable the exploratory
+        // build posture, so it owns no driver.
+        exploratory_driver: None,
+        // The integration lane owns no bootstrap store and
+        // no peer-profile handle, so its reconcile has no source.
+        bootstrap: None,
+        peer_profiles: None,
+        reconcile_period_ms: i2pr_daemon::peer_reconcile::MIN_RECONCILE_PERIOD_MS,
+        // The qualification lane owns no discovery spine.
+        discovery: None,
     };
     let mut product = match ServiceProduct::start(spec).await {
         Ok(product) => product,
@@ -1543,7 +1552,7 @@ async fn m10_product_only_remote_http_and_irc_application_interop_v214() {
         &irc_port.to_string(),
     );
 
-    // Plan 214 §9 — startup LeaseSet2/installation rows before any
+    // Startup LeaseSet2/installation rows before any
     // application command runs.
     emit_startup_rows(
         &product,
@@ -1648,7 +1657,7 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod plan214_evidence_unit_tests {
-    //! Plan 214 §19 — focused unit rows for the counted driver's
+    //! Focused unit rows for the counted driver's
     //! evidence helpers (no network, routine CI). Every predicate
     //! the aggregation relies on is locked here: status parsing,
     //! fixture-field extraction, freshness baselines, digest
@@ -1899,7 +1908,7 @@ mod plan214_evidence_unit_tests {
 
     #[test]
     fn plan214_append_evidence_truncates_long_values() {
-        // Plan 214 §13 — failure excerpts stay bounded so the
+        // Failure excerpts stay bounded so the
         // runner's 400-char overlong-token audit keeps meaning key
         // material. Short values pass through byte-identical.
         use super::append_evidence;

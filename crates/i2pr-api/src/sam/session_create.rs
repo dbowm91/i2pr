@@ -1,10 +1,10 @@
 //! SAM `SESSION CREATE` private-destination import foundation.
 //!
-//! Plan 136 implements only the pure conversion/validation layer. The
-//! module accepts a typed [`SessionCreateRequest`] and validates the
+//! This module is only the pure conversion/validation layer. It
+//! accepts a typed [`SessionCreateRequest`] and validates the
 //! `DESTINATION=` option (either `TRANSIENT` or a SAM-compatible
 //! `PRIV` value), but does **not** create a session or register the
-//! destination. Plan 137 owns the lifecycle.
+//! destination. The daemon owns the session lifecycle.
 
 use core::fmt;
 

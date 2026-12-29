@@ -1,10 +1,9 @@
 //! SAM `DEST GENERATE` runtime-neutral core operation.
 //!
-//! Plan 136 implements the typed request/response model. The
-//! operation takes a CSPRNG, generates one Ed25519+X25519 destination
-//! identity, and returns the SAM-compatible public/private
+//! The operation takes a CSPRNG, generates one Ed25519+X25519
+//! destination identity, and returns the SAM-compatible public/private
 //! representations. No generated key is inserted into the router
-//! destination registry; session ownership begins only in Plan 137.
+//! destination registry; session ownership belongs to `SESSION CREATE`.
 
 use i2pr_client::DestinationIdentity;
 use rand_core::TryCryptoRng;
@@ -19,7 +18,7 @@ pub const DEST_GENERATE_SIGNATURE_TYPE_ED25519: u16 = 7;
 
 /// A typed `SIGNATURE_TYPE` value accepted by `DEST GENERATE`.
 ///
-/// Plan 136 implements the Ed25519 profile only. Any other value is
+/// Only the Ed25519 profile is implemented. Any other value is
 /// returned as `UnsupportedSignatureType`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestGenerateSignatureType {
@@ -61,7 +60,7 @@ impl DestGenerateSignatureType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DestGenerateRequest {
     /// The requested `SIGNATURE_TYPE=`. `None` means the request
-    /// omitted the option. Plan 136 returns
+    /// omitted the option. The operation returns
     /// `UnsupportedSignatureType` for the omitted-signature path
     /// because legacy DSA is not implemented.
     signature_type: Option<DestGenerateSignatureType>,

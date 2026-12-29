@@ -16,7 +16,7 @@
 //! - the typed action vocabulary the state machine emits ([`actions`]).
 //!
 //! It owns **no** sockets, timers, channels, or task runtimes. The
-//! Plan 167 daemon projects these typed actions into `i2pr-client`
+//! The daemon projects these typed actions into `i2pr-client`
 //! destination runtime operations.
 //!
 //! Normative authority is the official I2CP specification at
@@ -43,12 +43,12 @@
 //!   MessagePayload / MessageStatus
 //!   GetBandwidthLimits / BandwidthLimits
 //!   DestLookup / DestReply
-//!   HostLookup / HostReply (structural; client probing deferred to Plan 170)
+//!   HostLookup / HostReply (structural; client probing is not implemented)
 //!   Disconnect
 //!
 //! planned-later
 //!   multi-session subsession semantics (codecs carry SessionId;
-//!     the Plan 165 state machine decides acceptance)
+//!     the state machine decides acceptance)
 //!
 //! explicitly-unsupported
 //!   BlindingInfo (blinded destinations are not in the M9 profile)
@@ -59,7 +59,7 @@
 //!
 //! spec-defined-ignore
 //!   Proposal 171 outbound-tunnel-switching flag (draft; no switching
-//!     is implemented — Plan 165 documents the disposition)
+//!     is implemented — the flag is parsed and ignored)
 //!   SendMessageExpires reliability-override bits 10-9 (unimplemented
 //!     per specification; accepted without effect)
 //!

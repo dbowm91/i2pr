@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Plan 185 — static evidence-integrity check for the exploratory
-# tunnel lane.
+# Static evidence-integrity check for the exploratory tunnel lane.
 #
 # Rejects known dangerous bookkeeping in
 # tests/integration/m6-interop/run-tunnels.sh: required acceptance
@@ -15,7 +14,7 @@
 # means a row was hard-coded and fails this check. `failed` literals
 # are fail-closed and permitted.
 #
-# Guarded labels (Plan 185 final-row set):
+# Guarded labels (final-row set):
 #   local-exploratory-build-unit, local-exploratory-build-live,
 #   local-tunnel-liveness, external-daemon-strict-profile,
 #   external-reference-verified, external-session-established,

@@ -1,4 +1,4 @@
-//! Plan 177 SOCKS5 hard ceilings.
+//! SOCKS5 hard ceilings.
 //!
 //! All parser/storage ceilings live in one place so every other
 //! module can import them by name. SOCKS5 is a small protocol with
@@ -19,16 +19,16 @@
 //!
 //! Every ceiling is also a hard maximum: callers must reject inputs
 //! at or beyond the ceiling. The `default_*` helpers return the
-//! Plan 177 values; tests use `custom` to verify exact-boundary
+//! Values; tests use `custom` to verify exact-boundary
 //! rejection.
 
 #![forbid(unsafe_code)]
 
-/// Central hard ceilings for the Plan 177 SOCKS5 parser.
+/// Central hard ceilings for the SOCKS5 parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Socks5Limits {
     /// Maximum number of methods offered by a client in the
-    /// greeting. Plan 177 §8: hard capped at
+    /// greeting. Hard capped at
     /// [`super::config::SOCKS5_METHOD_COUNT_MAX`].
     pub method_count_max: usize,
     /// Maximum bytes for the greeting section
@@ -38,7 +38,7 @@ pub struct Socks5Limits {
     /// (`VER + CMD + RSV + ATYP`).
     pub request_header_max_bytes: usize,
     /// Maximum length of the DOMAINNAME address field (RFC field
-    /// is u8; Plan 177 hard caps at 255 bytes to leave a single
+    /// is u8; the hard cap is 255 bytes to leave a single
     /// well-known reserved value untouched).
     pub domain_max_bytes: usize,
     /// Maximum retained bytes before a complete greeting+request.
@@ -49,7 +49,7 @@ pub struct Socks5Limits {
 }
 
 impl Socks5Limits {
-    /// Plan 177 conservative defaults compatible with ordinary
+    /// Conservative defaults compatible with ordinary
     /// `curl --socks5-hostname` and browser SOCKS clients.
     pub fn defaults() -> Self {
         Self {

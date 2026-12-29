@@ -11,8 +11,7 @@
 > - The Plan 046 **rootless** and Plan 048/049/050/051 **Multipass** lanes
 >   are retained **for archaeology only** — they are not runnable
 >   acceptance lanes.
-> - The `i2pr-ntcp2-interop`, `i2pr-rootless-sandbox`, and
->   `i2pr-multipass-recovery` skills are **historical / read-only**.
+> - The `i2pr-historical-lanes` skill is **historical / read-only**.
 > - Nothing in this document authorizes an NTCP2 interoperability claim,
 >   a rootless/Multipass repair or retry, or normal-daemon NTCP2
 >   activation. Extending the historical lane requires a new
@@ -459,9 +458,7 @@ are **historical and read-only for archaeology**; routine work uses
 
 | Skill | Scope |
 | --- | --- |
-| `i2pr-ntcp2-interop` | Historical Plan 038–100 NTCP2 harness; read/reproduce the closed harness surface, prepare/validate reference routers, validate evidence. Do not activate NTCP2 in the production daemon or extend the lane without a new plan-of-record. |
-| `i2pr-rootless-sandbox` | Historical Plan 046 rootless sealed-namespace sandbox; run the rootless probe, enter the sandbox, validate the typed blocker taxonomy, update the static boundary checker. |
-| `i2pr-multipass-recovery` | Historical Plan 048/049/050/051/053 Multipass recovery lane; create/adopt/resume/recreate/destroy a guest, run the evidence lane, classify cloud-init failure, troubleshoot the host-side Plan 046 blocker bridge. |
+| `i2pr-historical-lanes` | The closed Plan 038–100 NTCP2 harness, Plan 046 rootless sealed-namespace sandbox, and Plan 048–053 Multipass recovery lane, in one note: what each was, where the evidence lives, and the prohibition on running or extending any of them without a new plan-of-record. |
 
 `AGENTS.md` forbids root/sudo/namespaces/containers/VM/public-I2P for
 routine acceptance, and all three of these lanes require them; they are

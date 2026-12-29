@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies sanitized, exact-pinned Plan 368 i2pd diagnostic evidence.
+# Verifies sanitized, exact-pinned i2pd diagnostic evidence.
 
 set -euo pipefail
 

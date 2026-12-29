@@ -1,4 +1,4 @@
-//! Plan 296 `multihoming` product tests.
+//! `Multihoming` product tests.
 //!
 //! Black-box over loopback TCP only: a multihomed generic server
 //! selects its TCP target per connection in round-robin order with
@@ -8,6 +8,11 @@
 //! only the dial target differs.
 
 #![forbid(unsafe_code)]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::temp_data_dir;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -24,13 +29,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use i2pr_daemon::service_tunnels::{ServiceTunnelManager, ServiceTunnelManagerConfig};
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir")
-}
 
 fn build_manager(
     data_dir: &Path,

@@ -1,6 +1,6 @@
 //! Bounded exploratory tunnel pool configuration and validation.
 //!
-//! Plan 107 §3.2 owns the typed configuration for the exploratory
+//! Owns the typed configuration for the exploratory
 //! tunnel pool. The configuration is intentionally narrow: a small
 //! set of bounded counts, the per-pool lifetime, and the per-tunnel
 //! hop length. Policy projection (diversity, peer selection) lives

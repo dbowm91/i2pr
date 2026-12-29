@@ -1,4 +1,4 @@
-//! Conservative router-level reachability and publication policy (Plans 159–160).
+//! Conservative router-level reachability and publication policy.
 //!
 //! This module owns the transport-neutral reachability state machine
 //! that sits outside every protocol codec. Packet code (SSU2 or
@@ -8,14 +8,14 @@
 //! packet/session objects — publication consumes [`ReachabilitySnapshot`]
 //! copies only.
 //!
-//! States (plan §6):
+//! States:
 //!
 //! ```text
 //! Unknown -> ObservedUnconfirmed -> CandidateReachable -> Reachable
 //!                                          ↘ Firewalled / Unreachable
 //! ```
 //!
-//! Conservative rules (Plan 159, retained under Plan 160):
+//! Conservative rules:
 //!
 //! - one peer's external-address observation can never reach
 //!   `Reachable` (structural: [`ReachabilityPolicy`] requires at least
@@ -29,18 +29,17 @@
 //! - observations expire; the snapshot carries the expiry so direct
 //!   addresses withdraw when evidence lapses.
 //!
-//! Plan 160 feeds typed peer-test outcomes
+//! Feeds typed peer-test outcomes
 //! ([`PeerTestOutcomeKind::Confirmed`] supports, `AddressMismatch` /
 //! `FirewalledLikely` contradict, `Inconclusive` / `Rejected` stay
 //! neutral) and relay firewalled signals into these same variants.
 //! Relay success never proves direct reachability.
 //!
-//! Normative traceability: `plans/implementation/ssu2/159-m8-ssu2-path-validation-publication-and-transport-selection.md` §§5–6 and
-//! `plans/implementation/ssu2/160-m8-ssu2-peer-test-and-relay-reachability.md` §§4/11. No
-//! sockets, no Tokio, no async; every contract is a concrete
+//! No sockets, no Tokio, no async; every contract is a concrete
 //! struct/enum.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use crate::snapshot::ReachabilityObservation;
@@ -65,6 +64,17 @@ pub const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(30 * 60);
 /// be sufficient for `Reachable`.
 pub const MIN_CORROBORATION_FLOOR: usize = 2;
 
+/// The smallest number of distinct contradicting classes that may take the
+/// router off `ObservedUnconfirmed`.
+///
+/// The contradiction floor is **separate** from the
+/// corroboration floor. The specification's peer-test result table
+/// concludes FIREWALLED from **one** peer test, and the pinned reference
+/// does the same, so one contradicting fact is enough. The corroboration
+/// floor is untouched, so the **positive** claim -- three distinct
+/// supporting classes for `Reachable` -- is not weakened.
+pub const MIN_CONTRADICTION_FLOOR: usize = 1;
+
 /// Conservative router-level reachability state.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ReachabilityState {
@@ -86,7 +96,7 @@ pub enum ReachabilityState {
     Unreachable,
 }
 
-/// Privacy-safe typed peer-test outcome kind (Plan 160 §4).
+/// Privacy-safe typed peer-test outcome kind.
 ///
 /// Family-only so snapshots stay redacted; the full
 /// `PeerTestOutcome` (with endpoints) lives in
@@ -109,7 +119,7 @@ pub enum PeerTestOutcomeKind {
     Rejected,
 }
 
-/// Privacy-safe typed reachability signal (plans §5–§6, Plan 160 §4/§11).
+/// Privacy-safe typed reachability signal.
 ///
 /// Variants carry only the address family — never a literal endpoint —
 /// so snapshots stay redacted by construction. Peer-test outcomes are
@@ -132,14 +142,14 @@ pub enum ReachabilitySignal {
         /// The validated path family.
         family: AddressFamily,
     },
-    /// A peer-test round completed with a typed outcome (Plan 160).
+    /// A peer-test round completed with a typed outcome.
     PeerTestResult {
         /// The tested address family.
         family: AddressFamily,
         /// The typed outcome kind.
         outcome: PeerTestOutcomeKind,
     },
-    /// A relay/firewalled indication arrived (Plan 160 owns the protocol).
+    /// A relay/firewalled indication arrived.
     /// Relay success never proves direct inbound reachability.
     RelayFirewalledSignal {
         /// The affected address family.
@@ -176,13 +186,30 @@ impl ReachabilitySignal {
     ///
     /// Only `AddressMismatch`/`FirewalledLikely` (plus relay signals)
     /// contradict; `Inconclusive`/`Rejected` are neutral so an
-    /// inconclusive test never flips state arbitrarily (Plan 160 §11).
+    /// inconclusive test never flips state arbitrarily.
     const fn contradicts_reachability(self) -> bool {
         match self {
             Self::PeerTestResult { outcome, .. } => matches!(
                 outcome,
                 PeerTestOutcomeKind::AddressMismatch | PeerTestOutcomeKind::FirewalledLikely
             ),
+            Self::RelayFirewalledSignal { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Returns whether the signal is a **firewalled verdict**.
+    ///
+    /// A peer test that concludes the router is not directly
+    /// reachable, and a relay-success indication, are both facts about the
+    /// router's **own** inbound reachability. They put the router in
+    /// `Firewalled`; a bare disagreement between two observations is not a
+    /// firewalled verdict and puts it in `Unreachable` instead.
+    pub const fn is_firewalled_verdict(self) -> bool {
+        match self {
+            Self::PeerTestResult { outcome, .. } => {
+                matches!(outcome, PeerTestOutcomeKind::FirewalledLikely)
+            }
             Self::RelayFirewalledSignal { .. } => true,
             _ => false,
         }
@@ -203,10 +230,47 @@ impl ReachabilitySignal {
     }
 }
 
+/// Evidence that this router completed a peer-test round trip with a peer.
+///
+/// The type is **sealed** on purpose. There is no constructor that takes a
+/// boolean, a count or a claim: the only way to obtain one is
+/// [`ConfirmedPeerTest::attest_matched_round_trip`], which takes the elapsed
+/// local time a **matched** echo produced. A tracker that did not match has
+/// no elapsed time to pass, so the unmatched and timed-out paths cannot mint
+/// a proof at all.
+///
+/// This is the ordinary router's evidence, and it is about **this** router.
+/// It is never written into a peer's profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfirmedPeerTest {
+    elapsed_ms: u64,
+    _sealed: (),
+}
+
+impl ConfirmedPeerTest {
+    /// Mints the proof of a matched round trip.
+    ///
+    /// The caller passes the elapsed local time the **match** produced. The
+    /// value is a measurement, never a claim: the repository's guard pins the
+    /// production call sites to the code that matched an echoed identifier.
+    pub const fn attest_matched_round_trip(elapsed_ms: u64) -> Self {
+        Self {
+            elapsed_ms,
+            _sealed: (),
+        }
+    }
+
+    /// The measured local round-trip time of the matched exchange.
+    pub const fn elapsed_ms(self) -> u64 {
+        self.elapsed_ms
+    }
+}
+
 /// Tunable corroboration/expiry policy with a structural safety floor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReachabilityPolicy {
     min_corroboration: usize,
+    min_contradiction: usize,
     observation_ttl: Duration,
     configured_direct_allowed: bool,
 }
@@ -215,16 +279,24 @@ impl ReachabilityPolicy {
     /// Builds an explicit policy.
     ///
     /// `min_corroboration` counts distinct supporting signal classes
-    /// and must be at least two; `observation_ttl` bounds evidence
-    /// freshness; `configured_direct_allowed` lets an explicit local
-    /// configuration (never inference) corroborate direct reachability.
+    /// and must be at least two; `min_contradiction` counts distinct
+    /// contradicting classes and must be at least one; `observation_ttl`
+    /// bounds evidence freshness; `configured_direct_allowed` lets an
+    /// explicit local configuration (never inference) corroborate direct
+    /// reachability.
+    ///
+    /// The two floors are **separate**. The corroboration floor
+    /// keeps the positive claim conservative; the contradiction floor
+    /// follows the specification's own single-peer-test rule.
     pub const fn new(
         min_corroboration: usize,
+        min_contradiction: usize,
         observation_ttl: Duration,
         configured_direct_allowed: bool,
     ) -> Self {
         Self {
             min_corroboration,
+            min_contradiction,
             observation_ttl,
             configured_direct_allowed,
         }
@@ -233,6 +305,11 @@ impl ReachabilityPolicy {
     /// Returns the corroboration threshold.
     pub const fn min_corroboration(self) -> usize {
         self.min_corroboration
+    }
+
+    /// Returns the contradiction threshold.
+    pub const fn min_contradiction(self) -> usize {
+        self.min_contradiction
     }
 
     /// Returns the observation lifetime.
@@ -253,6 +330,12 @@ impl ReachabilityPolicy {
         if self.min_corroboration > MAX_TRACKED_OBSERVATIONS {
             return Err(ReachabilityPolicyError::CorroborationTooHigh);
         }
+        if self.min_contradiction < MIN_CONTRADICTION_FLOOR {
+            return Err(ReachabilityPolicyError::ContradictionTooLow);
+        }
+        if self.min_contradiction > MAX_TRACKED_OBSERVATIONS {
+            return Err(ReachabilityPolicyError::ContradictionTooHigh);
+        }
         if self.observation_ttl.is_zero() || self.observation_ttl > MAX_DEADLINE {
             return Err(ReachabilityPolicyError::InvalidTtl);
         }
@@ -264,6 +347,7 @@ impl Default for ReachabilityPolicy {
     fn default() -> Self {
         Self {
             min_corroboration: 2,
+            min_contradiction: MIN_CONTRADICTION_FLOOR,
             observation_ttl: DEFAULT_OBSERVATION_TTL,
             configured_direct_allowed: false,
         }
@@ -277,6 +361,12 @@ pub enum ReachabilityPolicyError {
     CorroborationTooLow,
     /// The threshold exceeds the bounded observation budget.
     CorroborationTooHigh,
+    /// Fewer than one contradicting class was required.
+    ///
+    /// Zero would make every observation a contradiction.
+    ContradictionTooLow,
+    /// The contradiction threshold exceeds the bounded observation budget.
+    ContradictionTooHigh,
     /// The TTL is zero or beyond the monotonic horizon.
     InvalidTtl,
 }
@@ -289,6 +379,12 @@ impl std::fmt::Display for ReachabilityPolicyError {
             }
             Self::CorroborationTooHigh => {
                 formatter.write_str("reachability corroboration exceeds its observation bound")
+            }
+            Self::ContradictionTooLow => {
+                formatter.write_str("reachability contradiction must require at least one class")
+            }
+            Self::ContradictionTooHigh => {
+                formatter.write_str("reachability contradiction exceeds its observation bound")
             }
             Self::InvalidTtl => formatter.write_str("reachability observation TTL is out of range"),
         }
@@ -304,6 +400,114 @@ struct TrackedSignal {
     observed_at: Duration,
 }
 
+/// Five-bit mask naming which corroboration classes are behind a snapshot.
+///
+/// The snapshot used to carry only the **count** of distinct
+/// supporting classes, so a withdrawal could say "two classes" but never
+/// **which** -- and the two causes it could not distinguish (a peer test
+/// that lapsed versus a validated path that lapsed) have opposite
+/// remedies. Bit `n` is set when a retained signal of the snapshot's
+/// family contributes corroboration class `n`. The field is a fixed
+/// five-bit value by construction, because the only builder iterates the
+/// same `[bool; 5]` the count was already derived from.
+///
+/// The mask is **evidence, not a verdict**. A class that is absent may be
+/// a class this router never had: class 1 needs a peer to send an Address
+/// block, class 0 counts only under the explicit-configuration policy,
+/// and class 4 never supports a reachability claim at all.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReachabilityClassMask(u8);
+
+impl ReachabilityClassMask {
+    /// Number of corroboration classes the model defines.
+    pub const CLASS_COUNT: u8 = 5;
+    /// No class present.
+    pub const EMPTY: Self = Self(0);
+    /// Every class present.
+    pub const ALL: Self = Self((1 << Self::CLASS_COUNT) - 1);
+
+    /// Builds a mask from the model's five-slot class vector.
+    const fn from_classes(classes: [bool; Self::CLASS_COUNT as usize]) -> Self {
+        let mut bits = 0_u8;
+        let mut index = 0;
+        while index < Self::CLASS_COUNT as usize {
+            if classes[index] {
+                bits |= 1 << index;
+            }
+            index += 1;
+        }
+        Self(bits)
+    }
+
+    /// Builds a mask from raw bits, discarding anything past the model's
+    /// five classes so a forged value cannot name a sixth.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    /// Returns the raw five-bit field.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Returns whether class `class` is present. Out-of-range classes are
+    /// never present, so the mask cannot panic on a forged value.
+    pub const fn contains(self, class: u8) -> bool {
+        class < Self::CLASS_COUNT && (self.0 & (1 << class)) != 0
+    }
+
+    /// Returns the number of present classes.
+    pub const fn count(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Returns whether no class is present.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns the classes that are **absent**.
+    ///
+    /// This names absence, not a defect. It is what makes a lapse
+    /// explainable from one line: the reader sees which corroboration the
+    /// model was missing at the evaluating instant.
+    pub const fn missing(self) -> Self {
+        Self(Self::ALL.0 & !self.0)
+    }
+
+    /// Returns the stable label for one class, or `None` past the model.
+    pub const fn class_label(class: u8) -> Option<&'static str> {
+        match class {
+            0 => Some("local-configured-bind"),
+            1 => Some("authenticated-peer-observed-address"),
+            2 => Some("validated-path"),
+            3 => Some("peer-test-result"),
+            4 => Some("relay-firewalled-signal"),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ReachabilityClassMask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_empty() {
+            return formatter.write_str("none");
+        }
+        let mut first = true;
+        for class in 0..Self::CLASS_COUNT {
+            if !self.contains(class) {
+                continue;
+            }
+            if !first {
+                formatter.write_str(",")?;
+            }
+            first = false;
+            formatter.write_str(Self::class_label(class).unwrap_or("unknown"))?;
+        }
+        Ok(())
+    }
+}
+
 /// Privacy-safe publication input: the reachability snapshot.
 ///
 /// Publication consumes this copy, never mutable packet/session state.
@@ -316,6 +520,12 @@ pub struct ReachabilitySnapshot {
     pub state: ReachabilityState,
     /// Distinct supporting signal classes behind the state.
     pub corroboration: usize,
+    /// The set of supporting classes behind `corroboration`.
+    ///
+    /// `Corroboration` is this mask's count, so the two fields
+    /// can never disagree; the mask exists so a reader can name the class
+    /// that is present or lapsed instead of only how many there were.
+    pub supporting_classes: ReachabilityClassMask,
     /// Monotonic time the supporting evidence expires.
     pub expires_at: Duration,
     /// The most recently observed family, if any.
@@ -404,9 +614,11 @@ impl ReachabilityTracker {
             .back()
             .map(|entry| entry.signal.family())
             .unwrap_or(AddressFamily::Unknown);
+        let supporting_classes = self.supporting_class_mask();
         ReachabilitySnapshot {
             state: self.state,
-            corroboration: self.supporting_classes(),
+            corroboration: supporting_classes.count(),
+            supporting_classes,
             expires_at,
             family,
         }
@@ -472,11 +684,26 @@ impl ReachabilityTracker {
     }
 
     /// Counts distinct supporting signal classes for the latest family.
+    ///
+    /// The count is derived from the mask rather than computed
+    /// beside it, so the snapshot's `corroboration` and its
+    /// `supporting_classes` can never disagree. The signature is kept
+    /// because the boundary guards pin it.
     fn supporting_classes(&self) -> usize {
+        self.supporting_class_mask().count()
+    }
+
+    /// Builds the five-slot corroboration mask for the latest family.
+    ///
+    /// This is the one place the class set is computed. A signal counts
+    /// only for the latest family, only when it supports reachability, and
+    /// -- for the configured-bind class -- only under the explicit
+    /// configuration policy.
+    fn supporting_class_mask(&self) -> ReachabilityClassMask {
         let Some(latest) = self.signals.back().map(|entry| entry.signal.family()) else {
-            return 0;
+            return ReachabilityClassMask::EMPTY;
         };
-        let mut classes = [false; 5];
+        let mut classes = [false; ReachabilityClassMask::CLASS_COUNT as usize];
         for entry in &self.signals {
             if entry.signal.family() != latest || !entry.signal.supports_reachability() {
                 continue;
@@ -488,7 +715,7 @@ impl ReachabilityTracker {
             }
             classes[entry.signal.corroboration_class() as usize] = true;
         }
-        classes.iter().filter(|present| **present).count()
+        ReachabilityClassMask::from_classes(classes)
     }
 
     fn contradicting_classes(&self) -> usize {
@@ -505,26 +732,6 @@ impl ReachabilityTracker {
         classes.iter().filter(|present| **present).count()
     }
 
-    fn firewalled_classes(&self) -> usize {
-        let Some(latest) = self.signals.back().map(|entry| entry.signal.family()) else {
-            return 0;
-        };
-        let mut classes = [false; 5];
-        for entry in &self.signals {
-            if entry.signal.family() != latest {
-                continue;
-            }
-            if !matches!(
-                entry.signal,
-                ReachabilitySignal::RelayFirewalledSignal { .. }
-            ) {
-                continue;
-            }
-            classes[entry.signal.corroboration_class() as usize] = true;
-        }
-        classes.iter().filter(|present| **present).count()
-    }
-
     fn recompute(&mut self, now: Duration) {
         if self.signals.is_empty() {
             self.transition(ReachabilityState::Unknown, now);
@@ -532,14 +739,19 @@ impl ReachabilityTracker {
         }
         // Contradictory evidence keeps the router unconfirmed: it takes
         // precedence over corroboration until the contradiction expires.
-        if self.contradicting_classes() >= self.policy.min_corroboration {
-            let firewalled = self.firewalled_classes() >= self.policy.min_corroboration
-                || self.signals.iter().any(|entry| {
-                    matches!(
-                        entry.signal,
-                        ReachabilitySignal::RelayFirewalledSignal { .. }
-                    )
-                });
+        //
+        // The contradiction floor is **separate** from the
+        // corroboration floor. One distinct contradicting class is enough,
+        // which is the specification's own single-peer-test rule; the
+        // corroboration floor is untouched, so the positive claim is not
+        // weakened. A **firewalled verdict** puts the router in
+        // `Firewalled`; a contradiction that is not one puts it in
+        // `Unreachable`.
+        if self.contradicting_classes() >= self.policy.min_contradiction {
+            let firewalled = self
+                .signals
+                .iter()
+                .any(|entry| entry.signal.is_firewalled_verdict());
             self.transition(
                 if firewalled {
                     ReachabilityState::Firewalled
@@ -600,19 +812,32 @@ mod tests {
     }
 
     fn configured_tracker() -> ReachabilityTracker {
-        ReachabilityTracker::new(ReachabilityPolicy::new(2, DEFAULT_OBSERVATION_TTL, true))
-            .expect("policy")
+        ReachabilityTracker::new(ReachabilityPolicy::new(
+            2,
+            MIN_CONTRADICTION_FLOOR,
+            DEFAULT_OBSERVATION_TTL,
+            true,
+        ))
+        .expect("policy")
     }
 
     #[test]
     fn policy_rejects_single_observation_corroboration() {
         assert_eq!(
-            ReachabilityPolicy::new(1, DEFAULT_OBSERVATION_TTL, false).validate(),
+            ReachabilityPolicy::new(1, MIN_CONTRADICTION_FLOOR, DEFAULT_OBSERVATION_TTL, false)
+                .validate(),
             Err(ReachabilityPolicyError::CorroborationTooLow)
         );
         assert_eq!(
-            ReachabilityPolicy::new(0, DEFAULT_OBSERVATION_TTL, false).validate(),
+            ReachabilityPolicy::new(0, MIN_CONTRADICTION_FLOOR, DEFAULT_OBSERVATION_TTL, false)
+                .validate(),
             Err(ReachabilityPolicyError::CorroborationTooLow)
+        );
+        // A contradiction floor of zero would make every
+        // observation a contradiction, so it is refused.
+        assert_eq!(
+            ReachabilityPolicy::new(2, 0, DEFAULT_OBSERVATION_TTL, false).validate(),
+            Err(ReachabilityPolicyError::ContradictionTooLow)
         );
     }
 
@@ -726,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    fn contradictory_observation_keeps_state_unconfirmed() {
+    fn one_contradiction_is_enough_to_leave_unconfirmed() {
         let mut tracker = configured_tracker();
         let now = Duration::from_secs(400);
         tracker.record(
@@ -742,6 +967,12 @@ mod tests {
             now + Duration::from_secs(1),
         );
         assert_eq!(tracker.state(), ReachabilityState::CandidateReachable);
+        // The contradiction floor is separate from the
+        // corroboration floor, so one distinct contradicting class takes
+        // the router off `ObservedUnconfirmed`. A bare disagreement is not
+        // a firewalled verdict, so the router is `Unreachable` -- it never
+        // claims to be reachable, and it does not claim to be firewalled
+        // either.
         assert_eq!(
             tracker.record(
                 ReachabilitySignal::PeerTestResult {
@@ -750,7 +981,26 @@ mod tests {
                 },
                 now + Duration::from_secs(2),
             ),
-            ReachabilityState::ObservedUnconfirmed
+            ReachabilityState::Unreachable
+        );
+    }
+
+    #[test]
+    fn a_firewalled_verdict_alone_marks_the_router_firewalled() {
+        let mut tracker = tracker();
+        let now = Duration::from_secs(420);
+        // The specification's peer-test result table concludes
+        // FIREWALLED from one peer test, and so does the pinned
+        // reference. One firewalled verdict is therefore enough.
+        assert_eq!(
+            tracker.record(
+                ReachabilitySignal::PeerTestResult {
+                    family: AddressFamily::Ipv4,
+                    outcome: PeerTestOutcomeKind::FirewalledLikely,
+                },
+                now,
+            ),
+            ReachabilityState::Firewalled
         );
     }
 
@@ -899,5 +1149,174 @@ mod tests {
         assert_eq!(observation.origin, AddressOrigin::Configured);
         let debug = format!("{observation:?}");
         assert!(!debug.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn model_vocabulary_and_floors_are_pinned() {
+        // Guard: the mask observes the model, it does not change
+        // it. A sixth signal kind, a sixth class, or a different floor must
+        // fail here before it can reach a snapshot.
+        assert_eq!(MIN_CORROBORATION_FLOOR, 2);
+        assert_eq!(MIN_CONTRADICTION_FLOOR, 1);
+        assert_eq!(DEFAULT_OBSERVATION_TTL, Duration::from_secs(30 * 60));
+        assert_eq!(ReachabilityClassMask::CLASS_COUNT, 5);
+        assert_eq!(ReachabilityClassMask::ALL.bits(), 0b1_1111);
+        assert_eq!(ReachabilityClassMask::EMPTY.bits(), 0);
+
+        // Exhaustive by construction: adding a variant breaks this match
+        // (there is no wildcard arm) and fails the build.
+        let signals = [
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::AuthenticatedPeerObservedExternalAddress {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            ReachabilitySignal::RelayFirewalledSignal {
+                family: AddressFamily::Ipv4,
+            },
+        ];
+        for signal in signals {
+            let class = match signal {
+                ReachabilitySignal::LocalConfiguredBind { .. } => 0_u8,
+                ReachabilitySignal::AuthenticatedPeerObservedExternalAddress { .. } => 1,
+                ReachabilitySignal::ValidatedPath { .. } => 2,
+                ReachabilitySignal::PeerTestResult { .. } => 3,
+                ReachabilitySignal::RelayFirewalledSignal { .. } => 4,
+            };
+            assert_eq!(signal.corroboration_class(), class);
+            assert!(ReachabilityClassMask::class_label(class).is_some());
+            let seen = ReachabilityClassMask::from_classes({
+                let mut classes = [false; ReachabilityClassMask::CLASS_COUNT as usize];
+                classes[class as usize] = true;
+                classes
+            });
+            assert_eq!(seen.count(), 1);
+            assert!(seen.contains(class));
+            assert_eq!(seen.missing().count(), 4);
+        }
+        assert_eq!(ReachabilityClassMask::class_label(5), None);
+        assert!(!ReachabilityClassMask::ALL.contains(5));
+        assert_eq!(ReachabilityClassMask::EMPTY.to_string(), "none");
+    }
+
+    #[test]
+    fn snapshot_mask_is_the_count_and_names_the_set() {
+        let mut configured = configured_tracker();
+        let now = Duration::from_secs(1_000);
+        configured.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        configured.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        let snapshot = configured.snapshot(now + Duration::from_secs(1));
+        assert_eq!(snapshot.corroboration, snapshot.supporting_classes.count());
+        assert_eq!(snapshot.corroboration, 2);
+        assert!(snapshot.supporting_classes.contains(0));
+        assert!(snapshot.supporting_classes.contains(2));
+        assert!(!snapshot.supporting_classes.contains(1));
+        assert!(!snapshot.supporting_classes.contains(3));
+        assert!(
+            snapshot
+                .supporting_classes
+                .to_string()
+                .contains("validated-path")
+        );
+        assert!(
+            snapshot
+                .supporting_classes
+                .missing()
+                .to_string()
+                .contains("peer-test-result")
+        );
+
+        // An empty tracker yields the empty mask, never a fabricated class.
+        let empty = tracker();
+        let snapshot = empty.snapshot(now);
+        assert!(snapshot.supporting_classes.is_empty());
+        assert_eq!(snapshot.corroboration, 0);
+    }
+
+    #[test]
+    fn lapsed_path_class_is_named_by_the_snapshot() {
+        // 'S measured shape: the configured bind (class 0) and the
+        // peer test (class 3) are present, the validated path (class 2)
+        // lapsed, so the state sits exactly at the corroboration floor.
+        let mut tracker = configured_tracker();
+        let now = Duration::from_secs(2_000);
+        tracker.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tracker.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now + Duration::from_secs(1),
+        );
+        let snapshot = tracker.snapshot(now + Duration::from_secs(1));
+        assert_eq!(snapshot.state, ReachabilityState::CandidateReachable);
+        assert_eq!(snapshot.corroboration, 2);
+        assert_eq!(
+            snapshot.supporting_classes.to_string(),
+            "local-configured-bind,peer-test-result"
+        );
+        assert!(!snapshot.supporting_classes.contains(2));
+        assert!(snapshot.supporting_classes.missing().contains(2));
+    }
+
+    #[test]
+    fn equal_counts_with_different_sets_are_distinguishable() {
+        // Why the mask exists: two snapshots can carry the same count and
+        // still have opposite causes. The count alone cannot name a lapse.
+        let now = Duration::from_secs(3_000);
+        let mut path = configured_tracker();
+        path.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        path.record(
+            ReachabilitySignal::ValidatedPath {
+                family: AddressFamily::Ipv4,
+            },
+            now + Duration::from_secs(1),
+        );
+        let mut tested = configured_tracker();
+        tested.record(
+            ReachabilitySignal::LocalConfiguredBind {
+                family: AddressFamily::Ipv4,
+            },
+            now,
+        );
+        tested.record(
+            ReachabilitySignal::PeerTestResult {
+                family: AddressFamily::Ipv4,
+                outcome: PeerTestOutcomeKind::Confirmed,
+            },
+            now + Duration::from_secs(1),
+        );
+        let path = path.snapshot(now + Duration::from_secs(1));
+        let tested = tested.snapshot(now + Duration::from_secs(1));
+        assert_eq!(path.corroboration, tested.corroboration);
+        assert_ne!(path.supporting_classes, tested.supporting_classes);
     }
 }

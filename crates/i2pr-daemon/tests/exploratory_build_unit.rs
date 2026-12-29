@@ -1,4 +1,4 @@
-//! Plan 185 exploratory build coordinator local unit tests.
+//! Exploratory build coordinator local unit tests.
 //!
 //! Local tests for the bounded state-management surface of the
 //! coordinator: counter accounting, pending-table discipline,

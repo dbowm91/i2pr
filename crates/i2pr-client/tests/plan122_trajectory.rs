@@ -1,11 +1,11 @@
-//! Plan 122 deterministic end-to-end destination trajectory.
+//! Deterministic end-to-end destination trajectory.
 //!
-//! The integration test exercises the Plan 122 routing surface
+//! The integration test exercises the routing surface
 //! against two local destinations. The full A -> B -> A composition
-//! traverses every Phase A-§J seam but deliberately exercises
+//! traverses every composition seam but deliberately exercises
 //! only the deterministic local surface; no socket I/O is touched.
 //!
-//! Each phase helper covers one Plan 122 phase and the master
+//! Each phase helper covers one phase of the composition and the master
 //! trajectory composes them.
 
 use i2pr_client::{
@@ -213,7 +213,7 @@ fn plan_122_phase_f_outbound_composition_produces_delivery_plan() {
     let remote_hash = identity_b.id().as_netdb_key();
 
     let mut session = EciesSessionManager::new(EciesSessionConfig::balanced());
-    // Plan 127 §2: a fresh bound New Session bundles the LOCAL
+    // A fresh bound New Session bundles the LOCAL
     // destination's current signed LeaseSet2 so the receiver can bind
     // and route back; bundling the remote record would be rejected at
     // the receiver's type-4 key check.
@@ -221,7 +221,7 @@ fn plan_122_phase_f_outbound_composition_produces_delivery_plan() {
     let ls2_a = build_signed_lease_set2(&identity_a, &leases_a, published).expect("ls2 a");
     let request = OutboundRequest::new(6, 0, 0, b"hello", now_ms, Some(ls2_a)).expect("request");
 
-    // Plan 124: drive the full composition path and verify the
+    // Drive the full composition path and verify the
     // outbound delivery plan emits the encoded Garlic carrier through
     // the tunnel data plane.
     let plan = compose_outbound_delivery(

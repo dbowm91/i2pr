@@ -1,4 +1,4 @@
-//! SAM v3.1 connection state machine (Plan 137 §5, Plan 138 §3/§7/§8).
+//! SAM v3.1 connection state machine.
 //!
 //! Each accepted TCP socket progresses through a deterministic
 //! state machine:
@@ -11,8 +11,8 @@
 //!   -- SESSION CREATE --> SessionControl { session_id, destination_id }
 //!   -- PING --> UtilityReady (echo reply)
 //!   -- QUIT | STOP | EXIT --> Closed
-//!   -- STREAM CONNECT --> RequireStreamConnect (Plan 138)
-//!   -- STREAM ACCEPT --> RequireStreamAccept (Plan 138)
+//!   -- STREAM CONNECT --> RequireStreamConnect
+//!   -- STREAM ACCEPT --> RequireStreamAccept
 //!   -- STREAM FORWARD --> UtilityReady (daemon-owned registration)
 //!   -- NAMING LOOKUP --> UtilityReady (daemon-owned local lookup)
 //! SessionControl
@@ -21,8 +21,8 @@
 //!   -- DEST GENERATE --> SessionControl (reply only)
 //!   -- second SESSION CREATE --> SessionControl (DUPLICATED_ID /
 //!     DUPLICATED_DESTINATION / I2P_ERROR)
-//!   -- STREAM CONNECT --> RequireStreamConnect (Plan 138)
-//!   -- STREAM ACCEPT --> RequireStreamAccept (Plan 138)
+//!   -- STREAM CONNECT --> RequireStreamConnect
+//!   -- STREAM ACCEPT --> RequireStreamAccept
 //!   -- STREAM FORWARD --> SessionControl (daemon-owned registration)
 //!   -- NAMING LOOKUP --> SessionControl (daemon-owned local lookup)
 //! ```
@@ -109,7 +109,7 @@ pub enum DispatchOutcome {
         /// Validated `STREAM ACCEPT` request.
         request: Box<StreamAcceptRequest>,
     },
-    /// Plan 147: the runtime has finished the pre-raw STREAM STATUS
+    /// The runtime has finished the pre-raw STREAM STATUS
     /// exchange and is now handing the underlying TCP socket to the
     /// per-stream raw-mode driver. The connection state machine
     /// stops tracking line mode after this outcome; the TCP reader
@@ -196,10 +196,10 @@ pub enum CloseReason {
     ControlByte,
 }
 
-/// Deterministic per-connection state. Plan 138 will extend the
-/// `AttachReady` variant to model separate attachment sockets; Plan
-/// 137 leaves the variant unreachable from `AwaitHello`/`UtilityReady`
-/// to make the state-machine contract explicit.
+/// Deterministic per-connection state. A future attachment-socket
+/// surface will extend the `AttachReady` variant; for now the variant
+/// stays unreachable from `AwaitHello`/`UtilityReady` so the
+/// state-machine contract is explicit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ServerConnectionState {
     /// Waiting for the canonical HELLO VERSION 3.1 handshake.
@@ -857,8 +857,8 @@ pub struct StreamAcceptApplied {
     pub peer_destination: i2pr_client::streaming::manager::RemoteDestination,
     /// Optional public Destination Base64 text from the locally-owned
     /// peer bridge, when the inbound SYN came from another destination
-    /// the SAM service already manages. Plan 149 §9 requires the
-    /// non-silent ACCEPT path to write this line before raw bytes;
+    /// the SAM service already manages. The non-silent ACCEPT path
+    /// must write this line before raw bytes;
     /// the SAM service produces it from the peer's `Arc<DestinationIdentity>`,
     /// never from the inbound request or any test fixture.
     pub peer_destination_b64: Option<String>,
@@ -909,7 +909,7 @@ pub struct NamingLookupFailed {
     pub message: String,
 }
 
-/// Plan 147: encode the per-connection raw-mode handoff into the
+/// Encode the per-connection raw-mode handoff into the
 /// dispatch outcome.
 #[derive(Debug)]
 pub enum StreamRawTransition {
@@ -945,8 +945,8 @@ pub enum StreamRawTransition {
         /// Authenticated peer destination extracted from the inbound SYN.
         peer_destination: i2pr_client::streaming::manager::RemoteDestination,
         /// Optional public Destination Base64 text from the locally-owned
-        /// peer bridge. Plan 149 §9 writes this line before raw bytes
-        /// when `silent == false`.
+        /// peer bridge. The non-silent ACCEPT path writes this line
+        /// before raw bytes when `silent == false`.
         peer_destination_b64: Option<String>,
         /// `true` when `SILENT=true` was supplied on STREAM ACCEPT.
         silent: bool,
@@ -954,7 +954,7 @@ pub enum StreamRawTransition {
 }
 
 /// Convert the daemon's `STREAM CONNECT` follow-up outcome into the
-/// per-connection dispatch outcome. Plan 147 returns
+/// per-connection dispatch outcome. The runtime returns
 /// [`DispatchOutcome::StreamRawMode`] on success so the daemon
 /// transitions to raw byte mode after writing the `STREAM STATUS
 /// RESULT=OK` reply; the previous Stay-only behaviour is retained

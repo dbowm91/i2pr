@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed source guard for the Plan 407 Linux secured apphost backend."""
+"""Fail-closed source guard for the Linux secured apphost backend."""
 
 from __future__ import annotations
 

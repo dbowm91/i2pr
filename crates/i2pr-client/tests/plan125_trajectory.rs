@@ -1,20 +1,20 @@
-//! Plan 125 deterministic local Streaming corrective closure.
+//! Deterministic local Streaming corrective closure.
 //!
-//! Plan 125 owns the local-product closure of the Streaming core
-//! over the corrected Plan 122 destination-routing pipeline. The
+//! Owns the local-product closure of the Streaming core
+//! over the corrected destination-routing pipeline. The
 //! trajectories below exercise:
 //!
 //! - Phase A: RFC 1952 gzip client payload wire format.
 //! - Phase C/D: Real SYN / SYN-response lifecycle with stream id
 //!   ownership.
-//! - Phase F: SystemClock monotonicity (Plan 125 §1.4 defect fix).
+//! - Phase F: SystemClock monotonicity.
 //! - Phase G/H: Streaming-to-destination-routing adapter integration
-//!   over the Plan 122 outbound composition + DestinationDispatcher
+//!   over the outbound composition + DestinationDispatcher
 //!   inbound path.
 //!
 //! No sockets, no DNS, no real I2P reference. The trajectory uses the
 //! canonical `VirtualWire` for fast Streaming-only fault tests
-//! alongside a real Plan 122 path for the closure trajectory.
+//! alongside a real destination-routing path for the closure trajectory.
 
 #![allow(clippy::too_many_lines)]
 
@@ -218,7 +218,7 @@ fn plan125_established_pair_both_sides_reach_established() {
             0,
         )
         .expect("bob process SYN");
-    let bob_inbound = bob_mgr.accept(REMOTE_PORT).expect("bob accept");
+    let bob_inbound = bob_mgr.accept(REMOTE_PORT, 0).expect("bob accept");
     assert_eq!(bob_inbound.raw(), bob_inbound.raw());
 
     let bob_response = bob_mgr
@@ -315,7 +315,7 @@ fn plan125_data_packet_routing_finds_outbound_connection() {
             0,
         )
         .expect("bob process SYN");
-    let bob_inbound = bob_mgr.accept(REMOTE_PORT).expect("bob accept");
+    let bob_inbound = bob_mgr.accept(REMOTE_PORT, 0).expect("bob accept");
     let _ = bob_mgr
         .accept_inbound_syn(
             &bob_dest,

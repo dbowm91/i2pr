@@ -1,6 +1,6 @@
-//! Plan 176 Milestone 10 HTTP `.i2p` proxy executor.
+//! Milestone 10 HTTP `.i2p` proxy executor.
 //!
-//! The Plan 176 HTTP client proxy is the first M10 application
+//! The HTTP client proxy is the first M10 application
 //! profile that owns a bounded HTTP/1.1 parser. The runtime-neutral
 //! policy (parser bounds, hop-by-hop/privacy rewrite, target
 //! validation, error response generation) lives in
@@ -22,8 +22,8 @@
 //! ```
 //!
 //! The proxy is loopback-only, disabled by default, and uses the
-//! existing Plan 149 local destination product path plus the Plan
-//! 174 shared socket <-> Streaming pump. No new Garlic/I2NP/Streaming
+//! existing local destination product path plus the shared
+//! socket <-> Streaming pump. No new Garlic/I2NP/Streaming
 //! implementation is introduced.
 
 #![forbid(unsafe_code)]
@@ -197,7 +197,7 @@ fn resolve_target_for_service(
     })?;
     match manager.resolve_reference(&reference) {
         Ok(client) => Ok(client),
-        // Plan 214 — non-local references resolve through the
+        // Non-local references resolve through the
         // requesting runtime's installed router-backed remote
         // LeaseSet2 mirror (populated by the production
         // composition at provisioning). The failure already
@@ -286,7 +286,7 @@ async fn open_streaming(
             ));
         }
     };
-    // Plan 182: kick the delivery driver so the queued SYN is
+    // Kick the delivery driver so the queued SYN is
     // routed immediately instead of waiting for the fallback tick.
     manager.notify_outbound_signal(destination_id);
     wait_for_established(manager, destination_id, connection_id, timeout_ms)
@@ -368,7 +368,7 @@ fn terminate_streaming(
 
 /// Per-connection HTTP proxy entry. Reads HTTP/1.1 headers, parses
 /// the request, dispatches CONNECT or ordinary proxy, and runs the
-/// shared Plan 174 byte pump.
+/// shared byte pump.
 pub async fn run_http_connection(
     manager: Arc<ServiceTunnelManager>,
     runtime: Arc<ServiceRuntime>,
@@ -431,7 +431,7 @@ pub async fn run_http_connection(
     .await
 }
 
-/// Enforces listener proxy authentication (Plan 292): verifies
+/// Enforces listener proxy authentication: verifies
 /// `Proxy-Authorization: Basic` against the tunnel credentials.
 /// Answers 407 and closes on any failure (missing, malformed, or
 /// wrong credentials answer identically); returns true when the
@@ -462,7 +462,7 @@ async fn enforce_proxy_auth(
     false
 }
 
-/// Plan 342 — opens an outproxy route for one `CONNECT` request and pumps it.
+/// Opens an outproxy route for one `CONNECT` request and pumps it.
 ///
 /// The three things that make this not just `open_streaming` with a different
 /// destination:
@@ -572,7 +572,7 @@ async fn connect_via_outproxy(
     HttpConnectionOutcome::ConnectTunnelClosed
 }
 
-/// Plan 342: the port an `HTTP` request names when its `Host:` carries none.
+/// The port an `HTTP` request names when its `Host:` carries none.
 ///
 /// A `CONNECT` authority has no scheme, so it defaults to 80 rather than 443:
 /// the local client is explicitly asking for a tunnel to the port it named,
@@ -589,7 +589,7 @@ async fn handle_connect(
     head: HttpRequestHead,
     limits: HttpLimits,
 ) -> HttpConnectionOutcome {
-    // Plan 292: proxy authentication gates CONNECT before any
+    // Proxy authentication gates CONNECT before any
     // target parsing or streaming (also covers the strict-CONNECT
     // path, which adapts its options into this handler).
     if !enforce_proxy_auth(&mut stream, &head, options.proxy_auth.as_ref()).await {
@@ -636,7 +636,7 @@ async fn handle_connect(
         .await;
         return HttpConnectionOutcome::Forbidden;
     }
-    // Plan 342: classify before anything is opened. `.i2p` goes straight to
+    // Classify before anything is opened. `.i2p` goes straight to
     // the direct path below; a clearnet authority goes to the configured
     // outproxy; a clearnet authority with no outproxy is refused with a 502
     // and no socket is created.
@@ -802,7 +802,7 @@ async fn handle_proxy_request(
     initial_body: Vec<u8>,
     _limits: HttpLimits,
 ) -> HttpConnectionOutcome {
-    // Plan 292: proxy authentication gates plain-proxy requests the
+    // Proxy authentication gates plain-proxy requests the
     // same way it gates CONNECT.
     if !enforce_proxy_auth(&mut stream, &head, options.proxy_auth.as_ref()).await {
         return HttpConnectionOutcome::Unauthorized;
@@ -838,7 +838,7 @@ async fn handle_proxy_request(
             write_error_response(&mut stream, build_error_response(error.kind, error.reason)).await;
         return HttpConnectionOutcome::Forbidden;
     }
-    // Plan 342: the forward path classifies exactly as the CONNECT path does,
+    // The forward path classifies exactly as the CONNECT path does,
     // from the same function, so the guarantee cannot hold on one and not the
     // other.
     let outproxy_provider = manager.outproxy_provider(&runtime.spec_id);
@@ -973,7 +973,7 @@ async fn handle_proxy_request(
     HttpConnectionOutcome::RequestClosed
 }
 
-/// Plan 342 — forwards one ordinary proxy request through an outproxy.
+/// Forwards one ordinary proxy request through an outproxy.
 ///
 /// # Why this arm exists at all, and why it is not a copy of `handle_proxy_request`
 ///
@@ -1137,7 +1137,7 @@ pub async fn run_http_client_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,
@@ -1171,7 +1171,7 @@ pub async fn run_http_client_loop(
         let cancellation_for_task = cancellation.clone();
         let spec_id_for_log = runtime.spec_id.clone();
         tokio::spawn(async move {
-            // Plan 182: hold the aggregate slot for the connection
+            // Hold the aggregate slot for the connection
             // lifetime; the previous let-else binding released it
             // at spawn time so the ceiling never engaged.
             let _permit_for_task = permit_for_task;
@@ -1202,7 +1202,7 @@ pub async fn run_http_client_loop(
     Ok(())
 }
 
-/// Per-connection strict CONNECT entry for the Plan 290
+/// Per-connection strict CONNECT entry for the
 /// `connect-client` profile. Reads HTTP/1.1 headers, parses the
 /// request, rejects any non-`CONNECT` method with a bounded `405`
 /// before any I2P work starts, and otherwise runs the exact
@@ -1270,13 +1270,13 @@ pub async fn run_connect_only_connection(
         // CONNECT-only has its own HTTPS port policy and does not use
         // Proposal 170's HTTP-client internal-SSL toggle.
         allow_internal_ssl: true,
-        // Plan 292: the strict-CONNECT executor enforces the same
+        // The strict-CONNECT executor enforces the same
         // credentials as the shared CONNECT handler.
         proxy_auth: options.proxy_auth.clone(),
-        // Plan 342: the strict-CONNECT executor is one of the request
+        // The strict-CONNECT executor is one of the request
         // paths that reaches the outproxy provider, so the route policy
         // rides along. Route policy only; the credential stays in the
-        // Plan 341 owner.
+        // Owner.
         outproxy: options.outproxy.clone(),
     };
     handle_connect(
@@ -1318,7 +1318,7 @@ pub async fn run_connect_client_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,

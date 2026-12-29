@@ -669,7 +669,7 @@ impl NetworkScheduler {
         Self::with_budget(clock, config, budget)
     }
 
-    /// Creates a scheduler using an existing Plan 022 resource budget.
+    /// Creates a scheduler using an existing resource budget.
     pub fn with_budget(
         clock: ManualClock,
         config: SchedulerConfig,

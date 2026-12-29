@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan 365 — CI workflow validity guard.
+"""CI workflow validity guard.
 
 The routine floor ran `cargo`, shell guards, and Python guards, and every one of
 them passed while `.github/workflows/ci.yml` did not parse as YAML at all. An

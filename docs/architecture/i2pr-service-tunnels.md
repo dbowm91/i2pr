@@ -497,9 +497,11 @@ input into an error that reaches logs and control replies. `From<OutproxyError> 
 ServiceTunnelError` maps `ExceedsCeiling` to `ExceedsCeiling` and everything else to
 `ContradictoryOptions` with the reason and an empty id.
 
-**Reachability, stated precisely.** The provider is **not reachable from any request
-path**. No Proposal 170 option sets an outproxy and no HTTP or SOCKS handler consults
-the provider, so this code is exercised only by its own tests. See
+**Reachability, stated precisely.** The provider is reachable through the Proposal 170
+option surface and all four request paths: `open_client_route` is called from the HTTP
+and SOCKS5 handlers, and `check-outproxy-request-path.sh` pins that no request path
+holds a direct clearnet branch. The evidence is loopback-only, and outproxy
+participation is not advertised or claimed. See
 [Status and plan authority](#status-and-plan-authority).
 
 ### `idle.rs` — pure idle-sweep decision
@@ -679,12 +681,14 @@ None of these are silently bridged; each is a deliberate boundary:
   enforced (see [`outproxy.rs`](#outproxyrs--outproxy-provider-policy-and-route-owner-plan-342343)):
   outproxy endpoints are structurally I2P destinations, a clearnet target with no
   provider is a typed refusal, and rules 9–11 statically forbid a direct-clearnet
-  capability in either outproxy file. But **no Proposal 170 option sets an outproxy and
-  no request path consults the provider**, so there is no reachable outproxy and no
-  egress — the code is reachable only from its own tests. The flat claim "no clearnet
-  outproxy" is therefore imprecise in one direction (the policy exists) and the claim
-  "outproxy supported" would be wrong in the other (nothing can reach it). Plan 327
-  remains blocked and Plan 342 remains registered;
+  capability in either outproxy file. The option surface and all four request paths are
+  wired: `open_client_route` is called from the HTTP and SOCKS5 handlers, and
+  `check-outproxy-request-path.sh` pins that no request path holds a direct clearnet
+  branch. The flat claim "no clearnet outproxy" is therefore imprecise in one direction
+  (the policy exists) and the claim "outproxy supported" would be wrong in the other
+  (the evidence is loopback-only, and outproxy participation is not advertised). Plan 327
+  remains blocked on live-failover and restart evidence, and Plan 342 is a scoped pass
+  rather than a Plan-327 closure;
 - no SOCKS UDP ASSOCIATE or BIND;
 - no SOCKS4 IPv4 relay, and no SOCKS *auth method* negotiation;
 - no transparent proxying (client listeners are loopback-only by construction);
@@ -1041,13 +1045,15 @@ The precise state, per closure records:
 
 **What Plan 343's token means, read carefully.** The **policy** and the **route owner**
 landed — the runtime-neutral policy in this crate and the daemon's
-`outproxy_route.rs` — together with boundary rules 9–11. What did **not** land is a
-**reachable request path**: no Proposal 170 option sets an outproxy, and no HTTP or
-SOCKS handler consults the provider, so the code is exercised only by its own tests.
-This is provider infrastructure, not a capability claim. `specs/support.toml` and every
-advertisement surface are untouched, and outproxy participation is not advertised and
-not claimed. Plan 342 remains **registered** for the option surface, the request-path
-integration, and the loopback outproxy wire lane.
+`outproxy_route.rs` — together with boundary rules 9–11. The option surface and all four
+request paths are wired: `open_client_route` is called from the HTTP and SOCKS5 handlers,
+and `check-outproxy-request-path.sh` pins that no request path holds a direct clearnet
+branch. The evidence is loopback-only, so this is provider infrastructure, not a
+capability claim. `specs/support.toml` and every advertisement surface are untouched, and
+outproxy participation is not advertised and not claimed. Plan 342 is a **scoped pass**
+for the option surface, the request-path integration, and the loopback outproxy wire
+lane; it does not close Plan 327, which remains blocked on live-failover and restart
+evidence.
 
 **Plan 327 is still blocked, and its status token is deliberately unchanged.** It carries
 two dated 2026-10-05 corrections. The first removed one of its two blockers: Plan 341
@@ -1145,7 +1151,9 @@ enforced statically by `scripts/check-encrypted-service-consumer-caller.sh`.
   proxy secret owner that `src/outbound_secret.rs` models; closed with no routing and no
   outproxy claim
 - `plans/closure/i2pcontrol-proposal-170/343-status.md` — the outproxy provider policy
-  and route owner; closed with **no reachable request path** (Plan 342 remains registered)
+  and route owner; closed before the request path landed. Plan 342 later wired the option
+  surface and all four request paths as a scoped pass; Plan 327 remains blocked on
+  live-failover and restart evidence.
 - `plans/closure/i2pcontrol-proposal-170/327-status.md` — still **blocked**, with two
   dated 2026-10-05 corrections (one blocker removed by Plan 341; the provider gap
   remaining) and an unchanged status token

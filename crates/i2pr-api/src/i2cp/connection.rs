@@ -1,4 +1,4 @@
-//! Runtime-neutral I2CP connection state machine (Plan 165 §2).
+//! Runtime-neutral I2CP connection state machine.
 //!
 //! The machine exposes a finite, deterministic set of legal transitions:
 //!
@@ -19,7 +19,7 @@
 //! rejected with typed errors.
 //!
 //! The state machine owns no sockets, timers, Tokio tasks, or session
-//! secret material. The Plan 167 daemon projects typed actions out of
+//! secret material. The daemon projects typed actions out of
 //! the state machine into the [`crate::i2cp`] message codecs.
 
 use crate::i2cp::error::I2cpError;
@@ -106,7 +106,7 @@ impl ConnectionState {
     }
 }
 
-/// One connection state machine, runtime-neutral. The Plan 167 daemon
+/// One connection state machine, runtime-neutral. The daemon
 /// owns one machine per accepted TCP socket and feeds bytes into it.
 #[derive(Debug)]
 pub struct ConnectionStateMachine {
@@ -354,7 +354,7 @@ fn validate_version(raw: &str) -> Result<String, I2cpError> {
             reason: "version string outside [1, MAX_VERSION_STRING_BYTES) bytes",
         });
     }
-    // I2CP version negotiation (Plan 170 §5): accept any well-formed
+    // I2CP version negotiation: accept any well-formed
     // `0.x.y` client version and answer with the M9 advertised
     // version in SetDate. Unmodified Java I2P 2.13.0 sends `0.9.70`
     // and go-i2cp sends `0.9.67`; both must complete the handshake

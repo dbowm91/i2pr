@@ -1,4 +1,4 @@
-//! Plan 169 real-loopback I2CP final-acceptance suite.
+//! Real-loopback I2CP final-acceptance suite.
 //!
 //! This is the canonical self-composed trajectory for the M9 I2CP
 //! product. Every test binds the I2CP listener to `127.0.0.1:0`
@@ -8,14 +8,14 @@
 //! cause positive behavior. Sanitized read-only counters are
 //! allowed for boundedness/baseline assertions.
 //!
-//! The suite covers the Plan 169 §4 trajectory:
+//! The suite covers the §4 trajectory:
 //!
 //! 1. start the daemon/listener using public test composition;
 //! 2. connect two raw I2CP clients over real localhost TCP;
 //! 3. each performs protocol byte + GetDate/SetDate;
 //! 4. each creates a separately signed client-owned destination;
 //! 5. each receives real lease requests from its destination tunnel
-//!    pool (Plan 166 `take_client_refresh_request`, exercised via
+//!    pool (`take_client_refresh_request`, exercised via
 //!    the bounded infrastructure while the daemon test profile has
 //!    no real inbound pool, the daemon still publishes the request
 //!    shape via `RequestVariableLeaseSet` once we drive it);
@@ -245,7 +245,7 @@ async fn write_create_session(
         SessionStatusCode::Created as u8,
         "expected Created, got {status}"
     );
-    // Plan 170 §5: the daemon emits a follow-up RequestVariableLeaseSet
+    // The daemon emits a follow-up RequestVariableLeaseSet
     // immediately after SessionStatus(Created) so unmodified Java I2P
     // clients do not block waiting for tunnels. Drain that frame so
     // the rest of the trajectory reads inbound frames only.
@@ -392,13 +392,13 @@ async fn read_message_payload(stream: &mut TcpStream) -> (SessionId, Vec<u8>) {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_canonical_self_composed_trajectory() {
-    // The Plan 169 §4 canonical self-composed trajectory:
+    // The canonical self-composed trajectory:
     //
     // 1. start the daemon/listener using public test composition;
     // 2. connect two raw I2CP clients over real localhost TCP;
     // 3. each performs protocol byte + GetDate/SetDate;
     // 4. each creates a separately signed client-owned destination;
-    // 5. each receives a usable session (Plan 166 client-owned runtime
+    // 5. each receives a usable session (the client-owned runtime
     //    is registered; inbound tunnels are intentionally absent in
     //    the M9 test profile, so the destination is registered but
     //    not publishable — `send_message` still works because the
@@ -407,7 +407,7 @@ async fn plan169_canonical_self_composed_trajectory() {
     // 6. (LeaseSet2 install would happen here in production; the M9
     //    test profile skips the lease-install step because we have
     //    no real inbound tunnels. Sending still works through the
-    //    Plan 168 loopback shortcut.)
+    //    Loopback shortcut.)
     // 7. both sessions become usable for outbound traffic;
     // 8. A sends small and near-limit payloads to B;
     // 9. B verifies bytes/metadata then replies small and
@@ -533,7 +533,7 @@ async fn plan169_canonical_self_composed_trajectory() {
 
     // (11) Reconfigure one mutable tunnel policy. The replacement
     // SessionConfig carries a `inbound.backupQuantity = 2` change
-    // which the Plan 165 disposition table classifies as
+    // which the disposition table classifies as
     // `MutableImmediate`. The transaction commits atomically and
     // returns `SessionStatusCode::Updated`.
     let new_body = build_session_config_body_with_options(
@@ -643,7 +643,7 @@ async fn plan169_canonical_self_composed_trajectory() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_repeated_lifecycle_soak() {
-    // Plan 169 §7: a deterministic bounded repeat test that
+    // A deterministic bounded repeat test that
     // creates/destroys sessions enough times to prove the registry,
     // task, secret, and status counters do not retain resources.
     // We loop eight cycles; each cycle is two clients, both with
@@ -702,7 +702,7 @@ async fn plan169_repeated_lifecycle_soak() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_close_one_session_keeps_sibling_usable() {
-    // Plan 169 §3: closing one session must not disturb its sibling.
+    // Closing one session must not disturb its sibling.
     // The sibling must remain usable for the entire I2CP data plane
     // after the targeted teardown.
     let (state, address, scope, parent) = start_listener(i2cp_config()).await;
@@ -755,8 +755,8 @@ async fn plan169_close_one_session_keeps_sibling_usable() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_resource_ceiling_constants_are_pinned() {
-    // Plan 169 §6: the per-session resource ceilings must be a
-    // documented bounded `const` set. The Plan 168 helpers expose
+    // The per-session resource ceilings must be a
+    // documented bounded `const` set. The helpers expose
     // them through named functions; this test pins their values so
     // future code cannot weaken them without rewriting the test.
     const {
@@ -771,7 +771,7 @@ async fn plan169_resource_ceiling_constants_are_pinned() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn plan169_send_flags_no_bundle_is_accepted_for_reconfigure_unchanged_session() {
-    // Plan 169 §3: a session that has been reconfigured with only
+    // A session that has been reconfigured with only
     // `MutableImmediate` changes remains usable for outbound
     // traffic with the documented `NO_BUNDLE` flag bit.
     let (state, address, scope, parent) = start_listener(i2cp_config()).await;

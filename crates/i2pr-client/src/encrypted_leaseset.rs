@@ -1,4 +1,4 @@
-//! Plan 332: the client half of encrypted LeaseSet2 — building and signing a
+//! The client half of encrypted LeaseSet2 — building and signing a
 //! no-client-authorization type-5 record, and resolving a blinded base-32
 //! address into a decrypted inner LeaseSet2.
 //!
@@ -276,7 +276,7 @@ impl<'a> EncryptedLeaseSet2Publisher<'a> {
             outer_ciphertext,
             vec![0_u8; 64],
         )?;
-        // Plan 346 / ADR 0032: the outer type-11 signature is always produced under
+        // ADR 0032: the outer type-11 signature is always produced under
         // the deployed Java/i2pd ELS2 transcript, through the bounded ELS2 profile
         // owner. A publisher never selects its own transcript.
         let signature = sign_type11_deployed(
@@ -462,7 +462,7 @@ impl EncryptedLeaseSet2Resolver {
     ///   secret's purpose, and it is a discovery control;
     /// - a party that already holds the record bytes and the b33 address **can
     ///   decrypt them**, because the credentials are public-key derivations.
-    ///   Per-client authorization (Plan 333) is what raises that bar.
+    ///   Per-client authorization is what raises that bar.
     ///
     /// A floodfill, meanwhile, holds the record but never learns the unblinded
     /// public key, so it cannot derive the subcredential at all.
@@ -497,7 +497,7 @@ impl EncryptedLeaseSet2Resolver {
         // would: it is validated, not merely parsed. Feeding a decrypted record
         // into the destination path without validation would let whoever wrote
         // the ciphertext choose the routing keys.
-        // Plan 381: admit BLINDED_ON_PUBLICATION here. The inner of a
+        // Admit BLINDED_ON_PUBLICATION here. The inner of a
         // validated envelope carries it routinely (the destination
         // genuinely publishes blinded — verified against stock i2pd
         // 2.61.0, whose consumer imposes no such restriction), and the
@@ -563,7 +563,7 @@ pub fn owner_scalar_from_seed(seed: &[u8; 32]) -> Red25519PrivateScalar {
 /// The MetaLeaseSet inner store type, re-exported for callers that publish one.
 pub const ELS2_INNER_META_STORE_TYPE: u8 = INNER_META_LEASE_SET2_STORE_TYPE;
 
-// --- Plan 333: per-client authorization ------------------------------------------------------
+// --- Per-client authorization ------------------------------------------------------
 
 use i2pr_crypto::X25519PrivateKey;
 use i2pr_netdb::{
@@ -650,7 +650,7 @@ impl<'a> EncryptedLeaseSet2Publisher<'a> {
             outer_ciphertext,
             vec![0_u8; 64],
         )?;
-        // Plan 346 / ADR 0032: the outer type-11 signature is always produced under
+        // ADR 0032: the outer type-11 signature is always produced under
         // the deployed Java/i2pd ELS2 transcript, through the bounded ELS2 profile
         // owner. A publisher never selects its own transcript.
         let signature = sign_type11_deployed(
@@ -741,7 +741,7 @@ impl EncryptedLeaseSet2Resolver {
         }
         let inner = decrypted.into_lease_set2(MAX_COMMON_STRUCTURE_SIZE)?;
         let destination_hash = inner.key_hash()?;
-        // Plan 381: same BLINDED_ON_PUBLICATION opt-in as `resolve`
+        // Same BLINDED_ON_PUBLICATION opt-in as `resolve`
         // above — the inner of a validated envelope carries the flag
         // routinely on the deployed network.
         i2pr_netdb::ValidatedLeaseSet2::from_lease_set2(

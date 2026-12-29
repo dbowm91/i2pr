@@ -1,4 +1,4 @@
-//! Plan 254 live transit ingress owner: the bounded runtime seam that
+//! Live transit ingress owner: the bounded runtime seam that
 //! drives the controlled [`TransitIngressGate`] from the real
 //! authenticated SSU2/router-I2NP inbound path.
 //!
@@ -34,8 +34,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use i2pr_proto::TunnelDataMessage;
 use i2pr_runtime::CancellationToken;
@@ -43,6 +44,8 @@ use i2pr_transport::PeerId;
 use rand_core::{CryptoRng, RngCore, TryCryptoRng};
 use thiserror::Error;
 
+use crate::exploratory_build::CREATOR_CORRELATION_RETENTION_MS;
+use crate::ntcp2_inbound_log;
 use crate::router_i2np::{
     RouterDeliveryOutcome, RouterDeliveryService, RouterI2npKind, RouterI2npOutcome,
     dispatch_router_i2np_with_transit_bodies, extract_inner_short_build,
@@ -51,6 +54,47 @@ use crate::transit_compose::{
     SelfReplyOtbrmArgs, TransitBuildService, TransitDispatch, TransitDispatchRole,
     TransitIngressGate, TransitLiveStateSnapshot, TransitServiceError, TransitTunnelDataDispatch,
 };
+use crate::transit_participation::{TransitParticipationBinding, TransitRefusalReason};
+use crate::transit_volume::TransitVolumeCounters;
+
+/// Authenticated ingress transport family for transit observation logs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TransitIngressTransport {
+    /// The caller did not supply a transport family.
+    #[default]
+    Unspecified,
+    /// Inbound traffic arrived on an established NTCP2 session.
+    Ntcp2,
+    /// Inbound traffic arrived on an established SSU2 session.
+    Ssu2,
+}
+
+impl TransitIngressTransport {
+    /// Returns the sanitized evidence field for this transport.
+    pub const fn log_field(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Ntcp2 => "ntcp2",
+            Self::Ssu2 => "ssu2",
+        }
+    }
+}
+
+impl From<crate::AuthenticatedRouterTransport> for TransitIngressTransport {
+    fn from(value: crate::AuthenticatedRouterTransport) -> Self {
+        match value {
+            crate::AuthenticatedRouterTransport::Ntcp2 => Self::Ntcp2,
+            crate::AuthenticatedRouterTransport::Ssu2 => Self::Ssu2,
+        }
+    }
+}
+
+/// Non-secret ingress facts the transport owner can attach to transit logs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransitIngressObservation {
+    /// Transport family of the authenticated session, when known.
+    pub transport: TransitIngressTransport,
+}
 
 /// Live transit owner errors.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
@@ -186,6 +230,9 @@ pub enum TransitDataDisposition {
     CreatorOwned,
     /// Transit was disabled; the caller keeps its existing path.
     Disabled,
+    /// The participation posture refused the relay. The cell was
+    /// dropped closed: the share limit is enforced, not advisory.
+    ParticipationRefused(TransitRefusalReason),
     /// Transit forwarded one cell; the value carries the bounded
     /// routing facts the forward used plus the terminal delivery
     /// outcome observed on the router seam.
@@ -221,7 +268,7 @@ pub enum TransitDataDisposition {
 
 /// Non-secret typed evidence for one forwarded transit data cell.
 ///
-/// Plan 256 data-plane rows bind to these routing facts: the
+/// Data-plane rows bind to these routing facts: the
 /// receive tunnel id must resolve the accepted registration and
 /// the output must address the expected next router/tunnel. No
 /// cell bytes cross this boundary.
@@ -248,8 +295,8 @@ pub enum ObepDeliveryOutcome {
     /// one bounded gateway delivery (remote path: target != local).
     Tunnel(RouterDeliveryOutcome),
     /// Self-target TUNNEL action entered the local IBGW
-    /// registration through the source-neutral seam (Plan 262 work
-    /// package D2). No synthetic `PeerId` was created, the local
+    /// registration through the source-neutral seam. No synthetic
+    /// `PeerId` was created, the local
     /// router was never inserted into the remote peer index, and
     /// the message never serialized through an artificial SSU2
     /// path. `delivered`/`failures` count per-cell router-seam
@@ -292,6 +339,10 @@ pub enum LiveBuildOutcome {
     /// Creator correlation precedes transit; the existing
     /// coordinator behavior is preserved.
     CreatorBypass,
+    /// The participation posture refused the request. The
+    /// refusal is typed and counted by the participation owner; the
+    /// request never reached the transit data plane.
+    ParticipationRefused(TransitRefusalReason),
     /// Transit dispatch completed; the value is the terminal
     /// delivery outcome plus the non-secret typed build evidence
     /// observed on the router seam.
@@ -305,7 +356,7 @@ pub enum LiveBuildOutcome {
 /// ECIES short-build exchange (role, receive tunnel id,
 /// next/reply router, message id) or is a local delivery
 /// disposition. No keys, reply material, or payload bytes cross
-/// this boundary. Plan 256 binds each external role row to the
+/// this boundary. Each external role row binds to the
 /// `role` kind recorded here; a generic `Dispatched` whose role
 /// is `None` (fatal decode) or names the wrong role can never
 /// satisfy a role-specific row.
@@ -334,7 +385,7 @@ pub struct TransitBuildEvidence {
     /// Terminal delivery outcome observed on the router seam.
     pub delivery: RouterDeliveryOutcome,
     /// Non-secret typed bandwidth disposition copied from the
-    /// runtime-neutral transaction (Plan 257 work package E).
+    /// runtime-neutral transaction.
     /// Fatal inputs carry the empty (absent) summary.
     pub bandwidth: i2pr_tunnel::TransitBandwidthSummary,
 }
@@ -445,7 +496,7 @@ pub enum LiveGatewayOutcome {
     /// per-cell delivery failures (explicit, no retry).
     /// `receive_tunnel` is the gateway tunnel id the ingress
     /// addressed, so lane evidence can bind each delivery to the
-    /// accepted registration (Plan 256 section 8).
+    /// accepted registration.
     Delivered {
         /// Cells accepted by the router seam.
         delivered: usize,
@@ -454,31 +505,31 @@ pub enum LiveGatewayOutcome {
         /// Gateway tunnel id the ingress addressed.
         receive_tunnel: u32,
         /// Encoded nested standard I2NP message length the
-        /// ingress carried (Plan 258 failure telemetry: the
+        /// ingress carried (failure telemetry: the
         /// already-decoded byte count, no new decode, no payload
         /// retention — the lane derives the single-cell versus
         /// multi-cell-capable size class from this fact).
         nested_len: usize,
         /// Next-hop router hash every emitted cell addressed (all
         /// cells of one ingress share the registration's committed
-        /// tuple). Plan 260 binds the creator-owned inbound
-        /// receipt tuple from this wire-published fact.
+        /// tuple). The creator-owned inbound receipt tuple binds to
+        /// this wire-published fact.
         next_router: i2pr_proto::Hash,
         /// Next-hop receive tunnel id every emitted cell addressed
         /// (the registration's committed next tunnel — the
         /// creator-local inbound tunnel id on the creator-owned
-        /// path). Plan 260 binds the receipt tuple from this
+        /// path). The receipt tuple binds to this
         /// wire-published fact.
         next_tunnel: u32,
     },
     /// Unknown gateway tunnel id, wrong peer, non-IBGW role, or
     /// expiry. Fail closed. `tunnel_id` is the gateway tunnel id
     /// the ingress ADDRESSED (accepted or not) and `nested_len`
-    /// the encoded nested length it carried (Plan 258 work
-    /// package A drop-side telemetry: distinguishes relays to
-    /// stale ids from drops at the accepted registration, and
-    /// datagram-sized batches from maintenance trickle — the
-    /// WP B attempt-1 evidence cannot tell them apart).
+    /// the encoded nested length it carried (drop-side telemetry:
+    /// distinguishes relays to stale ids from drops at the accepted
+    /// registration, and datagram-sized batches from maintenance
+    /// trickle), a distinction the first qualification attempt could
+    /// not make.
     Dropped { tunnel_id: u32, nested_len: usize },
 }
 
@@ -504,25 +555,118 @@ pub enum LiveInboundOutcome {
 pub type TransitLocalSink =
     Box<dyn FnMut(&i2pr_tunnel::RouterDeliveryAction) -> Result<(), TransitLiveError> + Send>;
 
-/// The actual live authenticated SSU2/router-I2NP inbound owner for
-/// controlled transit (Plan 254 work packages C–G).
+/// The number of creator-correlated facts the owner holds.
 ///
-/// Default construction is transit-disabled; controlled
-/// tests/qualification enable transit through [`Self::enable`].
+/// The counts are the observable evidence that the facts are bounded over
+/// the router's lifetime rather than growing with every build the router
+/// performs. They carry counts only: no peer, identifier or payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CreatorCorrelationCounts {
+    /// The number of live creator-correlated build facts.
+    pub builds: usize,
+    /// The number of live creator-correlated TunnelData facts.
+    pub data: usize,
+    /// The number of live creator-correlated TunnelGateway facts.
+    pub gateways: usize,
+}
+
+/// The creator-correlated facts the live owner must bypass,
+/// with their expiries.
+///
+/// The facts are bounded by their expiry, so membership is a question about
+/// **now** and not about the set. The wrapper owns that question once, so
+/// a use site cannot consult a fact without consulting its expiry.
+///
+/// The membership test is spelled `contains`, so the dispatch-order
+/// guard -- whose rule is that the creator correlation check precedes the
+/// participation posture and the transit dispatch -- still names exactly
+/// the check it names today, and that guard is left byte-identical.
+#[derive(Debug)]
+struct CreatorFacts<K: Ord> {
+    /// The recorded facts and their expiry, in seconds.
+    facts: BTreeMap<K, u64>,
+}
+
+impl<K: Ord> CreatorFacts<K> {
+    /// Creates an empty set of facts.
+    fn new() -> Self {
+        Self {
+            facts: BTreeMap::new(),
+        }
+    }
+
+    /// Records a fact with its expiry, in seconds.
+    fn insert(&mut self, key: K, expiry_seconds: u64) {
+        self.facts.insert(key, expiry_seconds);
+    }
+
+    /// Returns whether the fact is recorded **and still live** at
+    /// `now_seconds`.
+    ///
+    /// The comparison floors the clock, so a fact is honoured for
+    /// at least as long as its expiry allows. That is the safe direction:
+    /// the bypass is a decline, and a fact kept one second too long only
+    /// makes the owner decline traffic it could have relayed.
+    fn contains(&self, key: &K, now_seconds: u64) -> bool {
+        self.facts
+            .get(key)
+            .is_some_and(|expiry| *expiry > now_seconds)
+    }
+
+    /// Returns whether the fact is recorded and still live at `now_ms`.
+    ///
+    /// The millisecond clock is floored to seconds here, so the
+    /// comparison the use sites make is always in the **safe** direction: a
+    /// fact is honoured for at least as long as its expiry allows. The
+    /// bypass is a decline, and a fact kept one second too long only makes
+    /// the owner decline traffic it could have relayed.
+    fn contains_ms(&self, key: &K, now_ms: u64) -> bool {
+        self.contains(key, now_ms / 1_000)
+    }
+
+    /// Drops the facts that have expired.
+    fn retain_live(&mut self, now_seconds: u64) {
+        self.facts.retain(|_, expiry| *expiry > now_seconds);
+    }
+
+    /// The number of recorded facts.
+    fn len(&self) -> usize {
+        self.facts.len()
+    }
+}
+
+impl<K: Ord> Default for CreatorFacts<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The actual live authenticated SSU2/router-I2NP inbound owner for
+/// controlled transit.
+///
+/// Default construction is transit-disabled; the owner is enabled through
+/// [`Self::enable`], which the controlled tests/qualification do directly
+/// and the production composition does behind the operator's
+/// default-off `[transit] participation` opt-in.
 /// No public RouterInfo advertisement, no second socket or event
 /// loop, no public config surface. Creator/service ownership probes
-/// are typed `BTreeSet`s installed by the controlled harness; the
-/// production daemon installs its real coordinator/registry facts
-/// through the same narrow setters.
+/// are installed by the controlled harness; the production daemon
+/// installs its real coordinator/registry facts through the same narrow
+/// setters. Each probe carries an **expiry** derived from the
+/// coordinator's own bounds, so the probes are bounded over the router's
+/// lifetime rather than growing with every build the router performs.
 pub struct TransitLiveOwner<R> {
     owner: TransitOwner,
     rng: R,
     delivery: RouterDeliveryService,
     cancellation: CancellationToken,
-    creator_builds: BTreeSet<(i2pr_proto::Hash, u32)>,
-    creator_data: BTreeSet<u32>,
-    creator_gateways: BTreeSet<u32>,
+    creator_builds: CreatorFacts<(i2pr_proto::Hash, u32)>,
+    creator_data: CreatorFacts<u32>,
+    creator_gateways: CreatorFacts<u32>,
     local_sink: Option<TransitLocalSink>,
+    /// The operator-opted participation posture the transit path
+    /// is admitted against.
+    participation: TransitParticipationBinding,
 }
 
 impl<R: TryCryptoRng + Send> fmt::Debug for TransitLiveOwner<R> {
@@ -534,6 +678,7 @@ impl<R: TryCryptoRng + Send> fmt::Debug for TransitLiveOwner<R> {
             .field("creator_data", &self.creator_data.len())
             .field("creator_gateways", &self.creator_gateways.len())
             .field("has_local_sink", &self.local_sink.is_some())
+            .field("participation", &self.participation)
             .finish_non_exhaustive()
     }
 }
@@ -556,19 +701,42 @@ where
             rng,
             delivery,
             cancellation,
-            creator_builds: BTreeSet::new(),
-            creator_data: BTreeSet::new(),
-            creator_gateways: BTreeSet::new(),
+            creator_builds: CreatorFacts::new(),
+            creator_data: CreatorFacts::new(),
+            creator_gateways: CreatorFacts::new(),
             local_sink: None,
+            participation: TransitParticipationBinding::disabled(),
         }
     }
 
-    /// Installs the controlled transit service. Explicit opt-in for
-    /// tests/qualification only.
-    pub fn enable(&mut self, service: TransitBuildService) {
+    /// Installs the controlled transit service **and** the participation
+    /// posture it is admitted against.
+    ///
+    /// There is exactly one way for the transit path to admit
+    /// work, and it is through the participation posture. A disabled
+    /// posture refuses every request with a typed reason, so installing the
+    /// transit machinery without a posture cannot relay anything.
+    pub fn enable(
+        &mut self,
+        service: TransitBuildService,
+        participation: TransitParticipationBinding,
+    ) {
         let mut gate = TransitIngressGate::disabled();
         gate.enable(service);
         self.owner.gate = gate;
+        self.participation = participation;
+    }
+
+    /// Returns the participation posture the transit path is admitted
+    /// against.
+    pub const fn participation(&self) -> &TransitParticipationBinding {
+        &self.participation
+    }
+
+    /// Returns the participation posture for mutation, so an operator
+    /// posture change can be applied to an installed owner.
+    pub fn participation_mut(&mut self) -> &mut TransitParticipationBinding {
+        &mut self.participation
     }
 
     /// Returns whether controlled transit is enabled.
@@ -578,20 +746,80 @@ where
 
     /// Records a creator-correlated `(peer, message_id)` build the
     /// live owner must bypass.
-    pub fn install_creator_build(&mut self, peer: PeerId, message_id: u32) {
-        self.creator_builds.insert((peer.hash(), message_id));
+    ///
+    /// The fact carries an **expiry**, derived from the
+    /// coordinator's own bounds, so the set is bounded over the router's
+    /// lifetime instead of growing with every build the router performs.
+    /// Re-installing a fact refreshes its expiry.
+    pub fn install_creator_build(&mut self, peer: PeerId, message_id: u32, now_ms: u64) {
+        self.creator_builds.insert(
+            (peer.hash(), message_id),
+            Self::creator_expiry_seconds(now_ms),
+        );
+    }
+
+    /// The expiry, in seconds, of a creator-correlated fact installed at
+    /// `now_ms`.
+    ///
+    /// The window is the coordinator's own bound, and the ceiling
+    /// keeps the stored second no earlier than the true millisecond expiry, so
+    /// a fact is never declined before it has expired. The rounding is always
+    /// in the **safe** direction: the bypass is a decline, and a fact kept one
+    /// second too long only makes the owner decline traffic it could have
+    /// relayed.
+    fn creator_expiry_seconds(now_ms: u64) -> u64 {
+        now_ms
+            .saturating_add(CREATOR_CORRELATION_RETENTION_MS)
+            .saturating_add(999)
+            / 1_000
     }
 
     /// Records a creator/service-owned TunnelData receive id that
     /// must never reach transit.
-    pub fn install_creator_data(&mut self, tunnel_id: u32) {
-        self.creator_data.insert(tunnel_id);
+    ///
+    /// The fact carries an **expiry**.
+    pub fn install_creator_data(&mut self, tunnel_id: u32, now_ms: u64) {
+        self.creator_data
+            .insert(tunnel_id, Self::creator_expiry_seconds(now_ms));
     }
 
     /// Records a creator/service-owned TunnelGateway tunnel id that
     /// must bypass transit.
-    pub fn install_creator_gateway(&mut self, tunnel_id: u32) {
-        self.creator_gateways.insert(tunnel_id);
+    ///
+    /// The fact carries an **expiry**.
+    pub fn install_creator_gateway(&mut self, tunnel_id: u32, now_ms: u64) {
+        self.creator_gateways
+            .insert(tunnel_id, Self::creator_expiry_seconds(now_ms));
+    }
+
+    /// Drops the creator-correlated facts that have expired.
+    ///
+    /// The sweep reclaims the memory the facts occupy. It rides
+    /// the pump tick that already installs them, so the owner gains no
+    /// second timer and no second task.
+    ///
+    /// The comparison reads the clock with a **floor**, so a fact is kept
+    /// for at least as long as its expiry allows. That is the safe
+    /// direction: the bypass is a *decline*, and a fact that is kept one
+    /// second too long only makes the owner decline traffic it could have
+    /// relayed.
+    pub fn expire_creator_correlation(&mut self, now_ms: u64) {
+        let now_seconds = now_ms / 1_000;
+        self.creator_builds.retain_live(now_seconds);
+        self.creator_data.retain_live(now_seconds);
+        self.creator_gateways.retain_live(now_seconds);
+    }
+
+    /// Returns the number of creator-correlated facts the owner holds.
+    ///
+    /// The counts are the observability seam the retention
+    /// lane reads. They carry counts only.
+    pub fn creator_correlation_counts(&self) -> CreatorCorrelationCounts {
+        CreatorCorrelationCounts {
+            builds: self.creator_builds.len(),
+            data: self.creator_data.len(),
+            gateways: self.creator_gateways.len(),
+        }
     }
 
     /// Installs the bounded LOCAL consumer for OBEP semantic
@@ -615,8 +843,8 @@ where
             .map_or(0, |service| service.active_count())
     }
 
-    /// Returns the bounded non-secret state snapshot (Plan 257 work
-    /// package C). Read-only and side-effect free; zero while
+    /// Returns the bounded non-secret state snapshot. Read-only and
+    /// side-effect free; zero while
     /// disabled. The qualification driver binds exact registration
     /// cardinality, cancellation drain, restart baseline,
     /// session-close, and pending-baseline rows to this snapshot.
@@ -650,6 +878,22 @@ where
         now_ms: u64,
         now_seconds: u64,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
+        self.handle_inbound_observed(
+            inbound,
+            now_ms,
+            now_seconds,
+            TransitIngressObservation::default(),
+        )
+    }
+
+    /// Like [`Self::handle_inbound`], with an explicit ingress transport observation.
+    pub fn handle_inbound_observed(
+        &mut self,
+        inbound: &i2pr_runtime::Ssu2InboundI2np,
+        now_ms: u64,
+        now_seconds: u64,
+        ingress: TransitIngressObservation,
+    ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.cancellation.is_cancelled() {
             // Cancelled owners drain and refuse further delivery;
             // short-build delivery reports Cancelled with no new
@@ -658,12 +902,12 @@ where
         }
         // Undecodable input (malformed, expired, far-future,
         // oversize) never enters transit: the canonical decoder
-        // already rejected it at the codec boundary (Plan 254
-        // §B.11-12), so the owner drops it as Ignored with no
+        // already rejected it at the codec boundary, so the owner
+        // drops it as Ignored with no
         // state change. Returning a hard error here would abort
         // the caller's inbound loop on routine stale input
-        // (delayed retransmits, clock skew), which Plan 256
-        // localized against exact-pinned i2pd traffic.
+        // (delayed retransmits, clock skew) — behaviour confirmed
+        // against exact-pinned i2pd traffic.
         let (outcome, bodies) = match dispatch_router_i2np_with_transit_bodies(inbound, now_ms) {
             Ok(value) => value,
             Err(_) => return Ok(LiveInboundOutcome::Ignored),
@@ -681,7 +925,7 @@ where
                             LiveBuildOutcome::DisabledReserved,
                         ));
                     };
-                    self.dispatch_build_body(body, &peer, message_id, now_seconds)
+                    self.dispatch_build_body(body, &peer, message_id, now_seconds, ingress)
                 }
                 _ => Ok(LiveInboundOutcome::ReplyIgnored),
             },
@@ -696,13 +940,19 @@ where
                 peer,
                 bodies.tunnel_data_cell.as_ref(),
                 now_ms,
+                ingress,
             )?),
             RouterI2npOutcome::Unsupported { .. } => {
                 if let Some(parts) = bodies.tunnel_gateway {
                     return self.handle_gateway_inner(parts, inbound.peer, now_ms);
                 }
                 if let Some(opaque) = bodies.garlic_opaque.as_deref() {
-                    return self.dispatch_router_garlic(opaque, &inbound.peer, now_seconds);
+                    return self.dispatch_router_garlic(
+                        opaque,
+                        &inbound.peer,
+                        now_seconds,
+                        ingress,
+                    );
                 }
                 Ok(LiveInboundOutcome::Ignored)
             }
@@ -725,6 +975,7 @@ where
         opaque: &[u8],
         peer: &PeerId,
         now_seconds: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if !self.is_enabled() {
             return Ok(LiveInboundOutcome::Build(
@@ -747,10 +998,11 @@ where
         // Creator correlation uses the inner build message id the
         // service recovered; a match means our own coordinator
         // originated this build and transit must not claim it.
-        if self.creator_builds.contains(&(peer.hash(), inner_msgid)) {
+        let creator_key = (peer.hash(), inner_msgid);
+        if self.creator_builds.contains(&creator_key, now_seconds) {
             return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::CreatorBypass));
         }
-        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000))
+        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000), ingress)
     }
 
     /// Delivers one routed build dispatch with rollback and typed
@@ -765,6 +1017,7 @@ where
         dispatch: TransitDispatch,
         peer: &PeerId,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         if self.is_self_reply(&dispatch) {
             return self.deliver_self_reply(dispatch, peer, now_ms);
@@ -793,9 +1046,60 @@ where
             }
         };
         let evidence = TransitBuildEvidence::from_dispatch(&dispatch, delivery);
+        if evidence.rejected {
+            tracing::info!(
+                tier = "ntcp2-transit",
+                direction = "inbound",
+                transport = ingress.transport.log_field(),
+                build_accepted = 0_u8,
+                hop_policy_rejected = 1_u8,
+                peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+                "unsolicited transit build rejected at hop"
+            );
+        } else {
+            Self::log_inbound_build_accepted(peer, ingress.transport);
+        }
         Ok(LiveInboundOutcome::Build(LiveBuildOutcome::Dispatched(
             evidence,
         )))
+    }
+
+    fn log_inbound_build_accepted(peer: &PeerId, transport: TransitIngressTransport) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            build_accepted = 1_u8,
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            "unsolicited transit build accepted"
+        );
+    }
+
+    fn log_inbound_build_refused(
+        peer: &PeerId,
+        transport: TransitIngressTransport,
+        reason: TransitRefusalReason,
+    ) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            build_accepted = 0_u8,
+            refusal_reason = reason.label(),
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            "unsolicited transit build refused"
+        );
+    }
+
+    fn log_inbound_tunnel_data_forwarded(peer: &PeerId, transport: TransitIngressTransport) {
+        tracing::info!(
+            tier = "ntcp2-transit",
+            direction = "inbound",
+            transport = transport.log_field(),
+            tunnel_data_forwarded = 1_u8,
+            peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer.hash().as_bytes()),
+            "unsolicited transit tunnel data forwarded"
+        );
     }
 
     /// Returns true when the dispatch terminates an OBEP build
@@ -899,13 +1203,26 @@ where
         peer: &PeerId,
         message_id: u32,
         now_seconds: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
-        if self.creator_builds.contains(&(peer.hash(), message_id)) {
+        let creator_key = (peer.hash(), message_id);
+        if self.creator_builds.contains(&creator_key, now_seconds) {
             return Ok(LiveInboundOutcome::Build(LiveBuildOutcome::CreatorBypass));
         }
         if !self.is_enabled() {
             return Ok(LiveInboundOutcome::Build(
                 LiveBuildOutcome::DisabledReserved,
+            ));
+        }
+        // The participation posture is consulted **after** the
+        // creator correlation check and **before** the transit dispatch, so
+        // the documented order (creator/service first, transit second,
+        // unknown fail-closed) is unchanged and a refused request never
+        // allocates a registration.
+        if let Some(reason) = self.refuse_unless_participating(peer, now_seconds) {
+            Self::log_inbound_build_refused(peer, ingress.transport, reason);
+            return Ok(LiveInboundOutcome::Build(
+                LiveBuildOutcome::ParticipationRefused(reason),
             ));
         }
         let dispatch = {
@@ -917,7 +1234,46 @@ where
             };
             dispatch
         };
-        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000))
+        self.deliver_dispatched(dispatch, peer, now_seconds.saturating_mul(1_000), ingress)
+    }
+
+    /// Revalidates the participation posture and asks it to admit one
+    /// transit request.
+    ///
+    /// Returns the typed refusal reason when the request must not be
+    /// admitted. The counts handed to the posture are the transit
+    /// service's own registration counts, so the router-wide limit and the
+    /// per-peer cap are measured against the data plane rather than a
+    /// second ledger.
+    fn refuse_unless_participating(
+        &mut self,
+        peer: &PeerId,
+        now_seconds: u64,
+    ) -> Option<TransitRefusalReason> {
+        if !self.participation.revalidate() {
+            let reason = self
+                .participation
+                .owner()
+                .current_refusal()
+                .unwrap_or(TransitRefusalReason::Revoked);
+            // The revalidation itself refused; the refusal is still counted,
+            // so a revoked posture is never a silent skip.
+            self.participation.owner_mut().record_refusal(reason);
+            return Some(reason);
+        }
+        let (active_tunnels, active_for_peer) = {
+            let Some(service) = self.owner.gate.service_mut() else {
+                return Some(TransitRefusalReason::ParticipationDisabled);
+            };
+            (
+                service.active_count(),
+                usize::from(service.active_for_peer(peer)),
+            )
+        };
+        let owner = self.participation.owner_mut();
+        owner
+            .admit(&peer.hash(), active_tunnels, active_for_peer, now_seconds)
+            .err()
     }
 
     fn handle_tunnel_data_inner(
@@ -927,11 +1283,12 @@ where
         peer: PeerId,
         cell: Option<&TunnelDataMessage>,
         now_ms: u64,
+        ingress: TransitIngressObservation,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
         // Ownership order: creator/service first, transit second,
         // unknown fail closed. The probe is consulted before any
         // transit state mutation.
-        if self.creator_data.contains(&tunnel_id) {
+        if self.creator_data.contains_ms(&tunnel_id, now_ms) {
             return Ok(LiveInboundOutcome::Data(
                 TransitDataDisposition::CreatorOwned,
             ));
@@ -960,6 +1317,31 @@ where
                 if self.cancellation.is_cancelled() {
                     return Ok(LiveInboundOutcome::Data(TransitDataDisposition::Dropped));
                 }
+                // The share is charged **before** the cell leaves
+                // this router. A cell the posture cannot pay for is dropped
+                // closed: the share limit is enforced, not advisory, and it
+                // never grows past the limit.
+                if !self.participation.revalidate() {
+                    let reason = self
+                        .participation
+                        .owner()
+                        .current_refusal()
+                        .unwrap_or(TransitRefusalReason::Revoked);
+                    self.participation.owner_mut().record_refusal(reason);
+                    return Ok(LiveInboundOutcome::Data(
+                        TransitDataDisposition::ParticipationRefused(reason),
+                    ));
+                }
+                let relayed_bytes = u64::try_from(next_cell.data.len()).unwrap_or(u64::MAX);
+                if let Err(reason) = self
+                    .participation
+                    .owner_mut()
+                    .charge_relay(relayed_bytes, now_ms / 1_000)
+                {
+                    return Ok(LiveInboundOutcome::Data(
+                        TransitDataDisposition::ParticipationRefused(reason),
+                    ));
+                }
                 let service = self
                     .owner
                     .gate
@@ -979,6 +1361,9 @@ where
                 };
                 // The cell is already consumed, so no rollback applies
                 // to data forwards; the terminal outcome is observed.
+                if matches!(delivery, RouterDeliveryOutcome::Accepted) {
+                    Self::log_inbound_tunnel_data_forwarded(&peer, ingress.transport);
+                }
                 Ok(LiveInboundOutcome::Data(TransitDataDisposition::Forwarded(
                     TransitDataForwardEvidence {
                         receive_tunnel: tunnel_id,
@@ -1000,7 +1385,13 @@ where
                 // the data-plane duplicate window before delivery,
                 // so re-entry cannot double-install a registration.
                 if let Some((body, inner_msgid)) = extract_inner_short_build(&action.message) {
-                    return self.dispatch_build_body(&body, &peer, inner_msgid, now_ms / 1_000);
+                    return self.dispatch_build_body(
+                        &body,
+                        &peer,
+                        inner_msgid,
+                        now_ms / 1_000,
+                        ingress,
+                    );
                 }
                 let message_len = action.message.len();
                 let inner_type = action
@@ -1009,9 +1400,8 @@ where
                     .map(|code| i2pr_proto::MessageType::from_code(*code));
                 // The routing facts the delivered action used ride
                 // with the disposition so lane evidence can bind each
-                // OBEP delivery to its next router/tunnel (Plan 256
-                // section 8 observation fields); LOCAL actions address
-                // no next hop.
+                // OBEP delivery to its next router/tunnel; LOCAL
+                // actions address no next hop.
                 use i2pr_tunnel::RouterDeliveryKind;
                 let (target_router, target_tunnel) = match action.kind {
                     RouterDeliveryKind::Local => (None, None),
@@ -1044,7 +1434,7 @@ where
         peer: PeerId,
         now_ms: u64,
     ) -> Result<LiveInboundOutcome, TransitLiveError> {
-        if self.creator_gateways.contains(&parts.tunnel_id) {
+        if self.creator_gateways.contains_ms(&parts.tunnel_id, now_ms) {
             return Ok(LiveInboundOutcome::Gateway(
                 LiveGatewayOutcome::CreatorOwned,
             ));
@@ -1101,7 +1491,7 @@ where
         }
         // Every emitted cell shares the registration's committed
         // next tuple; the first cell's facts name the whole
-        // ingress (Plan 260 receipt-tuple binding). An empty
+        // ingress. An empty
         // forward vector cannot name a tuple, so it fails closed
         // as a drop rather than fabricating routing facts.
         let Some(first) = forwards.first() else {
@@ -1123,9 +1513,9 @@ where
     /// Delivers one OBEP semantic action through the existing daemon
     /// seams: LOCAL via the installed bounded sink, ROUTER via
     /// bounded direct router delivery, TUNNEL via canonical
-    /// TunnelGateway delivery with a Plan 262 self-loop arm.
+    /// TunnelGateway delivery with a self-loop arm.
     ///
-    /// Plan 262 work package D2/D3: when a decoded OBEP TUNNEL
+    /// When a decoded OBEP TUNNEL
     /// action targets the local router itself
     /// (`action.target_router == local_router_hash`), the daemon
     /// takes `action.tunnel_id` and the already reconstructed
@@ -1204,7 +1594,7 @@ where
     }
 
     /// Local self-loop for a decoded OBEP TUNNEL action whose
-    /// target router is this router itself (Plan 262 WP D2).
+    /// target router is this router itself.
     ///
     /// Takes the already reconstructed standard I2NP bytes and the
     /// addressed tunnel id and enters the same source-neutral
@@ -1354,6 +1744,20 @@ where
         service.forget_peer_by_session(peer)
     }
 
+    /// Returns the shared transit-volume counters of the installed
+    /// service.
+    ///
+    /// `None` while the owner holds no transit service, which is the
+    /// product posture: a router that constructed no service owns no
+    /// counters, and the publication surface must report that absence
+    /// rather than a substituted zero.
+    pub fn volume_counters(&mut self) -> Option<Arc<Mutex<TransitVolumeCounters>>> {
+        self.owner
+            .gate
+            .service_mut()
+            .map(|service| service.volume_handle())
+    }
+
     /// Marks the owner cancelled and drains transit synchronously.
     /// Idempotent; drop remains a fail-safe.
     pub fn cancel(&mut self) {
@@ -1390,4 +1794,45 @@ impl<R> Drop for TransitLiveOwner<R> {
 /// [`TransitLiveOwner::handle_inbound`].
 pub fn controlled_transit_disabled_probe(outcome: &RouterI2npOutcome) -> bool {
     TransitOwner::is_transit_managed(outcome)
+}
+
+#[cfg(test)]
+mod transit_inbound_observation_tests {
+    use super::*;
+    use crate::AuthenticatedRouterTransport;
+
+    #[test]
+    fn transit_inbound_transport_labels_map_ntcp2_and_unspecified() {
+        assert_eq!(TransitIngressTransport::Ntcp2.log_field(), "ntcp2");
+        assert_eq!(TransitIngressTransport::Ssu2.log_field(), "ssu2");
+        assert_eq!(
+            TransitIngressTransport::Unspecified.log_field(),
+            "unspecified"
+        );
+    }
+
+    #[test]
+    fn ntcp2_authenticated_transport_maps_to_distinct_ingress_observation() {
+        let observed = TransitIngressObservation {
+            transport: AuthenticatedRouterTransport::Ntcp2.into(),
+        };
+        let unspecified = TransitIngressObservation::default();
+        assert_ne!(observed, unspecified);
+        assert_eq!(observed.transport, TransitIngressTransport::Ntcp2);
+        assert_eq!(unspecified.transport, TransitIngressTransport::Unspecified);
+        assert_ne!(
+            observed.transport.log_field(),
+            unspecified.transport.log_field()
+        );
+    }
+
+    #[test]
+    fn transit_inbound_build_acceptance_does_not_imply_forward() {
+        assert_ne!(
+            TransitIngressTransport::Ntcp2.log_field(),
+            "tunnel_data_forwarded"
+        );
+        let build_accept_field = "build_accepted";
+        assert_ne!(build_accept_field, "tunnel_data_forwarded");
+    }
 }

@@ -1,9 +1,9 @@
-//! Plan 337 — composition-root evidence for the one shared
+//! Composition-root evidence for the one shared
 //! `ServiceTunnelManager`.
 //!
-//! Plan 289 required that the control plane own "the one existing M10
+//! The control plane must own "the one existing M10
 //! `ServiceTunnelManager`" and never create a second
-//! service/destination/tunnel runtime. Until Plan 337 each owner built a
+//! service/destination/tunnel runtime. Each owner used to build a
 //! private one, so a service tunnel created through TunnelManager was off
 //! the publication path entirely. These rows assert the property at the
 //! composition root — the layer that owns the decision — rather than at any
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use i2pr_daemon::config::Config;
 
-/// Plan 342: the fail-closed outbound-credential owner. These rows exercise the
+/// The fail-closed outbound-credential owner. These rows exercise the
 /// shared-manager wiring, not a credential, so the honest value is the one
 /// that refuses everything.
 fn test_outbound_secrets() -> Arc<dyn i2pr_service_tunnels::outbound_secret::RouterSecretOwner> {
@@ -47,7 +47,7 @@ fn config(data_dir: &std::path::Path) -> Config {
     Config::parse(&config_text(data_dir)).expect("strict profile")
 }
 
-/// Plan 337: the composition root builds exactly one service manager, and
+/// The composition root builds exactly one service manager, and
 /// every consumer of a service runtime shares it.
 ///
 /// The old shape is unrepresentable from here: `build_shared_service_manager`
@@ -83,8 +83,8 @@ fn plan337_the_composition_root_builds_exactly_one_service_manager() {
     );
 }
 
-/// Plan 337: the manager is built when the control plane is enabled even
-/// though no service tunnel is configured. Before Plan 337 the product's
+/// The manager is built when the control plane is enabled even
+/// though no service tunnel is configured. The product's old
 /// gate was "at least one startup tunnel is enabled", which meant a
 /// control-created tunnel had no product to be published through.
 #[test]
@@ -123,7 +123,7 @@ fn plan337_a_control_only_router_still_gets_the_service_runtime() {
     );
 }
 
-/// Plan 458: normal SAM requires the same shared router product owner, even
+/// Normal SAM requires the same shared router product owner, even
 /// when no configured service-tunnel groups exist. Constructing the manager
 /// must not eagerly manufacture a service Destination.
 #[test]
@@ -155,7 +155,7 @@ fn plan458_router_network_sam_owns_shared_manager_without_service_groups() {
     );
 }
 
-/// Plan 337: the control plane must start **after** the SSU2 service.
+/// The control plane must start **after** the SSU2 service.
 ///
 /// The graph's default order is lexical, and `i2pcontrol` sorts before
 /// `ssu2-router`. The control state reconciles onto the shared manager, so
@@ -183,7 +183,7 @@ fn plan337_the_control_plane_starts_after_the_router_service() {
     );
 }
 
-/// Plan 337 restart: a control-owned definition survives a restart and
+/// Restart: a control-owned definition survives a restart and
 /// republishes the same service.
 ///
 /// A restart is modelled the way production performs one: a **new** manager
@@ -249,12 +249,12 @@ fn plan337_a_control_owned_server_survives_a_restart_without_rotating_its_identi
     assert!(second.store_generation() > 0);
 }
 
-/// Plan 338 secrets: nothing secret from the LeaseSet block reaches a control
+/// Secrets: nothing secret from the LeaseSet block reaches a control
 /// response, a `Debug` rendering, or an error string — now that an encrypted
 /// control-created service actually publishes and exposes a live address.
 ///
-/// Plan 334 guarantees this for the stored definition. This row re-checks it on
-/// the two surfaces Plan 337 added, because a secret could leak through either.
+/// Guarantees this for the stored definition. This row re-checks it on
+/// the two control-plane surfaces, because a secret could leak through either.
 #[test]
 fn plan338_no_lease_set_secret_reaches_a_control_response_or_a_debug_rendering() {
     let data = tempfile::tempdir().expect("temp data dir");

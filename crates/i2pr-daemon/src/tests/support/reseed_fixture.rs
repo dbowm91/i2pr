@@ -11,7 +11,6 @@ pub fn make_bundle(seed: u64) -> RouterIdentityBundle {
 pub fn signed_reseed_fixture(now_seconds: u64, signer_id: &str, seed: u64) -> (Vec<u8>, Vec<u8>) {
     use sad_rsa::pkcs8::EncodePrivateKey;
     use sad_rsa::rand_core::SeedableRng;
-    use sad_rsa::signature::{SignatureEncoding, Signer};
 
     let mut rng = rand_chacha_10::ChaCha8Rng::seed_from_u64(seed);
     let private_key = sad_rsa::RsaPrivateKey::new(&mut rng, 4096).expect("RSA-4096 test signer");
@@ -38,7 +37,9 @@ pub fn signed_reseed_fixture(now_seconds: u64, signer_id: &str, seed: u64) -> (V
     {
         let cursor = std::io::Cursor::new(&mut archive);
         let mut zip = zip::ZipWriter::new(cursor);
-        let options: zip::write::FileOptions<'_, ()> =
+        // (Zip 9): `FileOptions` gained a second lifetime
+        // parameter (the name borrow).
+        let options: zip::write::FileOptions<'_, '_, ()> =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file(entry_name, options)
             .expect("start RouterInfo entry");
@@ -68,9 +69,8 @@ pub fn signed_reseed_fixture(now_seconds: u64, signer_id: &str, seed: u64) -> (V
     su3.extend_from_slice(&padded_version);
     su3.extend_from_slice(signer_id.as_bytes());
     su3.extend_from_slice(&archive);
-    let signing_key = sad_rsa::pkcs1v15::SigningKey::<sad_rsa::sha2::Sha512>::new(private_key);
-    let signature = signing_key.sign(&su3);
-    assert_eq!(signature.to_bytes().len(), signature_length);
-    su3.extend_from_slice(&signature.to_bytes());
+    let signature = i2pr_su3::sign_rsa_sha512(&private_key, &su3).expect("SU3 signature");
+    assert_eq!(signature.len(), signature_length);
+    su3.extend_from_slice(&signature);
     (su3, certificate.der().to_vec())
 }

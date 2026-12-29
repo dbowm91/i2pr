@@ -1,10 +1,10 @@
 //! Runtime-neutral NTCP2 cryptographic foundation.
 //!
-//! Plan 032 adds protocol-specific cryptographic composition and deterministic
-//! transcript stages; Plan 033 adds bounded handshake messages and consuming
-//! runtime-neutral state machines; Plan 034 adds authenticated data frames,
-//! bounded payload blocks, and deterministic frame-state owners. Sockets,
-//! link management, and runtime scheduling remain later-plan responsibilities.
+//! Adds protocol-specific cryptographic composition and deterministic
+//! transcript stages, bounded handshake messages, consuming runtime-neutral
+//! state machines, authenticated data frames, bounded payload blocks, and
+//! deterministic frame-state owners. Sockets, link management, and runtime
+//! scheduling are not part of this crate.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

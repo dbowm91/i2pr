@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Plan 295 §11 — static evidence-integrity check for the I2PControl
-# differential lane (`tests/integration/i2pcontrol/run-differential.sh`).
+# Static evidence-integrity check for the I2PControl differential lane
+# (`tests/integration/i2pcontrol/run-differential.sh`).
 #
 # The lane's counted rows derive from the executed Rust corpus
 # (`crates/i2pr-daemon/tests/i2pcontrol_differential.rs`), which asserts

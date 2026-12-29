@@ -1,4 +1,4 @@
-//! Plan 176 bounded error response generation.
+//! Bounded error response generation.
 //!
 //! Produces a strict, byte-exact HTTP/1.1 error response whose
 //! body never echoes untrusted request bytes and never exceeds the
@@ -60,7 +60,7 @@ fn sanitize_detail(detail: &str) -> String {
 }
 
 /// Builds one bounded `407 Proxy Authentication Required`
-/// response (Plan 292).
+/// response.
 ///
 /// The realm is a static operator-independent constant naming the
 /// listener family, never request content. The connection closes

@@ -1,4 +1,4 @@
-//! Plan 177 SOCKS5 reply generator.
+//! SOCKS5 reply generator.
 //!
 //! Produces a strict, byte-exact RFC 1928 reply whose bound address
 //! is the loopback `127.0.0.1:0` neutral value and never leaks
@@ -31,7 +31,7 @@ use super::errors::Socks5ReplyCode;
 pub const REPLY_LEN: usize = 10;
 
 /// Default bound address (`127.0.0.1`) used in success replies.
-/// Plan 177 §6 forbids exposing destination private material,
+/// Forbids exposing destination private material,
 /// local router identities, or unrelated listener addresses; the
 /// reply must report a neutral loopback bind.
 pub const SUCCESS_BND_ADDR: [u8; 4] = [127, 0, 0, 1];

@@ -87,7 +87,7 @@ fn default_title() -> String {
 
 /// A mutable value used only by the CSRF fixture route.
 ///
-/// Plan 357 proves the CSRF mechanism with a fixture mutation rather than a
+/// The CSRF mechanism is proved with a fixture mutation rather than a
 /// real router action. Keeping the marker in its own type makes it obvious
 /// at a glance that no router state is reachable from it.
 #[derive(Clone, Debug, Default)]
@@ -170,7 +170,7 @@ pub fn router(state: Arc<ConsoleState>) -> AppRouter {
 
 /// Builds the router without the guard stack.
 ///
-/// Plan 357 tests the security policy as a pure function and separately
+/// It tests the security policy as a pure function and separately
 /// proves the layered router end to end. This constructor exists so the
 /// unguarded surface is one obvious call, not a router assembled
 /// incrementally across several sites.

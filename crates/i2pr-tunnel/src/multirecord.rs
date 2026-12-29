@@ -1,6 +1,6 @@
-//! Plan 110 multi-record short tunnel-build construction surface.
+//! Multi-record short tunnel-build construction surface.
 //!
-//! Plan 110 §6-§17 own the typed representation, fake-record
+//! This module owns the typed representation, fake-record
 //! construction, raw-ChaCha20 per-record transform, creator request
 //! preprocessing, deterministic per-hop processing, creator reply
 //! postprocessing, exact STBM/OTBRM one-byte-count payload codec,
@@ -25,8 +25,8 @@
 //! - `preprocess_creator_request` that applies the iterative
 //!   symmetric ChaCha20 transforms required so each real hop only
 //!   sees its own record at its stage;
-//! - [`MessageHopProcessor`] (the Plan 110 replacement for the
-//!   Plan 109 single-record `DeterministicResponder`) that scans a
+//! - [`MessageHopProcessor`] (the replacement for the
+//!   Single-record `DeterministicResponder`) that scans a
 //!   multi-record payload, opens its own request, seals a reply,
 //!   and transforms every other record once;
 //! - [`CreatorReplyPostprocessor`] that undoes the accumulated
@@ -591,6 +591,10 @@ pub enum MultiRecordError {
     /// The supplied RNG could not produce output.
     #[error("multi-record RNG unavailable")]
     RandomnessUnavailable,
+    /// The bounded per-path message-id collision search found no
+    /// usable nonzero identifier.
+    #[error("multi-record message-id allocation exhausted")]
+    MessageIdAllocationExhausted,
     /// The originator fake record did not match its integrity hash.
     #[error("inbound originator fake record was modified after dispatch")]
     OriginatorFakeModified,
@@ -648,7 +652,7 @@ fn sha256_of(input: &[u8]) -> [u8; 32] {
 /// Validates the canonical remote-hop role topology for a short
 /// tunnel build. This shared helper is used by both the public
 /// multi-record builder and the high-level state-machine path so a
-/// caller cannot bypass Plan 112's direction/role boundary by using
+/// caller cannot bypass the direction/role boundary by using
 /// the lower-level API directly.
 pub(crate) fn validate_role_topology(
     direction: TunnelDirection,
@@ -704,7 +708,7 @@ pub(crate) fn validate_role_topology(
 }
 
 /// Validates the intermediate tunnel-id forwarding chain for a
-/// short tunnel build. Plan 114 §4.4 requires that every
+/// short tunnel build. Every
 /// non-terminal hop's `next_tunnel` equals the following hop's
 /// `receive_tunnel`; a role-valid path that violates this
 /// invariant cannot form a coherent forwarding chain and must be
@@ -755,6 +759,10 @@ pub struct PreparedHopContext {
     /// Hop role. Used by the postprocessor to surface the
     /// outbound-endpoint classification on the per-hop result.
     pub role: HopRole,
+    /// Message identifier this hop forwards in its authenticated
+    /// request. The terminal hop retains the creator's expected
+    /// reply identifier; preceding hops receive unique fresh IDs.
+    pub forwarding_message_id: u32,
 }
 
 // Manual `Zeroize`/`ZeroizeOnDrop` implementation because `HopRole`
@@ -827,14 +835,14 @@ impl fmt::Debug for PreparedShortBuildMessage {
 
 /// Prepares one multi-record short tunnel-build message from a
 /// validated path and the supplied per-hop static encryption keys.
-/// Each real hop is sealed individually through the Plan 109
+/// Each real hop is sealed individually through the
 /// EciesX25519 primitive; the per-hop records are then shuffled
 /// into the assigned slots and the creator preprocessing applies
 /// the iterative ChaCha20 transforms so each hop only sees its own
 /// record at its stage.
 ///
 /// Inbound construction uses the deployed-reference-compatible
-/// originator-fake policy selected by Plan 113. The real request
+/// originator-fake policy the deployed references use. The real request
 /// plaintext remains the normal fixed fields + Mapping + padding;
 /// the creator key is carried only by the dedicated originator fake.
 #[allow(clippy::too_many_arguments)]
@@ -857,14 +865,16 @@ pub fn prepare_short_build_message<R: CryptoRng + RngCore>(
     }
     let roles: Vec<HopRole> = path_hops.iter().map(|hop| hop.role).collect();
     validate_role_topology(direction, &roles)?;
-    // Plan 114 §4.4: enforce the intermediate tunnel-id
+    // Enforce the intermediate tunnel-id
     // forwarding chain at the lower-level API so callers cannot
     // bypass the high-level invariant by going through
     // `MultiRecordHopSpec` directly.
     validate_routing_chain(path_hops)?;
     let record_set = assign_record_slots(path_hops.len() as u8, direction, rng)?;
+    let forwarding_message_ids =
+        allocate_forwarding_message_ids(path_hops.len(), next_message_id, rng)?;
     let mut hop_contexts: Vec<PreparedHopContext> = Vec::with_capacity(path_hops.len());
-    for hop in path_hops {
+    for (hop, forwarding_message_id) in path_hops.iter().zip(forwarding_message_ids) {
         let slot = record_set
             .slot_for_real_hop(hop.canonical_index)
             .ok_or(MultiRecordError::SlotExhausted)?;
@@ -872,7 +882,7 @@ pub fn prepare_short_build_message<R: CryptoRng + RngCore>(
             hop,
             &creator_tunnel_id_bytes,
             request_time_ms,
-            next_message_id,
+            forwarding_message_id,
             rng,
         )?;
         let sealed = cryptography.seal_short_request(
@@ -892,6 +902,7 @@ pub fn prepare_short_build_message<R: CryptoRng + RngCore>(
             state,
             layer_keys,
             role: hop.role,
+            forwarding_message_id,
         });
     }
     // Build the wire payload slot table.
@@ -939,6 +950,39 @@ pub fn prepare_short_build_message<R: CryptoRng + RngCore>(
     })
 }
 
+/// Allocate one forwarding message identifier per real hop. The
+/// terminal hop uses the supplied creator reply-correlation ID;
+/// preceding hops receive fresh identifiers unique within the path.
+fn allocate_forwarding_message_ids<R: CryptoRng + RngCore>(
+    hop_count: usize,
+    terminal_message_id: u32,
+    rng: &mut R,
+) -> Result<Vec<u32>, MultiRecordError> {
+    if hop_count == 0 || terminal_message_id == 0 {
+        return Err(MultiRecordError::MessageIdAllocationExhausted);
+    }
+    let mut identifiers = Vec::with_capacity(hop_count);
+    for _ in 1..hop_count {
+        let mut allocated = None;
+        for _ in 0..32 {
+            let mut bytes = [0_u8; 4];
+            rng.try_fill_bytes(&mut bytes)
+                .map_err(|_| MultiRecordError::RandomnessUnavailable)?;
+            let candidate = u32::from_be_bytes(bytes);
+            if candidate != 0
+                && candidate != terminal_message_id
+                && !identifiers.contains(&candidate)
+            {
+                allocated = Some(candidate);
+                break;
+            }
+        }
+        identifiers.push(allocated.ok_or(MultiRecordError::MessageIdAllocationExhausted)?);
+    }
+    identifiers.push(terminal_message_id);
+    Ok(identifiers)
+}
+
 /// Hop specification consumed by [`prepare_short_build_message`].
 pub struct MultiRecordHopSpec<'a> {
     /// Canonical hop index in the path.
@@ -949,10 +993,9 @@ pub struct MultiRecordHopSpec<'a> {
     pub static_encryption_key: &'a [u8; EPHEMERAL_KEY_LEN],
     /// Hop role.
     pub role: HopRole,
-    /// Explicit per-hop receive tunnel identifier. Plan 111
-    /// defect 6: each hop has its own nonzero receive tunnel id
-    /// that is independent from any router hash and from any other
-    /// hop's id.
+    /// Explicit per-hop receive tunnel identifier. Each hop has its own
+    /// nonzero receive tunnel id, independent from any router hash and
+    /// from any other hop's id.
     pub receive_tunnel: crate::identity::TunnelId,
     /// Explicit per-hop next tunnel identifier. The value is
     /// independent from the next router hash and from any other
@@ -1196,7 +1239,7 @@ pub struct ProcessedHopResult {
 }
 
 /// Standalone message-level hop processor. The processor is the
-/// Plan 110 replacement for the Plan 109 single-record
+/// Replacement for the single-record
 /// `DeterministicResponder`; it consumes one decoded STBM payload,
 /// finds the slot whose 16-byte hash prefix matches the hop
 /// identity, opens the hop's own request, derives layer keys, seals
@@ -1243,7 +1286,7 @@ impl MessageHopProcessor {
             hop_static_priv,
             hop_identity.as_bytes(),
         )?;
-        // Plan 111 defect 7: the authenticated hop role is
+        // Defect 7: the authenticated hop role is
         // decoded from the request plaintext rather than flattened
         // to participant.
         let decoded_record = ShortRequestRecord::decode(opened.plaintext.as_ref())
@@ -1333,7 +1376,7 @@ impl CreatorReplyPostprocessor {
                 )?;
             }
         }
-        // Inbound originator-fake handling (Plan 188).
+        // Inbound originator-fake handling.
         //
         // The originator fake is privacy padding that hides the real
         // hop count, exactly like padding fakes (which are already
@@ -1456,6 +1499,7 @@ impl MultiHopReferenceFixture {
             state: sealed0.state,
             layer_keys: layer0,
             role: HopRole::Participant,
+            forwarding_message_id: 0x1111,
         };
         let context1 = PreparedHopContext {
             hop_index: 1,
@@ -1464,6 +1508,7 @@ impl MultiHopReferenceFixture {
             state: sealed1.state,
             layer_keys: layer1,
             role: HopRole::Participant,
+            forwarding_message_id: 0x2222,
         };
         let context2 = PreparedHopContext {
             hop_index: 2,
@@ -1472,6 +1517,7 @@ impl MultiHopReferenceFixture {
             state: sealed2.state,
             layer_keys: layer2,
             role: HopRole::OutboundEndpoint,
+            forwarding_message_id: 0x3333,
         };
         let contexts = vec![context0, context1, context2];
         let mut slots = vec![[0_u8; RECORD_BYTES]; record_set.record_count() as usize];
@@ -1583,9 +1629,13 @@ fn fixture_request_plaintext(
         next_router.as_bytes()[2],
         next_router.as_bytes()[3],
     ]);
+    let receive_id = crate::identity::TunnelId::new(receive_tunnel)
+        .map_err(|_| crate::short_record::ShortBuildError::ZeroTunnelId { field: "receive" })?;
+    let next_id = crate::identity::TunnelId::new(next_tunnel)
+        .map_err(|_| crate::short_record::ShortBuildError::ZeroTunnelId { field: "next" })?;
     let record = ShortRequestRecord::try_new(
-        crate::identity::TunnelId::new(receive_tunnel).expect("id"),
-        crate::identity::TunnelId::new(next_tunnel).expect("id"),
+        receive_id,
+        next_id,
         *next_router,
         role,
         crate::short_record::LayerEncryptionType::Aes,
@@ -1611,6 +1661,30 @@ mod tests {
     use crate::short_record::LayerEncryptionType;
     use rand_chacha::ChaCha8Rng;
     use rand_core::SeedableRng;
+
+    #[test]
+    fn fixture_request_plaintext_rejects_zero_tunnel_ids() {
+        let nonzero_router = Hash::from_bytes([1; 32]);
+        let receive_error =
+            fixture_request_plaintext([0, 0, 0, 0], HopRole::Participant, &nonzero_router)
+                .expect_err("zero receive id");
+        assert!(matches!(
+            receive_error,
+            MultiRecordError::ShortRecord(crate::short_record::ShortBuildError::ZeroTunnelId {
+                field: "receive"
+            })
+        ));
+        let zero_router = Hash::from_bytes([0; 32]);
+        let next_error =
+            fixture_request_plaintext([0x10, 0x00, 0x00, 0x01], HopRole::Participant, &zero_router)
+                .expect_err("zero next id");
+        assert!(matches!(
+            next_error,
+            MultiRecordError::ShortRecord(crate::short_record::ShortBuildError::ZeroTunnelId {
+                field: "next"
+            })
+        ));
+    }
 
     #[test]
     fn min_record_count_policy() {
@@ -1702,7 +1776,7 @@ mod tests {
 
     #[test]
     fn chacha20_transform_nonzero_slot_changes_iv() {
-        // Plan 111 defect 3: a nonzero slot byte at offset 4 must
+        // Defect 3: a nonzero slot byte at offset 4 must
         // produce a different first keystream block from a zero
         // slot byte; the transform must not place the slot byte at
         // offset 11. The first keystream block difference is
@@ -1771,7 +1845,7 @@ mod tests {
     #[test]
     fn role_aware_processor_decodes_authenticated_role() {
         let mut rng = ChaCha8Rng::seed_from_u64(0xCAFE_F00D);
-        // Plan 111 defect 7: the per-hop processor must decode
+        // Defect 7: the per-hop processor must decode
         // the role from the authenticated request plaintext
         // rather than flatten to participant. An OBEP role in the
         // authenticated plaintext must surface as
@@ -2087,7 +2161,7 @@ mod tests {
             canonical_index: 0,
             router_hash: &Hash::from_bytes([0x10_u8; 32]),
             static_encryption_key: &[0xAA_u8; 32],
-            // Plan 112 §6: this outbound test uses a remote
+            // This outbound test uses a remote
             // participant first; the creator is not represented by
             // an inbound-gateway remote-hop role.
             role: HopRole::Participant,
@@ -2201,7 +2275,7 @@ mod tests {
                 router_hash: &hop_hashes[index],
                 static_encryption_key: &hop_keys[index],
                 role: roles[index],
-                // Plan 114 §4.4: every intermediate hop's
+                // Every intermediate hop's
                 // `next_tunnel` equals the following hop's
                 // `receive_tunnel`. The terminal hop's
                 // `next_tunnel` is the explicit reply tunnel id
@@ -2238,6 +2312,33 @@ mod tests {
                 .iter()
                 .skip(1)
                 .all(|context| context.role == HopRole::Participant)
+        );
+        let forwarding_ids: Vec<u32> = prepared
+            .hop_contexts
+            .iter()
+            .map(|context| context.forwarding_message_id)
+            .collect();
+        assert_eq!(forwarding_ids.last(), Some(&0x1234_5678));
+        assert!(forwarding_ids.iter().all(|id| *id != 0));
+        for index in 0..hop_privs.len() {
+            let opened = cryptography
+                .open_short_request(
+                    &prepared.hop_contexts[index].own_record,
+                    &hop_privs[index],
+                    hop_hashes[index].as_bytes(),
+                )
+                .expect("open each independently sealed hop request");
+            let request =
+                ShortRequestRecord::decode(opened.plaintext.as_ref()).expect("decode hop request");
+            assert_eq!(request.next_message_id(), forwarding_ids[index]);
+        }
+        assert_eq!(
+            forwarding_ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            forwarding_ids.len(),
+            "per-hop forwarding identifiers are unique"
         );
 
         let mut payload = prepared.payload.to_vec();
@@ -2308,7 +2409,7 @@ mod tests {
 
     #[test]
     fn verify_originator_fake_rejects_tampered_bytes() {
-        // Plan 112 §7: the public production inbound builder is
+        // The public production inbound builder is
         // gated behind the typed reconciliation error. The
         // component-level verification primitive remains
         // testable without bypassing the gate. Mutate a single
@@ -2339,7 +2440,7 @@ mod tests {
         ));
     }
 
-    /// Plan 114 Phase B: the lower-level multi-record builder
+    /// Phase B: the lower-level multi-record builder
     /// rejects inconsistent intermediate tunnel-id chains when
     /// `MultiRecordHopSpec` values are supplied directly. A
     /// caller must not be able to bypass the high-level invariant

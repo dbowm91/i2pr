@@ -1,15 +1,15 @@
-//! Plan 167 supervised I2CP v0.9.67 service with loopback and private stream origins.
+//! Supervised I2CP v0.9.67 service with loopback and private stream origins.
 //!
-//! The Plan 167 daemon composes the runtime-neutral
+//! The daemon composes the runtime-neutral
 //! [`i2pr_api::i2cp`] protocol/session/connection surface into a real
 //! Tokio-owned TCP server. The service is the single composition root
 //! for the I2CP wire in `i2pr`:
 //!
 //! - the optional loopback [`TcpListener`] admission adapter;
 //! - one [`SessionRegistry`] for I2CP session IDs and their destination
-//!   hashes (Plan 165 §4);
+//!   hashes;
 //! - one router-local [`DestinationRegistry`] for the underlying
-//!   [`DestinationRuntime`] instances (Plan 120 + Plan 166 client
+//!   [`DestinationRuntime`] instances (per-client ownership,
 //!   ownership);
 //! - the supervised child scope that owns per-connection tasks;
 //! - the shutdown deadline.
@@ -31,8 +31,8 @@
 //!       destination signing private key
 //! ```
 //!
-//! Plan 167 does not introduce a second destination stack: it composes
-//! the Plan 166 client-owned destination runtime into the same registry
+//! Does not introduce a second destination stack: it composes
+//! the client-owned destination runtime into the same registry
 //! SAM already uses, gated through the typed
 //! [`i2pr_api::i2cp::I2cpAction`] vocabulary.
 
@@ -101,7 +101,7 @@ pub enum I2cpServiceError {
 }
 
 /// Admission failure for the narrow private I2CP connection seam.
-#[allow(dead_code)] // Consumed by the registered Plan 355 gateway.
+#[allow(dead_code)] // Consumed by the registered gateway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum I2cpPrivateConnectionError {
     /// The configured per-service concurrent connection ceiling is full.
@@ -169,13 +169,13 @@ pub struct I2cpServiceSnapshot {
     pub connection_count: usize,
 }
 
-/// Per-session Plan 172 lifecycle phase.
+/// Per-session lifecycle phase.
 ///
 /// The daemon no longer equates CreateSession success with a usable
-/// client destination. Remote profiles preserve the pre-172
+/// client destination. Remote profiles preserve the earlier
 /// best-effort behavior (Usable immediately); the counted
 /// local-zero-hop profile moves CreatedAwaitingTunnels ->
-/// AwaitingLeaseSet2 -> Usable only after the Plan 166 atomic
+/// AwaitingLeaseSet2 -> Usable only after the atomic
 /// install commits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum I2cpSessionPhase {
@@ -191,7 +191,7 @@ pub enum I2cpSessionPhase {
     Stopping,
 }
 
-/// Per-session Plan 168 data-plane bookkeeping.
+/// Per-session data-plane bookkeeping.
 ///
 /// One `I2cpSessionState` exists for every committed I2CP session.
 /// The struct is held inside the shared `I2cpServiceState` so both
@@ -209,11 +209,11 @@ pub struct I2cpSessionState {
     pub destination_hash: Hash,
     /// Destination identifier the session registers through.
     pub destination_id: DestinationId,
-    /// Bounded inbound payload queue (Plan 168 §5).
+    /// Bounded inbound payload queue.
     pub inbound: Mutex<InboundPayloadQueue>,
-    /// Bounded pending `MessageStatus` correlations (Plan 168 §4).
+    /// Bounded pending `MessageStatus` correlations.
     pub pending_status: Mutex<PendingStatusTable>,
-    /// Bounded outbound I2CP message counter (Plan 168 §10).
+    /// Bounded outbound I2CP message counter.
     pub pending_outbound: AtomicU32,
     /// Router-assigned message id counter.
     pub next_message_id: AtomicU32,
@@ -225,12 +225,12 @@ pub struct I2cpSessionState {
     /// task would block in `read_chunk` and the cross-session
     /// loopback shortcut would never surface the bytes.
     pub inbound_notify: Notify,
-    /// Plan 169 §2: most recent verified `SessionConfig.options`
+    /// Most recent verified `SessionConfig.options`
     /// mapping, used as the baseline for the next ReconfigureSession
     /// diff. The mutex makes the diff baseline immune to races
     /// between reconfigure and concurrent destroy paths.
     pub last_options: Mutex<Mapping>,
-    /// Plan 172 §9: explicit lifecycle phase.
+    /// Explicit lifecycle phase.
     pub phase: Mutex<I2cpSessionPhase>,
     /// Whether this session uses the counted local-zero-hop profile.
     pub is_zero_hop: bool,
@@ -283,7 +283,7 @@ impl I2cpSessionState {
     }
 
     /// Whether the session may send/receive application traffic.
-    /// Remote profiles preserve pre-172 best-effort behavior;
+    /// Remote profiles preserve the earlier best-effort behavior;
     /// zero-hop sessions require Usable + installed LS2.
     pub fn is_usable_for_data(&self) -> bool {
         if !self.is_zero_hop {
@@ -296,7 +296,7 @@ impl I2cpSessionState {
     }
 
     /// Returns a clone of the current reconfigure baseline mapping.
-    /// Used by Plan 169 reconfigure and reconfigure-diff tests.
+    /// Used by the reconfigure and reconfigure-diff tests.
     pub fn current_options(&self) -> Mapping {
         self.last_options
             .lock()
@@ -421,7 +421,7 @@ pub struct I2cpServiceState {
     sessions: Mutex<HashMap<SessionId, Arc<I2cpSessionState>>>,
     next_connection: AtomicU64,
     active_connections: Mutex<HashMap<u32, I2cpConnection>>,
-    /// Plan 172 §7: actual local router hash for zero-hop Lease gateways.
+    /// Actual local router hash for zero-hop Lease gateways.
     /// Derived once from an ephemeral router identity for this process
     /// (stable across sessions; no private key retained here).
     local_router_hash: Hash,
@@ -449,7 +449,7 @@ impl I2cpServiceState {
                     ))
                 })?;
         let destination_registry = Arc::new(Mutex::new(DestinationRegistry::new(registry_config)));
-        // Plan 172 §7: derive the local router hash from a fresh
+        // Derive the local router hash from a fresh
         // ephemeral router identity for this process. The private
         // material is dropped immediately; only the public hash is
         // retained as Lease gateway metadata (public, non-secret).
@@ -613,7 +613,7 @@ impl I2cpServiceState {
     }
 
     /// Looks up the I2CP session that owns a destination hash. The
-    /// lookup is the Plan 168 cross-session delivery seam: when a
+    /// lookup is the cross-session delivery seam: when a
     /// destination owned by one session receives a payload, the
     /// daemon routes it to the session returned here.
     pub fn session_for_destination(&self, hash: &Hash) -> Option<Arc<I2cpSessionState>> {
@@ -629,7 +629,7 @@ impl I2cpServiceState {
     }
 
     /// Returns the live outbound payload byte aggregate across every
-    /// session on the supplied connection. Used by the Plan 168
+    /// session on the supplied connection. Used by the
     /// aggregate-budget assertions.
     pub fn connection_outbound_depth(&self, connection: u32) -> (u32, usize) {
         let Ok(sessions) = self.sessions.lock() else {
@@ -752,7 +752,7 @@ impl I2cpServiceState {
     /// Drives one private I2CP connection without binding a listener or
     /// connecting a host socket. It shares listener admission and protocol
     /// execution semantics and returns before consuming bytes if at capacity.
-    #[allow(dead_code)] // The registered Plan 355 gateway is the production caller.
+    #[allow(dead_code)] // The registered gateway is the production caller.
     pub(crate) async fn drive_private_connection(
         self: Arc<Self>,
         stream: I2cpIoStream,
@@ -810,7 +810,7 @@ impl I2cpServiceState {
             registry.rollback(reservation.clone());
             return Err(ReserveError::DestinationRegistry(error.to_string()));
         }
-        // Plan 172 §9: for the counted local-zero-hop profile,
+        // For the counted local-zero-hop profile,
         // establish the real local inbound/outbound routes before the
         // Lease request is derived. The gateway is this process's
         // actual local router hash; tunnel ids are fresh, non-zero,
@@ -859,14 +859,14 @@ impl I2cpServiceState {
                 },
             );
         }
-        // Plan 168: register the per-session data-plane bookkeeping
+        // Register the per-session data-plane bookkeeping
         // keyed by the freshly committed session id. The map is
         // authoritative for the per-session bounded counters;
         // teardown drains it back to baseline.
-        // Plan 169 §2: seed the reconfigure baseline with the
+        // Seed the reconfigure baseline with the
         // verified SessionConfig mapping so the next Reconfigure
         // diff has a typed starting point.
-        // Plan 172 §9: remote sessions stay Usable (pre-172
+        // Remote sessions stay Usable (the earlier
         // best-effort); zero-hop sessions start AwaitingLeaseSet2 and
         // become Usable only after the atomic install commits.
         let initial_phase = if is_zero_hop {
@@ -958,7 +958,7 @@ impl I2cpServiceState {
             )));
         }
         drop(registry);
-        // Plan 172 §9: mark the session Usable only after the atomic
+        // Mark the session Usable only after the atomic
         // install commits. Rejection leaves no installed LS2,
         // decryption capability, or usable phase (fail-closed).
         if let Some(session_state) = self.session_state(session) {
@@ -998,7 +998,7 @@ impl I2cpServiceState {
                 let _ = sessions.destroy(session);
             }
         }
-        // Plan 168: drain every per-session data-plane state for
+        // Drain every per-session data-plane state for
         // this connection; the inbound queues, pending status
         // correlations, and outbound counters are released back to
         // baseline. The session map is the only source of truth for
@@ -1022,7 +1022,7 @@ impl I2cpServiceState {
         }
     }
 
-    /// Derives the Plan 172 counted `RequestVariableLeaseSet` leases
+    /// Derives the counted `RequestVariableLeaseSet` leases
     /// from the destination's real local zero-hop inbound pool.
     /// Returns an empty vector when the session, destination, or pool
     /// is missing (caller must fail closed and never emit it).
@@ -1144,9 +1144,9 @@ fn map_reserve_error_to_code(outcome: &ReserveError) -> SessionStatusCode {
     }
 }
 
-/// Projects the Plan 165 projected policy into a [`DestinationConfig`].
+/// Projects the projected policy into a [`DestinationConfig`].
 ///
-/// Plan 172 uses the projected destination config directly so the
+/// Uses the projected destination config directly so the
 /// zero-hop quantity (1,1) and remote quantities flow into the
 /// destination pool ceilings. Router-wide ceilings remain authoritative
 /// via [`project_options`].
@@ -1173,7 +1173,7 @@ async fn handle_connection(
     if let Err(error) = result {
         debug!(error = %error, "i2cp connection ended");
     }
-    // Plan 171: every terminal connection outcome must terminate the
+    // Every terminal connection outcome must terminate the
     // TCP stream deterministically before router-side bookkeeping is
     // released. Relying on `TcpStream` drop at task exit left the
     // peer-visible FIN/RST ordered after teardown scheduling, which
@@ -1194,7 +1194,7 @@ async fn handle_connection_inner(
     task_cancellation: CancellationToken,
     parent_token: CancellationToken,
 ) -> Result<(), I2cpConnectionError> {
-    // Plan 167 §4: protocol byte must arrive first.
+    // Protocol byte must arrive first.
     let protocol_byte =
         read_protocol_byte(stream, &state.config, task_cancellation.clone()).await?;
     if protocol_byte != PROTOCOL_BYTE {
@@ -1213,7 +1213,7 @@ async fn handle_connection_inner(
             biased;
             _ = task_cancellation.cancelled() => return Ok(()),
             _ = parent_token.cancelled() => return Ok(()),
-            // Plan 168: a sibling connection may push a
+            // A sibling connection may push a
             // `MessagePayload` onto this session's inbound queue.
             // The notify lets the receiver drain it without waiting
             // for the next client-driven read.
@@ -1249,7 +1249,7 @@ async fn handle_connection_inner(
                         FrameOutcome::Close => return Ok(()),
                     }
                 }
-                // Plan 168: after every inbound frame batch, drain
+                // After every inbound frame batch, drain
                 // any queued `MessagePayload` frames for the
                 // connection's owning session. Cross-session
                 // loopback delivery deposits into these queues; the
@@ -1358,10 +1358,10 @@ enum I2cpConnectionError {
     Timeout,
     #[error("i2cp connection io error: {0}")]
     Io(#[from] io::Error),
-    /// A bounded Plan 168 data-plane ceiling was exceeded.
+    /// A bounded data-plane ceiling was exceeded.
     #[error("i2cp data plane boundedness exceeded")]
     Overflow,
-    /// Plan 168 payload validation failed for a non-malformed
+    /// Payload validation failed for a non-malformed
     /// structural reason (out-of-range expiration, expired instant,
     /// unsupported semantics).
     #[error("i2cp payload rejected: {0}")]
@@ -1384,8 +1384,8 @@ async fn dispatch_frame(
     // ReconfigureSession also needs the raw body because the
     // structural codec parses the inner SessionConfig with the
     // bounded structural decoder; routing through dispatch_message
-    // would silently lose body-level errors. Plan 169 §2 owns the
-    // handler.
+    // would silently lose body-level errors. The reconfigure
+    // handler owns this case.
     if frame.message_type == i2pr_api::i2cp::MessageType::ReconfigureSession as u8 {
         return handle_reconfigure_session(
             state,
@@ -1397,7 +1397,7 @@ async fn dispatch_frame(
         .await;
     }
     let message = decode_typed(frame.message_type, &frame.body).map_err(|error| {
-        // Plan 172 §15: sanitized decode observation for the counted
+        // Sanitized decode observation for the counted
         // CreateLeaseSet2 path (no private bytes, no payload, no hex).
         if frame.message_type == i2pr_api::i2cp::MessageType::CreateLeaseSet2 as u8 {
             eprintln!(
@@ -1560,9 +1560,9 @@ async fn handle_create_session(
                 session,
                 status: SessionStatusCode::Created,
             };
-            // Plan 172 §9: the counted local-zero-hop profile derives
+            // The counted local-zero-hop profile derives
             // the Lease request from the destination's real local pool
-            // via the Plan 166 seam and requires >= 1 lease. An empty
+            // via the seam and requires >= 1 lease. An empty
             // request is never emitted for the counted path.
             let is_zero_hop = state.session_state(session).is_some_and(|s| s.is_zero_hop);
             if is_zero_hop {
@@ -1581,7 +1581,7 @@ async fn handle_create_session(
                     ))));
                 }
                 let followup = i2pr_api::i2cp::RequestVariableLeaseSet { session, leases };
-                // Plan 172 §15: sanitized request observation (gateway hash
+                // Sanitized request observation (gateway hash
                 // hex is public router metadata; no private bytes).
                 for lease in followup.leases.iter() {
                     let gateway_hex = {
@@ -1610,10 +1610,10 @@ async fn handle_create_session(
                     Box::new(Message::RequestVariableLeaseSet(followup)),
                 ));
             }
-            // Remote/best-effort path (pre-172): emit the empty
-            // follow-up so existing local suites and the retained Plan
-            // 170 diagnostic driver do not block. This path is never
-            // counted as Plan 172 lifecycle success.
+            // Remote/best-effort path: emit the empty
+            // follow-up so existing local suites and the retained
+            // diagnostic driver do not block. This path is never
+            // counted as a lifecycle success.
             let followup = i2pr_api::i2cp::RequestVariableLeaseSet {
                 session,
                 leases: Vec::new(),
@@ -1647,7 +1647,7 @@ async fn handle_reconfigure_session(
             "ReconfigureSession before CreateSession".to_owned(),
         ));
     };
-    // Plan 169 §2: the message_id on a ReconfigureSession matches
+    // The message_id on a ReconfigureSession matches
     // the session we just verified. The connection ownership check
     // happens after we resolve the session-state slot.
     let reconfigure = match decode_typed(frame.message_type, &frame.body) {
@@ -1712,7 +1712,7 @@ async fn handle_reconfigure_session(
     Ok(FrameOutcome::Reply(Box::new(Message::SessionStatus(reply))))
 }
 
-/// Outcome of one Plan 169 §2 reconfigure transaction.
+/// Outcome of one reconfigure transaction.
 ///
 /// Every variant carries enough context for tests to assert the
 /// classification; the daemon maps it onto a [`SessionStatusCode`]
@@ -1759,10 +1759,10 @@ pub enum ReconfigurationOutcome {
     Refused(String),
 }
 
-/// Applies one Plan 169 §2 reconfigure transaction against the
+/// Applies one reconfigure transaction against the
 /// supplied session state. The full new SessionConfig is verified
 /// before any state mutates, and the diff against the previous
-/// baseline is classified using the Plan 165 reconfigure table.
+/// baseline is classified using the reconfigure table.
 ///
 /// The transaction is all-or-nothing:
 /// - a malformed signature, an out-of-window creation date, or a
@@ -1812,7 +1812,7 @@ fn apply_reconfigure(
             return ReconfigurationOutcome::InvalidOptions(error.to_string());
         }
     };
-    // Project the new options through the Plan 165 disposition table
+    // Project the new options through the disposition table
     // so any unsupported / rejected option short-circuits before we
     // touch the baseline mapping.
     let _ = match project_options(
@@ -1824,7 +1824,7 @@ fn apply_reconfigure(
         Err(error) => return ReconfigurationOutcome::InvalidOptions(error.to_string()),
     };
     // Diff against the previous baseline. The classifier uses the
-    // Plan 165 `reconfiguration_class` helper for every key.
+    // `Reconfiguration_class` helper for every key.
     let classifications = classify_reconfigure_diff(&previous_options, verified.options());
     let mut requires_rebuild = false;
     let mut immutable_key: Option<String> = None;
@@ -1899,7 +1899,7 @@ async fn handle_destroy_session(
             let _ = registry.destroy(destroy.session);
         }
     }
-    // Plan 169 §3: drain the per-session Plan 168 data-plane state
+    // Drain the per-session data-plane state
     // synchronously so repeated DestroySession/CreateSession cycles
     // do not retain inbound queue, status correlation, or outbound
     // counters. The mutex is the only source of truth for the
@@ -1933,7 +1933,7 @@ async fn handle_create_lease_set2(
             "CreateLeaseSet2 session mismatch".to_owned(),
         ));
     }
-    // Plan 172 §15: sanitized lifecycle observation (no private bytes).
+    // Sanitized lifecycle observation (no private bytes).
     let lease_count = create.lease_set.leases().len();
     match state.install_client_lease_set2(
         connection_id,
@@ -1961,7 +1961,7 @@ async fn handle_create_lease_set2(
     }
 }
 
-// ---- Plan 168 SendMessage / SendMessageExpires / DestLookup / BandwidthLimits ----
+// ---- SendMessage / SendMessageExpires / DestLookup / BandwidthLimits ----
 
 /// Splits one I2CP payload into its gzip header and body, returning
 /// the typed header and the post-header compressed body.
@@ -2066,12 +2066,12 @@ async fn handle_send_message_expires(
     ))))
 }
 
-/// Routes one verified outbound payload through the Plan 168 data
+/// Routes one verified outbound payload through the data
 /// plane: validates the session/ownership/payload/expiration/flags,
 /// reserves an outbound slot, allocates a router message id,
 /// invokes the destination runtime, and maps the runtime outcome
 /// into an honest `MessageStatus` reply. Cross-session local delivery
-/// is implemented as the Plan 168 loopback shortcut.
+/// is implemented as the loopback shortcut.
 #[allow(clippy::too_many_arguments)]
 async fn enqueue_outbound_payload(
     state: &Arc<I2cpServiceState>,
@@ -2121,8 +2121,8 @@ async fn enqueue_outbound_payload(
             nonce,
         ));
     }
-    // Plan 172 §9/§13: counted zero-hop sessions may send only after
-    // the LS2 install commits. Remote profiles preserve pre-172
+    // Counted zero-hop sessions may send only after
+    // the LS2 install commits. Remote profiles preserve the earlier
     // best-effort behavior so existing suites stay green.
     if !session_state.is_usable_for_data() {
         return Ok(status_message(
@@ -2234,12 +2234,12 @@ async fn enqueue_outbound_payload(
     };
     // Hand the payload to the destination runtime. The runtime owns
     // its bounded outbound queue and reports whether it accepted
-    // the payload; we map the typed result into the Plan 168
+    // the payload; we map the typed result into the
     // outcome vocabulary. The payload bytes are *not* logged.
     let outcome = invoke_destination_outbound(state, &session_state, protocol, &payload).await;
     match outcome {
         Ok(()) => {
-            // Plan 168 §6 loopback shortcut: when the target
+            // Loopback shortcut: when the target
             // destination is owned by another I2CP session on this
             // router, route the same compressed payload to the
             // receiving session's `MessagePayload` queue so the
@@ -2364,7 +2364,7 @@ fn status_message(
 fn handle_dest_lookup(state: &I2cpServiceState, lookup: DestLookup) -> FrameOutcome {
     // DestLookup in the M9 profile resolves through the local
     // destination registry first; remote lookup through NetDB
-    // belongs to Plan 169. The plan 168 data plane never invents
+    // belongs to a later phase. The data plane never invents
     // network lookups or system DNS.
     let hash = lookup.hash;
     if let Ok(destinations) = state.destinations.lock()
@@ -2393,7 +2393,7 @@ fn handle_dest_lookup(state: &I2cpServiceState, lookup: DestLookup) -> FrameOutc
 /// configured `max_buffered_bytes_per_connection` ceiling so a client
 /// can read a useful ceiling without crossing into router policy.
 fn derive_bandwidth_reply(config: &I2cpConfig) -> BandwidthLimits {
-    // Documented in Plan 168 §8: client-side ceilings are derived
+    // Client-side ceilings are derived
     // from the router configuration snapshot; router-side limits stay
     // at the spec-defined neutral zero value. We expose the client
     // limits in KB/s rounded down so the I2CP wire never reports
@@ -2414,7 +2414,7 @@ fn derive_bandwidth_reply(config: &I2cpConfig) -> BandwidthLimits {
 }
 
 /// Current wall-clock milliseconds since the Unix epoch. Used by
-/// the Plan 168 expiration horizon check.
+/// the expiration horizon check.
 fn i2cp_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

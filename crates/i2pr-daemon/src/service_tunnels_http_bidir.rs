@@ -1,4 +1,4 @@
-//! Plan 290 Milestone 10 bidirectional HTTP server executor.
+//! Milestone 10 bidirectional HTTP server executor.
 //!
 //! Java I2PTunnel's deprecated HTTP bidirectional mode "functions
 //! as both a I2PTunnel HTTP Server, and a I2PTunnel HTTP client
@@ -7,7 +7,7 @@
 //! public server identity:
 //!
 //! - server half: accepted inbound Streaming filtered through the
-//!   Plan 290 HTTP server filter to the loopback target (shared
+//!   HTTP server filter to the loopback target (shared
 //!   SYN accept path, shared relay);
 //! - client half: the loopback HTTP proxy path (`http-client`
 //!   behavior with no outproxy — i2pr's HTTP client has no
@@ -75,7 +75,7 @@ pub async fn run_http_bidir_loop(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop both halves promptly.
+            // Drained runtimes stop both halves promptly.
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => {
                 handle_bidir_client_accept(
@@ -180,7 +180,7 @@ async fn handle_bidir_server_syn(
     let runtime_for_task = Arc::clone(runtime);
     let cancellation_for_task = cancellation.clone();
     let spec_id_for_log = runtime.spec_id.clone();
-    // Plan 296: resolve the ordered dial targets per connection so
+    // Resolve the ordered dial targets per connection so
     // multihoming rotation advances once per accepted SYN.
     let dial_targets = manager.server_dial_targets_for(runtime);
     tokio::spawn(async move {

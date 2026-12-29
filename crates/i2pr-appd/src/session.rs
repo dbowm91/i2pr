@@ -1,9 +1,9 @@
-//! Plan 369 §E — binding the managed-app v1 application protocol session.
+//! Binding the managed-app v1 application protocol session.
 //!
 //! # What a session is
 //!
 //! One launched application, its apphost transport, and its manager-protocol
-//! session. This is the only place in Plan 369 that speaks managed-app v1 to an
+//! session. This is the only place that speaks managed-app v1 to an
 //! application, and the only place that maps application logical stream ids to
 //! daemon manager-protocol handles.
 //!
@@ -99,7 +99,7 @@ pub enum SessionEnd {
 /// and terminate the launch instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OpenRefusal {
-    /// The requested service has no implementation in Plan 369.
+    /// The requested service has no implementation.
     UnsupportedService,
     /// The launch authority does not hold the capability this service needs.
     CapabilityDenied,
@@ -334,7 +334,7 @@ impl AppSession {
     /// presentation, stream mapping, teardown — can be qualified against an
     /// in-memory application without spawning one. It deliberately does **not**
     /// take authority or a launch request: those still come only from
-    /// [`crate::authority::LaunchAuthority`], which has no decoder. WP5 exercises
+    /// [`crate::authority::LaunchAuthority`], which has no decoder. Tests exercise
     /// the real path, with a real apphost process and a real application.
     #[allow(clippy::too_many_arguments)]
     pub fn attach(
@@ -639,7 +639,7 @@ impl AppSession {
                 self.on_reset(stream_id, reason).await?;
                 Ok(None)
             }
-            // No UI host exists in Plan 369, so there is nothing to bridge to.
+            // No UI host exists, so there is nothing to bridge to.
             AppToHostMessage::UiMessage { .. } => {
                 Err(AppdError::App("ui_message has no host in Plan 369"))
             }

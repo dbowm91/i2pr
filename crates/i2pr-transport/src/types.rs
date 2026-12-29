@@ -22,7 +22,7 @@ static NEXT_DELIVERY_ID: AtomicU64 = AtomicU64::new(1);
 /// Transport implementations currently covered by the contract surface.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum TransportKind {
-    /// The NTCP2 stream transport; wire behavior is deferred to later plans.
+    /// The NTCP2 stream transport; its wire behavior is not implemented here.
     Ntcp2,
     /// The SSU2 datagram transport; protocol foundation lives in
     /// `i2pr-transport-ssu2`, UDP/socket ownership stays in

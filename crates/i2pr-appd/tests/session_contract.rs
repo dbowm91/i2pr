@@ -1,4 +1,4 @@
-//! Plan 369 WP4 §E — managed-app v1 session evidence.
+//! Managed-app v1 session evidence.
 //!
 //! # What is exercised
 //!
@@ -6,7 +6,7 @@
 //! [`i2pr_appd::manager_link::ManagerLink`] against a scripted daemon peer. The
 //! session logic under test is exactly the production logic — greeting, hello
 //! matching, capability presentation, stream mapping, teardown — with only the
-//! apphost's *process* substituted. WP5 exercises the real process path.
+//! apphost's *process* substituted. A separate test exercises the real process path.
 //!
 //! Launch authority still comes from [`i2pr_appd::authority::LaunchAuthority`],
 //! which has no decoder, so a test cannot hand an application capabilities the

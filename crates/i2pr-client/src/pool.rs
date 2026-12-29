@@ -1,6 +1,6 @@
 //! Destination-owned tunnel pool policy.
 //!
-//! Plan 120 §5/§6 requires destination-specific pool ownership without forking
+//! Destination policy requires destination-specific pool ownership without forking
 //! tunnel cryptography or the data plane. The pool below reuses the shared
 //! bounded container [`BoundedTunnelPool`] from `i2pr-tunnel` (the exploratory
 //! pool's slot lifetime, expiry, activation ownership, and failure accounting)
@@ -8,11 +8,14 @@
 //! [`EstablishedMaterial`] is accepted; there is no production placeholder
 //! path.
 
+use std::collections::BTreeMap;
+
 use i2pr_proto::Hash;
 use i2pr_tunnel::pool::ActivationError;
 use i2pr_tunnel::{
     BoundedTunnelPool, EstablishedMaterial, EstablishedTunnel, LocalZeroHopInbound,
-    LocalZeroHopOutbound, RegisterError, RegisterOutcome, TunnelDirection, TunnelSlot, TunnelState,
+    LocalZeroHopOutbound, PoolFullError, RegisterError, RegisterOutcome, RegistrationError,
+    TunnelDirection, TunnelId, TunnelSlot, TunnelState, ZeroHopError,
 };
 
 use crate::config::{DestinationConfig, DestinationConfigError};
@@ -103,8 +106,18 @@ pub struct DestinationTunnelPool {
     zero_hop_outbound: Option<(TunnelSlot, LocalZeroHopOutbound)>,
     next_zero_hop_slot: u32,
     /// Cumulative standby-to-base promotions since construction or
-    /// the last [`Self::release_all`] (Plan 296).
+    /// the last [`Self::release_all`].
     standby_promotions: u64,
+    /// Pool slot to local inbound endpoint receive tunnel id, for
+    /// every live remote or zero-hop inbound registration. The
+    /// shared pool registrations are keyed by the creator tunnel
+    /// id, which is a distinct allocator draw from the local
+    /// endpoint id the data plane and the owner table key on
+    /// (mixing the two deafened all tunneled service inbound after
+    /// the first pool refresh). This map is the
+    /// single durable translation; it is maintained on every
+    /// insert and every removal path.
+    inbound_local_receive: BTreeMap<TunnelSlot, TunnelId>,
 }
 
 impl DestinationTunnelPool {
@@ -124,6 +137,7 @@ impl DestinationTunnelPool {
             // from zero upward; zero-hop allocates from 0x4000_0000.
             next_zero_hop_slot: 0x4000_0000,
             standby_promotions: 0,
+            inbound_local_receive: BTreeMap::new(),
         })
     }
 
@@ -139,7 +153,7 @@ impl DestinationTunnelPool {
         slot
     }
 
-    /// Registers one bounded local zero-hop inbound tunnel (Plan 172 §6.1).
+    /// Registers one bounded local zero-hop inbound tunnel.
     ///
     /// The gateway must be the actual local router hash; the tunnel id
     /// must be fresh, non-zero, and non-sentinel. Capacity follows the
@@ -154,7 +168,7 @@ impl DestinationTunnelPool {
     ) -> Result<TunnelSlot, DestinationPoolError> {
         if !entry.is_usable(now_seconds) {
             return Err(DestinationPoolError::Register(
-                "zero-hop inbound already expired".to_owned(),
+                DestinationPoolRegisterError::from("zero-hop inbound already expired"),
             ));
         }
         // Duplicate tunnel id is idempotent.
@@ -168,7 +182,9 @@ impl DestinationTunnelPool {
         for registration in self.inner.inbound_registrations() {
             if registration.tunnel_id() == entry.receive_tunnel() {
                 return Err(DestinationPoolError::Register(
-                    "zero-hop tunnel id aliases an active remote route".to_owned(),
+                    DestinationPoolRegisterError::from(
+                        "zero-hop tunnel id aliases an active remote route",
+                    ),
                 ));
             }
         }
@@ -176,20 +192,22 @@ impl DestinationTunnelPool {
             self.inner.inbound_len() + usize::from(self.zero_hop_inbound.is_some() as u8);
         if combined >= usize::from(self.config.inbound_target()) {
             return Err(DestinationPoolError::Register(
-                "destination inbound pool full".to_owned(),
+                DestinationPoolRegisterError::from("destination inbound pool full"),
             ));
         }
         let slot = self.alloc_zero_hop_slot();
         self.zero_hop_inbound = Some((slot, entry));
+        self.inbound_local_receive
+            .insert(slot, entry.receive_tunnel());
         self.consecutive_failures = 0;
         Ok(slot)
     }
 
-    /// Registers one bounded local zero-hop outbound path (Plan 172 §6.2).
+    /// Registers one bounded local zero-hop outbound path.
     ///
     /// The entry is the destination tunnel product's local route, not a
     /// fabricated transport peer. Local cross-destination routing may
-    /// continue to use the Plan 168 shortcut; this entry makes
+    /// continue to use the shortcut; this entry makes
     /// [`Self::is_usable`] honest about the outbound route.
     pub fn register_local_zero_hop_outbound(
         &mut self,
@@ -198,7 +216,7 @@ impl DestinationTunnelPool {
     ) -> Result<TunnelSlot, DestinationPoolError> {
         if !entry.is_usable(now_seconds) {
             return Err(DestinationPoolError::Register(
-                "zero-hop outbound already expired".to_owned(),
+                DestinationPoolRegisterError::from("zero-hop outbound already expired"),
             ));
         }
         if let Some((slot, existing)) = &self.zero_hop_outbound
@@ -211,7 +229,7 @@ impl DestinationTunnelPool {
             self.inner.outbound_len() + usize::from(self.zero_hop_outbound.is_some() as u8);
         if combined >= usize::from(self.config.outbound_target()) {
             return Err(DestinationPoolError::Register(
-                "destination outbound pool full".to_owned(),
+                DestinationPoolRegisterError::from("destination outbound pool full"),
             ));
         }
         let slot = self.alloc_zero_hop_slot();
@@ -247,10 +265,22 @@ impl DestinationTunnelPool {
                 expected: TunnelDirection::Inbound,
             });
         }
+        // Capture the local endpoint receive id before the material
+        // moves into the shared pool.
+        let local_receive = established.local_inbound_receive();
         let outcome = self
             .inner
             .register_inbound_with_material(established, now_seconds)
             .map_err(DestinationPoolError::from)?;
+        // The shared pool keys registrations by the creator tunnel
+        // id, which never reaches the data plane or the owner
+        // table; record the local endpoint id from the pre-move
+        // material so refresh/eviction translate slots without
+        // mixing the namespaces. Insert-if-absent: a
+        // duplicate registration names an already-mapped slot.
+        self.inbound_local_receive
+            .entry(outcome.slot())
+            .or_insert(local_receive);
         self.consecutive_failures = 0;
         Ok(outcome.slot())
     }
@@ -279,7 +309,7 @@ impl DestinationTunnelPool {
     /// through the same deterministic clock and are removed so the
     /// lease source disappears.
     ///
-    /// Plan 296: remote evictions that standby tunnels cover count
+    /// Remote evictions that standby tunnels cover count
     /// as standby promotions (a standby moves into base coverage).
     pub fn advance_time(&mut self, now_seconds: u64) -> Vec<TunnelSlot> {
         let standby_in_before = self.standby_inbound();
@@ -287,6 +317,9 @@ impl DestinationTunnelPool {
         let inbound_before = self.inner.inbound_len();
         let outbound_before = self.inner.outbound_len();
         let mut evicted = self.inner.advance_time(now_seconds);
+        for slot in &evicted {
+            self.inbound_local_receive.remove(slot);
+        }
         if let Some((slot, entry)) = &self.zero_hop_inbound
             && !entry.is_usable(now_seconds)
         {
@@ -337,7 +370,7 @@ impl DestinationTunnelPool {
     /// Marks a slot failed, removing it and incrementing the bounded failure
     /// counter. Zero-hop slots are removed from the zero-hop tables.
     ///
-    /// Plan 296: losing a remote slot while standby tunnels are held
+    /// Losing a remote slot while standby tunnels are held
     /// counts one standby promotion (a standby moves into base
     /// coverage, so usability computed on the base target is
     /// preserved). Deliberate [`Self::remove`] capacity changes do
@@ -347,6 +380,7 @@ impl DestinationTunnelPool {
             && *stored == slot
         {
             self.zero_hop_inbound = None;
+            self.inbound_local_receive.remove(&slot);
             let _ = self.note_build_failure();
             return true;
         }
@@ -363,6 +397,7 @@ impl DestinationTunnelPool {
         let outbound_before = self.inner.outbound_len();
         let removed = self.inner.mark_failed(slot).is_some();
         if removed {
+            self.inbound_local_receive.remove(&slot);
             // Exactly one remote slot left; a held standby covers it.
             if inbound_before > self.inner.inbound_len() {
                 if standby_in_before > 0 {
@@ -383,6 +418,7 @@ impl DestinationTunnelPool {
             && *stored == slot
         {
             self.zero_hop_inbound = None;
+            self.inbound_local_receive.remove(&slot);
             return true;
         }
         if let Some((stored, _)) = &self.zero_hop_outbound
@@ -391,7 +427,11 @@ impl DestinationTunnelPool {
             self.zero_hop_outbound = None;
             return true;
         }
-        self.inner.remove(slot).is_some()
+        if self.inner.remove(slot).is_some() {
+            self.inbound_local_receive.remove(&slot);
+            return true;
+        }
+        false
     }
 
     /// Number of registered inbound tunnels (remote + zero-hop).
@@ -400,7 +440,7 @@ impl DestinationTunnelPool {
     }
 
     /// Established remote inbound tunnels held ready beyond the base
-    /// quantity target (Plan 296 standby). Zero-hop local routes are
+    /// quantity target. Zero-hop local routes are
     /// not standby: they are not built spares. Standby tunnels
     /// promote automatically when a base tunnel fails or expires
     /// (see [`Self::standby_promotions`]).
@@ -411,7 +451,7 @@ impl DestinationTunnelPool {
     }
 
     /// Established remote outbound tunnels held ready beyond the base
-    /// quantity target (Plan 296 standby; see
+    /// quantity target (standby; see
     /// [`Self::standby_inbound`]).
     pub fn standby_outbound(&self) -> usize {
         self.inner
@@ -513,6 +553,59 @@ impl DestinationTunnelPool {
         sources
     }
 
+    /// Number of inbound tunnels whose advertised lease still outlives the
+    /// rotation horizon at `now_seconds`.
+    ///
+    /// A tunnel whose advertised lease ends inside the rotation window
+    /// cannot carry the lease the destination keeps advertising for the
+    /// next cycle: the advertised lease would die before the replacement
+    /// exists. The replenishment counts only the tunnels that still
+    /// cover the rotation horizon, so the replacement is built while the
+    /// old tunnel is still alive and the destination never has an
+    /// unresolvable gap.
+    ///
+    /// The count is bounded by the pool's own inbound registrations; the
+    /// zero-hop local route counts when its own advertised lease covers
+    /// the horizon.
+    pub fn inbound_lease_covering_count(&self, now_seconds: u64) -> usize {
+        let lifetime = u64::from(self.config.tunnel_lifetime_seconds());
+        let margin = u64::from(self.config.lease_publication_margin_seconds());
+        let horizon =
+            now_seconds.saturating_add(u64::from(self.config.lease_rotation_margin_seconds()));
+        let mut covering = 0usize;
+        for registration in self.inner.inbound_registrations() {
+            if registration.state() != TunnelState::Established {
+                continue;
+            }
+            let tunnel_expires = registration.created_at_seconds().saturating_add(lifetime);
+            if tunnel_expires.saturating_sub(margin) > horizon {
+                covering = covering.saturating_add(1);
+            }
+        }
+        if let Some((_, entry)) = &self.zero_hop_inbound
+            && entry.is_usable(now_seconds)
+            && entry.expires_seconds().saturating_sub(margin) > horizon
+        {
+            covering = covering.saturating_add(1);
+        }
+        covering
+    }
+
+    /// How many more inbound tunnels the pool can still admit.
+    ///
+    /// The replenishment is bounded by this: a build whose registration
+    /// the pool must reject as "pool full" is a wasted tunnel build.
+    pub fn inbound_free_capacity(&self) -> usize {
+        let capacity = usize::from(self.config.pool_inbound_capacity());
+        let established = self
+            .inner
+            .inbound_registrations()
+            .iter()
+            .filter(|registration| registration.state() == TunnelState::Established)
+            .count();
+        capacity.saturating_sub(established)
+    }
+
     /// Returns the active remote outbound registrations in stable slot order.
     pub fn outbound_registrations(&self) -> Vec<i2pr_tunnel::TunnelRegistration> {
         self.inner.outbound_registrations()
@@ -574,9 +667,59 @@ impl DestinationTunnelPool {
         if self.zero_hop_outbound.take().is_some() {
             released += 1;
         }
+        self.inbound_local_receive.clear();
         self.consecutive_failures = 0;
         self.standby_promotions = 0;
         released
+    }
+
+    /// Returns the local inbound endpoint receive tunnel id bound to
+    /// the supplied pool slot, when the slot holds a live remote or
+    /// zero-hop inbound registration. The shared pool registrations
+    /// key on the creator tunnel id; this is the durable
+    /// translation to the id the data plane, the owner table, and
+    /// the bridge key on. Returns `None` for unknown,
+    /// outbound, or already-removed slots.
+    pub fn inbound_local_receive(&self, slot: TunnelSlot) -> Option<TunnelId> {
+        self.inbound_local_receive.get(&slot).copied()
+    }
+}
+
+/// Rejection detail surfaced through [`DestinationPoolError::Register`].
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+pub enum DestinationPoolRegisterError {
+    /// Pool-specific ad hoc rejection text.
+    #[error("{0}")]
+    Message(String),
+    /// Zero-hop construction rejected the entry.
+    #[error("{0}")]
+    ZeroHop(#[from] ZeroHopError),
+    /// The shared pool is at capacity for the requested direction.
+    #[error("{0}")]
+    PoolFull(#[from] PoolFullError),
+    /// The registration failed validation before the pool accepted it.
+    #[error("{0}")]
+    InvalidRegistration(#[from] RegistrationError),
+}
+
+impl From<RegisterError> for DestinationPoolRegisterError {
+    fn from(error: RegisterError) -> Self {
+        match error {
+            RegisterError::Full { kind, .. } => Self::PoolFull(kind),
+            RegisterError::Invalid(inner) => Self::InvalidRegistration(inner),
+        }
+    }
+}
+
+impl From<&'static str> for DestinationPoolRegisterError {
+    fn from(message: &'static str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl From<String> for DestinationPoolRegisterError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
     }
 }
 
@@ -599,15 +742,12 @@ pub enum DestinationPoolError {
     },
     /// The bounded pool rejected the registration.
     #[error("destination pool registration rejected: {0}")]
-    Register(String),
+    Register(#[from] DestinationPoolRegisterError),
 }
 
 impl From<RegisterError> for DestinationPoolError {
     fn from(error: RegisterError) -> Self {
-        match error {
-            RegisterError::Full { kind, .. } => Self::Register(format!("{kind}")),
-            RegisterError::Invalid(inner) => Self::Register(format!("{inner}")),
-        }
+        Self::Register(error.into())
     }
 }
 
@@ -631,7 +771,7 @@ mod tests {
     #[test]
     fn inbound_material_yields_gateway_and_receive_tunnel_id() {
         let mut pool = pool();
-        let material = established_inbound(11);
+        let material = established_inbound(11).expect("established material");
         let expected_gateway = material.inbound_gateway().0.hash();
         let expected_tunnel = material.inbound_gateway().1.get();
         pool.register_inbound(material, 1_000).expect("register");
@@ -644,8 +784,11 @@ mod tests {
     #[test]
     fn advertised_expiry_never_exceeds_tunnel_expiry() {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(12), 1_000)
-            .expect("register");
+        pool.register_inbound(
+            established_inbound(12).expect("established material"),
+            1_000,
+        )
+        .expect("register");
         let source = pool.inbound_lease_sources(1_000)[0];
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
         assert_eq!(source.tunnel_expires_seconds(), 1_000 + lifetime);
@@ -661,7 +804,7 @@ mod tests {
     fn expired_or_failed_tunnel_is_not_advertised() {
         let mut pool = pool();
         let slot = pool
-            .register_inbound(established_inbound(13), 0)
+            .register_inbound(established_inbound(13).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.inbound_lease_sources(0).len(), 1);
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
@@ -679,16 +822,67 @@ mod tests {
 
     fn pool_with_one_inbound(seed: u64) -> DestinationTunnelPool {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(seed), 0)
+        pool.register_inbound(established_inbound(seed).expect("established material"), 0)
             .expect("register");
         pool
+    }
+
+    #[test]
+    fn inbound_covering_count_withdraws_a_tunnel_inside_the_rotation_window() {
+        // Regression: the replenishment must count the
+        // tunnels whose advertised lease still outlives the rotation
+        // horizon, so the replacement is built while the old tunnel is
+        // still alive. Counting the raw registration instead left the
+        // advertised lease to die before the replacement existed, and the
+        // rotation had nothing better to publish.
+        let mut pool = pool();
+        pool.register_inbound(established_inbound(31).expect("established material"), 0)
+            .expect("register");
+        let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
+        let publication =
+            u64::from(DestinationConfig::balanced().lease_publication_margin_seconds());
+        let rotation = u64::from(DestinationConfig::balanced().lease_rotation_margin_seconds());
+        // The advertised lease ends at `lifetime - publication`. The
+        // tunnel stops covering the horizon `rotation` seconds earlier.
+        assert_eq!(pool.inbound_lease_covering_count(0), 1);
+        let horizon_start = lifetime - publication - rotation;
+        assert_eq!(pool.inbound_lease_covering_count(horizon_start - 1), 1);
+        assert_eq!(
+            pool.inbound_lease_covering_count(horizon_start),
+            0,
+            "a tunnel inside the rotation window no longer covers the target"
+        );
+        assert_eq!(pool.inbound_lease_covering_count(horizon_start + 1), 0);
+        // The tunnel is still registered and still usable while its
+        // advertised lease lives: the withdrawal is a *replenishment*
+        // signal, not an eviction.
+        assert_eq!(pool.inbound_registrations().len(), 1);
+        assert_eq!(pool.inbound_lease_sources(horizon_start).len(), 1);
+    }
+
+    #[test]
+    fn inbound_covering_count_ignores_withdrawn_and_failed_tunnels() {
+        let mut pool = pool();
+        pool.register_inbound(established_inbound(32).expect("established material"), 0)
+            .expect("register");
+        let slot = pool.inbound_lease_sources(0)[0].slot();
+        assert!(pool.mark_failed(slot));
+        assert_eq!(pool.inbound_lease_covering_count(0), 0);
+    }
+
+    #[test]
+    fn destination_pool_register_error_variants_are_typed() {
+        assert!(matches!(
+            DestinationPoolRegisterError::from(ZeroHopError::ZeroTunnelId),
+            DestinationPoolRegisterError::ZeroHop(ZeroHopError::ZeroTunnelId)
+        ));
     }
 
     #[test]
     fn direction_mismatch_is_rejected() {
         let mut pool = pool();
         let error = pool
-            .register_inbound(established_outbound(15), 0)
+            .register_inbound(established_outbound(15).expect("established material"), 0)
             .expect_err("mismatch");
         assert!(matches!(
             error,
@@ -697,7 +891,7 @@ mod tests {
             }
         ));
         let error = pool
-            .register_outbound(established_inbound(16), 0)
+            .register_outbound(established_inbound(16).expect("established material"), 0)
             .expect_err("mismatch");
         assert!(matches!(
             error,
@@ -726,7 +920,7 @@ mod tests {
             }
         );
         assert!(pool.replacement_paused());
-        pool.register_inbound(established_inbound(17), 0)
+        pool.register_inbound(established_inbound(17).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.consecutive_failures(), 0);
         assert!(!pool.replacement_paused());
@@ -736,41 +930,51 @@ mod tests {
     fn usability_requires_minimum_inbound_and_one_outbound() {
         let mut pool = pool();
         assert!(!pool.is_usable(0));
-        pool.register_inbound(established_inbound(18), 0)
+        pool.register_inbound(established_inbound(18).expect("established material"), 0)
             .expect("register");
         assert!(!pool.is_usable(0));
-        pool.register_outbound(established_outbound(19), 0)
+        pool.register_outbound(established_outbound(19).expect("established material"), 0)
             .expect("register");
         assert!(pool.is_usable(0));
     }
 
     #[test]
     fn standby_tunnels_promote_on_primary_failure() {
-        // Plan 296: base target 2 plus backup 2 holds two standby
+        // Base target 2 plus backup 2 holds two standby
         // inbound tunnels; failing base tunnels promotes standby
         // (usability on the base target preserved) while failures
-        // still count toward the replacement threshold.
+        // still count toward the replacement threshold. One replacement
+        // headroom slot past base plus backup exists because the
+        // tunnel that replaces an expiring lease has to be admissible
+        // while that lease's tunnel is still alive.
         let config =
             DestinationConfig::try_new(2, 2, 1, 2, 2, 0, false, 600, 2, 8, 64, 1024, 60, 120)
                 .expect("config");
         let mut pool = DestinationTunnelPool::new(config).expect("pool");
         for seed in [31, 32, 33, 34] {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register");
         }
         for seed in [35, 36] {
-            pool.register_outbound(established_outbound(seed), 0)
+            pool.register_outbound(established_outbound(seed).expect("established material"), 0)
                 .expect("register");
         }
         assert_eq!(pool.standby_inbound(), 2);
         assert_eq!(pool.standby_outbound(), 0);
         assert_eq!(pool.standby_promotions(), 0);
         assert!(pool.is_usable(0));
-        // The effective target bounds registration: a fifth
-        // inbound tunnel has nowhere to stand by.
+        // The effective target plus the replacement headroom
+        // bounds registration: one more inbound tunnel stands by, and
+        // the next has nowhere to stand by.
         assert!(
-            pool.register_inbound(established_inbound(37), 0).is_err(),
-            "registration past base plus backup must fail"
+            pool.register_inbound(established_inbound(37).expect("established material"), 0)
+                .is_ok(),
+            "the replacement headroom admits one tunnel past base plus backup"
+        );
+        assert!(
+            pool.register_inbound(established_inbound(38).expect("established material"), 0)
+                .is_err(),
+            "registration past base plus backup plus the replacement headroom must fail"
         );
         // Fail two base tunnels: both promote, usability holds,
         // and both failures count toward the threshold.
@@ -779,33 +983,34 @@ mod tests {
             assert!(pool.mark_failed(slot));
         }
         assert_eq!(pool.standby_promotions(), 2);
-        assert_eq!(pool.standby_inbound(), 0);
+        assert_eq!(pool.standby_inbound(), 1);
         assert!(pool.is_usable(0));
         assert_eq!(pool.consecutive_failures(), 2);
         assert!(!pool.replacement_paused());
-        // Fail the remaining base tunnels: no standby left, so no
-        // further promotion and usability is lost.
-        for _ in 0..2 {
+        // Fail the remaining inbound tunnels: no standby left, so no
+        // further promotion beyond the one the headroom slot still
+        // covered, and usability is lost.
+        while !pool.inbound_lease_sources(0).is_empty() {
             let slot = pool.inbound_lease_sources(0)[0].slot();
             assert!(pool.mark_failed(slot));
         }
-        assert_eq!(pool.standby_promotions(), 2);
+        assert_eq!(pool.standby_promotions(), 3);
         assert!(!pool.is_usable(0));
     }
 
     #[test]
     fn standby_expiry_promotes_and_release_resets() {
-        // Plan 296: expiry promotes like failure; release_all
+        // Expiry promotes like failure; release_all
         // returns the pool (and the promotion counter) to baseline.
         let config =
             DestinationConfig::try_new(2, 2, 1, 2, 1, 0, false, 600, 2, 8, 64, 1024, 60, 120)
                 .expect("config");
         let mut pool = DestinationTunnelPool::new(config).expect("pool");
         for seed in [41, 42, 43] {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register");
         }
-        pool.register_outbound(established_outbound(44), 0)
+        pool.register_outbound(established_outbound(44).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.standby_inbound(), 1);
         let lifetime = u64::from(DestinationConfig::balanced().tunnel_lifetime_seconds());
@@ -823,9 +1028,9 @@ mod tests {
     #[test]
     fn release_all_drops_every_slot() {
         let mut pool = pool();
-        pool.register_inbound(established_inbound(20), 0)
+        pool.register_inbound(established_inbound(20).expect("established material"), 0)
             .expect("register");
-        pool.register_outbound(established_outbound(21), 0)
+        pool.register_outbound(established_outbound(21).expect("established material"), 0)
             .expect("register");
         assert_eq!(pool.len(), 2);
         assert_eq!(pool.release_all(), 2);
@@ -836,11 +1041,11 @@ mod tests {
     fn replacement_tunnel_replaces_the_advertised_lease_source() {
         let mut pool = pool();
         let first = pool
-            .register_inbound(established_inbound(22), 0)
+            .register_inbound(established_inbound(22).expect("established material"), 0)
             .expect("register");
         let original = pool.inbound_lease_sources(0)[0];
         assert!(pool.remove(first));
-        pool.register_inbound(established_inbound(23), 10)
+        pool.register_inbound(established_inbound(23).expect("established material"), 10)
             .expect("register");
         let replacement = pool.inbound_lease_sources(10)[0];
         assert_ne!(replacement.slot(), original.slot());
@@ -851,25 +1056,103 @@ mod tests {
     fn group_pool_holds_two_inbound_and_outbound_paths_then_expires_them() {
         let mut pool = pool();
         for seed in 31..33 {
-            pool.register_inbound(established_inbound(seed), 0)
+            pool.register_inbound(established_inbound(seed).expect("established material"), 0)
                 .expect("register inbound target slot");
-            pool.register_outbound(established_outbound(seed + 10), 0)
-                .expect("register outbound target slot");
+            pool.register_outbound(
+                established_outbound(seed + 10).expect("established material"),
+                0,
+            )
+            .expect("register outbound target slot");
         }
         assert_eq!(pool.inbound_registrations().len(), 2);
         assert_eq!(pool.outbound_registrations().len(), 2);
         assert_eq!(pool.inbound_lease_sources(0).len(), 2);
 
-        assert!(pool.register_inbound(established_inbound(99), 0).is_err());
+        // The inbound pool carries one replacement headroom
+        // so the tunnel that replaces an expiring lease can be admitted
+        // while that tunnel is still alive. The outbound pool keeps its
+        // plain target bound.
         assert!(
-            pool.register_outbound(established_outbound(100), 0)
+            pool.register_inbound(established_inbound(99).expect("established material"), 0)
+                .is_ok()
+        );
+        assert!(
+            pool.register_inbound(established_inbound(98).expect("established material"), 0)
+                .is_err(),
+            "the replacement headroom admits exactly one tunnel"
+        );
+        assert!(
+            pool.register_outbound(established_outbound(100).expect("established material"), 0)
                 .is_err()
         );
 
         let evicted = pool.advance_time(u64::from(pool.config().tunnel_lifetime_seconds()));
-        assert_eq!(evicted.len(), 4);
+        assert_eq!(evicted.len(), 5);
         assert!(pool.inbound_registrations().is_empty());
         assert!(pool.outbound_registrations().is_empty());
         assert!(pool.inbound_lease_sources(u64::MAX).is_empty());
+    }
+
+    /// The pool records the local endpoint receive id
+    /// per inbound slot, distinct from the creator id the shared
+    /// registrations key on. The data plane, the owner table, and
+    /// the bridge all key on the local id; this translation is what
+    /// keeps refresh/eviction in the right namespace.
+    #[test]
+    fn inbound_slot_maps_to_local_endpoint_receive_id() {
+        let mut pool = pool();
+        let material = established_inbound(40).expect("established material");
+        let creator = material.creator_tunnel_id();
+        let local = material.local_inbound_receive();
+        assert_ne!(creator, local, "fixture must exercise distinct namespaces");
+        let slot = pool.register_inbound(material, 0).expect("register");
+        assert_eq!(pool.inbound_local_receive(slot), Some(local));
+        // The shared registration still keys on the creator id.
+        let registration = pool
+            .inbound_registrations()
+            .into_iter()
+            .find(|registration| registration.slot() == slot)
+            .expect("registration");
+        assert_eq!(registration.tunnel_id(), creator);
+    }
+
+    /// Every removal path drops the local translation:
+    /// expiry eviction, explicit failure, unconditional removal,
+    /// and full release. A stale translation would resurrect a
+    /// dead endpoint id into a later refresh.
+    #[test]
+    fn inbound_local_translation_cleared_on_every_removal_path() {
+        let mut pool = pool();
+        let first = pool
+            .register_inbound(established_inbound(41).expect("established material"), 0)
+            .expect("register");
+        let second = pool
+            .register_inbound(established_inbound(42).expect("established material"), 0)
+            .expect("register");
+        assert!(pool.inbound_local_receive(first).is_some());
+        assert!(pool.inbound_local_receive(second).is_some());
+
+        assert!(pool.mark_failed(first));
+        assert_eq!(pool.inbound_local_receive(first), None);
+        assert!(pool.inbound_local_receive(second).is_some());
+
+        assert!(pool.remove(second));
+        assert_eq!(pool.inbound_local_receive(second), None);
+
+        let third = pool
+            .register_inbound(established_inbound(43).expect("established material"), 0)
+            .expect("register");
+        assert!(pool.inbound_local_receive(third).is_some());
+        let lifetime = u64::from(pool.config().tunnel_lifetime_seconds());
+        let evicted = pool.advance_time(lifetime);
+        assert!(evicted.contains(&third));
+        assert_eq!(pool.inbound_local_receive(third), None);
+
+        let fourth = pool
+            .register_inbound(established_inbound(44).expect("established material"), 0)
+            .expect("register");
+        assert!(pool.inbound_local_receive(fourth).is_some());
+        pool.release_all();
+        assert_eq!(pool.inbound_local_receive(fourth), None);
     }
 }

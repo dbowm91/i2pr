@@ -1,4 +1,4 @@
-//! Plan 150 — external-harness SAM listener example binary.
+//! External-harness SAM listener example binary.
 //!
 //! This example boots the i2pr SAM 3.1 listener on an ephemeral
 //! loopback port, prints the bound port as a single line of JSON
@@ -11,7 +11,7 @@
 //! `i2pr_daemon` library internals.
 //!
 //! The example is **not** a production daemon path; it deliberately
-//! skips the identity/bootstrap pipeline. Per Plan 149 the
+//! skips the identity/bootstrap pipeline. The
 //! `SESSION CREATE` handler self-composes its own destination
 //! runtime from SAM protocol commands alone, so no router
 //! identity is required.

@@ -1,9 +1,9 @@
 //! Typed SAM v3.1 command surface.
 //!
-//! Plan 136 recognises the Milestone 7 command vocabulary even when
-//! later plans own execution. Recognition does **not** imply feature
-//! support; the typed model carries enough information for later
-//! handlers to distinguish:
+//! The parser recognises the Milestone 7 command vocabulary even when
+//! the runtime does not yet execute every command. Recognition does
+//! **not** imply feature support; the typed model carries enough
+//! information for handlers to distinguish:
 //!
 //! - known/supported baseline command;
 //! - known command with unsupported style/version/option;
@@ -267,7 +267,7 @@ pub enum UnsupportedReason {
     UnsupportedCommandFamily(String),
 }
 
-/// Style values for `SESSION CREATE` (Plan 136 baseline supports
+/// Style values for `SESSION CREATE` (the baseline supports
 /// `STREAM` only).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionStyle {

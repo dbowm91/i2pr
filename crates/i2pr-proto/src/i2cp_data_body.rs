@@ -1,4 +1,4 @@
-//! Plan 192 — i2pd-compatible I2CP-style Data body codec.
+//! Codec for the i2pd-compatible I2CP-style Data body.
 //!
 //! The codec emits and parses the wire layout that
 //! `i2pd::client::ClientDestination::HandleDataMessage`
@@ -207,7 +207,7 @@ pub enum I2cpDataBodyDecodeError {
     /// length derived from the gzip trailer.
     ///
     /// Retained for API compatibility; the current decoder inflates
-    /// general deflate streams with `flate2` (Plan 193: i2pd's
+    /// general deflate streams with `flate2` (i2pd's
     /// streaming path compresses with real deflate) instead of
     /// parsing stored-block headers, so this variant is no longer
     /// produced on the decode path.
@@ -228,7 +228,7 @@ pub enum I2cpDataBodyDecodeError {
     },
     /// The deflate stream failed to decompress (malformed or
     /// truncated deflate data as reported by the inflater).
-    DecompressionFailed(String),
+    DeflateIo(std::io::Error),
     /// A codec error from the underlying length/structure codec.
     Codec(CodecError),
 }
@@ -280,8 +280,8 @@ impl core::fmt::Display for I2cpDataBodyDecodeError {
                 formatter,
                 "I2CP Data body stored-block header byte {observed:#04x} is not 0x01"
             ),
-            Self::DecompressionFailed(detail) => {
-                write!(formatter, "I2CP Data body deflate error: {detail}")
+            Self::DeflateIo(error) => {
+                write!(formatter, "I2CP Data body deflate error: {error:?}")
             }
             Self::Codec(error) => write!(formatter, "I2CP Data body codec: {error}"),
         }
@@ -289,6 +289,12 @@ impl core::fmt::Display for I2cpDataBodyDecodeError {
 }
 
 impl std::error::Error for I2cpDataBodyDecodeError {}
+
+impl From<std::io::Error> for I2cpDataBodyDecodeError {
+    fn from(error: std::io::Error) -> Self {
+        Self::DeflateIo(error)
+    }
+}
 
 /// Errors surfaced by [`encode_i2cp_data_body`].
 #[derive(Debug)]
@@ -342,7 +348,7 @@ fn reserved_gzip_flag_value() -> u8 {
 /// Encodes one application payload into the i2pd-compatible I2CP
 /// Data body wire format. The returned bytes are ready to be wrapped
 /// in an `I2npBody::Data(OpaqueMessageBody { payload })` envelope
-/// (and, per Plan 192, that envelope itself is wrapped in the
+/// (and that envelope itself is wrapped in the
 /// 9-byte NTCP2/SSU2 short-transport I2NP header that i2pd parses
 /// inside an ECIES-X25519 Garlic clove).
 ///
@@ -515,9 +521,7 @@ pub fn decode_i2cp_data_body(input: &[u8]) -> Result<I2cpDataBody, I2cpDataBodyD
                 if error.kind() == std::io::ErrorKind::UnexpectedEof {
                     return Err(I2cpDataBodyDecodeError::Truncated);
                 }
-                return Err(I2cpDataBodyDecodeError::DecompressionFailed(format!(
-                    "{error:?}"
-                )));
+                return Err(I2cpDataBodyDecodeError::DeflateIo(error));
             }
         }
     }
@@ -560,7 +564,7 @@ pub fn decode_i2cp_data_body(input: &[u8]) -> Result<I2cpDataBody, I2cpDataBodyD
 /// Garlic cloves: a 9-byte NTCP2/SSU2 short-transport header whose
 /// payload is the bytes returned by [`encode_i2cp_data_body`].
 ///
-/// Per Plan 192, this is the canonical outbound destination message
+/// This is the canonical outbound destination message
 /// carrier. i2pd's `ECIESX25519AEADRatchetSession::HandleECIESX25519GarlicClove`
 /// (`/tmp/i2pd-src/libi2pd/Garlic.cpp:1023-1028`) parses a 9-byte
 /// short-transport header inside ECIES cloves; the prior 16-byte
@@ -627,6 +631,15 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deflate_io_failure_is_typed() {
+        let source = std::io::Error::new(std::io::ErrorKind::InvalidData, "bad deflate");
+        assert!(matches!(
+            I2cpDataBodyDecodeError::from(source),
+            I2cpDataBodyDecodeError::DeflateIo(_)
+        ));
+    }
 
     #[test]
     fn round_trip_for_each_protocol_recovers_original_payload() {
@@ -816,7 +829,7 @@ mod tests {
 
     #[test]
     fn short_transport_data_body_has_no_u32_prefix() {
-        // Plan 193: inside ECIES cloves i2pd parses the 9-byte
+        // Inside ECIES cloves i2pd parses the 9-byte
         // short-transport header and then the I2CP body directly.
         // An extra `u32` shifts the body by four bytes so i2pd reads
         // the source-port low byte as the protocol (`Unexpected
@@ -859,7 +872,7 @@ mod tests {
 
     #[test]
     fn real_deflate_member_decodes() {
-        // Plan 193: i2pd's `StreamingDestination::CreateDataMessage`
+        // I2pd's `StreamingDestination::CreateDataMessage`
         // compresses with real deflate when its gzip flag is set, so
         // the member is a fixed/dynamic Huffman stream rather than
         // the stored no-compression block this codec's encoder

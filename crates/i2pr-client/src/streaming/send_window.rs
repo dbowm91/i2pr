@@ -54,8 +54,7 @@ pub enum SendWindowDecision {
     Backpressure,
 }
 
-/// Outcome of a NACK-aware cumulative acknowledgement (Plan 130 §7
-/// D4). Mirrors the reference contract: packets at or below
+/// Outcome of a NACK-aware cumulative acknowledgement. Mirrors the reference contract: packets at or below
 /// `ack_through` are cleared unless they were explicitly NACKed;
 /// duplicate acknowledgements are idempotent and never regress state.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -71,7 +70,7 @@ pub struct AckOutcome {
 }
 
 /// The first application sequence number on an established stream
-/// (Plan 130 §6 C1). I2P Streaming reserves sequence 0 for the SYN,
+///. I2P Streaming reserves sequence 0 for the SYN,
 /// the SYN response, and the plain-ACK control form; ordinary post-
 /// SYN data begins at sequence 1 and increments by one per message
 /// except plain ACKs and retransmissions.
@@ -147,7 +146,7 @@ impl SendWindowPolicy {
     }
 
     /// Applies one inbound cumulative acknowledgement with its NACK
-    /// list (Plan 130 §7 D4, reference contract from the Java I2P
+    /// list (reference contract from the Java I2P
     /// `Connection.ackPackets` behavior and the Streaming
     /// specification):
     ///

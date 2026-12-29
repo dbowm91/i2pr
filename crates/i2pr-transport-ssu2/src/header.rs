@@ -2,7 +2,7 @@
 //!
 //! These types encode/decode the long (32-byte) and short (16-byte)
 //! header layouts before header protection is applied. Cryptographic
-//! header protection belongs to Plan 156; this module performs no
+//! header protection belongs to the handshake layer; this module performs no
 //! ChaCha20 masking and no AEAD. Parsing requires exact sizes,
 //! validates version/network/type fields with typed errors, and
 //! exposes connection IDs and packet numbers only after structural

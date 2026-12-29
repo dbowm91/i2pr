@@ -1,12 +1,12 @@
 //! Destination runtime, non-secret handle, and bounded router-local registry.
 //!
-//! Plan 120 §3/§4/§11 owns the deterministic destination lifecycle. The runtime
+//! This module owns the deterministic destination lifecycle. The runtime
 //! composes the destination identity owner, the destination tunnel pool, the
 //! LeaseSet2 lifecycle, and the bounded payload queues. Readiness is derived
 //! from real usable tunnels: a destination is never `Usable` merely because its
 //! keys exist.
 //!
-//! Plan 166 preserves the router-owned path unchanged and adds a
+//! Preserves the router-owned path unchanged and adds a
 //! capability-oriented client-owned mode that shares one destination
 //! runtime. The router-owned seam still owns the destination signing
 //! private key and at most one `Arc<DestinationIdentity>` allocation; the
@@ -37,7 +37,8 @@ use crate::message::{
     BoundedPayloadQueue, DestinationPayload, PayloadError, QueuedOutbound, RoutingUnavailable,
 };
 use crate::pool::{
-    BuildFailureDisposition, DestinationPoolError, DestinationTunnelPool, InboundLeaseSource,
+    BuildFailureDisposition, DestinationPoolError, DestinationPoolRegisterError,
+    DestinationTunnelPool, InboundLeaseSource,
 };
 
 /// Deterministic destination lifecycle state.
@@ -86,9 +87,9 @@ impl DestinationState {
     }
 }
 
-/// Bounded command vocabulary a caller may address to a destination. Plan 122
-/// owns the asynchronous transport of these commands; Plan 120 defines the
-/// contract so the runtime surface is stable.
+/// Bounded command vocabulary a caller may address to a destination. The
+/// routing layer owns the asynchronous transport of these commands; this
+/// contract stays stable so the runtime surface does too.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DestinationCommand {
@@ -150,7 +151,7 @@ pub struct DestinationRuntime {
     /// Public destination material for client-owned mode. For
     /// router-owned mode the public view is derived from
     /// `identity`; the field is `Some` for both so the ECIES
-    /// dispatcher and the Plan 167 daemon can read the public
+    /// dispatcher and the daemon can read the public
     /// destination without branching.
     public: DestinationPublic,
     /// Client-owned inbound decryption capability. `None` until a
@@ -182,7 +183,7 @@ impl DestinationRuntime {
 
     /// Constructs a router-owned destination runtime that shares an
     /// existing `Arc<DestinationIdentity>` allocation with another owner
-    /// (e.g. the SAM product bridge). Plan 149 §3 Option A preserves the
+    /// (e.g. the SAM product bridge). Sharing the allocation preserves the
     /// "one logical destination -> one private identity allocation" invariant
     /// by routing both owners through the same `Arc`.
     pub fn with_shared_identity(
@@ -268,7 +269,7 @@ impl DestinationRuntime {
     }
 
     /// Returns a clone of the shared `Arc<DestinationIdentity>` capability.
-    /// Plan 149 §3 Option A lets the SAM product bridge and the runtime share
+    /// Option A lets the SAM product bridge and the runtime share
     /// one secret allocation: callers that need long-lived identity access
     /// (e.g. the SAM STREAM bridge) clone this `Arc`, never the underlying
     /// `DestinationIdentity`. Returns `None` for client-owned destinations.
@@ -343,7 +344,7 @@ impl DestinationRuntime {
 
     /// Mutably borrows the destination tunnel pool. Production
     /// callers use the typed `admit_*` accessors; this seam exists
-    /// for fixtures and Plan 166 tests that need to drop a tunnel
+    /// for fixtures and tests that need to drop a tunnel
     /// out of band to simulate expiry races.
     pub fn pool_mut(&mut self) -> &mut DestinationTunnelPool {
         &mut self.pool
@@ -414,7 +415,7 @@ impl DestinationRuntime {
         }
         // Cross-check the supplied capability public key against the
         // destination's embedded encryption public key BEFORE we
-        // even look at the LeaseSet2. Plan 172 §11: legacy ElGamal-slot
+        // even look at the LeaseSet2. Legacy ElGamal-slot
         // destinations (every modern reference client ships ElGamal
         // type 0 in the Destination slot even for X25519 LS2 sessions;
         // the slot has been unused since 2005) carry a zeroed static
@@ -443,7 +444,7 @@ impl DestinationRuntime {
         Ok(())
     }
 
-    /// Builds the lease request material the Plan 167 daemon sends
+    /// Builds the lease request material the daemon sends
     /// to the client when leases approach expiry. The request is
     /// sourced from the destination's real inbound pool; the router
     /// never synthesizes replacement leases for client-owned mode.
@@ -476,7 +477,7 @@ impl DestinationRuntime {
     }
 
     /// Advances the client-owned LeaseSet2 refresh decision without
-    /// popping the request. The Plan 167 daemon calls this once per
+    /// popping the request. The daemon calls this once per
     /// poll cycle to keep `client_refresh_pending` in sync with
     /// `now_seconds`.
     pub fn poll_client_refresh(&mut self, now_seconds: u64) {
@@ -527,7 +528,7 @@ impl DestinationRuntime {
         Ok(tunnel)
     }
 
-    /// Registers the Plan 172 local zero-hop inbound/outbound pair for a
+    /// Registers the local zero-hop inbound/outbound pair for a
     /// client-owned localhost destination.
     ///
     /// The gateway is `ctx.local_router_hash` (the actual local router
@@ -548,9 +549,9 @@ impl DestinationRuntime {
             crate::identity::DestinationOwnership::ClientOwned
         ) {
             return Err(DestinationRuntimeError::Pool(
-                DestinationPoolError::Register(
-                    "zero-hop routes require a client-owned destination".to_owned(),
-                ),
+                DestinationPoolError::Register(DestinationPoolRegisterError::from(
+                    "zero-hop routes require a client-owned destination",
+                )),
             ));
         }
         let inbound = i2pr_tunnel::LocalZeroHopInbound::new(
@@ -560,7 +561,7 @@ impl DestinationRuntime {
             lifetime_seconds,
         )
         .map_err(|error| {
-            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.to_string()))
+            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.into()))
         })?;
         let outbound = i2pr_tunnel::LocalZeroHopOutbound::new(
             outbound_route_id,
@@ -568,7 +569,7 @@ impl DestinationRuntime {
             lifetime_seconds,
         )
         .map_err(|error| {
-            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.to_string()))
+            DestinationRuntimeError::Pool(DestinationPoolError::Register(error.into()))
         })?;
         let inbound_slot = self
             .pool
@@ -618,10 +619,54 @@ impl DestinationRuntime {
         self.pool.inbound_lease_sources(now_seconds)
     }
 
+    /// Number of inbound tunnels whose advertised lease still outlives the
+    /// rotation horizon at `now_seconds`.
+    ///
+    /// The replenishment counts these, not the raw
+    /// registration count. A tunnel whose advertised lease ends inside the
+    /// rotation window can no longer carry the lease the destination keeps
+    /// advertising, so its replacement must be built **while that tunnel is
+    /// still alive** — otherwise the advertised lease dies before the
+    /// replacement exists and the destination is unresolvable for the gap.
+    pub fn inbound_lease_covering_count(&self, now_seconds: u64) -> usize {
+        self.pool.inbound_lease_covering_count(now_seconds)
+    }
+
+    /// How many inbound tunnels must still be built for the destination to
+    /// hold its configured inbound target at `now_seconds`.
+    ///
+    /// The count is the tunnels whose advertised lease still covers the
+    /// rotation horizon, not the number of live
+    /// registrations: a tunnel inside the rotation window cannot carry
+    /// the lease the destination keeps advertising, so its replacement is
+    /// owed while that tunnel is still alive.
+    ///
+    /// The result is bounded by the pool's free inbound capacity: a build
+    /// the pool would reject as "pool full" is a wasted tunnel build.
+    pub fn inbound_replenishment_deficit(&self, now_seconds: u64) -> usize {
+        let target = usize::from(self.config.inbound_target());
+        let covering = self.pool.inbound_lease_covering_count(now_seconds);
+        let wanted = target.saturating_sub(covering);
+        wanted.min(self.pool.inbound_free_capacity())
+    }
+
     /// Returns the remote inbound registrations retained by this
-    /// Destination's canonical pool.
+    /// destination's pool. Registrations key on the creator tunnel
+    /// id; use [`Self::inbound_local_receive`] for the data-plane
+    /// endpoint id.
     pub fn inbound_registrations(&self) -> Vec<i2pr_tunnel::TunnelRegistration> {
         self.pool.inbound_registrations()
+    }
+
+    /// Returns the local inbound endpoint receive tunnel id for one
+    /// live pool slot, or `None` when the slot holds no live
+    /// inbound registration. The data-plane registry, the owner
+    /// table, and the bridge all key on this id.
+    pub fn inbound_local_receive(
+        &self,
+        slot: i2pr_tunnel::TunnelSlot,
+    ) -> Option<i2pr_tunnel::TunnelId> {
+        self.pool.inbound_local_receive(slot)
     }
 
     /// Returns the remote outbound registrations retained by this
@@ -685,8 +730,8 @@ impl DestinationRuntime {
     /// Enqueues an outbound application payload into the bounded queue.
     ///
     /// The payload is accepted for later routing but reported as not routable:
-    /// Plan 120 explicitly forbids injecting plaintext into tunnel delivery as
-    /// a shortcut around the Plan 121 Garlic session layer.
+    /// Explicitly forbids injecting plaintext into tunnel delivery as
+    /// a shortcut around the Garlic session layer.
     pub fn enqueue_outbound(
         &mut self,
         payload: DestinationPayload,
@@ -1039,20 +1084,78 @@ mod tests {
     fn usable_runtime(seed: u64, now: u64) -> DestinationRuntime {
         let mut runtime = runtime(seed);
         runtime
-            .admit_inbound(established_inbound(seed.wrapping_mul(3) + 1), now)
+            .admit_inbound(
+                established_inbound(seed.wrapping_mul(3) + 1).expect("established material"),
+                now,
+            )
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(seed.wrapping_mul(3) + 2), now)
+            .admit_outbound(
+                established_outbound(seed.wrapping_mul(3) + 2).expect("established material"),
+                now,
+            )
             .expect("outbound");
         runtime.refresh_lease_set(now).expect("refresh");
         runtime
     }
 
     #[test]
+    fn the_inbound_deficit_opens_when_the_lease_enters_the_rotation_window() {
+        // Regression: the destination owes a replacement
+        // inbound tunnel once its advertised lease enters the rotation
+        // window — while the tunnel is still alive, so the advertised
+        // lease never dies before the replacement exists. Counting the
+        // live registrations instead kept the deficit at zero, and the
+        // rotation then had no replacement to publish.
+        let mut runtime = runtime(4_871);
+        runtime
+            .admit_inbound(established_inbound(4_872).expect("established material"), 0)
+            .expect("inbound");
+        runtime
+            .admit_outbound(
+                established_outbound(4_873).expect("established material"),
+                0,
+            )
+            .expect("outbound");
+        let config = DestinationConfig::balanced();
+        let lifetime = u64::from(config.tunnel_lifetime_seconds());
+        let publication = u64::from(config.lease_publication_margin_seconds());
+        let rotation = u64::from(config.lease_rotation_margin_seconds());
+        let target = usize::from(config.inbound_target());
+
+        assert_eq!(
+            runtime.inbound_replenishment_deficit(0),
+            target.saturating_sub(1),
+            "one tunnel is missing at the start"
+        );
+        // The advertised lease ends at `lifetime - publication`; the
+        // tunnel leaves the rotation window `rotation` seconds earlier.
+        let window = lifetime - publication - rotation;
+        assert_eq!(
+            runtime.inbound_replenishment_deficit(window - 1),
+            target.saturating_sub(1),
+            "the tunnel still covers the horizon before the window"
+        );
+        assert_eq!(
+            runtime.inbound_replenishment_deficit(window),
+            target,
+            "the tunnel inside the rotation window is owed a replacement"
+        );
+        assert_eq!(
+            runtime.inbound_replenishment_deficit(window + 1),
+            target,
+            "the tunnel inside the rotation window is owed a replacement"
+        );
+    }
+
+    #[test]
     fn pool_activation_keeps_group_registration_and_inbound_lease_source() {
         let mut runtime = runtime(31_515);
         let slot = runtime
-            .admit_inbound(established_inbound(31_516), 1_000)
+            .admit_inbound(
+                established_inbound(31_516).expect("established material"),
+                1_000,
+            )
             .expect("register inbound material");
         let activated = runtime
             .activate_tunnel(slot, 1_001)
@@ -1089,7 +1192,7 @@ mod tests {
     fn inbound_only_destination_stays_building() {
         let mut runtime = runtime(3);
         runtime
-            .admit_inbound(established_inbound(31), 0)
+            .admit_inbound(established_inbound(31).expect("established material"), 0)
             .expect("inbound");
         assert_eq!(runtime.state(), DestinationState::BuildingTunnels);
         runtime.refresh_lease_set(0).expect("refresh");
@@ -1119,10 +1222,10 @@ mod tests {
         let identity = DestinationIdentity::generate(&mut rng).expect("identity");
         let mut runtime = DestinationRuntime::new(identity, config).expect("runtime");
         runtime
-            .admit_inbound(established_inbound(51), 0)
+            .admit_inbound(established_inbound(51).expect("established material"), 0)
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(52), 0)
+            .admit_outbound(established_outbound(52).expect("established material"), 0)
             .expect("outbound");
         runtime.refresh_lease_set(0).expect("refresh");
         assert_eq!(runtime.state(), DestinationState::Usable);
@@ -1169,7 +1272,10 @@ mod tests {
         assert_eq!(runtime.state(), DestinationState::Stopping);
         assert!(runtime.lease_set().is_none());
         assert!(matches!(
-            runtime.admit_inbound(established_inbound(71), 1_000),
+            runtime.admit_inbound(
+                established_inbound(71).expect("established material"),
+                1_000
+            ),
             Err(DestinationRuntimeError::Stopping)
         ));
         assert_eq!(
@@ -1218,10 +1324,10 @@ mod tests {
         let mut registry = DestinationRegistry::new(RegistryConfig::default());
         let mut runtime = runtime(12);
         runtime
-            .admit_inbound(established_inbound(121), 0)
+            .admit_inbound(established_inbound(121).expect("established material"), 0)
             .expect("inbound");
         runtime
-            .admit_outbound(established_outbound(122), 0)
+            .admit_outbound(established_outbound(122).expect("established material"), 0)
             .expect("outbound");
         let id = registry.insert(runtime).expect("insert");
         let shutdown = registry.remove(&id).expect("removed");

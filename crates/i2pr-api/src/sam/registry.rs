@@ -1,4 +1,4 @@
-//! Global bounded SAM session registry (Plan 137 §7).
+//! Global bounded SAM session registry.
 //!
 //! The registry tracks every active SAM session by:
 //!
@@ -475,7 +475,7 @@ impl SamSessionRegistry {
     }
 
     /// Returns a bounded deterministic snapshot of live session
-    /// identifiers for administrative inspection (Plan 288).
+    /// identifiers for administrative inspection.
     ///
     /// Identifiers are non-secret operator-chosen labels carrying no
     /// destination key material. The snapshot is sorted, capped at 64

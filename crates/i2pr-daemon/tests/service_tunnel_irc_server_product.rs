@@ -1,9 +1,9 @@
-//! Plan 179 §10 service-tunnel IRC server product black-box tests.
+//! Service-tunnel IRC server product black-box tests.
 //!
 //! Tests exercise the daemon-side IRC server tunnel after listener
 //! startup and drive behavior only through TCP and the runtime-
-//! neutral registration interceptor. The tests cover the Plan 179
-//! §10 black-box matrix that does not require the full I2P
+//! neutral registration interceptor. The tests cover the §10
+//! black-box matrix that does not require the full I2P
 //! Streaming byte round-trip:
 //!
 //! - authenticated peer Destination hash projection to
@@ -22,11 +22,11 @@
 //! - resource counters return to baseline after handoff.
 //!
 //! The full I2P Streaming byte round-trip over local TCP for the
-//! IRC server profile is owned by the Plan 180 reconcile pass,
+//! IRC server profile is owned by the reconcile pass,
 //! which generalizes the per-destination runtime driver to service
-//! tunnels. Plan 179 does not silently weaken that criterion:
+//! tunnels. This suite does not silently weaken that criterion:
 //! every behavior testable without the runtime driver loop is
-//! exercised here, while the byte round-trip remains a Plan 180
+//! exercised here, while the byte round-trip remains a reconcile
 //! deliverable. The runtime-neutral interceptor tests in
 //! `i2pr-service-tunnels::irc::server` cover the line-level
 //! rewrite, registration bounds, and pre-registration policy,
@@ -35,13 +35,17 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{ephemeral_destination, temp_data_dir};
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use i2pr_client::DestinationIdentity;
-use i2pr_crypto::OsRng;
 use i2pr_runtime::{CancellationToken, ChildFailurePolicy, ChildScope};
 use i2pr_service_tunnels::{
     DestinationPolicy as DPolicy, ServerTarget, ServiceTimeouts, ServiceTunnelId,
@@ -56,25 +60,6 @@ use i2pr_daemon::service_tunnels_irc_server::{
     RegistrationOutcome, RegistrationRejection, RegistrationState, intercept_registration,
     project_peer_hostname,
 };
-
-fn ephemeral_destination() -> DestinationIdentity {
-    let mut rng = OsRng;
-    DestinationIdentity::generate(&mut rng).expect("ephemeral identity")
-}
-
-fn temp_data_dir(name: &str) -> tempfile::TempDir {
-    let directory = tempfile::Builder::new()
-        .prefix(name)
-        .tempdir()
-        .expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("set tempdir permissions");
-    }
-    directory
-}
 
 fn build_manager(data_dir: &Path, server: ServiceTunnelSpec) -> Arc<ServiceTunnelManager> {
     let tunnel_set = ServiceTunnelSet {
@@ -573,8 +558,8 @@ async fn irc_server_registration_target_writes_prefix_then_handsoff() {
     // End-to-end style test: the registration interceptor
     // produces a prefix, the executor writes it to a scripted
     // loopback target, and the target observes the projected
-    // hostname. The full Streaming round-trip is Plan 180
-    // reconcile work; the executor here writes directly to the
+    // hostname. The full Streaming round-trip is reconcile
+    // work; the executor here writes directly to the
     // local target TcpStream.
     let directory = temp_data_dir("irc-srv-target");
     let target_listener = TcpListener::bind("127.0.0.1:0").await.expect("target bind");
@@ -699,7 +684,7 @@ async fn irc_server_target_refusal_closes_cleanly() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn irc_server_after_handoff_bytes_are_transparent() {
-    // Plan 179 §10 case 14: after handoff, the registration
+    // Case 14: after handoff, the registration
     // state machine returns Ready; the runtime-neutral module
     // never parses subsequent bytes, leaving them to the raw
     // pump. The unit-test below proves the same peer

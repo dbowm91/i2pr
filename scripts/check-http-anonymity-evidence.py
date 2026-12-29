@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed Plan 308 validator for sanitized family captures."""
+"""Fail-closed validator for sanitized family captures."""
 
 from __future__ import annotations
 

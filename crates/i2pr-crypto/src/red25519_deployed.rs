@@ -31,7 +31,7 @@
 //! [`crate::red25519`] rather than duplicating curve arithmetic, so they cannot drift apart in
 //! arithmetic even though they deliberately differ in transcript.
 //!
-//! # Scope discipline (ADR 0032, Plan 346)
+//! # Scope discipline (ADR 0032)
 //!
 //! Nothing in this module is reachable from the common signature layer. The generic
 //! [`crate::verify_signature`] path and `SigningKeyType::RedDsaSha512Ed25519` continue to mean

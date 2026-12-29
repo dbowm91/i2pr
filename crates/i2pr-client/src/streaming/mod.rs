@@ -1,11 +1,11 @@
 //! Minimal I2P Streaming core.
 //!
-//! Plan 123 owns the first reliable bidirectional byte-stream API in
+//! Owns the first reliable bidirectional byte-stream API in
 //! `i2pr`. The streaming layer is destination-scoped: each local
 //! destination owns one [`StreamingManager`] that mediates every
 //! outbound and inbound streaming connection. The streaming layer never
-//! owns sockets or network primitives; it composes with Plan 122's
-//! destination routing for outbound composition and Plan 122's inbound
+//! owns sockets or network primitives; it composes with the
+//! destination routing for outbound composition and the inbound
 //! dispatch for inbound routing.
 //!
 //! # Layering
@@ -14,12 +14,12 @@
 //! StreamingManager
 //!   -> Connection state machine (synchronous, deterministic clock)
 //!     -> wire codec (i2pr-proto streaming)
-//!     -> Plan 122 compose_outbound_delivery / DestinationDispatcher
+//!     -> compose_outbound_delivery / DestinationDispatcher
 //!     -> DestinationRegistry / DestinationTunnelPool
 //! ```
 //!
-//! SAM and I2CP remain downstream of this module; this plan does not add
-//! them.
+//! SAM and I2CP remain downstream of this module; neither is added
+//! here.
 
 #![forbid(unsafe_code)]
 
@@ -56,7 +56,11 @@ pub use connection::{
 };
 pub use errors::StreamingError;
 #[allow(unused_imports)]
-pub use events::{AckObservation, InboundStreamEvent, OutboundStreamEvent, WirePacketObservation};
+pub use events::{
+    AckGenerationAccounting, AckObservation, DataPacketIngressAccounting, InboundStreamEvent,
+    OutboundStreamEvent, SynIngressAccounting, SynIngressRejectCause, SynResponseIngressAccounting,
+    WirePacketObservation,
+};
 #[allow(unused_imports)]
 pub use manager::{
     ConnectOutcome, ConnectionRefused, DEFAULT_ADVERTISED_MAX_PAYLOAD, DeliveredApplicationBytes,
@@ -72,7 +76,9 @@ pub use retransmit::{
 };
 #[allow(unused_imports)]
 pub use send_window::{SendWindowConfig, SendWindowDecision, SendWindowPolicy};
-pub use transport::{StreamingTransport, TransportError, TransportOutcome, TransportSendRequest};
+pub use transport::{
+    OutboundPacketKind, StreamingTransport, TransportError, TransportOutcome, TransportSendRequest,
+};
 
 #[cfg(test)]
 pub(crate) mod testing;

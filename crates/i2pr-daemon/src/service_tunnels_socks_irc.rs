@@ -1,4 +1,4 @@
-//! Plan 290 Milestone 10 SOCKS + IRC filter composition executor.
+//! Milestone 10 SOCKS + IRC filter composition executor.
 //!
 //! Java I2PTunnel's "SOCKS IRC" client mode is a SOCKS proxy whose
 //! post-CONNECT traffic passes through the IRC client command
@@ -76,7 +76,7 @@ pub async fn run_socks_irc_connection(
     let limits = Socks5Limits::defaults();
     let mut stream = stream;
     let negotiation =
-        // Plan 342: `socks-irc` is refused the seven-field outproxy block by
+        // `Socks-irc` is refused the seven-field outproxy block by
         // `kind_accepts_outproxy_block`, so its parser stays `.i2p`-only. The
         // explicit argument records that as a decision rather than an omission.
         match negotiate_socks_destination(
@@ -111,7 +111,9 @@ pub async fn run_socks_irc_connection(
     {
         if via_socks4a {
             let _ = stream
-                .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                    i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                ))
                 .await;
         } else {
             let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -127,7 +129,9 @@ pub async fn run_socks_irc_connection(
         Err(_error) => {
             if via_socks4a {
                 let _ = stream
-                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                        i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                    ))
                     .await;
             } else {
                 let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -154,7 +158,9 @@ pub async fn run_socks_irc_connection(
         Err(_error) => {
             if via_socks4a {
                 let _ = stream
-                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(false))
+                    .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                        i2pr_service_tunnels::Socks4aReplyCode::Rejected,
+                    ))
                     .await;
             } else {
                 let reply = i2pr_service_tunnels::build_socks5_reply(
@@ -187,7 +193,9 @@ pub async fn run_socks_irc_connection(
     }
     if via_socks4a {
         if stream
-            .write_all(&i2pr_service_tunnels::build_socks4a_reply(true))
+            .write_all(&i2pr_service_tunnels::build_socks4a_reply(
+                i2pr_service_tunnels::Socks4aReplyCode::Granted,
+            ))
             .await
             .is_err()
         {
@@ -280,7 +288,7 @@ pub async fn run_socks_irc_loop(
         let accept = tokio::select! {
             biased;
             _ = cancellation.cancelled() => break,
-            // Plan 289: drained runtimes stop accepting promptly (see
+            // Drained runtimes stop accepting promptly (see
             // `run_client_loop`).
             _ = drain_cancel.cancelled() => break,
             accept = listener.accept() => accept,
