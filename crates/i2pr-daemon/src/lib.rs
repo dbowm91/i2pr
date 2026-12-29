@@ -4336,12 +4336,33 @@ fn bootstrap_daemon_inner(
     Ok((report, shared))
 }
 
+fn reseed_probe(store: &RouterInfoStore) -> RouterInfoStore {
+    let mut probe = RouterInfoStore::with_config(store.config());
+    for (_, record) in store.iter() {
+        let outcome = probe.insert(record.clone());
+        debug_assert_eq!(outcome, i2pr_netdb::InsertOutcome::Inserted);
+    }
+    probe
+}
+
+fn reseed_thresholds_unmet(config: &Config, store: &RouterInfoStore) -> bool {
+    let stats = store.stats();
+    bootstrap::reseed_sparsity(
+        config.reseed.enabled,
+        stats.record_count,
+        stats.floodfill_advertiser_count,
+        config.netdb.min_router_infos,
+        config.netdb.min_floodfill_advertisers,
+    )
+    .fetches()
+}
+
 async fn fetch_online_reseed(
     config: &Config,
     now_seconds: u64,
-    minimum_new_records: usize,
+    mut probe: RouterInfoStore,
 ) -> Vec<Vec<u8>> {
-    if !config.reseed.enabled
+    if !reseed_thresholds_unmet(config, &probe)
         || !config
             .reseed
             .sources
@@ -4364,16 +4385,9 @@ async fn fetch_online_reseed(
             .min(bootstrap::MAX_RESEED_BYTES_HARD),
         ..ReseedIngestLimits::default()
     };
-    let mut probe = RouterInfoStore::with_config(RouterInfoStoreConfig::new(
-        config.netdb.max_records,
-        config.netdb.max_encoded_bytes,
-    ));
     let ingestor = ReseedIngestor::with_limits(&trust, limits);
     let validation_time = now_seconds.saturating_mul(1000);
     let context = ValidationContext::new(Date::from_millis(validation_time));
-    // One verified record is enough to keep a source. The configured minimum
-    // decides when to stop asking further sources, and a shortfall is still kept.
-    let target = minimum_new_records.max(1);
     let mut kept = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     for source in &config.reseed.sources {
@@ -4416,7 +4430,7 @@ async fn fetch_online_reseed(
                 kept.push(response.body);
                 let stored = probe.stats().record_count;
                 tracing::info!(accepted, stored, "reseed source accepted");
-                if stored >= target {
+                if !reseed_thresholds_unmet(config, &probe) {
                     return kept;
                 }
             }
@@ -4430,10 +4444,13 @@ async fn fetch_online_reseed(
     }
     if kept.is_empty() {
         tracing::warn!("all configured HTTPS reseed sources failed bounded verification");
-    } else if probe.stats().record_count < minimum_new_records {
+    } else if reseed_thresholds_unmet(config, &probe) {
+        let stats = probe.stats();
         tracing::warn!(
-            accepted = probe.stats().record_count,
-            required = minimum_new_records,
+            stored = stats.record_count,
+            required_routers = config.netdb.min_router_infos,
+            floodfills = stats.floodfill_advertiser_count,
+            required_floodfills = config.netdb.min_floodfill_advertisers,
             "reseed kept a partial peer set"
         );
     }
@@ -4526,15 +4543,13 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
         "reseed sparsity decision"
     );
     if sparsity.fetches() {
-        let bundles = fetch_online_reseed(
-            &config,
-            now_seconds,
-            config
-                .netdb
-                .min_router_infos
-                .saturating_sub(report.snapshot.record_count),
-        )
-        .await;
+        let probe = {
+            let bootstrap = bootstrap_handle
+                .lock()
+                .map_err(|_| DaemonError::RuntimeBootstrap("bootstrap lock poisoned".to_owned()))?;
+            reseed_probe(bootstrap.store())
+        };
+        let bundles = fetch_online_reseed(&config, now_seconds, probe).await;
         if !bundles.is_empty() {
             (report, bootstrap_handle) =
                 bootstrap_daemon_inner(&config, now_seconds, None, Some(bundles))?;
@@ -5019,7 +5034,7 @@ mod tests {
         );
         let config = Config::parse(&config_text).expect("valid disabled reseed config");
         assert!(
-            fetch_online_reseed(&config, 1_800_000_000, 1)
+            fetch_online_reseed(&config, 1_800_000_000, RouterInfoStore::default())
                 .await
                 .is_empty()
         );
@@ -5099,14 +5114,24 @@ mod tests {
         });
 
         let config_text = format!(
-            "schema_version = 1\n[router]\ndata_dir = {:?}\n[netdb]\nmin_router_infos = 1\nmin_floodfill_advertisers = 0\n[reseed]\nenabled = true\nmax_su3_bytes = 1048576\n[[reseed.sources]]\nurl = \"https://localhost:{port}/i2pseeds.su3?netid=2\"\nsigner_id = \"trusted\"\ncertificate_path = {:?}\ntls_root_path = {:?}\n[[reseed.sources]]\nurl = \"https://two.example/i2pseeds.su3?netid=2\"\nsigner_id = \"spare\"\ncertificate_path = {:?}\n",
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[netdb]\nmin_router_infos = 1\nmin_floodfill_advertisers = 0\n[reseed]\nenabled = true\nmax_su3_bytes = 1048576\n[[reseed.sources]]\nurl = \"https://localhost:{port}/i2pseeds.su3?netid=2\"\nsigner_id = \"trusted\"\ncertificate_path = {:?}\ntls_root_path = {:?}\n[[reseed.sources]]\nurl = \"https://127.0.0.1:{port}/i2pseeds.su3?netid=2\"\nsigner_id = \"spare\"\ncertificate_path = {:?}\n",
             data_dir.to_string_lossy(),
             signer_path.to_string_lossy(),
             tls_root.to_string_lossy(),
             second_signer_path.to_string_lossy(),
         );
-        let config = Config::parse(&config_text).expect("authorized two-source config");
-        let fetched = fetch_online_reseed(&config, now_seconds, 50).await;
+        let mut config = Config::parse(&config_text).expect("authorized two-source config");
+        config.netdb.min_router_infos = 50;
+        let fetched = fetch_online_reseed(
+            &config,
+            now_seconds,
+            RouterInfoStore::with_config(RouterInfoStoreConfig::new(
+                config.netdb.max_records,
+                config.netdb.max_encoded_bytes,
+            )),
+        )
+        .await;
+        config.netdb.min_router_infos = 1;
         assert_eq!(
             fetched,
             vec![signed_bundle.clone()],
@@ -5142,6 +5167,150 @@ mod tests {
             bootstrap::BootstrapState::ReadyForNetworkIntegration
         );
         assert_eq!(restarted.snapshot.record_count, 1);
+    }
+
+    async fn online_reseed_merges_existing_records(floodfill_only: bool) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let directory = tempfile::tempdir().expect("temp directory");
+        let data_dir = directory.path().join("state");
+        IdentityStore::prepare_directory(&data_dir).expect("prepare identity directory");
+        let identity =
+            i2pr_crypto::RouterIdentityBundle::generate(&mut OsRng).expect("fresh local identity");
+        IdentityStore::in_data_dir(&data_dir)
+            .save_new(&identity)
+            .expect("persist identity");
+        let now_seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+
+        let old_router = reseed_fixture::make_bundle(0x642_01);
+        let new_router = reseed_fixture::make_bundle(0x642_02);
+        let first = i2pr_netdb::LocalRouterInfoBuilder::new(&old_router)
+            .build_default(Date::from_millis((now_seconds - 1) * 1000))
+            .expect("cached record");
+        let mut options = i2pr_proto::Mapping::builder();
+        options.insert("caps".into(), "f".into()).unwrap();
+        let second = if floodfill_only {
+            &old_router
+        } else {
+            &new_router
+        }
+        .sign_router_info(
+            Date::from_millis(now_seconds * 1000),
+            Vec::new(),
+            Vec::new(),
+            options.build().unwrap(),
+        )
+        .expect("signed floodfill fixture");
+        let second = i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            second,
+            None,
+            ValidationContext::new(Date::from_millis(now_seconds * 1000)),
+        )
+        .expect("validated floodfill fixture");
+        let (first_bundle, first_certificate) = reseed_fixture::signed_reseed_with_router(
+            now_seconds,
+            "first",
+            0x432_104,
+            first.validated(),
+        );
+        let (second_bundle, second_certificate) =
+            reseed_fixture::signed_reseed_with_router(now_seconds, "second", 0x432_204, &second);
+        let first_path = directory.path().join("first.der");
+        let second_path = directory.path().join("second.der");
+        std::fs::write(&first_path, first_certificate).unwrap();
+        std::fs::write(&second_path, second_certificate).unwrap();
+
+        let certified = rcgen::generate_simple_self_signed(vec![
+            "localhost".to_owned(),
+            "127.0.0.1".to_owned(),
+        ])
+        .unwrap();
+        let server_certificate = certified.cert.der().clone();
+        let tls_root = directory.path().join("https-root.der");
+        std::fs::write(&tls_root, server_certificate.as_ref()).unwrap();
+        let server_key = rustls_pki_types::PrivateKeyDer::Pkcs8(
+            rustls_pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+        );
+        let server_config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![server_certificate], server_key)
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let responses = [first_bundle.clone(), second_bundle.clone()];
+        let server = tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+            for (path, body) in ["first", "second"].into_iter().zip(responses) {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = acceptor.accept(stream).await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 512];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = stream.read(&mut buffer).await.unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buffer[..n]);
+                    assert!(request.len() <= 4096);
+                }
+                assert!(request.starts_with(
+                    format!("GET /{path}/i2pseeds.su3?netid=2 HTTP/1.1\r\n").as_bytes()
+                ));
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(headers.as_bytes()).await.unwrap();
+                stream.write_all(&body).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+        let min_routers = if floodfill_only { 1 } else { 2 };
+        let config = Config::parse(&format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[netdb]\nmin_router_infos = {min_routers}\nmin_floodfill_advertisers = 1\n[reseed]\nenabled = true\nmax_su3_bytes = 1048576\n[[reseed.sources]]\nurl = \"https://localhost:{port}/first/i2pseeds.su3?netid=2\"\nsigner_id = \"first\"\ncertificate_path = {:?}\ntls_root_path = {:?}\n[[reseed.sources]]\nurl = \"https://127.0.0.1:{port}/second/i2pseeds.su3?netid=2\"\nsigner_id = \"second\"\ncertificate_path = {:?}\ntls_root_path = {:?}\n",
+            data_dir.to_string_lossy(), first_path.to_string_lossy(), tls_root.to_string_lossy(),
+            second_path.to_string_lossy(), tls_root.to_string_lossy())).unwrap();
+        bootstrap_daemon_inner(&config, now_seconds, None, Some(vec![first_bundle.clone()]))
+            .expect("persist initial verified cached record");
+        let (initial, bootstrap) = bootstrap_daemon(&config, now_seconds, None).unwrap();
+        assert_eq!(initial.snapshot.record_count, 1);
+        assert_eq!(initial.snapshot.floodfill_advertisers, 0);
+        let probe = reseed_probe(bootstrap.lock().unwrap().store());
+        let mut sufficient = reseed_probe(&probe);
+        sufficient.insert(second.clone());
+        assert!(!reseed_thresholds_unmet(&config, &sufficient));
+        assert!(
+            fetch_online_reseed(&config, now_seconds, sufficient)
+                .await
+                .is_empty()
+        );
+        let fetched = fetch_online_reseed(&config, now_seconds, probe).await;
+        assert_eq!(
+            fetched,
+            vec![first_bundle, second_bundle],
+            "first source cannot meet merged thresholds"
+        );
+        server.await.unwrap();
+        let (merged, _) =
+            bootstrap_daemon_inner(&config, now_seconds, None, Some(fetched)).unwrap();
+        assert_eq!(merged.snapshot.record_count, min_routers);
+        assert_eq!(merged.snapshot.floodfill_advertisers, 1);
+        let (restarted, _) = bootstrap_daemon(&config, now_seconds, None).unwrap();
+        assert_eq!(restarted.snapshot.record_count, min_routers);
+        assert_eq!(restarted.snapshot.floodfill_advertisers, 1);
+    }
+
+    #[tokio::test]
+    async fn online_reseed_cached_overlap_requires_second_source() {
+        online_reseed_merges_existing_records(false).await;
+    }
+
+    #[tokio::test]
+    async fn online_reseed_floodfill_only_requires_second_source() {
+        online_reseed_merges_existing_records(true).await;
     }
 
     #[test]
