@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use i2pr_crypto::{RouterIdentityBundle, X25519PrivateKey};
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
 use i2pr_runtime::{
+    BandwidthDirection, BandwidthGovernor, BandwidthGovernorConfig, BandwidthPeerKey,
     CancellationToken, ChildFailurePolicy, ChildScope, RelayIntroBlock, RelayRequestBlock,
     RelayResponseBlock, Ssu2DialOutcome, Ssu2DialTarget, Ssu2Endpoint, Ssu2EstablishedLink,
     Ssu2IdentityMaterial, Ssu2InboundI2np, Ssu2RelayEvent, Ssu2RelayQueueError, Ssu2RuntimeConfig,
@@ -159,7 +160,15 @@ impl Fixture {
 }
 
 async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) -> Fixture {
-    let service = Ssu2RuntimeService::new(
+    start_fixture_with_bandwidth(config, keys, None).await
+}
+
+async fn start_fixture_with_bandwidth(
+    config: Ssu2RuntimeConfig,
+    keys: RouterKeys,
+    bandwidth: Option<BandwidthGovernor>,
+) -> Fixture {
+    let service = Ssu2RuntimeService::new_with_bandwidth(
         config,
         Ssu2IdentityMaterial {
             router_hash: keys.hash,
@@ -167,6 +176,7 @@ async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) 
             intro_key: keys.intro,
             router_info: keys.router_info.clone(),
         },
+        bandwidth,
     )
     .expect("service");
     let token = CancellationToken::new();
@@ -187,6 +197,175 @@ async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) 
         handle,
         keys,
     }
+}
+
+#[tokio::test]
+async fn depleted_inbound_client_budget_does_not_stall_ssu2_handshake_timer() {
+    let governor = BandwidthGovernor::new(BandwidthGovernorConfig {
+        inbound_bytes_per_second: 1,
+        outbound_bytes_per_second: 1_000_000,
+        burst_bytes: 4096,
+        control_reserve_percent: 25,
+        max_pending_requests: 16,
+        max_pending_per_peer: 4,
+    })
+    .expect("bounded governor");
+    governor
+        .acquire(
+            BandwidthDirection::Inbound,
+            BandwidthPeerKey::from_local_digest([1; 32]),
+            3072,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("deplete client allowance, retain control");
+    let mut config = Ssu2RuntimeConfig::default();
+    config.deadlines.handshake = Duration::from_secs(5);
+    config.deadlines.scheduler_poll_max = Duration::from_millis(50);
+    let fixture =
+        start_fixture_with_bandwidth(config, make_router_keys(), Some(governor.clone())).await;
+    let target_socket = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("loopback dial sink");
+    let remote = make_router_keys();
+    let target = fixture.dial_target(&remote, target_socket.local_addr().unwrap());
+    let service = fixture.service.clone();
+    let mut dialing = tokio::spawn(async move {
+        service
+            .dial_ssu2(target, Duration::from_secs(10), &CancellationToken::new())
+            .await
+    });
+    let mut packet = [0_u8; 2048];
+    let (initial_len, initial_source) =
+        tokio::time::timeout(Duration::from_secs(2), target_socket.recv_from(&mut packet))
+            .await
+            .expect("initial token request sent")
+            .expect("read request");
+    assert!(initial_len > 0);
+    assert_eq!(initial_source, fixture.addr());
+    let initial_datagram = packet[..initial_len].to_vec();
+
+    let ingress = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("loopback malformed sender");
+    let address = fixture.addr();
+    let flood = tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + Duration::from_secs(6);
+        while tokio::time::Instant::now() < until {
+            ingress.send_to(&[0u8; 1024], address).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    });
+
+    let retransmit = tokio::time::timeout(
+        Duration::from_millis(4200),
+        target_socket.recv_from(&mut packet),
+    )
+    .await;
+    let completed = tokio::time::timeout(Duration::from_millis(2500), &mut dialing).await;
+    let snapshot = fixture.service.snapshot();
+    let budget = governor.snapshot();
+    flood.abort();
+    let _ = flood.await;
+    let joined = tokio::time::timeout(Duration::from_secs(2), fixture.shutdown_scope())
+        .await
+        .expect("cancel and join");
+    assert!(joined >= 1);
+    assert!(
+        snapshot.datagrams_received > 0,
+        "the actual socket received malformed traffic"
+    );
+    assert_eq!(
+        snapshot.cheap_drops, snapshot.datagrams_received,
+        "all unadmitted ingress counted"
+    );
+    assert_eq!(
+        budget.inbound_bytes, 3072,
+        "untrusted ingress cannot take control reserve"
+    );
+    assert_eq!(
+        snapshot.handshake_timeouts, 1,
+        "internal handshake deadline under depleted client budget"
+    );
+    let (resent_len, resent_source) = retransmit
+        .expect("token-request retransmission deadline")
+        .expect("read actual retransmitted datagram");
+    assert_eq!(resent_source, initial_source);
+    assert_eq!(&packet[..resent_len], initial_datagram.as_slice());
+    assert!(
+        matches!(completed, Ok(Ok(Err(Ssu2DialOutcome::Failed)))),
+        "internal failure before caller timeout"
+    );
+    assert_eq!(
+        governor.snapshot().pending_requests,
+        0,
+        "no stranded governor waiters"
+    );
+}
+
+#[tokio::test]
+async fn inbound_client_budget_recovers_to_authenticated_ssu2_after_loss() {
+    let governor = BandwidthGovernor::new(BandwidthGovernorConfig {
+        inbound_bytes_per_second: 1,
+        outbound_bytes_per_second: 1_000_000,
+        burst_bytes: 8192,
+        control_reserve_percent: 25,
+        max_pending_requests: 16,
+        max_pending_per_peer: 4,
+    })
+    .unwrap();
+    governor
+        .acquire(
+            BandwidthDirection::Inbound,
+            BandwidthPeerKey::from_local_digest([1; 32]),
+            6144,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let mut fixture = start_fixture_with_bandwidth(
+        Ssu2RuntimeConfig::default(),
+        make_router_keys(),
+        Some(governor.clone()),
+    )
+    .await;
+    let malformed = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    malformed
+        .send_to(&[0u8; 1024], fixture.addr())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.service.snapshot().cheap_drops == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("unadmitted datagram counted");
+    assert_eq!(governor.snapshot().inbound_bytes, 6144);
+    assert_eq!(governor.snapshot().pending_requests, 0);
+    let before = fixture.service.snapshot();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        fixture.service.snapshot().datagrams_received,
+        before.datagrams_received
+    );
+    assert_eq!(fixture.service.snapshot().cheap_drops, before.cheap_drops);
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(8192)).await;
+    tokio::time::resume();
+    let peer = start_fixture(make_router_keys()).await;
+    dial(&peer, &fixture.keys, fixture.addr()).await;
+    wait_for_active(&fixture, 1).await;
+    let expected = send(&peer, fixture.keys.peer, 0x644, 64, 1);
+    assert_eq!(recv_exact(&mut fixture.handle, 1).await, vec![expected]);
+    assert!(
+        governor.snapshot().inbound_bytes > 6144,
+        "actual authenticated ingress charged"
+    );
+    assert_eq!(governor.snapshot().pending_requests, 0);
+    assert!(peer.shutdown_scope().await >= 1);
+    assert!(fixture.shutdown_scope().await >= 1);
 }
 
 async fn start_fixture(keys: RouterKeys) -> Fixture {

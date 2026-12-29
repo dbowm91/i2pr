@@ -73,6 +73,7 @@ use std::sync::{
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::FutureExt;
 use i2pr_crypto::X25519PrivateKey;
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress, RouterInfo, SigningPublicKey};
 use i2pr_transport::{
@@ -10925,6 +10926,23 @@ impl Ssu2RuntimeService {
                     );
                     self.flush_staged(&socket, is_v4, &child).await;
                 }
+                _ = async {
+                    if !sleep_for.is_zero() {
+                        tokio::time::sleep(sleep_for).await;
+                    }
+                } => {
+                    let inbound = self.shared.state.lock().map(|mut state| {
+                        self.drive_timeouts_locked(&mut state)
+                    }).unwrap_or_default();
+                    self.deliver_inbound(
+                        inbound,
+                        &inbound_tx,
+                        &relay_tx,
+                        &requester_tx,
+                        &target_tx,
+                    );
+                    self.flush_staged(&socket, is_v4, &child).await;
+                }
                 result = socket.recv_from(&mut buffer) => {
                     match result {
                         Ok((len, source)) => {
@@ -10937,12 +10955,15 @@ impl Ssu2RuntimeService {
                                         len,
                                         &child,
                                     )
-                                    .await
-                                    .is_ok()
+                                    .now_or_never()
+                                    .is_some_and(|outcome| outcome.is_ok())
                             } else {
                                 true
                             };
                             if !admitted {
+                                // UDP loss is preferable to suspending the socket's
+                                // shared handshake and retransmission scheduler.
+                                self.shared.counters.cheap_drops.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
                             let inbound = self.handle_datagram(&buffer[..len], source, is_v4, local_addr);
@@ -10962,19 +10983,6 @@ impl Ssu2RuntimeService {
                             tokio::time::sleep(Duration::from_millis(10)).await;
                         }
                     }
-                }
-                _ = tokio::time::sleep(sleep_for) => {
-                    let inbound = self.shared.state.lock().map(|mut state| {
-                        self.drive_timeouts_locked(&mut state)
-                    }).unwrap_or_default();
-                    self.deliver_inbound(
-                        inbound,
-                        &inbound_tx,
-                        &relay_tx,
-                        &requester_tx,
-                        &target_tx,
-                    );
-                    self.flush_staged(&socket, is_v4, &child).await;
                 }
             }
         }
