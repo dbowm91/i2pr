@@ -156,3 +156,25 @@ sudo userdel i2pr
 - No container image, no distribution package, no `curl | sh` installer.
 - No metrics endpoint. `i2pr health` is the operator's surface, and the console
   is read-only, loopback-only and disabled by default.
+
+### Isolated SSU2 hybrid handshake qualification
+
+Only for local interoperability testing, a single loopback address family can
+select an explicit handshake IP packet ceiling (1280–1500 bytes):
+
+```toml
+[ssu2]
+enabled = true
+bind_ipv4 = "127.0.0.1"
+bind_ipv6 = ""
+pq_hybrid_enabled = true
+qualification_mtu = 1500
+```
+
+For IPv6 use `bind_ipv4 = ""` and `bind_ipv6 = "::1"` instead. Leaving the
+ceiling unset retains the existing 1280-byte default. This control is not
+a public or LAN MTU setting. It refuses public, relay, advertisement, floodfill
+and composed NTCP2 configurations; the ordinary public ceiling stays 1280.
+It affects handshake capacity only, not data-phase datagram size. The signed
+local SSU2 record names the bound family and configured ceiling, but a
+separate peer may offer a smaller ceiling; the handshake selects accordingly.

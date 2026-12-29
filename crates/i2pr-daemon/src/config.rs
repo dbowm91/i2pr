@@ -739,6 +739,8 @@ struct RawSsu2Config {
     scheduler_poll_max_ms: u64,
     #[serde(default = "default_ssu2_pq_hybrid_enabled")]
     pq_hybrid_enabled: bool,
+    #[serde(default)]
+    qualification_mtu: Option<u16>,
 }
 
 impl Default for RawSsu2Config {
@@ -772,6 +774,7 @@ impl Default for RawSsu2Config {
             idle_timeout_ms: default_ssu2_idle_timeout_ms(),
             scheduler_poll_max_ms: default_ssu2_scheduler_poll_max_ms(),
             pq_hybrid_enabled: default_ssu2_pq_hybrid_enabled(),
+            qualification_mtu: None,
         }
     }
 }
@@ -2353,9 +2356,37 @@ pub struct Ssu2Config {
     pub scheduler_poll_max: Duration,
     /// Opt-in SSU2 hybrid ML-KEM handshakes (default off).
     pub pq_hybrid_enabled: bool,
+    /// Explicit single-family loopback handshake ceiling, never public MTU policy.
+    pub qualification_mtu: Option<u16>,
 }
 
 impl Ssu2Config {
+    pub(crate) fn valid_qualification_mtu(&self) -> bool {
+        self.qualification_mtu.is_none_or(|mtu| {
+            (1280..=1500).contains(&mtu)
+                && self.enabled
+                && self.pq_hybrid_enabled
+                && self.qualification_profile == Ssu2QualificationProfile::ControlledLoopback
+                && self.bind_ipv4.is_some() != self.bind_ipv6.is_some()
+                && self
+                    .bind_ipv4
+                    .is_none_or(|ip| ip.is_ipv4() && ip.is_loopback())
+                && self
+                    .bind_ipv6
+                    .is_none_or(|ip| ip.is_ipv6() && ip.is_loopback())
+                && !self.public_bind
+                && !self.public_dial
+                && !self.advertise
+                && !self.publish_bound_address
+                && self.external_ipv4.is_none()
+                && !self.peer_test
+                && !self.introducer_service
+                && !self.introducer_request
+                && !self.relay_requester
+                && !self.relay_target
+        })
+    }
+
     /// Returns the truthful status of the introducer (Bob) role.
     ///
     /// The role is *available* but opt-in, so the disabled
@@ -2721,6 +2752,12 @@ impl Config {
         let service_tunnels = normalize_service_tunnels(&raw.service_tunnels, &raw.limits)?;
         let addressbook = normalize_addressbook(&raw.addressbook, &data_dir)?;
         let floodfill = normalize_floodfill(&raw.floodfill, &ssu2, &ntcp2, &netdb)?;
+        if ssu2.qualification_mtu.is_some() && (ntcp2.enabled || floodfill.enabled) {
+            return Err(ConfigError::Semantic {
+                field: "ssu2.qualification_mtu",
+                reason: "the isolated SSU2 qualification profile cannot compose NTCP2 or floodfill",
+            });
+        }
         let bandwidth = normalize_bandwidth(&raw.bandwidth, &ssu2)?;
         let transit = normalize_transit(&raw.transit, &bandwidth)?;
         let exploratory = normalize_exploratory(&raw.exploratory);
@@ -4107,7 +4144,7 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
             Some(path)
         }
     };
-    Ok(Ssu2Config {
+    let config = Ssu2Config {
         enabled: raw.enabled,
         bind_ipv4,
         bind_ipv6,
@@ -4140,7 +4177,15 @@ fn normalize_ssu2(raw: &RawSsu2Config) -> Result<Ssu2Config, ConfigError> {
         idle_timeout: Duration::from_millis(raw.idle_timeout_ms),
         scheduler_poll_max: Duration::from_millis(raw.scheduler_poll_max_ms),
         pq_hybrid_enabled: raw.pq_hybrid_enabled,
-    })
+        qualification_mtu: raw.qualification_mtu,
+    };
+    if !config.valid_qualification_mtu() {
+        return Err(ConfigError::Semantic {
+            field: "ssu2.qualification_mtu",
+            reason: "requires 1280..=1500, hybrid-enabled single-family loopback SSU2, without public, publication or relay authority",
+        });
+    }
+    Ok(config)
 }
 
 fn validate_limit(field: &'static str, value: u64, maximum: u64) -> Result<(), ConfigError> {

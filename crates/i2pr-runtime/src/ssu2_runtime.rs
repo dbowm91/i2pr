@@ -2077,6 +2077,7 @@ struct Shared {
     local_router_info: Mutex<Vec<u8>>,
     local_router_info_generation: AtomicU64,
     local_mtu: u16,
+    controlled_mtu: bool,
     manager: TransportManager,
     backoff: DialAdmission,
     state: Mutex<ServiceState>,
@@ -2449,20 +2450,30 @@ impl Ssu2RuntimeService {
         identity: Ssu2IdentityMaterial,
         bandwidth: Option<BandwidthGovernor>,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
-        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, SSU2_DEFAULT_MTU)
+        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, SSU2_DEFAULT_MTU, false)
     }
 
     /// Explicit local MTU for isolated loopback interoperability qualification.
-    /// Non-default MTU services cannot bind outside loopback.
+    /// Controlled MTU services cannot bind or exchange traffic outside loopback.
     pub fn new_for_controlled_mtu(
         config: Ssu2RuntimeConfig,
         identity: Ssu2IdentityMaterial,
         local_mtu: u16,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
+        Self::new_for_controlled_mtu_with_bandwidth(config, identity, None, local_mtu)
+    }
+
+    /// Controlled qualification with the normal shared bandwidth governor retained.
+    pub fn new_for_controlled_mtu_with_bandwidth(
+        config: Ssu2RuntimeConfig,
+        identity: Ssu2IdentityMaterial,
+        bandwidth: Option<BandwidthGovernor>,
+        local_mtu: u16,
+    ) -> Result<Self, Ssu2RuntimeConfigError> {
         if !(SSU2_DEFAULT_MTU..=1500).contains(&local_mtu) {
             return Err(Ssu2RuntimeConfigError::InvalidMtu);
         }
-        Self::new_with_bandwidth_and_mtu(config, identity, None, local_mtu)
+        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, local_mtu, true)
     }
 
     fn new_with_bandwidth_and_mtu(
@@ -2470,6 +2481,7 @@ impl Ssu2RuntimeService {
         identity: Ssu2IdentityMaterial,
         bandwidth: Option<BandwidthGovernor>,
         local_mtu: u16,
+        controlled_mtu: bool,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
         config.validate()?;
         if identity.router_info.is_empty()
@@ -2574,6 +2586,7 @@ impl Ssu2RuntimeService {
                 local_router_info: Mutex::new(identity.router_info),
                 local_router_info_generation: AtomicU64::new(0),
                 local_mtu,
+                controlled_mtu,
                 manager,
                 backoff: DialAdmission::new(DialBackoffConfig::default(), SSU2_BACKOFF_ENTRIES)
                     .map_err(|_| Ssu2RuntimeConfigError::InconsistentLimits)?,
@@ -2760,11 +2773,13 @@ impl Ssu2RuntimeService {
         if sockets.ipv4.is_none() && sockets.ipv6.is_none() {
             return Err(Ssu2BindError::NoSocket);
         }
-        if self.shared.local_mtu != SSU2_DEFAULT_MTU
-            && [sockets.ipv4, sockets.ipv6]
-                .into_iter()
-                .flatten()
-                .any(|address| !address.ip().is_loopback())
+        if self.shared.controlled_mtu
+            && (sockets
+                .ipv4
+                .is_some_and(|address| !address.is_ipv4() || !address.ip().is_loopback())
+                || sockets
+                    .ipv6
+                    .is_some_and(|address| !address.is_ipv6() || !address.ip().is_loopback()))
         {
             return Err(Ssu2BindError::Bind);
         }
@@ -5939,7 +5954,7 @@ impl Ssu2RuntimeService {
         timeout: Duration,
         cancellation: &CancellationToken,
     ) -> Result<Ssu2EstablishedLink, Ssu2DialOutcome> {
-        if self.shared.local_mtu != SSU2_DEFAULT_MTU && !target.address().ip().is_loopback() {
+        if !self.udp_scope_admits(target.address()) {
             return Err(Ssu2DialOutcome::Failed);
         }
         if timeout.is_zero() || timeout > MAX_SSU2_RUNTIME_DURATION {
@@ -9227,6 +9242,10 @@ impl Ssu2RuntimeService {
         }
     }
 
+    fn udp_scope_admits(&self, address: SocketAddr) -> bool {
+        !self.shared.controlled_mtu || address.ip().is_loopback()
+    }
+
     /// Routes one inbound datagram: active session, pending outbound,
     /// pending confirmed, then new-handshake classification. Collects
     /// handoff messages for delivery after the lock releases.
@@ -9238,6 +9257,13 @@ impl Ssu2RuntimeService {
         local_addr: Option<SocketAddr>,
     ) -> Ssu2InboundBatch {
         let mut batch = Ssu2InboundBatch::default();
+        if !self.udp_scope_admits(source) {
+            self.shared
+                .counters
+                .cheap_drops
+                .fetch_add(1, Ordering::Relaxed);
+            return batch;
+        }
         let max_len = if is_v4 {
             constants::MAX_DATAGRAM_IPV4_LENGTH
         } else {
@@ -10721,17 +10747,21 @@ impl Ssu2RuntimeService {
         for send in sends {
             let times = if send.duplicates { 2 } else { 1 };
             for _ in 0..times {
-                if let Some(governor) = &self.shared.bandwidth
-                    && governor
-                        .acquire_class(
-                            BandwidthDirection::Outbound,
-                            bandwidth_peer_key(send.addr),
-                            send.bytes.len(),
-                            send.class,
-                            cancellation,
-                        )
-                        .await
-                        .is_err()
+                if !self.udp_scope_admits(send.addr)
+                    || (if let Some(governor) = &self.shared.bandwidth {
+                        governor
+                            .acquire_class(
+                                BandwidthDirection::Outbound,
+                                bandwidth_peer_key(send.addr),
+                                send.bytes.len(),
+                                send.class,
+                                cancellation,
+                            )
+                            .await
+                            .is_err()
+                    } else {
+                        false
+                    })
                 {
                     if !send.message_ids.is_empty() {
                         if let (Some(observer), Some((peer, link_id))) =
@@ -10843,7 +10873,9 @@ impl Ssu2RuntimeService {
         if let Some(previous) = previous_held {
             // Released one position behind its successor (or merely
             // delayed when the queue was empty).
-            let admitted = if let Some(governor) = &self.shared.bandwidth {
+            let admitted = if !self.udp_scope_admits(previous.addr) {
+                false
+            } else if let Some(governor) = &self.shared.bandwidth {
                 governor
                     .acquire_class(
                         BandwidthDirection::Outbound,
@@ -11275,6 +11307,33 @@ mod tests {
             static_secret_bytes: [0x22_u8; 32],
             intro_key: IntroKey::new([0x33_u8; 32]),
             router_info,
+        }
+    }
+
+    #[test]
+    fn controlled_mtu_scope_rejects_non_loopback_ingress_and_egress_addresses() {
+        let keys = make_path_keys();
+        let service = Ssu2RuntimeService::new_for_controlled_mtu(
+            Ssu2RuntimeConfig::default(),
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info,
+            },
+            SSU2_DEFAULT_MTU,
+        )
+        .unwrap();
+        for source in ["192.0.2.1:17654", "[2001:db8::1]:17654"] {
+            let source: SocketAddr = source.parse().unwrap();
+            assert!(!service.udp_scope_admits(source));
+            let before = service.snapshot().cheap_drops;
+            let _ = service.handle_datagram(&[0u8; 128], source, source.is_ipv4(), None);
+            assert_eq!(service.snapshot().cheap_drops, before + 1);
+            assert_eq!(service.snapshot().datagrams_sent, 0);
+        }
+        for source in ["127.0.0.1:17654", "[::1]:17654"] {
+            assert!(service.udp_scope_admits(source.parse().unwrap()));
         }
     }
 
