@@ -7435,12 +7435,12 @@ impl Ssu2RuntimeService {
             &peer_pq,
         );
         if handshake_version == constants::SSU2_VERSION_HYBRID_MLKEM768
-            && !i2pr_transport_ssu2::state_machine::session_request_udp_len(
+            && i2pr_transport_ssu2::state_machine::session_request_udp_len(
                 handshake_version,
                 remote_address,
                 SSU2_REQUEST_PADDING_BYTES,
             )
-            .is_some_and(|len| len <= constants::udp_payload_limit(mtu, ipv6))
+            .is_none_or(|len| len > constants::udp_payload_limit(mtu, ipv6))
         {
             handshake_version = if local_pq.offers_mlkem512() && peer_pq.offers_mlkem512() {
                 constants::SSU2_VERSION_HYBRID_MLKEM512
