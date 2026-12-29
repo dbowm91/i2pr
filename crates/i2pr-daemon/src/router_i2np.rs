@@ -1178,7 +1178,9 @@ pub(crate) fn hand_ntcp2_participant_lookup(
     link_id: LinkId,
     lookup_capacity: usize,
 ) {
-    if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed) {
+    if delivery.lookup_owner != Ntcp2LookupOwner::Participant
+        || NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
+    {
         return;
     }
     let target = {
@@ -1636,6 +1638,14 @@ struct PeerNtcp2DeliveryState {
     ntcp2_dial_pending: bool,
 }
 
+/// Exclusive owner of the bounded direct NTCP2 lookup correlation slot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Ntcp2LookupOwner {
+    #[default]
+    Participant,
+    ControlledProbe,
+}
+
 /// Bounded registry of currently authenticated NTCP2 link send queues.
 ///
 /// The registry stores only queue handles keyed by authenticated peer and
@@ -1643,6 +1653,7 @@ struct PeerNtcp2DeliveryState {
 /// link tasks remain the sole owners of sockets and remove their exact route.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ntcp2RouterDeliveryRegistry {
+    lookup_owner: Ntcp2LookupOwner,
     links: Arc<Mutex<HashMap<(PeerId, LinkId), Ntcp2RouterLinkRoute>>>,
     pending_lookups: Arc<Mutex<PendingLookupMap>>,
     dial_requests: Arc<Mutex<Option<tokio::sync::mpsc::Sender<PeerId>>>>,
@@ -1666,6 +1677,17 @@ struct Ntcp2RouterLinkRoute {
 }
 
 impl Ntcp2RouterDeliveryRegistry {
+    pub(crate) fn with_lookup_owner(lookup_owner: Ntcp2LookupOwner) -> Self {
+        Self {
+            lookup_owner,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn lookup_owner(&self) -> Ntcp2LookupOwner {
+        self.lookup_owner
+    }
+
     /// Remembers how a peer's RouterInfo qualifies for each transport family.
     pub(crate) fn note_participant_profile(
         &self,
@@ -1884,7 +1906,53 @@ impl Ntcp2RouterDeliveryRegistry {
         expires_ms: u64,
         maximum: usize,
     ) -> bool {
-        if maximum == 0 || expires_ms <= now_ms || !self.is_current(peer, link_id) {
+        self.register_owned_lookup(
+            Ntcp2LookupOwner::Participant,
+            peer,
+            link_id,
+            key,
+            now_ms,
+            expires_ms,
+            maximum,
+        )
+    }
+
+    pub(crate) fn register_controlled_lookup(
+        &self,
+        peer: PeerId,
+        link_id: LinkId,
+        key: Hash,
+        now_ms: u64,
+        expires_ms: u64,
+        maximum: usize,
+    ) -> bool {
+        self.register_owned_lookup(
+            Ntcp2LookupOwner::ControlledProbe,
+            peer,
+            link_id,
+            key,
+            now_ms,
+            expires_ms,
+            maximum,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_owned_lookup(
+        &self,
+        owner: Ntcp2LookupOwner,
+        peer: PeerId,
+        link_id: LinkId,
+        key: Hash,
+        now_ms: u64,
+        expires_ms: u64,
+        maximum: usize,
+    ) -> bool {
+        if self.lookup_owner != owner
+            || maximum == 0
+            || expires_ms <= now_ms
+            || !self.is_current(peer, link_id)
+        {
             return false;
         }
         let Ok(mut pending) = self.pending_lookups.lock() else {
@@ -1900,37 +1968,48 @@ impl Ntcp2RouterDeliveryRegistry {
 
     /// Consumes a direct lookup response only when authenticated peer,
     /// current link generation, key, and pending deadline all match.
+    /// Returns the immutable owner, never an inferred qualification receipt.
     pub(crate) fn correlate_lookup_response(
         &self,
         peer: PeerId,
         link_id: LinkId,
         key: Hash,
         now_ms: u64,
-    ) -> bool {
+    ) -> Option<Ntcp2LookupOwner> {
         if !self.is_current(peer, link_id) {
-            return false;
+            return None;
         }
         let Ok(mut pending) = self.pending_lookups.lock() else {
-            return false;
+            return None;
         };
         let Some((expected, expires_ms)) = pending.get(&(peer, link_id)).copied() else {
-            return false;
+            return None;
         };
         if now_ms >= expires_ms {
             pending.remove(&(peer, link_id));
-            return false;
+            return None;
         }
         if expected != key {
-            return false;
+            return None;
         }
         pending.remove(&(peer, link_id));
-        true
+        Some(self.lookup_owner)
     }
 
     /// Removes one pending response expectation after the matching send was
     /// rejected before it entered an authenticated link queue.
     pub(crate) fn cancel_lookup(&self, peer: PeerId, link_id: LinkId) {
-        if let Ok(mut pending) = self.pending_lookups.lock() {
+        self.cancel_owned_lookup(Ntcp2LookupOwner::Participant, peer, link_id);
+    }
+
+    pub(crate) fn cancel_controlled_lookup(&self, peer: PeerId, link_id: LinkId) {
+        self.cancel_owned_lookup(Ntcp2LookupOwner::ControlledProbe, peer, link_id);
+    }
+
+    fn cancel_owned_lookup(&self, owner: Ntcp2LookupOwner, peer: PeerId, link_id: LinkId) {
+        if self.lookup_owner == owner
+            && let Ok(mut pending) = self.pending_lookups.lock()
+        {
             pending.remove(&(peer, link_id));
         }
     }
@@ -3045,6 +3124,29 @@ pub fn generate_controlled_dual_transport_router_info(
     )
 }
 
+/// Builds the controlled dual-loopback record with the local NTCP2
+/// responder's explicit hybrid policy. No other profile inherits it.
+pub(crate) fn generate_controlled_dual_transport_router_info_with_ntcp2_pq(
+    bundle: &RouterIdentityBundle,
+    ssu2_endpoint: SocketAddr,
+    ssu2_transport: &Ssu2TransportIdentityMaterial,
+    ntcp2_endpoint: SocketAddr,
+    ntcp2_transport: &Ntcp2TransportIdentityMaterial,
+    network_id: u16,
+    emit_pq_hybrid: bool,
+) -> Result<Vec<u8>, Ssu2ServiceError> {
+    generate_scoped_dual_transport_router_info_with_policy(
+        bundle,
+        ssu2_endpoint,
+        ssu2_transport,
+        ntcp2_endpoint,
+        ntcp2_transport,
+        network_id,
+        i2pr_runtime::Ntcp2DialScope::Loopback,
+        emit_pq_hybrid,
+    )
+}
+
 /// Builds one signed RouterInfo for the guarded operator profile, whose two
 /// transports both live on the same RFC1918 IPv4 private LAN.
 ///
@@ -3082,11 +3184,35 @@ pub fn generate_scoped_dual_transport_router_info(
     network_id: u16,
     scope: i2pr_runtime::Ntcp2DialScope,
 ) -> Result<Vec<u8>, Ssu2ServiceError> {
+    generate_scoped_dual_transport_router_info_with_policy(
+        bundle,
+        ssu2_endpoint,
+        ssu2_transport,
+        ntcp2_endpoint,
+        ntcp2_transport,
+        network_id,
+        scope,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_scoped_dual_transport_router_info_with_policy(
+    bundle: &RouterIdentityBundle,
+    ssu2_endpoint: SocketAddr,
+    ssu2_transport: &Ssu2TransportIdentityMaterial,
+    ntcp2_endpoint: SocketAddr,
+    ntcp2_transport: &Ntcp2TransportIdentityMaterial,
+    network_id: u16,
+    scope: i2pr_runtime::Ntcp2DialScope,
+    emit_pq_hybrid: bool,
+) -> Result<Vec<u8>, Ssu2ServiceError> {
     if !scope.admits(ssu2_endpoint.ip())
         || !scope.admits(ntcp2_endpoint.ip())
         || ssu2_endpoint.port() < 1024
         || ntcp2_endpoint.port() < 1024
         || ssu2_endpoint.is_ipv4() != ntcp2_endpoint.is_ipv4()
+        || (emit_pq_hybrid && scope != i2pr_runtime::Ntcp2DialScope::Loopback)
     {
         return Err(Ssu2ServiceError::ControlledProfile(
             "dual-transport qualification requires matching fixed endpoints inside the permitted address scope"
@@ -3122,7 +3248,7 @@ pub fn generate_scoped_dual_transport_router_info(
         ),
     ])
     .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-    let ntcp2_options = Mapping::from_entries(vec![
+    let mut ntcp2_entries = vec![
         ("host".to_owned(), ntcp2_endpoint.ip().to_string()),
         ("port".to_owned(), ntcp2_endpoint.port().to_string()),
         ("v".to_owned(), "2".to_owned()),
@@ -3134,8 +3260,12 @@ pub fn generate_scoped_dual_transport_router_info(
             "i".to_owned(),
             i2p_b64_encode(ntcp2_transport.transport().iv()),
         ),
-    ])
-    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    ];
+    if emit_pq_hybrid {
+        ntcp2_entries.push(("pq".to_owned(), "4".to_owned()));
+    }
+    let ntcp2_options =
+        Mapping::from_entries(ntcp2_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let expires = Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000));
     let ssu2_address = RouterAddress::new(10, expires, "SSU2".to_owned(), ssu2_options)
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
@@ -4586,17 +4716,32 @@ mod tests {
         assert!(!registry.is_current(peer, stale));
         let lookup_key = Hash::from_bytes([0x61; 32]);
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
-        assert!(!registry.correlate_lookup_response(peer, stale, lookup_key, NOW_MS + 1,));
-        assert!(!registry.correlate_lookup_response(
-            peer,
-            active,
-            Hash::from_bytes([0x62; 32]),
-            NOW_MS + 1,
-        ));
-        assert!(registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 1,));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 2,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, stale, lookup_key, NOW_MS + 1,),
+            None
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(
+                peer,
+                active,
+                Hash::from_bytes([0x62; 32]),
+                NOW_MS + 1,
+            ),
+            None
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 1,),
+            Some(Ntcp2LookupOwner::Participant)
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 2,),
+            None
+        );
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 10_000,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 10_000,),
+            None
+        );
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
         let (duplicate_sender, mut duplicate_receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.register(peer, stale, duplicate_sender));
@@ -4627,7 +4772,10 @@ mod tests {
         );
         registry.remove(peer, active);
         assert!(!registry.is_current(peer, active));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 3,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 3,),
+            None
+        );
         assert_eq!(
             registry.deliver_with_link(peer, vec![4]).0,
             RouterDeliveryOutcome::NoActiveSession
@@ -6357,7 +6505,85 @@ mod tests {
             assert_eq!(address.options().get("host"), Some("127.0.0.1"));
             assert_eq!(address.options().get("port"), Some(expected_port));
             assert_eq!(address.options().get("v"), Some("2"));
+            assert_eq!(address.options().get("pq"), None);
         }
+        for enabled in [false, true] {
+            let bytes = generate_controlled_dual_transport_router_info_with_ntcp2_pq(
+                &bundle,
+                "127.0.0.1:40123".parse().unwrap(),
+                &ssu2,
+                "127.0.0.1:40124".parse().unwrap(),
+                &ntcp2,
+                2,
+                enabled,
+            )
+            .expect("controlled opt-in signed RouterInfo");
+            let record = i2pr_proto::RouterInfo::decode(
+                &bytes,
+                constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+            )
+            .unwrap();
+            i2pr_crypto::verify_router_info(&record).unwrap();
+            assert_eq!(record.router_identity().hash().unwrap().as_bytes(), &hash);
+            assert_eq!(record.options().get("caps"), None);
+            let addresses =
+                crate::floodfill::FloodfillServiceState::decode_controlled_dual_addresses(&bytes)
+                    .expect("real activation gate accepts loopback record");
+            let mut role = i2pr_netdb::FloodfillRoleController::new();
+            role.update(i2pr_netdb::FloodfillEligibilitySnapshot {
+                controlled_qualification_permit: true,
+                qualified_ssu2_address: true,
+                direct_reachability: true,
+                netdb_ready: true,
+                storage_ready: true,
+                maintenance_ready: true,
+                resource_headroom: true,
+                clock_sane: true,
+                supervision_healthy: true,
+            });
+            assert!(role.begin_activation());
+            let permit = role.complete_activation().expect("active role");
+            let activated = i2pr_netdb::LocalRouterInfoBuilder::new(&bundle)
+                .build_controlled_floodfill_with_dual_loopback_addresses(
+                    Date::from_millis(wall_secs().saturating_mul(1000)),
+                    i2pr_netdb::controlled_router_options().unwrap(),
+                    addresses,
+                    &permit,
+                )
+                .expect("signed controlled floodfill record");
+            i2pr_crypto::verify_router_info(activated.router_info()).unwrap();
+            assert_eq!(activated.router_info().options().get("caps"), Some("f"));
+            assert_eq!(activated.router_info().addresses(), record.addresses());
+            for address in activated.router_info().addresses() {
+                let expected_pq = (enabled && address.transport_style() == "NTCP2").then_some("4");
+                assert_eq!(address.options().get("pq"), expected_pq);
+            }
+        }
+        assert!(
+            generate_controlled_dual_transport_router_info_with_ntcp2_pq(
+                &bundle,
+                "127.0.0.1:40123".parse().unwrap(),
+                &ssu2,
+                "0.0.0.0:40124".parse().unwrap(),
+                &ntcp2,
+                2,
+                true,
+            )
+            .is_err()
+        );
+        assert!(
+            generate_scoped_dual_transport_router_info_with_policy(
+                &bundle,
+                "10.0.0.1:40123".parse().unwrap(),
+                &ssu2,
+                "10.0.0.1:40124".parse().unwrap(),
+                &ntcp2,
+                2,
+                i2pr_runtime::Ntcp2DialScope::PrivateLan,
+                true,
+            )
+            .is_err()
+        );
         assert!(
             generate_controlled_dual_transport_router_info(
                 &bundle,

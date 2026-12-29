@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -23,6 +24,7 @@ import tempfile
 import time
 
 from ntcp2_key_agreement import require_key_agreement, require_pq4
+from ntcp2_stage_diagnostics import summarize_ntcp2_stages
 
 
 JAVA_PIN = "9134f808337b401e8e53c73734c81fab04280c9d"
@@ -371,6 +373,8 @@ enabled = true
 qualification_profile = "controlled_loopback"
 send_reply_token_probe = true
 send_initiator_lookup_probe = false
+[reseed]
+enabled = false
 [i2pcontrol]
 enabled = true
 bind_address = "127.0.0.1"
@@ -414,16 +418,62 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                   "daemon_inbound_product_effect": 0}
         java_counters_before: dict[str, int] = {}
         java_counters_after: dict[str, int] = {}
+        java_command = [
+            "java", "-Xms128m", "-Xmx512m", "-Di2p.dir.base=" + str(java_cache),
+            "-cp", classpath, "ControlledRouter", str(java_data), "127.0.0.1",
+            str(ntcp_port), "0", "0", str(java_diag_port), "ntcp2", str(java_publish_port),
+        ]
         try:
-            # Bootstrap only the real i2pr-signed RouterInfo. No peer or
-            # product traffic is enabled during this preparation process.
+            # Bootstrap the daemon with an independently signed, real stock
+            # RouterInfo. Stop the empty stock owner before the daemon starts;
+            # restart that same stock identity only after seeding its NetDB.
+            java_ri_path = java_data / "router" / "router.info"
+            with (work / "java-bootstrap.log").open("wb") as output:
+                java_child = subprocess.Popen(java_command, cwd=root, stdout=output,
+                                              stderr=subprocess.STDOUT)
+                wait_java_listener(java_child, java_diag_port, time.monotonic() + START_TIMEOUT)
+                seed_hash, seed_summary = wait_valid_router_info(
+                    interop, java_ri_path, root, time.monotonic() + START_TIMEOUT, ntcp_port
+                )
+                assert_router(seed_summary, label="java-bootstrap", ntcp2_only=True,
+                              expected_loopback_port=ntcp_port)
+                if qualify_key_agreement:
+                    require_pq4(seed_summary, True, "java-bootstrap")
+                seed_raw = java_ri_path.read_bytes()
+            stop(java_child)
+            java_child = None
+            # Revalidate the exact bytes copied into the normal daemon cache.
+            seed_path = work / "java-bootstrap.routerInfo"
+            seed_path.write_bytes(seed_raw)
+            copied_hash, copied_summary = router_info_hash(interop, seed_path, root, ntcp_port)
+            if copied_hash != seed_hash:
+                raise RuntimeError("java-bootstrap-signed-identity-changed")
+            assert_router(copied_summary, label="java-bootstrap-snapshot", ntcp2_only=True,
+                          expected_loopback_port=ntcp_port)
+            if qualify_key_agreement:
+                require_pq4(copied_summary, True, "java-bootstrap-snapshot")
+            daemon_seed(daemon_data, seed_raw, seed_hash)
+            # The bootstrap owner has stopped. Only the fresh stock run's
+            # protocol logs may contribute to product-effect evidence.
+            if (java_data / "logs").exists():
+                shutil.rmtree(java_data / "logs")
             with daemon_log.open("wb") as output:
                 daemon_child = subprocess.Popen([str(daemon), "run", "--config", str(config)], cwd=root,
                                                 stdout=output, stderr=subprocess.STDOUT)
                 daemon_raw_path = work / "i2pr.routerInfo"
                 deadline = time.monotonic() + START_TIMEOUT
                 while True:
-                    daemon_raw, _ = fetch_daemon_router_info(control_port, daemon_raw_path, deadline)
+                    try:
+                        daemon_raw, _ = fetch_daemon_router_info(control_port, daemon_raw_path, deadline)
+                    except TimeoutError:
+                        daemon_text = daemon_log.read_text(errors="replace")
+                        print("plan470_bootstrap_receipt=" + json.dumps({
+                            "validated_peer_set": "the validated peer set is non-empty" in daemon_text,
+                            "no_peer_set": "the router will not claim network participation" in daemon_text,
+                            "dual_info": "updated local RouterInfo inspection snapshot published" in daemon_text,
+                            "activation_refused": "normal floodfill activation failed closed" in daemon_text,
+                        }, separators=(",", ":")), flush=True)
+                        raise
                     daemon_hash, daemon_summary = router_info_hash(
                         interop, daemon_raw_path, root, daemon_ntcp_port
                     )
@@ -432,6 +482,9 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     if time.monotonic() >= deadline:
                         raise TimeoutError("controlled-floodfill-router-info-not-published")
                     time.sleep(0.2)
+            if "the validated peer set is non-empty" not in daemon_log.read_text(errors="replace"):
+                raise RuntimeError("controlled Java bootstrap peer admission missing")
+            print("plan470_stock_seed_admitted=1", flush=True)
             stop(daemon_child)
             daemon_child = None
             assert_router(
@@ -447,11 +500,8 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
             # result manufactured by the test helper.
             java_seed(java_data, daemon_raw, daemon_hash)
             with java_log.open("wb") as output:
-                java_child = subprocess.Popen([
-                    "java", "-Xms128m", "-Xmx512m", "-Di2p.dir.base=" + str(java_cache),
-                    "-cp", classpath, "ControlledRouter", str(java_data), "127.0.0.1",
-                    str(ntcp_port), "0", "0", str(java_diag_port), "ntcp2", str(java_publish_port),
-                ], cwd=root, stdout=output, stderr=subprocess.STDOUT)
+                java_child = subprocess.Popen(java_command, cwd=root, stdout=output,
+                                              stderr=subprocess.STDOUT)
                 # Do not open an empty connection to the NTCP listener:
                 # stock Java blocks the source address after pre-data EOF.
                 wait_java_listener(java_child, java_diag_port, time.monotonic() + START_TIMEOUT)
@@ -470,6 +520,8 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
             java_hash, java_summary = wait_valid_router_info(
                 interop, java_ri_path, root, time.monotonic() + 15, ntcp_port
             )
+            if java_hash != seed_hash:
+                raise RuntimeError("java-restart-stock-identity-changed")
             assert_router(
                 java_summary, label="java", ntcp2_only=True,
                 expected_loopback_port=ntcp_port,
@@ -714,6 +766,7 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 if java_counters_after_phase1[key] >= 0 and java_counters_after[key] >= 0
             }
             java_text = java_runtime_log(java_data, java_log)
+            phase2_diagnostic = re.sub(r"\x1b\[[0-9;]*m", "", daemon_log.read_text(errors="replace"))
             daemon_text = daemon_text_phase1 + "\n" + daemon_log.read_text(errors="replace")
             java_store_status = java_diagnostic(
                 java_diag_port, "P470-STORE-STATUS", time.monotonic() + 2
@@ -750,19 +803,9 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                         )
                     }, sort_keys=True, separators=(",", ":"))
                 print(attribution, file=sys.stderr)
-                failure_stages = re.findall(
-                    r'failure_stage=["\']?([a-z_]+)', daemon_text
-                )
-                handshake_stage_io = re.findall(
-                    r'controlled NTCP2 outbound handshake stage.*?stage=["\']?([a-z_]+).*?'
-                    r'io_result=["\']?([a-z-]+)',
-                    daemon_text,
-                )
-                inbound_handshake_stage_io = re.findall(
-                    r'controlled NTCP2 inbound handshake stage.*?stage=["\']?([a-z_]+).*?'
-                    r'io_result=["\']?([a-z-]+)',
-                    daemon_text,
-                )
+                phase1_stages = summarize_ntcp2_stages(daemon_text_phase1)
+                phase2_stages = summarize_ntcp2_stages(phase2_diagnostic)
+                combined_stages = summarize_ntcp2_stages(daemon_text)
                 token_counts = {
                     # Counts only: the stock flood lines contain RouterHashes,
                     # which must never leave the private scratch log.
@@ -842,6 +885,25 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     "daemon_probe_submitted_logs": daemon_text.count(
                         "controlled NTCP2 RouterInfo reply-token probe submitted"
                     ),
+                    # The first phase has a separate daemon generation.
+                    # This phase-only diagnostic cannot satisfy a product gate.
+                    "daemon_phase2_lookup_probe_receipts": {
+                        name: phase2_diagnostic.count(phrase)
+                        for name, phrase in {
+                            "scheduled": "controlled request-driven NTCP2 lookup worker scheduled",
+                            "started": "controlled request-driven NTCP2 lookup worker started",
+                            "route_miss": "controlled product DatabaseLookup requested a peer dial after route miss",
+                            "dial_retried": "controlled request-driven NTCP2 peer dial request retried",
+                            "dial_timeout": "controlled request-driven NTCP2 peer dial did not complete",
+                            "lookup_slot_refused": "controlled request-driven NTCP2 response correlation was not admitted",
+                            "lookup_request_rejected": "controlled request-driven NTCP2 DatabaseLookup request rejected",
+                            "lookup_encoding_failed": "controlled request-driven NTCP2 DatabaseLookup encoding failed",
+                            "lookup_current_generation_mismatch": "controlled request-driven DatabaseLookup did not use its current authenticated NTCP2 generation",
+                            "lookup_retry_generation_mismatch": "controlled request-driven DatabaseLookup retry did not use its authenticated NTCP2 generation",
+                            "generic_participant_lookup_handoff": "participant lookup handed to session",
+                            "outbound_dial_failed": "NTCP2 outbound peer dial attempt did not authenticate",
+                        }.items()
+                    },
                     "daemon_lookup_worker_logs": daemon_text.count(
                         "controlled request-driven NTCP2 lookup worker scheduled"
                     ),
@@ -851,30 +913,13 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     "daemon_outbound_link_logs": daemon_text.count(
                         "NTCP2 authenticated outbound link promoted"
                     ),
-                    "daemon_outbound_dial_rejection_stages": dict(sorted(
-                        (stage, len(re.findall(
-                            rf'stage=[\"\']?{re.escape(stage)}(?:[\"\']|[, ])', daemon_text
-                        )))
-                        for stage in (
-                            "router_info_signature", "network_id", "router_hash",
-                            "router_hash_mismatch", "clock_unavailable",
-                            "no_loopback_ntcp2_address", "tcp_connect", "ephemeral_key",
-                            "initiator_state", "noise_handshake",
-                            "authenticated_peer_mismatch", "link_promotion",
-                        )
-                    )),
-                    "daemon_outbound_handshake_failure_stages": dict(sorted(
-                        (stage, failure_stages.count(stage))
-                        for stage in set(failure_stages)
-                    )),
-                    "daemon_outbound_handshake_stage_io": dict(sorted(
-                        (f"{stage}:{io_result}", handshake_stage_io.count((stage, io_result)))
-                        for stage, io_result in set(handshake_stage_io)
-                    )),
-                    "daemon_inbound_handshake_stage_io": dict(sorted(
-                        (f"{stage}:{io_result}", inbound_handshake_stage_io.count((stage, io_result)))
-                        for stage, io_result in set(inbound_handshake_stage_io)
-                    )),
+                    "daemon_phase1_ntcp2_stage_diagnostics": phase1_stages,
+                    "daemon_phase2_ntcp2_stage_diagnostics": phase2_stages,
+                    "daemon_outbound_dial_rejection_stages": combined_stages["outbound_dial_rejection"],
+                    "daemon_outbound_handshake_failure_stages": combined_stages["outbound_handshake_failure"],
+                    "daemon_outbound_handshake_stage_io": combined_stages["outbound_handshake_stage_io"],
+                    "daemon_inbound_handshake_stage_io": combined_stages["inbound_handshake_stage_io"],
+                    "daemon_inbound_failure_stages": combined_stages["inbound_handshake_failure"],
                     "java_ntcp2_log_tokens": {
                         token: java_text.lower().count(token)
                         for token in (
@@ -885,9 +930,6 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                         )
                     },
                 }
-                token_counts["daemon_inbound_failure_stages"] = dict(
-                    sorted((stage, failure_stages.count(stage)) for stage in set(failure_stages))
-                )
                 print("plan470_sanitized_log_counts=" + json.dumps(token_counts, sort_keys=True, separators=(",", ":")))
                 return 1
         finally:

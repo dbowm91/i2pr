@@ -1,0 +1,162 @@
+name: Contained Docker stock NTCP2 PQ qualification
+
+on:
+  push:
+    branches: [work/pqc-stock-container-lanes]
+    paths:
+      - .github/workflows/pqc-stock-container-lanes.yml
+      - tests/integration/ntcp2/containers/Dockerfile
+      - tests/integration/ntcp2/containers/prepare-stock-pq-image.sh
+      - tests/integration/ntcp2/plan468_private_netdb.py
+      - tests/integration/ntcp2/plan470_java_ntcp2.py
+      - tests/integration/ntcp2/ntcp2_stage_diagnostics.py
+      - tests/integration/ntcp2/harness/test_ntcp2_stage_diagnostics.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stock:
+    name: Docker contained stock ${{ matrix.reference }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        reference: [i2pd, java]
+    env:
+      LANE_BASE: a25aa6e518cc3e59bef4319e54877878c7f5f946
+      PRODUCT_BASE: 6921f0e9c5eee7342ba530d38ec62f8a360dd1da
+      REFERENCE: ${{ matrix.reference }}
+    steps:
+      - name: Check out frozen qualification source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unchanged product source
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$LANE_BASE" HEAD
+          git merge-base --is-ancestor "$PRODUCT_BASE" HEAD
+          # The corrected product must byte-match the independently locally
+          # tested Plan645 source, including all crates and build inputs.
+          git diff --exit-code "$PRODUCT_BASE" HEAD -- crates tools Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .cargo
+          git diff --name-only "$LANE_BASE" HEAD > "$RUNNER_TEMP/stock-container-paths.txt"
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/pqc-stock-container-lanes.yml|tests/integration/ntcp2/containers/Dockerfile|tests/integration/ntcp2/containers/prepare-stock-pq-image.sh|tests/integration/ntcp2/plan468_private_netdb.py|tests/integration/ntcp2/plan470_java_ntcp2.py|tests/integration/ntcp2/ntcp2_stage_diagnostics.py|tests/integration/ntcp2/harness/test_ntcp2_stage_diagnostics.py|crates/i2pr-daemon/src/ssu2_pump.rs|plans/implementation/ntcp2-transport/645-controlled-ntcp2-lookup-owner.md|crates/i2pr-daemon/src/lib.rs|crates/i2pr-daemon/src/router_i2np.rs|crates/i2pr-daemon/tests/ntcp2_posture_boundary.rs|plans/implementation/ntcp2-transport/641-controlled-dual-ntcp2-hybrid-router-info.md|docs/architecture/tooling.md|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|plans/implementation/ntcp2-transport/639-docker-contained-stock-reference-lanes.md) ;;
+              *) echo "product/lane baseline drift: $path" >&2; exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/stock-container-paths.txt"
+      - name: Check documented native Docker capability
+        run: |
+          set -euo pipefail
+          command -v docker
+          command -v jq
+          # No privileged mode, daemon socket mount, sudo or userns fallback.
+          docker version --format '{{.Server.Version}}'
+      - name: Build immutable image and exact stock artifacts (no router execution)
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d "$RUNNER_TEMP/i2pr-stock-container-XXXXXXXX")"
+          mkdir "$context/source"
+          # Archive only tracked source. Do not expose host .git credentials,
+          # Docker credentials, host home, or runtime socket to the build.
+          git archive HEAD | tar -x -C "$context/source"
+          cp tests/integration/ntcp2/containers/Dockerfile "$context/Dockerfile"
+          image="i2pr-stock-$REFERENCE:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --pull --platform linux/amd64 --progress plain \
+            --build-arg "REFERENCE=$REFERENCE" -t "$image" "$context"
+          docker image inspect "$image" --format 'prepared-image={{.Id}}'
+          echo "I2PR_STOCK_IMAGE=$image" >> "$GITHUB_ENV"
+          rm -rf "$context"
+      - name: Contained Docker preflight and independent stock product profiles
+        run: |
+          set -euo pipefail
+          outside="$(readlink /proc/self/ns/net)"
+          current_cid=""
+          cleanup() {
+            if [[ -n "$current_cid" ]]; then
+              docker rm -f "$current_cid" >/dev/null
+              current_cid=""
+            fi
+          }
+          trap cleanup EXIT
+          run_case() {
+            local label="$1"
+            shift
+            local launch_rc exit_code running log
+            log="$RUNNER_TEMP/stock-$REFERENCE-$label.log"
+            # Create first, inspect before start. No host volume mounts,
+            # no devices, no privileged/host network/PID/IPC modes.
+            if ! current_cid="$(docker create --network none --cap-drop ALL \
+                --security-opt no-new-privileges=true --user 10001:10001 \
+                --pids-limit 1024 --cpus 2 --memory 6g \
+                --env "I2PR_OUTSIDE_NETNS=$outside" --env CARGO_NET_OFFLINE=true \
+                "$I2PR_STOCK_IMAGE" \
+                python3 scripts/interop/controlled-stock-pq-loopback.py -- "$@")"; then
+              echo "Docker containment unavailable" >&2
+              return 99
+            fi
+            if ! docker inspect "$current_cid" | jq -e '
+                length == 1 and
+                (.[0] |
+                  .HostConfig.NetworkMode == "none" and
+                  .HostConfig.Privileged == false and
+                  (.HostConfig.CapDrop | index("ALL")) != null and
+                  ((.HostConfig.CapAdd // []) | length) == 0 and
+                  (.HostConfig.SecurityOpt | index("no-new-privileges=true")) != null and
+                  .Config.User == "10001:10001" and
+                  (.Mounts | length) == 0 and
+                  ((.HostConfig.Binds // []) | length) == 0 and
+                  ((.HostConfig.Devices // []) | length) == 0 and
+                  .HostConfig.PidMode != "host" and .HostConfig.IpcMode != "host" and
+                  .State.Running == false)' >/dev/null; then
+              echo "Docker confinement configuration refused before start" >&2
+              cleanup
+              return 99
+            fi
+            if timeout --kill-after=10s 1200s docker start -a "$current_cid" | tee "$log"; then
+              launch_rc=0
+            else
+              launch_rc=$?
+            fi
+            if ! exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$current_cid")" ||
+               ! running="$(docker inspect --format '{{.State.Running}}' "$current_cid")"; then
+              cleanup
+              return 99
+            fi
+            cleanup || return 99
+            # This exact marker is emitted only after same-container route,
+            # capability and actual TCP/UDP loopback checks pass.
+            if ! grep -Fx 'controlled stock preflight: distinct namespace, loopback TCP/UDP, no external routes, no capabilities' "$log" >/dev/null; then
+              echo "Docker containment not established; no independent fixture result" >&2
+              return 99
+            fi
+            [[ "$launch_rc" == 0 && "$exit_code" == 0 && "$running" == false ]]
+          }
+          # The harmless preflight container establishes native capability
+          # before any stock profile. Every fresh profile revalidates inside.
+          run_case preflight true || exit 2
+          failed=0
+          for profile in classical hybrid; do
+            echo "controlled-container-reference=$REFERENCE profile=$profile"
+            if [[ "$REFERENCE" == i2pd ]]; then
+              command=(python3 tests/integration/ntcp2/plan468_private_netdb.py --key-agreement "$profile")
+            else
+              command=(python3 tests/integration/ntcp2/plan470_java_ntcp2.py "$profile")
+            fi
+            if run_case "$profile" "${command[@]}"; then
+              echo "controlled-container-reference-result=$REFERENCE/$profile:passed"
+            else
+              rc=$?
+              echo "controlled-container-reference-result=$REFERENCE/$profile:failed-exit-$rc"
+              failed=1
+              # A confinement failure refuses further reference launches;
+              # no unchanged environment retry or fallback.
+              if [[ "$rc" == 99 ]]; then break; fi
+            fi
+          done
+          exit "$failed"
