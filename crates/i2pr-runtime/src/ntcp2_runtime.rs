@@ -2952,7 +2952,9 @@ mod tests {
 
     async fn check_outbound_loopback_session(initiator_hybrid: bool, responder_hybrid: bool) {
         use i2pr_crypto::{OsRng, RouterIdentityBundle, X25519PrivateKey};
-        use i2pr_proto::{Date, DeliveryStatusMessage, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE};
+        use i2pr_proto::{
+            Date, DeliveryStatusMessage, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE,
+        };
         use i2pr_transport_ntcp2::state_machine::KeyAgreement;
 
         fn status_bytes(envelope_id: u32, body_id: u32) -> Vec<u8> {
