@@ -196,6 +196,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 584 | passed | `passed-a-public-peer-dials-us-on-ntcp2` | `plans/implementation/ntcp2-transport/584-a-public-peer-dials-us-on-ntcp2.md` | `plans/closure/ntcp2-transport/584-status.md`: one 2026-12-09 run. Peer `258303d4` completed an inbound NTCP2 session and sent ShortTunnelBuild before shutdown. Transit stayed off. **Advertises nothing.** |
 | 606 | blocked | in-progress-hybrid-runtime-landed-pinned-interop-open | `plans/implementation/ntcp2-transport/606-ntcp2-hybrid-mlkem768-on-the-same-port.md` | `plans/closure/ntcp2-transport/606-status.md` |
 | 634 | blocked | blocked-exact-stock-pq-capable-executables | `plans/implementation/ntcp2-transport/634-controlled-hybrid-stock-key-agreement.md` | `plans/closure/ntcp2-transport/634-status.md` |
+| 641 | active | in-progress-controlled-dual-ntcp2-hybrid-router-info | `plans/implementation/ntcp2-transport/641-controlled-dual-ntcp2-hybrid-router-info.md` | — |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 
