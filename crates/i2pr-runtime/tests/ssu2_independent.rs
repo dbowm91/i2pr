@@ -1115,7 +1115,12 @@ async fn ssu2_hybrid_pinned_interop() {
     let bind: SocketAddr = env_value("I2PR_SSU2_BIND").parse().expect("local bind");
     assert!(endpoint.ip().is_loopback() && bind.ip().is_loopback());
     assert!(endpoint.is_ipv4() && bind.is_ipv4());
+    assert!(endpoint.port() != 0 && bind.port() != 0);
     let evidence_dir = env_path("EVIDENCE_DIR");
+    assert!(
+        !evidence_dir.join("driver-evidence.tsv").exists(),
+        "fresh evidence directory required"
+    );
     let bytes = std::fs::read(env_path("I2PD_ROUTER_INFO")).expect("peer RouterInfo");
     let info = RouterInfo::decode(&bytes, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
         .expect("peer RouterInfo decode");
@@ -1175,6 +1180,7 @@ async fn ssu2_hybrid_pinned_interop() {
         )
         .await
         .expect("bind");
+    assert_eq!(handle.local_v4().expect("bound v4"), bind);
     let established = service
         .dial_ssu2(target, DIAL_TIMEOUT, &token)
         .await
@@ -1182,6 +1188,17 @@ async fn ssu2_hybrid_pinned_interop() {
     let exact = established.link.clone().link_id();
     assert_eq!(service.session_handshake_version(exact), Some(expected));
     let mut evidence = Evidence::new();
+    evidence.record("requested-reference-family", family);
+    let warmup_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut warmup_received = 0_u64;
+    while tokio::time::Instant::now() < warmup_deadline {
+        match tokio::time::timeout(POLL_INTERVAL, handle.next_inbound()).await {
+            Ok(Some(_)) => warmup_received += 1,
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+    evidence.record("hybrid-initiator-warmup-received", warmup_received);
     let linked = prove_store_pair(
         &service,
         &mut handle,
@@ -1206,6 +1223,8 @@ async fn ssu2_hybrid_pinned_interop() {
     );
     assert_eq!(service.session_handshake_version(linked), Some(expected));
     evidence.record("hybrid-initiator-authenticated-version", expected);
+    write_file(&evidence_dir, "peer-router-info.ri", &bytes);
+    write_file(&evidence_dir, "i2pr-router-info.ri", &local.router_info);
     established.link.close(TerminationCategory::LocalShutdown);
     wait_for_active(&service, 0, "hybrid initiator close").await;
     assert_eq!(service.session_handshake_version(exact), None);

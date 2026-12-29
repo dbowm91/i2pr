@@ -34,6 +34,10 @@ cargo test --locked -p i2pr-runtime --test ssu2_independent \
 
 Repeat with `v3` (peer MTU forcing ML-KEM-512) and `classical` (opt-in off), and separately with `java`. An environment label is not peer binary provenance; retain the existing harness's pin verification, process exit status, capture and exact evidence. The test itself verifies signed RouterInfo, endpoint, exact authenticated live link version and both exchanges; it refuses nonloopback input. This is only initiator evidence, not responder, IPv6, stock-version provenance, NTCP2 or ECIES evidence.
 
+## Local verification
+
+Rust 1.89 Linux: `i2pr-client --test plan166_trajectory` (14 passed including signed dual-key install and valid-signature mismatch refusal); `i2pr-transport-ssu2 --test handshake` (28 passed); `i2pr-runtime --test ssu2_local` (21 passed including both authenticated ends of v4/v3/classical real UDP matrix and nonloopback bind/dial refusal). Plan uniqueness and registry drift guards pass with zero advertised surfaces. The external stock lane is deliberately ignored by default; compiling the gate is not executing it.
+
 ## Remaining gates
 
 The daemon still uses its conservative 1280 MTU; making production v4 possible needs an explicitly configured, independently qualified local path MTU policy. Both stock peers with independently verified provenance, both directions, all required variants, address-family cases, real ECIES/LeaseSet shape traffic and NTCP2 hybrid/classical matrix remain required by Plans 605–607. Any unexecuted lane is unqualified. Live-network work is expressly separate from this plan.

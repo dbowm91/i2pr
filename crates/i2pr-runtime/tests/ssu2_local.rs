@@ -385,6 +385,60 @@ async fn runtime_negotiates_authenticated_version_from_peer_address() {
     }
 }
 
+#[tokio::test]
+async fn controlled_mtu_cannot_bind_or_dial_outside_loopback() {
+    let keys = make_router_keys();
+    let identity = Ssu2IdentityMaterial {
+        router_hash: keys.hash,
+        static_secret_bytes: keys.static_bytes,
+        intro_key: keys.intro,
+        router_info: keys.router_info.clone(),
+    };
+    let service =
+        Ssu2RuntimeService::new_for_controlled_mtu(Ssu2RuntimeConfig::default(), identity, 1500)
+            .expect("controlled MTU");
+    let token = CancellationToken::new();
+    let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+    let result = service
+        .start(
+            &scope,
+            Ssu2SocketConfig {
+                ipv4: Some("0.0.0.0:0".parse().unwrap()),
+                ipv6: None,
+            },
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "wildcard bind must be refused before socket creation"
+    );
+    let _handle = service
+        .start(
+            &scope,
+            Ssu2SocketConfig {
+                ipv4: Some("127.0.0.1:0".parse().unwrap()),
+                ipv6: None,
+            },
+        )
+        .await
+        .expect("isolated bind");
+    let target = Ssu2DialTarget::new_private_lan(
+        keys.peer,
+        keys.hash,
+        "10.255.255.254:17654".parse().unwrap(),
+        keys.static_public,
+        keys.intro,
+    )
+    .expect("private-LAN target");
+    assert!(matches!(
+        service.dial_ssu2(target, DIAL_TIMEOUT, &token).await,
+        Err(Ssu2DialOutcome::Failed)
+    ));
+    assert_eq!(service.snapshot().pending_outbound, 0);
+    service.shutdown();
+    let _ = scope.shutdown().await;
+}
+
 /// The bounded active-peer-hash projection names exactly the
 /// live session peer on both directions and goes empty after release.
 #[tokio::test]
