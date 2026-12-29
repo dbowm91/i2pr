@@ -765,6 +765,7 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 if java_counters_after_phase1[key] >= 0 and java_counters_after[key] >= 0
             }
             java_text = java_runtime_log(java_data, java_log)
+            phase2_diagnostic = re.sub(r"\x1b\[[0-9;]*m", "", daemon_log.read_text(errors="replace"))
             daemon_text = daemon_text_phase1 + "\n" + daemon_log.read_text(errors="replace")
             java_store_status = java_diagnostic(
                 java_diag_port, "P470-STORE-STATUS", time.monotonic() + 2
@@ -893,6 +894,25 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     "daemon_probe_submitted_logs": daemon_text.count(
                         "controlled NTCP2 RouterInfo reply-token probe submitted"
                     ),
+                    # The first phase has a separate daemon generation.
+                    # This phase-only diagnostic cannot satisfy a product gate.
+                    "daemon_phase2_lookup_probe_receipts": {
+                        name: phase2_diagnostic.count(phrase)
+                        for name, phrase in {
+                            "scheduled": "controlled request-driven NTCP2 lookup worker scheduled",
+                            "started": "controlled request-driven NTCP2 lookup worker started",
+                            "route_miss": "controlled product DatabaseLookup requested a peer dial after route miss",
+                            "dial_retried": "controlled request-driven NTCP2 peer dial request retried",
+                            "dial_timeout": "controlled request-driven NTCP2 peer dial did not complete",
+                            "lookup_slot_refused": "controlled request-driven NTCP2 response correlation was not admitted",
+                            "lookup_request_rejected": "controlled request-driven NTCP2 DatabaseLookup request rejected",
+                            "lookup_encoding_failed": "controlled request-driven NTCP2 DatabaseLookup encoding failed",
+                            "lookup_current_generation_mismatch": "controlled request-driven DatabaseLookup did not use its current authenticated NTCP2 generation",
+                            "lookup_retry_generation_mismatch": "controlled request-driven DatabaseLookup retry did not use its authenticated NTCP2 generation",
+                            "generic_participant_lookup_handoff": "participant lookup handed to session",
+                            "outbound_dial_failed": "NTCP2 outbound peer dial attempt did not authenticate",
+                        }.items()
+                    },
                     "daemon_lookup_worker_logs": daemon_text.count(
                         "controlled request-driven NTCP2 lookup worker scheduled"
                     ),

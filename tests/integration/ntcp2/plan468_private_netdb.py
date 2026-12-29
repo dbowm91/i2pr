@@ -683,21 +683,24 @@ password = {json.dumps(PASSWORD)}
                     and "authenticated floodfill I2NP reply delivered" in line
                     for line in daemon_text.splitlines()
                 )
+                # These counters are diagnostic only. Normalize terminal
+                # colors before counting numeric fields or rejection labels.
+                diagnostic_text = re.sub(r"\x1b\[[0-9;]*m", "", daemon_text)
                 outbound_snapshots = [
                     int(value) for value in re.findall(
-                        r"validated_peer_records=(\d+)", daemon_text
+                        r"validated_peer_records=(\d+)", diagnostic_text
                     )
                 ]
-                outbound_dial_failures = daemon_text.count(
-                    "controlled NTCP2 outbound peer dial attempt did not authenticate"
+                outbound_dial_failures = diagnostic_text.count(
+                    "NTCP2 outbound peer dial attempt did not authenticate"
                 )
                 outbound_failure_stages = re.findall(
                     r"stage=\"([a-z_]+)\"",
-                    daemon_text,
+                    diagnostic_text,
                 )
                 outbound_rejection_stages = re.findall(
                     r"stage=\"([a-z_]+)\"[^\n]*controlled NTCP2 outbound dial rejected",
-                    daemon_text,
+                    diagnostic_text,
                 )
                 initiator_lookup_submitted = daemon_text.count(
                     "controlled request-driven DatabaseLookup submitted over authenticated NTCP2"
@@ -713,6 +716,13 @@ password = {json.dumps(PASSWORD)}
                     "no_eligible_peer": "controlled request-driven NTCP2 lookup found no eligible peer",
                     "no_miss": "controlled request-driven NTCP2 lookup did not begin with a route miss",
                     "dial_timeout": "controlled request-driven NTCP2 peer dial did not complete",
+                    "dial_retried": "controlled request-driven NTCP2 peer dial request retried",
+                    "lookup_slot_refused": "controlled request-driven NTCP2 response correlation was not admitted",
+                    "lookup_request_rejected": "controlled request-driven NTCP2 DatabaseLookup request rejected",
+                    "lookup_encoding_failed": "controlled request-driven NTCP2 DatabaseLookup encoding failed",
+                    "lookup_current_generation_mismatch": "controlled request-driven DatabaseLookup did not use its current authenticated NTCP2 generation",
+                    "lookup_retry_generation_mismatch": "controlled request-driven DatabaseLookup retry did not use its authenticated NTCP2 generation",
+                    "generic_participant_lookup_handoff": "participant lookup handed to session",
                     "submitted": "controlled request-driven DatabaseLookup submitted over authenticated NTCP2",
                 }
                 initiator_lookup_correlated = daemon_text.count(
