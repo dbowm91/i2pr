@@ -64,25 +64,25 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "bf2b2a5761d161e1e4edaa0ae0bce3d0eafc1a25c072e6719e51a8c492337a2e";
+    "0abc78fa6120286934601a9d2d741b824c48a6d98db327265dfc6608e1517cc8";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "5473b382f03fa9bc0dc7c2024a5a37230cfd2c0bd8757b69f6410e38631679ea";
+    "e9684e45bfef62e9d27b0c9e6ba3dc013ddc51e4ca6e8136a4b49b3f620c40c3";
 /// PLAN546_LANE, byte for byte.
 const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "1c204f641b7f752e172d4a1ab86410d6de0a4ebbe85f4a6afd437c892d4867cb";
+    "75bcea0580d72e9546c237fb7d1a4f591dee161091dbacdd855bc2bccdc18ea5";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
+const CARGO_TOML_SHA256: &str = "3582187db45771f79085a7386a04c8df1a65f71d319e72c2f4d0306a00988bbf";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
+const CARGO_LOCK_SHA256: &str = "9a226fd37b3b270a139d33f393fc19773c1a313653f325b945ebcf97d32cdb54";
 
 /// The inventory surface this lane owns.
 const PLAN547_SURFACE: &str = "ssu2.ssu2-only-reachability";
@@ -386,7 +386,7 @@ fn rule_the_install_gate_keeps_its_meaning(sources: &Sources) -> Option<String> 
         return Some("the runtime's scoped install is absent".to_owned());
     };
     for needle in [
-        "scope.admits(ntcp2_endpoint.ip())",
+        "ntcp2_listener_bind_admitted(",
         "ntcp2_endpoint.port() < 1024",
     ] {
         if !scoped.contains(needle) {

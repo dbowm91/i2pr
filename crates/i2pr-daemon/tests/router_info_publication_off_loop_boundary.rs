@@ -212,9 +212,7 @@ fn call_site(code: &str, needle: &str) -> Option<usize> {
 /// Returns the composition view with the publication task item removed when
 /// it still lives in the composition root.
 fn composition_without_publication_task(composition: &str) -> String {
-    code_without_item(composition, PUBLICATION_TASK)
-        .map(String::from)
-        .unwrap_or_else(|| composition.to_owned())
+    code_without_item(composition, PUBLICATION_TASK).unwrap_or_else(|| composition.to_owned())
 }
 
 // ----------------------------------------------------------------------

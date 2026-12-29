@@ -1028,7 +1028,7 @@ pub(crate) fn hand_participant_lookup(
                 );
             }
             Some(RouterDeliveryTransport::Ssu2(_)) => {
-                let _ = PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
+                PARTICIPANT_LOOKUP_ATTEMPTED.store(true, Ordering::Relaxed);
                 let _ = PARTICIPANT_LOOKUP_PEER.set(*session_peer.as_bytes());
                 tracing::info!(
                     transport = "ssu2",
@@ -3199,9 +3199,70 @@ pub fn attach_public_ntcp2_address(
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)
 }
 
+/// Re-qualifies the session-shaped SSU2 address from a public base record
+/// into the published dual-transport form without weakening the netdb rule.
+///
+/// The bind-time record carries the session `caps` and no `mtu`; the netdb's
+/// published-address rule requires the host family letter and a canonical
+/// `mtu`. Host, port and keys are preserved.
+fn qualified_public_dual_ssu2_address(
+    base: &RouterAddress,
+) -> Result<RouterAddress, Ssu2ServiceError> {
+    if base.transport_style() != "SSU2" {
+        return Err(Ssu2ServiceError::InvalidIdentity);
+    }
+    let options = base.options();
+    let host = options
+        .get("host")
+        .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+        .filter(|host| !host.is_unspecified())
+        .ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    let port = options
+        .get("port")
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    let mtu = options
+        .get("mtu")
+        .and_then(|mtu| mtu.parse::<u16>().ok())
+        .filter(|mtu| (1280..=9000).contains(mtu))
+        .unwrap_or(i2pr_runtime::SSU2_DEFAULT_MTU);
+    let static_key = options.get("s").ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    let intro_key = options.get("i").ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    let family_caps = match host {
+        std::net::IpAddr::V4(_) => "4",
+        std::net::IpAddr::V6(_) => "6",
+    };
+    let entries = vec![
+        ("host".to_owned(), host.to_string()),
+        ("port".to_owned(), port.to_string()),
+        ("mtu".to_owned(), mtu.to_string()),
+        ("v".to_owned(), "2".to_owned()),
+        ("caps".to_owned(), family_caps.to_owned()),
+        ("s".to_owned(), static_key.to_owned()),
+        ("i".to_owned(), intro_key.to_owned()),
+    ];
+    let address = RouterAddress::new(
+        base.cost(),
+        base.expiration(),
+        "SSU2".to_owned(),
+        Mapping::from_entries(entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?,
+    )
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    if !i2pr_netdb::is_qualified_ssu2_address(&address) {
+        return Err(Ssu2ServiceError::InvalidIdentity);
+    }
+    Ok(address)
+}
+
 /// Installs or refreshes the public dual-transport record on the declared
 /// external host. When bandwidth enforcement is healthy, the record carries
 /// the derived capacity letter; otherwise it stays classless.
+///
+/// The base record's declared-external SSU2 address is re-qualified in the
+/// published form before it reaches the netdb builder; the qualification
+/// rules themselves are not weakened.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install_public_ntcp2_dual_record(
     bundle: &RouterIdentityBundle,
     encoded: &[u8],
@@ -3220,19 +3281,19 @@ pub(crate) fn install_public_ntcp2_dual_record(
     let info = RouterInfo::decode(encoded, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let expected_host = external_ipv4.to_string();
-    let ssu2 = info
+    let base_ssu2 = info
         .addresses()
         .iter()
         .find(|address| {
             address.transport_style() == "SSU2"
                 && address.options().get("host") == Some(expected_host.as_str())
         })
-        .cloned()
         .ok_or_else(|| {
             Ssu2ServiceError::ControlledProfile(
                 "the base record must already name the declared external host on SSU2".to_owned(),
             )
         })?;
+    let ssu2 = qualified_public_dual_ssu2_address(base_ssu2)?;
     let router_hash = bundle
         .identity()
         .hash()
@@ -3281,6 +3342,7 @@ pub(crate) fn install_public_ntcp2_dual_record(
 /// counter moves and the record stays SSU2-only. When publication is granted,
 /// the builder produces the path-appropriate host or withholds without naming
 /// the bind on the public path.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ntcp2_composed_publication_handoff<'a>(
     bind_endpoint: std::net::SocketAddr,
     publication_ntcp2_scope: i2pr_runtime::Ntcp2DialScope,
@@ -5327,10 +5389,12 @@ mod tests {
             },
         )
         .expect("identity");
-        let mut runtime_config = Ssu2RuntimeConfig::default();
-        runtime_config.external_ipv4 = Some(external);
-        runtime_config.configured_ssu2_port = 17_654;
-        runtime_config.peer_test = true;
+        let runtime_config = Ssu2RuntimeConfig {
+            external_ipv4: Some(external),
+            configured_ssu2_port: 17_654,
+            peer_test: true,
+            ..Default::default()
+        };
         let service = Ssu2RuntimeService::new(runtime_config, identity).expect("service");
         service.qualification_override_bound_v4(std::net::SocketAddr::from((
             [192, 168, 182, 143],

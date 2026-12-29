@@ -26,8 +26,7 @@
 //!   validated introducers (the policy denies non-empty lists by
 //!   default rather than silently dropping them);
 //! - an address that publishes introducers omits host/port and carries
-//!   the family capability the specification demands alongside them
-//!;
+//!   the family capability the specification demands alongside them;
 //! - output option entries are canonical (sorted by key) and
 //!   deterministic for identical inputs;
 //! - the snapshot carries the evidence expiry: publication must

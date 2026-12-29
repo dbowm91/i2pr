@@ -608,12 +608,15 @@ def rule_composition_keeps_the_disabled_probe(ctx):
 
 
 def rule_composition_reaches_the_live_owner(ctx):
-    if not word(LIVE_INBOUND).search(ctx.comp.code):
-        return [
-            "transit_composition.rs must reach TransitLiveOwner::handle_inbound "
-            "on the installed-owner branch of dispatch_transit_inbound"
-        ]
-    return []
+    if word(LIVE_INBOUND).search(ctx.comp.code) or word(
+        "handle_inbound_observed"
+    ).search(ctx.comp.code):
+        return []
+    return [
+        "transit_composition.rs must reach TransitLiveOwner::handle_inbound "
+        "(or handle_inbound_observed) on the installed-owner branch of "
+        "dispatch_transit_inbound"
+    ]
 
 
 def rule_composition_owns_the_builder(ctx):

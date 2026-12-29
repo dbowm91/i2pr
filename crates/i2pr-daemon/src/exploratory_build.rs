@@ -2185,15 +2185,12 @@ impl ExploratoryBuildCoordinator {
                         })?;
                 let (cell_result, selected, ticket) = delivery
                     .deliver_with_ticket(delivery_request, &i2pr_runtime::CancellationToken::new());
-                if is_exploratory && exploratory_emission_transport.is_none() {
-                    if let Some(transport) = selected {
-                        exploratory_emission_transport = Some(transport);
-                        log_exploratory_build_emission(
-                            transport,
-                            first_peer_hash,
-                            request.message_id,
-                        );
-                    }
+                if is_exploratory
+                    && exploratory_emission_transport.is_none()
+                    && let Some(transport) = selected
+                {
+                    exploratory_emission_transport = Some(transport);
+                    log_exploratory_build_emission(transport, first_peer_hash, request.message_id);
                 }
                 if let Some(transport) = selected {
                     let family = transport.as_str();
@@ -2234,11 +2231,9 @@ impl ExploratoryBuildCoordinator {
             // message ID, recorded with the same redacted accounting.
             cell_wire_lens.push(wire_len);
             cell_message_ids.push(outer_message_id);
-            if is_exploratory {
-                if let Some(transport) = selected {
-                    exploratory_emission_transport = Some(transport);
-                    log_exploratory_build_emission(transport, first_peer_hash, request.message_id);
-                }
+            if is_exploratory && let Some(transport) = selected {
+                exploratory_emission_transport = Some(transport);
+                log_exploratory_build_emission(transport, first_peer_hash, request.message_id);
             }
             if let Some(transport) = selected {
                 delivery_family = Some(transport.as_str());

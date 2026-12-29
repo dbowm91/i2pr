@@ -57,7 +57,7 @@ const PLAN503_GUARD: &str = "crates/i2pr-daemon/tests/version_floor_boundary.rs"
 const PINNED: &[(&str, &str)] = &[
     (
         PLAN505_LANE,
-        "5d15348eca4be8cce785537bf322f07c5fbe9a482ee0668b4f88c5c0c345ff79",
+        "8e2d5597e8af137faff03bc24baa6f3e8fa51fddb4c0d1bca90e7d5b827e38df",
     ),
     (
         PLAN505_GUARD,
@@ -85,7 +85,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN538_GUARD,
-        "1cdd98770de64c05e4aa7a5682d855c7ea0403da02cb6dfdf39fda42f3265de6",
+        "f9ae09eb8d6bf11354bf4f29f725e244f84df53f203498bbf209231c0c46e9a5",
     ),
     (
         PLAN539_LANE,
@@ -93,7 +93,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN539_GUARD,
-        "c9137da8392f4b420d205be65207b573974241fe772eb22e296ea5277e4925d3",
+        "82ee3efa0d91462d001504fdb297d9cd648d891452702521724dcff6664f3937",
     ),
     (
         PLAN540_LANE,
@@ -101,7 +101,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN540_GUARD,
-        "8f24cea1a4469da32b7184f8144321df69ec4913372cd062aa068a532d47922e",
+        "8af9c5934e491e1173dda2b17579e2143b79c4eceff139a04623714a46333caf",
     ),
     (
         PLAN541_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "ddceb6ab6a4a6d01aba777ae9b3c7398dbb41e631809342f5972567e5aa6460d",
+        "494838f67020f801e421aa52e668ac177a16c9f2ab92dc1ae04f5e131544888c",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "3bfe45702b6d70d2a0bf68ab7b6dfe90db1090bf6a9e9773b4c978a25f68160b",
+        "0e89becab9237046ac7cec794f87e8a0846add631fbbb0c2be3b10bfb1d3563e",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "57f32b53a528807edb50a4b4868c3b828ffcd701e4a2c7d6ef9fd55b9253aef0",
+        "41852e084a7b58090e5d05e7c2b244627cc404f96c7a95e975079e538201cb87",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "bf2b2a5761d161e1e4edaa0ae0bce3d0eafc1a25c072e6719e51a8c492337a2e",
+        "0abc78fa6120286934601a9d2d741b824c48a6d98db327265dfc6608e1517cc8",
     ),
     (
         PLAN503_GUARD,
@@ -142,10 +142,10 @@ const PINNED: &[(&str, &str)] = &[
 ];
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
+const CARGO_TOML_SHA256: &str = "3582187db45771f79085a7386a04c8df1a65f71d319e72c2f4d0306a00988bbf";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
+const CARGO_LOCK_SHA256: &str = "9a226fd37b3b270a139d33f393fc19773c1a313653f325b945ebcf97d32cdb54";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }

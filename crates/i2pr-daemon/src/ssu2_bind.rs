@@ -193,7 +193,7 @@ pub(crate) async fn bind_ssu2_service(
                 ));
             }
         };
-    let handle = match daemon_service.start(&children, &ssu2_config).await {
+    let handle = match daemon_service.start(children, &ssu2_config).await {
         Ok(handle) => handle,
         Err(error) => {
             tracing::warn!(reason = %error, "SSU2 service startup failed");

@@ -1945,9 +1945,7 @@ impl NetDbDiscoverySpine {
         let Ok(mut guard) = self.inner.lock() else {
             return None;
         };
-        let Some(target) = guard.resolving else {
-            return None;
-        };
+        let target = guard.resolving?;
         if reply.key.as_bytes() != target.as_bytes() {
             return None;
         }

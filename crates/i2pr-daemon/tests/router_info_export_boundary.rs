@@ -43,28 +43,28 @@ const PLAN543_GUARD: &str = "crates/i2pr-daemon/tests/participation_release_boun
 
 /// PLAN515_LANE, byte for byte.
 const PLAN515_LANE_SHA256: &str =
-    "89a643b962a587950de9b79d2bcd0c3ece3ede570935c63424316234f58953d3";
+    "bd232dd1e510962a41c2bcd87ab403ecbaa72170091f19836e46014a4569a906";
 /// PLAN515_GUARD, byte for byte.
 const PLAN515_GUARD_SHA256: &str =
-    "8e15cddff926af803c02e4051fb80de37b107ba3a4f535d3bbfa40e2c7a55aa4";
+    "b715750670821ac915ff8a4df7276f425d8539a57e656e0f0fe4aec2d8036d3a";
 /// PLAN542_LANE, byte for byte.
 const PLAN542_LANE_SHA256: &str =
     "0a0657a444fd5de046bb7163b6d988bc75ec4f30b63770c5b93248b352a8184e";
 /// PLAN542_GUARD, byte for byte.
 const PLAN542_GUARD_SHA256: &str =
-    "3bfe45702b6d70d2a0bf68ab7b6dfe90db1090bf6a9e9773b4c978a25f68160b";
+    "0e89becab9237046ac7cec794f87e8a0846add631fbbb0c2be3b10bfb1d3563e";
 /// PLAN543_LANE, byte for byte.
 const PLAN543_LANE_SHA256: &str =
     "04cad0198ce4a94c7b0d8629ed7a3c4b26f0f93170a93fd5c82c1327e53be1f0";
 /// PLAN543_GUARD, byte for byte.
 const PLAN543_GUARD_SHA256: &str =
-    "57f32b53a528807edb50a4b4868c3b828ffcd701e4a2c7d6ef9fd55b9253aef0";
+    "41852e084a7b58090e5d05e7c2b244627cc404f96c7a95e975079e538201cb87";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "bdf62550de4ecf8d01c1c6d4ad0ba9c370c76ae8fc194c6a791fb55ae399336f";
+const CARGO_TOML_SHA256: &str = "3582187db45771f79085a7386a04c8df1a65f71d319e72c2f4d0306a00988bbf";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "bc181b3bcf5ef2e489b30e376d40141536fbb62c7d0ac377690eca1ef041ea98";
+const CARGO_LOCK_SHA256: &str = "9a226fd37b3b270a139d33f393fc19773c1a313653f325b945ebcf97d32cdb54";
 
 /// The helper's definition, as `item_body` anchors it.
 const EXPORT_SIGNATURE: &str = "pub fn export_local_router_info(";

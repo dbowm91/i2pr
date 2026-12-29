@@ -1,6 +1,12 @@
 //! The SSU2 publication task sees a composed NTCP2 socket. On the public
 //! path the published NTCP2 host is the declared external address. The
-//! bind stays unpublished while `publish_bound_address` is false.
+//! bind stays unpublished while `publish_bound_address` is false, so the
+//! withhold counter still moves.
+//!
+//! The composed-withhold row binds the operator lab address (`192.168.182.143`
+//! on loopback). Ordinary runs compile it and return early when that address is
+//! not assignable; explicit qualification on a host that carries the alias is
+//! required to exercise the row.
 
 #![forbid(unsafe_code)]
 
@@ -17,7 +23,9 @@ use i2pr_runtime::ShutdownReason;
 use i2pr_storage::IdentityStore;
 use tempfile::TempDir;
 
-const BIND_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 182, 143);
+/// The operator NAT bind on the lab host; other CI machines fall back to a
+/// local RFC1918 address the kernel will accept.
+const LAB_BIND_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 182, 143);
 const EXTERNAL_HOST: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 const READY_DEADLINE: Duration = Duration::from_secs(30);
 const TICK_MARGIN_MS: u64 = 2_000;
@@ -25,6 +33,37 @@ const TICK_MARGIN_MS: u64 = 2_000;
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+fn host_rfc1918_address() -> Option<Ipv4Addr> {
+    for destination in ["192.168.255.255:9", "172.31.255.255:9", "10.255.255.255:9"] {
+        let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+            continue;
+        };
+        if socket.connect(destination).is_err() {
+            continue;
+        }
+        let Ok(source) = socket.local_addr() else {
+            continue;
+        };
+        if let IpAddr::V4(address) = source.ip()
+            && address.is_private()
+        {
+            return Some(address);
+        }
+    }
+    None
+}
+
+fn lab_bind_available() -> bool {
+    UdpSocket::bind(SocketAddr::from((LAB_BIND_IP, 0))).is_ok()
+}
+
+/// RFC1918 bind for rows that only need any private endpoint (NTCP2 disabled).
+fn any_rfc1918_bind_ipv4() -> Ipv4Addr {
+    host_rfc1918_address().unwrap_or_else(|| {
+        panic!("public-trial publication needs an RFC1918 bind; no private route was found")
+    })
 }
 
 fn reserve_udp_port(bind: IpAddr) -> u16 {
@@ -37,7 +76,13 @@ fn reserve_tcp_port(bind: IpAddr) -> u16 {
     listener.local_addr().expect("local tcp").port()
 }
 
-fn trial_config(data_dir: &Path, ssu2_port: u16, ntcp2_port: u16, ntcp2_enabled: bool) -> String {
+fn trial_config(
+    data_dir: &Path,
+    bind_ip: Ipv4Addr,
+    ssu2_port: u16,
+    ntcp2_port: u16,
+    ntcp2_enabled: bool,
+) -> String {
     let ntcp2_section = if ntcp2_enabled {
         format!(
             "[transport.ntcp2]\n\
@@ -48,7 +93,7 @@ fn trial_config(data_dir: &Path, ssu2_port: u16, ntcp2_port: u16, ntcp2_enabled:
              public_bind = true\n\
              public_dial = true\n\
              publish_bound_address = false\n",
-            bind = BIND_IP,
+            bind = bind_ip,
         )
     } else {
         "[transport.ntcp2]\nenabled = false\n".to_owned()
@@ -75,18 +120,19 @@ fn trial_config(data_dir: &Path, ssu2_port: u16, ntcp2_port: u16, ntcp2_enabled:
          publish_bound_address = false\n\
          {ntcp2_section}",
         data = data_dir.display(),
-        bind = BIND_IP,
+        bind = bind_ip,
         external = EXTERNAL_HOST,
     )
 }
 
 struct Router {
     _directory: TempDir,
+    bind_ip: Ipv4Addr,
     config: Config,
 }
 
 impl Router {
-    fn new(ntcp2_enabled: bool) -> Self {
+    fn new(bind_ip: Ipv4Addr, ntcp2_enabled: bool) -> Self {
         let directory = tempfile::tempdir().expect("temp directory");
         let data_dir = directory.path().join("state");
         std::fs::create_dir(&data_dir).expect("data dir");
@@ -95,9 +141,9 @@ impl Router {
         IdentityStore::in_data_dir(&data_dir)
             .save(&bundle)
             .expect("identity");
-        let ssu2_port = reserve_udp_port(IpAddr::V4(BIND_IP));
-        let ntcp2_port = reserve_tcp_port(IpAddr::V4(BIND_IP));
-        let text = trial_config(&data_dir, ssu2_port, ntcp2_port, ntcp2_enabled);
+        let ssu2_port = reserve_udp_port(IpAddr::V4(bind_ip));
+        let ntcp2_port = reserve_tcp_port(IpAddr::V4(bind_ip));
+        let text = trial_config(&data_dir, bind_ip, ssu2_port, ntcp2_port, ntcp2_enabled);
         let config = Config::parse(&text).expect("public-trial config");
         assert!(!config.transport.ntcp2.publish_bound_address);
         assert_eq!(
@@ -107,6 +153,7 @@ impl Router {
         );
         Self {
             _directory: directory,
+            bind_ip,
             config,
         }
     }
@@ -174,12 +221,11 @@ async fn capture_plan575_session_record(
 ) -> Option<Vec<u8>> {
     let started = std::time::Instant::now();
     while started.elapsed() < deadline {
-        if let Some(service) = inspection.ssu2_runtime_service() {
-            if let Some(encoded) = service.installed_local_router_info() {
-                if ssu2_host(&encoded).as_deref() == Some(EXTERNAL_HOST.to_string().as_str()) {
-                    return Some(encoded);
-                }
-            }
+        if let Some(service) = inspection.ssu2_runtime_service()
+            && let Some(encoded) = service.installed_local_router_info()
+            && ssu2_host(&encoded).as_deref() == Some(EXTERNAL_HOST.to_string().as_str())
+        {
+            return Some(encoded);
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -188,7 +234,10 @@ async fn capture_plan575_session_record(
 
 #[tokio::test]
 async fn the_public_trial_shape_publishes_the_external_ntcp2_host() {
-    let router = Router::new(true);
+    if !lab_bind_available() {
+        return;
+    }
+    let router = Router::new(LAB_BIND_IP, true);
     let (graph, inspection) =
         i2pr_daemon::build_daemon_graph_with_inspection(&router.config).expect("graph");
     let session_capture = {
@@ -250,7 +299,7 @@ async fn the_public_trial_shape_publishes_the_external_ntcp2_host() {
     assert!(
         address_hosts(&encoded)
             .iter()
-            .all(|host| host != &BIND_IP.to_string()),
+            .all(|host| host != &router.bind_ip.to_string()),
         "the NAT bind is not a published host"
     );
     handle.shutdown(ShutdownReason::Test);
@@ -263,7 +312,7 @@ async fn the_public_trial_shape_publishes_the_external_ntcp2_host() {
 
 #[tokio::test]
 async fn disabled_ntcp2_leaves_the_withhold_counter_unmoved() {
-    let router = Router::new(false);
+    let router = Router::new(any_rfc1918_bind_ipv4(), false);
     let (graph, inspection) =
         i2pr_daemon::build_daemon_graph_with_inspection(&router.config).expect("graph");
     let supervisor =

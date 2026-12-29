@@ -38,6 +38,7 @@ const RUNTIME_MODULE: &str = "crates/i2pr-runtime/src/ssu2_runtime.rs";
 const PEER_RELAY_MODULE: &str = "crates/i2pr-runtime/src/ssu2_peer_relay.rs";
 const TRANSPORT_SESSION_MODULE: &str = "crates/i2pr-transport-ssu2/src/session.rs";
 const TRANSPORT_REACHABILITY_MODULE: &str = "crates/i2pr-transport/src/reachability.rs";
+#[allow(dead_code)] // reserved for a future introducer-gate boundary pin
 const DAEMON_GATE_MODULE: &str = "crates/i2pr-daemon/src/introducer_request.rs";
 const COMPOSITION_MODULE: &str = "crates/i2pr-daemon/src/service_product.rs";
 

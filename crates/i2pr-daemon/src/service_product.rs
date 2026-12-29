@@ -5519,11 +5519,13 @@ impl ServiceProduct {
             pending,
             self.inner.coordinator.pending_len(),
         );
-        for direction in destination_replenishment_order(
-            plan.inbound_deficit,
-            plan.outbound_deficit,
-            plan.submit_limit,
-        ) {
+        let order = {
+            let inbound_deficit = plan.inbound_deficit;
+            let outbound_deficit = plan.outbound_deficit;
+            let submit_limit = plan.submit_limit;
+            destination_replenishment_order(inbound_deficit, outbound_deficit, submit_limit)
+        };
+        for direction in order {
             // The replenishment decision and its outcome
             // are visible receipts. The live qualification could not
             // tell "no replacement was due" from "the replacement was

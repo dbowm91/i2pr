@@ -341,6 +341,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         lab_peers: &lab_peers,
         bundle: &bundle,
         data_dir: &data_dir,
+        base_router_info: &base_router_info,
         live_bootstrap: &live_bootstrap,
         ssu2_config: &ssu2_config,
         ntcp2_publish_bound_address,
@@ -505,6 +506,7 @@ struct RouterInfoPublicationSpawn<'a> {
     lab_peers: &'a [[u8; 32]],
     bundle: &'a Arc<i2pr_crypto::RouterIdentityBundle>,
     data_dir: &'a std::path::Path,
+    base_router_info: &'a [u8],
     live_bootstrap: &'a Option<Arc<std::sync::Mutex<crate::bootstrap::Bootstrap>>>,
     ssu2_config: &'a crate::config::Ssu2Config,
     ntcp2_publish_bound_address: bool,
@@ -537,6 +539,7 @@ async fn spawn_router_info_publication(
         lab_peers,
         bundle,
         data_dir,
+        base_router_info,
         live_bootstrap,
         ssu2_config,
         ntcp2_publish_bound_address,
@@ -550,11 +553,6 @@ async fn spawn_router_info_publication(
         capacity_bandwidth,
         bandwidth_share_percent,
     } = inputs;
-    let router_hash_bytes = *bundle.identity().hash().expect("router hash").as_bytes();
-    let ntcp2_transport = i2pr_storage::Ntcp2TransportIdentityStore::in_data_dir(data_dir)
-        .load_or_generate(router_hash_bytes, &mut i2pr_crypto::OsRng)
-        .ok()
-        .map(std::sync::Arc::new);
     let self_publication_counters: Arc<crate::i2pcontrol_inspection::SelfPublicationCounterCell> =
         Arc::new(std::sync::Mutex::new(
             crate::self_publication::SelfPublicationCounterSnapshot::default(),
@@ -613,7 +611,9 @@ async fn spawn_router_info_publication(
         ntcp2_scope: ntcp2_endpoint_scope,
         ntcp2_withhold_placeholder: crate::router_i2np::ntcp2_composition_withhold_placeholder(0),
         ssu2_external_ipv4: ssu2_config.external_ipv4,
-        ntcp2_transport,
+        base_router_info: base_router_info.to_vec(),
+        ntcp2_transport: None,
+        data_dir: data_dir.to_path_buf(),
         inspection: Arc::clone(inspection),
         admit_new_sessions,
         capacity_bandwidth,

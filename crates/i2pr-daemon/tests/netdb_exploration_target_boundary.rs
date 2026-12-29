@@ -186,9 +186,9 @@ fn check_the_spine_asks_the_table_for_its_target(source: &str) -> Option<String>
     let Some(spine) = impl_block(source, "impl NetDbDiscoverySpine") else {
         return Some("`impl NetDbDiscoverySpine` must exist in the production surface".to_owned());
     };
-    let Some(body) = item_body(&spine, "fn begin_exploration(") else {
+    let Some(body) = item_body(&spine, "fn begin_exploration_inner(") else {
         return Some(
-            "`fn begin_exploration` must exist in the spine's production surface".to_owned(),
+            "`fn begin_exploration_inner` must exist in the spine's production surface".to_owned(),
         );
     };
     if !body.contains("closest_floodfill(") {
@@ -205,9 +205,9 @@ fn check_the_spine_never_falls_back_to_the_flat_store_order(source: &str) -> Opt
     let Some(spine) = impl_block(source, "impl NetDbDiscoverySpine") else {
         return Some("`impl NetDbDiscoverySpine` must exist in the production surface".to_owned());
     };
-    let Some(body) = item_body(&spine, "fn begin_exploration(") else {
+    let Some(body) = item_body(&spine, "fn begin_exploration_inner(") else {
         return Some(
-            "`fn begin_exploration` must exist in the spine's production surface".to_owned(),
+            "`fn begin_exploration_inner` must exist in the spine's production surface".to_owned(),
         );
     };
     if body.contains("floodfill_advertisers") {
@@ -223,8 +223,8 @@ fn check_the_spine_never_falls_back_to_the_flat_store_order(source: &str) -> Opt
 /// The daemon's cycle must start the exploration and let the **spine** pick
 /// the peer. A composition that picks the peer has the old bug back.
 fn check_the_composition_never_selects_the_floodfill(source: &str) -> Option<String> {
-    let Some(body) = item_body(source, "fn drive_discovery(") else {
-        return Some("`fn drive_discovery` must exist in the production surface".to_owned());
+    let Some(body) = item_body(source, "fn drive_live_discovery(") else {
+        return Some("`fn drive_live_discovery` must exist in the production surface".to_owned());
     };
     if body.contains("floodfill_advertisers") {
         return Some(
@@ -254,9 +254,9 @@ fn check_the_refusal_is_counted(source: &str) -> Option<String> {
     let Some(spine) = impl_block(source, "impl NetDbDiscoverySpine") else {
         return Some("`impl NetDbDiscoverySpine` must exist in the production surface".to_owned());
     };
-    let Some(body) = item_body(&spine, "fn begin_exploration(") else {
+    let Some(body) = item_body(&spine, "fn begin_exploration_inner(") else {
         return Some(
-            "`fn begin_exploration` must exist in the spine's production surface".to_owned(),
+            "`fn begin_exploration_inner` must exist in the spine's production surface".to_owned(),
         );
     };
     if !body.contains(NO_TARGET_COUNTER) {
@@ -272,8 +272,8 @@ fn check_the_refusal_is_counted(source: &str) -> Option<String> {
 /// `netdb.exploration_enabled` was parsed, defaulted and cross-validated,
 /// and read by nothing. The cycle must consult it.
 fn check_the_operator_switch_is_read(source: &str) -> Option<String> {
-    let Some(body) = item_body(source, "fn drive_discovery(") else {
-        return Some("`fn drive_discovery` must exist in the production surface".to_owned());
+    let Some(body) = item_body(source, "fn drive_live_discovery(") else {
+        return Some("`fn drive_live_discovery` must exist in the production surface".to_owned());
     };
     if !body.contains("exploration_enabled") {
         return Some(
@@ -289,8 +289,8 @@ fn check_the_operator_switch_is_read(source: &str) -> Option<String> {
 /// switch were checked first, the resolution would be gated too, the routing
 /// table would lose its production reader, and the M2 would reopen.
 fn check_the_switch_gates_the_exploration_only(source: &str) -> Option<String> {
-    let Some(body) = item_body(source, "fn drive_discovery(") else {
-        return Some("`fn drive_discovery` must exist in the production surface".to_owned());
+    let Some(body) = item_body(source, "fn drive_live_discovery(") else {
+        return Some("`fn drive_live_discovery` must exist in the production surface".to_owned());
     };
     let resolution = body.find("pending_resolution_target(");
     let switch = body.find("exploration_enabled");
