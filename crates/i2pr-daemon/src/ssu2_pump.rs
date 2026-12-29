@@ -34,6 +34,127 @@ use crate::{
 };
 use i2pr_storage::Ssu2TransportIdentityStore;
 
+const MAX_INGRESS_PER_ROUND: u8 = 8;
+
+#[derive(Clone, Copy)]
+enum MaintenanceTurn {
+    Evaluation = 1,
+    Receipt = 2,
+    Group = 4,
+    Relay = 8,
+}
+
+struct PumpTurns {
+    ingress: u8,
+    maintenance: u8,
+    preferred: AuthenticatedRouterTransport,
+}
+
+impl Default for PumpTurns {
+    fn default() -> Self {
+        Self {
+            ingress: 0,
+            maintenance: 0,
+            preferred: AuthenticatedRouterTransport::Ssu2,
+        }
+    }
+}
+
+impl PumpTurns {
+    fn may_receive(&self) -> bool {
+        self.ingress < MAX_INGRESS_PER_ROUND
+    }
+
+    fn may_maintain(&self, turn: MaintenanceTurn) -> bool {
+        self.maintenance & turn as u8 == 0
+    }
+
+    fn round_started(&self) -> bool {
+        self.ingress != 0 || self.maintenance != 0
+    }
+
+    fn rearm(&mut self) {
+        self.ingress = 0;
+        self.maintenance = 0;
+    }
+
+    fn note_ingress(&mut self, transport: AuthenticatedRouterTransport) {
+        self.ingress = self.ingress.saturating_add(1);
+        self.preferred = match transport {
+            AuthenticatedRouterTransport::Ssu2 => AuthenticatedRouterTransport::Ntcp2,
+            AuthenticatedRouterTransport::Ntcp2 => AuthenticatedRouterTransport::Ssu2,
+        };
+    }
+
+    fn note_maintenance(&mut self, turn: MaintenanceTurn) {
+        self.maintenance |= turn as u8;
+    }
+
+    async fn receive<T>(
+        &self,
+        ssu2: impl std::future::Future<Output = T>,
+        ntcp2: impl std::future::Future<Output = T>,
+    ) -> (AuthenticatedRouterTransport, T) {
+        match self.preferred {
+            AuthenticatedRouterTransport::Ssu2 => tokio::select! {
+                biased;
+                item = ssu2 => (AuthenticatedRouterTransport::Ssu2, item),
+                item = ntcp2 => (AuthenticatedRouterTransport::Ntcp2, item),
+            },
+            AuthenticatedRouterTransport::Ntcp2 => tokio::select! {
+                biased;
+                item = ntcp2 => (AuthenticatedRouterTransport::Ntcp2, item),
+                item = ssu2 => (AuthenticatedRouterTransport::Ssu2, item),
+            },
+        }
+    }
+}
+
+// Keep the real selection policy shared with the injected scheduling tests.
+// Dispatch stays in the existing owner rather than in another task or queue.
+macro_rules! select_pump_turn {
+    ($turns:ident;
+        _ = $cancel:expr => $shutdown:block
+        $changed:ident = $watch:expr => $on_changed:block
+        $inbound:ident = $receive:expr => $on_inbound:block
+        _ = $evaluation:expr => $on_evaluation:block
+        _ = $receipt:expr => $on_receipt:block
+        _ = $group:expr => $on_group:block
+        _ = $relay:expr => $on_relay:block
+    ) => {
+        tokio::select! {
+            biased;
+            _ = $cancel => $shutdown
+            $changed = $watch => $on_changed
+            $inbound = $receive, if $turns.may_receive() => {
+                $turns.note_ingress($inbound.0);
+                $on_inbound
+            }
+            _ = $evaluation, if $turns.may_maintain(MaintenanceTurn::Evaluation) => {
+                $turns.note_maintenance(MaintenanceTurn::Evaluation);
+                $on_evaluation
+            }
+            _ = $receipt, if $turns.may_maintain(MaintenanceTurn::Receipt) => {
+                $turns.note_maintenance(MaintenanceTurn::Receipt);
+                $on_receipt
+            }
+            _ = $group, if $turns.may_maintain(MaintenanceTurn::Group) => {
+                $turns.note_maintenance(MaintenanceTurn::Group);
+                $on_group
+            }
+            _ = $relay, if $turns.may_maintain(MaintenanceTurn::Relay) => {
+                $turns.note_maintenance(MaintenanceTurn::Relay);
+                $on_relay
+            }
+            // Every eligible branch has been polled before rearming.
+            // Do not rearm an empty round while the owner is idle.
+            _ = std::future::ready(()), if $turns.round_started() => {
+                $turns.rearm();
+            }
+        }
+    };
+}
+
 /// Values the enabled SSU2 service already owns when the pump starts.
 pub(crate) struct Ssu2CentralPumpInputs {
     pub ssu2_config: Ssu2Config,
@@ -185,9 +306,9 @@ pub(crate) async fn run_ssu2_central_pump(
             ntcp2_max_active_links,
         );
     }
+    let mut turns = PumpTurns::default();
     loop {
-        tokio::select! {
-            biased;
+        select_pump_turn! { turns;
             _ = token.cancelled() => {
                 // The transit owner is cancelled and
                 // drained deterministically on shutdown, using
@@ -288,22 +409,17 @@ pub(crate) async fn run_ssu2_central_pump(
                     ),
                 }
             }
-            inbound = async {
-                tokio::select! {
-                    biased;
-                    inbound = owner.next_inbound() => inbound.map(|inbound| {
-                        AuthenticatedRouterIngress {
-                            transport: AuthenticatedRouterTransport::Ssu2,
-                            inbound,
-                            _byte_lease: None,
-                        }
-                    }),
-                    inbound = async {
-                        router_ingress.lock().await.recv().await
-                    } => inbound,
-                }
-            } => {
-                let Some(inbound) = inbound else {
+            inbound = turns.receive(
+                async {
+                    owner.next_inbound().await.map(|inbound| AuthenticatedRouterIngress {
+                        transport: AuthenticatedRouterTransport::Ssu2,
+                        inbound,
+                        _byte_lease: None,
+                    })
+                },
+                async { router_ingress.lock().await.recv().await },
+            ) => {
+                let Some(inbound) = inbound.1 else {
                     if let Some(transit) = transit_owner.as_mut() {
                         transit.cancel();
                     }
@@ -1119,3 +1235,7 @@ pub(crate) async fn run_ssu2_central_pump(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ssu2_pump_tests.rs"]
+mod tests;
