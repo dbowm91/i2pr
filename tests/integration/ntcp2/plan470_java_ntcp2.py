@@ -22,17 +22,52 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
-from ntcp2_key_agreement import require_key_agreement, require_pq4
+from ntcp2_key_agreement import require_key_agreement, require_pq4, require_outbound_lookup_generation
 from ntcp2_stage_diagnostics import summarize_ntcp2_stages
 
 
 JAVA_PIN = "9134f808337b401e8e53c73734c81fab04280c9d"
 JAVA_VERSION = "2.13.0"
+CURRENT_JAVA_PIN = "a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7"
+CURRENT_JAVA_VERSION = "2.14.1"
+CURRENT_JAVA_TAG_OBJECT = "1e85daffd1d5ab4add91a0fc7af30525dcca2808"
 JAVA_CONTROL_PASSWORD = "plan470-loopback-only"
 START_TIMEOUT = 50
 RUN_TIMEOUT = 45
 MAX_ROUTER_INFO = 786_432
+
+
+def parse_reference_args(args: list[str]) -> tuple[str | None, bool]:
+    if not args:
+        return None, False
+    if args in (["classical"], ["hybrid"]):
+        return args[0], False
+    if len(args) == 3 and args[0] in ("classical", "hybrid") and args[1:] == ["--reference", CURRENT_JAVA_VERSION]:
+        return args[0], True
+    raise ValueError("unsupported stock reference/profile")
+
+
+def current_phase2_config(text: str, old_dir: Path, new_dir: Path,
+                          old_tcp: int, new_tcp: int, old_udp: int, new_udp: int,
+                          old_control: int, new_control: int) -> str:
+    replacements = {
+        "data_dir = " + json.dumps(str(old_dir)): "data_dir = " + json.dumps(str(new_dir)),
+        f"listen_port = {old_tcp}": f"listen_port = {new_tcp}",
+        f"port = {old_udp}": f"port = {new_udp}",
+        f"port = {old_control}": f"port = {new_control}",
+        "send_reply_token_probe = true": "send_reply_token_probe = false",
+        "send_initiator_lookup_probe = false": "send_initiator_lookup_probe = true",
+    }
+    if len(replacements) != 6:
+        raise RuntimeError("independent-phase-endpoint-collision")
+    lines = text.splitlines()
+    for old, new in replacements.items():
+        if lines.count(old) != 1:
+            raise RuntimeError("independent-phase-config-mismatch")
+        lines[lines.index(old)] = new
+    return "\n".join(lines) + "\n"
 
 
 def reserve(kind: int) -> int:
@@ -317,22 +352,35 @@ def assert_router(
 
 
 def main() -> int:
-    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in ("classical", "hybrid")):
-        print("usage: plan470_java_ntcp2.py [classical|hybrid]", file=sys.stderr)
+    try:
+        profile, current_reference = parse_reference_args(sys.argv[1:])
+    except ValueError:
+        print("usage: plan470_java_ntcp2.py [classical|hybrid [--reference 2.14.1]]", file=sys.stderr)
         return 2
-    qualify_key_agreement = len(sys.argv) == 2
-    hybrid = qualify_key_agreement and sys.argv[1] == "hybrid"
+    qualify_key_agreement = profile is not None
+    hybrid = profile == "hybrid"
     expected_agreement = "x25519-mlkem768" if hybrid else "x25519"
+    java_pin = CURRENT_JAVA_PIN if current_reference else JAVA_PIN
+    java_version = CURRENT_JAVA_VERSION if current_reference else JAVA_VERSION
     root = Path(__file__).resolve().parents[3]
-    java_cache = Path(os.environ.get("I2PR_PLAN470_JAVA_CACHE", root / "target/interop/cache/m6-java" / JAVA_PIN))
-    java_source = Path(os.environ.get("I2PR_PLAN470_JAVA_SOURCE", root / "target/interop/m6-java-sources" / f"i2p.i2p-{JAVA_PIN}"))
+    java_cache = Path(os.environ.get("I2PR_PLAN470_JAVA_CACHE", root / "target/interop/cache/m6-java" / java_pin))
+    java_source = Path(os.environ.get("I2PR_PLAN470_JAVA_SOURCE", root / "target/interop/m6-java-sources" / f"i2p.i2p-{java_pin}"))
     if not (java_cache / "lib" / "router.jar").is_file():
-        print("plan470: environment-unavailable: exact Java 2.13.0 cache absent", file=sys.stderr)
+        print(f"plan470: environment-unavailable: exact Java {java_version} cache absent", file=sys.stderr)
         return 2
     revision = subprocess.check_output(["git", "-C", str(java_source), "rev-parse", "HEAD"], text=True).strip()
-    if revision != JAVA_PIN:
+    if revision != java_pin:
         print("plan470: exact Java source pin mismatch", file=sys.stderr)
         return 2
+    if current_reference:
+        tag = "refs/tags/i2p-" + java_version
+        tag_object = subprocess.check_output(["git", "-C", str(java_source), "rev-parse", tag], text=True).strip()
+        tag_commit = subprocess.check_output(["git", "-C", str(java_source), "rev-parse", tag + "^{}"], text=True).strip()
+        if tag_object != CURRENT_JAVA_TAG_OBJECT or tag_commit != java_pin:
+            raise RuntimeError("current-reference-tag-mismatch")
+        with zipfile.ZipFile(java_cache / "lib" / "router.jar") as jar:
+            if b"Implementation-Version: 2.14.1-0" not in jar.read("META-INF/MANIFEST.MF"):
+                raise RuntimeError("current-reference-jar-version-mismatch")
 
     daemon = root / "target/debug/i2pr"
     interop = root / "target/debug/i2pr-interop"
@@ -687,7 +735,71 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
             stop(daemon_child)
             daemon_child = None
 
-            # Java 2.13.0's normal LookupThrottler leaves max=0 until its
+            if current_reference:
+                phase1_store_status = java_diagnostic(
+                    java_diag_port, "P470-STORE-STATUS", time.monotonic() + 2
+                )
+                java_text_phase1 = java_runtime_log(java_data, java_log)
+                phase1_aggregate_counters = java_counters_after_phase1
+                stop(java_child)
+                java_child = None
+                phase2_java_data = work / "java-initiator-proof-peer"
+                phase2_daemon_data = work / "i2pr-initiator-proof"
+                phase2_java_data.mkdir(mode=0o700)
+                phase2_daemon_data.mkdir(mode=0o700)
+                reserved = {ntcp_port, daemon_ntcp_port, ssu_port, control_port,
+                            java_diag_port, java_publish_port}
+                def fresh_port(kind: int) -> int:
+                    for _ in range(32):
+                        port = reserve(kind)
+                        if port not in reserved:
+                            reserved.add(port)
+                            return port
+                    raise RuntimeError("independent-phase-port-allocation")
+
+                ntcp_port = fresh_port(socket.SOCK_STREAM)
+                new_daemon_tcp = fresh_port(socket.SOCK_STREAM)
+                new_ssu = fresh_port(socket.SOCK_DGRAM)
+                new_control = fresh_port(socket.SOCK_STREAM)
+                java_diag_port = fresh_port(socket.SOCK_STREAM)
+                java_publish_port = fresh_port(socket.SOCK_STREAM)
+                new_config = work / "i2pr-initiator-proof.toml"
+                new_config.write_text(current_phase2_config(
+                    config.read_text(encoding="utf-8"), daemon_data, phase2_daemon_data,
+                    daemon_ntcp_port, new_daemon_tcp, ssu_port, new_ssu,
+                    control_port, new_control,
+                ), encoding="utf-8")
+                new_config.chmod(0o600)
+                config = new_config
+                daemon_data = phase2_daemon_data
+                daemon_ntcp_port = new_daemon_tcp
+                control_port = new_control
+                java_data = phase2_java_data
+                java_log = work / "java-initiator-proof.log"
+                daemon_log = work / "i2pr-initiator-proof.log"
+                subprocess.run([str(daemon), "identity", "generate", "--config", str(config)],
+                               cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                java_command = [
+                    "java", "-Xms128m", "-Xmx512m", "-Di2p.dir.base=" + str(java_cache),
+                    "-cp", classpath, "ControlledRouter", str(java_data), "127.0.0.1",
+                    str(ntcp_port), "0", "0", str(java_diag_port), "ntcp2", str(java_publish_port),
+                ]
+                with java_log.open("wb") as output:
+                    java_child = subprocess.Popen(java_command, cwd=root, stdout=output,
+                                                  stderr=subprocess.STDOUT)
+                    wait_java_listener(java_child, java_diag_port, time.monotonic() + START_TIMEOUT)
+                    phase2_java_ri = java_data / "router" / "router.info"
+                    phase2_peer_hash, phase2_peer_summary = wait_valid_router_info(
+                        interop, phase2_java_ri, root, time.monotonic() + START_TIMEOUT, ntcp_port
+                    )
+                    assert_router(phase2_peer_summary, label="java-initiator-proof-peer",
+                                  ntcp2_only=True, expected_loopback_port=ntcp_port)
+                    require_pq4(phase2_peer_summary, True, "java-initiator-proof-peer")
+                    if phase2_peer_hash == java_hash:
+                        raise RuntimeError("phase2-stock-identity-reused")
+                    daemon_seed(daemon_data, phase2_java_ri.read_bytes(), phase2_peer_hash)
+
+            # Java's normal LookupThrottler leaves max=0 until its
             # first 120-second cleaner tick. Poll the read-only stock-state
             # observer so phase 2 begins only after normal admission is live.
             stages["java_lookup_admission_ready"] = int(wait_java_lookup_admission(
@@ -697,21 +809,26 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 print("plan470: first-missing-stage=java-stock-lookup-throttle-initialization", file=sys.stderr)
                 return 1
 
-            # Start a separate process generation with the same signed router
-            # identity and NetDB. The first process has been closed, so this
-            # phase must create a fresh i2pr-initiated TCP/NTCP2 session.
-            config_text = config.read_text(encoding="utf-8")
-            if "send_initiator_lookup_probe = false" not in config_text:
-                raise RuntimeError("controlled-lookup-phase-config-mismatch")
-            config.write_text(
-                config_text.replace(
-                    "send_initiator_lookup_probe = false",
-                    "send_initiator_lookup_probe = true",
-                    1,
-                ),
-                encoding="utf-8",
-            )
-            config.chmod(0o600)
+            # Historical profile restarts the same identity. The current
+            # reference uses fresh identities so the stock peer cannot reuse
+            # a previously known candidate endpoint before the outbound proof.
+            if current_reference:
+                java_counters_after_phase1 = java_send_counters(
+                    java_diag_port, time.monotonic() + 3
+                )
+            else:
+                config_text = config.read_text(encoding="utf-8")
+                if "send_initiator_lookup_probe = false" not in config_text:
+                    raise RuntimeError("controlled-lookup-phase-config-mismatch")
+                config.write_text(
+                    config_text.replace(
+                        "send_initiator_lookup_probe = false",
+                        "send_initiator_lookup_probe = true",
+                        1,
+                    ),
+                    encoding="utf-8",
+                )
+                config.chmod(0o600)
             with daemon_log.open("wb") as output:
                 daemon_child = subprocess.Popen([str(daemon), "run", "--config", str(config)], cwd=root,
                                                 stdout=output, stderr=subprocess.STDOUT)
@@ -719,9 +836,26 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 while True:
                     if daemon_child.poll() is not None:
                         raise RuntimeError("daemon-exited-before-fresh-initiator-phase")
-                    fetch_daemon_router_info(
-                        control_port, work / "i2pr-phase2.routerInfo", restart_deadline
-                    )
+                    phase2_ri = work / "i2pr-phase2.routerInfo"
+                    fetch_daemon_router_info(control_port, phase2_ri, restart_deadline)
+                    if current_reference:
+                        phase2_daemon_hash, phase2_daemon_summary = router_info_hash(
+                            interop, phase2_ri, root, daemon_ntcp_port
+                        )
+                        if phase2_daemon_hash == daemon_hash:
+                            raise RuntimeError("phase2-candidate-identity-reused")
+                        if phase2_daemon_summary.get("floodfill") is not True:
+                            if time.monotonic() >= restart_deadline:
+                                raise TimeoutError("phase2-controlled-floodfill-not-ready")
+                            time.sleep(0.2)
+                            continue
+                        assert_router(phase2_daemon_summary, label="i2pr-initiator-proof",
+                                      ntcp2_only=False, expected_loopback_port=daemon_ntcp_port,
+                                      require_floodfill=True)
+                        require_pq4(phase2_daemon_summary, hybrid, "i2pr-initiator-proof")
+                        if "the validated peer set is non-empty" not in daemon_log.read_text(errors="replace"):
+                            raise RuntimeError("phase2-stock-seed-not-admitted")
+                        print("plan470_independent_phase2_signed_seed_admitted=1", flush=True)
                     if time.monotonic() >= restart_deadline:
                         raise TimeoutError("daemon-fresh-initiator-phase-startup")
                     break
@@ -755,10 +889,11 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
             java_counters_after = java_send_counters(
                 java_diag_port, time.monotonic() + 3
             )
+            phase1_final = phase1_aggregate_counters if current_reference else java_counters_after
             java_counter_deltas = {
-                key: max(0, java_counters_after[key] - java_counters_before[key])
-                for key in java_counters_before.keys() & java_counters_after.keys()
-                if java_counters_before[key] >= 0 and java_counters_after[key] >= 0
+                key: max(0, phase1_final[key] - java_counters_before[key])
+                for key in java_counters_before.keys() & phase1_final.keys()
+                if java_counters_before[key] >= 0 and phase1_final[key] >= 0
             }
             java_phase2_counter_deltas = {
                 key: max(0, java_counters_after[key] - java_counters_after_phase1[key])
@@ -766,9 +901,18 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 if java_counters_after_phase1[key] >= 0 and java_counters_after[key] >= 0
             }
             java_text = java_runtime_log(java_data, java_log)
+            if current_reference:
+                java_text = java_text_phase1 + "\n" + java_text
+                phase2_log = daemon_log.read_text(errors="replace")
+                stages["daemon_independent_outbound_route_miss"] = int(
+                    "controlled product DatabaseLookup requested a peer dial after route miss" in phase2_log
+                )
+                stages["daemon_outbound_lookup_generation"] = require_outbound_lookup_generation(
+                    phase2_log, expected_agreement
+                )
             phase2_diagnostic = re.sub(r"\x1b\[[0-9;]*m", "", daemon_log.read_text(errors="replace"))
             daemon_text = daemon_text_phase1 + "\n" + daemon_log.read_text(errors="replace")
-            java_store_status = java_diagnostic(
+            java_store_status = phase1_store_status if current_reference else java_diagnostic(
                 java_diag_port, "P470-STORE-STATUS", time.monotonic() + 2
             )
             # Do not persist or print raw router logs. Counts are stage-specific
@@ -781,7 +925,7 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 java_phase2_counter_deltas, sort_keys=True, separators=(",", ":")
             ))
             print("plan470_java_store_job_status=" + java_store_status)
-            print("plan470_reference_pin=" + JAVA_VERSION + "@" + JAVA_PIN)
+            print("plan470_reference_pin=" + java_version + "@" + java_pin)
             if qualify_key_agreement:
                 print("plan634_expected_key_agreement=" + expected_agreement)
             if not all(stages.values()):

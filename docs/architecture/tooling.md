@@ -28,7 +28,7 @@ fails. The two rows that can be inflated by build artifacts — the
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
-| CI workflows | 14 | 1 ordinary gate + 11 manual lanes + 2 named-branch/dispatch controlled stock lanes |
+| CI workflows | 15 | 1 ordinary gate + 11 manual lanes + 3 named-branch/dispatch controlled stock lanes |
 | Skill bundles | 4 | `.opencode/skills/` |
 | Workspace members | 31 | 30 `crates/*` + `tools/i2pr-interop` |
 
