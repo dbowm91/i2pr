@@ -549,6 +549,21 @@ async fn controlled_mtu_cannot_bind_or_dial_outside_loopback() {
         result.is_err(),
         "wildcard bind must be refused before socket creation"
     );
+    for wrong in [
+        Ssu2SocketConfig {
+            ipv4: Some("[::1]:0".parse().unwrap()),
+            ipv6: None,
+        },
+        Ssu2SocketConfig {
+            ipv4: None,
+            ipv6: Some("127.0.0.1:0".parse().unwrap()),
+        },
+    ] {
+        assert!(
+            service.start(&scope, wrong).await.is_err(),
+            "family mismatch must refuse before bind"
+        );
+    }
     let _handle = service
         .start(
             &scope,

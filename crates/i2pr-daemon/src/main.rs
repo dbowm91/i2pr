@@ -18,6 +18,16 @@ fn main() -> ProcessExitCode {
             } else {
                 println!("configuration is valid; no network or persistent state was touched");
             }
+            if let Some(mtu) = config.ssu2.qualification_mtu {
+                let family = if config.ssu2.bind_ipv6.is_some() {
+                    "ipv6"
+                } else {
+                    "ipv4"
+                };
+                println!(
+                    "ssu2 qualification_mtu={mtu} family={family} scope=loopback-only (configured handshake ceiling; not path MTU evidence)"
+                );
+            }
             ProcessExitCode::SUCCESS
         }
         Ok(i2pr_daemon::CommandOutcome::IdentityGenerated { path }) => {

@@ -2666,7 +2666,29 @@ pub fn generate_controlled_identity_with_keys(
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
-    generate_identity_with_keys(bundle, host, port, transport, false, false, None)
+    generate_identity_with_keys(
+        bundle,
+        host,
+        port,
+        transport,
+        Ssu2SessionIdentityProfile::Controlled(None),
+    )
+}
+
+pub(crate) fn generate_mtu_qualification_identity_with_keys(
+    bundle: &RouterIdentityBundle,
+    host: &str,
+    port: u16,
+    transport: &Ssu2TransportIdentityMaterial,
+    mtu: u16,
+) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
+    generate_identity_with_keys(
+        bundle,
+        host,
+        port,
+        transport,
+        Ssu2SessionIdentityProfile::Controlled(Some(mtu)),
+    )
 }
 
 /// Session RouterInfo parameters for an operator public bind.
@@ -2734,9 +2756,7 @@ pub(crate) fn generate_operator_bind_identity_with_keys(
         bind_host,
         port,
         transport,
-        false,
-        true,
-        Some(params),
+        Ssu2SessionIdentityProfile::OperatorBind(params),
     )
 }
 
@@ -3839,7 +3859,20 @@ pub(crate) fn generate_private_lan_identity_with_keys(
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
-    generate_identity_with_keys(bundle, host, port, transport, true, false, None)
+    generate_identity_with_keys(
+        bundle,
+        host,
+        port,
+        transport,
+        Ssu2SessionIdentityProfile::PrivateLan,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Ssu2SessionIdentityProfile {
+    Controlled(Option<u16>),
+    PrivateLan,
+    OperatorBind(OperatorBindSessionParams),
 }
 
 fn generate_identity_with_keys(
@@ -3847,16 +3880,16 @@ fn generate_identity_with_keys(
     host: &str,
     port: u16,
     transport: &Ssu2TransportIdentityMaterial,
-    private_lan: bool,
-    operator_bind: bool,
-    operator_params: Option<OperatorBindSessionParams>,
+    profile: Ssu2SessionIdentityProfile,
 ) -> Result<Ssu2IdentityMaterial, Ssu2ServiceError> {
     let bind_ip: std::net::IpAddr = host.parse().map_err(|_| {
         Ssu2ServiceError::ControlledProfile("SSU2 identity host must be an IP literal".to_owned())
     })?;
     let allowed_host = bind_ip.is_loopback()
-        || (private_lan && matches!(bind_ip, std::net::IpAddr::V4(ip) if ip.is_private()))
-        || (operator_bind && crate::ntcp2_activation::operator_bind_address_permitted(bind_ip));
+        || (matches!(profile, Ssu2SessionIdentityProfile::PrivateLan)
+            && matches!(bind_ip, std::net::IpAddr::V4(ip) if ip.is_private()))
+        || (matches!(profile, Ssu2SessionIdentityProfile::OperatorBind(_))
+            && crate::ntcp2_activation::operator_bind_address_permitted(bind_ip));
     if !allowed_host {
         return Err(Ssu2ServiceError::ControlledProfile(
             "SSU2 identity host is outside the selected qualification profile".to_owned(),
@@ -3881,8 +3914,7 @@ fn generate_identity_with_keys(
         return Err(Ssu2ServiceError::InvalidIdentity);
     }
     let intro = IntroKey::new(intro_bytes);
-    let option_entries = if operator_bind {
-        let params = operator_params.ok_or(Ssu2ServiceError::InvalidIdentity)?;
+    let mut option_entries = if let Ssu2SessionIdentityProfile::OperatorBind(params) = profile {
         operator_bind_ssu2_option_entries(
             bind_ip,
             port,
@@ -3899,6 +3931,22 @@ fn generate_identity_with_keys(
             ("i".to_string(), i2p_b64_encode(&intro_bytes)),
         ]
     };
+    if let Ssu2SessionIdentityProfile::Controlled(Some(mtu)) = profile {
+        if !bind_ip.is_loopback() || !(1280..=1500).contains(&mtu) {
+            return Err(Ssu2ServiceError::InvalidIdentity);
+        }
+        option_entries.extend([
+            (
+                "caps".to_owned(),
+                if bind_ip.is_ipv6() { "6" } else { "4" }.to_owned(),
+            ),
+            ("mtu".to_owned(), mtu.to_string()),
+            (
+                "pq".to_owned(),
+                i2pr_runtime::pq_wire_for_mtu(mtu, bind_ip.is_ipv6()).to_owned(),
+            ),
+        ]);
+    }
     let options =
         Mapping::from_entries(option_entries).map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
     let address = RouterAddress::new(
@@ -4026,9 +4074,33 @@ impl Ssu2DaemonService {
                 ));
             }
         }
+        if !config.valid_qualification_mtu() {
+            return Err(Ssu2ServiceError::ControlledProfile(
+                "invalid isolated SSU2 qualification MTU".to_owned(),
+            ));
+        }
         let runtime = ssu2_runtime_config_from(config)?;
-        let service = Ssu2RuntimeService::new_with_bandwidth(runtime, identity, bandwidth)
-            .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+        let service = if let Some(mtu) = config.qualification_mtu {
+            let (hash, parsed) = verify_reference_router_info(&identity.router_info)?;
+            let expected_host = config.bind_ipv4.or(config.bind_ipv6);
+            if hash != identity.router_hash
+                || !parsed.endpoint().is_some_and(|ep| {
+                    Some(ep.ip()) == expected_host
+                        && (config.port == 0 || ep.port() == config.port)
+                        && parsed.mtu() == Some(mtu)
+                        && parsed.pq_capabilities().as_wire()
+                            == i2pr_runtime::pq_wire_for_mtu(mtu, ep.ip().is_ipv6())
+                })
+            {
+                return Err(Ssu2ServiceError::InvalidIdentity);
+            }
+            Ssu2RuntimeService::new_for_controlled_mtu_with_bandwidth(
+                runtime, identity, bandwidth, mtu,
+            )
+        } else {
+            Ssu2RuntimeService::new_with_bandwidth(runtime, identity, bandwidth)
+        }
+        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
         Ok(Self { service })
     }
 
