@@ -30,7 +30,7 @@ use crate::ssu2_supervision::{NormalSsu2Owner, install_transit_creator_correlati
 use crate::{
     AuthenticatedRouterIngress, AuthenticatedRouterTransport, FloodfillEvaluationContext,
     NORMAL_FLOODFILL_MAX_RECORD_AGE_MS, correlate_ntcp2_lookup_reply, export_local_router_info,
-    run_floodfill_evaluation, spawn_controlled_request_driven_lookup,
+    log_ntcp2_lookup_receipt, run_floodfill_evaluation, spawn_controlled_request_driven_lookup,
 };
 use i2pr_storage::Ssu2TransportIdentityStore;
 
@@ -393,7 +393,7 @@ pub(crate) async fn run_ssu2_central_pump(
                     }
                 }
                 if transport == AuthenticatedRouterTransport::Ntcp2
-                    && correlate_ntcp2_lookup_reply(
+                    && let Some(owner) = correlate_ntcp2_lookup_reply(
                         inbound.peer,
                         inbound.link_id,
                         message,
@@ -401,10 +401,7 @@ pub(crate) async fn run_ssu2_central_pump(
                         now_ms,
                     )
                 {
-                    tracing::info!(
-                        link_generation = inbound.link_id.value(),
-                        "controlled NTCP2 initiator DatabaseLookup response correlated"
-                    );
+                    log_ntcp2_lookup_receipt(owner, inbound.link_id);
                 }
                 reply_token_probe_sent.retain(|(peer, link_id)| {
                     ntcp2_delivery.is_current(*peer, *link_id)
