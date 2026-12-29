@@ -329,6 +329,170 @@ fn full_tokenless_handshake_with(
     (alice, bob)
 }
 
+fn sized_request(
+    world: &World,
+    peer: SocketAddr,
+    version: u8,
+    mtu: u16,
+    token: u64,
+    padding: usize,
+) -> Result<(Initiator, Vec<HandshakeAction>), StateMachineError> {
+    let mut config = initiator_config(world);
+    config.remote_address = Some(Ssu2Endpoint::from_socket_addr(peer).unwrap());
+    config.handshake_version = version;
+    config.local_mtu = mtu;
+    Initiator::begin(
+        config,
+        InitiatorSecrets {
+            static_secret: secret(11),
+            ephemeral_secret: secret(12),
+            local_conn_id: 0xaaaa_aaaa_aaaa_aaaa,
+            remote_conn_id: 0xbbbb_bbbb_bbbb_bbbb,
+            packet_number: 0x1111_2222,
+            timestamp: NOW_SECS as u32,
+        },
+        Some(token),
+        vec![0x77; padding],
+        NOW_MS,
+    )
+}
+
+#[test]
+fn sealed_handshake_datagrams_respect_actual_family_mtu() {
+    use i2pr_transport_ssu2::{constants, state_machine::session_request_udp_len};
+    let world = world();
+    for (alice, bob) in [
+        ("127.0.0.1:43000", "127.0.0.1:44001"),
+        ("[::1]:43000", "[::1]:44001"),
+    ] {
+        let alice: SocketAddr = alice.parse().unwrap();
+        let bob: SocketAddr = bob.parse().unwrap();
+        let ipv6 = bob.is_ipv6();
+        let endpoint = Some(Ssu2Endpoint::from_socket_addr(bob).unwrap());
+        for version in [
+            constants::SSU2_VERSION,
+            constants::SSU2_VERSION_HYBRID_MLKEM512,
+            constants::SSU2_VERSION_HYBRID_MLKEM768,
+        ] {
+            let mtu = if version == constants::SSU2_VERSION_HYBRID_MLKEM768 {
+                let overhead = if ipv6 { 48 } else { 28 };
+                u16::try_from(session_request_udp_len(version, endpoint, 16).unwrap() + overhead)
+                    .unwrap()
+            } else {
+                1280
+            };
+            let limit = constants::udp_payload_limit(mtu, ipv6);
+            let padding = limit - session_request_udp_len(version, endpoint, 1).unwrap() + 1;
+            let mut store = TokenStore::establishment();
+            let token = store.issue(alice, NOW_SECS, [0x0a; 8], None).unwrap();
+            // A one-byte larger padded request must fail before yielding a write.
+            assert!(sized_request(&world, bob, version, mtu, token.value(), padding + 1).is_err());
+            let (initiator, actions) =
+                sized_request(&world, bob, version, mtu, token.value(), padding).unwrap();
+            let request = write_bytes(&actions).pop().unwrap();
+            assert_eq!(request.len(), limit);
+            assert_eq!(
+                request.len(),
+                session_request_udp_len(version, endpoint, padding).unwrap()
+            );
+
+            let mut cfg = responder_config(&world);
+            cfg.accept_hybrid = true;
+            cfg.local_mtu = mtu - 1;
+            let mut replay = HandshakeReplayCache::new(64, 240).unwrap();
+            let make_params = |padding| ResponderParams {
+                local_conn_id: 0xcccc_cccc_cccc_cccc,
+                ephemeral_secret: secret(22),
+                packet_number: 0x3333_4444,
+                timestamp: NOW_SECS as u32,
+                padding: vec![0x22; padding],
+            };
+            let (_responder, refused) = Responder::new(cfg, NOW_MS)
+                .on_session_request(
+                    request.clone(),
+                    alice,
+                    make_params(8),
+                    [0x22; 8],
+                    &mut store,
+                    &mut replay,
+                    NOW_MS + 100,
+                    NOW_SECS,
+                )
+                .unwrap();
+            assert!(write_bytes(&refused).is_empty());
+            assert_eq!(store.len(), 1, "preflight must not consume the token");
+
+            let (encap, ciphertext) =
+                i2pr_transport_ssu2::crypto::hybrid_frame_lengths(version).unwrap_or((0, 0));
+            let oversized_created_padding = padding + encap - ciphertext + 1;
+            let mut cfg = responder_config(&world);
+            cfg.accept_hybrid = true;
+            cfg.local_mtu = mtu;
+            let (_, refused) = Responder::new(cfg, NOW_MS)
+                .on_session_request(
+                    request.clone(),
+                    alice,
+                    make_params(oversized_created_padding),
+                    [0x22; 8],
+                    &mut store,
+                    &mut replay,
+                    NOW_MS + 100,
+                    NOW_SECS,
+                )
+                .unwrap();
+            assert!(write_bytes(&refused).is_empty());
+            assert_eq!(store.len(), 1, "Created budget rejection must retain the token");
+
+            let mut cfg = responder_config(&world);
+            cfg.accept_hybrid = true;
+            cfg.local_mtu = mtu;
+            let (responder, actions) = Responder::new(cfg, NOW_MS)
+                .on_session_request(
+                    request,
+                    alice,
+                    make_params(8),
+                    [0x22; 8],
+                    &mut store,
+                    &mut replay,
+                    NOW_MS + 100,
+                    NOW_SECS,
+                )
+                .unwrap();
+            let created = write_bytes(&actions).pop().unwrap();
+            assert!(created.len() <= limit);
+            assert!(store.is_empty());
+            let (_, actions) = initiator
+                .on_session_created(
+                    created,
+                    ConfirmedParams {
+                        router_info: world.alice_ri.clone(),
+                        padding: Vec::new(),
+                        mtu_payload: 1000,
+                        peer_endpoint: bob,
+                    },
+                    NOW_MS + 200,
+                )
+                .unwrap();
+            let fragments = write_bytes(&actions);
+            assert_eq!(established_session(actions).handshake_version(), version);
+            let mut responder = responder;
+            let mut established = None;
+            for fragment in fragments {
+                let (next, actions) = responder
+                    .on_session_confirmed(fragment, alice, NOW_MS + 300, NOW_SECS)
+                    .unwrap();
+                responder = next;
+                for action in actions {
+                    if let HandshakeAction::Established(session) = action {
+                        established = Some(session);
+                    }
+                }
+            }
+            assert_eq!(established.unwrap().handshake_version(), version);
+        }
+    }
+}
+
 #[test]
 fn full_hybrid_handshake_v3_reaches_matching_keys() {
     let world = world();

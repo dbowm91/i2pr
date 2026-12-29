@@ -103,6 +103,22 @@ pub const MIN_DATAGRAM_LENGTH: usize = 40;
 pub const MAX_DATAGRAM_IPV4_LENGTH: usize = 1472;
 /// Maximum UDP datagram length over IPv6 (spec §Messages).
 pub const MAX_DATAGRAM_IPV6_LENGTH: usize = 1452;
+
+/// UDP payload ceiling for an explicit IP MTU and address family.
+pub const fn udp_payload_limit(mtu: u16, ipv6: bool) -> usize {
+    let overhead = if ipv6 { 48 } else { 28 };
+    let protocol_max = if ipv6 {
+        MAX_DATAGRAM_IPV6_LENGTH
+    } else {
+        MAX_DATAGRAM_IPV4_LENGTH
+    };
+    let available = mtu.saturating_sub(overhead) as usize;
+    if available < protocol_max {
+        available
+    } else {
+        protocol_max
+    }
+}
 /// Minimum authenticated payload (plaintext + MAC tail) required after
 /// the packet header so header protection has its 24-byte IV window
 /// (16-byte MAC plus at least 8 payload bytes).

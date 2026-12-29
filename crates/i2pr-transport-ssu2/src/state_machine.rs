@@ -62,6 +62,49 @@ pub enum StateMachineError {
     InvalidState,
 }
 
+fn handshake_wire_len(version: u8, request: bool, payload_len: usize) -> Option<usize> {
+    let hybrid = match version {
+        constants::SSU2_VERSION => 0,
+        _ => {
+            let (encap, ciphertext) = hybrid_frame_lengths(version)?;
+            if request { encap } else { ciphertext }
+        }
+    };
+    (constants::LONG_HEADER_LENGTH
+        + constants::HANDSHAKE_EPHEMERAL_LENGTH
+        + constants::AUTH_TAG_LENGTH
+        + hybrid)
+        .checked_add(payload_len)
+}
+
+/// Exact SessionRequest UDP length for this machine's timestamp, optional
+/// address observation and requested (at least one-byte) padding.
+pub fn session_request_udp_len(
+    version: u8,
+    remote_address: Option<Ssu2Endpoint>,
+    padding_len: usize,
+) -> Option<usize> {
+    let address = remote_address.map_or(0, |endpoint| {
+        constants::BLOCK_HEADER_LENGTH
+            + if endpoint.family() == i2pr_transport::AddressFamily::Ipv6 {
+                crate::block::ADDRESS_V6_BODY_LENGTH
+            } else {
+                crate::block::ADDRESS_V4_BODY_LENGTH
+            }
+    });
+    let payload_len = (constants::BLOCK_HEADER_LENGTH
+        + crate::block::DATETIME_BODY_LENGTH
+        + address
+        + constants::BLOCK_HEADER_LENGTH)
+        .checked_add(padding_len.max(1))?;
+    handshake_wire_len(version, true, payload_len)
+}
+
+fn fits_handshake_mtu(mtu: u16, ipv6: bool, version: u8, request: bool, len: usize) -> bool {
+    handshake_wire_len(version, request, len)
+        .is_some_and(|wire_len| wire_len <= constants::udp_payload_limit(mtu, ipv6))
+}
+
 impl From<crate::token::TokenError> for StateMachineError {
     fn from(value: crate::token::TokenError) -> Self {
         Self::Handshake(value.into())
@@ -578,22 +621,27 @@ impl Initiator {
             Pad::new(padding).map_err(HandshakeError::Blocks)?,
         ));
         let payload = encode_blocks(blocks).map_err(HandshakeError::Blocks)?;
-        let ephemeral_public = Ssu2PublicKey::new(ephemeral_secret.public_bytes())?;
-        let es = ephemeral_secret.diffie_hellman(self.config.responder_static.as_bytes())?;
         let wire_version = self.config.handshake_version;
-        if wire_version == constants::SSU2_VERSION_HYBRID_MLKEM768
-            && !crate::address::mtu_allows_mlkem768(
+        let ipv6 = self
+            .config
+            .remote_address
+            .is_none_or(|endpoint| endpoint.family() == i2pr_transport::AddressFamily::Ipv6);
+        if (wire_version == constants::SSU2_VERSION_HYBRID_MLKEM768
+            && !crate::address::mtu_allows_mlkem768(self.config.local_mtu, ipv6))
+            || !fits_handshake_mtu(
                 self.config.local_mtu,
-                self.config
-                    .remote_address
-                    .map(|endpoint| endpoint.family() == i2pr_transport::AddressFamily::Ipv6)
-                    .unwrap_or(false),
+                ipv6,
+                wire_version,
+                true,
+                payload.len(),
             )
         {
             return Err(StateMachineError::Handshake(
                 HandshakeError::LocalPolicyDenied,
             ));
         }
+        let ephemeral_public = Ssu2PublicKey::new(ephemeral_secret.public_bytes())?;
+        let es = ephemeral_secret.diffie_hellman(self.config.responder_static.as_bytes())?;
         let header = LongHeader::new_with_version(
             self.remote_conn_id,
             packet_number,
@@ -678,6 +726,11 @@ impl Initiator {
             self.config.responder_intro.as_bytes(),
             self.config.responder_intro.as_bytes(),
         )?;
+        if datagram.len() > constants::udp_payload_limit(self.config.local_mtu, ipv6) {
+            return Err(StateMachineError::Handshake(
+                HandshakeError::LocalPolicyDenied,
+            ));
+        }
         self.request_ciphertext = ciphertext;
         self.transcript = Some(transcript);
         self.ephemeral_secret = Some(ephemeral_secret);
@@ -784,6 +837,14 @@ impl Initiator {
                 vec![HandshakeAction::Terminate(
                     TerminateReason::HandshakeTimeout,
                 )],
+            ));
+        }
+        if datagram.len()
+            > constants::udp_payload_limit(self.config.local_mtu, confirmed.peer_endpoint.is_ipv6())
+        {
+            return Ok((
+                self,
+                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
             ));
         }
         let chain_key = self
@@ -1266,6 +1327,13 @@ impl Responder {
                 )],
             ));
         }
+        let ipv6 = source.is_ipv6();
+        if datagram.len() > constants::udp_payload_limit(self.config.local_mtu, ipv6) {
+            return Ok((
+                self,
+                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+            ));
+        }
         if self.state == ResponderState::AwaitConfirmed {
             return Ok(self.answer_request_while_confirming(&mut datagram));
         }
@@ -1279,6 +1347,16 @@ impl Responder {
                 ));
             }
         };
+        let wire_version = parts.header.wire_version();
+        if (wire_version != constants::SSU2_VERSION && !self.config.accept_hybrid)
+            || (wire_version == constants::SSU2_VERSION_HYBRID_MLKEM768
+                && !crate::address::mtu_allows_mlkem768(self.config.local_mtu, ipv6))
+        {
+            return Ok((
+                self,
+                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+            ));
+        }
         if parts.header.token() == 0 {
             return self.emit_retry_for_request(
                 &parts.header,
@@ -1289,6 +1367,35 @@ impl Responder {
                 store,
                 now_secs,
             );
+        }
+        let mut blocks = Vec::with_capacity(3);
+        blocks.push(PayloadBlock::Timestamp(Ts::new(params.timestamp)));
+        // The specification's Session Created payload carries
+        // "Alice's address, sent to Alice by Bob" -- the address at which
+        // this responder sees the initiator, which is the **source** of
+        // the request it answers. The responder's own bound address was
+        // never the right value: it told the initiator that the
+        // initiator's address was the responder's.
+        if let Some(address) = observed_address_block(source) {
+            blocks.push(PayloadBlock::Address(address));
+        }
+        if !params.padding.is_empty() {
+            blocks.push(PayloadBlock::Padding(
+                Pad::new(params.padding).map_err(HandshakeError::Blocks)?,
+            ));
+        }
+        let created_payload = encode_blocks(blocks).map_err(HandshakeError::Blocks)?;
+        if !fits_handshake_mtu(
+            self.config.local_mtu,
+            ipv6,
+            wire_version,
+            false,
+            created_payload.len(),
+        ) {
+            return Ok((
+                self,
+                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
+            ));
         }
         let bound = match store.consume(parts.header.token(), source, now_secs) {
             Ok(bound) => bound,
@@ -1322,13 +1429,6 @@ impl Responder {
                     vec![HandshakeAction::Terminate(TerminateReason::ReplayDetected)],
                 ));
             }
-        }
-        let wire_version = parts.header.wire_version();
-        if wire_version != constants::SSU2_VERSION && !self.config.accept_hybrid {
-            return Ok((
-                self,
-                vec![HandshakeAction::DropSilently(DropCategory::Malformed)],
-            ));
         }
         let es = self
             .config
@@ -1407,23 +1507,6 @@ impl Responder {
                     Ssu2CryptoError::AuthenticationFailed,
                 ))
             })?;
-        let mut blocks = Vec::with_capacity(3);
-        blocks.push(PayloadBlock::Timestamp(Ts::new(params.timestamp)));
-        // The specification's Session Created payload carries
-        // "Alice's address, sent to Alice by Bob" -- the address at which
-        // this responder sees the initiator, which is the **source** of
-        // the request it answers. The responder's own bound address was
-        // never the right value: it told the initiator that the
-        // initiator's address was the responder's.
-        if let Some(address) = observed_address_block(source) {
-            blocks.push(PayloadBlock::Address(address));
-        }
-        if !params.padding.is_empty() {
-            blocks.push(PayloadBlock::Padding(
-                Pad::new(params.padding).map_err(HandshakeError::Blocks)?,
-            ));
-        }
-        let created_payload = encode_blocks(blocks).map_err(HandshakeError::Blocks)?;
         let created_header = LongHeader::new_with_version(
             parts.header.src_conn_id(),
             params.packet_number,
@@ -1486,6 +1569,11 @@ impl Responder {
             self.config.intro_key.as_bytes(),
             &created_key,
         )?;
+        if created_datagram.len() > constants::udp_payload_limit(self.config.local_mtu, ipv6) {
+            return Err(StateMachineError::Handshake(
+                HandshakeError::LocalPolicyDenied,
+            ));
+        }
         // The Session Request's Address block is the
         // initiator's authenticated observation of the address at which
         // it sees this responder. It is read in the transition that
