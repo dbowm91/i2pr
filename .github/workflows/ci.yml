@@ -135,6 +135,15 @@ jobs:
           cargo rustc --locked -p i2pr-app-fixture --bin i2pr-app-fixture -- -C target-feature=+crt-static
           cp target/debug/i2pr-app-fixture target/debug/i2pr-app-fixture-secured
           cargo build --locked -p i2pr-app-fixture --bin i2pr-app-fixture
+      - name: Test controlled NTCP2 hybrid qualification gates
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_ntcp2_key_agreement.py'
+          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_plan468_inventory.py'
+          cargo test --locked -p i2pr-transport-ntcp2 --test handshake -- --test-threads=1
+          cargo test --locked -p i2pr-runtime --lib ntcp2_runtime::tests::outbound_signed_pq_hint_and_local_policy_select_authenticated_key_agreement -- --exact --test-threads=1 | tee "$RUNNER_TEMP/ntcp2-pq-runtime.txt"
+          grep -Fx 'test ntcp2_runtime::tests::outbound_signed_pq_hint_and_local_policy_select_authenticated_key_agreement ... ok' "$RUNNER_TEMP/ntcp2-pq-runtime.txt"
       - name: Run tests (macOS)
         # The workspace includes several real loopback listener suites.
         # macOS runners become flaky when Cargo launches the workspace's
@@ -328,11 +337,6 @@ jobs:
       - name: Test constrained-host lane contracts
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_execution_lane.py'
-      - name: Test controlled NTCP2 hybrid qualification gates
-        if: runner.os == 'Linux'
-        run: |
-          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_ntcp2_key_agreement.py'
-          python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_plan468_inventory.py'
 
   msrv:
     name: MSRV (Ubuntu)

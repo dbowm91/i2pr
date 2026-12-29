@@ -2816,18 +2816,41 @@ mod tests {
         network_id: u8,
         address_expiration: i2pr_proto::Date,
     ) -> RouterInfo {
+        signed_peer_info_with_profile(
+            bundle,
+            static_key,
+            iv,
+            endpoint,
+            network_id,
+            address_expiration,
+            false,
+        )
+    }
+
+    fn signed_peer_info_with_profile(
+        bundle: &i2pr_crypto::RouterIdentityBundle,
+        static_key: [u8; 32],
+        iv: [u8; 16],
+        endpoint: SocketAddr,
+        network_id: u8,
+        address_expiration: i2pr_proto::Date,
+        hybrid: bool,
+    ) -> RouterInfo {
+        let mut options = vec![
+            ("host".to_owned(), endpoint.ip().to_string()),
+            ("port".to_owned(), endpoint.port().to_string()),
+            ("v".to_owned(), "2".to_owned()),
+            ("s".to_owned(), i2p_base64(&static_key)),
+            ("i".to_owned(), i2p_base64(&iv)),
+        ];
+        if hybrid {
+            options.push(("pq".to_owned(), "4".to_owned()));
+        }
         let address = i2pr_proto::RouterAddress::new(
             1,
             address_expiration,
             "NTCP2".to_owned(),
-            i2pr_proto::Mapping::from_entries(vec![
-                ("host".to_owned(), endpoint.ip().to_string()),
-                ("port".to_owned(), endpoint.port().to_string()),
-                ("v".to_owned(), "2".to_owned()),
-                ("s".to_owned(), i2p_base64(&static_key)),
-                ("i".to_owned(), i2p_base64(&iv)),
-            ])
-            .expect("address options"),
+            i2pr_proto::Mapping::from_entries(options).expect("address options"),
         )
         .expect("address");
         bundle
@@ -2916,7 +2939,35 @@ mod tests {
 
     #[tokio::test]
     async fn outbound_loopback_selection_completes_authenticated_session() {
+        check_outbound_loopback_session(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn outbound_signed_pq_hint_and_local_policy_select_authenticated_key_agreement() {
+        check_outbound_loopback_session(false, false).await;
+        check_outbound_loopback_session(false, true).await;
+        check_outbound_loopback_session(true, false).await;
+        check_outbound_loopback_session(true, true).await;
+    }
+
+    async fn check_outbound_loopback_session(initiator_hybrid: bool, responder_hybrid: bool) {
         use i2pr_crypto::{OsRng, RouterIdentityBundle, X25519PrivateKey};
+        use i2pr_proto::{Date, DeliveryStatusMessage, I2npBody, I2npMessage, MAX_I2NP_PAYLOAD_SIZE};
+        use i2pr_transport_ntcp2::state_machine::KeyAgreement;
+
+        fn status_bytes(envelope_id: u32, body_id: u32) -> Vec<u8> {
+            I2npMessage::new_short_transport(
+                envelope_id,
+                1_800_000_000,
+                I2npBody::DeliveryStatus(DeliveryStatusMessage::new(
+                    body_id,
+                    Date::from_millis(1_000),
+                )),
+            )
+            .expect("status message")
+            .encode_short_transport_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .expect("status encoding")
+        }
 
         let responder_bundle =
             RouterIdentityBundle::from_private_bytes([0x31; 32], [0x32; 32], &mut OsRng)
@@ -2938,8 +2989,16 @@ mod tests {
             crate::ChildFailurePolicy::FailParent,
             crate::observability::TaskCounters::new(),
         );
-        let responder = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).expect("runtime");
-        let initiator = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).expect("runtime");
+        let responder = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig {
+            pq_hybrid_enabled: responder_hybrid,
+            ..Ntcp2RuntimeConfig::default()
+        })
+        .expect("runtime");
+        let initiator = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig {
+            pq_hybrid_enabled: initiator_hybrid,
+            ..Ntcp2RuntimeConfig::default()
+        })
+        .expect("runtime");
         let mut listener = responder
             .listen(
                 "127.0.0.1:0".parse().expect("loopback address"),
@@ -2948,12 +3007,14 @@ mod tests {
             .await
             .expect("listener");
         let endpoint = listener.local_addr();
-        let peer_info = signed_peer_info(
+        let peer_info = signed_peer_info_with_profile(
             &responder_bundle,
             responder_static.public_bytes(),
             responder_iv,
             endpoint,
             2,
+            Date::from_millis(0),
+            responder_hybrid,
         );
         let peer_hash = responder_bundle.identity().hash().expect("peer hash");
         let peer_info_bytes = peer_info
@@ -3027,13 +3088,47 @@ mod tests {
                 .authenticate_inbound(inbound, responder_identity, &cancellation)
                 .await
                 .expect("authenticated inbound");
+            let expected = if initiator_hybrid && responder_hybrid {
+                KeyAgreement::X25519MlKem768
+            } else {
+                KeyAgreement::X25519
+            };
+            assert_eq!(handshake.authenticated.key_agreement(), expected);
             responder
                 .promote_authenticated_inbound(&responder_scope, inbound, handshake, 12)
                 .expect("inbound link")
         };
         let (outbound, inbound) = tokio::join!(dial, accept);
-        let outbound = outbound.expect("authenticated outbound link");
-        let inbound = inbound;
+        let mut outbound = outbound.expect("authenticated outbound link");
+        let mut inbound = inbound;
+        let request = status_bytes(1, 2);
+        outbound
+            .send_i2np_message(request.clone(), Duration::from_secs(2), &cancellation)
+            .await
+            .expect("outbound send");
+        let messages = tokio::time::timeout(
+            Duration::from_secs(2),
+            inbound.recv_i2np_messages(&cancellation),
+        )
+        .await
+        .expect("bounded inbound receipt")
+        .expect("receive")
+        .expect("frame");
+        assert_eq!(messages, vec![request]);
+        let reply = status_bytes(3, 4);
+        inbound
+            .send_i2np_message(reply.clone(), Duration::from_secs(2), &cancellation)
+            .await
+            .expect("inbound send");
+        let messages = tokio::time::timeout(
+            Duration::from_secs(2),
+            outbound.recv_i2np_messages(&cancellation),
+        )
+        .await
+        .expect("bounded outbound receipt")
+        .expect("receive")
+        .expect("frame");
+        assert_eq!(messages, vec![reply]);
         outbound.close();
         inbound.close();
     }
