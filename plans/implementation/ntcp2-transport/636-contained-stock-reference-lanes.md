@@ -81,3 +81,32 @@ metadata without host system installation. This host permits namespace
 creation but denies netlink operations even during a scoped preflight, so
 loopback reachability cannot be verified here. No stock router fixture was
 launched. Native runner preflight remains mandatory.
+
+## Observed evidence and disposition — 2026-12-29
+
+**Blocked:** the exact dedicated CI run 52617529866 on candidate
+`fc21384b4447657861972866acfc2d56e67ec2ce` refused native confinement before
+either reference was started. Jobs 162823329897 (Java) and 162823330563 (i2pd)
+both reported `unshare: write failed /proc/self/uid_map: Operation not permitted`.
+The stock build and product-gate steps were skipped. The cloud host separately
+denied netlink setup; the harmless marker check demonstrated a failed
+preflight does not execute a child. Do not retry an unchanged host
+configuration or bypass host restrictions. A verified host with supported
+native isolation is the next prerequisite.
+
+Build-only stock preparation on the cloud succeeded without starting either
+stock router. The exact i2pd 2.61.0 checkout remained tracked-clean after
+upstream GNU Make (signed Debian snapshot Boost 1.83 and OpenSSL 3.5.10);
+ELF SHA256 `c1286b01b46c9920a23f611114f52fa317e2d514c7fc3cefab96134c5a7cf032`.
+Read-only ELF inspection confirmed EVP_PKEY encapsulate/decapsulate imports.
+The exact Java 2.13.0 source built upstream Ant updater/preppkg with bundled
+gettext/getopt inside a no-external-route namespace (no router execution);
+manifest Implementation-Version 2.13.0-0, router.jar SHA256
+`37d1fd7ca1cb6b075892cc3fbf18c265e33c2f8cbeca08ab44f0db89e70bad64`,
+i2p.jar SHA256 `7a707bf27017c73d4d81ee70d4c423e5df3b22d2e01c382e2e8424b51b6460d9`.
+The exact I2PR product daemon/interop build passed Rust 1.89/Linux.
+
+Containment self-tests 4/4, shell syntax, YAML, workflow-validity guard,
+tooling inventory, global plan ownership, plan registry drift and git whitespace
+all passed locally. All four stock NTCP2 product sessions remain unexecuted.
+No live network or independent interoperability claim.
