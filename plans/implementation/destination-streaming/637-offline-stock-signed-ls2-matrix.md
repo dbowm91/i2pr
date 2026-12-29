@@ -78,8 +78,10 @@ signed 543/579/543-byte LS2s. The exact stock i2pd library parser selected
 The unchanged I2PR Rust 1.89 codec/selector integration test passed
 (1/1 matrix, all three exact wire round trips, signature verification,
 identity type 4, unchanged static key, 6/6/4 selection, signature rejection).
-The full reproducible fresh-copy runner remains to be executed on its
-staged candidate; only the stated local component evidence is established.
+The fresh-copy offline runner subsequently passed end to end; see the
+retained evidence record for the exact local execution and the final narrow
+fail-closed guard hardening. An exact final runner replay is a reproducible
+pending gate, not necessary to identify the observed partial codec proof.
 No independent router session qualification claimed.
 
 ## Stop conditions
