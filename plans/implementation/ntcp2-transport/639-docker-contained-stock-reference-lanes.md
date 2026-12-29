@@ -115,3 +115,29 @@ peer-set receipt. No role, publication, public reachability, stock
 source, protocol, key-agreement, product effect or containment gate is
 weakened. The seed receipt alone is not a handshake or a product receipt.
 The next distinct contained run is pending.
+
+### Corrected stock bootstrap result and frozen product successor
+
+Exact corrected harness head `45240299d1d753d9b3bfe3f8843daede1ef4fb44`,
+[run 52625965330](https://github.com/dbowm91/i2pr/actions/runs/52625965330):
+all four signed stock-seed admission and same-container preflight receipts
+passed. Java/classical had both authenticated classical key-agreement
+directions, a successful stock StoreJob, accepted product DatabaseStore,
+and correlated reply token; its dedicated initiator lookup did not submit
+or correlate. i2pd/classical had four inbound links, four accepted stores,
+four responses and four reply-token correlations, but outbound promotion
+and dedicated lookup were missing. Both hybrid rows refused the signed
+I2PR RouterInfo before handshake because its NTCP2 address omitted pq=4.
+
+Plan641 independently corrected the controlled dual-loopback signer
+(`f36ff5cd99d9a0671a10ff7e07c6c536306f6185`, exact tested tree
+`7b6bf8699345b52cc3acc72d368b6287627c50b0`). Pinned Rust1.95 focused
+signed RI test 1/1, posture/negative guards 28/28, whole workspace fmt,
+and fresh actual local daemon I2PControl readout of classical and hybrid
+signed floodfill RIs with an offline local signed seed passed. The new
+contained candidate retains both original lane ancestry and this verified
+product ancestry. The workflow explicitly checks that all product and build
+files are byte-identical to the Plan641 source before creating the image.
+No lookup owner/behavior, product-effect criterion, stock source pin,
+public permission, containment, or role policy is changed. Independent
+stock hybrid interoperation remains unqualified pending the distinct run.
