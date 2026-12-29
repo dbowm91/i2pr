@@ -76,6 +76,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 161 | closed | passed-m8-ssu2-independent-ipv4-interop-and-final-closure | — | `plans/closure/ssu2/161-m8-ssu2-independent-ipv4-interop-and-final-closure.md`; `plans/closure/ssu2/161-status.md` |
 | 162 | closed | passed-m8-ssu2-external-test-lane-isolation-and-ci-restoration | `plans/implementation/ssu2/162-m8-ssu2-external-test-lane-isolation-and-ci-restoration.md` | `plans/closure/ssu2/162-status.md` |
 | 607 | blocked | in-progress-hybrid-product-landed-pinned-interop-open | `plans/implementation/ssu2/607-ssu2-hybrid-mlkem-512-and-768.md` | `plans/closure/ssu2/607-status.md` |
+| 633 | active | in-progress-hybrid-interop-entry-point-preparation | `plans/implementation/ssu2/633-hybrid-interop-entry-point-preparation.md` | — |
 
 ### Operator-authorized independently addressed SSU2 qualification — Plan 472 (2026-10-12)
 

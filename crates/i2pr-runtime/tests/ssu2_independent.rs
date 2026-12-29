@@ -189,6 +189,16 @@ fn ssu2_address(host: &str, port: u16) -> RouterAddress {
 /// SSU2 datagram; large requires I2NP fragmentation). `floodfill`
 /// advertises the RI-level floodfill cap.
 fn make_test_router(host: &str, port: u16, extra_addresses: usize, floodfill: bool) -> TestRouter {
+    make_test_router_with_pq(host, port, extra_addresses, floodfill, false)
+}
+
+fn make_test_router_with_pq(
+    host: &str,
+    port: u16,
+    extra_addresses: usize,
+    floodfill: bool,
+    hybrid: bool,
+) -> TestRouter {
     let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
     let hash = bundle.identity().hash().expect("hash");
     let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static");
@@ -202,14 +212,18 @@ fn make_test_router(host: &str, port: u16, extra_addresses: usize, floodfill: bo
     }
     let intro = IntroKey::new(intro_bytes);
     let mut addresses = vec![{
-        let options = Mapping::from_entries(vec![
+        let mut entries = vec![
             ("host".to_string(), host.to_string()),
             ("port".to_string(), port.to_string()),
             ("v".to_string(), "2".to_string()),
             ("s".to_string(), i2p_b64_encode(&static_key.public_bytes())),
             ("i".to_string(), i2p_b64_encode(&intro_bytes)),
-        ])
-        .expect("options");
+        ];
+        if hybrid {
+            entries.push(("mtu".to_string(), "1500".to_string()));
+            entries.push(("pq".to_string(), "4,3".to_string()));
+        }
+        let options = Mapping::from_entries(entries).expect("options");
         RouterAddress::new(
             10,
             Date::from_millis(9_999_999_999_999),
@@ -1081,15 +1095,121 @@ async fn ssu2_independent_ipv4_interop() {
     let _joined = scope.shutdown().await;
 }
 
+// This is an explicit initiator lane. A pass requires an authenticated
+// exact-link handshake and correlated I2NP exchanges. Responder qualification
+// is a separate gate and is not inferred from this result.
 #[tokio::test]
 #[ignore = "Plan 607 WP5: requires pinned i2pd 2.61.0 or Java 2.13.0 hybrid interop lane"]
 async fn ssu2_hybrid_pinned_interop() {
-    let lane = std::env::var("I2PR_SSU2_HYBRID_INTEROP")
-        .expect("hybrid interop lane must set I2PR_SSU2_HYBRID_INTEROP");
-    assert!(
-        lane == "i2pd" || lane == "java",
-        "I2PR_SSU2_HYBRID_INTEROP must be i2pd or java"
+    let family = env_value("I2PR_SSU2_HYBRID_INTEROP");
+    assert!(family == "i2pd" || family == "java");
+    let expected = match env_value("I2PR_SSU2_HYBRID_VARIANT").as_str() {
+        "v3" => constants::SSU2_VERSION_HYBRID_MLKEM512,
+        "v4" => constants::SSU2_VERSION_HYBRID_MLKEM768,
+        "classical" => constants::SSU2_VERSION,
+        other => panic!("unsupported handshake variant {other}"),
+    };
+    let endpoint: SocketAddr = env_value("I2PD_SSU2_ENDPOINT")
+        .parse()
+        .expect("peer endpoint");
+    let bind: SocketAddr = env_value("I2PR_SSU2_BIND").parse().expect("local bind");
+    assert!(endpoint.ip().is_loopback() && bind.ip().is_loopback());
+    assert!(endpoint.is_ipv4() && bind.is_ipv4());
+    let evidence_dir = env_path("EVIDENCE_DIR");
+    let bytes = std::fs::read(env_path("I2PD_ROUTER_INFO")).expect("peer RouterInfo");
+    let info = RouterInfo::decode(&bytes, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+        .expect("peer RouterInfo decode");
+    i2pr_crypto::verify_router_info(&info).expect("peer RouterInfo signature");
+    let hash = info.router_identity().hash().expect("peer hash");
+    let peer = PeerId::from_hash(hash);
+    let parsed = info
+        .addresses()
+        .iter()
+        .filter_map(|address| Ssu2RouterAddress::parse(address).ok())
+        .find(|address| {
+            address.endpoint().is_some_and(|published| {
+                published.ip() == endpoint.ip() && published.port() == endpoint.port()
+            })
+        })
+        .expect("signed loopback peer address matches endpoint");
+    let material = parsed.address_material().expect("peer key material");
+    let target = Ssu2DialTarget::new(
+        peer,
+        hash,
+        endpoint,
+        Ssu2PublicKey::new(*material.static_public_key().as_bytes()).expect("static"),
+        IntroKey::new(*material.intro_key().as_bytes()),
+    )
+    .expect("target")
+    .with_peer_router_address(&parsed);
+    let local = make_test_router_with_pq(
+        "127.0.0.1",
+        bind.port(),
+        0,
+        false,
+        expected != constants::SSU2_VERSION,
     );
-    let _variant = std::env::var("I2PR_SSU2_HYBRID_VARIANT")
-        .expect("I2PR_SSU2_HYBRID_VARIANT must name the handshake class (v3, v4, or classical)");
+    let service = i2pr_runtime::Ssu2RuntimeService::new_for_controlled_mtu(
+        Ssu2RuntimeConfig {
+            pq_hybrid_enabled: expected != constants::SSU2_VERSION,
+            ..Ssu2RuntimeConfig::default()
+        },
+        Ssu2IdentityMaterial {
+            router_hash: local.hash,
+            static_secret_bytes: local.static_bytes,
+            intro_key: local.intro,
+            router_info: local.router_info.clone(),
+        },
+        1500,
+    )
+    .expect("service");
+    let token = CancellationToken::new();
+    let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+    let mut handle = service
+        .start(
+            &scope,
+            Ssu2SocketConfig {
+                ipv4: Some(bind),
+                ipv6: None,
+            },
+        )
+        .await
+        .expect("bind");
+    let established = service
+        .dial_ssu2(target, DIAL_TIMEOUT, &token)
+        .await
+        .expect("authenticated stock initiator handshake");
+    let exact = established.link.clone().link_id();
+    assert_eq!(service.session_handshake_version(exact), Some(expected));
+    let mut evidence = Evidence::new();
+    let linked = prove_store_pair(
+        &service,
+        &mut handle,
+        &mut evidence,
+        &evidence_dir,
+        peer,
+        local.hash,
+        "hybrid-initiator",
+        "hybrid-small",
+        "hybrid-large",
+        43201,
+        43301,
+        SMALL_STORE_MSG_ID,
+        LARGE_STORE_MSG_ID,
+        SMALL_STORE_REPLY_TOKEN,
+        LARGE_STORE_REPLY_TOKEN,
+    )
+    .await;
+    assert_eq!(
+        linked, exact,
+        "I2NP replies must use authenticated exact link"
+    );
+    assert_eq!(service.session_handshake_version(linked), Some(expected));
+    evidence.record("hybrid-initiator-authenticated-version", expected);
+    established.link.close(TerminationCategory::LocalShutdown);
+    wait_for_active(&service, 0, "hybrid initiator close").await;
+    assert_eq!(service.session_handshake_version(exact), None);
+    service.shutdown();
+    let _joined = scope.shutdown().await;
+    evidence.write(&evidence_dir);
 }
