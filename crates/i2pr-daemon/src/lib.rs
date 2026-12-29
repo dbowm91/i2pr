@@ -316,7 +316,7 @@ fn spawn_controlled_request_driven_lookup(
                 tracing::warn!("controlled request-driven NTCP2 lookup has no wall clock");
                 return Ok(());
             };
-            if !registry.register_lookup(
+            if !registry.register_controlled_lookup(
                 peer,
                 link_id,
                 lookup_key,
@@ -330,7 +330,7 @@ fn spawn_controlled_request_driven_lookup(
             let Ok(request) =
                 crate::router_i2np::RouterDeliveryRequest::new(peer, message, timeout)
             else {
-                registry.cancel_lookup(peer, link_id);
+                registry.cancel_controlled_lookup(peer, link_id);
                 return Ok(());
             };
             let (outcome, selected) = delivery.deliver_with_transport(request, &cancellation);
@@ -342,7 +342,7 @@ fn spawn_controlled_request_driven_lookup(
                     "controlled request-driven DatabaseLookup submitted over authenticated NTCP2"
                 );
             } else {
-                registry.cancel_lookup(peer, link_id);
+                registry.cancel_controlled_lookup(peer, link_id);
                 tracing::warn!(
                     outcome = ?outcome,
                     "controlled request-driven DatabaseLookup did not use its current authenticated NTCP2 generation"
@@ -403,7 +403,7 @@ fn spawn_controlled_request_driven_lookup(
             .unwrap_or(0)
             .saturating_add(120_000);
         let now_ms = expires_ms.saturating_sub(120_000);
-        if !registry.register_lookup(
+        if !registry.register_controlled_lookup(
             peer,
             link_id,
             lookup_key,
@@ -417,7 +417,7 @@ fn spawn_controlled_request_driven_lookup(
         let Ok(retry) =
             crate::router_i2np::RouterDeliveryRequest::new(peer, message, timeout)
         else {
-            registry.cancel_lookup(peer, link_id);
+            registry.cancel_controlled_lookup(peer, link_id);
             return Ok(());
         };
         let (outcome, selected) = delivery.deliver_with_transport(retry, &cancellation);
@@ -429,7 +429,7 @@ fn spawn_controlled_request_driven_lookup(
                 "controlled request-driven DatabaseLookup submitted over authenticated NTCP2"
             );
         } else {
-            registry.cancel_lookup(peer, link_id);
+            registry.cancel_controlled_lookup(peer, link_id);
             tracing::warn!(
                 outcome = ?outcome,
                 "controlled request-driven DatabaseLookup retry did not use its authenticated NTCP2 generation"
@@ -1131,7 +1131,14 @@ fn build_daemon_graph_inner(
             * crate::router_i2np::MAX_ROUTER_I2NP_BYTES as u64,
     }])
     .expect("static router ingress budget is valid");
-    let ntcp2_delivery = crate::router_i2np::Ntcp2RouterDeliveryRegistry::default();
+    let lookup_owner = ntcp2_lookup_owner(config);
+    if config.floodfill.send_initiator_lookup_probe
+        && lookup_owner != crate::router_i2np::Ntcp2LookupOwner::ControlledProbe
+    {
+        tracing::warn!("controlled NTCP2 lookup probe withheld outside isolated loopback policy");
+    }
+    let ntcp2_delivery =
+        crate::router_i2np::Ntcp2RouterDeliveryRegistry::with_lookup_owner(lookup_owner);
     let (router_ingress_tx, router_ingress_rx) =
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
@@ -1152,7 +1159,8 @@ fn build_daemon_graph_inner(
                 ssu2_config: &config.ssu2,
                 controlled_dual_transport: config.floodfill.qualification_profile
                     == crate::config::FloodfillQualificationProfile::ControlledLoopback,
-                send_initiator_lookup_probe: config.floodfill.send_initiator_lookup_probe,
+                send_initiator_lookup_probe: lookup_owner
+                    == crate::router_i2np::Ntcp2LookupOwner::ControlledProbe,
                 network_id: config.network.network_id,
                 data_dir: &config.router.data_dir,
                 bandwidth: bandwidth.clone(),
@@ -3223,16 +3231,33 @@ async fn forward_authenticated_ntcp2_message(
     }
 }
 
+fn ntcp2_lookup_owner(config: &Config) -> crate::router_i2np::Ntcp2LookupOwner {
+    use crate::router_i2np::Ntcp2LookupOwner;
+    if config.floodfill.qualification_profile
+        == crate::config::FloodfillQualificationProfile::ControlledLoopback
+        && config.floodfill.send_initiator_lookup_probe
+        && !config.transport.ntcp2.public_bind
+        && !config.transport.ntcp2.public_dial
+        && !config.transport.ntcp2.publish_bound_address
+        && !config.ssu2.public_dial
+        && !config.ssu2.publish_bound_address
+        && config.ssu2.external_ipv4.is_none()
+        && !config.reseed.enabled
+    {
+        Ntcp2LookupOwner::ControlledProbe
+    } else {
+        Ntcp2LookupOwner::Participant
+    }
+}
+
 fn correlate_ntcp2_lookup_reply(
     peer: i2pr_transport::PeerId,
     link_id: i2pr_transport::LinkId,
     message: Option<&i2pr_proto::I2npMessage>,
     delivery: &crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     now_ms: u64,
-) -> bool {
-    let Some(message) = message else {
-        return false;
-    };
+) -> Option<crate::router_i2np::Ntcp2LookupOwner> {
+    let message = message?;
     let key = match message.body() {
         i2pr_proto::I2npBody::DatabaseSearchReply(reply)
             if reply.from.as_bytes() == peer.hash().as_bytes() =>
@@ -3240,8 +3265,24 @@ fn correlate_ntcp2_lookup_reply(
             Some(reply.key)
         }
         _ => None,
-    };
-    key.is_some_and(|key| delivery.correlate_lookup_response(peer, link_id, key, now_ms))
+    }?;
+    delivery.correlate_lookup_response(peer, link_id, key, now_ms)
+}
+
+fn log_ntcp2_lookup_receipt(
+    owner: crate::router_i2np::Ntcp2LookupOwner,
+    link_id: i2pr_transport::LinkId,
+) {
+    match owner {
+        crate::router_i2np::Ntcp2LookupOwner::ControlledProbe => tracing::info!(
+            link_generation = link_id.value(),
+            "controlled NTCP2 initiator DatabaseLookup response correlated"
+        ),
+        crate::router_i2np::Ntcp2LookupOwner::Participant => tracing::info!(
+            link_generation = link_id.value(),
+            "participant NTCP2 DatabaseLookup response correlated"
+        ),
+    }
 }
 
 struct Ntcp2ServiceRegistration<'a> {
@@ -4078,7 +4119,8 @@ fn register_ssu2_service(
         controlled_floodfill: config.floodfill.qualification_profile
             == crate::config::FloodfillQualificationProfile::ControlledLoopback,
         reply_token_probe_enabled: config.floodfill.send_reply_token_probe,
-        request_driven_lookup_probe_enabled: config.floodfill.send_initiator_lookup_probe,
+        request_driven_lookup_probe_enabled: ntcp2_delivery.lookup_owner()
+            == crate::router_i2np::Ntcp2LookupOwner::ControlledProbe,
         bandwidth_share_percent: config.bandwidth.share_percent,
         transit_config: config.transit,
         transit_bandwidth_config: config.bandwidth,
@@ -4192,7 +4234,7 @@ fn register_ssu2_service(
                                 continue;
                             };
                             if inbound.transport == AuthenticatedRouterTransport::Ntcp2
-                                && correlate_ntcp2_lookup_reply(
+                                && let Some(owner) = correlate_ntcp2_lookup_reply(
                                     inbound.inbound.peer,
                                     inbound.inbound.link_id,
                                     decoded.message(),
@@ -4200,10 +4242,7 @@ fn register_ssu2_service(
                                     now_ms,
                                 )
                             {
-                                tracing::info!(
-                                    link_generation = inbound.inbound.link_id.value(),
-                                    "controlled NTCP2 initiator DatabaseLookup response correlated"
-                                );
+                                log_ntcp2_lookup_receipt(owner, inbound.inbound.link_id);
                             }
                             if let (
                                 Some(bootstrap),
@@ -4891,17 +4930,82 @@ mod tests {
     }
 
     #[test]
+    fn ntcp2_controlled_lookup_owner_requires_isolated_loopback_policy() {
+        use crate::router_i2np::Ntcp2LookupOwner;
+        let fixture = r#"schema_version = 1
+[router]
+data_dir = "/tmp/i2pr-controlled-lookup-owner-test"
+[transport.ntcp2]
+enabled = true
+qualification_profile = "controlled_loopback"
+bind_address = "127.0.0.1"
+listen_port = 40124
+[ssu2]
+enabled = true
+bind_ipv4 = "127.0.0.1"
+bind_ipv6 = ""
+port = 40123
+[reseed]
+enabled = false
+[floodfill]
+enabled = true
+qualification_profile = "controlled_loopback"
+send_initiator_lookup_probe = true
+"#;
+        let mut config = Config::parse(fixture).expect("valid isolated controlled profile");
+        assert_eq!(
+            ntcp2_lookup_owner(&config),
+            Ntcp2LookupOwner::ControlledProbe
+        );
+        config.floodfill.send_initiator_lookup_probe = false;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.floodfill.send_initiator_lookup_probe = true;
+        config.transport.ntcp2.public_dial = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.transport.ntcp2.public_dial = false;
+        config.ssu2.public_dial = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.ssu2.public_dial = false;
+        config.reseed.enabled = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.reseed.enabled = false;
+        config.transport.ntcp2.public_bind = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.transport.ntcp2.public_bind = false;
+        config.transport.ntcp2.publish_bound_address = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.transport.ntcp2.publish_bound_address = false;
+        config.ssu2.publish_bound_address = true;
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+        config.ssu2.publish_bound_address = false;
+        config.ssu2.external_ipv4 = Some("203.0.113.1".parse().unwrap());
+        assert_eq!(ntcp2_lookup_owner(&config), Ntcp2LookupOwner::Participant);
+    }
+
+    #[test]
     fn ntcp2_lookup_response_requires_authenticated_source_and_pending_key() {
-        let registry = crate::router_i2np::Ntcp2RouterDeliveryRegistry::default();
-        let peer = i2pr_transport::PeerId::from_hash(i2pr_proto::Hash::from_bytes([0x72; 32]));
-        let other = i2pr_transport::PeerId::from_hash(i2pr_proto::Hash::from_bytes([0x73; 32]));
-        let link_id = i2pr_transport::LinkId::new(72).expect("link id");
-        let (sender, _receiver) = tokio::sync::mpsc::channel(1);
-        assert!(registry.register(peer, link_id, sender));
-        let key = i2pr_proto::Hash::from_bytes([0x74; 32]);
+        use crate::router_i2np::{Ntcp2LookupOwner, Ntcp2RouterDeliveryRegistry};
         let now_ms = 1_800_000_000_000;
-        assert!(registry.register_lookup(peer, link_id, key, now_ms, now_ms + 10_000, 1,));
-        let make_reply = |from| {
+        let peer_bundle = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng)
+            .expect("peer identity");
+        let peer_record = i2pr_netdb::LocalRouterInfoBuilder::new(&peer_bundle)
+            .build_default(Date::from_millis(now_ms))
+            .expect("signed peer record");
+        let peer = i2pr_transport::PeerId::from_hash(*peer_record.router_hash().as_hash());
+        let other = i2pr_transport::PeerId::from_hash(i2pr_proto::Hash::from_bytes([0x73; 32]));
+        let local_bundle = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng)
+            .expect("local identity");
+        let local_record = i2pr_netdb::LocalRouterInfoBuilder::new(&local_bundle)
+            .build_default(Date::from_millis(now_ms))
+            .expect("signed local record");
+        let local_bytes = local_record
+            .encoded(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+            .unwrap();
+        let link_id = i2pr_transport::LinkId::new(72).expect("link id");
+        let stale = i2pr_transport::LinkId::new(73).expect("stale link id");
+        let key = i2pr_proto::Hash::from_bytes([0x74; 32]);
+        let wrong_key = i2pr_proto::Hash::from_bytes([0x75; 32]);
+        let make_reply = |from, key| {
             i2pr_proto::I2npMessage::new_short_transport(
                 19,
                 (now_ms / 1000 + 60) as u32,
@@ -4913,27 +5017,234 @@ mod tests {
             )
             .expect("DatabaseSearchReply")
         };
-        assert!(!correlate_ntcp2_lookup_reply(
-            peer,
-            link_id,
-            Some(&make_reply(other.hash())),
-            &registry,
-            now_ms + 1,
-        ));
-        assert!(!correlate_ntcp2_lookup_reply(
-            peer,
-            link_id,
-            Some(&make_reply(i2pr_proto::Hash::from_bytes([0x75; 32]))),
-            &registry,
-            now_ms + 2,
-        ));
-        assert!(correlate_ntcp2_lookup_reply(
-            peer,
-            link_id,
-            Some(&make_reply(peer.hash())),
-            &registry,
-            now_ms + 3,
-        ));
+        for owner in [
+            Ntcp2LookupOwner::Participant,
+            Ntcp2LookupOwner::ControlledProbe,
+        ] {
+            let registry = if owner == Ntcp2LookupOwner::Participant {
+                Ntcp2RouterDeliveryRegistry::default()
+            } else {
+                Ntcp2RouterDeliveryRegistry::with_lookup_owner(owner)
+            };
+            let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+            assert!(registry.register_outbound(peer, link_id, sender));
+            let (other_sender, _other_receiver) = tokio::sync::mpsc::channel(1);
+            assert!(registry.register_outbound(other, link_id, other_sender));
+            let register = |target, generation, lookup_key, now, expiry, maximum| match owner {
+                Ntcp2LookupOwner::Participant => {
+                    registry.register_lookup(target, generation, lookup_key, now, expiry, maximum)
+                }
+                Ntcp2LookupOwner::ControlledProbe => registry.register_controlled_lookup(
+                    target, generation, lookup_key, now, expiry, maximum,
+                ),
+            };
+            if owner == Ntcp2LookupOwner::ControlledProbe {
+                // Real auto-handoff entry point must not consume the dedicated
+                // owner's single slot, regardless of the process-wide latch.
+                let mut bootstrap = bootstrap::Bootstrap::new(
+                    i2pr_netdb::RouterInfoStoreConfig::default(),
+                    crate::config::ReseedConfig {
+                        enabled: false,
+                        max_sources: 4,
+                        max_su3_bytes: 1024,
+                        sources: Vec::new(),
+                    },
+                );
+                assert!(matches!(
+                    bootstrap
+                        .store_mut()
+                        .insert(peer_record.validated().clone()),
+                    i2pr_netdb::InsertOutcome::Inserted
+                ));
+                let bootstrap = Mutex::new(bootstrap);
+                crate::router_i2np::hand_ntcp2_participant_lookup(
+                    &registry,
+                    &bootstrap,
+                    local_record.router_hash(),
+                    i2pr_netdb::RouterHash::from_bytes(*peer.hash().as_bytes()),
+                    link_id,
+                    1,
+                );
+                assert!(receiver.try_recv().is_err());
+                assert!(!registry.register_lookup(peer, link_id, key, now_ms, now_ms + 10_000, 1));
+            } else {
+                assert!(!registry.register_controlled_lookup(
+                    peer,
+                    link_id,
+                    key,
+                    now_ms,
+                    now_ms + 10_000,
+                    1
+                ));
+            }
+            assert!(!register(peer, stale, key, now_ms, now_ms + 10_000, 1));
+            assert!(!register(peer, link_id, key, now_ms, now_ms, 1));
+            assert!(register(peer, link_id, key, now_ms, now_ms + 10_000, 1));
+            assert!(!register(
+                peer,
+                link_id,
+                wrong_key,
+                now_ms,
+                now_ms + 10_000,
+                1
+            ));
+            assert!(!register(other, link_id, key, now_ms, now_ms + 10_000, 1));
+            if owner == Ntcp2LookupOwner::Participant {
+                registry.cancel_controlled_lookup(peer, link_id);
+            } else {
+                registry.cancel_lookup(peer, link_id);
+            }
+            let identity = crate::router_i2np::generate_controlled_identity(
+                &local_bundle,
+                "127.0.0.1",
+                44_321,
+            )
+            .expect("local SSU2 identity");
+            let runtime = i2pr_runtime::Ssu2RuntimeService::new(
+                i2pr_runtime::Ssu2RuntimeConfig::default(),
+                identity,
+            )
+            .expect("runtime-neutral SSU2 owner");
+            let delivery = crate::router_i2np::RouterDeliveryService::new(runtime);
+            assert!(delivery.attach_ntcp2_registry(registry.clone()));
+            let message = crate::router_i2np::build_initiator_database_lookup_probe(
+                &local_bytes,
+                key,
+                now_ms,
+            )
+            .expect("bounded direct DatabaseLookup");
+            let request = crate::router_i2np::RouterDeliveryRequest::new(
+                peer,
+                message.clone(),
+                Duration::from_secs(2),
+            )
+            .expect("valid product delivery");
+            assert_eq!(
+                delivery.deliver_with_transport(request, &i2pr_runtime::CancellationToken::new()),
+                (
+                    crate::router_i2np::RouterDeliveryOutcome::Accepted,
+                    Some(crate::router_i2np::RouterDeliveryTransport::Ntcp2(link_id))
+                )
+            );
+            assert_eq!(
+                receiver
+                    .try_recv()
+                    .expect("actual authenticated generation queue")
+                    .bytes,
+                message
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(other.hash(), key)),
+                    &registry,
+                    now_ms + 1
+                ),
+                None
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    other,
+                    link_id,
+                    Some(&make_reply(other.hash(), key)),
+                    &registry,
+                    now_ms + 1
+                ),
+                None
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    stale,
+                    Some(&make_reply(peer.hash(), key)),
+                    &registry,
+                    now_ms + 1
+                ),
+                None
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(peer.hash(), wrong_key)),
+                    &registry,
+                    now_ms + 1
+                ),
+                None
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(peer.hash(), key)),
+                    &registry,
+                    now_ms + 2
+                ),
+                Some(owner)
+            );
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(peer.hash(), key)),
+                    &registry,
+                    now_ms + 3
+                ),
+                None
+            );
+            assert!(register(peer, link_id, key, now_ms + 3, now_ms + 10_000, 1));
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(peer.hash(), key)),
+                    &registry,
+                    now_ms + 10_000
+                ),
+                None
+            );
+            assert!(register(
+                peer,
+                link_id,
+                key,
+                now_ms + 10_001,
+                now_ms + 20_000,
+                1
+            ));
+            if owner == Ntcp2LookupOwner::Participant {
+                registry.cancel_lookup(peer, link_id);
+            } else {
+                registry.cancel_controlled_lookup(peer, link_id);
+            }
+            assert!(register(
+                peer,
+                link_id,
+                key,
+                now_ms + 10_001,
+                now_ms + 20_000,
+                1
+            ));
+            registry.remove(peer, link_id);
+            assert_eq!(
+                correlate_ntcp2_lookup_reply(
+                    peer,
+                    link_id,
+                    Some(&make_reply(peer.hash(), key)),
+                    &registry,
+                    now_ms + 10_002
+                ),
+                None
+            );
+            assert!(register(
+                other,
+                link_id,
+                key,
+                now_ms + 10_002,
+                now_ms + 20_000,
+                1
+            ));
+        }
     }
 
     #[tokio::test]
