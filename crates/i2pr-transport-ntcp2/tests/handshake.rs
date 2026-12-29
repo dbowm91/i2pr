@@ -9,8 +9,8 @@ use i2pr_transport_ntcp2::handshake::{
     ClockSkewPolicy, HandshakeError, ReplayDecision, SessionConfirmed, validate_router_info,
 };
 use i2pr_transport_ntcp2::state_machine::{
-    AuthenticatedHandshake, HandshakeAction, HandshakeInput, InitiatorState, KeyAgreement, PaddingMessage,
-    ResponderState,
+    AuthenticatedHandshake, HandshakeAction, HandshakeInput, InitiatorState, KeyAgreement,
+    PaddingMessage, ResponderState,
 };
 
 fn i2p_base64(bytes: &[u8]) -> String {
