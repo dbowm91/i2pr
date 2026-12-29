@@ -22,13 +22,13 @@ fails. The two rows that can be inflated by build artifacts — the
 | Surface | Count | Where |
 | --- | --- | --- |
 | Top-level `scripts/` files | 93 | 88 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
-| `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
+| `scripts/interop/` files | 71 | 32 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
 | `check-*` on disk (all classes) | 91 | 88 top level + 3 under `scripts/interop/` |
 | Checker invocations in `ci.yml` | 47 | 44 distinct `check-*` + 3 `python3` unittest discovery steps (4 discovery commands) |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
-| CI workflows | 12 | 1 ordinary gate + 11 `workflow_dispatch` lanes |
+| CI workflows | 13 | 1 ordinary gate + 11 manual lanes + 1 named-branch/dispatch controlled stock lane |
 | Skill bundles | 4 | `.opencode/skills/` |
 | Workspace members | 31 | 30 `crates/*` + `tools/i2pr-interop` |
 
@@ -237,7 +237,7 @@ These are guards in the routine floor and in `ci.yml`, but they are not named
 | --- | --- |
 | `scripts/check-plan095-workflow.sh` | **Pruned.** Removed by the Plan 099 harness reduction; the file is not on disk. Only `plans/`, `docs/`, and skill text still mention it, as audit context. It is **not** a live command — do not add it to the floor or CI. |
 
-### `scripts/interop/` — harness apparatus (69 files)
+### `scripts/interop/` — harness apparatus (71 files)
 
 The interop subtree is the Plan 038/040/041/043/045–053 apparatus plus
 the M6/SAM/SSU2/I2CP fetch and evidence helpers. It is documented in
@@ -857,10 +857,11 @@ and then runs each executable serially with a single libtest worker
 `--test-threads=1` locally for the `i2pr-daemon` and `i2pr-runtime`
 loopback suites.
 
-### Manual external lanes (all `workflow_dispatch`-only)
+### Manual external lanes (Plan 636 also permits its explicitly named qualification branch)
 
 | Workflow | Lane |
 | --- | --- |
+| `pqc-stock-reference-lanes.yml` | Plan 636 isolated, opt-in exact tagged i2pd/Java NTCP2 classical/hybrid product gates. The helper `run-contained-stock-pq.sh` and `controlled-stock-pq-loopback.py` enforce a distinct loopback-only network namespace and zero capabilities before any reference invocation. This lane is separate safety-confined qualification, never public-network or routine support evidence. |
 | `ssu2-external.yml` | Plan 161: fetch/verify the exact i2pd 2.61.0 reference → run `scripts/check-ssu2-acceptance-evidence.sh` → run `tests/integration/ssu2/run-independent.sh` → upload sanitized evidence even on failure. Bounded 45-minute timeout; no public-I2P participation beyond the GitHub source fetch. |
 | `sam-external.yml` | SAM external clients: `bash scripts/interop/fetch-sam-clients.sh --rebuild` → `bash tests/integration/sam/clients/build.sh` → `scripts/check-sam-acceptance-evidence.sh` → `tests/integration/sam/run-independent.sh` → upload sanitized evidence. Ubuntu 24.04, bounded 30-minute timeout. |
 | `i2cp-external.yml` | Plan 172 (Plan 170 retained): install ant/JDK/Go → fetch/verify the exact Java I2P 2.13.0 + go-i2cp pins → `scripts/check-i2cp-acceptance-evidence.sh` → `tests/integration/i2cp/run-independent.sh` (24 fail-closed rows: 9 retained Plan 170 wire/data-plane rows + 15 counted Plan 172 lifecycle rows) → upload sanitized evidence. Bounded 45-minute timeout; loopback-only. |

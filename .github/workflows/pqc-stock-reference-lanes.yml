@@ -1,0 +1,168 @@
+name: Controlled pinned NTCP2 stock PQ qualification
+
+on:
+  push:
+    branches: [work/pqc-stock-reference-lanes]
+    paths:
+      - .github/workflows/pqc-stock-reference-lanes.yml
+      - scripts/interop/run-contained-stock-pq.sh
+      - scripts/interop/controlled-stock-pq-loopback.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stock:
+    name: Controlled stock ${{ matrix.reference }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        reference: [i2pd, java]
+    env:
+      I2PR_PRODUCT_PIN: 71bfed77ca51f68d0c41173b2c8a6e091efc3a1a
+      I2PD_PIN: 635b013a612ff47278ef02acf8580a28e10e26c5
+      JAVA_PIN: 9134f808337b401e8e53c73734c81fab04280c9d
+      OPENSSL_PIN: 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
+      REFERENCE: ${{ matrix.reference }}
+    steps:
+      - name: Check out frozen qualification source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact product baseline
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$I2PR_PRODUCT_PIN" HEAD
+          git diff --name-only "$I2PR_PRODUCT_PIN" HEAD > "$RUNNER_TEMP/ntcp2-pq-changed-paths.txt"
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/pqc-stock-reference-lanes.yml|scripts/interop/run-contained-stock-pq.sh|scripts/interop/controlled-stock-pq-loopback.py|plans/registry.md|plans/subsystems/ntcp2-transport-roadmap.md|docs/architecture/tooling.md|plans/implementation/ntcp2-transport/636-contained-stock-reference-lanes.md) ;;
+              *) echo "product pin drift: $path" >&2; exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/ntcp2-pq-changed-paths.txt"
+          echo "product-baseline=$I2PR_PRODUCT_PIN"
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.95.0
+      - name: Install signed runner build dependencies
+        # As in the repository's independent stock build lanes: sudo only
+        # installs authenticated distribution packages on the ephemeral runner.
+        # All reference builds and fixtures then run as the runner user, with
+        # no external network route during reference execution.
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-all-dev libssl-dev zlib1g-dev perl \
+            default-jdk-headless ant gettext iproute2 util-linux
+          dpkg-query -W build-essential libboost-all-dev libssl-dev zlib1g-dev perl \
+            default-jdk-headless ant gettext iproute2 util-linux
+          python3 scripts/interop/controlled-stock-pq-loopback.py --self-test
+      - name: Preflight native namespace capability before any reference execution
+        run: timeout --kill-after=10s 30s bash scripts/interop/run-contained-stock-pq.sh true
+      - name: Build exact I2PR tools and cache Cargo dependencies
+        run: cargo build --locked -p i2pr-daemon -p i2pr-interop
+      - name: Fetch exact official stock tag
+        run: |
+          set -euo pipefail
+          fetch_tag() {
+            local repo="$1" tag="$2" tag_object="$3" pin="$4" target="$5"
+            mkdir -p "$target"
+            git -C "$target" init -q
+            git -C "$target" remote add origin "$repo"
+            git -C "$target" fetch --depth 1 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+            test "$(git -C "$target" cat-file -t "refs/tags/$tag")" = tag
+            test "$(git -C "$target" rev-parse "refs/tags/$tag")" = "$tag_object"
+            test "$(git -C "$target" rev-parse "refs/tags/$tag^{}")" = "$pin"
+            git -C "$target" checkout --detach "$pin"
+            test "$(git -C "$target" rev-parse HEAD)" = "$pin"
+            test -z "$(git -C "$target" status --porcelain --untracked-files=no)"
+            echo "official-tag=$repo $tag object=$tag_object commit=$pin"
+          }
+          if [[ "$REFERENCE" == i2pd ]]; then
+            fetch_tag https://github.com/PurpleI2P/i2pd.git 2.61.0 \
+              4fef5596f366be4b174a4d090d118e7679707a38 "$I2PD_PIN" target/interop/cache/ssu2/i2pd-source
+            fetch_tag https://github.com/openssl/openssl.git openssl-3.5.10 \
+              777d7e2866af4d21e9b1080c696ba5422b953d4f "$OPENSSL_PIN" "$RUNNER_TEMP/openssl-source"
+          else
+            fetch_tag https://github.com/i2p/i2p.i2p.git i2p-2.13.0 \
+              3dce17b4ff55f8d7674d25eb3c742b9c84e2581e "$JAVA_PIN" \
+              "target/interop/m6-java-sources/i2p.i2p-$JAVA_PIN"
+          fi
+      - name: Build exact OpenSSL 3.5.10 for i2pd PQ capability
+        if: matrix.reference == 'i2pd'
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/openssl-prefix"
+          cd "$RUNNER_TEMP/openssl-source"
+          ./Configure linux-x86_64 "--prefix=$prefix" "--openssldir=$prefix/ssl" --libdir=lib no-tests
+          make -j2
+          make install_sw
+          test -z "$(git status --porcelain --untracked-files=no)"
+          LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/openssl" version
+          LD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/openssl" version | grep -F 'OpenSSL 3.5.10 '
+          echo "I2PR_OPENSSL_PREFIX=$prefix" >> "$GITHUB_ENV"
+      - name: Build unmodified stock within verified loopback confinement
+        run: |
+          set -euo pipefail
+          if [[ "$REFERENCE" == i2pd ]]; then
+            export PATH="$I2PR_OPENSSL_PREFIX/bin:$PATH"
+            export CPLUS_INCLUDE_PATH="$I2PR_OPENSSL_PREFIX/include"
+            export LIBRARY_PATH="$I2PR_OPENSSL_PREFIX/lib"
+            export LD_LIBRARY_PATH="$I2PR_OPENSSL_PREFIX/lib"
+            export I2PR_I2PD_SRC="$PWD/target/interop/cache/ssu2/i2pd-source"
+            # The retained script performs the version probe; even that
+            # reference invocation is protected by the same confinement.
+            timeout --kill-after=10s 1200s bash scripts/interop/run-contained-stock-pq.sh \
+              bash scripts/interop/fetch-ssu2-reference.sh --rebuild
+            binary="target/interop/cache/ssu2/i2pd/$I2PD_PIN/bin/i2pd"
+            ldd "$binary" | grep -F "$I2PR_OPENSSL_PREFIX/lib/libcrypto.so.3"
+            sha256sum "$binary"
+            test -z "$(git -C "$I2PR_I2PD_SRC" status --porcelain --untracked-files=no)"
+          else
+            source="$PWD/target/interop/m6-java-sources/i2p.i2p-$JAVA_PIN"
+            cache="$PWD/target/interop/cache/m6-java/$JAVA_PIN"
+            # The upstream preppkg target uses the exact tracked bundled
+            # gettext/getopt source, so no Maven or installer download is
+            # needed. Only the existing stock jars are used by the harness.
+            timeout --kill-after=10s 1200s bash scripts/interop/run-contained-stock-pq.sh \
+              bash -euc 'cd "$1"; ant -DnoExe=true -Dwith-gettext-base=false -Dwith-libgetopt-java=false updater preppkg' _ "$source"
+            test -z "$(git -C "$source" status --porcelain --untracked-files=no)"
+            mkdir -p "$cache"
+            cp -a "$source/pkg-temp/." "$cache/"
+            test -f "$cache/lib/router.jar"
+            sha256sum "$cache/lib/router.jar" "$cache/lib/i2p.jar"
+            java -version
+            ant -version
+          fi
+      - name: Controlled stock classical and hybrid product gates
+        run: |
+          set -euo pipefail
+          export CARGO_NET_OFFLINE=true
+          if [[ "$REFERENCE" == i2pd ]]; then
+            export LD_LIBRARY_PATH="$I2PR_OPENSSL_PREFIX/lib"
+          fi
+          failed=0
+          for profile in classical hybrid; do
+            echo "controlled-reference=$REFERENCE profile=$profile"
+            # Each invocation verifies its own fresh loopback-only namespace
+            # before starting any reference or I2PR process.
+            if [[ "$REFERENCE" == i2pd ]]; then
+              command=(python3 tests/integration/ntcp2/plan468_private_netdb.py --key-agreement "$profile")
+            else
+              command=(python3 tests/integration/ntcp2/plan470_java_ntcp2.py "$profile")
+            fi
+            if timeout --kill-after=10s 1200s bash scripts/interop/run-contained-stock-pq.sh "${command[@]}"; then
+              echo "controlled-reference-result=$REFERENCE/$profile:passed"
+            else
+              status=$?
+              echo "controlled-reference-result=$REFERENCE/$profile:failed-exit-$status"
+              failed=1
+            fi
+          done
+          exit "$failed"
