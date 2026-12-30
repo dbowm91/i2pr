@@ -387,7 +387,7 @@ ADR 0049. Plan 583 passed: a public peer that also publishes SSU2 was handed the
 
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
-| **646** | **active: prefer transport-admitted floodfills** | [transport-eligible fallback](implementation/network-participation/646-transport-eligible-peer-pool-fallback.md) | Explicit operator selection supersedes Plan 570's pre-admission fallback rule only; bounded signed local candidate tests passed; [646-status](closure/network-participation/646-status.md); inherited manifest/lock gate separate, ordinary CI pending; no live claim |
+| **646** | **active: prefer transport-admitted floodfills** | [transport-eligible fallback](implementation/network-participation/646-transport-eligible-peer-pool-fallback.md) | Explicit operator selection supersedes Plan 570's pre-admission fallback rule only; bounded signed local candidate tests passed; [646-status](diagnostics/2026-12-29-plan646-transport-eligible-fallback-status.md); inherited manifest/lock gate separate, ordinary CI pending; no live claim |
 
 ## Hybrid PQ interop — registered 2026-12-12
 
