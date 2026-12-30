@@ -84,6 +84,8 @@ pub(crate) struct AppGatewaySession {
     i2cp_config: I2cpConfig,
     addressbook: SharedAddressBook,
     sam: Mutex<Option<Arc<SamServiceState>>>,
+    #[cfg(test)]
+    contained_datagram_echo: Option<crate::sam::ContainedDatagramEcho>,
     i2cp: Mutex<Option<Arc<I2cpServiceState>>>,
     connections: Arc<Semaphore>,
     children: ChildScope,
@@ -115,6 +117,8 @@ impl AppGatewaySession {
             i2cp_config,
             addressbook: composition.addressbook,
             sam: Mutex::new(None),
+            #[cfg(test)]
+            contained_datagram_echo: None,
             i2cp: Mutex::new(None),
             connections: Arc::new(Semaphore::new(limits.max_connections)),
             children: composition.children,
@@ -328,13 +332,14 @@ impl AppGatewaySession {
         if let Some(state) = slot.as_ref() {
             return Ok(Arc::clone(state));
         }
-        let state = Arc::new(
-            SamServiceState::new_with_max_supported_version(
-                self.sam_config.clone(),
-                self.sam_max_version,
-            )
-            .map_err(map_sam_error)?,
-        );
+        let state = SamServiceState::new_with_max_supported_version(
+            self.sam_config.clone(),
+            self.sam_max_version,
+        )
+        .map_err(map_sam_error)?;
+        #[cfg(test)]
+        let state = state.with_contained_datagram_echo(self.contained_datagram_echo.clone());
+        let state = Arc::new(state);
         state.set_addressbook_handle(self.addressbook.clone());
         *slot = Some(Arc::clone(&state));
         Ok(state)
@@ -360,13 +365,12 @@ impl AppGatewaySession {
     }
 
     #[cfg(test)]
-    pub(crate) async fn qualify_private_datagram_echo(&self) -> [usize; 5] {
-        if self.authorize(AppService::SamDatagram).is_err() {
-            return [0; 5];
-        }
-        let slot = self.sam.lock().await;
-        slot.as_ref()
-            .map_or([0; 5], |state| state.qualify_private_datagram_echo())
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: Option<crate::sam::ContainedDatagramEcho>,
+    ) -> Self {
+        self.contained_datagram_echo = echo;
+        self
     }
 
     #[cfg(test)]

@@ -810,7 +810,10 @@ mod tests {
             OwnedFd::from(to_manager_write),
         )
         .expect("daemon transport");
-        let bridge = Arc::new(AppManagerBridge::new(composition()));
+        let echo_counts = Arc::new(std::sync::Mutex::new([0; 2]));
+        let bridge = Arc::new(
+            AppManagerBridge::new(composition()).with_contained_datagram_echo(echo_counts.clone()),
+        );
         let (ready_tx, ready_rx) = oneshot::channel();
         let driver = {
             let bridge = Arc::clone(&bridge);
@@ -823,21 +826,8 @@ mod tests {
             Ok(Err(_)) => (false, Some("bridge ended before announcing".to_owned())),
             Err(_) => (false, Some("manager handshake timed out".to_owned())),
         };
-        let mut wait = Box::pin(wait_for_managed_transcripts(root, app_ids, already_seen));
-        let mut echo_counts = [0; 5];
-        let (transcripts, transcript_paths) = loop {
-            tokio::select! {
-                result = &mut wait => break result,
-                _ = tokio::time::sleep(Duration::from_millis(1)) => {
-                    for (total, observed) in echo_counts
-                        .iter_mut()
-                        .zip(bridge.qualify_private_datagram_echo().await)
-                    {
-                        *total += observed;
-                    }
-                }
-            }
-        };
+        let (transcripts, transcript_paths) =
+            wait_for_managed_transcripts(root, app_ids, already_seen).await;
         let (sessions, streams) = bridge.counts().await;
 
         // Closing the bridge closes its owned transport; appd then observes
@@ -871,15 +861,14 @@ mod tests {
             streams,
             bridge_error: handshake_error,
         };
-        eprintln!(
-            "contained echo: authorized-state, primary, all-children, drained, injected={echo_counts:?}"
-        );
+        let echo_counts = *echo_counts.lock().unwrap();
+        eprintln!("contained owner drain and injection={echo_counts:?}");
         outcome.assert_succeeded("persistent catalog datagram exchange");
         assert_eq!(
-            echo_counts[3], 4,
+            echo_counts[0], 4,
             "two independent signed apps each exchange two contained datagrams"
         );
-        assert_eq!(echo_counts[4], 4, "all drained datagrams injected");
+        assert_eq!(echo_counts[1], 4, "all drained datagrams injected");
         (outcome, transcript_paths)
     }
 

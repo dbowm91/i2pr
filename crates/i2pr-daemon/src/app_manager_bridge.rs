@@ -159,6 +159,8 @@ pub(crate) struct AppManagerBridge {
     next_session: AtomicU64,
     next_stream: AtomicU64,
     next_local_service: AtomicU64,
+    #[cfg(test)]
+    contained_datagram_echo: Option<crate::sam::ContainedDatagramEcho>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
@@ -183,6 +185,8 @@ impl AppManagerBridge {
             next_session: AtomicU64::new(1),
             next_stream: AtomicU64::new(1),
             next_local_service: AtomicU64::new(1),
+            #[cfg(test)]
+            contained_datagram_echo: None,
         }
     }
 
@@ -594,22 +598,26 @@ impl AppManagerBridge {
 
         // One manager session maps to exactly one gateway session bound to one
         // app instance. No backend state is allocated here.
+        let gateway = AppGatewaySession::new(
+            AppGatewayAuthorization::from_trusted_composition(principal, effective),
+            limits,
+            AppGatewayComposition {
+                sam: self.composition.sam.clone(),
+                sam_max_version: i2pr_api::sam::version::MAX_SUPPORTED_VERSION,
+                i2cp: self.composition.i2cp.clone(),
+                addressbook: self.composition.addressbook.clone(),
+                children: ChildScope::child_of(
+                    &self.composition.cancellation,
+                    ChildFailurePolicy::CollectResult,
+                ),
+                cancellation: self.composition.cancellation.child_token(),
+            },
+        );
+
+        #[cfg(test)]
+        let gateway = gateway.with_contained_datagram_echo(self.contained_datagram_echo.clone());
         let state = SessionState {
-            gateway: AppGatewaySession::new(
-                AppGatewayAuthorization::from_trusted_composition(principal, effective),
-                limits,
-                AppGatewayComposition {
-                    sam: self.composition.sam.clone(),
-                    sam_max_version: i2pr_api::sam::version::MAX_SUPPORTED_VERSION,
-                    i2cp: self.composition.i2cp.clone(),
-                    addressbook: self.composition.addressbook.clone(),
-                    children: ChildScope::child_of(
-                        &self.composition.cancellation,
-                        ChildFailurePolicy::CollectResult,
-                    ),
-                    cancellation: self.composition.cancellation.child_token(),
-                },
-            ),
+            gateway,
             streams: ServiceStreamLedger::default(),
             connections: BTreeMap::new(),
             inbound: BTreeMap::new(),
@@ -1243,25 +1251,12 @@ impl AppManagerBridge {
     }
 
     #[cfg(test)]
-    pub(crate) async fn qualify_private_datagram_echo(&self) -> [usize; 5] {
-        let sessions = self
-            .sessions
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut counts = [0; 5];
-        for session in sessions {
-            let state = session.state.lock().await;
-            for (total, observed) in counts
-                .iter_mut()
-                .zip(state.gateway.qualify_private_datagram_echo().await)
-            {
-                *total += observed;
-            }
-        }
-        counts
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: crate::sam::ContainedDatagramEcho,
+    ) -> Self {
+        self.contained_datagram_echo = Some(echo);
+        self
     }
 
     /// Session and stream counts, for bounded-lifecycle evidence.

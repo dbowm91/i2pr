@@ -291,10 +291,15 @@ pub(crate) enum SamDestinationSignalKind {
     Established,
 }
 
+#[cfg(test)]
+pub(crate) type ContainedDatagramEcho = Arc<Mutex<[usize; 2]>>;
+
 /// The complete state the SAM service exposes to the daemon supervisor.
 #[derive(Debug)]
 pub struct SamServiceState {
     config: SamConfig,
+    #[cfg(test)]
+    contained_datagram_echo: Option<ContainedDatagramEcho>,
     /// Production SAM sessions require the router-owned network product.
     /// Local synthetic tunnel material is available only to explicit local
     /// service states used by bounded self-composition tests.
@@ -444,6 +449,8 @@ impl SamServiceState {
             outbound_notify,
             established_notify,
             destination_drivers,
+            #[cfg(test)]
+            contained_datagram_echo: None,
             delivery_counters,
             fault_profile,
             session_control_sockets,
@@ -1467,94 +1474,104 @@ impl SamServiceState {
     }
 
     #[cfg(test)]
-    pub(crate) fn qualify_private_datagram_echo(&self) -> [usize; 5] {
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: Option<ContainedDatagramEcho>,
+    ) -> Self {
+        self.contained_datagram_echo = echo;
+        self
+    }
+
+    #[cfg(test)]
+    fn qualify_private_datagram_echo(
+        &self,
+        destination_id: DestinationId,
+        request: &i2pr_client::streaming::transport::TransportSendRequest,
+    ) -> bool {
         use i2pr_client::datagram::{DatagramInboundRequest, DatagramManager, DatagramSendRequest};
-        let primary = SamSessionId::new("grant-primary").unwrap();
-        let Some(entry) = self.session_registry.get(&primary) else {
-            return [1, 0, 0, 0, 0];
+        let Some(counts) = &self.contained_datagram_echo else {
+            return false;
         };
-        let destination_id = entry.destination_id();
+        if request.destination_hash != [0xA5; 32] {
+            return false;
+        }
+        let primary = SamSessionId::new("grant-primary").unwrap();
+        let entry = self.session_registry.get(&primary).expect("fixture primary");
+        assert_eq!(entry.destination_id(), destination_id);
         for child in ["stream", "signed", "raw"] {
-            let Some(child) = self
+            let child = self
                 .session_registry
                 .get(&SamSessionId::new(child).unwrap())
-            else {
-                return [1, 1, 0, 0, 0];
-            };
+                .expect("fixture child");
             assert_eq!(child.parent_session_id(), Some(&primary));
             assert_eq!(child.destination_id(), destination_id);
             assert_eq!(child.host_port(), None);
             assert_eq!(child.host_address(), None);
         }
+        counts.lock().unwrap()[0] += 1;
         let destination_hash = *destination_id.as_hash().as_bytes();
         let destinations = self.sam_destinations.lock().unwrap();
         let bridge = destinations.get(destination_id).unwrap();
         bridge.with(|bridge| {
-            let outbound = bridge.datagrams_mut().drain_outbound();
-            let count = outbound.len();
-            let mut injected = 0;
-            for request in outbound {
-                assert_eq!(request.destination_hash, [0xA5; 32]);
-                let envelope = i2pr_proto::streaming::decode_client_payload(
-                    &request.application_payload,
-                    65_536,
-                )
+            let envelope = i2pr_proto::streaming::decode_client_payload(
+                &request.application_payload,
+                65_536,
+            )
+            .unwrap();
+            let mut receiver = DatagramManager::new();
+            receiver
+                .process_inbound_at(DatagramInboundRequest {
+                    protocol: envelope.protocol,
+                    source_port: envelope.source_port,
+                    destination_port: envelope.destination_port,
+                    payload: &envelope.payload,
+                    transport_sender: destination_hash,
+                    recipient_hash: request.destination_hash,
+                    now_ms: 1_000,
+                    now_seconds: 1,
+                })
                 .unwrap();
-                let mut receiver = DatagramManager::new();
-                receiver
-                    .process_inbound_at(DatagramInboundRequest {
+            let received = receiver
+                .pop_received_for_listener(envelope.protocol, envelope.destination_port)
+                .unwrap();
+            assert_eq!(received.sender_authenticated, envelope.protocol == 17);
+            let mut rng = i2pr_crypto::OsRng;
+            let sender = DestinationIdentity::generate(&mut rng).unwrap();
+            let mut sender_manager = DatagramManager::new();
+            let reply = sender_manager
+                .send(
+                    &sender,
+                    &DatagramSendRequest {
+                        destination_hash,
+                        source_port: envelope.destination_port,
+                        destination_port: envelope.source_port,
                         protocol: envelope.protocol,
-                        source_port: envelope.source_port,
-                        destination_port: envelope.destination_port,
-                        payload: &envelope.payload,
-                        transport_sender: destination_hash,
-                        recipient_hash: request.destination_hash,
-                        now_ms: 1_000,
-                        now_seconds: 1,
-                    })
-                    .unwrap();
-                let received = receiver
-                    .pop_received_for_listener(envelope.protocol, envelope.destination_port)
-                    .unwrap();
-                assert_eq!(received.sender_authenticated, envelope.protocol == 17);
-                let mut rng = i2pr_crypto::OsRng;
-                let sender = DestinationIdentity::generate(&mut rng).unwrap();
-                let mut sender_manager = DatagramManager::new();
-                let reply = sender_manager
-                    .send(
-                        &sender,
-                        &DatagramSendRequest {
-                            destination_hash,
-                            source_port: envelope.destination_port,
-                            destination_port: envelope.source_port,
-                            protocol: envelope.protocol,
-                            options: None,
-                            payload: received.payload,
-                        },
-                    )
-                    .unwrap();
-                let incoming = i2pr_proto::streaming::decode_client_payload(
-                    &reply.application_payload,
-                    65_536,
+                        options: None,
+                        payload: received.payload,
+                    },
                 )
                 .unwrap();
-                bridge
-                    .datagrams_mut()
-                    .process_inbound_at(DatagramInboundRequest {
-                        protocol: incoming.protocol,
-                        source_port: incoming.source_port,
-                        destination_port: incoming.destination_port,
-                        payload: &incoming.payload,
-                        transport_sender: *sender.id().as_hash().as_bytes(),
-                        recipient_hash: destination_hash,
-                        now_ms: 2_000,
-                        now_seconds: 2,
-                    })
-                    .unwrap();
-                injected += 1;
-            }
-            [1, 1, 1, count, injected]
-        })
+            let incoming = i2pr_proto::streaming::decode_client_payload(
+                &reply.application_payload,
+                65_536,
+            )
+            .unwrap();
+            bridge
+                .datagrams_mut()
+                .process_inbound_at(DatagramInboundRequest {
+                    protocol: incoming.protocol,
+                    source_port: incoming.source_port,
+                    destination_port: incoming.destination_port,
+                    payload: &incoming.payload,
+                    transport_sender: *sender.id().as_hash().as_bytes(),
+                    recipient_hash: destination_hash,
+                    now_ms: 2_000,
+                    now_seconds: 2,
+                })
+                .unwrap();
+        });
+        counts.lock().unwrap()[1] += 1;
+        true
     }
 
     fn handle_udp_bridge_packet(&self, bytes: &[u8], peer: SocketAddr) -> Result<(), &'static str> {
