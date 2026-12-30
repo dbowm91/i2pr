@@ -1226,24 +1226,24 @@ impl ServiceTunnelSpec {
         }
         let id = self.id.as_str().to_owned();
         #[cfg(feature = "embedded-eepsites")]
-        if matches!(self.target, Some(ServerTarget::EmbeddedStatic(_)))
+        let has_embedded_target = matches!(self.target, Some(ServerTarget::EmbeddedStatic(_)))
             || self
                 .targets
                 .iter()
-                .any(|target| matches!(target, ServerTarget::EmbeddedStatic(_)))
-        {
-            if !matches!(&self.target, Some(ServerTarget::EmbeddedStatic(root)) if valid_static_root(root))
+                .any(|target| matches!(target, ServerTarget::EmbeddedStatic(_)));
+        #[cfg(feature = "embedded-eepsites")]
+        if has_embedded_target
+            && (!matches!(&self.target, Some(ServerTarget::EmbeddedStatic(root)) if valid_static_root(root))
                 || self.kind != ServiceTunnelKind::HttpServer
                 || !self.targets.is_empty()
                 || self.multihoming
                 || self.use_ssl
-                || self.unique_local_address
-            {
-                return Err(ServiceTunnelError::ContradictoryOptions {
-                    id,
-                    reason: "embedded static target requires a single HTTP server root without TCP dial options",
-                });
-            }
+                || self.unique_local_address)
+        {
+            return Err(ServiceTunnelError::ContradictoryOptions {
+                id,
+                reason: "embedded static target requires a single HTTP server root without TCP dial options",
+            });
         }
         match self.kind {
             ServiceTunnelKind::GenericClient
