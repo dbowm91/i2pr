@@ -553,13 +553,25 @@ pub fn parse_private_datagram_child(
     if command.kind() != CommandKind::SessionAdd || command.action_target().is_some() {
         return Err(PrivateDatagramChildError::NotSessionAdd);
     }
-    let permitted = ["ID", "STYLE", "FROM_PORT", "TO_PORT", "LISTEN_PORT", "PROTOCOL", "LISTEN_PROTOCOL"];
+    let permitted = [
+        "ID",
+        "STYLE",
+        "FROM_PORT",
+        "TO_PORT",
+        "LISTEN_PORT",
+        "PROTOCOL",
+        "LISTEN_PROTOCOL",
+    ];
     if command.options().len() > permitted.len() {
         return Err(PrivateDatagramChildError::InvalidOption);
     }
     for (index, option) in command.options().iter().enumerate() {
-        if !permitted.iter().any(|key| key.eq_ignore_ascii_case(option.key()))
-            || command.options()[..index].iter().any(|previous| previous.key().eq_ignore_ascii_case(option.key()))
+        if !permitted
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case(option.key()))
+            || command.options()[..index]
+                .iter()
+                .any(|previous| previous.key().eq_ignore_ascii_case(option.key()))
         {
             return Err(PrivateDatagramChildError::InvalidOption);
         }
@@ -666,13 +678,14 @@ fn parse_session_add_inner(
         };
         (protocol, protocol)
     };
-    if !private_datagram && matches!(
-        style,
-        crate::sam::session_create::SessionCreateStyle::Datagram
-            | crate::sam::session_create::SessionCreateStyle::Datagram2
-            | crate::sam::session_create::SessionCreateStyle::Datagram3
-            | crate::sam::session_create::SessionCreateStyle::Raw
-    ) != port.is_some()
+    if !private_datagram
+        && matches!(
+            style,
+            crate::sam::session_create::SessionCreateStyle::Datagram
+                | crate::sam::session_create::SessionCreateStyle::Datagram2
+                | crate::sam::session_create::SessionCreateStyle::Datagram3
+                | crate::sam::session_create::SessionCreateStyle::Raw
+        ) != port.is_some()
     {
         return Err(SessionAddError::PortStyleMismatch);
     }
@@ -986,16 +999,32 @@ mod tests {
     }
     #[test]
     fn private_datagram_child_uses_only_i2p_ports_without_changing_host_grammar() {
-        for (style, protocol) in [("DATAGRAM", 17), ("DATAGRAM2", 19), ("DATAGRAM3", 20), ("RAW", 18)] {
-            let line = format!("SESSION ADD STYLE={style} ID=child FROM_PORT=101 TO_PORT=102 LISTEN_PORT=103");
+        for (style, protocol) in [
+            ("DATAGRAM", 17),
+            ("DATAGRAM2", 19),
+            ("DATAGRAM3", 20),
+            ("RAW", 18),
+        ] {
+            let line = format!(
+                "SESSION ADD STYLE={style} ID=child FROM_PORT=101 TO_PORT=102 LISTEN_PORT=103"
+            );
             let command = crate::sam::parser::parse_line(&line).unwrap();
             let command = command.command().unwrap();
-            assert_eq!(parse_session_add(command), Err(SessionAddError::PortStyleMismatch));
+            assert_eq!(
+                parse_session_add(command),
+                Err(SessionAddError::PortStyleMismatch)
+            );
             let child = parse_private_datagram_child(command).unwrap();
             let request = child.request();
             assert_eq!(child.child_id().as_str(), "child");
-            assert_eq!((request.from_port, request.to_port, request.listen_port), (101, 102, 103));
-            assert_eq!((request.protocol, request.listen_protocol), (protocol, protocol));
+            assert_eq!(
+                (request.from_port, request.to_port, request.listen_port),
+                (101, 102, 103)
+            );
+            assert_eq!(
+                (request.protocol, request.listen_protocol),
+                (protocol, protocol)
+            );
             assert_eq!(request.port, None);
             assert_eq!(request.host, None);
             assert!(!request.raw_header);
@@ -1003,13 +1032,22 @@ mod tests {
             let host = crate::sam::parser::parse_line(&host).unwrap();
             let host = host.command().unwrap();
             assert!(parse_session_add(host).is_ok());
-            assert_eq!(parse_private_datagram_child(host), Err(PrivateDatagramChildError::InvalidOption));
+            assert_eq!(
+                parse_private_datagram_child(host),
+                Err(PrivateDatagramChildError::InvalidOption)
+            );
         }
     }
 
     #[test]
     fn private_datagram_child_refuses_host_and_unknown_options_and_stream_style() {
-        for option in ["PORT=0", "host=localhost", "HEADER=false", "sam.udp.port=7655", "DESTINATION=TRANSIENT"] {
+        for option in [
+            "PORT=0",
+            "host=localhost",
+            "HEADER=false",
+            "sam.udp.port=7655",
+            "DESTINATION=TRANSIENT",
+        ] {
             let line = format!("SESSION ADD STYLE=RAW ID=child {option}");
             let command = crate::sam::parser::parse_line(&line).unwrap();
             assert_eq!(
@@ -1031,7 +1069,10 @@ mod tests {
             ],
             None,
         );
-        assert_eq!(parse_private_datagram_child(&command), Err(PrivateDatagramChildError::InvalidOption));
+        assert_eq!(
+            parse_private_datagram_child(&command),
+            Err(PrivateDatagramChildError::InvalidOption)
+        );
         let unknown = Command::new(
             CommandKind::SessionAdd,
             vec![
@@ -1041,7 +1082,9 @@ mod tests {
             ],
             None,
         );
-        assert_eq!(parse_private_datagram_child(&unknown), Err(PrivateDatagramChildError::InvalidOption));
+        assert_eq!(
+            parse_private_datagram_child(&unknown),
+            Err(PrivateDatagramChildError::InvalidOption)
+        );
     }
-
 }
