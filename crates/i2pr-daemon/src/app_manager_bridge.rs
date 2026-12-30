@@ -959,7 +959,12 @@ impl AppManagerBridge {
             tokio::io::duplex(i2pr_app_manager_proto::MAX_DATA_FRAME_BYTES);
         let opened = match service {
             ManagerService::Sam => guard.gateway.open_sam(Box::new(backend_side)).await,
-            ManagerService::SamDatagramControl => guard.gateway.open_sam_datagram_control(Box::new(backend_side)).await,
+            ManagerService::SamDatagramControl => {
+                guard
+                    .gateway
+                    .open_sam_datagram_control(Box::new(backend_side))
+                    .await
+            }
             ManagerService::SamDatagram => {
                 guard.gateway.open_datagram(Box::new(backend_side)).await
             }
@@ -1239,7 +1244,13 @@ impl AppManagerBridge {
 
     #[cfg(test)]
     pub(crate) async fn qualify_private_datagram_echo(&self) -> usize {
-        let sessions = self.sessions.lock().await.values().cloned().collect::<Vec<_>>();
+        let sessions = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         let mut count = 0;
         for session in sessions {
             let state = session.state.lock().await;
@@ -1749,15 +1760,26 @@ mod tests {
     async fn sam_datagram_service_is_typed_and_scoped_to_private_gateway() {
         let (_bridge, mut manager) = start_bridge().await;
         let denied = opened_session(manager.open_session(rid(20), 20, &[Capability::Sam]).await);
-        for service in [ManagerService::SamDatagram, ManagerService::SamDatagramControl] {
+        for service in [
+            ManagerService::SamDatagram,
+            ManagerService::SamDatagramControl,
+        ] {
             assert!(matches!(
-                manager.request(ManagerToDaemonMessage::OpenService {
-                    request_id: rid(21), session: denied, service,
-                }).await,
+                manager
+                    .request(ManagerToDaemonMessage::OpenService {
+                        request_id: rid(21),
+                        session: denied,
+                        service,
+                    })
+                    .await,
                 DaemonToManagerMessage::Rejected { .. }
             ));
         }
-        let session = opened_session(manager.open_session(rid(1), 1, &[Capability::Sam, Capability::SamDatagram]).await);
+        let session = opened_session(
+            manager
+                .open_session(rid(1), 1, &[Capability::Sam, Capability::SamDatagram])
+                .await,
+        );
         let stream = opened_stream(
             manager
                 .request(ManagerToDaemonMessage::OpenService {

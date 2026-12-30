@@ -129,7 +129,9 @@ impl LaunchAuthority {
             major: u16::from(PROTOCOL_MAJOR),
             minor: u16::from(i2pr_app_proto::MAX_PROTOCOL_MINOR),
         };
-        if protocol_min > protocol_max || protocol_min > host_max || protocol_max < host_min
+        if protocol_min > protocol_max
+            || protocol_min > host_max
+            || protocol_max < host_min
             || (request.capabilities.contains(&Capability::SamDatagram)
                 && (!request.capabilities.contains(&Capability::Sam)
                     || protocol_min > (VersionPair { major: 1, minor: 2 })

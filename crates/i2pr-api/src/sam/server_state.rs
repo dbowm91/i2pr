@@ -309,7 +309,9 @@ fn dispatch_with_child_profile(
             )),
         },
         CommandOutcome::Unsupported(unsupported) => handle_unsupported(&state, unsupported),
-        CommandOutcome::Recognised(command) => handle_recognised(state, command, server_max, private_datagram_children),
+        CommandOutcome::Recognised(command) => {
+            handle_recognised(state, command, server_max, private_datagram_children)
+        }
     }
 }
 
@@ -574,7 +576,11 @@ fn build_session_create_request(
     )
 }
 
-fn handle_session_add(state: ServerConnectionState, command: &Command, private_datagram_children: bool) -> DispatchOutcome {
+fn handle_session_add(
+    state: ServerConnectionState,
+    command: &Command,
+    private_datagram_children: bool,
+) -> DispatchOutcome {
     let ServerConnectionState::SessionControl {
         session_id,
         version,
@@ -603,9 +609,16 @@ fn handle_session_add(state: ServerConnectionState, command: &Command, private_d
             )),
         };
     }
-    if private_datagram_children && !command.value("STYLE").is_some_and(|style| style.eq_ignore_ascii_case("STREAM")) {
+    if private_datagram_children
+        && !command
+            .value("STYLE")
+            .is_some_and(|style| style.eq_ignore_ascii_case("STREAM"))
+    {
         return match crate::sam::command::parse_private_datagram_child(command) {
-            Ok(child) => DispatchOutcome::RequirePrivateDatagramChild { primary_id: session_id, child: Box::new(child) },
+            Ok(child) => DispatchOutcome::RequirePrivateDatagramChild {
+                primary_id: session_id,
+                child: Box::new(child),
+            },
             Err(error) => DispatchOutcome::Malformed {
                 reason: MalformedReason::InvalidQuoting,
                 reply: Reply::Session(SessionStatus::error(

@@ -1166,9 +1166,15 @@ impl Manifest {
         {
             return Err(ContractError::InvalidManifest);
         }
-        let sam_datagram = self.requested_capabilities.iter().any(|r| r.capability == Capability::SamDatagram);
+        let sam_datagram = self
+            .requested_capabilities
+            .iter()
+            .any(|r| r.capability == Capability::SamDatagram);
         if sam_datagram
-            && (!self.requested_capabilities.iter().any(|r| r.capability == Capability::Sam)
+            && (!self
+                .requested_capabilities
+                .iter()
+                .any(|r| r.capability == Capability::Sam)
                 || self.host_protocol_min > (VersionPair { major: 1, minor: 2 })
                 || self.host_protocol_max < (VersionPair { major: 1, minor: 2 }))
         {
@@ -1754,10 +1760,17 @@ mod tests {
     #[test]
     fn datagram_manifest_requires_a_sam_request_and_v12_range() {
         let mut manifest = minimal_manifest();
-        manifest.requested_capabilities = vec![RequestedCapability { capability: Capability::SamDatagram }];
+        manifest.requested_capabilities = vec![RequestedCapability {
+            capability: Capability::SamDatagram,
+        }];
         manifest.host_protocol_max = VersionPair { major: 1, minor: 2 };
         assert_eq!(manifest.validate(), Err(ContractError::InvalidManifest));
-        manifest.requested_capabilities.insert(0, RequestedCapability { capability: Capability::Sam });
+        manifest.requested_capabilities.insert(
+            0,
+            RequestedCapability {
+                capability: Capability::Sam,
+            },
+        );
         manifest.host_protocol_max = VersionPair { major: 1, minor: 1 };
         assert_eq!(manifest.validate(), Err(ContractError::InvalidManifest));
         manifest.host_protocol_max = VersionPair { major: 1, minor: 2 };

@@ -509,7 +509,9 @@ impl AppSession {
             .copied()
             .filter(|cap| match cap {
                 i2pr_app_proto::Capability::LocalService => protocol_minor >= 1,
-                i2pr_app_proto::Capability::SamDatagram => protocol_minor >= i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR,
+                i2pr_app_proto::Capability::SamDatagram => {
+                    protocol_minor >= i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR
+                }
                 _ => true,
             })
             .collect();
@@ -896,7 +898,9 @@ impl AppSession {
         service: AppService,
     ) -> Result<(), OpenFailure> {
         let datagram_mode = self.protocol_minor >= i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR
-            && self.authority.permits(i2pr_app_proto::Capability::SamDatagram)
+            && self
+                .authority
+                .permits(i2pr_app_proto::Capability::SamDatagram)
             && self.authority.permits(i2pr_app_proto::Capability::Sam);
         if service == AppService::SamDatagram && !datagram_mode {
             return Err(OpenRefusal::CapabilityDenied.into());

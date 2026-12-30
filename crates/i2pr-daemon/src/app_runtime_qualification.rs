@@ -833,7 +833,10 @@ mod tests {
                 }
             }
         };
-        assert_eq!(echoed, 4, "two independent signed apps each exchange two contained datagrams");
+        assert_eq!(
+            echoed, 4,
+            "two independent signed apps each exchange two contained datagrams"
+        );
         let (sessions, streams) = bridge.counts().await;
 
         // Closing the bridge closes its owned transport; appd then observes
@@ -1484,7 +1487,11 @@ mod tests {
             .filter_map(|row| row.get("detail").and_then(|v| v.as_u64()))
             .collect();
         assert_eq!(minors, BTreeSet::from([0, 1, 2]));
-        let received = outcome.transcript.iter().filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("datagram-received")).count();
+        let received = outcome
+            .transcript
+            .iter()
+            .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("datagram-received"))
+            .count();
         assert_eq!(received, 4);
         assert!(outcome.recorded("datagram-denied"));
     }

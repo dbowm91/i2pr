@@ -1469,7 +1469,10 @@ impl SamServiceState {
         };
         let destination_id = entry.destination_id();
         for child in ["stream", "signed", "raw"] {
-            let Some(child) = self.session_registry.get(&SamSessionId::new(child).unwrap()) else {
+            let Some(child) = self
+                .session_registry
+                .get(&SamSessionId::new(child).unwrap())
+            else {
                 return 0;
             };
             assert_eq!(child.parent_session_id(), Some(&primary));
@@ -1485,42 +1488,62 @@ impl SamServiceState {
             let count = outbound.len();
             for request in outbound {
                 assert_eq!(request.destination_hash, [0xA5; 32]);
-                let envelope = i2pr_proto::streaming::decode_client_payload(&request.application_payload, 65_536).unwrap();
+                let envelope = i2pr_proto::streaming::decode_client_payload(
+                    &request.application_payload,
+                    65_536,
+                )
+                .unwrap();
                 let mut receiver = DatagramManager::new();
-                receiver.process_inbound_at(DatagramInboundRequest {
-                    protocol: envelope.protocol,
-                    source_port: envelope.source_port,
-                    destination_port: envelope.destination_port,
-                    payload: &envelope.payload,
-                    transport_sender: destination_hash,
-                    recipient_hash: request.destination_hash,
-                    now_ms: 1_000,
-                    now_seconds: 1,
-                }).unwrap();
-                let received = receiver.pop_received_for_listener(envelope.protocol, envelope.destination_port).unwrap();
+                receiver
+                    .process_inbound_at(DatagramInboundRequest {
+                        protocol: envelope.protocol,
+                        source_port: envelope.source_port,
+                        destination_port: envelope.destination_port,
+                        payload: &envelope.payload,
+                        transport_sender: destination_hash,
+                        recipient_hash: request.destination_hash,
+                        now_ms: 1_000,
+                        now_seconds: 1,
+                    })
+                    .unwrap();
+                let received = receiver
+                    .pop_received_for_listener(envelope.protocol, envelope.destination_port)
+                    .unwrap();
                 assert_eq!(received.sender_authenticated, envelope.protocol == 17);
                 let mut rng = i2pr_crypto::OsRng;
                 let sender = DestinationIdentity::generate(&mut rng).unwrap();
                 let mut sender_manager = DatagramManager::new();
-                let reply = sender_manager.send(&sender, &DatagramSendRequest {
-                    destination_hash,
-                    source_port: envelope.destination_port,
-                    destination_port: envelope.source_port,
-                    protocol: envelope.protocol,
-                    options: None,
-                    payload: received.payload,
-                }).unwrap();
-                let incoming = i2pr_proto::streaming::decode_client_payload(&reply.application_payload, 65_536).unwrap();
-                bridge.datagrams_mut().process_inbound_at(DatagramInboundRequest {
-                    protocol: incoming.protocol,
-                    source_port: incoming.source_port,
-                    destination_port: incoming.destination_port,
-                    payload: &incoming.payload,
-                    transport_sender: *sender.id().as_hash().as_bytes(),
-                    recipient_hash: destination_hash,
-                    now_ms: 2_000,
-                    now_seconds: 2,
-                }).unwrap();
+                let reply = sender_manager
+                    .send(
+                        &sender,
+                        &DatagramSendRequest {
+                            destination_hash,
+                            source_port: envelope.destination_port,
+                            destination_port: envelope.source_port,
+                            protocol: envelope.protocol,
+                            options: None,
+                            payload: received.payload,
+                        },
+                    )
+                    .unwrap();
+                let incoming = i2pr_proto::streaming::decode_client_payload(
+                    &reply.application_payload,
+                    65_536,
+                )
+                .unwrap();
+                bridge
+                    .datagrams_mut()
+                    .process_inbound_at(DatagramInboundRequest {
+                        protocol: incoming.protocol,
+                        source_port: incoming.source_port,
+                        destination_port: incoming.destination_port,
+                        payload: &incoming.payload,
+                        transport_sender: *sender.id().as_hash().as_bytes(),
+                        recipient_hash: destination_hash,
+                        now_ms: 2_000,
+                        now_seconds: 2,
+                    })
+                    .unwrap();
             }
             count
         })
@@ -2828,7 +2851,11 @@ async fn dispatch_command(
     }
 
     let dispatch = if matches!(origin, SamConnectionOrigin::ManagedAppPrivateDatagrams) {
-        i2pr_api::sam::server_state::dispatch_with_private_datagram_children(state_conn.clone(), outcome, state.max_supported_version)
+        i2pr_api::sam::server_state::dispatch_with_private_datagram_children(
+            state_conn.clone(),
+            outcome,
+            state.max_supported_version,
+        )
     } else {
         dispatch_command_state(state_conn.clone(), outcome, state.max_supported_version)
     };
@@ -2942,13 +2969,20 @@ async fn dispatch_command(
             })
         }
         DispatchOutcome::RequirePrivateDatagramChild { primary_id, child } => {
-            let result = state.session_registry.add_private_datagram_subsession(&primary_id, &child);
+            let result = state
+                .session_registry
+                .add_private_datagram_subsession(&primary_id, &child);
             let reply = match result {
                 Ok(_) => Reply::Session(SessionStatus::ok_id(child.child_id().as_str())),
-                Err(error) => Reply::Session(SessionStatus::error(ReplyResult::I2pError, Some(error.to_string()))),
+                Err(error) => Reply::Session(SessionStatus::error(
+                    ReplyResult::I2pError,
+                    Some(error.to_string()),
+                )),
             };
             write_reply(stream, &reply).await?;
-            Ok(ConnectionDisposition::Continue { next_state: state_conn })
+            Ok(ConnectionDisposition::Continue {
+                next_state: state_conn,
+            })
         }
         DispatchOutcome::RequireSessionRemove {
             primary_id,

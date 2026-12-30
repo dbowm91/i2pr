@@ -139,7 +139,9 @@ mod tokio_session {
             else {
                 return Err(SdkError::Protocol);
             };
-            if minor < i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR && capabilities.contains(&Capability::SamDatagram) {
+            if minor < i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR
+                && capabilities.contains(&Capability::SamDatagram)
+            {
                 return Err(SdkError::Protocol);
             }
             session.capabilities = capabilities.into_iter().collect();

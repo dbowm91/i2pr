@@ -140,7 +140,12 @@ impl AppGatewaySession {
             .effective_capabilities
             .as_slice()
             .contains(&required)
-            && (service != AppService::SamDatagram || self.authorization.effective_capabilities.as_slice().contains(&Capability::Sam))
+            && (service != AppService::SamDatagram
+                || self
+                    .authorization
+                    .effective_capabilities
+                    .as_slice()
+                    .contains(&Capability::Sam))
         {
             Ok(())
         } else {
@@ -360,7 +365,8 @@ impl AppGatewaySession {
             return 0;
         }
         let slot = self.sam.lock().await;
-        slot.as_ref().map_or(0, |state| state.qualify_private_datagram_echo())
+        slot.as_ref()
+            .map_or(0, |state| state.qualify_private_datagram_echo())
     }
 
     #[cfg(test)]

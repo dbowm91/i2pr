@@ -288,12 +288,17 @@ impl AppStateStore {
             !requested.contains(cap)
                 || !matches!(
                     cap,
-                    Capability::Sam | Capability::I2cp | Capability::LocalService | Capability::SamDatagram
+                    Capability::Sam
+                        | Capability::I2cp
+                        | Capability::LocalService
+                        | Capability::SamDatagram
                 )
         }) {
             return Err(StateError::CapabilityNotRequested);
         }
-        if app.granted_capabilities.contains(&Capability::SamDatagram) && !app.granted_capabilities.contains(&Capability::Sam) {
+        if app.granted_capabilities.contains(&Capability::SamDatagram)
+            && !app.granted_capabilities.contains(&Capability::Sam)
+        {
             return Err(StateError::CapabilityNotRequested);
         }
         let request = |name: &str| {
@@ -398,11 +403,15 @@ pub fn validate_state(state: &PolicyState) -> Result<(), StateError> {
         }
         prior_key = Some(key);
         if app.granted_capabilities.windows(2).any(|w| w[0] >= w[1])
-            || (app.granted_capabilities.contains(&Capability::SamDatagram) && !app.granted_capabilities.contains(&Capability::Sam))
+            || (app.granted_capabilities.contains(&Capability::SamDatagram)
+                && !app.granted_capabilities.contains(&Capability::Sam))
             || app.granted_capabilities.iter().any(|c| {
                 !matches!(
                     c,
-                    Capability::Sam | Capability::I2cp | Capability::LocalService | Capability::SamDatagram
+                    Capability::Sam
+                        | Capability::I2cp
+                        | Capability::LocalService
+                        | Capability::SamDatagram
                 )
             })
         {
