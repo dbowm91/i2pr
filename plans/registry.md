@@ -420,6 +420,8 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 | --- | --- | --- | --- |
 | **644** | **active: inbound bandwidth timer progress** | [inbound bandwidth timer progress](implementation/ssu2/644-inbound-bandwidth-timer-progress.md) | Existing SSU2 runtime and bandwidth governor; real local UDP retransmission/expiry and authenticated recovery passed; [644-status](diagnostics/2026-12-29-plan644-local-evidence.md); ordinary CI pending |
 
+| **649** | **active: managed SDK ordered events** | [ordered bounded application channel dispatch](implementation/managed-native-app-runtime/649-sdk-ordered-events.md) | Plans 408–409; one caller-owned event pump, resumable frame reads, fail-closed cancellation and private apphost fixture; exact CI pending. |
+
 ## Active subsystem roadmaps
 
 - **Code quality**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 are closed. The program is complete: source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and the post-audit correction pass. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.
