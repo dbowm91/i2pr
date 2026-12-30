@@ -15,9 +15,10 @@ mod tokio_session {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use i2pr_app_proto::{
-        AppId, AppRequestOutcome, AppService, AppToHostMessage, Capability, Frame, FrameKind,
-        Handshake, HostToAppMessage, MAX_FRAME_PAYLOAD_BYTES, MAX_STREAMS, PROTOCOL_MAJOR,
-        PROTOCOL_MINOR, RequestId, Role, decode_host_to_app_control, encode_app_to_host_control,
+        AppId, AppRequestOutcome, AppService, AppToHostMessage, Capability, FRAME_HEADER_BYTES,
+        Frame, FrameKind, Handshake, HostToAppMessage, MAX_FRAME_PAYLOAD_BYTES, MAX_STREAMS,
+        PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestId, Role, decode_host_to_app_control,
+        encode_app_to_host_control,
     };
     use thiserror::Error;
     use tokio_app::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -44,6 +45,12 @@ mod tokio_session {
         CapabilityDenied,
     }
 
+    /// One decoded host event in channel order.
+    pub enum AppEvent {
+        Control(HostToAppMessage),
+        Data(Frame),
+    }
+
     /// Owns the application side of the inherited byte channel. Callers own
     /// runtime, cancellation, task scheduling, and any host-specific pipes.
     pub struct AppSession<R, W> {
@@ -51,8 +58,11 @@ mod tokio_session {
         writer: W,
         next_stream: u32,
         streams: BTreeSet<u32>,
-        pending_controls: VecDeque<HostToAppMessage>,
-        pending_data: VecDeque<Frame>,
+        pending_events: VecDeque<AppEvent>,
+        pending_read: Vec<u8>,
+        pending_read_offset: usize,
+        failed: bool,
+        operation_in_progress: bool,
         capabilities: BTreeSet<Capability>,
         pending_write: Option<Vec<u8>>,
         pending_write_offset: usize,
@@ -93,8 +103,11 @@ mod tokio_session {
                 writer,
                 next_stream: 1,
                 streams: BTreeSet::new(),
-                pending_controls: VecDeque::new(),
-                pending_data: VecDeque::new(),
+                pending_events: VecDeque::new(),
+                pending_read: vec![0; FRAME_HEADER_BYTES],
+                pending_read_offset: 0,
+                failed: false,
+                operation_in_progress: false,
                 capabilities: BTreeSet::new(),
                 pending_write: None,
                 pending_write_offset: 0,
@@ -121,6 +134,7 @@ mod tokio_session {
         }
 
         pub async fn open(&mut self, service: AppService) -> Result<u32, SdkError> {
+            self.ensure_ready()?;
             let required = match service {
                 AppService::Sam => Capability::Sam,
                 AppService::I2cp => Capability::I2cp,
@@ -138,19 +152,22 @@ mod tokio_session {
                 .checked_add(1)
                 .ok_or(SdkError::StreamLimit)?;
             let request_id = request_id()?;
+            self.operation_in_progress = true;
             self.write_control(&AppToHostMessage::Open {
                 request_id,
                 stream_id,
                 service,
             })
             .await?;
-            if !matches!(
-                self.wait_reply(request_id).await?,
-                AppRequestOutcome::Succeeded
-            ) {
+            let outcome = self.wait_reply(request_id).await?;
+            if !matches!(outcome, AppRequestOutcome::Succeeded) {
+                self.operation_in_progress = false;
                 return Err(SdkError::Refused);
             }
-            self.streams.insert(stream_id);
+            if self.streams.len() >= MAX_STREAMS || !self.streams.insert(stream_id) {
+                return Err(SdkError::StreamLimit);
+            }
+            self.operation_in_progress = false;
             Ok(stream_id)
         }
 
@@ -159,10 +176,12 @@ mod tokio_session {
             service_name: String,
             preferred_port: Option<u16>,
         ) -> Result<(u32, u16), SdkError> {
+            self.ensure_ready()?;
             if !self.capabilities.contains(&Capability::LocalService) {
                 return Err(SdkError::CapabilityDenied);
             }
             let request_id = request_id()?;
+            self.operation_in_progress = true;
             self.write_control(&AppToHostMessage::PublishLocalService {
                 request_id,
                 service_name,
@@ -175,21 +194,29 @@ mod tokio_session {
                         request_id: response,
                         service_id,
                         port,
-                    } if response == request_id => return Ok((service_id, port)),
+                    } if response == request_id => {
+                        self.operation_in_progress = false;
+                        return Ok((service_id, port));
+                    }
                     HostToAppMessage::Reply {
                         request_id: response,
                         outcome: AppRequestOutcome::Failed(_),
-                    } if response == request_id => return Err(SdkError::Refused),
+                    } if response == request_id => {
+                        self.operation_in_progress = false;
+                        return Err(SdkError::Refused);
+                    }
                     other => self.queue_control(other)?,
                 }
             }
         }
 
         pub async fn unpublish_local_service(&mut self, service_id: u32) -> Result<(), SdkError> {
+            self.ensure_ready()?;
             if !self.capabilities.contains(&Capability::LocalService) {
                 return Err(SdkError::CapabilityDenied);
             }
             let request_id = request_id()?;
+            self.operation_in_progress = true;
             self.write_control(&AppToHostMessage::UnpublishLocalService {
                 request_id,
                 service_id,
@@ -200,17 +227,29 @@ mod tokio_session {
                     HostToAppMessage::LocalServiceUnpublished {
                         request_id: response,
                         ..
-                    } if response == request_id => return Ok(()),
+                    } if response == request_id => {
+                        self.operation_in_progress = false;
+                        return Ok(());
+                    }
                     HostToAppMessage::Reply {
                         request_id: response,
                         outcome: AppRequestOutcome::Failed(_),
-                    } if response == request_id => return Err(SdkError::Refused),
+                    } if response == request_id => {
+                        self.operation_in_progress = false;
+                        return Err(SdkError::Refused);
+                    }
                     other => self.queue_control(other)?,
                 }
             }
         }
 
+        /// Cancelling after a write begins leaves one pending frame, which
+        /// the next operation drains exactly once. Do not retry the same send.
         pub async fn send(&mut self, stream_id: u32, bytes: &[u8]) -> Result<(), SdkError> {
+            self.ensure_ready()?;
+            if bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
+                return Err(SdkError::FrameLimit);
+            }
             if !self.streams.contains(&stream_id) {
                 return Err(SdkError::Closed);
             }
@@ -225,30 +264,51 @@ mod tokio_session {
             Ok(())
         }
 
-        pub async fn receive(&mut self) -> Result<Frame, SdkError> {
+        /// Returns the oldest queued event, then reads one new wire frame.
+        /// Prefer this over separate data/control reads when dispatching
+        /// multiple streams. Cancelling a pending read preserves partial bytes.
+        pub async fn next_event(&mut self) -> Result<AppEvent, SdkError> {
+            self.ensure_ready()?;
             self.finish_pending_output().await?;
-            while let Some(frame) = self.pending_data.pop_front() {
-                if self.streams.contains(&frame.stream_id) {
+            if let Some(event) = self.pending_events.pop_front() {
+                return Ok(event);
+            }
+            self.read_event().await
+        }
+
+        /// Legacy data-only read. Controls remain queued for the caller.
+        pub async fn receive(&mut self) -> Result<Frame, SdkError> {
+            self.ensure_ready()?;
+            self.finish_pending_output().await?;
+            while let Some(index) = self
+                .pending_events
+                .iter()
+                .position(|e| matches!(e, AppEvent::Data(_)))
+            {
+                if let Some(AppEvent::Data(frame)) = self.pending_events.remove(index)
+                    && self.streams.contains(&frame.stream_id)
+                {
                     return Ok(frame);
                 }
             }
             loop {
-                let frame = read_frame(&mut self.reader).await?;
-                match frame.kind {
-                    FrameKind::Data if self.streams.contains(&frame.stream_id) => return Ok(frame),
-                    FrameKind::Data => return Err(SdkError::Protocol),
-                    FrameKind::Control => {
-                        let message = decode_host_to_app_control(&frame.payload)
-                            .map_err(|_| SdkError::Protocol)?;
-                        self.queue_control(message)?;
-                    }
+                match self.read_event().await? {
+                    AppEvent::Data(frame) => return Ok(frame),
+                    other => self.queue_event(other)?,
                 }
             }
         }
 
+        /// Legacy control-only read. Data remains queued for the caller.
         pub async fn recv_control(&mut self) -> Result<HostToAppMessage, SdkError> {
+            self.ensure_ready()?;
             self.finish_pending_output().await?;
-            if let Some(message) = self.pending_controls.pop_front() {
+            if let Some(index) = self
+                .pending_events
+                .iter()
+                .position(|e| matches!(e, AppEvent::Control(_)))
+                && let Some(AppEvent::Control(message)) = self.pending_events.remove(index)
+            {
                 return Ok(message);
             }
             self.next_control().await
@@ -256,22 +316,47 @@ mod tokio_session {
 
         async fn next_control(&mut self) -> Result<HostToAppMessage, SdkError> {
             loop {
-                let frame = read_frame(&mut self.reader).await?;
-                match frame.kind {
-                    FrameKind::Control => {
-                        let message = decode_host_to_app_control(&frame.payload)
-                            .map_err(|_| SdkError::Protocol)?;
-                        self.apply_stream_event(&message)?;
-                        return Ok(message);
-                    }
-                    FrameKind::Data if self.streams.contains(&frame.stream_id) => {
-                        if self.pending_data.len() >= MAX_PENDING_FRAMES {
-                            return Err(SdkError::StreamLimit);
-                        }
-                        self.pending_data.push_back(frame);
-                    }
-                    FrameKind::Data => return Err(SdkError::Protocol),
+                match self.read_event().await? {
+                    AppEvent::Control(message) => return Ok(message),
+                    other => self.queue_event(other)?,
                 }
+            }
+        }
+
+        async fn read_event(&mut self) -> Result<AppEvent, SdkError> {
+            let result = self.read_event_inner().await;
+            if result.is_err() {
+                self.failed = true;
+            }
+            result
+        }
+
+        async fn read_event_inner(&mut self) -> Result<AppEvent, SdkError> {
+            let frame = read_frame(
+                &mut self.reader,
+                &mut self.pending_read,
+                &mut self.pending_read_offset,
+            )
+            .await?;
+            match frame.kind {
+                FrameKind::Data if self.streams.contains(&frame.stream_id) => {
+                    Ok(AppEvent::Data(frame))
+                }
+                FrameKind::Data => Err(SdkError::Protocol),
+                FrameKind::Control => {
+                    let message = decode_host_to_app_control(&frame.payload)
+                        .map_err(|_| SdkError::Protocol)?;
+                    self.apply_stream_event(&message)?;
+                    Ok(AppEvent::Control(message))
+                }
+            }
+        }
+
+        fn ensure_ready(&self) -> Result<(), SdkError> {
+            if self.failed || self.operation_in_progress {
+                Err(SdkError::Closed)
+            } else {
+                Ok(())
             }
         }
 
@@ -297,18 +382,38 @@ mod tokio_session {
         }
 
         fn queue_control(&mut self, message: HostToAppMessage) -> Result<(), SdkError> {
-            if self.pending_controls.len() >= MAX_PENDING_CONTROLS {
+            self.queue_event(AppEvent::Control(message))
+        }
+
+        fn queue_event(&mut self, event: AppEvent) -> Result<(), SdkError> {
+            let control = matches!(&event, AppEvent::Control(_));
+            let count = self
+                .pending_events
+                .iter()
+                .filter(|e| control == matches!(e, AppEvent::Control(_)))
+                .count();
+            let limit = if control {
+                MAX_PENDING_CONTROLS
+            } else {
+                MAX_PENDING_FRAMES
+            };
+            if count >= limit {
+                self.failed = true;
                 return Err(SdkError::StreamLimit);
             }
-            self.apply_stream_event(&message)?;
-            self.pending_controls.push_back(message);
+            self.pending_events.push_back(event);
             Ok(())
         }
 
         fn apply_stream_event(&mut self, message: &HostToAppMessage) -> Result<(), SdkError> {
             match message {
                 HostToAppMessage::LocalServiceIncoming { stream_id, .. } => {
-                    if !self.streams.contains(stream_id) && self.streams.len() >= MAX_STREAMS {
+                    if !self.capabilities.contains(&Capability::LocalService)
+                        || self.streams.contains(stream_id)
+                    {
+                        return Err(SdkError::Protocol);
+                    }
+                    if self.streams.len() >= MAX_STREAMS {
                         return Err(SdkError::StreamLimit);
                     }
                     self.streams.insert(*stream_id);
@@ -323,12 +428,15 @@ mod tokio_session {
         }
 
         pub async fn close_stream(&mut self, stream_id: u32) -> Result<(), SdkError> {
+            self.ensure_ready()?;
             if !self.streams.contains(&stream_id) {
                 return Err(SdkError::Closed);
             }
+            self.operation_in_progress = true;
             self.write_control(&AppToHostMessage::Close { stream_id })
                 .await?;
             self.streams.remove(&stream_id);
+            self.operation_in_progress = false;
             Ok(())
         }
 
@@ -345,6 +453,14 @@ mod tokio_session {
         }
 
         async fn write_frame(&mut self, frame: Vec<u8>) -> Result<(), SdkError> {
+            let result = self.write_frame_inner(frame).await;
+            if result.is_err() {
+                self.failed = true;
+            }
+            result
+        }
+
+        async fn write_frame_inner(&mut self, frame: Vec<u8>) -> Result<(), SdkError> {
             // A cancelled write keeps its frame and byte offset in the session.
             // The next operation must finish it before writing a later frame.
             if self.pending_write.is_some() {
@@ -365,6 +481,14 @@ mod tokio_session {
         }
 
         async fn finish_pending_output(&mut self) -> Result<(), SdkError> {
+            let result = self.finish_pending_output_inner().await;
+            if result.is_err() {
+                self.failed = true;
+            }
+            result
+        }
+
+        async fn finish_pending_output_inner(&mut self) -> Result<(), SdkError> {
             if self.pending_write.is_some() {
                 self.drain_pending_frame().await?;
             }
@@ -427,24 +551,43 @@ mod tokio_session {
         Ok(())
     }
 
-    async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Frame, SdkError> {
-        let mut header = [0_u8; 12];
-        reader.read_exact(&mut header).await?;
-        let len =
-            u32::from_be_bytes(header[8..12].try_into().map_err(|_| SdkError::Protocol)?) as usize;
-        if len > MAX_FRAME_PAYLOAD_BYTES {
-            return Err(SdkError::FrameLimit);
+    async fn read_frame<R: AsyncRead + Unpin>(
+        reader: &mut R,
+        bytes: &mut Vec<u8>,
+        offset: &mut usize,
+    ) -> Result<Frame, SdkError> {
+        loop {
+            while *offset < bytes.len() {
+                let count = reader.read(&mut bytes[*offset..]).await?;
+                if count == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "managed-app frame ended",
+                    )
+                    .into());
+                }
+                *offset += count;
+            }
+            let len = u32::from_be_bytes(bytes[8..12].try_into().map_err(|_| SdkError::Protocol)?)
+                as usize;
+            if len > MAX_FRAME_PAYLOAD_BYTES {
+                return Err(SdkError::FrameLimit);
+            }
+            let total = FRAME_HEADER_BYTES
+                .checked_add(len)
+                .ok_or(SdkError::FrameLimit)?;
+            if bytes.len() < total {
+                bytes.resize(total, 0);
+                continue;
+            }
+            let (frame, consumed) = Frame::decode(bytes).map_err(|_| SdkError::Protocol)?;
+            if consumed != total {
+                return Err(SdkError::Protocol);
+            }
+            bytes.truncate(FRAME_HEADER_BYTES);
+            *offset = 0;
+            return Ok(frame);
         }
-        let total = 12_usize.checked_add(len).ok_or(SdkError::FrameLimit)?;
-        let mut bytes = Vec::with_capacity(total);
-        bytes.extend_from_slice(&header);
-        bytes.resize(total, 0);
-        reader.read_exact(&mut bytes[12..]).await?;
-        let (frame, consumed) = Frame::decode(&bytes).map_err(|_| SdkError::Protocol)?;
-        if consumed != total {
-            return Err(SdkError::Protocol);
-        }
-        Ok(frame)
     }
 
     fn request_id() -> Result<RequestId, SdkError> {
@@ -458,10 +601,305 @@ mod tokio_session {
 
     pub use AppSession as Session;
     pub use SdkError as Error;
+
+    #[cfg(test)]
+    mod event_tests {
+        use super::*;
+        use std::future::Future;
+        use std::pin::{Pin, pin};
+        use std::task::{Context, Poll, Waker};
+
+        fn session<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+            reader: R,
+            writer: W,
+        ) -> AppSession<R, W> {
+            AppSession {
+                reader,
+                writer,
+                next_stream: 3,
+                streams: [1, 2].into_iter().collect(),
+                pending_events: VecDeque::new(),
+                pending_read: vec![0; FRAME_HEADER_BYTES],
+                pending_read_offset: 0,
+                failed: false,
+                operation_in_progress: false,
+                capabilities: [Capability::Sam, Capability::LocalService]
+                    .into_iter()
+                    .collect(),
+                pending_write: None,
+                pending_write_offset: 0,
+                pending_flush: false,
+            }
+        }
+
+        fn control(message: HostToAppMessage) -> Vec<u8> {
+            Frame {
+                kind: FrameKind::Control,
+                stream_id: 0,
+                payload: i2pr_app_proto::encode_host_to_app_control(&message).unwrap(),
+            }
+            .encode()
+            .unwrap()
+        }
+
+        fn data(stream_id: u32, bytes: &[u8]) -> Vec<u8> {
+            Frame {
+                kind: FrameKind::Data,
+                stream_id,
+                payload: bytes.to_vec(),
+            }
+            .encode()
+            .unwrap()
+        }
+
+        fn health() -> HostToAppMessage {
+            HostToAppMessage::Health {
+                state: "ready".into(),
+                detail: None,
+            }
+        }
+
+        #[test]
+        fn queued_events_preserve_wire_order_and_stream_lifecycle() {
+            futures_executor::block_on(async {
+                let (reader, mut host) = tokio_app::io::duplex(4096);
+                let mut session = session(reader, tokio_app::io::sink());
+                let incoming = HostToAppMessage::LocalServiceIncoming {
+                    service_id: 1,
+                    stream_id: u32::MAX,
+                };
+                let close = HostToAppMessage::StreamClosed { stream_id: 1 };
+                let reset = HostToAppMessage::StreamReset {
+                    stream_id: 2,
+                    reason: "closed".into(),
+                };
+                let id = RequestId::new(55).unwrap();
+                for frame in [
+                    data(1, b"first"),
+                    control(incoming.clone()),
+                    data(u32::MAX, b"accepted"),
+                    control(close.clone()),
+                    data(2, b"second"),
+                    control(reset.clone()),
+                    control(HostToAppMessage::Reply {
+                        request_id: id,
+                        outcome: AppRequestOutcome::Succeeded,
+                    }),
+                    control(health()),
+                ] {
+                    host.write_all(&frame).await.unwrap();
+                }
+                assert_eq!(
+                    session.wait_reply(id).await.unwrap(),
+                    AppRequestOutcome::Succeeded
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 1 && f.payload == b"first")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == incoming)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == u32::MAX && f.payload == b"accepted")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == close)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 2 && f.payload == b"second")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == reset)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
+                assert!(matches!(
+                    session.send(1, b"closed").await,
+                    Err(SdkError::Closed)
+                ));
+                assert!(matches!(
+                    session.send(2, b"reset").await,
+                    Err(SdkError::Closed)
+                ));
+                session.send(u32::MAX, b"accepted").await.unwrap();
+            });
+        }
+
+        #[test]
+        fn partial_header_and_body_survive_cancelled_event_reads() {
+            futures_executor::block_on(async {
+                let (reader, mut host) = tokio_app::io::duplex(4096);
+                let mut session = session(reader, tokio_app::io::sink());
+                let encoded = data(1, b"abcdefgh");
+                let mut cx = Context::from_waker(Waker::noop());
+                host.write_all(&encoded[..5]).await.unwrap();
+                {
+                    let mut read = pin!(session.next_event());
+                    assert!(matches!(read.as_mut().poll(&mut cx), Poll::Pending));
+                }
+                host.write_all(&encoded[5..15]).await.unwrap();
+                {
+                    let mut read = pin!(session.recv_control());
+                    assert!(matches!(read.as_mut().poll(&mut cx), Poll::Pending));
+                }
+                host.write_all(&encoded[15..]).await.unwrap();
+                host.write_all(&control(health())).await.unwrap();
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.payload == b"abcdefgh")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
+            });
+        }
+
+        struct PausingWriter {
+            bytes: Vec<u8>,
+            stage: u8,
+        }
+        impl AsyncWrite for PausingWriter {
+            fn poll_write(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                bytes: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                match self.stage {
+                    0 => {
+                        self.stage = 1;
+                        let count = bytes.len().min(5);
+                        self.bytes.extend_from_slice(&bytes[..count]);
+                        Poll::Ready(Ok(count))
+                    }
+                    1 => {
+                        self.stage = 2;
+                        Poll::Pending
+                    }
+                    _ => {
+                        self.bytes.extend_from_slice(bytes);
+                        Poll::Ready(Ok(bytes.len()))
+                    }
+                }
+            }
+            fn poll_flush(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                if self.stage == 2 {
+                    self.stage = 3;
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Ok(()))
+                }
+            }
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        #[test]
+        fn partial_write_and_flush_resume_before_read_without_replay() {
+            futures_executor::block_on(async {
+                let (reader, mut host) = tokio_app::io::duplex(4096);
+                let mut session = session(
+                    reader,
+                    PausingWriter {
+                        bytes: Vec::new(),
+                        stage: 0,
+                    },
+                );
+                let mut cx = Context::from_waker(Waker::noop());
+                {
+                    let mut send = pin!(session.send(1, b"first"));
+                    assert!(matches!(send.as_mut().poll(&mut cx), Poll::Pending));
+                }
+                assert_eq!(session.writer.bytes.len(), 5);
+                host.write_all(&control(health())).await.unwrap();
+                {
+                    let mut read = pin!(session.next_event());
+                    assert!(matches!(read.as_mut().poll(&mut cx), Poll::Pending));
+                }
+                assert_eq!(session.writer.bytes, data(1, b"first"));
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
+                session.send(2, b"second").await.unwrap();
+                assert_eq!(
+                    session.writer.bytes,
+                    [data(1, b"first"), data(2, b"second")].concat()
+                );
+            });
+        }
+
+        #[test]
+        fn canceled_correlated_operation_closes_session() {
+            futures_executor::block_on(async {
+                let (reader, _host) = tokio_app::io::duplex(4096);
+                let mut session = session(reader, tokio_app::io::sink());
+                {
+                    let mut open = pin!(session.open(AppService::Sam));
+                    assert!(matches!(
+                        open.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                        Poll::Pending
+                    ));
+                }
+                assert!(matches!(session.next_event().await, Err(SdkError::Closed)));
+                assert!(matches!(
+                    session.send(1, b"not sent").await,
+                    Err(SdkError::Closed)
+                ));
+            });
+        }
+
+        #[test]
+        fn queue_bounds_and_invalid_wire_are_terminal() {
+            futures_executor::block_on(async {
+                let mut bounded = session(tokio_app::io::empty(), tokio_app::io::sink());
+                for _ in 0..MAX_PENDING_CONTROLS {
+                    bounded.queue_event(AppEvent::Control(health())).unwrap();
+                }
+                for _ in 0..MAX_PENDING_FRAMES {
+                    bounded
+                        .queue_event(AppEvent::Data(Frame {
+                            kind: FrameKind::Data,
+                            stream_id: 1,
+                            payload: vec![0; MAX_FRAME_PAYLOAD_BYTES],
+                        }))
+                        .unwrap();
+                }
+                assert!(matches!(
+                    bounded.queue_event(AppEvent::Control(health())),
+                    Err(SdkError::StreamLimit)
+                ));
+                assert!(matches!(bounded.next_event().await, Err(SdkError::Closed)));
+
+                for wire in [
+                    data(99, b"unknown"),
+                    data(1, b"truncated")[..15].to_vec(),
+                    {
+                        let mut frame = data(1, b"");
+                        frame[8..12]
+                            .copy_from_slice(&((MAX_FRAME_PAYLOAD_BYTES + 1) as u32).to_be_bytes());
+                        frame
+                    },
+                ] {
+                    let (reader, mut host) = tokio_app::io::duplex(4096);
+                    host.write_all(&wire).await.unwrap();
+                    drop(host);
+                    let mut session = session(reader, tokio_app::io::sink());
+                    assert!(session.next_event().await.is_err());
+                    assert!(matches!(session.next_event().await, Err(SdkError::Closed)));
+                }
+            });
+        }
+    }
 }
 
 #[cfg(feature = "tokio-adapter")]
-pub use tokio_session::{Error, Session};
+pub use tokio_session::{AppEvent, Error, Session};
 
 #[cfg(all(test, feature = "tokio-adapter"))]
 mod tests {
