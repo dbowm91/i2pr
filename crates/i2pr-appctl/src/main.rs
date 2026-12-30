@@ -115,6 +115,7 @@ enum GrantCapability {
     Sam,
     I2cp,
     LocalService,
+    SamDatagram,
 }
 impl From<GrantCapability> for Capability {
     fn from(v: GrantCapability) -> Self {
@@ -122,6 +123,7 @@ impl From<GrantCapability> for Capability {
             GrantCapability::Sam => Self::Sam,
             GrantCapability::I2cp => Self::I2cp,
             GrantCapability::LocalService => Self::LocalService,
+            GrantCapability::SamDatagram => Self::SamDatagram,
         }
     }
 }

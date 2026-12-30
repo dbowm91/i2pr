@@ -43,16 +43,21 @@ worker thread, but a blocking poll cannot be interrupted by cancellation.
 ### Typed private datagram records
 
 The runtime-neutral `datagram` module exposes the bounded IDG1/IDR1 record
-codec and an incremental `DatagramReplyDecoder`. This prepares a common
-contract for a future explicitly granted managed datagram service; the
-current application protocol does **not** negotiate or open that service.
-It is not a host UDP API. No guest grant, direct networking, or connection
-to the private manager is implied by access to the codec.
+codec and an incremental `DatagramReplyDecoder`. The v1.2 candidate uses this
+contract on an explicitly granted
+`SamDatagram` logical service. The signed manifest must request both
+`Sam` and `SamDatagram`, the administrator must explicitly authorize
+both, and the session must select minor 2 with `connect_with_minor`.
+This is not a host UDP API. The authorized SAM control stream accepts
+private datagram child I2P ports without HOST/PORT/HEADER. Encode one
+request record at a time and dispatch its reply bytes through the
+incremental decoder; do not retry ambiguous operations.
 
 ### Protocol versions
 
 `Session::connect` selects v1.1. If the signed package declares v1.0 only,
 select minor zero with `Session::connect_with_minor`. The greeting and hello
 use the same version; the host checks it against the signed range. Unknown
-minor values are refused before bytes are sent. There is no v1.2 guest
-service or capability in this release.
+minor values are refused before bytes are sent. v1.2 selection is explicit
+and only the negotiated, separately granted
+capability allows the datagram service.

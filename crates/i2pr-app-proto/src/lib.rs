@@ -16,6 +16,8 @@ use thiserror::Error;
 
 pub const PROTOCOL_MAJOR: u8 = 1;
 pub const PROTOCOL_MINOR: u8 = 1;
+pub const DATAGRAM_PROTOCOL_MINOR: u8 = 2;
+pub const MAX_PROTOCOL_MINOR: u8 = DATAGRAM_PROTOCOL_MINOR;
 pub const FRAME_HEADER_BYTES: usize = 12;
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = 65_536;
 pub const MAX_CONTROL_BYTES: usize = 16_384;
@@ -368,6 +370,7 @@ pub enum Capability {
     Lifecycle,
     /// Administrator-granted publication of daemon-owned loopback TCP services.
     LocalService,
+    SamDatagram,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -587,6 +590,7 @@ pub enum AppService {
     Sam,
     I2cp,
     ControlScoped,
+    SamDatagram,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1159,6 +1163,14 @@ impl Manifest {
         if local_service
             && (self.host_protocol_min > (VersionPair { major: 1, minor: 1 })
                 || self.host_protocol_max < (VersionPair { major: 1, minor: 1 }))
+        {
+            return Err(ContractError::InvalidManifest);
+        }
+        let sam_datagram = self.requested_capabilities.iter().any(|r| r.capability == Capability::SamDatagram);
+        if sam_datagram
+            && (!self.requested_capabilities.iter().any(|r| r.capability == Capability::Sam)
+                || self.host_protocol_min > (VersionPair { major: 1, minor: 2 })
+                || self.host_protocol_max < (VersionPair { major: 1, minor: 2 }))
         {
             return Err(ContractError::InvalidManifest);
         }
@@ -1737,6 +1749,19 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn datagram_manifest_requires_a_sam_request_and_v12_range() {
+        let mut manifest = minimal_manifest();
+        manifest.requested_capabilities = vec![RequestedCapability { capability: Capability::SamDatagram }];
+        manifest.host_protocol_max = VersionPair { major: 1, minor: 2 };
+        assert_eq!(manifest.validate(), Err(ContractError::InvalidManifest));
+        manifest.requested_capabilities.insert(0, RequestedCapability { capability: Capability::Sam });
+        manifest.host_protocol_max = VersionPair { major: 1, minor: 1 };
+        assert_eq!(manifest.validate(), Err(ContractError::InvalidManifest));
+        manifest.host_protocol_max = VersionPair { major: 1, minor: 2 };
+        assert!(manifest.validate().is_ok());
     }
 
     #[test]

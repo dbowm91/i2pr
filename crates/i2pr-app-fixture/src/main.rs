@@ -196,6 +196,9 @@ fn run(request: &FixtureArgs) -> Result<(), FixtureError> {
 /// Use the public external-app SDK for the ordinary black-box SAM qualification
 /// so the shipped application API is exercised through real apphost/appd.
 fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
+    if request.app_id.ends_with(".dg") || request.app_id.ends_with(".dgdenied") {
+        return run_datagram_with_public_sdk(request);
+    }
     let reader = BlockingStdin(std::io::stdin());
     let writer = BlockingStdout(std::io::stdout());
     futures_executor::block_on(async {
@@ -289,6 +292,108 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
         transcript::note(&request.transcript, "closed-sam", serde_json::json!({}))?;
         Ok(())
     })
+}
+
+fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
+    use i2pr_app_sdk::datagram::{DatagramReply, DatagramRequest, MAX_DATAGRAM_PAYLOAD_BYTES};
+    futures_executor::block_on(async {
+        let app_id = i2pr_app_proto::AppId::parse(request.app_id.clone()).unwrap();
+        let mut session = i2pr_app_sdk::Session::connect_with_minor(
+            BlockingStdin(std::io::stdin()), BlockingStdout(std::io::stdout()), app_id,
+            request.instance.to_string(), i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR,
+        ).await.map_err(|error| FixtureError::Transport(error.to_string()))?;
+        transcript::note(&request.transcript, "sdk-minor", serde_json::json!(2))?;
+        let sam = session.open(AppService::Sam).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        session.send(sam, b"HELLO VERSION MIN=3.3 MAX=3.3\n").await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert!(sam_reply_succeeded(&read_sdk_sam_line(&mut session, sam).await?, "3.3"));
+        session.send(sam, b"SESSION CREATE STYLE=PRIMARY ID=grant-primary DESTINATION=TRANSIENT\n").await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert!(read_sdk_sam_line(&mut session, sam).await?.contains("RESULT=OK"));
+        session.send(sam, b"SESSION ADD STYLE=STREAM ID=stream FROM_PORT=300\n").await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert!(read_sdk_sam_line(&mut session, sam).await?.contains("RESULT=OK"));
+        if request.app_id.ends_with(".dgdenied") {
+            assert!(matches!(session.open(AppService::SamDatagram).await, Err(i2pr_app_sdk::Error::CapabilityDenied)));
+            session.send(sam, b"SESSION ADD STYLE=DATAGRAM ID=ungranted LISTEN_PORT=301\n").await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+            assert!(!read_sdk_sam_line(&mut session, sam).await?.contains("RESULT=OK"));
+            transcript::note(&request.transcript, "datagram-denied", serde_json::json!(true))?;
+            session.close_stream(sam).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+            return Ok(());
+        }
+        for line in [
+            b"SESSION ADD STYLE=DATAGRAM ID=signed FROM_PORT=301 LISTEN_PORT=301\n".as_slice(),
+            b"SESSION ADD STYLE=RAW ID=raw FROM_PORT=302 LISTEN_PORT=302 PROTOCOL=18\n".as_slice(),
+        ] {
+            session.send(sam, line).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+            assert!(read_sdk_sam_line(&mut session, sam).await?.contains("RESULT=OK"));
+        }
+        session.send(sam, b"SESSION ADD STYLE=RAW ID=bad PORT=7655 HOST=localhost\n").await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert!(!read_sdk_sam_line(&mut session, sam).await?.contains("RESULT=OK"));
+        let channel = session.open(AppService::SamDatagram).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert_eq!(private_datagram_exchange(&mut session, channel, &DatagramRequest::Receive {
+            primary_id: "foreign-primary".into(), child_id: "signed".into(),
+        }).await?, DatagramReply::Rejected);
+        for (child, protocol, source, remote) in [("signed", 17u8, 301u16, 401u16), ("raw", 18u8, 302u16, 402u16)] {
+            let payload = format!("fixture-{}-{protocol}", request.app_id).into_bytes();
+            let send = DatagramRequest::Send {
+                primary_id: "grant-primary".into(), child_id: child.into(), destination_hash: [0xA5; 32],
+                source_port: source, destination_port: remote, protocol, options: vec![], payload: payload.clone(),
+            };
+            assert_eq!(private_datagram_exchange(&mut session, channel, &send).await?, DatagramReply::Sent);
+            let receive = DatagramRequest::Receive { primary_id: "grant-primary".into(), child_id: child.into() };
+            let mut received = None;
+            for _ in 0..1024 {
+                match private_datagram_exchange(&mut session, channel, &receive).await? {
+                    DatagramReply::Event(event) => { received = Some(event); break; }
+                    DatagramReply::Empty => {}
+                    _ => return Err(FixtureError::Transport("unexpected datagram reply".into())),
+                }
+            }
+            let event = received.ok_or_else(|| FixtureError::Transport("contained datagram reply not received".into()))?;
+            assert_eq!((event.protocol, event.source_port, event.destination_port), (protocol, remote, source));
+            assert_eq!(event.payload, payload);
+            assert_eq!(event.sender_authenticated, protocol == 17);
+            assert_eq!(event.from_hash == [0; 32], protocol == 18);
+            transcript::note(&request.transcript, "datagram-received", serde_json::json!({"protocol": protocol, "authenticated": event.sender_authenticated}))?;
+        }
+        let oversized = DatagramRequest::Send {
+            primary_id: "grant-primary".into(), child_id: "signed".into(), destination_hash: [0xA5; 32],
+            source_port: 301, destination_port: 401, protocol: 17, options: vec![],
+            payload: vec![0; MAX_DATAGRAM_PAYLOAD_BYTES + 1],
+        };
+        assert!(i2pr_app_sdk::datagram::encode_request_record(&oversized).is_err());
+        session.close_stream(channel).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        session.close_stream(sam).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+        Ok(())
+    })
+}
+
+async fn private_datagram_exchange<R, W>(
+    session: &mut i2pr_app_sdk::Session<R, W>,
+    channel: u32,
+    request: &i2pr_app_sdk::datagram::DatagramRequest,
+) -> Result<i2pr_app_sdk::datagram::DatagramReply, FixtureError>
+where R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin,
+{
+    let record = i2pr_app_sdk::datagram::encode_request_record(request).map_err(|e| FixtureError::Transport(e.to_string()))?;
+    session.send(channel, &record).await.map_err(|e| FixtureError::Transport(e.to_string()))?;
+    let mut decoder = i2pr_app_sdk::datagram::DatagramReplyDecoder::default();
+    for _ in 0..128 {
+        match session.next_event().await.map_err(|e| FixtureError::Transport(e.to_string()))? {
+            i2pr_app_sdk::AppEvent::Data(frame) if frame.stream_id == channel => {
+                let (consumed, reply) = decoder.push(&frame.payload).map_err(|e| FixtureError::Transport(e.to_string()))?;
+                assert_eq!(consumed, frame.payload.len());
+                if let Some(reply) = reply {
+                    decoder.finish().map_err(|e| FixtureError::Transport(e.to_string()))?;
+                    return Ok(reply);
+                }
+            }
+            i2pr_app_sdk::AppEvent::Control(HostToAppMessage::StreamClosed { stream_id } | HostToAppMessage::StreamReset { stream_id, .. }) if stream_id == channel => {
+                return Err(FixtureError::Transport("datagram channel closed".into()));
+            }
+            i2pr_app_sdk::AppEvent::Control(_) => {}
+            _ => return Err(FixtureError::Transport("unexpected logical stream".into())),
+        }
+    }
+    Err(FixtureError::Transport("datagram reply exceeded event ceiling".into()))
 }
 
 /// `tokio::io::stdin()` creates a blocking-pool worker. Secured apps do not

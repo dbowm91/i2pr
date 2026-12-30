@@ -92,7 +92,7 @@ mod tokio_session {
             instance_id: String,
             minor: u8,
         ) -> Result<Self, SdkError> {
-            if minor > PROTOCOL_MINOR {
+            if minor > i2pr_app_proto::MAX_PROTOCOL_MINOR {
                 return Err(SdkError::Protocol);
             }
             let handshake = Handshake {
@@ -139,6 +139,9 @@ mod tokio_session {
             else {
                 return Err(SdkError::Protocol);
             };
+            if minor < i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR && capabilities.contains(&Capability::SamDatagram) {
+                return Err(SdkError::Protocol);
+            }
             session.capabilities = capabilities.into_iter().collect();
             Ok(session)
         }
@@ -154,6 +157,7 @@ mod tokio_session {
                 AppService::Sam => Capability::Sam,
                 AppService::I2cp => Capability::I2cp,
                 AppService::ControlScoped => Capability::ControlScoped,
+                AppService::SamDatagram => Capability::SamDatagram,
             };
             if !self.capabilities.contains(&required) {
                 return Err(SdkError::CapabilityDenied);

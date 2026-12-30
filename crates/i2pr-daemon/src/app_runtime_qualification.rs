@@ -217,9 +217,9 @@ mod tests {
             "name": "managed catalog fixture",
             "description": "",
             "host_protocol_min": {"major": 1, "minor": 0},
-            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else { 1 }},
+            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { 2 } else { 1 }},
             "entrypoints": [{"target": i2pr_app_state::target_triple().unwrap(), "path": "bin/app"}],
-            "requested_capabilities": ["sam", "i2cp"],
+            "requested_capabilities": if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { vec!["sam", "i2cp", "sam_datagram"] } else { vec!["sam", "i2cp"] },
             "resources": [
                 {"name": "memory_bytes", "requested": 268435456},
                 {"name": "open_files", "requested": 32}
@@ -270,6 +270,9 @@ mod tests {
             AppId::parse(format!("catalog.{nonce}.sam")).expect("SAM fixture app id"),
             AppId::parse(format!("catalog.{nonce}.i2cp")).expect("I2CP fixture app id"),
             AppId::parse(format!("catalog.{nonce}.samv10")).expect("v1.0 SAM fixture app id"),
+            AppId::parse(format!("catalog.{nonce}.first.dg")).unwrap(),
+            AppId::parse(format!("catalog.{nonce}.second.dg")).unwrap(),
+            AppId::parse(format!("catalog.{nonce}.dgdenied")).unwrap(),
         ];
         let broken_app_id =
             AppId::parse(format!("catalog.{nonce}.bad")).expect("broken fixture app id");
@@ -306,8 +309,11 @@ mod tests {
                         publisher_id: publisher.clone(),
                         app_id: app_id.clone(),
                         selected: Some(identity.clone()),
-                        granted_capabilities: if app_id.as_str().ends_with(".sam")
+                        granted_capabilities: if app_id.as_str().ends_with(".dg") {
+                            vec![Capability::Sam, Capability::SamDatagram]
+                        } else if app_id.as_str().ends_with(".sam")
                             || app_id.as_str().ends_with(".samv10")
+                            || app_id.as_str().ends_with(".dgdenied")
                         {
                             vec![Capability::Sam]
                         } else {
@@ -817,8 +823,17 @@ mod tests {
             Ok(Err(_)) => (false, Some("bridge ended before announcing".to_owned())),
             Err(_) => (false, Some("manager handshake timed out".to_owned())),
         };
-        let (transcripts, transcript_paths) =
-            wait_for_managed_transcripts(root, app_ids, already_seen).await;
+        let mut wait = Box::pin(wait_for_managed_transcripts(root, app_ids, already_seen));
+        let mut echoed = 0;
+        let (transcripts, transcript_paths) = loop {
+            tokio::select! {
+                result = &mut wait => break result,
+                _ = tokio::time::sleep(Duration::from_millis(1)) => {
+                    echoed += bridge.qualify_private_datagram_echo().await;
+                }
+            }
+        };
+        assert_eq!(echoed, 4, "two independent signed apps each exchange two contained datagrams");
         let (sessions, streams) = bridge.counts().await;
 
         // Closing the bridge closes its owned transport; appd then observes
@@ -1412,7 +1427,7 @@ mod tests {
                     .map(str::to_owned)
             })
             .collect();
-        assert_eq!(first_instances.len(), 3, "three apps autostart once");
+        assert_eq!(first_instances.len(), 6, "six apps autostart once");
         assert_sdk_minors(&first);
 
         let (second, second_paths) = run_persistent_catalog(&root, &app_ids, &first_paths).await;
@@ -1447,8 +1462,8 @@ mod tests {
             .collect();
         assert_eq!(
             second_instances.len(),
-            3,
-            "three apps autostart after restart"
+            6,
+            "six apps autostart after restart"
         );
         assert_sdk_minors(&second);
         assert!(
@@ -1468,7 +1483,10 @@ mod tests {
             .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("sdk-minor"))
             .filter_map(|row| row.get("detail").and_then(|v| v.as_u64()))
             .collect();
-        assert_eq!(minors, BTreeSet::from([0, 1]));
+        assert_eq!(minors, BTreeSet::from([0, 1, 2]));
+        let received = outcome.transcript.iter().filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("datagram-received")).count();
+        assert_eq!(received, 4);
+        assert!(outcome.recorded("datagram-denied"));
     }
 
     // -- production manager does not name fixture tooling -------------------

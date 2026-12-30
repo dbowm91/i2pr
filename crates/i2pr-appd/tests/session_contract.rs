@@ -1019,6 +1019,45 @@ async fn an_ungranted_service_is_refused_before_the_daemon_is_told() {
 }
 
 #[tokio::test]
+async fn legacy_minor_cannot_use_a_v12_datagram_grant() {
+    let grants = [Capability::Sam, Capability::SamDatagram];
+    let mut harness = harness(&grants, OpenPolicy::Accept).await;
+    let (mut app, task) = start_session_with_authority(
+        &mut harness, authority_with_range(&grants, 0, 2),
+    ).await;
+    app.greet().await;
+    app.send_control(&hello()).await;
+    assert!(matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Succeeded, .. }));
+    assert_eq!(app.recv_control().await, HostToAppMessage::Capabilities { capabilities: vec![Capability::Sam] });
+    app.send_control(&AppToHostMessage::Open { request_id: rid(3), stream_id: 1, service: AppService::SamDatagram }).await;
+    assert!(matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Failed(error), .. } if error.code == RequestErrorCode::PermissionDenied));
+    drop(app);
+    let _ = end_of(task).await;
+}
+
+#[tokio::test]
+async fn v12_does_not_grant_datagrams_without_explicit_authority() {
+    let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
+    let (mut app, task) = start_session_with_authority(
+        &mut harness, authority_with_range(&[Capability::Sam], 2, 2),
+    ).await;
+    app.greet_with(Role::Application, PROTOCOL_MAJOR, 2).await;
+    app.send_control(&AppToHostMessage::Hello {
+        request_id: rid(2),
+        app_id: AppId::parse(APP_ID).expect("app id"),
+        instance_id: AppInstanceId::new(INSTANCE).expect("instance"),
+        protocol_major: PROTOCOL_MAJOR,
+        protocol_minor: 2,
+    }).await;
+    assert!(matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Succeeded, .. }));
+    assert_eq!(app.recv_control().await, HostToAppMessage::Capabilities { capabilities: vec![Capability::Sam] });
+    app.send_control(&AppToHostMessage::Open { request_id: rid(3), stream_id: 1, service: AppService::SamDatagram }).await;
+    assert!(matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Failed(error), .. } if error.code == RequestErrorCode::PermissionDenied));
+    drop(app);
+    let _ = end_of(task).await;
+}
+
+#[tokio::test]
 async fn control_scoped_is_refused_by_type() {
     // §11 and invariant 6: there is no control-scoped implementation, so it is
     // refused by the vocabulary mapping rather than by a capability check that a
