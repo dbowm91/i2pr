@@ -266,22 +266,35 @@ impl PeerPoolOwner {
             return Vec::new();
         }
         self.counters.population_reads = self.counters.population_reads.saturating_add(1);
-        // Prefer floodfills, then fall back to any version-eligible
-        // peer. A floodfill-only population made the pool empty on a private
-        // LAN, where no record can advertise `f` because floodfill eligibility
-        // requires a publicly routable address -- so the router kept no SSU2
-        // session with the peers it had actually learned.
+        // Prefer transport-admitted floodfills. A version-eligible
+        // floodfill without a direct SSU2 endpoint cannot serve this pool.
         let mut selection =
             select_version_gated_floodfills(store, local_hash, &[*local_hash], &self.policy);
-        if selection.targets().is_empty() {
-            selection = i2pr_netdb::select_version_gated_peers(
-                store,
-                local_hash,
-                &[*local_hash],
-                &self.policy,
-            );
+        let mut admission =
+            crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
+        if admission.targets.is_empty() {
+            let mut excluded = vec![*local_hash];
+            if !selection.targets().is_empty() {
+                // Every selected floodfill was refused by transport admission.
+                // Count this pass and do not consider those same hashes twice.
+                excluded.extend_from_slice(selection.targets());
+                self.counters.skipped_no_ssu2 = self
+                    .counters
+                    .skipped_no_ssu2
+                    .saturating_add(admission.skipped_no_ssu2);
+                self.counters.candidates_examined = self
+                    .counters
+                    .candidates_examined
+                    .saturating_add(u64::from(selection.examined()));
+                self.counters.candidates_refused = self
+                    .counters
+                    .candidates_refused
+                    .saturating_add(u64::from(selection.refusals().total()));
+            }
+            selection =
+                i2pr_netdb::select_version_gated_peers(store, local_hash, &excluded, &self.policy);
+            admission = crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
         }
-        let admission = crate::ssu2_admission::admit_ssu2_dial_targets(store, selection.targets());
         self.counters.skipped_no_ssu2 = self
             .counters
             .skipped_no_ssu2
@@ -916,6 +929,176 @@ mod tests {
             i2pr_netdb::ValidationContext::new(published),
         )
         .expect("validate")
+    }
+
+    fn ordinary_direct_peer(
+        seed: u64,
+        version: &str,
+        net_id: &str,
+    ) -> i2pr_netdb::ValidatedRouterInfo {
+        let bundle = identity(seed);
+        let options = Mapping::from_entries(vec![
+            ("caps".to_owned(), "N".to_owned()),
+            ("netId".to_owned(), net_id.to_owned()),
+            ("router.version".to_owned(), version.to_owned()),
+        ])
+        .expect("options");
+        let published = Date::from_millis(1_700_000_000_000);
+        let info = bundle
+            .sign_router_info(
+                published,
+                vec![qualified_loopback_ssu2(44_101)],
+                Vec::new(),
+                options,
+            )
+            .expect("sign peer");
+        i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            info,
+            None,
+            i2pr_netdb::ValidationContext::new(published),
+        )
+        .expect("validate peer")
+    }
+
+    #[test]
+    fn transport_eligible_fallback_uses_ordinary_peer_when_all_floodfills_are_ineligible() {
+        let mut store = RouterInfoStore::default();
+        let ntcp2 = ntcp2_only_floodfill(64601);
+        let intro = floodfill_with_address(64602, introducer_only_ssu2());
+        let peer = ordinary_direct_peer(64603, FLOOR_VERSION, "2");
+        let below = ordinary_direct_peer(64604, "0.7.9", "2");
+        let wrong_net = ordinary_direct_peer(64605, FLOOR_VERSION, "3");
+        let peer_hash = peer.key();
+        assert!(!crate::ssu2_admission::record_has_direct_ssu2(&ntcp2));
+        assert!(!crate::ssu2_admission::record_has_direct_ssu2(&intro));
+        assert!(crate::ssu2_admission::record_has_direct_ssu2(&peer));
+        for ri in [ntcp2, intro, peer, below, wrong_net] {
+            assert_eq!(store.insert(ri), i2pr_netdb::InsertOutcome::Inserted);
+        }
+        let mut owner = PeerPoolOwner::new(true);
+        assert_eq!(owner.plan(&store, &local_hash(), &[]), vec![peer_hash]);
+        assert_eq!(
+            owner.counters().skipped_no_ssu2,
+            2,
+            "first-pass transport skips counted once"
+        );
+        assert_eq!(owner.counters().candidates_examined, 5);
+        assert_eq!(owner.counters().candidates_refused, 1);
+        assert_eq!(owner.counters().dials_started, 1);
+    }
+
+    #[test]
+    fn transport_eligible_fallback_still_prefers_admitted_floodfill() {
+        let mut store = RouterInfoStore::default();
+        let ff = floodfill(64606, Some(FLOOR_VERSION));
+        let ff_hash = ff.key();
+        let ordinary = ordinary_direct_peer(64607, FLOOR_VERSION, "2");
+        let bad = ntcp2_only_floodfill(64608);
+        for ri in [ff, ordinary, bad] {
+            assert_eq!(store.insert(ri), i2pr_netdb::InsertOutcome::Inserted);
+        }
+        let mut owner = PeerPoolOwner::new(true);
+        assert_eq!(owner.plan(&store, &local_hash(), &[]), vec![ff_hash]);
+        assert_eq!(owner.counters().skipped_no_ssu2, 1);
+        assert_eq!(owner.counters().candidates_examined, 2);
+        assert_eq!(owner.counters().dials_started, 1);
+    }
+
+    #[test]
+    fn transport_eligible_fallback_stays_empty_when_no_admitted_peer_exists() {
+        let mut store = RouterInfoStore::default();
+        for ri in [
+            ntcp2_only_floodfill(64609),
+            ordinary_direct_peer(64610, "0.7.9", "2"),
+            ordinary_direct_peer(64611, FLOOR_VERSION, "3"),
+        ] {
+            assert_eq!(store.insert(ri), i2pr_netdb::InsertOutcome::Inserted);
+        }
+        let mut owner = PeerPoolOwner::new(true);
+        assert!(owner.plan(&store, &local_hash(), &[]).is_empty());
+        assert_eq!(owner.counters().skipped_no_ssu2, 1);
+        assert_eq!(owner.counters().dials_started, 0);
+        assert_eq!(owner.counters().candidates_refused, 1);
+        assert!(owner.peers().is_empty());
+    }
+
+    #[test]
+    fn transport_eligible_fallback_excludes_own_signed_hash_on_both_passes() {
+        let mut store = RouterInfoStore::default();
+        let own = floodfill(64900, Some(FLOOR_VERSION));
+        let local = own.key();
+        let bad = ntcp2_only_floodfill(64901);
+        let ordinary = ordinary_direct_peer(64902, FLOOR_VERSION, "2");
+        let wanted = ordinary.key();
+        for record in [own, bad, ordinary] {
+            assert_eq!(store.insert(record), i2pr_netdb::InsertOutcome::Inserted);
+        }
+        let mut owner = PeerPoolOwner::new(true);
+        assert_eq!(owner.plan(&store, &local, &[]), vec![wanted]);
+        assert!(owner.peer_state(&local).is_none());
+        assert_eq!(owner.counters().skipped_no_ssu2, 1);
+        assert_eq!(owner.counters().candidates_examined, 2);
+    }
+
+    #[test]
+    fn transport_eligible_fallback_does_not_reconsume_rejected_floodfill_window() {
+        let mut store = RouterInfoStore::default();
+        let local = local_hash();
+        let ceiling = pool_policy().max_candidates_considered();
+        for n in 0..ceiling {
+            assert_eq!(
+                store.insert(ntcp2_only_floodfill(64700 + n as u64)),
+                i2pr_netdb::InsertOutcome::Inserted,
+            );
+        }
+        let ordinary = ordinary_direct_peer(64800, FLOOR_VERSION, "2");
+        let wanted = ordinary.key();
+        assert_eq!(store.insert(ordinary), i2pr_netdb::InsertOutcome::Inserted);
+        let mut owner = PeerPoolOwner::new(true);
+        assert_eq!(owner.plan(&store, &local, &[]), vec![wanted]);
+        assert_eq!(owner.counters().skipped_no_ssu2, ceiling as u64);
+        assert_eq!(owner.counters().candidates_examined, ceiling as u64 + 1);
+        assert_eq!(owner.counters().dials_started, 1);
+    }
+
+    #[test]
+    fn transport_eligible_fallback_preserves_order_ceiling_and_dial_budget() {
+        let mut store = RouterInfoStore::default();
+        let bad = ntcp2_only_floodfill(64612);
+        let rejected = bad.key();
+        assert_eq!(store.insert(bad), i2pr_netdb::InsertOutcome::Inserted);
+        for n in 0..MAX_POOLED_PEERS + 5 {
+            assert_eq!(
+                store.insert(ordinary_direct_peer(64620 + n as u64, FLOOR_VERSION, "2")),
+                i2pr_netdb::InsertOutcome::Inserted,
+            );
+        }
+        let local = local_hash();
+        let selection = i2pr_netdb::select_version_gated_peers(
+            &store,
+            &local,
+            &[local, rejected],
+            &pool_policy(),
+        );
+        let admitted = crate::ssu2_admission::admit_ssu2_dial_targets(&store, selection.targets());
+        let mut owner = PeerPoolOwner::new(true);
+        let planned = owner.plan(&store, &local, &[]);
+        assert_eq!(planned, admitted.targets[..MAX_DIALS_PER_PERIOD]);
+        assert_eq!(owner.peers().len(), MAX_POOLED_PEERS);
+        assert_eq!(owner.counters().ceiling_refused, 5);
+        assert_eq!(owner.counters().skipped_no_ssu2, 1);
+        for peer in &planned {
+            owner.record_dial_outcome(peer, PeerPoolDialOutcome::Failed);
+        }
+        let next = owner.plan(&store, &local, &[]);
+        assert_eq!(
+            next,
+            admitted.targets[MAX_DIALS_PER_PERIOD..2 * MAX_DIALS_PER_PERIOD]
+        );
+        assert_eq!(
+            owner.counters().dials_started,
+            (MAX_DIALS_PER_PERIOD * 2) as u64
+        );
     }
 
     #[test]

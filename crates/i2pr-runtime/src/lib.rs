@@ -143,7 +143,7 @@ pub use i2pr_transport_ssu2::{
 pub use i2pr_transport_ssu2::{
     IntroKey, MAX_PEER_TESTS_GLOBAL, PEER_TEST_TIMEOUT_MS, PeerTestBlock, PeerTestOutcome,
     PeerTestRole, PeerTestState, PqCapabilities, Ssu2PqKem, Ssu2PublicKey, Ssu2RouterAddress,
-    constants, peer_test_preimage,
+    constants, peer_test_preimage, pq_wire_for_mtu,
 };
 pub use supervisor::{
     MAX_SHUTDOWN_DEADLINE, ShutdownOutcome, ShutdownReport, Supervisor, SupervisorConfigError,

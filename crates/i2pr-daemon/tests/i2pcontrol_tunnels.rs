@@ -144,12 +144,67 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
     }
 }
 
-/// Distinct loopback ports process-wide (parallel tests never share).
+const FIXTURE_PORT_START: u32 = 10_000;
+const FIXTURE_PORT_COUNT: u32 = 10_000;
+
+#[cfg(target_os = "linux")]
+fn ephemeral_port_range() -> (u16, u16) {
+    static RANGE: std::sync::OnceLock<(u16, u16)> = std::sync::OnceLock::new();
+    *RANGE.get_or_init(|| {
+        let configured = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+            .expect("read host ephemeral port range");
+        let mut fields = configured.split_whitespace();
+        let start: u16 = fields.next().expect("range start").parse().expect("port");
+        let end: u16 = fields.next().expect("range end").parse().expect("port");
+        assert!(
+            start <= end && fields.next().is_none(),
+            "invalid ephemeral range"
+        );
+        (start, end)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ephemeral_port_range() -> (u16, u16) {
+    (49_152, u16::MAX)
+}
+
+/// The lane's numeric listener ports are below ordinary ephemeral ranges
+/// and disjoint from the load lane's 20,000+ band. Exclude the host's actual
+/// Linux range, never reuse a slot, and skip ports already occupied.
 fn distinct_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    static BASE: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    let base = *BASE.get_or_init(|| 33_000 + (std::process::id() % 5_000) as u16);
-    base + NEXT.fetch_add(1, Ordering::Relaxed) * 37
+    let (first, last) = ephemeral_port_range();
+    loop {
+        let slot = u32::from(NEXT.fetch_add(1, Ordering::Relaxed));
+        assert!(slot < FIXTURE_PORT_COUNT, "fixture port band exhausted");
+        // 37 is coprime to the band size, so slots cannot repeat.
+        let offset = (std::process::id() % 5_000 + slot * 37) % FIXTURE_PORT_COUNT;
+        let port = u16::try_from(FIXTURE_PORT_START + offset).expect("fixture port");
+        if (first..=last).contains(&port) {
+            continue;
+        }
+        match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+            Ok(probe) => {
+                drop(probe);
+                return port;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("cannot probe fixture loopback port: {error}"),
+        }
+    }
+}
+
+#[test]
+fn canonical_fixture_ports_avoid_ephemeral_and_load_bands() {
+    let (first, last) = ephemeral_port_range();
+    let a = distinct_port();
+    let b = distinct_port();
+    assert_ne!(a, b);
+    for port in [a, b] {
+        assert!((10_000..20_000).contains(&port));
+        assert!(!(first..=last).contains(&port));
+    }
 }
 
 /// Builds a daemon config with an enabled loopback I2PControl service
@@ -566,6 +621,7 @@ async fn tunnelmanager_emits_canonical_proposal_result_and_redacts_secrets() {
     assert_eq!(results.len(), 3, "{all}");
     assert_eq!(results[0]["name"], "bulk-alpha");
     assert_eq!(results[1]["name"], "bulk-zeta");
+    assert_bulk_success("start", results);
     for (id, action) in [(12, "restart"), (13, "stop")] {
         let response = tunnel_raw(
             address,
@@ -575,14 +631,21 @@ async fn tunnelmanager_emits_canonical_proposal_result_and_redacts_secrets() {
         )
         .await;
         assert_eq!(response["result"]["results"].as_array().unwrap().len(), 3);
-        assert!(
-            response["result"]["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|item| item["status"] == "success")
-        );
+        assert_bulk_success(action, response["result"]["results"].as_array().unwrap());
     }
+}
+
+fn assert_bulk_success(action: &str, results: &[serde_json::Value]) {
+    let statuses: Vec<_> = results
+        .iter()
+        .map(|item| (item["name"].as_str(), item["status"].as_str()))
+        .collect();
+    assert!(
+        statuses
+            .iter()
+            .all(|(_, status)| *status == Some("success")),
+        "bulk {action} statuses: {statuses:?}"
+    );
 }
 
 #[tokio::test]

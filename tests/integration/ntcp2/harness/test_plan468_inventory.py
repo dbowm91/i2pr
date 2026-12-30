@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "plan468_private_netdb.py"
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("plan468_private_netdb", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 PLAN468 = importlib.util.module_from_spec(SPEC)

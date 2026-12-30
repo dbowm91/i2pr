@@ -2664,13 +2664,16 @@ impl StreamProbeTunnelDelivery for TrialProbeDelivery {
 
     async fn advance(&mut self, _local_destination_id: DestinationId) -> StreamProbeAdvance {
         let mut lookup_fulfilled = false;
-        let (due, replies) = {
+        let (due, replies, initial_garlic) = {
             let mut runner = self.runner.lock().await;
             (
                 runner.take_probe_lookup_due(),
                 runner.take_probe_search_replies(),
+                runner.take_probe_garlic(),
             )
         };
+        self.dispatch_garlic(&initial_garlic);
+        drop(initial_garlic);
         let mut followed_reply = false;
         for reply in &replies {
             let mut runner = self.runner.lock().await;
@@ -5695,4 +5698,5 @@ mod tests {
         drop(runner);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    include!("trial_destination_queue_fixture.rs");
 }
