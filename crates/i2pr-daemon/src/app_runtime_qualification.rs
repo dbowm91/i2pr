@@ -833,10 +833,6 @@ mod tests {
                 }
             }
         };
-        assert_eq!(
-            echoed, 4,
-            "two independent signed apps each exchange two contained datagrams"
-        );
         let (sessions, streams) = bridge.counts().await;
 
         // Closing the bridge closes its owned transport; appd then observes
@@ -860,19 +856,22 @@ mod tests {
             .await
             .expect("appd stderr drain must end with the child")
             .unwrap_or_default();
-        (
-            Outcome {
-                transcript: transcripts.into_iter().flat_map(|(_, rows)| rows).collect(),
-                manager_stderr,
-                manager_status: Some(manager_status),
-                manager_exited_cleanly,
-                bridge_ready,
-                sessions,
-                streams,
-                bridge_error: handshake_error,
-            },
-            transcript_paths,
-        )
+        let outcome = Outcome {
+            transcript: transcripts.into_iter().flat_map(|(_, rows)| rows).collect(),
+            manager_stderr,
+            manager_status: Some(manager_status),
+            manager_exited_cleanly,
+            bridge_ready,
+            sessions,
+            streams,
+            bridge_error: handshake_error,
+        };
+        outcome.assert_succeeded("persistent catalog datagram exchange");
+        assert_eq!(
+            echoed, 4,
+            "two independent signed apps each exchange two contained datagrams"
+        );
+        (outcome, transcript_paths)
     }
 
     async fn wait_for_managed_transcripts(

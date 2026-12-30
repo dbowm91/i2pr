@@ -487,7 +487,9 @@ fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureErro
                 }
                 i2pr_app_sdk::AppEvent::Control(HostToAppMessage::Health { .. }) => {}
                 _ => {
-                    return Err(FixtureError::Transport("unexpected primary close event".into()));
+                    return Err(FixtureError::Transport(
+                        "unexpected primary close event".into(),
+                    ));
                 }
             }
         }
@@ -553,8 +555,7 @@ where
                 }
             }
             i2pr_app_sdk::AppEvent::Control(
-                HostToAppMessage::StreamClosed { .. }
-                | HostToAppMessage::StreamReset { .. },
+                HostToAppMessage::StreamClosed { .. } | HostToAppMessage::StreamReset { .. },
             ) => {
                 return Err(FixtureError::Transport(
                     "logical stream closed during datagram exchange".into(),
