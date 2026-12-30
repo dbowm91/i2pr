@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub use i2pr_app_proto as protocol;
+pub use i2pr_app_proto::datagram;
 
 #[cfg(feature = "tokio-adapter")]
 mod tokio_session {

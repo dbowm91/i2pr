@@ -422,6 +422,8 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 
 | **649** | **active: managed SDK ordered events** | [ordered bounded application channel dispatch](implementation/managed-native-app-runtime/649-sdk-ordered-events.md) | Plans 408–409; one caller-owned event pump, resumable frame reads, fail-closed cancellation and private apphost fixture; exact CI pending. |
 
+| **651** | **active: managed datagram shared wire preparation** | [shared typed datagram record contract](implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md) | Existing private manager datagram seam and Plan 649; no new grant/version advertisement until separate end-to-end authority qualification. Exact CI pending. |
+
 ## Active subsystem roadmaps
 
 - **Code quality**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 are closed. The program is complete: source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and the post-audit correction pass. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.

@@ -1745,22 +1745,30 @@ mod tests {
                 })
                 .await,
         );
-        let request = i2pr_app_manager_proto::datagram::DatagramRequest::Receive {
-            primary_id: "missing-primary".to_owned(),
-            child_id: "missing-child".to_owned(),
-        }
-        .encode()
+        let framed = i2pr_app_proto::datagram::encode_request_record(
+            &i2pr_app_proto::datagram::DatagramRequest::Receive {
+                primary_id: "missing-primary".to_owned(),
+                child_id: "missing-child".to_owned(),
+            },
+        )
         .expect("encode private datagram operation");
-        let mut framed = (request.len() as u32).to_be_bytes().to_vec();
-        framed.extend_from_slice(&request);
         manager.send_data(stream, &framed).await;
-        let response = expect_data(&mut manager, stream).await;
-        let declared = u32::from_be_bytes(response[..4].try_into().expect("reply length")) as usize;
-        assert_eq!(declared, response.len() - 4);
+        let mut decoder = i2pr_app_proto::datagram::DatagramReplyDecoder::default();
+        let mut reply = None;
+        for _ in 0..9 {
+            let response = expect_data(&mut manager, stream).await;
+            let (consumed, decoded) = decoder.push(&response).unwrap();
+            assert_eq!(consumed, response.len());
+            if decoded.is_some() {
+                reply = decoded;
+                break;
+            }
+        }
         assert_eq!(
-            i2pr_app_manager_proto::datagram::DatagramReply::decode(&response[4..]).unwrap(),
-            i2pr_app_manager_proto::datagram::DatagramReply::Rejected
+            reply,
+            Some(i2pr_app_proto::datagram::DatagramReply::Rejected)
         );
+        decoder.finish().unwrap();
         manager
             .request(ManagerToDaemonMessage::CloseService {
                 request_id: rid(3),

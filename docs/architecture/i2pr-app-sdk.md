@@ -27,3 +27,8 @@ Partial inbound frames and one pending outbound frame are session-owned
 across cancellation. Cancelling a correlated host mutation closes the API
 to further operations, because its outcome is ambiguous. No hidden replay,
 host task, new capability, direct socket or new dependency is introduced.
+
+The runtime-neutral datagram module shares the private manager's bounded
+IDG1/IDR1 record codec and incremental reply framing. It does not authorize
+any operation; the v1.1 app channel has no datagram service. An explicit
+versioned grant and guest adapter require separate end-to-end qualification.

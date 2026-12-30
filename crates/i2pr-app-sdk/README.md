@@ -39,3 +39,12 @@ host mutation. This is not a guarantee of host-side rollback.
 All channel operations depend on the caller's async I/O implementation.
 A blocking pipe adapter can be driven sequentially without a runtime or
 worker thread, but a blocking poll cannot be interrupted by cancellation.
+
+### Typed private datagram records
+
+The runtime-neutral `datagram` module exposes the bounded IDG1/IDR1 record
+codec and an incremental `DatagramReplyDecoder`. This prepares a common
+contract for a future explicitly granted managed datagram service; the
+current application protocol does **not** negotiate or open that service.
+It is not a host UDP API. No guest grant, direct networking, or connection
+to the private manager is implied by access to the codec.

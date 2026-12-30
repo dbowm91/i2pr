@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod datagram;
+
 use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
