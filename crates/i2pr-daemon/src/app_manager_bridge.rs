@@ -1243,7 +1243,7 @@ impl AppManagerBridge {
     }
 
     #[cfg(test)]
-    pub(crate) async fn qualify_private_datagram_echo(&self) -> usize {
+    pub(crate) async fn qualify_private_datagram_echo(&self) -> [usize; 5] {
         let sessions = self
             .sessions
             .lock()
@@ -1251,12 +1251,17 @@ impl AppManagerBridge {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let mut count = 0;
+        let mut counts = [0; 5];
         for session in sessions {
             let state = session.state.lock().await;
-            count += state.gateway.qualify_private_datagram_echo().await;
+            for (total, observed) in counts
+                .iter_mut()
+                .zip(state.gateway.qualify_private_datagram_echo().await)
+            {
+                *total += observed;
+            }
         }
-        count
+        counts
     }
 
     /// Session and stream counts, for bounded-lifecycle evidence.

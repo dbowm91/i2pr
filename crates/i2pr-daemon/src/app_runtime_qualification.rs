@@ -824,12 +824,17 @@ mod tests {
             Err(_) => (false, Some("manager handshake timed out".to_owned())),
         };
         let mut wait = Box::pin(wait_for_managed_transcripts(root, app_ids, already_seen));
-        let mut echoed = 0;
+        let mut echo_counts = [0; 5];
         let (transcripts, transcript_paths) = loop {
             tokio::select! {
                 result = &mut wait => break result,
                 _ = tokio::time::sleep(Duration::from_millis(1)) => {
-                    echoed += bridge.qualify_private_datagram_echo().await;
+                    for (total, observed) in echo_counts
+                        .iter_mut()
+                        .zip(bridge.qualify_private_datagram_echo().await)
+                    {
+                        *total += observed;
+                    }
                 }
             }
         };
@@ -866,11 +871,15 @@ mod tests {
             streams,
             bridge_error: handshake_error,
         };
+        eprintln!(
+            "contained echo: authorized-state, primary, all-children, drained, injected={echo_counts:?}"
+        );
         outcome.assert_succeeded("persistent catalog datagram exchange");
         assert_eq!(
-            echoed, 4,
+            echo_counts[3], 4,
             "two independent signed apps each exchange two contained datagrams"
         );
+        assert_eq!(echo_counts[4], 4, "all drained datagrams injected");
         (outcome, transcript_paths)
     }
 

@@ -1419,6 +1419,8 @@ impl SamServiceState {
                 bridge.datagrams_mut().send(identity.as_ref(), &request)
             })
             .map_err(ManagedDatagramError::Datagram)?;
+        #[cfg(test)]
+        eprintln!("managed datagram accepted protocol={}", request.protocol);
         self.notify_outbound_signal(destination_id);
         Ok(())
     }
@@ -1457,15 +1459,19 @@ impl SamServiceState {
             event.sender_authenticated = false;
             event.options = None;
         }
+        #[cfg(test)]
+        if event.is_some() {
+            eprintln!("managed datagram listener received protocol={protocol}");
+        }
         Ok(event)
     }
 
     #[cfg(test)]
-    pub(crate) fn qualify_private_datagram_echo(&self) -> usize {
+    pub(crate) fn qualify_private_datagram_echo(&self) -> [usize; 5] {
         use i2pr_client::datagram::{DatagramInboundRequest, DatagramManager, DatagramSendRequest};
         let primary = SamSessionId::new("grant-primary").unwrap();
         let Some(entry) = self.session_registry.get(&primary) else {
-            return 0;
+            return [1, 0, 0, 0, 0];
         };
         let destination_id = entry.destination_id();
         for child in ["stream", "signed", "raw"] {
@@ -1473,7 +1479,7 @@ impl SamServiceState {
                 .session_registry
                 .get(&SamSessionId::new(child).unwrap())
             else {
-                return 0;
+                return [1, 1, 0, 0, 0];
             };
             assert_eq!(child.parent_session_id(), Some(&primary));
             assert_eq!(child.destination_id(), destination_id);
@@ -1486,6 +1492,7 @@ impl SamServiceState {
         bridge.with(|bridge| {
             let outbound = bridge.datagrams_mut().drain_outbound();
             let count = outbound.len();
+            let mut injected = 0;
             for request in outbound {
                 assert_eq!(request.destination_hash, [0xA5; 32]);
                 let envelope = i2pr_proto::streaming::decode_client_payload(
@@ -1544,8 +1551,9 @@ impl SamServiceState {
                         now_seconds: 2,
                     })
                     .unwrap();
+                injected += 1;
             }
-            count
+            [1, 1, 1, count, injected]
         })
     }
 

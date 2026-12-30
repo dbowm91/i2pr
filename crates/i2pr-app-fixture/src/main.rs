@@ -418,6 +418,11 @@ fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureErro
                 private_datagram_exchange(&mut session, channel, &send).await?,
                 DatagramReply::Sent
             );
+            transcript::note(
+                &request.transcript,
+                "datagram-sent",
+                serde_json::json!(protocol),
+            )?;
             let receive = DatagramRequest::Receive {
                 primary_id: "grant-primary".into(),
                 child_id: child.into(),

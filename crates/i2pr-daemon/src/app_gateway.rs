@@ -360,13 +360,13 @@ impl AppGatewaySession {
     }
 
     #[cfg(test)]
-    pub(crate) async fn qualify_private_datagram_echo(&self) -> usize {
+    pub(crate) async fn qualify_private_datagram_echo(&self) -> [usize; 5] {
         if self.authorize(AppService::SamDatagram).is_err() {
-            return 0;
+            return [0; 5];
         }
         let slot = self.sam.lock().await;
         slot.as_ref()
-            .map_or(0, |state| state.qualify_private_datagram_echo())
+            .map_or([0; 5], |state| state.qualify_private_datagram_echo())
     }
 
     #[cfg(test)]
