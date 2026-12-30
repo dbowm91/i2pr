@@ -48,8 +48,8 @@ use i2pr_app_manager_proto::{
 };
 use i2pr_app_proto::{
     AppRequestOutcome, AppService, AppToHostMessage, ContractError, Frame, FrameKind,
-    HANDSHAKE_BYTES, HostToAppMessage, PermissionStatus,
-    RequestError, RequestErrorCode, RequestId, SessionLimits,
+    HANDSHAKE_BYTES, HostToAppMessage, PermissionStatus, RequestError, RequestErrorCode, RequestId,
+    SessionLimits,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -470,7 +470,9 @@ impl AppSession {
         };
 
         if greeting.major != protocol_major || greeting.minor != protocol_minor {
-            return Err(SessionEnd::Refused(AppdError::Contract(ContractError::UnsupportedVersion)));
+            return Err(SessionEnd::Refused(AppdError::Contract(
+                ContractError::UnsupportedVersion,
+            )));
         }
         if let Err(error) =
             self.match_identity(&app_id, &instance_id, protocol_major, protocol_minor)
@@ -580,7 +582,10 @@ impl AppSession {
         if instance_id != self.authority.instance_id() {
             return Err(AppdError::App("hello declared a different instance id"));
         }
-        if !self.authority.permits_protocol_version(protocol_major, protocol_minor) {
+        if !self
+            .authority
+            .permits_protocol_version(protocol_major, protocol_minor)
+        {
             return Err(AppdError::Contract(ContractError::UnsupportedVersion));
         }
         Ok(())

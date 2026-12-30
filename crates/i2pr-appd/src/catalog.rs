@@ -215,7 +215,7 @@ fn authority_for_decision(
         decision.package.manifest.host_protocol_min.clone(),
         decision.package.manifest.host_protocol_max.clone(),
     )
-        .map_err(|_| LaunchBuildError::Refused("manager launch authority rejected"))
+    .map_err(|_| LaunchBuildError::Refused("manager launch authority rejected"))
 }
 
 fn fresh_instance_id(

@@ -306,7 +306,9 @@ mod tests {
                         publisher_id: publisher.clone(),
                         app_id: app_id.clone(),
                         selected: Some(identity.clone()),
-                        granted_capabilities: if app_id.as_str().ends_with(".sam") || app_id.as_str().ends_with(".samv10") {
+                        granted_capabilities: if app_id.as_str().ends_with(".sam")
+                            || app_id.as_str().ends_with(".samv10")
+                        {
                             vec![Capability::Sam]
                         } else {
                             vec![Capability::I2cp]
@@ -1460,7 +1462,9 @@ mod tests {
     }
 
     fn assert_sdk_minors(outcome: &Outcome) {
-        let minors: BTreeSet<u64> = outcome.transcript.iter()
+        let minors: BTreeSet<u64> = outcome
+            .transcript
+            .iter()
             .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("sdk-minor"))
             .filter_map(|row| row.get("detail").and_then(|v| v.as_u64()))
             .collect();

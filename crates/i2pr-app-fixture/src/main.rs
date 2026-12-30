@@ -201,9 +201,17 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
     futures_executor::block_on(async {
         let app_id = i2pr_app_proto::AppId::parse(request.app_id.clone())
             .map_err(|error| FixtureError::Transport(error.to_string()))?;
-        let minor = if request.app_id.ends_with(".samv10") { 0 } else { i2pr_app_proto::PROTOCOL_MINOR };
+        let minor = if request.app_id.ends_with(".samv10") {
+            0
+        } else {
+            i2pr_app_proto::PROTOCOL_MINOR
+        };
         let mut session = i2pr_app_sdk::Session::connect_with_minor(
-            reader, writer, app_id, request.instance.to_string(), minor,
+            reader,
+            writer,
+            app_id,
+            request.instance.to_string(),
+            minor,
         )
         .await
         .map_err(|error| FixtureError::Transport(error.to_string()))?;

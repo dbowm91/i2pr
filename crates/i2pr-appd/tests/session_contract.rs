@@ -78,8 +78,14 @@ fn authority_with_range(capabilities: &[Capability], min: u8, max: u8) -> Launch
             },
             max_connections: 8,
         },
-        i2pr_app_proto::VersionPair { major: u16::from(PROTOCOL_MAJOR), minor: u16::from(min) },
-        i2pr_app_proto::VersionPair { major: u16::from(PROTOCOL_MAJOR), minor: u16::from(max) },
+        i2pr_app_proto::VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: u16::from(min),
+        },
+        i2pr_app_proto::VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: u16::from(max),
+        },
     )
     .expect("authority")
 }
@@ -748,14 +754,16 @@ async fn a_wrong_instance_id_kills_the_launch() {
 #[tokio::test]
 async fn matching_greeting_and_hello_outside_the_sealed_range_are_refused() {
     let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
-    let (mut app, task) = start_session_with_authority(
-        &mut harness, authority_with_range(&[Capability::Sam], 0, 0),
-    ).await;
+    let (mut app, task) =
+        start_session_with_authority(&mut harness, authority_with_range(&[Capability::Sam], 0, 0))
+            .await;
     app.greet().await;
     app.send_control(&hello()).await;
     assert_eq!(
         end_of(task).await,
-        SessionEnd::Refused(AppdError::Contract(i2pr_app_proto::ContractError::UnsupportedVersion))
+        SessionEnd::Refused(AppdError::Contract(
+            i2pr_app_proto::ContractError::UnsupportedVersion
+        ))
     );
 }
 
@@ -770,10 +778,13 @@ async fn greeting_and_hello_cannot_disagree_on_a_supported_minor() {
         instance_id: AppInstanceId::new(INSTANCE).expect("instance"),
         protocol_major: PROTOCOL_MAJOR,
         protocol_minor: PROTOCOL_MINOR,
-    }).await;
+    })
+    .await;
     assert_eq!(
         end_of(task).await,
-        SessionEnd::Refused(AppdError::Contract(i2pr_app_proto::ContractError::UnsupportedVersion))
+        SessionEnd::Refused(AppdError::Contract(
+            i2pr_app_proto::ContractError::UnsupportedVersion
+        ))
     );
 }
 
