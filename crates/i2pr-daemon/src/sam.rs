@@ -1496,7 +1496,10 @@ impl SamServiceState {
             return false;
         }
         let primary = SamSessionId::new("grant-primary").unwrap();
-        let entry = self.session_registry.get(&primary).expect("fixture primary");
+        let entry = self
+            .session_registry
+            .get(&primary)
+            .expect("fixture primary");
         assert_eq!(entry.destination_id(), destination_id);
         for child in ["stream", "signed", "raw"] {
             let child = self
@@ -1513,11 +1516,9 @@ impl SamServiceState {
         let destinations = self.sam_destinations.lock().unwrap();
         let bridge = destinations.get(destination_id).unwrap();
         bridge.with(|bridge| {
-            let envelope = i2pr_proto::streaming::decode_client_payload(
-                &request.application_payload,
-                65_536,
-            )
-            .unwrap();
+            let envelope =
+                i2pr_proto::streaming::decode_client_payload(&request.application_payload, 65_536)
+                    .unwrap();
             let mut receiver = DatagramManager::new();
             receiver
                 .process_inbound_at(DatagramInboundRequest {
@@ -1551,11 +1552,9 @@ impl SamServiceState {
                     },
                 )
                 .unwrap();
-            let incoming = i2pr_proto::streaming::decode_client_payload(
-                &reply.application_payload,
-                65_536,
-            )
-            .unwrap();
+            let incoming =
+                i2pr_proto::streaming::decode_client_payload(&reply.application_payload, 65_536)
+                    .unwrap();
             bridge
                 .datagrams_mut()
                 .process_inbound_at(DatagramInboundRequest {
