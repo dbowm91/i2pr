@@ -978,5 +978,5 @@ async fn embedded_static_site_authenticated_streams() {
     );
     assert!(manager.snapshot().server_syns_accepted_total > 0);
     assert_eq!(manager.snapshot().server_target_dials_succeeded_total, 0);
-    cancel.cancel();
+    cancel.cancel(i2pr_core::CancellationReason::ParentScope);
 }
