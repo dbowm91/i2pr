@@ -159,7 +159,15 @@ impl Fixture {
 }
 
 async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) -> Fixture {
-    let service = Ssu2RuntimeService::new(
+    start_fixture_with_config_and_mtu(config, keys, 1280).await
+}
+
+async fn start_fixture_with_config_and_mtu(
+    config: Ssu2RuntimeConfig,
+    keys: RouterKeys,
+    local_mtu: u16,
+) -> Fixture {
+    let service = Ssu2RuntimeService::new_for_controlled_mtu(
         config,
         Ssu2IdentityMaterial {
             router_hash: keys.hash,
@@ -167,6 +175,7 @@ async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) 
             intro_key: keys.intro,
             router_info: keys.router_info.clone(),
         },
+        local_mtu,
     )
     .expect("service");
     let token = CancellationToken::new();
@@ -306,6 +315,128 @@ async fn tokenless_establishment_over_real_udp() {
 
     a.shutdown_scope().await;
     b.shutdown_scope().await;
+}
+
+#[tokio::test]
+async fn runtime_negotiates_authenticated_version_from_peer_address() {
+    use i2pr_transport_ssu2::Ssu2RouterAddress;
+    for (enabled, mtu, expected) in [
+        (true, "1500", constants::SSU2_VERSION_HYBRID_MLKEM768),
+        (true, "1280", constants::SSU2_VERSION_HYBRID_MLKEM512),
+        (false, "1500", constants::SSU2_VERSION),
+    ] {
+        let a = start_fixture_with_config_and_mtu(
+            Ssu2RuntimeConfig {
+                pq_hybrid_enabled: enabled,
+                ..Ssu2RuntimeConfig::default()
+            },
+            make_router_keys(),
+            1500,
+        )
+        .await;
+        let b = start_fixture_with_config_and_mtu(
+            Ssu2RuntimeConfig {
+                pq_hybrid_enabled: true,
+                ..Ssu2RuntimeConfig::default()
+            },
+            make_router_keys(),
+            mtu.parse().expect("MTU"),
+        )
+        .await;
+        let address = RouterAddress::new(
+            10,
+            Date::from_millis(0),
+            "SSU2".to_string(),
+            Mapping::from_entries(vec![
+                ("host".to_string(), b.addr().ip().to_string()),
+                ("port".to_string(), b.addr().port().to_string()),
+                ("v".to_string(), "2".to_string()),
+                (
+                    "s".to_string(),
+                    i2p_b64_encode(b.keys.static_public.as_bytes()),
+                ),
+                ("i".to_string(), i2p_b64_encode(b.keys.intro.as_bytes())),
+                ("pq".to_string(), "4,3".to_string()),
+                ("mtu".to_string(), mtu.to_string()),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        let parsed = Ssu2RouterAddress::parse(&address).expect("peer address");
+        let target = a
+            .dial_target(&b.keys, b.addr())
+            .with_peer_router_address(&parsed);
+        let established = a
+            .service
+            .dial_ssu2(target, DIAL_TIMEOUT, &CancellationToken::new())
+            .await
+            .expect("dial");
+        wait_for_active(&b, 1).await;
+        let a_link = established.link.clone().link_id();
+        assert_eq!(a.service.session_handshake_version(a_link), Some(expected));
+        let b_links = b.service.session_peer_links(a.keys.peer);
+        assert_eq!(b_links.len(), 1);
+        assert_eq!(
+            b.service.session_handshake_version(b_links[0]),
+            Some(expected)
+        );
+        a.shutdown_scope().await;
+        b.shutdown_scope().await;
+    }
+}
+
+#[tokio::test]
+async fn controlled_mtu_cannot_bind_or_dial_outside_loopback() {
+    let keys = make_router_keys();
+    let identity = Ssu2IdentityMaterial {
+        router_hash: keys.hash,
+        static_secret_bytes: keys.static_bytes,
+        intro_key: keys.intro,
+        router_info: keys.router_info.clone(),
+    };
+    let service =
+        Ssu2RuntimeService::new_for_controlled_mtu(Ssu2RuntimeConfig::default(), identity, 1500)
+            .expect("controlled MTU");
+    let token = CancellationToken::new();
+    let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+    let result = service
+        .start(
+            &scope,
+            Ssu2SocketConfig {
+                ipv4: Some("0.0.0.0:0".parse().unwrap()),
+                ipv6: None,
+            },
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "wildcard bind must be refused before socket creation"
+    );
+    let _handle = service
+        .start(
+            &scope,
+            Ssu2SocketConfig {
+                ipv4: Some("127.0.0.1:0".parse().unwrap()),
+                ipv6: None,
+            },
+        )
+        .await
+        .expect("isolated bind");
+    let target = Ssu2DialTarget::new_private_lan(
+        keys.peer,
+        keys.hash,
+        "10.255.255.254:17654".parse().unwrap(),
+        keys.static_public,
+        keys.intro,
+    )
+    .expect("private-LAN target");
+    assert!(matches!(
+        service.dial_ssu2(target, DIAL_TIMEOUT, &token).await,
+        Err(Ssu2DialOutcome::Failed)
+    ));
+    assert_eq!(service.snapshot().pending_outbound, 0);
+    service.shutdown();
+    let _ = scope.shutdown().await;
 }
 
 /// The bounded active-peer-hash projection names exactly the
