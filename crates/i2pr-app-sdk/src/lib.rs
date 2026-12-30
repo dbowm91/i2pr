@@ -599,6 +599,9 @@ mod tokio_session {
         RequestId::new(id).map_err(|_| SdkError::Closed)
     }
 
+    pub use AppSession as Session;
+    pub use SdkError as Error;
+
     #[cfg(test)]
     mod event_tests {
         use super::*;
@@ -893,9 +896,6 @@ mod tokio_session {
             });
         }
     }
-
-    pub use AppSession as Session;
-    pub use SdkError as Error;
 }
 
 #[cfg(feature = "tokio-adapter")]
