@@ -1006,6 +1006,7 @@ mod tests {
     async fn a_real_fixture_reaches_sam_over_the_private_gateway() {
         let outcome = run("sam", Plan::new("sam-happy-path", "sam,i2cp")).await;
         outcome.assert_succeeded("sam happy path");
+        assert_eq!(outcome.detail("sdk-two-streams")["count"], 2);
 
         assert_eq!(
             outcome.detail("capabilities"),
