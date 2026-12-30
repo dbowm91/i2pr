@@ -15,3 +15,15 @@ the caller's writer, so the SDK adds no hidden unbounded queue.
 The API and protocol are experimental. Crate versions are semver-managed
 independently from the router binary; wire compatibility follows the protocol
 major/minor fields and normative managed-app reference.
+
+With `tokio-adapter`, the single mutable session owner can dispatch
+`AppEvent` values in wire order via `next_event`. Correlated operations consume
+their own response and preserve interleaved events in a bounded queue.
+Lifecycle state is applied once upon wire receipt; already received data may
+precede its terminal event in the queue. Legacy kind-filtering reads remain
+available, but cannot preserve order across different calls.
+
+Partial inbound frames and one pending outbound frame are session-owned
+across cancellation. Cancelling a correlated host mutation closes the API
+to further operations, because its outcome is ambiguous. No hidden replay,
+host task, new capability, direct socket or new dependency is introduced.
