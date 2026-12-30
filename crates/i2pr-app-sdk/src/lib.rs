@@ -285,10 +285,10 @@ mod tokio_session {
                 .iter()
                 .position(|e| matches!(e, AppEvent::Data(_)))
             {
-                if let Some(AppEvent::Data(frame)) = self.pending_events.remove(index) {
-                    if self.streams.contains(&frame.stream_id) {
-                        return Ok(frame);
-                    }
+                if let Some(AppEvent::Data(frame)) = self.pending_events.remove(index)
+                    && self.streams.contains(&frame.stream_id)
+                {
+                    return Ok(frame);
                 }
             }
             loop {
@@ -307,10 +307,9 @@ mod tokio_session {
                 .pending_events
                 .iter()
                 .position(|e| matches!(e, AppEvent::Control(_)))
+                && let Some(AppEvent::Control(message)) = self.pending_events.remove(index)
             {
-                if let Some(AppEvent::Control(message)) = self.pending_events.remove(index) {
-                    return Ok(message);
-                }
+                return Ok(message);
             }
             self.next_control().await
         }
