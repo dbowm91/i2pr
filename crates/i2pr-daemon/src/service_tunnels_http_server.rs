@@ -713,9 +713,8 @@ impl EmbeddedStaticSite {
         connections: usize,
         buffered_bytes: usize,
     ) -> Result<Self, crate::service_tunnels::ServiceTunnelError> {
-        use eggserve_primitives::{
-            ErrorRepresentationPolicy, ResponsePolicy, StaticMetadataPolicy, StaticPolicy,
-        };
+        use eggserve_primitives::{ErrorRepresentationPolicy, StaticMetadataPolicy, StaticPolicy};
+        use eggserve_server::response_policy::ResponsePolicy;
         use eggserve_server::{Http1RequestTargetMode, RuntimeConfig, RuntimeState};
         let invalid = || {
             crate::service_tunnels::ServiceTunnelError::InvalidConfig(
