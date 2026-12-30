@@ -200,7 +200,7 @@ async fn start_fixture_with_bandwidth(
         bandwidth,
     )
     .expect("service");
-    start_fixture_service(service, keys).await
+    start_fixture_service(service, keys, false).await
 }
 
 async fn start_fixture_with_config_and_mtu(
@@ -228,10 +228,10 @@ async fn start_fixture_with_family(
         local_mtu,
     )
     .expect("service");
-    start_fixture_service(service, keys).await
+    start_fixture_service(service, keys, ipv6).await
 }
 
-async fn start_fixture_service(service: Ssu2RuntimeService, keys: RouterKeys) -> Fixture {
+async fn start_fixture_service(service: Ssu2RuntimeService, keys: RouterKeys, ipv6: bool) -> Fixture {
     let token = CancellationToken::new();
     let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
     let handle = service
