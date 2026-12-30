@@ -6531,7 +6531,8 @@ async fn dial_and_bootstrap_router_only(
         responder_intro,
         options.ssu2_qualification_profile,
         options.ssu2_public_dial,
-    )?;
+    )?
+    .with_peer_router_address(&peer_ssu2);
     // Establish the authenticated session.
     let _ = Box::pin(ssu2_handle.dial(target, options.dial_timeout, &CancellationToken::new()))
         .await

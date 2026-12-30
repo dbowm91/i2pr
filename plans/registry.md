@@ -392,12 +392,13 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 | **605** | **blocked: pinned interop WP5 (local hybrid landed)** | [hybrid ML-KEM-768 ratchet and LeaseSet](implementation/destination-streaming/605-hybrid-mlkem768-ratchet-and-leaseset.md) | Capability. Local hybrid ECIES/LeaseSet landed on PR branch; acceptance blocked on WP5 pinned i2pd/Java (three LeaseSet shapes). **Advertises nothing.** Partial closure: [`plans/closure/destination-streaming/605-status.md`](closure/destination-streaming/605-status.md). |
 | **606** | **blocked: pinned interop WP4 (hybrid runtime landed)** | [NTCP2 hybrid ML-KEM-768 on the same port](implementation/ntcp2-transport/606-ntcp2-hybrid-mlkem768-on-the-same-port.md) | Capability. Hybrid transcript, state machine, `[transport.ntcp2] pq_hybrid_enabled`, typed `pq`, opt-in `pq=4` publication landed; WP4 pinned i2pd/Java sessions open. Classical default unchanged. **Advertises nothing.** Partial closure: [`plans/closure/ntcp2-transport/606-status.md`](closure/ntcp2-transport/606-status.md). |
 | **607** | **blocked: pinned interop WP5 (SSU2 hybrid product landed)** | [SSU2 hybrid ML-KEM-512 and ML-KEM-768](implementation/ssu2/607-ssu2-hybrid-mlkem-512-and-768.md) | Capability. Hybrid handshake, selection, opt-in `pq`, `[ssu2] pq_hybrid_enabled` at `e039d001`; WP5 `ssu2_hybrid_pinned_interop` ignore-gated. Default publication pq-free; Plan 161 classical evidence unchanged. **Advertises nothing.** Partial closure: [`plans/closure/ssu2/607-status.md`](closure/ssu2/607-status.md). |
+| **633** | **in progress: controlled qualification preparation** | [Hybrid interop entry-point preparation](implementation/ssu2/633-hybrid-interop-entry-point-preparation.md) | Corrective infrastructure for Plans 605–607; external pinned qualification remains open. No advertisement or support promotion. |
 
 ## SSU2 inbound bandwidth scheduling
 
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
-| **644** | **active: inbound bandwidth timer progress** | [inbound bandwidth timer progress](implementation/ssu2/644-inbound-bandwidth-timer-progress.md) | Existing SSU2 runtime and bandwidth governor; real local UDP retransmission/expiry and authenticated recovery passed; [644-status](closure/ssu2/644-status.md); ordinary CI pending |
+| **644** | **active: inbound bandwidth timer progress** | [inbound bandwidth timer progress](implementation/ssu2/644-inbound-bandwidth-timer-progress.md) | Existing SSU2 runtime and bandwidth governor; real local UDP retransmission/expiry and authenticated recovery passed; [644-status](diagnostics/2026-12-29-plan644-local-evidence.md); ordinary CI pending |
 
 ## Active subsystem roadmaps
 

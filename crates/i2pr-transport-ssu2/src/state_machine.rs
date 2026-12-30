@@ -214,6 +214,7 @@ impl std::fmt::Debug for HandshakeAction {
 /// secrets are released when the transcript splits; only directional
 /// data-phase ciphers remain.
 pub struct AuthenticatedSsu2Session {
+    handshake_version: u8,
     peer: AuthenticatedPeer,
     keys: Ssu2SplitKeys,
     local_conn_id: u64,
@@ -276,6 +277,12 @@ impl core::fmt::Debug for PeerNewToken {
 }
 
 impl AuthenticatedSsu2Session {
+    /// Returns the authenticated handshake wire version (2 classical, 3
+    /// ML-KEM-512, 4 ML-KEM-768), not an advertised peer capability.
+    pub const fn handshake_version(&self) -> u8 {
+        self.handshake_version
+    }
+
     /// Returns the validated authenticated peer material.
     pub const fn peer(&self) -> &AuthenticatedPeer {
         &self.peer
@@ -935,6 +942,7 @@ impl Initiator {
         // address.
         let observed_address = find_observed_address(&created_payload);
         let session = AuthenticatedSsu2Session {
+            handshake_version: wire_version,
             peer,
             keys,
             local_conn_id: self.local_conn_id,
@@ -1776,6 +1784,7 @@ impl Responder {
         };
         let keys = transcript.split()?;
         let session = AuthenticatedSsu2Session {
+            handshake_version: self.inbound_wire_version,
             peer,
             keys,
             local_conn_id: self.local_conn_id,

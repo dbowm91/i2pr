@@ -254,6 +254,7 @@ fn build_signed_ls2(
     published: u32,
     end_seconds: u32,
     expires: u32,
+    hybrid: bool,
 ) -> LeaseSet2 {
     let offset = expires.saturating_sub(published);
     let offset_u16 = u16::try_from(offset).expect("offset fits");
@@ -265,10 +266,20 @@ fn build_signed_ls2(
         LeaseSet2Flags::from_raw(0),
     )
     .expect("header");
-    let encryption_keys = vec![
+    let mut encryption_keys = Vec::new();
+    if hybrid {
+        encryption_keys.push(
+            LeaseSet2EncryptionKey::new(
+                CryptoKeyType::MlKem768X25519,
+                x25519_public_bytes.to_vec(),
+            )
+            .expect("hybrid encryption key"),
+        );
+    }
+    encryption_keys.push(
         LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, x25519_public_bytes.to_vec())
             .expect("encryption key"),
-    ];
+    );
     let leases = vec![Lease2::new(
         gateway,
         tunnel_id,
@@ -299,10 +310,20 @@ fn build_signed_ls2(
         LeaseSet2Flags::from_raw(0),
     )
     .expect("header");
-    let encryption_keys = vec![
+    let mut encryption_keys = Vec::new();
+    if hybrid {
+        encryption_keys.push(
+            LeaseSet2EncryptionKey::new(
+                CryptoKeyType::MlKem768X25519,
+                x25519_public_bytes.to_vec(),
+            )
+            .expect("hybrid encryption key"),
+        );
+    }
+    encryption_keys.push(
         LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, x25519_public_bytes.to_vec())
             .expect("encryption key"),
-    ];
+    );
     let leases = vec![Lease2::new(
         gateway,
         tunnel_id,
@@ -324,10 +345,18 @@ async fn write_create_lease_set2(
     body.extend_from_slice(&session.get().to_be_bytes());
     body.push(3);
     body.extend_from_slice(&lease_set_bytes);
-    body.push(1);
-    body.extend_from_slice(&4u16.to_be_bytes());
-    body.extend_from_slice(&(x25519_secret.len() as u16).to_be_bytes());
-    body.extend_from_slice(&x25519_secret);
+    body.push(
+        lease_set
+            .encryption_keys()
+            .len()
+            .try_into()
+            .expect("key count"),
+    );
+    for key in lease_set.encryption_keys() {
+        body.extend_from_slice(&key.key_type().code().to_be_bytes());
+        body.extend_from_slice(&(x25519_secret.len() as u16).to_be_bytes());
+        body.extend_from_slice(&x25519_secret);
+    }
     let frame = encode_frame(41, &body).expect("create lease set frame");
     write_all(stream, &frame).await;
 }
@@ -577,6 +606,15 @@ async fn zero_hop_request_is_nonempty_and_session_unusable_before_install() {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn zero_hop_install_succeeds_and_session_becomes_usable() {
+    assert_zero_hop_install(false).await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn zero_hop_dual_key_install_succeeds_and_session_becomes_usable() {
+    assert_zero_hop_install(true).await;
+}
+
+async fn assert_zero_hop_install(hybrid: bool) {
     let (state, address, scope, parent) = start_listener(i2cp_config()).await;
     let mut client = TcpStream::connect(address).await.expect("connect");
     hello_i2cp(&mut client).await;
@@ -605,6 +643,7 @@ async fn zero_hop_install_succeeds_and_session_becomes_usable() {
         published,
         end,
         expires,
+        hybrid,
     );
     write_create_lease_set2(&mut client, session, &ls2, x25519_secret).await;
     for _ in 0..32 {
@@ -673,6 +712,7 @@ async fn zero_lease_and_foreign_leases_are_rejected() {
         published,
         published.saturating_add(300),
         published.saturating_add(500),
+        false,
     );
     write_create_lease_set2(&mut client, session, &foreign, x25519_secret).await;
     for _ in 0..64 {
@@ -733,6 +773,7 @@ async fn destroy_releases_zero_hop_and_sibling_stays_usable() {
         published,
         published.saturating_add(300),
         published.saturating_add(500),
+        false,
     );
     write_create_lease_set2(&mut client_a, session_a, &ls2_a, secret_a).await;
     for _ in 0..32 {
@@ -762,6 +803,7 @@ async fn destroy_releases_zero_hop_and_sibling_stays_usable() {
         published,
         published.saturating_add(300),
         published.saturating_add(500),
+        false,
     );
     write_create_lease_set2(&mut client_b, session_b, &ls2_b, secret_b).await;
     for _ in 0..32 {

@@ -21,10 +21,13 @@
 use i2pr_client::{
     DestinationConfig, DestinationIdentity, DestinationIdentityError, DestinationOwnership,
     DestinationPublic, DestinationRuntime, InboundDecryptionCapability, LeaseSetError,
-    build_signed_lease_set2_classical,
+    build_signed_lease_set2, build_signed_lease_set2_classical,
 };
 use i2pr_crypto::verify_lease_set2;
-use i2pr_proto::{Lease2, LeaseSet2};
+use i2pr_proto::{
+    CryptoKeyType, Lease2, LeaseSet2, LeaseSet2EncryptionKey, LeaseSet2Flags, LeaseSet2Header,
+    Mapping, SignatureValue,
+};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -180,6 +183,81 @@ fn install_client_lease_set2_with_matching_decryption_key_commits_atomically() {
     let summary = runtime.lease_set_summary();
     assert!(summary.present);
     assert_eq!(summary.lease_count, 1);
+}
+
+#[test]
+fn install_client_lease_set2_with_dual_hybrid_keys_commits_atomically() {
+    let (identity, public, mut runtime) = usable_client_runtime(313);
+    let leases = runtime.inbound_lease_sources(NOW_SECONDS);
+    let record = build_signed_lease_set2(&identity, &leases, NOW_SECONDS as u32)
+        .expect("signed dual-key record");
+    assert_eq!(
+        record
+            .encryption_keys()
+            .iter()
+            .map(|key| key.key_type().code())
+            .collect::<Vec<_>>(),
+        vec![6, 4]
+    );
+    runtime
+        .install_client_lease_set2(record, capability_for(&identity), NOW_SECONDS)
+        .expect("dual-key install");
+    assert_eq!(
+        runtime.client_lease_set().expect("installed").key(),
+        public.id().as_netdb_key()
+    );
+    assert!(runtime.decryption_capability().is_some());
+}
+
+#[test]
+fn dual_lease_set_with_different_classical_key_is_rejected_atomically() {
+    let (identity, _, mut runtime) = usable_client_runtime(314);
+    let (other, _) = client_identity_and_public(315);
+    let leases = runtime.inbound_lease_sources(NOW_SECONDS);
+    let record = build_signed_lease_set2(&identity, &leases, NOW_SECONDS as u32).unwrap();
+    let keys = vec![
+        record.encryption_keys()[0].clone(),
+        LeaseSet2EncryptionKey::new(CryptoKeyType::X25519, other.static_public_bytes().to_vec())
+            .unwrap(),
+    ];
+    let header = || {
+        LeaseSet2Header::new(
+            identity.destination().clone(),
+            record.published_seconds(),
+            (record.expires_seconds() - record.published_seconds())
+                .try_into()
+                .unwrap(),
+            LeaseSet2Flags::from_raw(0),
+        )
+        .unwrap()
+    };
+    let unsigned = LeaseSet2::new(
+        header(),
+        Mapping::empty(),
+        keys.clone(),
+        record.leases().to_vec(),
+        SignatureValue::new(
+            i2pr_crypto::ROUTER_SIGNING_KEY_TYPE,
+            vec![0; i2pr_crypto::SIGNATURE_LENGTH],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let signed = LeaseSet2::new(
+        header(),
+        Mapping::empty(),
+        keys,
+        record.leases().to_vec(),
+        identity.sign(&unsigned.signature_preimage()).unwrap(),
+    )
+    .unwrap();
+    verify_lease_set2(&signed).expect("valid signature");
+    assert!(matches!(
+        runtime.install_client_lease_set2(signed, capability_for(&identity), NOW_SECONDS),
+        Err(LeaseSetError::DecryptionKeyMismatch)
+    ));
+    assert!(runtime.client_lease_set().is_none());
+    assert!(runtime.decryption_capability().is_none());
 }
 
 #[test]

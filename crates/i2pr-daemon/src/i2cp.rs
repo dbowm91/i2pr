@@ -915,34 +915,46 @@ impl I2cpServiceState {
             ));
         }
         let destination_id = entry.destination_id;
-        let private_key = private_keys.first().ok_or_else(|| {
-            ReserveError::Wire("CreateLeaseSet2 carried no private key".to_owned())
-        })?;
-        if private_key.as_bytes().len() != X25519_KEY_LENGTH {
+        // The wire codec requires ordered public/private pairs. Recheck
+        // at this ownership boundary, and derive each public key rather
+        // than trusting the key bytes supplied in the LeaseSet.
+        if private_keys.len() != lease_set.encryption_keys().len() {
             return Err(ReserveError::Wire(
-                "CreateLeaseSet2 private key length mismatch".to_owned(),
+                "CreateLeaseSet2 key count mismatch".to_owned(),
             ));
         }
-        let mut secret_bytes = [0_u8; X25519_KEY_LENGTH];
-        secret_bytes.copy_from_slice(private_key.as_bytes());
-        let encryption_public_bytes: [u8; X25519_KEY_LENGTH] = lease_set
-            .encryption_keys()
-            .first()
-            .and_then(|k| {
-                let bytes = k.as_bytes();
-                if bytes.len() == X25519_KEY_LENGTH {
-                    let mut out = [0_u8; X25519_KEY_LENGTH];
-                    out.copy_from_slice(bytes);
-                    Some(out)
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| {
-                ReserveError::Wire("LeaseSet2 encryption key length mismatch".to_owned())
-            })?;
-        let capability =
-            InboundDecryptionCapability::from_secret_bytes(encryption_public_bytes, secret_bytes);
+        let mut capability = None;
+        for (public, private) in lease_set.encryption_keys().iter().zip(private_keys) {
+            if private.key_type() != public.key_type()
+                || !matches!(
+                    public.key_type(),
+                    i2pr_proto::CryptoKeyType::X25519 | i2pr_proto::CryptoKeyType::MlKem768X25519
+                )
+            {
+                return Err(ReserveError::Wire(
+                    "CreateLeaseSet2 unsupported or mismatched key type".to_owned(),
+                ));
+            }
+            let secret_bytes: [u8; X25519_KEY_LENGTH] =
+                private.as_bytes().try_into().map_err(|_| {
+                    ReserveError::Wire("CreateLeaseSet2 private key length mismatch".to_owned())
+                })?;
+            let derived = i2pr_crypto::X25519PrivateKey::from_bytes(secret_bytes).public_bytes();
+            if derived.as_slice() != public.as_bytes() {
+                return Err(ReserveError::Wire(
+                    "CreateLeaseSet2 decryption key mismatch".to_owned(),
+                ));
+            }
+            if capability.is_none() {
+                capability = Some(InboundDecryptionCapability::from_secret_bytes(
+                    derived,
+                    secret_bytes,
+                ));
+            }
+        }
+        let capability = capability.ok_or_else(|| {
+            ReserveError::Wire("CreateLeaseSet2 carried no private key".to_owned())
+        })?;
         let mut registry = self
             .destination_registry
             .lock()

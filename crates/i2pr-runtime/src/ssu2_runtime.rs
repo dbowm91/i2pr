@@ -783,6 +783,8 @@ pub enum Ssu2RuntimeConfigError {
     InvalidIdentity,
     /// A dial target failed validation.
     InvalidDialTarget,
+    /// Local qualification MTU is outside the supported range.
+    InvalidMtu,
 }
 
 impl fmt::Display for Ssu2RuntimeConfigError {
@@ -806,6 +808,7 @@ impl fmt::Display for Ssu2RuntimeConfigError {
             }
             Self::InvalidIdentity => formatter.write_str("invalid SSU2 local identity material"),
             Self::InvalidDialTarget => formatter.write_str("invalid SSU2 dial target"),
+            Self::InvalidMtu => formatter.write_str("invalid SSU2 qualification MTU"),
         }
     }
 }
@@ -1852,6 +1855,7 @@ struct ConfirmedResend {
 
 /// One active authenticated session with its exact manager link.
 struct ActiveSession {
+    handshake_version: u8,
     link_id: LinkId,
     peer: PeerId,
     direction: Direction,
@@ -2439,6 +2443,28 @@ impl Ssu2RuntimeService {
         identity: Ssu2IdentityMaterial,
         bandwidth: Option<BandwidthGovernor>,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
+        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, SSU2_DEFAULT_MTU)
+    }
+
+    /// Explicit local MTU for isolated loopback interoperability qualification.
+    /// Non-default MTU services cannot bind outside loopback.
+    pub fn new_for_controlled_mtu(
+        config: Ssu2RuntimeConfig,
+        identity: Ssu2IdentityMaterial,
+        local_mtu: u16,
+    ) -> Result<Self, Ssu2RuntimeConfigError> {
+        if !(SSU2_DEFAULT_MTU..=1500).contains(&local_mtu) {
+            return Err(Ssu2RuntimeConfigError::InvalidMtu);
+        }
+        Self::new_with_bandwidth_and_mtu(config, identity, None, local_mtu)
+    }
+
+    fn new_with_bandwidth_and_mtu(
+        config: Ssu2RuntimeConfig,
+        identity: Ssu2IdentityMaterial,
+        bandwidth: Option<BandwidthGovernor>,
+        local_mtu: u16,
+    ) -> Result<Self, Ssu2RuntimeConfigError> {
         config.validate()?;
         if identity.router_info.is_empty()
             || identity.router_info.len() > constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES
@@ -2541,7 +2567,7 @@ impl Ssu2RuntimeService {
                 local_intro: identity.intro_key,
                 local_router_info: Mutex::new(identity.router_info),
                 local_router_info_generation: AtomicU64::new(0),
-                local_mtu: SSU2_DEFAULT_MTU,
+                local_mtu,
                 manager,
                 backoff: DialAdmission::new(DialBackoffConfig::default(), SSU2_BACKOFF_ENTRIES)
                     .map_err(|_| Ssu2RuntimeConfigError::InconsistentLimits)?,
@@ -2663,6 +2689,18 @@ impl Ssu2RuntimeService {
             .map(|record| record.peer_router_info.clone())
     }
 
+    /// Returns the authenticated handshake version of this exact live link.
+    /// Absent links do not yield evidence.
+    pub fn session_handshake_version(&self, link_id: LinkId) -> Option<u8> {
+        self.shared
+            .state
+            .lock()
+            .ok()?
+            .active
+            .get(&link_id)
+            .map(|record| record.handshake_version)
+    }
+
     /// Returns the live link identifiers for one peer, if any.
     ///
     /// Read-only diagnostics so tests resolve per-link observations
@@ -2715,6 +2753,14 @@ impl Ssu2RuntimeService {
     ) -> Result<Ssu2ServiceHandle, Ssu2BindError> {
         if sockets.ipv4.is_none() && sockets.ipv6.is_none() {
             return Err(Ssu2BindError::NoSocket);
+        }
+        if self.shared.local_mtu != SSU2_DEFAULT_MTU
+            && [sockets.ipv4, sockets.ipv6]
+                .into_iter()
+                .flatten()
+                .any(|address| !address.ip().is_loopback())
+        {
+            return Err(Ssu2BindError::Bind);
         }
         // Record the requested families before binding, so a partial or failed
         // bind still reports which families the composition asked for.
@@ -5887,6 +5933,9 @@ impl Ssu2RuntimeService {
         timeout: Duration,
         cancellation: &CancellationToken,
     ) -> Result<Ssu2EstablishedLink, Ssu2DialOutcome> {
+        if self.shared.local_mtu != SSU2_DEFAULT_MTU && !target.address().ip().is_loopback() {
+            return Err(Ssu2DialOutcome::Failed);
+        }
         if timeout.is_zero() || timeout > MAX_SSU2_RUNTIME_DURATION {
             return Err(Ssu2DialOutcome::Failed);
         }
@@ -6842,7 +6891,10 @@ impl Ssu2RuntimeService {
             local_intro: self.shared.local_intro,
             remote_intro,
             initial_send_packet_number: 0,
-            max_payload_bytes: SessionConfig::max_payload_for_mtu(self.shared.local_mtu, false),
+            max_payload_bytes: SessionConfig::max_payload_for_mtu(
+                SSU2_DEFAULT_MTU,
+                peer_addr.is_ipv6(),
+            ),
             idle_timeout_ms: idle_ms,
             keepalive_interval_ms,
         };
@@ -6988,6 +7040,7 @@ impl Ssu2RuntimeService {
                 wall_secs(),
             );
         }
+        let handshake_version = auth.handshake_version();
         let peer_router_info = auth.peer().router_info.clone();
         let session = match self.construct_session(
             state,
@@ -7100,6 +7153,7 @@ impl Ssu2RuntimeService {
         self.insert_active_locked(
             state,
             ActiveSession {
+                handshake_version,
                 link_id,
                 peer: target.peer(),
                 direction: Direction::Outbound,
@@ -7155,6 +7209,7 @@ impl Ssu2RuntimeService {
                 return;
             }
         };
+        let handshake_version = auth.handshake_version();
         let peer_router_info = auth.peer().router_info.clone();
         let mut session =
             match self.construct_session(state, auth, remote_intro, source, Direction::Inbound) {
@@ -7273,6 +7328,7 @@ impl Ssu2RuntimeService {
         self.insert_active_locked(
             state,
             ActiveSession {
+                handshake_version,
                 link_id,
                 peer,
                 direction: Direction::Inbound,
@@ -7306,8 +7362,8 @@ impl Ssu2RuntimeService {
 
 impl Ssu2RuntimeService {
     fn initiator_config_for_target(&self, target: Ssu2DialTarget) -> InitiatorConfig {
-        let local_ipv6 = false;
         let peer_ipv6 = matches!(target.address().ip(), std::net::IpAddr::V6(_));
+        let local_ipv6 = peer_ipv6;
         let local_pq = i2pr_transport_ssu2::local_pq_capabilities(
             self.shared.config.pq_hybrid_enabled,
             self.shared.local_mtu,
