@@ -73,6 +73,7 @@ use std::sync::{
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::FutureExt;
 use i2pr_crypto::X25519PrivateKey;
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress, RouterInfo, SigningPublicKey};
 use i2pr_transport::{
@@ -138,6 +139,7 @@ pub const MAX_SSU2_INBOUND_QUEUE_CEILING: usize = 1024;
 pub const SSU2_DEFAULT_MTU: u16 = 1280;
 /// SessionConfirmed fragment budget used for local RouterInfo emission.
 pub const SSU2_CONFIRMED_MTU_PAYLOAD: usize = 1000;
+const SSU2_REQUEST_PADDING_BYTES: usize = 16;
 /// Maximum age of a RouterInfo accepted by `install_local_router_info`.
 ///
 /// Mirrors the `DEFAULT_MAX_AGE` window enforced by
@@ -1819,6 +1821,12 @@ enum DialCompletion {
     Failed,
 }
 
+type AppliedInitiatorActions = (
+    Option<AuthenticatedSsu2Session>,
+    Option<TerminateReason>,
+    Vec<Vec<u8>>,
+);
+
 /// One pending outbound handshake: the initiator machine plus the
 /// peer-bound manager lease and candidate it will promote.
 struct PendingOutbound {
@@ -2070,6 +2078,7 @@ struct Shared {
     local_router_info: Mutex<Vec<u8>>,
     local_router_info_generation: AtomicU64,
     local_mtu: u16,
+    controlled_mtu: bool,
     manager: TransportManager,
     backoff: DialAdmission,
     state: Mutex<ServiceState>,
@@ -2442,20 +2451,30 @@ impl Ssu2RuntimeService {
         identity: Ssu2IdentityMaterial,
         bandwidth: Option<BandwidthGovernor>,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
-        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, SSU2_DEFAULT_MTU)
+        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, SSU2_DEFAULT_MTU, false)
     }
 
     /// Explicit local MTU for isolated loopback interoperability qualification.
-    /// Non-default MTU services cannot bind outside loopback.
+    /// Controlled MTU services cannot bind or exchange traffic outside loopback.
     pub fn new_for_controlled_mtu(
         config: Ssu2RuntimeConfig,
         identity: Ssu2IdentityMaterial,
         local_mtu: u16,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
+        Self::new_for_controlled_mtu_with_bandwidth(config, identity, None, local_mtu)
+    }
+
+    /// Controlled qualification with the normal shared bandwidth governor retained.
+    pub fn new_for_controlled_mtu_with_bandwidth(
+        config: Ssu2RuntimeConfig,
+        identity: Ssu2IdentityMaterial,
+        bandwidth: Option<BandwidthGovernor>,
+        local_mtu: u16,
+    ) -> Result<Self, Ssu2RuntimeConfigError> {
         if !(SSU2_DEFAULT_MTU..=1500).contains(&local_mtu) {
             return Err(Ssu2RuntimeConfigError::InvalidMtu);
         }
-        Self::new_with_bandwidth_and_mtu(config, identity, None, local_mtu)
+        Self::new_with_bandwidth_and_mtu(config, identity, bandwidth, local_mtu, true)
     }
 
     fn new_with_bandwidth_and_mtu(
@@ -2463,6 +2482,7 @@ impl Ssu2RuntimeService {
         identity: Ssu2IdentityMaterial,
         bandwidth: Option<BandwidthGovernor>,
         local_mtu: u16,
+        controlled_mtu: bool,
     ) -> Result<Self, Ssu2RuntimeConfigError> {
         config.validate()?;
         if identity.router_info.is_empty()
@@ -2567,6 +2587,7 @@ impl Ssu2RuntimeService {
                 local_router_info: Mutex::new(identity.router_info),
                 local_router_info_generation: AtomicU64::new(0),
                 local_mtu,
+                controlled_mtu,
                 manager,
                 backoff: DialAdmission::new(DialBackoffConfig::default(), SSU2_BACKOFF_ENTRIES)
                     .map_err(|_| Ssu2RuntimeConfigError::InconsistentLimits)?,
@@ -2753,11 +2774,13 @@ impl Ssu2RuntimeService {
         if sockets.ipv4.is_none() && sockets.ipv6.is_none() {
             return Err(Ssu2BindError::NoSocket);
         }
-        if self.shared.local_mtu != SSU2_DEFAULT_MTU
-            && [sockets.ipv4, sockets.ipv6]
-                .into_iter()
-                .flatten()
-                .any(|address| !address.ip().is_loopback())
+        if self.shared.controlled_mtu
+            && (sockets
+                .ipv4
+                .is_some_and(|address| !address.is_ipv4() || !address.ip().is_loopback())
+                || sockets
+                    .ipv6
+                    .is_some_and(|address| !address.is_ipv6() || !address.ip().is_loopback()))
         {
             return Err(Ssu2BindError::Bind);
         }
@@ -5932,7 +5955,7 @@ impl Ssu2RuntimeService {
         timeout: Duration,
         cancellation: &CancellationToken,
     ) -> Result<Ssu2EstablishedLink, Ssu2DialOutcome> {
-        if self.shared.local_mtu != SSU2_DEFAULT_MTU && !target.address().ip().is_loopback() {
+        if !self.udp_scope_admits(target.address()) {
             return Err(Ssu2DialOutcome::Failed);
         }
         if timeout.is_zero() || timeout > MAX_SSU2_RUNTIME_DURATION {
@@ -5996,7 +6019,7 @@ impl Ssu2RuntimeService {
                 Err(_) => return Err(Ssu2DialOutcome::Failed),
             };
             let now_secs = wall_secs();
-            let mut padding = [0_u8; 16];
+            let mut padding = [0_u8; SSU2_REQUEST_PADDING_BYTES];
             if fill_random(&mut padding).is_err() {
                 return Err(Ssu2DialOutcome::Failed);
             }
@@ -6584,10 +6607,7 @@ fn settle_ssu2_write_fragment(
     (receipt.written_fragments.len() == usize::from(receipt.expected_fragments)).then_some(true)
 }
 
-/// Stages handshake datagrams from machine actions into the
-/// family-split outbound queues. Returns false when the staging bound
-/// is full (the caller denies the operation; the handshake schedule
-/// retries later).
+/// Atomically stages every handshake datagram, or refuses the whole batch.
 fn stage_actions_locked(
     state: &mut ServiceState,
     limits: &Ssu2RuntimeLimits,
@@ -6595,16 +6615,47 @@ fn stage_actions_locked(
     actions: &[HandshakeAction],
     addr: &SocketAddr,
 ) -> bool {
-    let mut staged = 0_usize;
+    let mut added_count = 0usize;
+    let mut added_bytes = 0usize;
+    let limit = constants::udp_payload_limit(1500, addr.is_ipv6());
     for action in actions {
         if let HandshakeAction::WriteDatagram(bytes) = action {
-            if !stage_one_locked(state, limits, counters, bytes.as_bytes().to_vec(), *addr) {
+            let len = bytes.as_bytes().len();
+            if len == 0 || len > limit {
+                counters.cheap_drops.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            staged += 1;
-            let _ = staged;
+            added_count = added_count.saturating_add(1);
+            added_bytes = added_bytes.saturating_add(len);
         }
     }
+    if state
+        .staged_v4
+        .len()
+        .saturating_add(state.staged_v6.len())
+        .saturating_add(added_count)
+        > limits.max_outbound_datagrams
+        || state.staged_bytes.saturating_add(added_bytes) > limits.max_outbound_bytes
+    {
+        counters.staging_drops.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    for action in actions {
+        if let HandshakeAction::WriteDatagram(bytes) = action {
+            let staged = StagedDatagram {
+                bytes: bytes.as_bytes().to_vec(),
+                addr: *addr,
+                class: BandwidthTrafficClass::Client,
+                trace: TracedI2np::default(),
+            };
+            if addr.is_ipv6() {
+                state.staged_v6.push_back(staged);
+            } else {
+                state.staged_v4.push_back(staged);
+            }
+        }
+    }
+    state.staged_bytes += added_bytes;
     true
 }
 
@@ -6742,7 +6793,7 @@ fn stage_class_locked(
     class: BandwidthTrafficClass,
     trace: TracedI2np,
 ) -> bool {
-    if bytes.is_empty() || bytes.len() > constants::MAX_DATAGRAM_IPV4_LENGTH {
+    if bytes.is_empty() || bytes.len() > constants::udp_payload_limit(1500, addr.is_ipv6()) {
         counters.cheap_drops.fetch_add(1, Ordering::Relaxed);
         return false;
     }
@@ -6946,7 +6997,7 @@ impl Ssu2RuntimeService {
     /// requires matching PathResponse proof.
     fn initial_path(&self, addr: SocketAddr) -> Option<PathValidator> {
         let endpoint = Ssu2Endpoint::from_socket_addr(addr).ok()?;
-        PathValidator::new(endpoint, self.shared.local_mtu).ok()
+        PathValidator::new(endpoint, SSU2_DEFAULT_MTU).ok()
     }
 
     fn remove_active_locked(&self, state: &mut ServiceState, link_id: &LinkId) {
@@ -7172,6 +7223,15 @@ impl Ssu2RuntimeService {
         }
     }
 
+    fn release_pending_inbound_accounting(&self, state: &mut ServiceState, entry: &PendingInbound) {
+        let ip = entry.source.ip();
+        count_down(&mut state.pending_ip, &ip);
+        subnet_down(
+            &mut state.pending_subnet,
+            &subnet_key(self.shared.config.prefixes, ip),
+        );
+    }
+
     /// Promotes a completed inbound handshake through a fresh
     /// peer-bound manager lease with no await between admission and
     /// registration.
@@ -7189,11 +7249,7 @@ impl Ssu2RuntimeService {
                 .fetch_add(1, Ordering::Relaxed);
             return;
         };
-        count_down(&mut state.pending_ip, &source.ip());
-        subnet_down(
-            &mut state.pending_subnet,
-            &subnet_key(self.shared.config.prefixes, source.ip()),
-        );
+        self.release_pending_inbound_accounting(state, &entry);
         let peer = PeerId::from_hash(auth.peer().router_hash);
         let remote_intro = match peer_intro_from_router_info(
             &auth.peer().router_info,
@@ -7361,29 +7417,45 @@ impl Ssu2RuntimeService {
 
 impl Ssu2RuntimeService {
     fn initiator_config_for_target(&self, target: Ssu2DialTarget) -> InitiatorConfig {
-        let peer_ipv6 = matches!(target.address().ip(), std::net::IpAddr::V6(_));
-        let local_ipv6 = peer_ipv6;
+        let ipv6 = target.address().is_ipv6();
+        let remote_address = Ssu2Endpoint::from_socket_addr(target.address()).ok();
+        let mtu = self.shared.local_mtu.min(target.peer_mtu());
         let local_pq = i2pr_transport_ssu2::local_pq_capabilities(
             self.shared.config.pq_hybrid_enabled,
             self.shared.local_mtu,
-            local_ipv6,
+            ipv6,
         );
-        let handshake_version = i2pr_transport_ssu2::select_handshake_version(
+        let peer_pq = target.peer_pq_capabilities();
+        let mut handshake_version = i2pr_transport_ssu2::select_handshake_version(
             self.shared.config.pq_hybrid_enabled,
             self.shared.local_mtu,
-            local_ipv6,
+            ipv6,
             &local_pq,
             target.peer_mtu(),
-            peer_ipv6,
-            &target.peer_pq_capabilities(),
+            ipv6,
+            &peer_pq,
         );
+        if handshake_version == constants::SSU2_VERSION_HYBRID_MLKEM768
+            && i2pr_transport_ssu2::state_machine::session_request_udp_len(
+                handshake_version,
+                remote_address,
+                SSU2_REQUEST_PADDING_BYTES,
+            )
+            .is_none_or(|len| len > constants::udp_payload_limit(mtu, ipv6))
+        {
+            handshake_version = if local_pq.offers_mlkem512() && peer_pq.offers_mlkem512() {
+                constants::SSU2_VERSION_HYBRID_MLKEM512
+            } else {
+                constants::SSU2_VERSION
+            };
+        }
         InitiatorConfig {
             responder_static: target.responder_static(),
             responder_intro: target.responder_intro(),
             expected_router_hash: target.expected_router_hash(),
             clock: ClockSkewPolicy::handshake(),
-            local_mtu: self.shared.local_mtu,
-            remote_address: Ssu2Endpoint::from_socket_addr(target.address()).ok(),
+            local_mtu: mtu,
+            remote_address,
             handshake_version,
         }
     }
@@ -7484,11 +7556,16 @@ impl Ssu2RuntimeService {
         entry: &mut PendingOutbound,
         actions: Vec<HandshakeAction>,
         collect_confirmed: bool,
-    ) -> (
-        Option<AuthenticatedSsu2Session>,
-        Option<TerminateReason>,
-        Vec<Vec<u8>>,
-    ) {
+    ) -> Option<AppliedInitiatorActions> {
+        if !stage_actions_locked(
+            state,
+            &self.shared.config.limits,
+            &self.shared.counters,
+            &actions,
+            &entry.target.address(),
+        ) {
+            return None;
+        }
         let mut established = None;
         let mut terminated = None;
         let mut confirmed = Vec::new();
@@ -7496,17 +7573,9 @@ impl Ssu2RuntimeService {
         for action in actions {
             match action {
                 HandshakeAction::WriteDatagram(bytes) => {
-                    let raw = bytes.as_bytes().to_vec();
                     if collect_confirmed {
-                        confirmed.push(raw.clone());
+                        confirmed.push(bytes.as_bytes().to_vec());
                     }
-                    stage_one_locked(
-                        state,
-                        &self.shared.config.limits,
-                        &self.shared.counters,
-                        raw,
-                        entry.target.address(),
-                    );
                 }
                 HandshakeAction::ArmDeadline { kind, at_ms } => {
                     if kind != DeadlineKind::Handshake {
@@ -7527,7 +7596,7 @@ impl Ssu2RuntimeService {
         if let Some(next) = batch_resend {
             entry.next_resend_ms = next;
         }
-        (established, terminated, confirmed)
+        Some((established, terminated, confirmed))
     }
 }
 
@@ -7620,8 +7689,13 @@ impl Ssu2RuntimeService {
             .iter()
             .all(|action| matches!(action, HandshakeAction::DropSilently(_)));
         if !retry_silent {
-            let (established, terminated, _) =
-                self.apply_initiator_actions(state, &mut entry, actions, false);
+            let Some((established, terminated, _)) =
+                self.apply_initiator_actions(state, &mut entry, actions, false)
+            else {
+                state.pending_outbound.insert(key, entry);
+                self.fail_outbound_locked(state, key, None);
+                return true;
+            };
             if let Some(auth) = established {
                 state.pending_outbound.insert(key, entry);
                 self.promote_outbound_locked(state, key, auth, Vec::new());
@@ -7683,8 +7757,13 @@ impl Ssu2RuntimeService {
             state.pending_outbound.insert(key, entry);
             return false;
         }
-        let (established, terminated, confirmed) =
-            self.apply_initiator_actions(state, &mut entry, actions, true);
+        let Some((established, terminated, confirmed)) =
+            self.apply_initiator_actions(state, &mut entry, actions, true)
+        else {
+            state.pending_outbound.insert(key, entry);
+            self.fail_outbound_locked(state, key, None);
+            return true;
+        };
         if let Some(auth) = established {
             state.pending_outbound.insert(key, entry);
             self.promote_outbound_locked(state, key, auth, confirmed);
@@ -7917,6 +7996,7 @@ impl Ssu2RuntimeService {
                 .counters
                 .handshake_timeouts
                 .fetch_add(1, Ordering::Relaxed);
+            self.release_pending_inbound_accounting(state, &entry);
             return;
         }
         // Fresh helper material for the machine call; the duplicate
@@ -7961,23 +8041,25 @@ impl Ssu2RuntimeService {
                     .counters
                     .protocol_drops
                     .fetch_add(1, Ordering::Relaxed);
+                self.release_pending_inbound_accounting(state, &entry);
                 return;
             }
         };
+        if !stage_actions_locked(
+            state,
+            &self.shared.config.limits,
+            &self.shared.counters,
+            &actions,
+            &source,
+        ) {
+            self.release_pending_inbound_accounting(state, &entry);
+            return;
+        }
         let mut wrote = false;
         let mut terminated = None;
         for action in actions {
             match action {
-                HandshakeAction::WriteDatagram(bytes) => {
-                    wrote = true;
-                    stage_one_locked(
-                        state,
-                        &self.shared.config.limits,
-                        &self.shared.counters,
-                        bytes.as_bytes().to_vec(),
-                        source,
-                    );
-                }
+                HandshakeAction::WriteDatagram(_) => wrote = true,
                 HandshakeAction::Terminate(reason) => terminated = Some(reason),
                 HandshakeAction::DropSilently(category) => self.count_drop_category(category),
                 HandshakeAction::ArmDeadline { kind, at_ms } => {
@@ -7990,6 +8072,7 @@ impl Ssu2RuntimeService {
         }
         if let Some(reason) = terminated {
             self.count_terminate_reason(reason);
+            self.release_pending_inbound_accounting(state, &entry);
             return;
         }
         if wrote {
@@ -8004,10 +8087,13 @@ impl Ssu2RuntimeService {
                     .counters
                     .protocol_drops
                     .fetch_add(1, Ordering::Relaxed);
+                self.release_pending_inbound_accounting(state, &entry);
                 return;
             }
             entry.machine = Some(machine);
             state.pending_inbound.insert(rekey, entry);
+        } else {
+            self.release_pending_inbound_accounting(state, &entry);
         }
         // A silent drop for a duplicate-shaped datagram releases the
         // entry: conflicting re-handshakes must re-present a token.
@@ -8273,16 +8359,14 @@ impl Ssu2RuntimeService {
                 .fetch_add(1, Ordering::Relaxed);
             return;
         }
-        for action in actions {
-            if let HandshakeAction::WriteDatagram(bytes) = action {
-                stage_one_locked(
-                    state,
-                    &self.shared.config.limits,
-                    &self.shared.counters,
-                    bytes.as_bytes().to_vec(),
-                    source,
-                );
-            }
+        if !stage_actions_locked(
+            state,
+            &self.shared.config.limits,
+            &self.shared.counters,
+            &actions,
+            &source,
+        ) {
+            return;
         }
         count_up(&mut state.pending_ip, ip);
         subnet_up(&mut state.pending_subnet, subnet);
@@ -8341,6 +8425,7 @@ impl Ssu2RuntimeService {
                             .counters
                             .protocol_drops
                             .fetch_add(1, Ordering::Relaxed);
+                        self.release_pending_inbound_accounting(state, &entry);
                         continue;
                     }
                 };
@@ -8363,6 +8448,16 @@ impl Ssu2RuntimeService {
                 state.pending_inbound.insert(key, entry);
                 continue;
             }
+            if !stage_actions_locked(
+                state,
+                &self.shared.config.limits,
+                &self.shared.counters,
+                &actions,
+                &source,
+            ) {
+                self.release_pending_inbound_accounting(state, &entry);
+                return true;
+            }
             let mut established = None;
             let mut terminated = None;
             for action in actions {
@@ -8372,15 +8467,7 @@ impl Ssu2RuntimeService {
                     HandshakeAction::DropSilently(category) => {
                         self.count_drop_category(category);
                     }
-                    HandshakeAction::WriteDatagram(bytes) => {
-                        stage_one_locked(
-                            state,
-                            &self.shared.config.limits,
-                            &self.shared.counters,
-                            bytes.as_bytes().to_vec(),
-                            source,
-                        );
-                    }
+                    HandshakeAction::WriteDatagram(_) => {}
                     HandshakeAction::ArmDeadline { .. } => {}
                 }
             }
@@ -8391,6 +8478,7 @@ impl Ssu2RuntimeService {
             }
             if let Some(reason) = terminated {
                 self.count_terminate_reason(reason);
+                self.release_pending_inbound_accounting(state, &entry);
                 return true;
             }
             entry.machine = Some(machine);
@@ -9155,6 +9243,10 @@ impl Ssu2RuntimeService {
         }
     }
 
+    fn udp_scope_admits(&self, address: SocketAddr) -> bool {
+        !self.shared.controlled_mtu || address.ip().is_loopback()
+    }
+
     /// Routes one inbound datagram: active session, pending outbound,
     /// pending confirmed, then new-handshake classification. Collects
     /// handoff messages for delivery after the lock releases.
@@ -9166,6 +9258,13 @@ impl Ssu2RuntimeService {
         local_addr: Option<SocketAddr>,
     ) -> Ssu2InboundBatch {
         let mut batch = Ssu2InboundBatch::default();
+        if !self.udp_scope_admits(source) {
+            self.shared
+                .counters
+                .cheap_drops
+                .fetch_add(1, Ordering::Relaxed);
+            return batch;
+        }
         let max_len = if is_v4 {
             constants::MAX_DATAGRAM_IPV4_LENGTH
         } else {
@@ -9391,7 +9490,7 @@ impl Ssu2RuntimeService {
             let ephemeral = ephemeral_secret().ok()?;
             let (_, remote_conn_id) = random_conn_ids().ok()?;
             let packet_number = random_u32_nonzero().ok()?;
-            let mut padding = [0_u8; 16];
+            let mut padding = [0_u8; SSU2_REQUEST_PADDING_BYTES];
             fill_random(&mut padding).ok()?;
             let config = self.initiator_config_for_target(entry.target);
             // The map key (local connection ID) is stable across the
@@ -9427,30 +9526,13 @@ impl Ssu2RuntimeService {
                 entry.next_resend_ms = entry.next_resend_ms.min(*at_ms);
             }
         }
-        // Stage before re-inserting so a full staging bound denies the
-        // fallback without losing the pending dial.
-        let staged: Vec<Vec<u8>> = actions
-            .iter()
-            .filter_map(|action| match action {
-                HandshakeAction::WriteDatagram(bytes) => Some(bytes.as_bytes().to_vec()),
-                _ => None,
-            })
-            .collect();
-        let addr = entry.target.address();
-        let mut ok = true;
-        for raw in staged {
-            if !stage_one_locked(
-                state,
-                &self.shared.config.limits,
-                &self.shared.counters,
-                raw,
-                addr,
-            ) {
-                ok = false;
-                break;
-            }
-        }
-        if !ok {
+        if !stage_actions_locked(
+            state,
+            &self.shared.config.limits,
+            &self.shared.counters,
+            &actions,
+            &entry.target.address(),
+        ) {
             entry.machine = None;
             state.pending_outbound.insert(key, entry);
             self.fail_outbound_locked(state, key, None);
@@ -9490,8 +9572,13 @@ impl Ssu2RuntimeService {
                 return;
             }
         };
-        let (established, terminated, _) =
-            self.apply_initiator_actions(state, &mut entry, actions, false);
+        let Some((established, terminated, _)) =
+            self.apply_initiator_actions(state, &mut entry, actions, false)
+        else {
+            state.pending_outbound.insert(key, entry);
+            self.fail_outbound_locked(state, key, None);
+            return;
+        };
         if let Some(auth) = established {
             state.pending_outbound.insert(key, entry);
             self.promote_outbound_locked(state, key, auth, Vec::new());
@@ -9610,7 +9697,9 @@ impl Ssu2RuntimeService {
                 None => continue,
             };
             if now_ms >= backstop {
-                state.pending_inbound.remove(&key);
+                if let Some(entry) = state.pending_inbound.remove(&key) {
+                    self.release_pending_inbound_accounting(state, &entry);
+                }
                 self.shared
                     .counters
                     .handshake_timeouts
@@ -9635,21 +9724,24 @@ impl Ssu2RuntimeService {
                         .counters
                         .protocol_drops
                         .fetch_add(1, Ordering::Relaxed);
+                    self.release_pending_inbound_accounting(state, &entry);
                     continue;
                 }
             };
+            if !stage_actions_locked(
+                state,
+                &self.shared.config.limits,
+                &self.shared.counters,
+                &actions,
+                &entry.source,
+            ) {
+                self.release_pending_inbound_accounting(state, &entry);
+                continue;
+            }
             let mut terminated = None;
             for action in actions {
                 match action {
-                    HandshakeAction::WriteDatagram(bytes) => {
-                        stage_one_locked(
-                            state,
-                            &self.shared.config.limits,
-                            &self.shared.counters,
-                            bytes.as_bytes().to_vec(),
-                            entry.source,
-                        );
-                    }
+                    HandshakeAction::WriteDatagram(_) => {}
                     HandshakeAction::ArmDeadline { kind, at_ms } => {
                         if kind == DeadlineKind::SessionCreated {
                             entry.next_resend_ms = Some(at_ms);
@@ -9664,6 +9756,7 @@ impl Ssu2RuntimeService {
             }
             if let Some(reason) = terminated {
                 self.count_terminate_reason(reason);
+                self.release_pending_inbound_accounting(state, &entry);
                 continue;
             }
             entry.machine = Some(machine);
@@ -10655,17 +10748,21 @@ impl Ssu2RuntimeService {
         for send in sends {
             let times = if send.duplicates { 2 } else { 1 };
             for _ in 0..times {
-                if let Some(governor) = &self.shared.bandwidth
-                    && governor
-                        .acquire_class(
-                            BandwidthDirection::Outbound,
-                            bandwidth_peer_key(send.addr),
-                            send.bytes.len(),
-                            send.class,
-                            cancellation,
-                        )
-                        .await
-                        .is_err()
+                if !self.udp_scope_admits(send.addr)
+                    || (if let Some(governor) = &self.shared.bandwidth {
+                        governor
+                            .acquire_class(
+                                BandwidthDirection::Outbound,
+                                bandwidth_peer_key(send.addr),
+                                send.bytes.len(),
+                                send.class,
+                                cancellation,
+                            )
+                            .await
+                            .is_err()
+                    } else {
+                        false
+                    })
                 {
                     if !send.message_ids.is_empty() {
                         if let (Some(observer), Some((peer, link_id))) =
@@ -10777,7 +10874,9 @@ impl Ssu2RuntimeService {
         if let Some(previous) = previous_held {
             // Released one position behind its successor (or merely
             // delayed when the queue was empty).
-            let admitted = if let Some(governor) = &self.shared.bandwidth {
+            let admitted = if !self.udp_scope_admits(previous.addr) {
+                false
+            } else if let Some(governor) = &self.shared.bandwidth {
                 governor
                     .acquire_class(
                         BandwidthDirection::Outbound,
@@ -10981,6 +11080,23 @@ impl Ssu2RuntimeService {
                     );
                     self.flush_staged(&socket, is_v4, &child).await;
                 }
+                _ = async {
+                    if !sleep_for.is_zero() {
+                        tokio::time::sleep(sleep_for).await;
+                    }
+                } => {
+                    let inbound = self.shared.state.lock().map(|mut state| {
+                        self.drive_timeouts_locked(&mut state)
+                    }).unwrap_or_default();
+                    self.deliver_inbound(
+                        inbound,
+                        &inbound_tx,
+                        &relay_tx,
+                        &requester_tx,
+                        &target_tx,
+                    );
+                    self.flush_staged(&socket, is_v4, &child).await;
+                }
                 result = socket.recv_from(&mut buffer) => {
                     match result {
                         Ok((len, source)) => {
@@ -10993,12 +11109,15 @@ impl Ssu2RuntimeService {
                                         len,
                                         &child,
                                     )
-                                    .await
-                                    .is_ok()
+                                    .now_or_never()
+                                    .is_some_and(|outcome| outcome.is_ok())
                             } else {
                                 true
                             };
                             if !admitted {
+                                // UDP loss is preferable to suspending the socket's
+                                // shared handshake and retransmission scheduler.
+                                self.shared.counters.cheap_drops.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
                             let inbound = self.handle_datagram(&buffer[..len], source, is_v4, local_addr);
@@ -11018,19 +11137,6 @@ impl Ssu2RuntimeService {
                             tokio::time::sleep(Duration::from_millis(10)).await;
                         }
                     }
-                }
-                _ = tokio::time::sleep(sleep_for) => {
-                    let inbound = self.shared.state.lock().map(|mut state| {
-                        self.drive_timeouts_locked(&mut state)
-                    }).unwrap_or_default();
-                    self.deliver_inbound(
-                        inbound,
-                        &inbound_tx,
-                        &relay_tx,
-                        &requester_tx,
-                        &target_tx,
-                    );
-                    self.flush_staged(&socket, is_v4, &child).await;
                 }
             }
         }
@@ -11209,6 +11315,33 @@ mod tests {
             static_secret_bytes: [0x22_u8; 32],
             intro_key: IntroKey::new([0x33_u8; 32]),
             router_info,
+        }
+    }
+
+    #[test]
+    fn controlled_mtu_scope_rejects_non_loopback_ingress_and_egress_addresses() {
+        let keys = make_path_keys();
+        let service = Ssu2RuntimeService::new_for_controlled_mtu(
+            Ssu2RuntimeConfig::default(),
+            Ssu2IdentityMaterial {
+                router_hash: keys.hash,
+                static_secret_bytes: keys.static_bytes,
+                intro_key: keys.intro,
+                router_info: keys.router_info,
+            },
+            SSU2_DEFAULT_MTU,
+        )
+        .unwrap();
+        for source in ["192.0.2.1:17654", "[2001:db8::1]:17654"] {
+            let source: SocketAddr = source.parse().unwrap();
+            assert!(!service.udp_scope_admits(source));
+            let before = service.snapshot().cheap_drops;
+            let _ = service.handle_datagram(&[0u8; 128], source, source.is_ipv4(), None);
+            assert_eq!(service.snapshot().cheap_drops, before + 1);
+            assert_eq!(service.snapshot().datagrams_sent, 0);
+        }
+        for source in ["127.0.0.1:17654", "[::1]:17654"] {
+            assert!(service.udp_scope_admits(source.parse().unwrap()));
         }
     }
 

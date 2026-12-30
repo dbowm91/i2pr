@@ -9,9 +9,9 @@
 //!
 //! The guard is the authority for the **shape**, which the lane cannot see:
 //! the lane proves what the two selections yield, and this guard proves that
-//! the pool **prefers** floodfills and reaches the fallback only when the
-//! floodfill selection is empty, that the eligibility gate is shared rather
-//! than duplicated, and that no pool ceiling moved.
+//! the pool **prefers** transport-admitted floodfills and reaches fallback only
+//! when the admitted set is empty (Plan 646 successor), that the version and
+//! transport gates are shared, and that no pool ceiling moved.
 //!
 //! Every rule has an inverted probe that fires it against an **in-memory copy**
 //! of the source.
@@ -431,24 +431,38 @@ fn rule_the_pool_prefers_floodfills(sources: &Sources) -> Option<String> {
         return Some("the pool's plan is absent".to_owned());
     };
 
-    // The floodfill selection is the **first** source ...
+    // Plan 646 deliberately supersedes the version-only empty-set
+    // fallback condition; the FF selection still precedes transport admission.
     let Some(floodfill_at) = plan.find("select_version_gated_floodfills(") else {
         return Some("the pool must prefer the floodfill selection".to_owned());
     };
-    // ... and the fallback is guarded by the floodfill selection being empty.
-    let Some(fallback_at) = plan.find("select_version_gated_peers(") else {
-        return Some("the pool must have a fallback selection".to_owned());
+    let Some(admit_at) = plan.find("admit_ssu2_dial_targets(") else {
+        return Some("floodfill selection must reach SSU2 admission".to_owned());
     };
-    if fallback_at < floodfill_at {
-        return Some("the fallback must follow the floodfill selection".to_owned());
-    }
-    let Some(guard_at) = plan.find("targets().is_empty()") else {
+    let Some(guard_at) = plan.find("if admission.targets.is_empty()") else {
         return Some(
-            "the fallback must be reached only when the floodfill set is empty".to_owned(),
+            "fallback must be guarded by an empty transport-admitted floodfill set".to_owned(),
         );
     };
-    if guard_at > fallback_at {
-        return Some("the empty check must guard the fallback".to_owned());
+    if !(floodfill_at < admit_at && admit_at < guard_at) {
+        return Some("floodfill selection and admission must precede fallback".to_owned());
+    }
+    let Some(fallback) = item_body(&plan, "if admission.targets.is_empty()") else {
+        return Some("fallback must be inside the transport-empty guard".to_owned());
+    };
+    let Some(fallback_at) = fallback.find("select_version_gated_peers(") else {
+        return Some("the pool must have a version-gated fallback selection".to_owned());
+    };
+    let Some(fallback_admit_at) = fallback.find("admit_ssu2_dial_targets(") else {
+        return Some("fallback selection must reach SSU2 admission".to_owned());
+    };
+    if fallback_admit_at < fallback_at {
+        return Some("fallback must be admitted after its version selection".to_owned());
+    }
+    if plan.matches("select_version_gated_peers(").count() != 1
+        || !plan.contains("admission.targets.iter()")
+    {
+        return Some("only admitted targets may reach the pool dial loop".to_owned());
     }
     None
 }
@@ -510,10 +524,38 @@ fn rule_the_policy_is_unchanged(sources: &Sources) -> Option<String> {
             "both candidate builders must order nearest-first: {orders}"
         ));
     }
-    // The self-exclusion is the caller's, so the pool must keep passing it.
+    // Preserve self-exclusion on both passes. The Plan 646 fallback also
+    // excludes the first bounded selection's transport-refused hashes.
     let pool = code_view(&sources.peer_pool);
-    if pool.matches("&[*local_hash]").count() < 2 {
-        return Some("both selections must exclude the router's own hash".to_owned());
+    let Some(plan) = item_body(&pool, "pub fn plan(") else {
+        return Some("the pool's plan is absent".to_owned());
+    };
+    let Some(ff_at) = plan.find("select_version_gated_floodfills(") else {
+        return Some("the floodfill selection is missing".to_owned());
+    };
+    let Some(ff_call) = plan[ff_at..].split(';').next() else {
+        return Some("the floodfill call is missing".to_owned());
+    };
+    if !ff_call.contains("&[*local_hash]") {
+        return Some("the floodfill selection must exclude the router's own hash".to_owned());
+    }
+    let Some(fallback) = item_body(&plan, "if admission.targets.is_empty()") else {
+        return Some("the guarded fallback is missing".to_owned());
+    };
+    let Some(fallback_at) = fallback.find("select_version_gated_peers(") else {
+        return Some("the peer fallback is missing".to_owned());
+    };
+    let Some(fallback_call) = fallback[fallback_at..].split(';').next() else {
+        return Some("the peer fallback call is missing".to_owned());
+    };
+    let exclusion_prefix = &fallback[..fallback_at];
+    if !exclusion_prefix.contains("let mut excluded = vec![*local_hash];")
+        || !exclusion_prefix.contains("excluded.extend_from_slice(selection.targets());")
+        || !fallback_call.contains("&excluded")
+    {
+        return Some(
+            "fallback must exclude self and the first pass's transport-refused hashes".to_owned(),
+        );
     }
     // The pool's ceilings are unchanged.
     if !pool.contains("MAX_POOLED_PEERS") || !pool.contains("MAX_DIALS_PER_PERIOD") {
@@ -642,6 +684,73 @@ fn the_inverted_probe_fires_when_the_fallback_comes_first() {
         rule_the_pool_prefers_floodfills(&sources).is_some(),
         "a pool that falls back before preferring must fail the rule"
     );
+}
+
+#[test]
+fn the_inverted_probe_fires_when_fallback_uses_the_version_set_instead_of_admission() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources.peer_pool.replace(
+        "if admission.targets.is_empty()",
+        "if selection.targets().is_empty()",
+    );
+    assert!(rule_the_pool_prefers_floodfills(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_fallback_skips_transport_admission() {
+    let mut sources = Sources::from_tree();
+    let fallback = sources
+        .peer_pool
+        .find("select_version_gated_peers(")
+        .unwrap();
+    let admit = fallback
+        + sources.peer_pool[fallback..]
+            .find("admit_ssu2_dial_targets(")
+            .unwrap();
+    sources.peer_pool.replace_range(
+        admit..admit + "admit_ssu2_dial_targets(".len(),
+        "bypass_transport_admission(",
+    );
+    assert!(rule_the_pool_prefers_floodfills(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_the_dial_loop_uses_version_only_targets() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources
+        .peer_pool
+        .replace("admission.targets.iter()", "selection.targets().iter()");
+    assert!(rule_the_pool_prefers_floodfills(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_floodfill_self_exclusion_is_removed() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources.peer_pool.replace("&[*local_hash]", "&[]");
+    assert!(rule_the_policy_is_unchanged(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_fallback_self_exclusion_is_removed() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources.peer_pool.replace("vec![*local_hash]", "Vec::new()");
+    assert!(rule_the_policy_is_unchanged(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_fallback_reconsiders_transport_refusals() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources
+        .peer_pool
+        .replace("excluded.extend_from_slice(selection.targets());", "");
+    assert!(rule_the_policy_is_unchanged(&sources).is_some());
+}
+
+#[test]
+fn the_inverted_probe_fires_when_the_fallback_drops_its_exclusions() {
+    let mut sources = Sources::from_tree();
+    sources.peer_pool = sources.peer_pool.replace("&excluded,", "&[],");
+    assert!(rule_the_policy_is_unchanged(&sources).is_some());
 }
 
 #[test]

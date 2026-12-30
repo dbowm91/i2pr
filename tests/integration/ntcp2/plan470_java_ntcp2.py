@@ -22,6 +22,8 @@ import sys
 import tempfile
 import time
 
+from ntcp2_key_agreement import require_key_agreement, require_pq4
+
 
 JAVA_PIN = "9134f808337b401e8e53c73734c81fab04280c9d"
 JAVA_VERSION = "2.13.0"
@@ -313,6 +315,12 @@ def assert_router(
 
 
 def main() -> int:
+    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in ("classical", "hybrid")):
+        print("usage: plan470_java_ntcp2.py [classical|hybrid]", file=sys.stderr)
+        return 2
+    qualify_key_agreement = len(sys.argv) == 2
+    hybrid = qualify_key_agreement and sys.argv[1] == "hybrid"
+    expected_agreement = "x25519-mlkem768" if hybrid else "x25519"
     root = Path(__file__).resolve().parents[3]
     java_cache = Path(os.environ.get("I2PR_PLAN470_JAVA_CACHE", root / "target/interop/cache/m6-java" / JAVA_PIN))
     java_source = Path(os.environ.get("I2PR_PLAN470_JAVA_SOURCE", root / "target/interop/m6-java-sources" / f"i2p.i2p-{JAVA_PIN}"))
@@ -350,6 +358,7 @@ data_dir = {json.dumps(str(daemon_data))}
 [transport.ntcp2]
 enabled = true
 qualification_profile = "controlled_loopback"
+pq_hybrid_enabled = {str(hybrid).lower()}
 bind_address = "127.0.0.1"
 listen_port = {daemon_ntcp_port}
 [ssu2]
@@ -430,6 +439,9 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 expected_loopback_port=daemon_ntcp_port, require_floodfill=True,
             )
 
+            if qualify_key_agreement:
+                require_pq4(daemon_summary, hybrid, "i2pr-preparation")
+
             # Seed Java's actual persistent NetDB before starting its normal
             # Router. This is a signed, current i2pr RouterInfo, not a selector
             # result manufactured by the test helper.
@@ -462,6 +474,8 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                 java_summary, label="java", ntcp2_only=True,
                 expected_loopback_port=ntcp_port,
             )
+            if qualify_key_agreement:
+                require_pq4(java_summary, True, "java")
             stages["java_listener"] = 1
             stages["signed_router_infos"] = 2
             jhash = daemon_hash.hex()
@@ -567,6 +581,8 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                     daemon_live_summary, label="i2pr-live", ntcp2_only=False,
                     expected_loopback_port=daemon_ntcp_port, require_floodfill=True,
                 )
+                if qualify_key_agreement:
+                    require_pq4(daemon_live_summary, hybrid, "i2pr-live")
                 java_counters_before = java_send_counters(
                     java_diag_port, time.monotonic() + 3
                 )
@@ -609,6 +625,10 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                         break
                     time.sleep(0.2)
             daemon_text_phase1 = daemon_log.read_text(errors="replace")
+            if qualify_key_agreement:
+                stages["daemon_inbound_key_agreement"] = require_key_agreement(
+                    daemon_text_phase1, "inbound", expected_agreement
+                )
             java_counters_after_phase1 = java_send_counters(
                 java_diag_port, time.monotonic() + 3
             )
@@ -676,6 +696,10 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
                             and stages["daemon_lookup_correlated"]):
                         break
                     time.sleep(0.2)
+            if qualify_key_agreement:
+                stages["daemon_outbound_key_agreement"] = require_key_agreement(
+                    daemon_log.read_text(errors="replace"), "outbound", expected_agreement
+                )
             java_counters_after = java_send_counters(
                 java_diag_port, time.monotonic() + 3
             )
@@ -705,6 +729,8 @@ password = {json.dumps(JAVA_CONTROL_PASSWORD)}
             ))
             print("plan470_java_store_job_status=" + java_store_status)
             print("plan470_reference_pin=" + JAVA_VERSION + "@" + JAVA_PIN)
+            if qualify_key_agreement:
+                print("plan634_expected_key_agreement=" + expected_agreement)
             if not all(stages.values()):
                 missing = next(k for k, v in stages.items() if not v)
                 attribution = "plan470: first-missing-stage=" + missing

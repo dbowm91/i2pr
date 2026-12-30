@@ -9,6 +9,19 @@ pub fn make_bundle(seed: u64) -> RouterIdentityBundle {
 }
 
 pub fn signed_reseed_fixture(now_seconds: u64, signer_id: &str, seed: u64) -> (Vec<u8>, Vec<u8>) {
+    let router_bundle = make_bundle(seed.saturating_add(1));
+    let router_info = i2pr_netdb::LocalRouterInfoBuilder::new(&router_bundle)
+        .build_default(Date::from_millis(now_seconds.saturating_mul(1000)))
+        .expect("signed fixture RouterInfo");
+    signed_reseed_with_router(now_seconds, signer_id, seed, router_info.validated())
+}
+
+pub fn signed_reseed_with_router(
+    now_seconds: u64,
+    signer_id: &str,
+    seed: u64,
+    router_info: &i2pr_netdb::ValidatedRouterInfo,
+) -> (Vec<u8>, Vec<u8>) {
     use sad_rsa::pkcs8::EncodePrivateKey;
     use sad_rsa::rand_core::SeedableRng;
 
@@ -27,11 +40,7 @@ pub fn signed_reseed_fixture(now_seconds: u64, signer_id: &str, seed: u64) -> (V
         .self_signed(&key_pair)
         .expect("self-signed SU3 trust certificate");
 
-    let router_bundle = make_bundle(seed.saturating_add(1));
-    let router_info = i2pr_netdb::LocalRouterInfoBuilder::new(&router_bundle)
-        .build_default(Date::from_millis(now_seconds.saturating_mul(1000)))
-        .expect("signed fixture RouterInfo");
-    let hash = i2pr_netdb::encode(router_info.router_hash().as_bytes()).expect("I2P base64 hash");
+    let hash = i2pr_netdb::encode(router_info.key().as_bytes()).expect("I2P base64 hash");
     let entry_name = format!("routerInfo-{hash}.dat");
     let mut archive = Vec::new();
     {

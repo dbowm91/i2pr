@@ -24,7 +24,7 @@ fails. The two rows that can be inflated by build artifacts — the
 | Top-level `scripts/` files | 93 | 88 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
 | `check-*` on disk (all classes) | 91 | 88 top level + 3 under `scripts/interop/` |
-| Checker invocations in `ci.yml` | 46 | 44 distinct `check-*` + 2 `python3` test discoveries |
+| Checker invocations in `ci.yml` | 47 | 44 distinct `check-*` + 3 `python3` unittest discovery steps (4 discovery commands) |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
@@ -531,6 +531,12 @@ real driver scripts and its matching evidence checker.
 `tests/integration/ntcp2/harness/test_execution_lane.py` is also run in
 routine CI (`ci.yml`, Linux) via
 `python3 -m unittest discover -s tests/integration/ntcp2/harness -p 'test_execution_lane.py'`.
+
+The early Linux Quality step `Test controlled NTCP2 hybrid qualification gates`
+runs one additional checker step containing the two discovery commands for
+`test_ntcp2_key_agreement.py` and `test_plan468_inventory.py`, followed by the
+focused transport handshake and production-loopback runtime tests. This is
+local qualification only; it does not run either independent stock router.
 
 ### `tests/integration/ntcp2/` — synthetic interoperability lane (Plan 036)
 

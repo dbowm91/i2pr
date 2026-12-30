@@ -9,8 +9,8 @@ use i2pr_storage::{IdentityStore, Ssu2TransportIdentityStore};
 use crate::i2pcontrol_inspection::InspectionHandles;
 use crate::router_i2np::{
     OperatorBindSessionParams, Ssu2DaemonService, Ssu2ServiceError,
-    generate_controlled_identity_with_keys, generate_operator_bind_identity_with_keys,
-    generate_private_lan_identity_with_keys,
+    generate_controlled_identity_with_keys, generate_mtu_qualification_identity_with_keys,
+    generate_operator_bind_identity_with_keys, generate_private_lan_identity_with_keys,
 };
 
 const SSU2_PREBIND_ROUTER_INFO_PORT: u16 = 44_001;
@@ -54,6 +54,8 @@ fn identity_for_bind(
             capabilities,
         };
         generate_operator_bind_identity_with_keys(bundle, host, port, transport, params)
+    } else if let Some(mtu) = ssu2_config.qualification_mtu {
+        generate_mtu_qualification_identity_with_keys(bundle, host, port, transport, mtu)
     } else {
         generate_controlled_identity_with_keys(bundle, host, port, transport)
     }
@@ -284,6 +286,13 @@ pub(crate) async fn bind_ssu2_service(
         ));
     }
     log_session_address_form(&base_router_info, bound.ip());
+    if let Some(mtu) = ssu2_config.qualification_mtu {
+        tracing::info!(
+            mtu,
+            ipv6 = bound.is_ipv6(),
+            "isolated SSU2 handshake qualification ceiling"
+        );
+    }
     inspection.publish_ssu2(handle.service().clone());
 
     Ok(Ssu2BindOutcome {
@@ -294,4 +303,195 @@ pub(crate) async fn bind_ssu2_service(
         base_router_info,
         transit_bandwidth,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::i2pcontrol_inspection::ServiceEndpoint;
+    use crate::router_i2np::verify_reference_router_info;
+    use i2pr_runtime::{
+        CancellationToken, ChildFailurePolicy, ChildScope, IntroKey, Ssu2DialTarget, Ssu2PublicKey,
+        Ssu2SendOutcome,
+    };
+    use i2pr_transport::{EncodedI2npMessage, PeerId};
+    use std::time::Duration;
+
+    const BASE: &str = "schema_version = 1\n[router]\ndata_dir = \"./state\"\n";
+
+    #[test]
+    fn qualification_mtu_is_explicit_and_refuses_other_scopes() {
+        assert_eq!(Config::parse(BASE).unwrap().ssu2.qualification_mtu, None);
+        let good = format!(
+            "{BASE}[ssu2]\nenabled = true\npq_hybrid_enabled = true\nqualification_mtu = 1500\n"
+        );
+        assert_eq!(
+            Config::parse(&good).unwrap().ssu2.qualification_mtu,
+            Some(1500)
+        );
+        for bad in [
+            good.replace("1500", "1279"),
+            good.replace("1500", "1501"),
+            good.replace("ssu2]\nenabled = true", "ssu2]\nenabled = false"),
+            good.replace("pq_hybrid_enabled = true", "pq_hybrid_enabled = false"),
+            format!("{good}bind_ipv6 = \"::1\"\n"),
+            format!("{good}public_dial = true\n"),
+            format!("{good}public_bind = true\nport = 17654\n"),
+            format!("{good}advertise = true\n"),
+            format!("{good}publish_bound_address = true\n"),
+            format!("{good}peer_test = true\n"),
+            format!("{good}introducer_service = true\n"),
+            format!("{good}introducer_request = true\n"),
+            format!("{good}relay_requester = true\n"),
+            format!("{good}relay_target = true\n"),
+            format!(
+                "{good}port = 40123\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"controlled_loopback\"\nbind_address = \"127.0.0.1\"\nlisten_port = 40124\n"
+            ),
+            format!("{good}external_ipv4 = \"8.8.8.8\"\n"),
+            format!("{good}qualification_profile = \"private_lan_qualification\"\n"),
+        ] {
+            assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    async fn bind_fixture(mtu: u16, ipv6: bool, scope: &ChildScope) -> Ssu2BindOutcome {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("router");
+        IdentityStore::prepare_directory(&path).unwrap();
+        let bundle = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng).unwrap();
+        IdentityStore::in_data_dir(&path).save_new(&bundle).unwrap();
+        let binds = if ipv6 {
+            "bind_ipv4 = \"\"\nbind_ipv6 = \"::1\"\n"
+        } else {
+            ""
+        };
+        let config = Config::parse(&format!("{BASE}[ssu2]\nenabled = true\npq_hybrid_enabled = true\nqualification_mtu = {mtu}\n{binds}")).unwrap();
+        let endpoint = ServiceEndpoint {
+            enabled: false,
+            bind: None,
+        };
+        let inspection = Arc::new(InspectionHandles::new(2, endpoint, endpoint, Vec::new()));
+        let outcome = bind_ssu2_service(Ssu2BindInputs {
+            ssu2_config: config.ssu2,
+            data_dir: path,
+            controlled_floodfill: false,
+            bandwidth: None,
+            children: scope,
+            inspection: &inspection,
+        })
+        .await
+        .expect("daemon configuration binds isolated UDP");
+        let (_, parsed) = verify_reference_router_info(&outcome.base_router_info).unwrap();
+        let info = i2pr_proto::RouterInfo::decode(
+            &outcome.base_router_info,
+            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .unwrap();
+        i2pr_crypto::verify_router_info(&info).unwrap();
+        let ep = parsed.endpoint().unwrap();
+        assert_eq!(ep.ip().is_ipv6(), ipv6);
+        assert_eq!(Some(mtu), parsed.mtu());
+        assert_eq!(
+            parsed.pq_capabilities().as_wire(),
+            if mtu == 1500 { "4,3" } else { "3" }
+        );
+        assert_eq!(parsed.capabilities().as_str(), if ipv6 { "6" } else { "4" });
+        assert_eq!(
+            Some(std::net::SocketAddr::new(ep.ip(), ep.port())),
+            outcome.handle.local_v4().or(outcome.handle.local_v6())
+        );
+        assert_eq!(
+            outcome
+                .handle
+                .service()
+                .installed_local_router_info()
+                .unwrap(),
+            outcome.base_router_info
+        );
+        outcome
+    }
+
+    #[tokio::test]
+    async fn qualification_mtu_daemon_bind_selects_hybrid_from_signed_family_records() {
+        for ipv6 in [false, true] {
+            for (responder_mtu, version) in [(1500, 4), (1280, 3)] {
+                let token = CancellationToken::new();
+                let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+                let a = bind_fixture(1500, ipv6, &scope).await;
+                let mut b = bind_fixture(responder_mtu, ipv6, &scope).await;
+                let (hash, addr) = verify_reference_router_info(&b.base_router_info).unwrap();
+                let ep = addr.endpoint().unwrap();
+                let target = Ssu2DialTarget::new(
+                    PeerId::from_hash(hash),
+                    hash,
+                    std::net::SocketAddr::new(ep.ip(), ep.port()),
+                    Ssu2PublicKey::new(*addr.static_public_key().as_bytes()).unwrap(),
+                    IntroKey::new(*addr.intro_key().unwrap().as_bytes()),
+                )
+                .unwrap()
+                .with_peer_router_address(&addr);
+                let link = a
+                    .handle
+                    .dial(target, Duration::from_secs(10), &token)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    a.handle
+                        .service()
+                        .session_handshake_version(link.link.link_id()),
+                    Some(version)
+                );
+                let peer = PeerId::from_hash(a.router_hash);
+                let inbound = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        if let Some(link) = b.handle.service().session_peer_links(peer).first() {
+                            break *link;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(
+                    b.handle.service().session_handshake_version(inbound),
+                    Some(version)
+                );
+                assert_eq!(
+                    b.handle
+                        .service()
+                        .session_peer_router_info(inbound)
+                        .unwrap(),
+                    a.base_router_info
+                );
+                let mut message = vec![6u8];
+                message.extend_from_slice(&42u32.to_be_bytes());
+                let expiration = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    .saturating_add(60) as u32;
+                message.extend_from_slice(&expiration.to_be_bytes());
+                message.extend_from_slice(&[0x42; 1800]);
+                assert_eq!(
+                    a.handle.service().send_i2np(
+                        PeerId::from_hash(b.router_hash),
+                        EncodedI2npMessage::new(message.clone()).unwrap(),
+                        Duration::from_secs(5)
+                    ),
+                    Ssu2SendOutcome::Accepted
+                );
+                let received =
+                    tokio::time::timeout(Duration::from_secs(5), b.handle.next_inbound())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(received.peer, peer);
+                assert_eq!(received.bytes, message);
+                a.handle.shutdown();
+                b.handle.shutdown();
+                let _ = scope.shutdown().await;
+            }
+        }
+    }
 }

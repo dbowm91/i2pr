@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use i2pr_crypto::{RouterIdentityBundle, X25519PrivateKey};
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress};
 use i2pr_runtime::{
+    BandwidthDirection, BandwidthGovernor, BandwidthGovernorConfig, BandwidthPeerKey,
     CancellationToken, ChildFailurePolicy, ChildScope, RelayIntroBlock, RelayRequestBlock,
     RelayResponseBlock, Ssu2DialOutcome, Ssu2DialTarget, Ssu2Endpoint, Ssu2EstablishedLink,
     Ssu2IdentityMaterial, Ssu2InboundI2np, Ssu2RelayEvent, Ssu2RelayQueueError, Ssu2RuntimeConfig,
@@ -85,6 +86,10 @@ struct RouterKeys {
 /// out-of-band (as every scenario requires), and the runtime binds
 /// peer identity through the static key, never the advertised endpoint.
 fn make_router_keys() -> RouterKeys {
+    make_router_keys_with_padding(0)
+}
+
+fn make_router_keys_with_padding(minimum_len: usize) -> RouterKeys {
     let bundle = RouterIdentityBundle::generate(&mut OsRng).expect("identity");
     let hash = bundle.identity().hash().expect("hash");
     let static_key = X25519PrivateKey::generate(&mut OsRng).expect("static");
@@ -113,17 +118,31 @@ fn make_router_keys() -> RouterKeys {
         options,
     )
     .expect("address");
-    let info = bundle
-        .sign_router_info(
-            Date::from_millis(wall_secs().saturating_mul(1000)),
-            vec![address],
-            Vec::new(),
-            Mapping::empty(),
-        )
-        .expect("sign");
-    let router_info = info
-        .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
-        .expect("encode");
+    let sign = |options| {
+        bundle
+            .sign_router_info(
+                Date::from_millis(wall_secs().saturating_mul(1000)),
+                vec![address.clone()],
+                Vec::new(),
+                options,
+            )
+            .expect("sign")
+            .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+            .expect("encode")
+    };
+    let mut router_info = sign(Mapping::empty());
+    if router_info.len() < minimum_len {
+        let padding = minimum_len - router_info.len();
+        let entries = (0..padding.div_ceil(200))
+            .map(|index| {
+                (
+                    format!("test-{index}"),
+                    "x".repeat((padding - index * 200).min(200)),
+                )
+            })
+            .collect();
+        router_info = sign(Mapping::from_entries(entries).expect("fixture options"));
+    }
     RouterKeys {
         peer: PeerId::from_hash(hash),
         hash,
@@ -143,7 +162,10 @@ struct Fixture {
 
 impl Fixture {
     fn addr(&self) -> SocketAddr {
-        self.handle.local_v4().expect("bound v4")
+        self.handle
+            .local_v4()
+            .or_else(|| self.handle.local_v6())
+            .expect("bound loopback")
     }
 
     fn dial_target(&self, peer: &RouterKeys, addr: SocketAddr) -> Ssu2DialTarget {
@@ -162,10 +184,38 @@ async fn start_fixture_with_config(config: Ssu2RuntimeConfig, keys: RouterKeys) 
     start_fixture_with_config_and_mtu(config, keys, 1280).await
 }
 
+async fn start_fixture_with_bandwidth(
+    config: Ssu2RuntimeConfig,
+    keys: RouterKeys,
+    bandwidth: Option<BandwidthGovernor>,
+) -> Fixture {
+    let service = Ssu2RuntimeService::new_with_bandwidth(
+        config,
+        Ssu2IdentityMaterial {
+            router_hash: keys.hash,
+            static_secret_bytes: keys.static_bytes,
+            intro_key: keys.intro,
+            router_info: keys.router_info.clone(),
+        },
+        bandwidth,
+    )
+    .expect("service");
+    start_fixture_service(service, keys).await
+}
+
 async fn start_fixture_with_config_and_mtu(
     config: Ssu2RuntimeConfig,
     keys: RouterKeys,
     local_mtu: u16,
+) -> Fixture {
+    start_fixture_with_family(config, keys, local_mtu, false).await
+}
+
+async fn start_fixture_with_family(
+    config: Ssu2RuntimeConfig,
+    keys: RouterKeys,
+    local_mtu: u16,
+    ipv6: bool,
 ) -> Fixture {
     let service = Ssu2RuntimeService::new_for_controlled_mtu(
         config,
@@ -178,14 +228,18 @@ async fn start_fixture_with_config_and_mtu(
         local_mtu,
     )
     .expect("service");
+    start_fixture_service(service, keys).await
+}
+
+async fn start_fixture_service(service: Ssu2RuntimeService, keys: RouterKeys) -> Fixture {
     let token = CancellationToken::new();
     let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
     let handle = service
         .start(
             &scope,
             Ssu2SocketConfig {
-                ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
-                ipv6: None,
+                ipv4: (!ipv6).then(|| "127.0.0.1:0".parse().expect("loopback")),
+                ipv6: ipv6.then(|| "[::1]:0".parse().expect("loopback")),
             },
         )
         .await
@@ -196,6 +250,175 @@ async fn start_fixture_with_config_and_mtu(
         handle,
         keys,
     }
+}
+
+#[tokio::test]
+async fn depleted_inbound_client_budget_does_not_stall_ssu2_handshake_timer() {
+    let governor = BandwidthGovernor::new(BandwidthGovernorConfig {
+        inbound_bytes_per_second: 1,
+        outbound_bytes_per_second: 1_000_000,
+        burst_bytes: 4096,
+        control_reserve_percent: 25,
+        max_pending_requests: 16,
+        max_pending_per_peer: 4,
+    })
+    .expect("bounded governor");
+    governor
+        .acquire(
+            BandwidthDirection::Inbound,
+            BandwidthPeerKey::from_local_digest([1; 32]),
+            3072,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("deplete client allowance, retain control");
+    let mut config = Ssu2RuntimeConfig::default();
+    config.deadlines.handshake = Duration::from_secs(5);
+    config.deadlines.scheduler_poll_max = Duration::from_millis(50);
+    let fixture =
+        start_fixture_with_bandwidth(config, make_router_keys(), Some(governor.clone())).await;
+    let target_socket = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("loopback dial sink");
+    let remote = make_router_keys();
+    let target = fixture.dial_target(&remote, target_socket.local_addr().unwrap());
+    let service = fixture.service.clone();
+    let mut dialing = tokio::spawn(async move {
+        service
+            .dial_ssu2(target, Duration::from_secs(10), &CancellationToken::new())
+            .await
+    });
+    let mut packet = [0_u8; 2048];
+    let (initial_len, initial_source) =
+        tokio::time::timeout(Duration::from_secs(2), target_socket.recv_from(&mut packet))
+            .await
+            .expect("initial token request sent")
+            .expect("read request");
+    assert!(initial_len > 0);
+    assert_eq!(initial_source, fixture.addr());
+    let initial_datagram = packet[..initial_len].to_vec();
+
+    let ingress = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("loopback malformed sender");
+    let address = fixture.addr();
+    let flood = tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + Duration::from_secs(6);
+        while tokio::time::Instant::now() < until {
+            ingress.send_to(&[0u8; 1024], address).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    });
+
+    let retransmit = tokio::time::timeout(
+        Duration::from_millis(4200),
+        target_socket.recv_from(&mut packet),
+    )
+    .await;
+    let completed = tokio::time::timeout(Duration::from_millis(2500), &mut dialing).await;
+    let snapshot = fixture.service.snapshot();
+    let budget = governor.snapshot();
+    flood.abort();
+    let _ = flood.await;
+    let joined = tokio::time::timeout(Duration::from_secs(2), fixture.shutdown_scope())
+        .await
+        .expect("cancel and join");
+    assert!(joined >= 1);
+    assert!(
+        snapshot.datagrams_received > 0,
+        "the actual socket received malformed traffic"
+    );
+    assert_eq!(
+        snapshot.cheap_drops, snapshot.datagrams_received,
+        "all unadmitted ingress counted"
+    );
+    assert_eq!(
+        budget.inbound_bytes, 3072,
+        "untrusted ingress cannot take control reserve"
+    );
+    assert_eq!(
+        snapshot.handshake_timeouts, 1,
+        "internal handshake deadline under depleted client budget"
+    );
+    let (resent_len, resent_source) = retransmit
+        .expect("token-request retransmission deadline")
+        .expect("read actual retransmitted datagram");
+    assert_eq!(resent_source, initial_source);
+    assert_eq!(&packet[..resent_len], initial_datagram.as_slice());
+    assert!(
+        matches!(completed, Ok(Ok(Err(Ssu2DialOutcome::Failed)))),
+        "internal failure before caller timeout"
+    );
+    assert_eq!(
+        governor.snapshot().pending_requests,
+        0,
+        "no stranded governor waiters"
+    );
+}
+
+#[tokio::test]
+async fn inbound_client_budget_recovers_to_authenticated_ssu2_after_loss() {
+    let governor = BandwidthGovernor::new(BandwidthGovernorConfig {
+        inbound_bytes_per_second: 1,
+        outbound_bytes_per_second: 1_000_000,
+        burst_bytes: 8192,
+        control_reserve_percent: 25,
+        max_pending_requests: 16,
+        max_pending_per_peer: 4,
+    })
+    .unwrap();
+    governor
+        .acquire(
+            BandwidthDirection::Inbound,
+            BandwidthPeerKey::from_local_digest([1; 32]),
+            6144,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let mut fixture = start_fixture_with_bandwidth(
+        Ssu2RuntimeConfig::default(),
+        make_router_keys(),
+        Some(governor.clone()),
+    )
+    .await;
+    let malformed = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    malformed
+        .send_to(&[0u8; 1024], fixture.addr())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.service.snapshot().cheap_drops == 0 {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("unadmitted datagram counted");
+    assert_eq!(governor.snapshot().inbound_bytes, 6144);
+    assert_eq!(governor.snapshot().pending_requests, 0);
+    let before = fixture.service.snapshot();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        fixture.service.snapshot().datagrams_received,
+        before.datagrams_received
+    );
+    assert_eq!(fixture.service.snapshot().cheap_drops, before.cheap_drops);
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(8192)).await;
+    tokio::time::resume();
+    let peer = start_fixture(make_router_keys()).await;
+    dial(&peer, &fixture.keys, fixture.addr()).await;
+    wait_for_active(&fixture, 1).await;
+    let expected = send(&peer, fixture.keys.peer, 0x644, 64, 1);
+    assert_eq!(recv_exact(&mut fixture.handle, 1).await, vec![expected]);
+    assert!(
+        governor.snapshot().inbound_bytes > 6144,
+        "actual authenticated ingress charged"
+    );
+    assert_eq!(governor.snapshot().pending_requests, 0);
+    assert!(peer.shutdown_scope().await >= 1);
+    assert!(fixture.shutdown_scope().await >= 1);
 }
 
 async fn start_fixture(keys: RouterKeys) -> Fixture {
@@ -320,69 +543,176 @@ async fn tokenless_establishment_over_real_udp() {
 #[tokio::test]
 async fn runtime_negotiates_authenticated_version_from_peer_address() {
     use i2pr_transport_ssu2::Ssu2RouterAddress;
-    for (enabled, mtu, expected) in [
-        (true, "1500", constants::SSU2_VERSION_HYBRID_MLKEM768),
-        (true, "1280", constants::SSU2_VERSION_HYBRID_MLKEM512),
-        (false, "1500", constants::SSU2_VERSION),
-    ] {
-        let a = start_fixture_with_config_and_mtu(
-            Ssu2RuntimeConfig {
-                pq_hybrid_enabled: enabled,
-                ..Ssu2RuntimeConfig::default()
-            },
-            make_router_keys(),
-            1500,
-        )
-        .await;
-        let b = start_fixture_with_config_and_mtu(
-            Ssu2RuntimeConfig {
-                pq_hybrid_enabled: true,
-                ..Ssu2RuntimeConfig::default()
-            },
-            make_router_keys(),
-            mtu.parse().expect("MTU"),
-        )
-        .await;
-        let address = RouterAddress::new(
-            10,
-            Date::from_millis(0),
-            "SSU2".to_string(),
-            Mapping::from_entries(vec![
-                ("host".to_string(), b.addr().ip().to_string()),
-                ("port".to_string(), b.addr().port().to_string()),
-                ("v".to_string(), "2".to_string()),
-                (
-                    "s".to_string(),
-                    i2p_b64_encode(b.keys.static_public.as_bytes()),
-                ),
-                ("i".to_string(), i2p_b64_encode(b.keys.intro.as_bytes())),
-                ("pq".to_string(), "4,3".to_string()),
-                ("mtu".to_string(), mtu.to_string()),
-            ])
-            .unwrap(),
-        )
-        .unwrap();
-        let parsed = Ssu2RouterAddress::parse(&address).expect("peer address");
-        let target = a
-            .dial_target(&b.keys, b.addr())
-            .with_peer_router_address(&parsed);
-        let established = a
-            .service
-            .dial_ssu2(target, DIAL_TIMEOUT, &CancellationToken::new())
-            .await
-            .expect("dial");
-        wait_for_active(&b, 1).await;
-        let a_link = established.link.clone().link_id();
-        assert_eq!(a.service.session_handshake_version(a_link), Some(expected));
-        let b_links = b.service.session_peer_links(a.keys.peer);
-        assert_eq!(b_links.len(), 1);
-        assert_eq!(
-            b.service.session_handshake_version(b_links[0]),
-            Some(expected)
-        );
-        a.shutdown_scope().await;
-        b.shutdown_scope().await;
+    for ipv6 in [false, true] {
+        let spec_floor = if ipv6 {
+            constants::MIN_MLKEM768_MTU_IPV6
+        } else {
+            constants::MIN_MLKEM768_MTU_IPV4
+        };
+        for (enabled, local_mtu, peer_mtu, expected) in [
+            (true, 1500, 1500, constants::SSU2_VERSION_HYBRID_MLKEM768),
+            (true, 1500, 1280, constants::SSU2_VERSION_HYBRID_MLKEM512),
+            (
+                true,
+                spec_floor,
+                1500,
+                constants::SSU2_VERSION_HYBRID_MLKEM512,
+            ),
+            (
+                true,
+                1500,
+                spec_floor,
+                constants::SSU2_VERSION_HYBRID_MLKEM512,
+            ),
+            (false, 1500, 1500, constants::SSU2_VERSION),
+        ] {
+            let a = start_fixture_with_family(
+                Ssu2RuntimeConfig {
+                    pq_hybrid_enabled: enabled,
+                    ..Ssu2RuntimeConfig::default()
+                },
+                make_router_keys(),
+                local_mtu,
+                ipv6,
+            )
+            .await;
+            let b = start_fixture_with_family(
+                Ssu2RuntimeConfig {
+                    pq_hybrid_enabled: true,
+                    ..Ssu2RuntimeConfig::default()
+                },
+                make_router_keys(),
+                peer_mtu,
+                ipv6,
+            )
+            .await;
+            let address = RouterAddress::new(
+                10,
+                Date::from_millis(0),
+                "SSU2".to_string(),
+                Mapping::from_entries(vec![
+                    ("host".to_string(), b.addr().ip().to_string()),
+                    ("port".to_string(), b.addr().port().to_string()),
+                    ("v".to_string(), "2".to_string()),
+                    (
+                        "s".to_string(),
+                        i2p_b64_encode(b.keys.static_public.as_bytes()),
+                    ),
+                    ("i".to_string(), i2p_b64_encode(b.keys.intro.as_bytes())),
+                    ("pq".to_string(), "4,3".to_string()),
+                    ("mtu".to_string(), peer_mtu.to_string()),
+                ])
+                .unwrap(),
+            )
+            .unwrap();
+            let parsed = Ssu2RouterAddress::parse(&address).expect("peer address");
+            let target = a
+                .dial_target(&b.keys, b.addr())
+                .with_peer_router_address(&parsed);
+            let established = a
+                .service
+                .dial_ssu2(target, DIAL_TIMEOUT, &CancellationToken::new())
+                .await
+                .expect("dial");
+            wait_for_active(&b, 1).await;
+            let a_link = established.link.clone().link_id();
+            assert_eq!(a.service.session_handshake_version(a_link), Some(expected));
+            let b_links = b.service.session_peer_links(a.keys.peer);
+            assert_eq!(b_links.len(), 1);
+            assert_eq!(
+                b.service.session_handshake_version(b_links[0]),
+                Some(expected)
+            );
+            a.shutdown_scope().await;
+            b.shutdown_scope().await;
+        }
     }
+}
+
+#[tokio::test]
+async fn confirmed_batch_staging_refusal_does_not_promote_outbound() {
+    let keys = make_router_keys_with_padding(1050);
+    assert!(
+        (1001..=1140).contains(&keys.router_info.len()),
+        "requires fragmented Confirmed within payload bound"
+    );
+    let a = start_fixture_with_config(
+        Ssu2RuntimeConfig {
+            limits: Ssu2RuntimeLimits {
+                max_outbound_datagrams: 1,
+                ..Ssu2RuntimeLimits::default()
+            },
+            ..Ssu2RuntimeConfig::default()
+        },
+        keys,
+    )
+    .await;
+    let b = start_fixture(make_router_keys()).await;
+    let target = a.dial_target(&b.keys, b.addr());
+    let result = a
+        .service
+        .dial_ssu2(target, DIAL_TIMEOUT, &CancellationToken::new())
+        .await;
+    assert!(matches!(result, Err(Ssu2DialOutcome::Failed)));
+    let snapshot = a.service.snapshot();
+    assert_eq!(snapshot.pending_outbound, 0);
+    assert_eq!(snapshot.active_sessions, 0);
+    assert_eq!(snapshot.sessions_established, 0);
+    assert!(snapshot.staging_drops > 0);
+    assert_eq!(b.service.snapshot().sessions_established, 0);
+    a.shutdown_scope().await;
+    b.shutdown_scope().await;
+}
+
+#[tokio::test]
+async fn refused_created_does_not_retain_inbound_admission() {
+    let a = start_fixture_with_config_and_mtu(
+        Ssu2RuntimeConfig {
+            pq_hybrid_enabled: true,
+            ..Ssu2RuntimeConfig::default()
+        },
+        make_router_keys(),
+        1500,
+    )
+    .await;
+    let b = start_fixture_with_config_and_mtu(
+        Ssu2RuntimeConfig {
+            pq_hybrid_enabled: true,
+            limits: Ssu2RuntimeLimits {
+                max_pending_per_ip: 1,
+                max_pending_per_subnet: 1,
+                max_outbound_bytes: 256,
+                ..Ssu2RuntimeLimits::default()
+            },
+            ..Ssu2RuntimeConfig::default()
+        },
+        make_router_keys(),
+        1500,
+    )
+    .await;
+    let target = a
+        .dial_target(&b.keys, b.addr())
+        .with_peer_negotiation(1500, true, true);
+    let result = a
+        .service
+        .dial_ssu2(target, Duration::from_secs(3), &CancellationToken::new())
+        .await;
+    assert!(result.is_err());
+    let snapshot = b.service.snapshot();
+    assert_eq!(snapshot.pending_inbound, 0);
+    assert_eq!(snapshot.sessions_established, 0);
+    assert!(snapshot.staging_drops > 0);
+    let c = start_fixture(make_router_keys()).await;
+    let established = dial(&c, &b.keys, b.addr()).await;
+    wait_for_active(&b, 1).await;
+    assert_eq!(
+        c.service
+            .session_handshake_version(established.link.link_id()),
+        Some(constants::SSU2_VERSION)
+    );
+    a.shutdown_scope().await;
+    b.shutdown_scope().await;
+    c.shutdown_scope().await;
 }
 
 #[tokio::test]
@@ -412,6 +742,21 @@ async fn controlled_mtu_cannot_bind_or_dial_outside_loopback() {
         result.is_err(),
         "wildcard bind must be refused before socket creation"
     );
+    for wrong in [
+        Ssu2SocketConfig {
+            ipv4: Some("[::1]:0".parse().unwrap()),
+            ipv6: None,
+        },
+        Ssu2SocketConfig {
+            ipv4: None,
+            ipv6: Some("127.0.0.1:0".parse().unwrap()),
+        },
+    ] {
+        assert!(
+            service.start(&scope, wrong).await.is_err(),
+            "family mismatch must refuse before bind"
+        );
+    }
     let _handle = service
         .start(
             &scope,

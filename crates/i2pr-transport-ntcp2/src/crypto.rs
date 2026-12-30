@@ -434,6 +434,7 @@ pub struct Transcript {
     chaining_key: ChainKey,
     cipher: Option<CipherState>,
     stage: TranscriptStage,
+    hybrid_kem_mixed: bool,
 }
 
 impl Transcript {
@@ -463,7 +464,13 @@ impl Transcript {
             chaining_key: ChainKey(protocol_hash),
             cipher: None,
             stage: TranscriptStage::Initial,
+            hybrid_kem_mixed: false,
         }
+    }
+
+    /// Whether ML-KEM-768 secret mixing and the protected message 2 options operation completed.
+    pub(crate) const fn hybrid_kem_mixed(&self) -> bool {
+        self.hybrid_kem_mixed
     }
 
     /// Returns the role selected at construction.
@@ -587,6 +594,7 @@ impl Transcript {
         let (state, kem_section) = state.encrypt_and_hash(&encapsulated.ciphertext)?;
         let state = state.mix_key_bytes(encapsulated.shared_secret.as_slice())?;
         let (mut state, options_section) = state.encrypt_and_hash(options)?;
+        state.hybrid_kem_mixed = true;
         state.stage = TranscriptStage::Message2Complete;
         Ok((state, kem_section, options_section))
     }
@@ -618,6 +626,7 @@ impl Transcript {
         let kem_shared = decapsulate_mlkem768(decapsulation_key, &kem_array).map_err(map_mlkem)?;
         let state = state.mix_key_bytes(kem_shared.as_slice())?;
         let (mut state, options) = state.decrypt_and_hash(options_section)?;
+        state.hybrid_kem_mixed = true;
         state.stage = TranscriptStage::Message2Complete;
         Ok((state, options))
     }
@@ -1269,6 +1278,7 @@ mod tests {
             chaining_key: ChainKey(split_vectors[0].as_slice().try_into().expect("chain")),
             cipher: Some(CipherState::new(AeadKey::from_bytes([0_u8; 32]))),
             stage: TranscriptStage::Confirmed,
+            hybrid_kem_mixed: false,
         };
         let split = transcript.split().expect("split");
         assert_eq!(split.transmit.key.0, split_vectors[2].as_slice());
