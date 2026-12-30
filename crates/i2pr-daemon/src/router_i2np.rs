@@ -1982,9 +1982,7 @@ impl Ntcp2RouterDeliveryRegistry {
         let Ok(mut pending) = self.pending_lookups.lock() else {
             return None;
         };
-        let Some((expected, expires_ms)) = pending.get(&(peer, link_id)).copied() else {
-            return None;
-        };
+        let (expected, expires_ms) = pending.get(&(peer, link_id)).copied()?;
         if now_ms >= expires_ms {
             pending.remove(&(peer, link_id));
             return None;
