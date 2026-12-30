@@ -487,8 +487,7 @@ fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureErro
                 i2pr_app_sdk::AppEvent::Control(HostToAppMessage::StreamReset {
                     stream_id,
                     reason,
-                }) if stream_id == sam && reason == "backend closed" =>
-                {
+                }) if stream_id == sam && reason == "backend closed" => {
                     primary_closed = true;
                     break;
                 }
