@@ -1178,7 +1178,9 @@ pub(crate) fn hand_ntcp2_participant_lookup(
     link_id: LinkId,
     lookup_capacity: usize,
 ) {
-    if NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed) {
+    if delivery.lookup_owner != Ntcp2LookupOwner::Participant
+        || NTCP2_PARTICIPANT_LOOKUP_ATTEMPTED.load(Ordering::Relaxed)
+    {
         return;
     }
     let target = {
@@ -1636,6 +1638,14 @@ struct PeerNtcp2DeliveryState {
     ntcp2_dial_pending: bool,
 }
 
+/// Exclusive owner of the bounded direct NTCP2 lookup correlation slot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Ntcp2LookupOwner {
+    #[default]
+    Participant,
+    ControlledProbe,
+}
+
 /// Bounded registry of currently authenticated NTCP2 link send queues.
 ///
 /// The registry stores only queue handles keyed by authenticated peer and
@@ -1643,6 +1653,7 @@ struct PeerNtcp2DeliveryState {
 /// link tasks remain the sole owners of sockets and remove their exact route.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ntcp2RouterDeliveryRegistry {
+    lookup_owner: Ntcp2LookupOwner,
     links: Arc<Mutex<HashMap<(PeerId, LinkId), Ntcp2RouterLinkRoute>>>,
     pending_lookups: Arc<Mutex<PendingLookupMap>>,
     dial_requests: Arc<Mutex<Option<tokio::sync::mpsc::Sender<PeerId>>>>,
@@ -1666,6 +1677,17 @@ struct Ntcp2RouterLinkRoute {
 }
 
 impl Ntcp2RouterDeliveryRegistry {
+    pub(crate) fn with_lookup_owner(lookup_owner: Ntcp2LookupOwner) -> Self {
+        Self {
+            lookup_owner,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn lookup_owner(&self) -> Ntcp2LookupOwner {
+        self.lookup_owner
+    }
+
     /// Remembers how a peer's RouterInfo qualifies for each transport family.
     pub(crate) fn note_participant_profile(
         &self,
@@ -1884,7 +1906,53 @@ impl Ntcp2RouterDeliveryRegistry {
         expires_ms: u64,
         maximum: usize,
     ) -> bool {
-        if maximum == 0 || expires_ms <= now_ms || !self.is_current(peer, link_id) {
+        self.register_owned_lookup(
+            Ntcp2LookupOwner::Participant,
+            peer,
+            link_id,
+            key,
+            now_ms,
+            expires_ms,
+            maximum,
+        )
+    }
+
+    pub(crate) fn register_controlled_lookup(
+        &self,
+        peer: PeerId,
+        link_id: LinkId,
+        key: Hash,
+        now_ms: u64,
+        expires_ms: u64,
+        maximum: usize,
+    ) -> bool {
+        self.register_owned_lookup(
+            Ntcp2LookupOwner::ControlledProbe,
+            peer,
+            link_id,
+            key,
+            now_ms,
+            expires_ms,
+            maximum,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_owned_lookup(
+        &self,
+        owner: Ntcp2LookupOwner,
+        peer: PeerId,
+        link_id: LinkId,
+        key: Hash,
+        now_ms: u64,
+        expires_ms: u64,
+        maximum: usize,
+    ) -> bool {
+        if self.lookup_owner != owner
+            || maximum == 0
+            || expires_ms <= now_ms
+            || !self.is_current(peer, link_id)
+        {
             return false;
         }
         let Ok(mut pending) = self.pending_lookups.lock() else {
@@ -1900,37 +1968,46 @@ impl Ntcp2RouterDeliveryRegistry {
 
     /// Consumes a direct lookup response only when authenticated peer,
     /// current link generation, key, and pending deadline all match.
+    /// Returns the immutable owner, never an inferred qualification receipt.
     pub(crate) fn correlate_lookup_response(
         &self,
         peer: PeerId,
         link_id: LinkId,
         key: Hash,
         now_ms: u64,
-    ) -> bool {
+    ) -> Option<Ntcp2LookupOwner> {
         if !self.is_current(peer, link_id) {
-            return false;
+            return None;
         }
         let Ok(mut pending) = self.pending_lookups.lock() else {
-            return false;
+            return None;
         };
-        let Some((expected, expires_ms)) = pending.get(&(peer, link_id)).copied() else {
-            return false;
-        };
+        let (expected, expires_ms) = pending.get(&(peer, link_id)).copied()?;
         if now_ms >= expires_ms {
             pending.remove(&(peer, link_id));
-            return false;
+            return None;
         }
         if expected != key {
-            return false;
+            return None;
         }
         pending.remove(&(peer, link_id));
-        true
+        Some(self.lookup_owner)
     }
 
     /// Removes one pending response expectation after the matching send was
     /// rejected before it entered an authenticated link queue.
     pub(crate) fn cancel_lookup(&self, peer: PeerId, link_id: LinkId) {
-        if let Ok(mut pending) = self.pending_lookups.lock() {
+        self.cancel_owned_lookup(Ntcp2LookupOwner::Participant, peer, link_id);
+    }
+
+    pub(crate) fn cancel_controlled_lookup(&self, peer: PeerId, link_id: LinkId) {
+        self.cancel_owned_lookup(Ntcp2LookupOwner::ControlledProbe, peer, link_id);
+    }
+
+    fn cancel_owned_lookup(&self, owner: Ntcp2LookupOwner, peer: PeerId, link_id: LinkId) {
+        if self.lookup_owner == owner
+            && let Ok(mut pending) = self.pending_lookups.lock()
+        {
             pending.remove(&(peer, link_id));
         }
     }
@@ -4637,17 +4714,32 @@ mod tests {
         assert!(!registry.is_current(peer, stale));
         let lookup_key = Hash::from_bytes([0x61; 32]);
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
-        assert!(!registry.correlate_lookup_response(peer, stale, lookup_key, NOW_MS + 1,));
-        assert!(!registry.correlate_lookup_response(
-            peer,
-            active,
-            Hash::from_bytes([0x62; 32]),
-            NOW_MS + 1,
-        ));
-        assert!(registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 1,));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 2,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, stale, lookup_key, NOW_MS + 1,),
+            None
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(
+                peer,
+                active,
+                Hash::from_bytes([0x62; 32]),
+                NOW_MS + 1,
+            ),
+            None
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 1,),
+            Some(Ntcp2LookupOwner::Participant)
+        );
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 2,),
+            None
+        );
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 10_000,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 10_000,),
+            None
+        );
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
         let (duplicate_sender, mut duplicate_receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.register(peer, stale, duplicate_sender));
@@ -4678,7 +4770,10 @@ mod tests {
         );
         registry.remove(peer, active);
         assert!(!registry.is_current(peer, active));
-        assert!(!registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 3,));
+        assert_eq!(
+            registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 3,),
+            None
+        );
         assert_eq!(
             registry.deliver_with_link(peer, vec![4]).0,
             RouterDeliveryOutcome::NoActiveSession
