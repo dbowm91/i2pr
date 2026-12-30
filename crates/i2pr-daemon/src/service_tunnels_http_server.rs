@@ -90,11 +90,18 @@ pub(crate) async fn run_http_server_connection(
     #[cfg(feature = "embedded-eepsites")]
     if let Some(site) = runtime.embedded_static.as_ref() {
         let endpoint = crate::service_tunnels::ServicePumpEndpoint::new_server(
-            Arc::clone(&manager), runtime.destination_id, connection_id, peer,
+            Arc::clone(&manager),
+            runtime.destination_id,
+            connection_id,
+            peer,
         );
-        let outcome = site.run(
-            &endpoint, manager.http_policy_for(&runtime.spec_id), &cancellation,
-        ).await;
+        let outcome = site
+            .run(
+                &endpoint,
+                manager.http_policy_for(&runtime.spec_id),
+                &cancellation,
+            )
+            .await;
         remove_streaming(manager.as_ref(), runtime.destination_id, connection_id);
         return outcome;
     }
@@ -691,7 +698,6 @@ pub async fn run_http_server_loop(
     Ok(())
 }
 
-
 #[cfg(feature = "embedded-eepsites")]
 pub(crate) struct EmbeddedStaticSite {
     site: eggserve_static::StaticService,
@@ -711,9 +717,11 @@ impl EmbeddedStaticSite {
             ErrorRepresentationPolicy, ResponsePolicy, StaticMetadataPolicy, StaticPolicy,
         };
         use eggserve_server::{Http1RequestTargetMode, RuntimeConfig, RuntimeState};
-        let invalid = || crate::service_tunnels::ServiceTunnelError::InvalidConfig(
-            "embedded static root or policy invalid".to_owned(),
-        );
+        let invalid = || {
+            crate::service_tunnels::ServiceTunnelError::InvalidConfig(
+                "embedded static root or policy invalid".to_owned(),
+            )
+        };
         let mut static_policy = StaticPolicy::safe_default();
         static_policy.static_metadata = StaticMetadataPolicy::minimal_fingerprint();
         let site = eggserve_static::StaticService::builder(root)
@@ -739,7 +747,9 @@ impl EmbeddedStaticSite {
         let policy = Arc::new(config.h1_connection_policy().map_err(|_| invalid())?);
         let state = Arc::new(RuntimeState::try_new(&config).map_err(|_| invalid())?);
         Ok(Self {
-            site, policy, state,
+            site,
+            policy,
+            state,
             buffer_bytes: buffered_bytes.clamp(1, RELAY_CHUNK_BYTES),
         })
     }
@@ -762,15 +772,21 @@ impl EmbeddedStaticSite {
         let (head_bytes, prefix) = match read_streaming_head(endpoint, limits, cancellation).await {
             Ok(value) => value,
             Err(HttpServerConnectionOutcome::BadRequest) => {
-                return embedded_rejection(endpoint, HttpErrorKind::MalformedHeaders, cancellation).await;
+                return embedded_rejection(endpoint, HttpErrorKind::MalformedHeaders, cancellation)
+                    .await;
             }
             Err(outcome) => return outcome,
         };
         let head = match parse_request_head(&head_bytes, limits) {
             Ok(head) if prefix.is_empty() => head,
-            _ => return embedded_rejection(endpoint, HttpErrorKind::MalformedHeaders, cancellation).await,
+            _ => {
+                return embedded_rejection(endpoint, HttpErrorKind::MalformedHeaders, cancellation)
+                    .await;
+            }
         };
-        let filtered = match i2pr_service_tunnels::http::server::filter_embedded_server_request(&head, &policy) {
+        let filtered = match i2pr_service_tunnels::http::server::filter_embedded_server_request(
+            &head, &policy,
+        ) {
             Ok(filtered) => filtered,
             Err(error) => return embedded_rejection(endpoint, error.kind, cancellation).await,
         };
@@ -821,7 +837,10 @@ async fn embedded_rejection(
             "HTTP/1.1 405 Method Not Allowed",
             HttpServerConnectionOutcome::BadRequest,
         ),
-        _ => ("HTTP/1.1 400 Bad Request", HttpServerConnectionOutcome::BadRequest),
+        _ => (
+            "HTTP/1.1 400 Bad Request",
+            HttpServerConnectionOutcome::BadRequest,
+        ),
     };
     let bytes = format!("{line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     let _ = admit_bytes(endpoint, bytes.as_bytes(), cancellation).await;

@@ -867,7 +867,6 @@ async fn http_server_closed_jump_gate_refuses() {
     );
 }
 
-
 #[cfg(feature = "embedded-eepsites")]
 #[tokio::test(flavor = "current_thread")]
 async fn embedded_static_site_authenticated_streams() {
@@ -879,15 +878,20 @@ async fn embedded_static_site_authenticated_streams() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(site.path().join(".secret"), site.path().join("alias")).unwrap();
     let mut server = http_server_spec("127.0.0.1:0".parse().unwrap());
-    server.target = Some(ServerTarget::parse(&format!("static:{}", site.path().display())).unwrap());
+    server.target =
+        Some(ServerTarget::parse(&format!("static:{}", site.path().display())).unwrap());
     let probe = build_manager(data.path(), vec![server.clone()], StaticAliasTable::new());
     probe.prepare().await.expect("probe prepare");
     let destination = DestinationRef::ConfiguredDestination(
-        probe.service_destination_b64("alpha-web").expect("server destination"),
+        probe
+            .service_destination_b64("alpha-web")
+            .expect("server destination"),
     );
     drop(probe);
     let manager = build_manager(
-        data.path(), vec![client_spec(destination), server], StaticAliasTable::new(),
+        data.path(),
+        vec![client_spec(destination), server],
+        StaticAliasTable::new(),
     );
     let (_scope, cancel) = start_supervisors(&manager).await;
     assert!(manager.server_target_address("alpha-web").is_none());
@@ -899,17 +903,36 @@ async fn embedded_static_site_authenticated_streams() {
         assert!(!response.is_empty(), "response missing");
         let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let head = String::from_utf8_lossy(&response[..end]).to_ascii_lowercase();
-        for forbidden in ["date:", "server:", "x-powered-by:", "etag:", "last-modified:", "via:", "x-http-proxy-reason:"] {
-            assert!(!head.lines().any(|line| line.starts_with(forbidden)), "{head}");
+        for forbidden in [
+            "date:",
+            "server:",
+            "x-powered-by:",
+            "etag:",
+            "last-modified:",
+            "via:",
+            "x-http-proxy-reason:",
+        ] {
+            assert!(
+                !head.lines().any(|line| line.starts_with(forbidden)),
+                "{head}"
+            );
         }
         assert!(head.contains("connection: close"), "{head}");
         (response, stream)
     }
-    let (head, mut stream) = request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+    let (head, mut stream) =
+        request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
     assert!(head.starts_with(b"HTTP/1.1 200"));
-    assert_eq!(read_body_bounded(&mut stream, &head).await, b"hello embedded");
+    assert_eq!(
+        read_body_bounded(&mut stream, &head).await,
+        b"hello embedded"
+    );
     drop(stream);
-    let (head, mut stream) = request(listener, b"GET /index.html HTTP/1.1\r\nHost: example.i2p\r\nRange: bytes=1-3\r\n\r\n").await;
+    let (head, mut stream) = request(
+        listener,
+        b"GET /index.html HTTP/1.1\r\nHost: example.i2p\r\nRange: bytes=1-3\r\n\r\n",
+    )
+    .await;
     assert!(head.starts_with(b"HTTP/1.1 206"));
     assert_eq!(read_body_bounded(&mut stream, &head).await, b"ell");
     drop(stream);
@@ -920,13 +943,21 @@ async fn embedded_static_site_authenticated_streams() {
     for path in ["/.secret", "/empty/", "/missing", "/../index.html"] {
         let body = format!("GET {path} HTTP/1.1\r\nHost: example.i2p\r\n\r\n");
         let (head, mut stream) = request(listener, body.as_bytes()).await;
-        assert!(head.starts_with(b"HTTP/1.1 4"), "{:?}", String::from_utf8_lossy(&head));
+        assert!(
+            head.starts_with(b"HTTP/1.1 4"),
+            "{:?}",
+            String::from_utf8_lossy(&head)
+        );
         let response = read_body_bounded(&mut stream, &head).await;
         assert!(!String::from_utf8_lossy(&response).contains("hidden-secret"));
     }
     #[cfg(unix)]
     {
-        let (head, _) = request(listener, b"GET /alias HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+        let (head, _) = request(
+            listener,
+            b"GET /alias HTTP/1.1\r\nHost: example.i2p\r\n\r\n",
+        )
+        .await;
         assert!(head.starts_with(b"HTTP/1.1 4"));
     }
     for bad in [
@@ -939,8 +970,12 @@ async fn embedded_static_site_authenticated_streams() {
         assert!(head.starts_with(b"HTTP/1.1 4"));
     }
     // A fresh exchange after the rejected requests still uses the same site.
-    let (head, mut stream) = request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
-    assert_eq!(read_body_bounded(&mut stream, &head).await, b"hello embedded");
+    let (head, mut stream) =
+        request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+    assert_eq!(
+        read_body_bounded(&mut stream, &head).await,
+        b"hello embedded"
+    );
     assert!(manager.snapshot().server_syns_accepted_total > 0);
     assert_eq!(manager.snapshot().server_target_dials_succeeded_total, 0);
     cancel.cancel();

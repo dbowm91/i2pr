@@ -603,7 +603,9 @@ fn valid_static_root(path: &str) -> bool {
     path.len() <= MAX_UNIX_PATH_LEN
         && !path.bytes().any(|byte| byte.is_ascii_control())
         && root.is_absolute()
-        && !root.components().any(|part| matches!(part, std::path::Component::ParentDir))
+        && !root
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
 }
 
 /// Central hard ceilings for service-tunnel resources.
@@ -1225,7 +1227,10 @@ impl ServiceTunnelSpec {
         let id = self.id.as_str().to_owned();
         #[cfg(feature = "embedded-eepsites")]
         if matches!(self.target, Some(ServerTarget::EmbeddedStatic(_)))
-            || self.targets.iter().any(|target| matches!(target, ServerTarget::EmbeddedStatic(_)))
+            || self
+                .targets
+                .iter()
+                .any(|target| matches!(target, ServerTarget::EmbeddedStatic(_)))
         {
             if !matches!(&self.target, Some(ServerTarget::EmbeddedStatic(root)) if valid_static_root(root))
                 || self.kind != ServiceTunnelKind::HttpServer

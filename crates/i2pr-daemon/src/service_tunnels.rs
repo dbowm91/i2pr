@@ -5283,11 +5283,13 @@ impl ServiceTunnelManager {
         }
         #[cfg(feature = "embedded-eepsites")]
         let embedded_static = match spec.target.as_ref() {
-            Some(ServerTarget::EmbeddedStatic(root)) => Some(
-                crate::service_tunnels_http_server::EmbeddedStaticSite::new(
-                    root, spec.max_connections, spec.max_buffered_bytes_per_direction,
-                )?,
-            ),
+            Some(ServerTarget::EmbeddedStatic(root)) => {
+                Some(crate::service_tunnels_http_server::EmbeddedStaticSite::new(
+                    root,
+                    spec.max_connections,
+                    spec.max_buffered_bytes_per_direction,
+                )?)
+            }
             _ => None,
         };
         let group_key = spec.policy.group_key(&spec.id);
