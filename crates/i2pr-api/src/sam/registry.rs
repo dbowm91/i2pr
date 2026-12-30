@@ -590,6 +590,32 @@ impl SamSessionRegistry {
         })
     }
 
+    /// Adds a parsed private datagram child without recording a host endpoint.
+    /// This registry operation has no application authority; callers must
+    /// establish the immutable grant before reaching it.
+    pub fn add_private_datagram_subsession(
+        &self,
+        primary_id: &SamSessionId,
+        child: &super::command::PrivateDatagramChild,
+    ) -> Result<SamSessionEntry, SamSessionRegistryError> {
+        let request = child.request();
+        self.add_subsession(
+            primary_id,
+            child.child_id().clone(),
+            SamSubsessionConfig {
+                style: request.style,
+                from_port: request.from_port,
+                to_port: request.to_port,
+                listen_port: request.listen_port,
+                host_port: None,
+                host_address: None,
+                raw_header: false,
+                protocol: request.protocol,
+                listen_protocol: request.listen_protocol,
+            },
+        )
+    }
+
     /// Adds a child entry that shares its PRIMARY's destination and identity.
     pub fn add_subsession(
         &self,
@@ -1325,4 +1351,39 @@ mod plan288_tests {
         assert_eq!(ids[63], "session-063");
         assert_eq!(registry.session_count(), 80);
     }
+    #[test]
+    fn private_datagram_children_share_the_primary_without_host_endpoints() {
+        let registry = SamSessionRegistry::new(SamLimits::defaults());
+        let primary = SamSessionId::new("private-primary").unwrap();
+        let destination_id = destination(82);
+        let reservation = registry.reserve_session_with_style(
+            primary.clone(), destination_id, 0, 0, SessionCreateStyle::Primary,
+        ).unwrap();
+        registry.commit_reservation(&reservation, "PUB".to_owned()).unwrap();
+        for (style, id, protocol) in [("DATAGRAM", "signed", 17), ("RAW", "raw", 18)] {
+            let line = format!("SESSION ADD STYLE={style} ID={id} FROM_PORT=301 TO_PORT=302 LISTEN_PORT=303");
+            let parsed = crate::sam::parser::parse_line(&line).unwrap();
+            let child = crate::sam::command::parse_private_datagram_child(parsed.command().unwrap()).unwrap();
+            let entry = registry.add_private_datagram_subsession(&primary, &child).unwrap();
+            assert_eq!(entry.destination_id(), destination_id);
+            assert_eq!(entry.parent_session_id(), Some(&primary));
+            assert_eq!((entry.from_port(), entry.to_port(), entry.listen_port()), (301, 302, 303));
+            assert_eq!((entry.protocol(), entry.listen_protocol()), (protocol, protocol));
+            assert_eq!(entry.host_port(), None);
+            assert_eq!(entry.host_address(), None);
+            assert!(!entry.raw_header());
+        }
+        let conflict = crate::sam::parser::parse_line("SESSION ADD STYLE=DATAGRAM ID=conflict LISTEN_PORT=303").unwrap();
+        let conflict = crate::sam::command::parse_private_datagram_child(conflict.command().unwrap()).unwrap();
+        assert!(matches!(
+            registry.add_private_datagram_subsession(&primary, &conflict),
+            Err(SamSessionRegistryError::SubsessionListenConflict { port: 303, protocol: 17 })
+        ));
+        let foreign = SamSessionId::new("absent-primary").unwrap();
+        assert!(matches!(
+            registry.add_private_datagram_subsession(&foreign, &conflict),
+            Err(SamSessionRegistryError::UnknownSession { .. })
+        ));
+    }
+
 }
