@@ -231,7 +231,11 @@ async fn start_fixture_with_family(
     start_fixture_service(service, keys, ipv6).await
 }
 
-async fn start_fixture_service(service: Ssu2RuntimeService, keys: RouterKeys, ipv6: bool) -> Fixture {
+async fn start_fixture_service(
+    service: Ssu2RuntimeService,
+    keys: RouterKeys,
+    ipv6: bool,
+) -> Fixture {
     let token = CancellationToken::new();
     let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
     let handle = service
