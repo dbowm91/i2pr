@@ -77,14 +77,28 @@ mod tokio_session {
     {
         pub async fn connect(
             reader: R,
-            mut writer: W,
+            writer: W,
             app_id: AppId,
             instance_id: String,
         ) -> Result<Self, SdkError> {
+            Self::connect_with_minor(reader, writer, app_id, instance_id, PROTOCOL_MINOR).await
+        }
+
+        /// Selects the supported minor declared by the signed application package.
+        pub async fn connect_with_minor(
+            reader: R,
+            mut writer: W,
+            app_id: AppId,
+            instance_id: String,
+            minor: u8,
+        ) -> Result<Self, SdkError> {
+            if minor > PROTOCOL_MINOR {
+                return Err(SdkError::Protocol);
+            }
             let handshake = Handshake {
                 role: Role::Application,
                 major: PROTOCOL_MAJOR,
-                minor: PROTOCOL_MINOR,
+                minor,
             };
             writer.write_all(&handshake.encode()).await?;
             writer.flush().await?;
@@ -96,7 +110,7 @@ mod tokio_session {
                 app_id,
                 instance_id,
                 protocol_major: PROTOCOL_MAJOR,
-                protocol_minor: PROTOCOL_MINOR,
+                protocol_minor: minor,
             };
             write_control(&mut writer, &message).await?;
             let mut session = Self {

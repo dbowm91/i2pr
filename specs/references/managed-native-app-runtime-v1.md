@@ -15,12 +15,18 @@ resolver, or network broker.
 ## 1. Versions and identities
 
 The app channel handshake starts with the fixed 9-byte preamble `I2PA`,
-protocol major `1`, protocol minor `0`, role byte (`1` Application, `2`
+protocol major `1`, protocol minor `0` or `1`, role byte (`1` Application, `2`
 Administrator), and two zero reserved bytes. Reserved bytes MUST be zero.
 Only one role is selected per connection; role changes require a new
 connection. Unsupported major versions and unknown roles are rejected before
 any operation. Minor-version differences do not authorize unknown message
 types; extensions require a separately negotiated future contract.
+
+The application greeting and `hello` MUST declare the identical major and
+minor. The host rejects a version outside its supported interval or the
+signed package's sealed `host_protocol_min`/`host_protocol_max` interval.
+There is no implicit downgrade: the application selects a supported minor
+and must not retry an ambiguous accepted operation on another version.
 
 `AppId`, `PublisherId`, and `AppVersion` are 1–64 bytes of lowercase ASCII
 letters, digits, `.`, `_`, or `-`; first and last bytes must be alphanumeric.

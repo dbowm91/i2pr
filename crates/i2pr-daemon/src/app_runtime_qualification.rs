@@ -217,7 +217,7 @@ mod tests {
             "name": "managed catalog fixture",
             "description": "",
             "host_protocol_min": {"major": 1, "minor": 0},
-            "host_protocol_max": {"major": 1, "minor": 1},
+            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else { 1 }},
             "entrypoints": [{"target": i2pr_app_state::target_triple().unwrap(), "path": "bin/app"}],
             "requested_capabilities": ["sam", "i2cp"],
             "resources": [
@@ -269,6 +269,7 @@ mod tests {
         let app_ids = [
             AppId::parse(format!("catalog.{nonce}.sam")).expect("SAM fixture app id"),
             AppId::parse(format!("catalog.{nonce}.i2cp")).expect("I2CP fixture app id"),
+            AppId::parse(format!("catalog.{nonce}.samv10")).expect("v1.0 SAM fixture app id"),
         ];
         let broken_app_id =
             AppId::parse(format!("catalog.{nonce}.bad")).expect("broken fixture app id");
@@ -305,7 +306,7 @@ mod tests {
                         publisher_id: publisher.clone(),
                         app_id: app_id.clone(),
                         selected: Some(identity.clone()),
-                        granted_capabilities: if app_id.as_str().ends_with(".sam") {
+                        granted_capabilities: if app_id.as_str().ends_with(".sam") || app_id.as_str().ends_with(".samv10") {
                             vec![Capability::Sam]
                         } else {
                             vec![Capability::I2cp]
@@ -1409,7 +1410,8 @@ mod tests {
                     .map(str::to_owned)
             })
             .collect();
-        assert_eq!(first_instances.len(), 2, "two apps autostart once");
+        assert_eq!(first_instances.len(), 3, "three apps autostart once");
+        assert_sdk_minors(&first);
 
         let (second, second_paths) = run_persistent_catalog(&root, &app_ids, &first_paths).await;
         second.assert_succeeded("restarted persistent catalog");
@@ -1443,9 +1445,10 @@ mod tests {
             .collect();
         assert_eq!(
             second_instances.len(),
-            2,
-            "two apps autostart after restart"
+            3,
+            "three apps autostart after restart"
         );
+        assert_sdk_minors(&second);
         assert!(
             first_instances.is_disjoint(&second_instances),
             "restart must mint fresh instance ids: first={first_instances:?}, second={second_instances:?}"
@@ -1454,6 +1457,14 @@ mod tests {
         for path in first_paths.union(&second_paths) {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    fn assert_sdk_minors(outcome: &Outcome) {
+        let minors: BTreeSet<u64> = outcome.transcript.iter()
+            .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("sdk-minor"))
+            .filter_map(|row| row.get("detail").and_then(|v| v.as_u64()))
+            .collect();
+        assert_eq!(minors, BTreeSet::from([0, 1]));
     }
 
     // -- production manager does not name fixture tooling -------------------
