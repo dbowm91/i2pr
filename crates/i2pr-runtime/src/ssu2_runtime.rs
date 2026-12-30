@@ -1840,6 +1840,24 @@ struct PendingOutbound {
     backstop_ms: u64,
     next_resend_ms: u64,
     completion: Option<oneshot::Sender<DialCompletion>>,
+    generation: Arc<()>,
+    cancellation: CancellationToken,
+    caller_deadline_ms: u64,
+    confirmed_write: Option<PendingConfirmedWrite>,
+}
+
+struct PendingConfirmedWrite {
+    auth: AuthenticatedSsu2Session,
+    datagrams: Vec<Vec<u8>>,
+    written: Vec<bool>,
+}
+
+#[derive(Clone)]
+struct ConfirmedWriteOwner {
+    key: u64,
+    generation: Arc<()>,
+    fragment: usize,
+    count: usize,
 }
 
 /// One pending inbound handshake: the responder machine plus a
@@ -1903,6 +1921,7 @@ struct TracedI2np {
     /// The out-of-session peer-test message number when this datagram
     /// carries one; `None` for every other datagram.
     peer_test_message: Option<u8>,
+    confirmed_write: Option<ConfirmedWriteOwner>,
 }
 
 struct PendingSsu2WriteReceipt {
@@ -5974,7 +5993,7 @@ impl Ssu2RuntimeService {
         ) {
             return Err(Ssu2DialOutcome::ResourceDenied);
         }
-        let (completion_rx, local_conn_id) = {
+        let (mut completion_rx, local_conn_id, generation) = {
             let now_ms = self.now_ms();
             let Ok(mut state) = self.shared.state.lock() else {
                 return Err(Ssu2DialOutcome::Failed);
@@ -6094,6 +6113,7 @@ impl Ssu2RuntimeService {
                 return Err(Ssu2DialOutcome::ResourceDenied);
             }
             let (completion_tx, completion_rx) = oneshot::channel();
+            let generation = Arc::new(());
             let ip = target.address().ip();
             let subnet = subnet_key(self.shared.config.prefixes, ip);
             count_up(&mut state.pending_ip, ip);
@@ -6119,22 +6139,34 @@ impl Ssu2RuntimeService {
                     ),
                     next_resend_ms: next_resend,
                     completion: Some(completion_tx),
+                    generation: Arc::clone(&generation),
+                    cancellation: cancellation.clone(),
+                    caller_deadline_ms: now_ms.saturating_add(
+                        timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+                    ),
+                    confirmed_write: None,
                 },
             );
-            (completion_rx, local_conn_id)
+            (completion_rx, local_conn_id, generation)
         };
         self.shared.notify.notify_one();
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => {
-                self.abort_dial(local_conn_id);
+                self.abort_dial(local_conn_id, &generation);
+                if let Ok(DialCompletion::Established(link, _)) = completion_rx.try_recv() {
+                    let _ = link.close(TerminationCategory::IoClosure);
+                }
                 Err(Ssu2DialOutcome::Cancelled)
             }
             _ = self.shared.shutdown.cancelled() => {
-                self.abort_dial(local_conn_id);
+                self.abort_dial(local_conn_id, &generation);
+                if let Ok(DialCompletion::Established(link, _)) = completion_rx.try_recv() {
+                    let _ = link.close(TerminationCategory::IoClosure);
+                }
                 Err(Ssu2DialOutcome::Cancelled)
             }
-            result = tokio::time::timeout(timeout, completion_rx) => match result {
+            result = tokio::time::timeout(timeout, &mut completion_rx) => match result {
                 Ok(Ok(DialCompletion::Established(link, used_cached))) => {
                     Ok(Ssu2EstablishedLink { link, used_cached_token: used_cached })
                 }
@@ -6143,7 +6175,10 @@ impl Ssu2RuntimeService {
                     Err(Ssu2DialOutcome::Failed)
                 }
                 Err(_) => {
-                    self.abort_dial(local_conn_id);
+                    self.abort_dial(local_conn_id, &generation);
+                    if let Ok(DialCompletion::Established(link, _)) = completion_rx.try_recv() {
+                        let _ = link.close(TerminationCategory::IoClosure);
+                    }
                     let _ = self.shared.backoff.record_failure(dial_key);
                     Err(Ssu2DialOutcome::Timeout)
                 }
@@ -6197,17 +6232,12 @@ impl Ssu2RuntimeService {
         true
     }
 
-    fn abort_dial(&self, local_conn_id: u64) {
+    fn abort_dial(&self, local_conn_id: u64, generation: &Arc<()>) {
         if let Ok(mut state) = self.shared.state.lock()
-            && let Some(entry) = state.pending_outbound.remove(&local_conn_id)
+            && state.pending_outbound.get(&local_conn_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.generation, generation))
         {
-            state.pending_outbound_addrs.remove(&entry.target.address());
-            let ip = entry.target.address().ip();
-            count_down(&mut state.pending_ip, &ip);
-            subnet_down(
-                &mut state.pending_subnet,
-                &subnet_key(self.shared.config.prefixes, ip),
-            );
+            self.fail_outbound_locked(&mut state, local_conn_id, None);
         }
         self.shared.notify.notify_one();
     }
@@ -6756,6 +6786,7 @@ fn stage_traced_locked(
             fragments: fragments.clone(),
             source,
             peer_test_message: None,
+            confirmed_write: None,
         },
     );
     if !accepted && !receipt_ids.is_empty() {
@@ -7219,7 +7250,10 @@ impl Ssu2RuntimeService {
         );
         self.shared.backoff.clear(entry.dial_key);
         if let Some(tx) = completion {
-            let _ = tx.send(DialCompletion::Established(link, used_cached));
+            if tx.send(DialCompletion::Established(link, used_cached)).is_err() {
+                self.remove_active_locked(state, &link_id);
+                let _ = self.shared.manager.close_link(link_id, TerminationCategory::IoClosure);
+            }
         }
     }
 
@@ -7601,6 +7635,106 @@ impl Ssu2RuntimeService {
 }
 
 impl Ssu2RuntimeService {
+    fn discard_confirmed_writes(state: &mut ServiceState, generation: &Arc<()>) {
+        let mut removed = 0;
+        for queue in [&mut state.staged_v4, &mut state.staged_v6] {
+            queue.retain(|item| {
+                let owned = item.trace.confirmed_write.as_ref().is_some_and(|owner| {
+                    Arc::ptr_eq(&owner.generation, generation)
+                });
+                if owned {
+                    removed += item.bytes.len();
+                }
+                !owned
+            });
+        }
+        state.staged_bytes = state.staged_bytes.saturating_sub(removed);
+        if state.fault_held.as_ref().is_some_and(|item| {
+            item.trace.confirmed_write.as_ref().is_some_and(|owner| {
+                Arc::ptr_eq(&owner.generation, generation)
+            })
+        }) {
+            state.fault_held = None;
+        }
+    }
+
+    fn confirmed_write_is_live(
+        &self,
+        state: &mut ServiceState,
+        owner: &ConfirmedWriteOwner,
+    ) -> bool {
+        let Some(entry) = state.pending_outbound.get(&owner.key) else {
+            return false;
+        };
+        if !Arc::ptr_eq(&entry.generation, &owner.generation) {
+            return false;
+        }
+        if entry.cancellation.is_cancelled()
+            || self.shared.shutdown.is_cancelled()
+            || self.now_ms() >= entry.backstop_ms.min(entry.caller_deadline_ms)
+            || entry.completion.as_ref().is_none_or(oneshot::Sender::is_closed)
+        {
+            self.fail_outbound_locked(state, owner.key, None);
+            return false;
+        }
+        let Some(batch) = entry.confirmed_write.as_ref() else {
+            return false;
+        };
+        if batch.written.len() != owner.count || owner.fragment >= owner.count {
+            self.fail_outbound_locked(state, owner.key, None);
+            return false;
+        }
+        !batch.written[owner.fragment]
+    }
+
+    fn permit_confirmed_write(&self, owner: Option<&ConfirmedWriteOwner>) -> bool {
+        owner.is_none_or(|owner| {
+            self.shared.state.lock().is_ok_and(|mut state| {
+                self.confirmed_write_is_live(&mut state, owner)
+            })
+        })
+    }
+
+    fn settle_confirmed_write_locked(
+        &self,
+        state: &mut ServiceState,
+        owner: &ConfirmedWriteOwner,
+        accepted: bool,
+    ) {
+        if !self.confirmed_write_is_live(state, owner) {
+            return;
+        }
+        if !accepted {
+            self.fail_outbound_locked(state, owner.key, None);
+            return;
+        }
+        let complete = state.pending_outbound.get_mut(&owner.key)
+            .and_then(|entry| entry.confirmed_write.as_mut())
+            .is_some_and(|batch| {
+                batch.written[owner.fragment] = true;
+                batch.written.iter().all(|written| *written)
+            });
+        if complete {
+            let batch = state.pending_outbound.get_mut(&owner.key)
+                .and_then(|entry| entry.confirmed_write.take());
+            if let Some(batch) = batch {
+                self.promote_outbound_locked(state, owner.key, batch.auth, batch.datagrams);
+            }
+        }
+    }
+
+    fn full_datagram_write(result: std::io::Result<usize>, expected: usize) -> bool {
+        result.is_ok_and(|size| size == expected)
+    }
+
+    fn settle_confirmed_write(&self, owner: Option<&ConfirmedWriteOwner>, accepted: bool) {
+        if let Some(owner) = owner
+            && let Ok(mut state) = self.shared.state.lock()
+        {
+            self.settle_confirmed_write_locked(&mut state, owner, accepted);
+        }
+    }
+
     fn fail_outbound_locked(
         &self,
         state: &mut ServiceState,
@@ -7608,6 +7742,7 @@ impl Ssu2RuntimeService {
         reason: Option<TerminateReason>,
     ) {
         if let Some(entry) = state.pending_outbound.remove(&key) {
+            Self::discard_confirmed_writes(state, &entry.generation);
             state.pending_outbound_addrs.remove(&entry.target.address());
             let ip = entry.target.address().ip();
             count_down(&mut state.pending_ip, &ip);
@@ -7696,9 +7831,9 @@ impl Ssu2RuntimeService {
                 self.fail_outbound_locked(state, key, None);
                 return true;
             };
-            if let Some(auth) = established {
+            if established.is_some() {
                 state.pending_outbound.insert(key, entry);
-                self.promote_outbound_locked(state, key, auth, Vec::new());
+                self.fail_outbound_locked(state, key, None);
                 return true;
             }
             if let Some(reason) = terminated {
@@ -7765,8 +7900,33 @@ impl Ssu2RuntimeService {
             return true;
         };
         if let Some(auth) = established {
+            let queue = if entry.target.address().is_ipv4() {
+                &mut state.staged_v4
+            } else {
+                &mut state.staged_v6
+            };
+            let count = confirmed.len();
+            if count == 0 || count > queue.len() {
+                state.pending_outbound.insert(key, entry);
+                self.fail_outbound_locked(state, key, None);
+                return true;
+            }
+            let start = queue.len() - count;
+            for (fragment, item) in queue.iter_mut().skip(start).enumerate() {
+                item.trace.confirmed_write = Some(ConfirmedWriteOwner {
+                    key,
+                    generation: Arc::clone(&entry.generation),
+                    fragment,
+                    count,
+                });
+            }
+            entry.confirmed_write = Some(PendingConfirmedWrite {
+                auth,
+                datagrams: confirmed,
+                written: vec![false; count],
+            });
+            entry.next_resend_ms = u64::MAX;
             state.pending_outbound.insert(key, entry);
-            self.promote_outbound_locked(state, key, auth, confirmed);
             return true;
         }
         if let Some(reason) = terminated {
@@ -9579,9 +9739,9 @@ impl Ssu2RuntimeService {
             self.fail_outbound_locked(state, key, None);
             return;
         };
-        if let Some(auth) = established {
+        if established.is_some() {
             state.pending_outbound.insert(key, entry);
-            self.promote_outbound_locked(state, key, auth, Vec::new());
+            self.fail_outbound_locked(state, key, None);
             return;
         }
         if let Some(reason) = terminated {
@@ -9666,11 +9826,11 @@ impl Ssu2RuntimeService {
             let (backstop, grace_due, resend_due) = match state.pending_outbound.get(&key) {
                 Some(entry) => (
                     entry.backstop_ms,
-                    match entry.phase {
+                    entry.confirmed_write.is_none() && match entry.phase {
                         DialPhase::CachedToken { grace_at_ms } => now_ms >= grace_at_ms,
                         DialPhase::Tokenless => false,
                     },
-                    now_ms >= entry.next_resend_ms,
+                    entry.confirmed_write.is_none() && now_ms >= entry.next_resend_ms,
                 ),
                 None => continue,
             };
@@ -9935,7 +10095,9 @@ impl Ssu2RuntimeService {
         if let Ok(state) = self.shared.state.lock() {
             for entry in state.pending_outbound.values() {
                 earliest = earliest.min(entry.next_resend_ms).min(entry.backstop_ms);
-                if let DialPhase::CachedToken { grace_at_ms } = entry.phase {
+                if entry.confirmed_write.is_none()
+                    && let DialPhase::CachedToken { grace_at_ms } = entry.phase
+                {
                     earliest = earliest.min(grace_at_ms);
                 }
             }
@@ -10636,6 +10798,7 @@ impl Ssu2RuntimeService {
             fragments: Vec<i2pr_transport_ssu2::session::I2npFragmentReceipt>,
             source: Option<(PeerId, LinkId)>,
             peer_test_message: Option<u8>,
+            confirmed_write: Option<ConfirmedWriteOwner>,
         }
         let policy = self
             .shared
@@ -10690,6 +10853,9 @@ impl Ssu2RuntimeService {
                             false,
                         );
                     }
+                    if let Some(owner) = datagram.trace.confirmed_write.as_ref() {
+                        self.settle_confirmed_write_locked(&mut state, owner, false);
+                    }
                     continue;
                 }
                 let duplicates = policy
@@ -10704,6 +10870,7 @@ impl Ssu2RuntimeService {
                     fragments: datagram.trace.fragments,
                     source: datagram.trace.source,
                     peer_test_message: datagram.trace.peer_test_message,
+                    confirmed_write: datagram.trace.confirmed_write,
                 });
             }
             let previous_held = state.fault_held.take();
@@ -10722,6 +10889,7 @@ impl Ssu2RuntimeService {
                             fragments: first.fragments,
                             source: first.source,
                             peer_test_message: first.peer_test_message,
+                            confirmed_write: first.confirmed_write,
                         },
                     });
                 } else {
@@ -10735,6 +10903,7 @@ impl Ssu2RuntimeService {
                         fragments: first.fragments,
                         source: first.source,
                         peer_test_message: first.peer_test_message,
+                        confirmed_write: first.confirmed_write,
                     });
                     if let Ok(mut guard) = self.shared.faults.lock()
                         && let Some(policy) = guard.as_mut()
@@ -10748,6 +10917,9 @@ impl Ssu2RuntimeService {
         for send in sends {
             let times = if send.duplicates { 2 } else { 1 };
             for _ in 0..times {
+                if !self.permit_confirmed_write(send.confirmed_write.as_ref()) {
+                    continue;
+                }
                 if !self.udp_scope_admits(send.addr)
                     || (if let Some(governor) = &self.shared.bandwidth {
                         governor
@@ -10786,9 +10958,17 @@ impl Ssu2RuntimeService {
                     {
                         settle_ssu2_write_receipts(&mut state, link_id, &send.fragments, false);
                     }
+                    self.settle_confirmed_write(send.confirmed_write.as_ref(), false);
                     continue;
                 }
-                if socket.send_to(&send.bytes, send.addr).await.is_ok() {
+                if !self.permit_confirmed_write(send.confirmed_write.as_ref()) {
+                    continue;
+                }
+                let accepted = Self::full_datagram_write(
+                    socket.send_to(&send.bytes, send.addr).await, send.bytes.len(),
+                );
+                self.settle_confirmed_write(send.confirmed_write.as_ref(), accepted);
+                if accepted {
                     if let Some((_, link_id)) = send.source
                         && let Ok(mut state) = self.shared.state.lock()
                     {
@@ -10874,7 +11054,9 @@ impl Ssu2RuntimeService {
         if let Some(previous) = previous_held {
             // Released one position behind its successor (or merely
             // delayed when the queue was empty).
-            let admitted = if !self.udp_scope_admits(previous.addr) {
+            let admitted = if !self.permit_confirmed_write(previous.trace.confirmed_write.as_ref())
+                || !self.udp_scope_admits(previous.addr)
+            {
                 false
             } else if let Some(governor) = &self.shared.bandwidth {
                 governor
@@ -10913,7 +11095,13 @@ impl Ssu2RuntimeService {
             {
                 settle_ssu2_write_receipts(&mut state, link_id, &previous.trace.fragments, false);
             }
-            if admitted && socket.send_to(&previous.bytes, previous.addr).await.is_ok() {
+            let accepted = admitted
+                && self.permit_confirmed_write(previous.trace.confirmed_write.as_ref())
+                && Self::full_datagram_write(
+                    socket.send_to(&previous.bytes, previous.addr).await, previous.bytes.len(),
+                );
+            self.settle_confirmed_write(previous.trace.confirmed_write.as_ref(), accepted);
+            if accepted {
                 if let Some((_, link_id)) = previous.trace.source
                     && let Ok(mut state) = self.shared.state.lock()
                 {
@@ -14437,5 +14625,193 @@ mod tests {
         assert_eq!(snapshot.peer_test_send_failures, 1);
         assert_eq!(snapshot.datagrams_sent, 0);
         assert_eq!(snapshot.staging_drops, 0);
+    }
+
+    fn cleanup_manual_writer(service: &Ssu2RuntimeService, peer: PeerId) {
+        service.shutdown();
+        let mut state = service.shared.state.lock().expect("state");
+        service.cleanup_locked(&mut state);
+        assert!(state.pending_outbound.is_empty());
+        assert!(state.pending_inbound.is_empty());
+        assert!(state.pending_outbound_addrs.is_empty());
+        assert!(state.pending_ip.is_empty());
+        assert!(state.pending_subnet.is_empty());
+        assert!(state.active.is_empty());
+        assert!(state.active_ip.is_empty());
+        assert!(state.active_subnet.is_empty());
+        assert!(state.peer_links.is_empty());
+        assert!(state.staged_v4.is_empty());
+        assert!(state.staged_v6.is_empty());
+        assert_eq!(state.staged_bytes, 0);
+        drop(state);
+        assert!(service.manager().authenticated_links_for(peer).unwrap().is_empty());
+    }
+
+    async fn manually_flush_writer(
+        from: &Ssu2RuntimeService,
+        socket: &UdpSocket,
+        to: &Ssu2RuntimeService,
+        receiver: &UdpSocket,
+        cancellation: &CancellationToken,
+    ) {
+        let count = from.shared.state.lock().expect("state").staged_v4.len();
+        assert!(count > 0);
+        let from_addr = socket.local_addr().expect("sender address");
+        let to_addr = receiver.local_addr().expect("receiver address");
+        assert!(from_addr.ip().is_loopback() && from_addr.is_ipv4());
+        assert!(to_addr.ip().is_loopback() && to_addr.is_ipv4());
+        from.flush_staged(socket, true, cancellation).await;
+        let mut buffer = [0_u8; 2048];
+        for _ in 0..count {
+            let (len, source) =
+                tokio::time::timeout(PATH_TEST_TIMEOUT, receiver.recv_from(&mut buffer))
+                    .await
+                    .expect("bounded local datagram")
+                    .expect("receive");
+            assert_eq!(source, from_addr);
+            assert!(len > 0);
+            let _ = to.handle_datagram(&buffer[..len], source, true, Some(to_addr));
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum WriterCase {
+        Success,
+        Failure,
+        Short,
+        Cancel,
+    }
+
+    async fn witness_writer_attempt(case: WriterCase) {
+        let a_socket = UdpSocket::bind("127.0.0.1:0").await.expect("A loopback");
+        let b_socket = UdpSocket::bind("127.0.0.1:0").await.expect("B loopback");
+        let a_addr = a_socket.local_addr().expect("A address");
+        let b_addr = b_socket.local_addr().expect("B address");
+        let (a, a_keys) = service_bound_to(a_addr, false);
+        let (b, b_keys) = service_bound_to(b_addr, false);
+        let target = Ssu2DialTarget::new(
+            b_keys.peer,
+            b_keys.hash,
+            b_addr,
+            b_keys.static_public,
+            b_keys.intro,
+        )
+        .expect("loopback dial");
+        let cancellation = CancellationToken::new();
+        let dial = a.dial_ssu2(target, PATH_TEST_TIMEOUT, &cancellation);
+        tokio::pin!(dial);
+        tokio::select! {
+            biased;
+            result = &mut dial => panic!("dial before initial handshake: {result:?}"),
+            () = async {
+                loop {
+                    if a.shared.state.lock().expect("state").pending_outbound.len() == 1 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        for _ in 0..4 {
+            manually_flush_writer(&a, &a_socket, &b, &b_socket, &cancellation).await;
+            manually_flush_writer(&b, &b_socket, &a, &a_socket, &cancellation).await;
+            if a.shared.state.lock().expect("state").pending_outbound.values()
+                .any(|entry| entry.confirmed_write.is_some())
+            {
+                break;
+            }
+        }
+        let (count, owner) = {
+            let state = a.shared.state.lock().expect("state");
+            assert_eq!(state.pending_outbound.len(), 1);
+            assert!(state.active.is_empty());
+            let entry = state.pending_outbound.values().next().expect("pending");
+            let confirmed = &entry.confirmed_write.as_ref().expect("confirmed").datagrams;
+            assert!(!confirmed.is_empty());
+            assert_eq!(state.staged_v4.len(), confirmed.len());
+            for (staged, expected) in state.staged_v4.iter().zip(confirmed) {
+                assert_eq!(&staged.bytes, expected);
+                assert_eq!(staged.addr, b_addr);
+            }
+            let owner = state.staged_v4.front().unwrap().trace.confirmed_write.clone().unwrap();
+            (confirmed.len(), owner)
+        };
+        assert_eq!(b.snapshot().active_sessions, 0);
+        assert!(a.manager().authenticated_links_for(b_keys.peer).unwrap().is_empty());
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut dial).await.is_err());
+
+        let mut stale = owner.clone();
+        stale.generation = Arc::new(());
+        a.settle_confirmed_write(Some(&stale), false);
+        a.settle_confirmed_write(Some(&stale), true);
+        assert_eq!(a.shared.state.lock().expect("state").pending_outbound.len(), 1);
+        let before = a.snapshot();
+
+        match case {
+            WriterCase::Failure => {
+                let wrong = UdpSocket::bind("[::1]:0").await.expect("wrong-family loopback");
+                assert!(wrong.send_to(b"local family control", b_addr).await.is_err());
+                a.flush_staged(&wrong, true, &cancellation).await;
+                assert!(matches!(dial.await, Err(Ssu2DialOutcome::Failed)));
+                let after = a.snapshot();
+                assert_eq!(after.datagrams_sent, before.datagrams_sent);
+                assert_eq!(after.fault_drops, before.fault_drops);
+                assert_eq!(b.snapshot().active_sessions, 0);
+                assert_eq!(after.active_sessions, 0);
+                assert!(a.manager().authenticated_links_for(b_keys.peer).unwrap().is_empty());
+            }
+            WriterCase::Short => {
+                let len = a.shared.state.lock().expect("state").staged_v4.front().unwrap().bytes.len();
+                assert!(!Ssu2RuntimeService::full_datagram_write(Ok(len - 1), len));
+                a.settle_confirmed_write(Some(&owner), Ssu2RuntimeService::full_datagram_write(Ok(len - 1), len));
+                assert!(matches!(dial.await, Err(Ssu2DialOutcome::Failed)));
+                assert_eq!(a.snapshot().datagrams_sent, before.datagrams_sent);
+                assert_eq!(a.snapshot().active_sessions, 0);
+                assert_eq!(b.snapshot().active_sessions, 0);
+            }
+            WriterCase::Success => {
+                manually_flush_writer(&a, &a_socket, &b, &b_socket, &cancellation).await;
+                let established = dial.await.expect("after actual writer acceptance");
+                let link = established.link.link_id();
+                assert_eq!(a.session_peer_links(b_keys.peer), vec![link]);
+                assert_eq!(a.snapshot().datagrams_sent - before.datagrams_sent, count as u64);
+                assert_eq!(b.snapshot().active_sessions, 1);
+                assert_eq!(b.session_peer_links(a_keys.peer).len(), 1);
+                assert_eq!(a.manager().authenticated_links_for(b_keys.peer).unwrap()[0].link(), link);
+            }
+            WriterCase::Cancel => {
+                cancellation.cancel(CancellationReason::OperatorRequest);
+                assert!(matches!(dial.await, Err(Ssu2DialOutcome::Cancelled)));
+                a.flush_staged(&a_socket, true, &CancellationToken::new()).await;
+                assert_eq!(a.snapshot().datagrams_sent, before.datagrams_sent);
+                assert_eq!(a.snapshot().active_sessions, 0);
+                assert_eq!(b.snapshot().active_sessions, 0);
+            }
+        }
+        a.settle_confirmed_write(Some(&owner), false);
+        let state = a.shared.state.lock().expect("state");
+        assert!(state.pending_outbound.is_empty());
+        assert!(state.pending_outbound_addrs.is_empty());
+        assert!(state.pending_ip.is_empty());
+        assert!(state.pending_subnet.is_empty());
+        assert!(state.staged_v4.is_empty());
+        assert_eq!(state.staged_bytes, 0);
+        let expected = usize::from(matches!(case, WriterCase::Success));
+        assert_eq!(state.active.len(), expected);
+        drop(state);
+        cleanup_manual_writer(&a, b_keys.peer);
+        cleanup_manual_writer(&b, a_keys.peer);
+    }
+
+    #[tokio::test]
+    async fn confirmed_physical_writer_owns_dial_completion() {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            witness_writer_attempt(WriterCase::Success).await;
+            witness_writer_attempt(WriterCase::Failure).await;
+            witness_writer_attempt(WriterCase::Short).await;
+            witness_writer_attempt(WriterCase::Cancel).await;
+        })
+        .await
+        .expect("bounded writer lifecycle");
     }
 }

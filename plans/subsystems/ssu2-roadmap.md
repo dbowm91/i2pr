@@ -113,6 +113,10 @@ guard, and the Plan 521/527/528/550 guards stay byte-identical and green. It doe
 the flap; Plan 549 owns the durable role. No configuration key, task, timer, wire or
 advertisement change; `router.version` stays `0.9.62`.
 
+### Plan 658 — Initial Confirmed physical writer ownership
+
+Active: `plans/implementation/ssu2/658-initial-confirmed-writer-ownership.md`. The local baseline diagnostic witnessed early completion despite a failed physical write; the corrective must retain the pending owner until the entire initial Confirmed batch receives full UDP write acceptance. This is not a peer-delivery or route MTU proof.
+
 ## 8. Cross-cutting requirements
 
 Storage, protocol, security, concurrency, observability, and docs constraints per `GUARDRAILS.md`;
