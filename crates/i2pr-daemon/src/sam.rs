@@ -2703,7 +2703,11 @@ fn apply_disposition(
     pending_raw: &mut Option<RawTransitionPayload>,
 ) -> Result<(), ConnectionFailure> {
     let prior_control = match &*connection_state {
-        ServerConnectionState::SessionControl { session_id, .. } => Some(session_id.clone()),
+        ServerConnectionState::SessionControl {
+            session_id,
+            destination_id,
+            ..
+        } => Some((session_id.clone(), *destination_id)),
         _ => None,
     };
     let outcome = match disposition {
@@ -2728,8 +2732,15 @@ fn apply_disposition(
             state.note_control_socket(session_id);
         }
         _ => {
-            if let Some(prior) = prior_control {
+            if let Some((prior, destination_id)) = prior_control {
                 state.forget_control_socket(&prior);
+                if connection_state.is_closed() {
+                    state.teardown_session(
+                        &prior,
+                        destination_id,
+                        SessionTeardownCause::ControlSocketClosed,
+                    );
+                }
             }
         }
     }

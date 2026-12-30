@@ -921,17 +921,29 @@ mod tests {
                 }
             }
             found.sort_by(|a, b| a.0.cmp(&b.0));
-            let complete = found.iter().all(|(_, rows)| {
-                rows.iter()
-                    .any(|row| row.get("step").and_then(|v| v.as_str()) == Some("complete"))
+            let terminal = found.iter().all(|(_, rows)| {
+                rows.iter().any(|row| {
+                    matches!(
+                        row.get("step").and_then(|v| v.as_str()),
+                        Some("complete") | Some("fixture-error")
+                    )
+                })
             });
-            if found.len() >= app_ids.len() && complete {
+            if found.len() >= app_ids.len() && terminal {
                 let paths = found.iter().map(|(path, _)| path.clone()).collect();
                 return (found, paths);
             }
+            let steps: Vec<Vec<&str>> = found
+                .iter()
+                .map(|(_, rows)| {
+                    rows.iter()
+                        .filter_map(|row| row.get("step").and_then(|v| v.as_str()))
+                        .collect()
+                })
+                .collect();
             assert!(
                 Instant::now() < deadline,
-                "persistent catalog did not autostart all signed apps; found transcripts={found:?}"
+                "persistent catalog did not reach terminal steps for all signed apps; found steps={steps:?}"
             );
             tokio::time::sleep(POLL_STEP).await;
         }
@@ -1493,6 +1505,14 @@ mod tests {
             .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("datagram-received"))
             .count();
         assert_eq!(received, 4);
+        let revoked = outcome
+            .transcript
+            .iter()
+            .filter(|row| {
+                row.get("step").and_then(|v| v.as_str()) == Some("datagram-primary-revoked")
+            })
+            .count();
+        assert_eq!(revoked, 2);
         assert!(outcome.recorded("datagram-denied"));
     }
 

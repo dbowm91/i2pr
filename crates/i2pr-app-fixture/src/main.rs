@@ -282,7 +282,7 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
         transcript::note(
             &request.transcript,
             "sam-session",
-            serde_json::json!({ "id": id, "result": result }),
+            serde_json::json!({ "id": id, "result": result.split_ascii_whitespace().take(3).collect::<Vec<_>>().join(" ") }),
         )?;
         transcript::note(&request.transcript, "closing-sam", serde_json::json!({}))?;
         session
@@ -383,18 +383,6 @@ fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureErro
                     .contains("RESULT=OK")
             );
         }
-        session
-            .send(
-                sam,
-                b"SESSION ADD STYLE=RAW ID=bad PORT=7655 HOST=localhost\n",
-            )
-            .await
-            .map_err(|e| FixtureError::Transport(e.to_string()))?;
-        assert!(
-            !read_sdk_sam_line(&mut session, sam)
-                .await?
-                .contains("RESULT=OK")
-        );
         let channel = session
             .open(AppService::SamDatagram)
             .await
@@ -473,11 +461,57 @@ fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureErro
         };
         assert!(i2pr_app_sdk::datagram::encode_request_record(&oversized).is_err());
         session
-            .close_stream(channel)
+            .send(
+                sam,
+                b"SESSION ADD STYLE=RAW ID=bad PORT=7655 HOST=localhost\n",
+            )
             .await
             .map_err(|e| FixtureError::Transport(e.to_string()))?;
+        assert!(
+            !read_sdk_sam_line(&mut session, sam)
+                .await?
+                .contains("RESULT=OK")
+        );
+        let mut primary_closed = false;
+        for _ in 0..128 {
+            match session
+                .next_event()
+                .await
+                .map_err(|e| FixtureError::Transport(e.to_string()))?
+            {
+                i2pr_app_sdk::AppEvent::Control(HostToAppMessage::StreamClosed { stream_id })
+                    if stream_id == sam =>
+                {
+                    primary_closed = true;
+                    break;
+                }
+                i2pr_app_sdk::AppEvent::Control(HostToAppMessage::Health { .. }) => {}
+                _ => {
+                    return Err(FixtureError::Transport("unexpected primary close event".into()));
+                }
+            }
+        }
+        assert!(
+            primary_closed,
+            "host endpoint request must terminate the PRIMARY control"
+        );
+        for child in ["signed", "raw"] {
+            let request = DatagramRequest::Receive {
+                primary_id: "grant-primary".into(),
+                child_id: child.into(),
+            };
+            assert_eq!(
+                private_datagram_exchange(&mut session, channel, &request).await?,
+                DatagramReply::Rejected
+            );
+        }
+        transcript::note(
+            &request.transcript,
+            "datagram-primary-revoked",
+            serde_json::json!(true),
+        )?;
         session
-            .close_stream(sam)
+            .close_stream(channel)
             .await
             .map_err(|e| FixtureError::Transport(e.to_string()))?;
         Ok(())
@@ -519,10 +553,12 @@ where
                 }
             }
             i2pr_app_sdk::AppEvent::Control(
-                HostToAppMessage::StreamClosed { stream_id }
-                | HostToAppMessage::StreamReset { stream_id, .. },
-            ) if stream_id == channel => {
-                return Err(FixtureError::Transport("datagram channel closed".into()));
+                HostToAppMessage::StreamClosed { .. }
+                | HostToAppMessage::StreamReset { .. },
+            ) => {
+                return Err(FixtureError::Transport(
+                    "logical stream closed during datagram exchange".into(),
+                ));
             }
             i2pr_app_sdk::AppEvent::Control(_) => {}
             _ => return Err(FixtureError::Transport("unexpected logical stream".into())),
