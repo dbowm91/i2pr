@@ -5185,8 +5185,8 @@ mod tests {
             .expect("system time")
             .as_secs();
 
-        let old_router = reseed_fixture::make_bundle(0x642_01);
-        let new_router = reseed_fixture::make_bundle(0x642_02);
+        let old_router = reseed_fixture::make_bundle(0x0006_4201);
+        let new_router = reseed_fixture::make_bundle(0x0006_4202);
         let first = i2pr_netdb::LocalRouterInfoBuilder::new(&old_router)
             .build_default(Date::from_millis((now_seconds - 1) * 1000))
             .expect("cached record");

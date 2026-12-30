@@ -387,7 +387,7 @@ ADR 0049. Plan 583 passed: a public peer that also publishes SSU2 was handed the
 
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
-| **642** | **active: merged validated reseed thresholds** | [reseed merged thresholds](implementation/network-participation/642-reseed-merged-thresholds.md) | Plan 570 sparsity; controlled signed HTTPS overlap and floodfill-deficit tests passed; [642-status](closure/network-participation/642-status.md); ordinary CI pending; no live-network claim |
+| **642** | **active: merged validated reseed thresholds** | [reseed merged thresholds](implementation/network-participation/642-reseed-merged-thresholds.md) | Plan 570 sparsity; controlled signed HTTPS overlap and floodfill-deficit tests passed; [642-status](diagnostics/2026-12-29-plan642-reseed-merged-thresholds-status.md); ordinary CI pending; no live-network claim |
 
 ## Hybrid PQ interop — registered 2026-12-12
 
