@@ -15,9 +15,10 @@ mod tokio_session {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use i2pr_app_proto::{
-        AppId, AppRequestOutcome, AppService, AppToHostMessage, Capability, Frame, FrameKind,
-        Handshake, HostToAppMessage, FRAME_HEADER_BYTES, MAX_FRAME_PAYLOAD_BYTES, MAX_STREAMS, PROTOCOL_MAJOR,
-        PROTOCOL_MINOR, RequestId, Role, decode_host_to_app_control, encode_app_to_host_control,
+        AppId, AppRequestOutcome, AppService, AppToHostMessage, Capability, FRAME_HEADER_BYTES,
+        Frame, FrameKind, Handshake, HostToAppMessage, MAX_FRAME_PAYLOAD_BYTES, MAX_STREAMS,
+        PROTOCOL_MAJOR, PROTOCOL_MINOR, RequestId, Role, decode_host_to_app_control,
+        encode_app_to_host_control,
     };
     use thiserror::Error;
     use tokio_app::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -279,7 +280,11 @@ mod tokio_session {
         pub async fn receive(&mut self) -> Result<Frame, SdkError> {
             self.ensure_ready()?;
             self.finish_pending_output().await?;
-            while let Some(index) = self.pending_events.iter().position(|e| matches!(e, AppEvent::Data(_))) {
+            while let Some(index) = self
+                .pending_events
+                .iter()
+                .position(|e| matches!(e, AppEvent::Data(_)))
+            {
                 if let Some(AppEvent::Data(frame)) = self.pending_events.remove(index) {
                     if self.streams.contains(&frame.stream_id) {
                         return Ok(frame);
@@ -298,7 +303,11 @@ mod tokio_session {
         pub async fn recv_control(&mut self) -> Result<HostToAppMessage, SdkError> {
             self.ensure_ready()?;
             self.finish_pending_output().await?;
-            if let Some(index) = self.pending_events.iter().position(|e| matches!(e, AppEvent::Control(_))) {
+            if let Some(index) = self
+                .pending_events
+                .iter()
+                .position(|e| matches!(e, AppEvent::Control(_)))
+            {
                 if let Some(AppEvent::Control(message)) = self.pending_events.remove(index) {
                     return Ok(message);
                 }
@@ -324,9 +333,16 @@ mod tokio_session {
         }
 
         async fn read_event_inner(&mut self) -> Result<AppEvent, SdkError> {
-            let frame = read_frame(&mut self.reader, &mut self.pending_read, &mut self.pending_read_offset).await?;
+            let frame = read_frame(
+                &mut self.reader,
+                &mut self.pending_read,
+                &mut self.pending_read_offset,
+            )
+            .await?;
             match frame.kind {
-                FrameKind::Data if self.streams.contains(&frame.stream_id) => Ok(AppEvent::Data(frame)),
+                FrameKind::Data if self.streams.contains(&frame.stream_id) => {
+                    Ok(AppEvent::Data(frame))
+                }
                 FrameKind::Data => Err(SdkError::Protocol),
                 FrameKind::Control => {
                     let message = decode_host_to_app_control(&frame.payload)
@@ -372,8 +388,16 @@ mod tokio_session {
 
         fn queue_event(&mut self, event: AppEvent) -> Result<(), SdkError> {
             let control = matches!(&event, AppEvent::Control(_));
-            let count = self.pending_events.iter().filter(|e| control == matches!(e, AppEvent::Control(_))).count();
-            let limit = if control { MAX_PENDING_CONTROLS } else { MAX_PENDING_FRAMES };
+            let count = self
+                .pending_events
+                .iter()
+                .filter(|e| control == matches!(e, AppEvent::Control(_)))
+                .count();
+            let limit = if control {
+                MAX_PENDING_CONTROLS
+            } else {
+                MAX_PENDING_FRAMES
+            };
             if count >= limit {
                 self.failed = true;
                 return Err(SdkError::StreamLimit);
@@ -385,7 +409,9 @@ mod tokio_session {
         fn apply_stream_event(&mut self, message: &HostToAppMessage) -> Result<(), SdkError> {
             match message {
                 HostToAppMessage::LocalServiceIncoming { stream_id, .. } => {
-                    if !self.capabilities.contains(&Capability::LocalService) || self.streams.contains(stream_id) {
+                    if !self.capabilities.contains(&Capability::LocalService)
+                        || self.streams.contains(stream_id)
+                    {
                         return Err(SdkError::Protocol);
                     }
                     if self.streams.len() >= MAX_STREAMS {
@@ -535,15 +561,22 @@ mod tokio_session {
             while *offset < bytes.len() {
                 let count = reader.read(&mut bytes[*offset..]).await?;
                 if count == 0 {
-                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "managed-app frame ended").into());
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "managed-app frame ended",
+                    )
+                    .into());
                 }
                 *offset += count;
             }
-            let len = u32::from_be_bytes(bytes[8..12].try_into().map_err(|_| SdkError::Protocol)?) as usize;
+            let len = u32::from_be_bytes(bytes[8..12].try_into().map_err(|_| SdkError::Protocol)?)
+                as usize;
             if len > MAX_FRAME_PAYLOAD_BYTES {
                 return Err(SdkError::FrameLimit);
             }
-            let total = FRAME_HEADER_BYTES.checked_add(len).ok_or(SdkError::FrameLimit)?;
+            let total = FRAME_HEADER_BYTES
+                .checked_add(len)
+                .ok_or(SdkError::FrameLimit)?;
             if bytes.len() < total {
                 bytes.resize(total, 0);
                 continue;
@@ -567,7 +600,6 @@ mod tokio_session {
         RequestId::new(id).map_err(|_| SdkError::Closed)
     }
 
-
     #[cfg(test)]
     mod event_tests {
         use super::*;
@@ -589,7 +621,9 @@ mod tokio_session {
                 pending_read_offset: 0,
                 failed: false,
                 operation_in_progress: false,
-                capabilities: [Capability::Sam, Capability::LocalService].into_iter().collect(),
+                capabilities: [Capability::Sam, Capability::LocalService]
+                    .into_iter()
+                    .collect(),
                 pending_write: None,
                 pending_write_offset: 0,
                 pending_flush: false,
@@ -601,15 +635,26 @@ mod tokio_session {
                 kind: FrameKind::Control,
                 stream_id: 0,
                 payload: i2pr_app_proto::encode_host_to_app_control(&message).unwrap(),
-            }.encode().unwrap()
+            }
+            .encode()
+            .unwrap()
         }
 
         fn data(stream_id: u32, bytes: &[u8]) -> Vec<u8> {
-            Frame { kind: FrameKind::Data, stream_id, payload: bytes.to_vec() }.encode().unwrap()
+            Frame {
+                kind: FrameKind::Data,
+                stream_id,
+                payload: bytes.to_vec(),
+            }
+            .encode()
+            .unwrap()
         }
 
         fn health() -> HostToAppMessage {
-            HostToAppMessage::Health { state: "ready".into(), detail: None }
+            HostToAppMessage::Health {
+                state: "ready".into(),
+                detail: None,
+            }
         }
 
         #[test]
@@ -617,9 +662,15 @@ mod tokio_session {
             futures_executor::block_on(async {
                 let (reader, mut host) = tokio_app::io::duplex(4096);
                 let mut session = session(reader, tokio_app::io::sink());
-                let incoming = HostToAppMessage::LocalServiceIncoming { service_id: 1, stream_id: u32::MAX };
+                let incoming = HostToAppMessage::LocalServiceIncoming {
+                    service_id: 1,
+                    stream_id: u32::MAX,
+                };
                 let close = HostToAppMessage::StreamClosed { stream_id: 1 };
-                let reset = HostToAppMessage::StreamReset { stream_id: 2, reason: "closed".into() };
+                let reset = HostToAppMessage::StreamReset {
+                    stream_id: 2,
+                    reason: "closed".into(),
+                };
                 let id = RequestId::new(55).unwrap();
                 for frame in [
                     data(1, b"first"),
@@ -628,21 +679,47 @@ mod tokio_session {
                     control(close.clone()),
                     data(2, b"second"),
                     control(reset.clone()),
-                    control(HostToAppMessage::Reply { request_id: id, outcome: AppRequestOutcome::Succeeded }),
+                    control(HostToAppMessage::Reply {
+                        request_id: id,
+                        outcome: AppRequestOutcome::Succeeded,
+                    }),
                     control(health()),
                 ] {
                     host.write_all(&frame).await.unwrap();
                 }
-                assert_eq!(session.wait_reply(id).await.unwrap(), AppRequestOutcome::Succeeded);
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 1 && f.payload == b"first"));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == incoming));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == u32::MAX && f.payload == b"accepted"));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == close));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 2 && f.payload == b"second"));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == reset));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health()));
-                assert!(matches!(session.send(1, b"closed").await, Err(SdkError::Closed)));
-                assert!(matches!(session.send(2, b"reset").await, Err(SdkError::Closed)));
+                assert_eq!(
+                    session.wait_reply(id).await.unwrap(),
+                    AppRequestOutcome::Succeeded
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 1 && f.payload == b"first")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == incoming)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == u32::MAX && f.payload == b"accepted")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == close)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.stream_id == 2 && f.payload == b"second")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == reset)
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
+                assert!(matches!(
+                    session.send(1, b"closed").await,
+                    Err(SdkError::Closed)
+                ));
+                assert!(matches!(
+                    session.send(2, b"reset").await,
+                    Err(SdkError::Closed)
+                ));
                 session.send(u32::MAX, b"accepted").await.unwrap();
             });
         }
@@ -666,8 +743,12 @@ mod tokio_session {
                 }
                 host.write_all(&encoded[15..]).await.unwrap();
                 host.write_all(&control(health())).await.unwrap();
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.payload == b"abcdefgh"));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health()));
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Data(f) if f.payload == b"abcdefgh")
+                );
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
             });
         }
 
@@ -676,7 +757,11 @@ mod tokio_session {
             stage: u8,
         }
         impl AsyncWrite for PausingWriter {
-            fn poll_write(mut self: Pin<&mut Self>, _cx: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+            fn poll_write(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                bytes: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
                 match self.stage {
                     0 => {
                         self.stage = 1;
@@ -694,7 +779,10 @@ mod tokio_session {
                     }
                 }
             }
-            fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            fn poll_flush(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
                 if self.stage == 2 {
                     self.stage = 3;
                     Poll::Pending
@@ -702,7 +790,10 @@ mod tokio_session {
                     Poll::Ready(Ok(()))
                 }
             }
-            fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
                 Poll::Ready(Ok(()))
             }
         }
@@ -711,7 +802,13 @@ mod tokio_session {
         fn partial_write_and_flush_resume_before_read_without_replay() {
             futures_executor::block_on(async {
                 let (reader, mut host) = tokio_app::io::duplex(4096);
-                let mut session = session(reader, PausingWriter { bytes: Vec::new(), stage: 0 });
+                let mut session = session(
+                    reader,
+                    PausingWriter {
+                        bytes: Vec::new(),
+                        stage: 0,
+                    },
+                );
                 let mut cx = Context::from_waker(Waker::noop());
                 {
                     let mut send = pin!(session.send(1, b"first"));
@@ -724,9 +821,14 @@ mod tokio_session {
                     assert!(matches!(read.as_mut().poll(&mut cx), Poll::Pending));
                 }
                 assert_eq!(session.writer.bytes, data(1, b"first"));
-                assert!(matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health()));
+                assert!(
+                    matches!(session.next_event().await.unwrap(), AppEvent::Control(m) if m == health())
+                );
                 session.send(2, b"second").await.unwrap();
-                assert_eq!(session.writer.bytes, [data(1, b"first"), data(2, b"second")].concat());
+                assert_eq!(
+                    session.writer.bytes,
+                    [data(1, b"first"), data(2, b"second")].concat()
+                );
             });
         }
 
@@ -737,10 +839,16 @@ mod tokio_session {
                 let mut session = session(reader, tokio_app::io::sink());
                 {
                     let mut open = pin!(session.open(AppService::Sam));
-                    assert!(matches!(open.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Pending));
+                    assert!(matches!(
+                        open.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                        Poll::Pending
+                    ));
                 }
                 assert!(matches!(session.next_event().await, Err(SdkError::Closed)));
-                assert!(matches!(session.send(1, b"not sent").await, Err(SdkError::Closed)));
+                assert!(matches!(
+                    session.send(1, b"not sent").await,
+                    Err(SdkError::Closed)
+                ));
             });
         }
 
@@ -752,16 +860,30 @@ mod tokio_session {
                     bounded.queue_event(AppEvent::Control(health())).unwrap();
                 }
                 for _ in 0..MAX_PENDING_FRAMES {
-                    bounded.queue_event(AppEvent::Data(Frame { kind: FrameKind::Data, stream_id: 1, payload: vec![0; MAX_FRAME_PAYLOAD_BYTES] })).unwrap();
+                    bounded
+                        .queue_event(AppEvent::Data(Frame {
+                            kind: FrameKind::Data,
+                            stream_id: 1,
+                            payload: vec![0; MAX_FRAME_PAYLOAD_BYTES],
+                        }))
+                        .unwrap();
                 }
-                assert!(matches!(bounded.queue_event(AppEvent::Control(health())), Err(SdkError::StreamLimit)));
+                assert!(matches!(
+                    bounded.queue_event(AppEvent::Control(health())),
+                    Err(SdkError::StreamLimit)
+                ));
                 assert!(matches!(bounded.next_event().await, Err(SdkError::Closed)));
 
-                for wire in [data(99, b"unknown"), data(1, b"truncated")[..15].to_vec(), {
-                    let mut frame = data(1, b"");
-                    frame[8..12].copy_from_slice(&((MAX_FRAME_PAYLOAD_BYTES + 1) as u32).to_be_bytes());
-                    frame
-                }] {
+                for wire in [
+                    data(99, b"unknown"),
+                    data(1, b"truncated")[..15].to_vec(),
+                    {
+                        let mut frame = data(1, b"");
+                        frame[8..12]
+                            .copy_from_slice(&((MAX_FRAME_PAYLOAD_BYTES + 1) as u32).to_be_bytes());
+                        frame
+                    },
+                ] {
                     let (reader, mut host) = tokio_app::io::duplex(4096);
                     host.write_all(&wire).await.unwrap();
                     drop(host);

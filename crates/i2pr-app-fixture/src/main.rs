@@ -230,13 +230,19 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
         }
         let [version, other] = read_sdk_sam_lines(&mut session, [stream, second]).await?;
         if !sam_reply_succeeded(&other, "3.1") {
-            return Err(FixtureError::Transport("second SDK SAM stream refused".into()));
+            return Err(FixtureError::Transport(
+                "second SDK SAM stream refused".into(),
+            ));
         }
         session
             .close_stream(second)
             .await
             .map_err(|error| FixtureError::Transport(error.to_string()))?;
-        transcript::note(&request.transcript, "sdk-two-streams", serde_json::json!({"count": 2}))?;
+        transcript::note(
+            &request.transcript,
+            "sdk-two-streams",
+            serde_json::json!({"count": 2}),
+        )?;
         if !sam_reply_succeeded(&version, "3.1") {
             return Err(FixtureError::Transport(format!(
                 "SAM HELLO must be answered with an OK reply naming version 3.1, got {version:?}"
@@ -333,7 +339,9 @@ where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    read_sdk_sam_lines(session, [stream]).await.map(|[line]| line)
+    read_sdk_sam_lines(session, [stream])
+        .await
+        .map(|[line]| line)
 }
 
 async fn read_sdk_sam_lines<R, W, const N: usize>(
@@ -349,25 +357,39 @@ where
         if bytes.iter().all(|b| b.contains(&b'\n')) {
             return Ok(bytes.map(|line| String::from_utf8_lossy(&line).trim_end().to_owned()));
         }
-        match session.next_event().await.map_err(|error| FixtureError::Transport(error.to_string()))? {
+        match session
+            .next_event()
+            .await
+            .map_err(|error| FixtureError::Transport(error.to_string()))?
+        {
             i2pr_app_sdk::AppEvent::Data(frame) => {
-                let index = streams.iter().position(|id| *id == frame.stream_id)
-                    .ok_or_else(|| FixtureError::Transport("SDK returned data for an unrelated stream".into()))?;
+                let index = streams
+                    .iter()
+                    .position(|id| *id == frame.stream_id)
+                    .ok_or_else(|| {
+                        FixtureError::Transport("SDK returned data for an unrelated stream".into())
+                    })?;
                 if bytes[index].len().saturating_add(frame.payload.len()) > 4096 {
-                    return Err(FixtureError::Transport("SAM response line exceeded the fixture ceiling".into()));
+                    return Err(FixtureError::Transport(
+                        "SAM response line exceeded the fixture ceiling".into(),
+                    ));
                 }
                 bytes[index].extend_from_slice(&frame.payload);
             }
             i2pr_app_sdk::AppEvent::Control(
-                HostToAppMessage::StreamClosed { stream_id } |
-                HostToAppMessage::StreamReset { stream_id, .. }
+                HostToAppMessage::StreamClosed { stream_id }
+                | HostToAppMessage::StreamReset { stream_id, .. },
             ) if streams.contains(&stream_id) => {
-                return Err(FixtureError::Transport("SAM stream ended before its response".into()));
+                return Err(FixtureError::Transport(
+                    "SAM stream ended before its response".into(),
+                ));
             }
             i2pr_app_sdk::AppEvent::Control(_) => {}
         }
     }
-    Err(FixtureError::Transport("SAM response exceeded the event ceiling".into()))
+    Err(FixtureError::Transport(
+        "SAM response exceeded the event ceiling".into(),
+    ))
 }
 
 /// Every behavior that needs a live, capability-carrying session.
