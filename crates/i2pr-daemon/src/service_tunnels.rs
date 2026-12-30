@@ -197,6 +197,8 @@ pub struct ServiceRuntime {
     pub(crate) client_listener: Option<TcpListener>,
     /// Local TCP target address for server tunnels.
     pub(crate) server_target: Option<SocketAddr>,
+    #[cfg(feature = "embedded-eepsites")]
+    pub(crate) embedded_static: Option<crate::service_tunnels_http_server::EmbeddedStaticSite>,
     /// I2P destination port for server tunnel Streaming listener.
     pub(crate) server_streaming_port: Option<u16>,
     /// Whether this is a server-side tunnel.
@@ -1170,6 +1172,8 @@ impl ServiceTunnelManager {
             delay_open: true,
             client_listener: None,
             server_target: None,
+            #[cfg(feature = "embedded-eepsites")]
+            embedded_static: None,
             server_streaming_port: None,
             is_server: false,
             is_http: false,
@@ -5277,6 +5281,15 @@ impl ServiceTunnelManager {
                 "{id_owned} use_ssl requires a daemon TLS policy"
             )));
         }
+        #[cfg(feature = "embedded-eepsites")]
+        let embedded_static = match spec.target.as_ref() {
+            Some(ServerTarget::EmbeddedStatic(root)) => Some(
+                crate::service_tunnels_http_server::EmbeddedStaticSite::new(
+                    root, spec.max_connections, spec.max_buffered_bytes_per_direction,
+                )?,
+            ),
+            _ => None,
+        };
         let group_key = spec.policy.group_key(&spec.id);
         if !group_states.contains_key(&group_key) {
             let group_spec = group_specs.get(&group_key).ok_or_else(|| {
@@ -5385,15 +5398,16 @@ impl ServiceTunnelManager {
                         "{id_owned} server tunnel missing loopback target"
                     ))
                 })?;
-            let socket = match target {
-                ServerTarget::LoopbackTcp(addr) => *addr,
+            match target {
+                ServerTarget::LoopbackTcp(addr) => Some(*addr),
+                #[cfg(feature = "embedded-eepsites")]
+                ServerTarget::EmbeddedStatic(_) => None,
                 ServerTarget::UnixPath(_) => {
                     return Err(ServiceTunnelError::InvalidConfig(format!(
                         "{id_owned} server tunnel targets Unix-domain sockets as not-yet-supported"
                     )));
                 }
-            };
-            Some(socket)
+            }
         } else {
             None
         };
@@ -5433,6 +5447,8 @@ impl ServiceTunnelManager {
             delay_open: spec.timeouts.delay_open,
             client_listener,
             server_target,
+            #[cfg(feature = "embedded-eepsites")]
+            embedded_static,
             server_streaming_port,
             is_server,
             is_http,

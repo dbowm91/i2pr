@@ -82,7 +82,7 @@ const PLAN537_GUARD_SHA256: &str =
 /// Plan 538 adds no dependency and no feature, so the manifest and the lock
 /// are what the tree already had.
 const WORKSPACE_MANIFEST_SHA256: &str =
-    "dd42df0ee6009075a600c92fd29a9de849d1dc3226b47868ae76142f18dfae63";
+    "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 
 /// The workspace lock, byte for byte.
 /// The workspace lock, byte for byte, after the declared transitive
@@ -95,7 +95,7 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 /// no dependency is added -- and the rule below pins the version as well as
 /// the digest, so the reason cannot be quietly lost.
 const WORKSPACE_LOCK_SHA256: &str =
-    "09721712892dffc6ebf041a41787734ec1ce664278be9cb4809fbb441157e239";
+    "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
 
 /// Plan 507's retention boundary guard, byte for byte.
 ///

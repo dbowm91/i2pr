@@ -56,12 +56,12 @@ const PLAN560_GUARD: &str = "crates/i2pr-daemon/tests/advertisement_evidence_bou
 const SUPPORT_TOML_SHA256: &str =
     "7bdac295c58cc194f2dbd8a949cbaf293bb617cf6798a17e21583ea8c7f73eb6";
 /// The workspace manifest, byte for byte: no dependency was added.
-const CARGO_TOML_SHA256: &str = "dd42df0ee6009075a600c92fd29a9de849d1dc3226b47868ae76142f18dfae63";
+const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "09721712892dffc6ebf041a41787734ec1ce664278be9cb4809fbb441157e239";
+const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
 /// The predecessor's guard, byte for byte: the publication interlock is unchanged.
 const PLAN546_GUARD_SHA256: &str =
-    "a85c067eae4d78991acb26a278d9702199e18af7dcf3da06ae62d1fd6321bf61";
+    "03837467131b479da7639ce6ad465bf209052728334bc8721b15d2eb17cb9ff1";
 /// The predecessor's guard, byte for byte: the capability gate is unchanged.
 const PLAN560_GUARD_SHA256: &str =
     "740433fc75f8e2e25d878b6eac0dd05470610340e8aa4f9723ac05d6a1337aff";

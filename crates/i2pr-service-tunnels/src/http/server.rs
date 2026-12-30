@@ -349,6 +349,58 @@ pub fn filter_server_request_with_policy(
     local_authority: &str,
     policy: &HttpServerPolicy,
 ) -> Result<FilteredServerRequest, HttpError> {
+    filter_server_request_inner(head, local_authority, policy, false)
+}
+
+/// Filters an embedded static request with its actual logical Host authority.
+/// No physical dial address is synthesized. Only bodyless GET and HEAD enter the service.
+#[cfg(feature = "embedded-eepsites")]
+pub fn filter_embedded_server_request(
+    head: &HttpRequestHead,
+    policy: &HttpServerPolicy,
+) -> Result<FilteredServerRequest, HttpError> {
+    let reject = |kind, reason| HttpError::new(kind, reason);
+    if !matches!(head.line.method.as_str(), "GET" | "HEAD") {
+        return Err(reject(HttpErrorKind::MethodNotAllowed, "static service requires GET or HEAD"));
+    }
+    if !head.line.target.starts_with('/') {
+        return Err(reject(HttpErrorKind::MalformedTarget, "static requires origin form"));
+    }
+    let (path, query) = parse_origin_form(&head.line.target).map_err(HttpError::from)?;
+    if !policy.admits(classify_presentation(&path, &query)) {
+        return Err(reject(HttpErrorKind::PresentationRefused, "static service presentation refused"));
+    }
+    let mut hosts = head.headers.iter().filter(|entry| entry.name_str() == "host");
+    let host = hosts.next().ok_or_else(|| reject(HttpErrorKind::MalformedHeaders, "missing Host"))?;
+    let authority = host.value.as_str();
+    let valid = if let Some((name, port)) = authority.split_once(':') {
+        valid_spoofed_host(name)
+            && !port.is_empty()
+            && port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|number| number > 0)
+    } else {
+        valid_spoofed_host(authority)
+    };
+    if !valid || hosts.next().is_some() || !head.initial_body_bytes.is_empty() {
+        return Err(reject(HttpErrorKind::MalformedHeaders, "invalid static request authority or framing"));
+    }
+    let mut lengths = head.headers.iter().filter(|entry| entry.name_str() == "content-length");
+    if lengths.next().is_some_and(|entry| entry.value.trim().parse::<u64>() != Ok(0))
+        || lengths.next().is_some()
+        || head.headers.iter().any(|entry| matches!(entry.name_str(), "transfer-encoding" | "expect" | "upgrade"))
+        || head.headers.iter().any(|entry| entry.name_str() == "connection" && entry.value.split(',').any(|token| token.trim().eq_ignore_ascii_case("host")))
+    {
+        return Err(reject(HttpErrorKind::SmugglingAmbiguity, "static request framing refused"));
+    }
+    filter_server_request_inner(head, authority, policy, true)
+}
+
+fn filter_server_request_inner(
+    head: &HttpRequestHead,
+    local_authority: &str,
+    policy: &HttpServerPolicy,
+    embedded: bool,
+) -> Result<FilteredServerRequest, HttpError> {
     let rejected = |kind, reason| HttpError::new(kind, reason);
     if head.line.method == "CONNECT" {
         return Err(rejected(
@@ -369,7 +421,9 @@ pub fn filter_server_request_with_policy(
         ));
     }
     let (_path, _query) = parse_origin_form(&head.line.target).map_err(HttpError::from)?;
-    validate_local_authority(local_authority)?;
+    if !embedded {
+        validate_local_authority(local_authority)?;
+    }
     if policy
         .spoofed_host
         .as_deref()
@@ -462,6 +516,9 @@ pub fn filter_server_request_with_policy(
             | "proxy-authorization"
             | "from" => continue,
             _ => {}
+        }
+        if embedded && (name.starts_with("x-forwarded-") || name.starts_with("x-i2p-") || name == "x-real-ip") {
+            continue;
         }
         if policy.block_referers && name == "referer" {
             continue;
