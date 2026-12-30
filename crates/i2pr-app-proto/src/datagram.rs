@@ -207,8 +207,8 @@ fn encode_id(out: &mut Vec<u8>, value: &str) -> Result<(), ContractError> {
 }
 
 fn encode_bytes(out: &mut Vec<u8>, value: &[u8]) -> Result<(), ContractError> {
-    let len = u16::try_from(value.len())
-        .map_err(|_| ContractError::LimitExceeded("managed datagram"))?;
+    let len =
+        u16::try_from(value.len()).map_err(|_| ContractError::LimitExceeded("managed datagram"))?;
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(value);
     Ok(())
@@ -216,9 +216,7 @@ fn encode_bytes(out: &mut Vec<u8>, value: &[u8]) -> Result<(), ContractError> {
 
 fn check_frame_bound(bytes: &[u8]) -> Result<(), ContractError> {
     if bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
-        Err(ContractError::LimitExceeded(
-            "managed datagram frame",
-        ))
+        Err(ContractError::LimitExceeded("managed datagram frame"))
     } else {
         Ok(())
     }
@@ -321,7 +319,10 @@ pub struct DatagramReplyDecoder {
 }
 
 impl DatagramReplyDecoder {
-    pub fn push(&mut self, mut input: &[u8]) -> Result<(usize, Option<DatagramReply>), ContractError> {
+    pub fn push(
+        &mut self,
+        mut input: &[u8],
+    ) -> Result<(usize, Option<DatagramReply>), ContractError> {
         if self.failed {
             return Err(ContractError::MalformedFrame);
         }
@@ -458,7 +459,11 @@ mod tests {
         let mut decoder = DatagramReplyDecoder::default();
         let oversized = (MAX_FRAME_PAYLOAD_BYTES as u32 + 1).to_be_bytes();
         assert!(decoder.push(&oversized).is_err());
-        assert!(decoder.push(&encode_reply_record(&DatagramReply::Empty).unwrap()).is_err());
+        assert!(
+            decoder
+                .push(&encode_reply_record(&DatagramReply::Empty).unwrap())
+                .is_err()
+        );
         assert!(decoder.finish().is_err());
     }
 
@@ -489,7 +494,9 @@ mod tests {
         let mut encoded = raw.encode().unwrap();
         assert_eq!(DatagramReply::decode(&encoded).unwrap(), raw);
         encoded[37] = 2;
-        assert_eq!(DatagramReply::decode(&encoded), Err(ContractError::MalformedFrame));
+        assert_eq!(
+            DatagramReply::decode(&encoded),
+            Err(ContractError::MalformedFrame)
+        );
     }
-
 }

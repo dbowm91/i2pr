@@ -111,34 +111,36 @@ impl DatagramRequest {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ManagerProtocolError> {
-        Ok(match wire::DatagramRequest::decode(bytes).map_err(map_error)? {
-            wire::DatagramRequest::Send {
-                primary_id,
-                child_id,
-                destination_hash,
-                source_port,
-                destination_port,
-                protocol,
-                options,
-                payload,
-            } => Self::Send {
-                primary_id,
-                child_id,
-                destination_hash,
-                source_port,
-                destination_port,
-                protocol,
-                options,
-                payload,
+        Ok(
+            match wire::DatagramRequest::decode(bytes).map_err(map_error)? {
+                wire::DatagramRequest::Send {
+                    primary_id,
+                    child_id,
+                    destination_hash,
+                    source_port,
+                    destination_port,
+                    protocol,
+                    options,
+                    payload,
+                } => Self::Send {
+                    primary_id,
+                    child_id,
+                    destination_hash,
+                    source_port,
+                    destination_port,
+                    protocol,
+                    options,
+                    payload,
+                },
+                wire::DatagramRequest::Receive {
+                    primary_id,
+                    child_id,
+                } => Self::Receive {
+                    primary_id,
+                    child_id,
+                },
             },
-            wire::DatagramRequest::Receive {
-                primary_id,
-                child_id,
-            } => Self::Receive {
-                primary_id,
-                child_id,
-            },
-        })
+        )
     }
 }
 
@@ -170,21 +172,23 @@ impl DatagramReply {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ManagerProtocolError> {
-        Ok(match wire::DatagramReply::decode(bytes).map_err(map_error)? {
-            wire::DatagramReply::Sent => Self::Sent,
-            wire::DatagramReply::Empty => Self::Empty,
-            wire::DatagramReply::Rejected => Self::Rejected,
-            wire::DatagramReply::Event(event) => Self::Event(DatagramEvent {
-                from_hash: event.from_hash,
-                sender_authenticated: event.sender_authenticated,
-                source_port: event.source_port,
-                destination_port: event.destination_port,
-                protocol: event.protocol,
-                received_at_ms: event.received_at_ms,
-                options: event.options,
-                payload: event.payload,
-            }),
-        })
+        Ok(
+            match wire::DatagramReply::decode(bytes).map_err(map_error)? {
+                wire::DatagramReply::Sent => Self::Sent,
+                wire::DatagramReply::Empty => Self::Empty,
+                wire::DatagramReply::Rejected => Self::Rejected,
+                wire::DatagramReply::Event(event) => Self::Event(DatagramEvent {
+                    from_hash: event.from_hash,
+                    sender_authenticated: event.sender_authenticated,
+                    source_port: event.source_port,
+                    destination_port: event.destination_port,
+                    protocol: event.protocol,
+                    received_at_ms: event.received_at_ms,
+                    options: event.options,
+                    payload: event.payload,
+                }),
+            },
+        )
     }
 }
 
