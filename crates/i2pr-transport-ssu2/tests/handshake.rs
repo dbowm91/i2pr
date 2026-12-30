@@ -337,6 +337,8 @@ fn full_hybrid_handshake_v3_reaches_matching_keys() {
     let mut responder = responder_config(&world);
     responder.accept_hybrid = true;
     let (mut alice, mut bob) = full_tokenless_handshake_with(&world, initiator, responder);
+    assert_eq!(alice.handshake_version(), 3);
+    assert_eq!(bob.handshake_version(), 3);
     assert_keys_match(&mut alice, &mut bob);
 }
 
@@ -350,6 +352,8 @@ fn full_hybrid_handshake_v4_reaches_matching_keys() {
     responder.accept_hybrid = true;
     responder.local_mtu = 1500;
     let (mut alice, mut bob) = full_tokenless_handshake_with(&world, initiator, responder);
+    assert_eq!(alice.handshake_version(), 4);
+    assert_eq!(bob.handshake_version(), 4);
     assert_keys_match(&mut alice, &mut bob);
 }
 

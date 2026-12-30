@@ -569,18 +569,25 @@ impl LeaseSetLifecycle {
             }
             matched.push(source);
         }
-        // Step 7: only supported encryption public key type
-        // (X25519 / type 4) is acceptable in M9.
-        let ls2_key = lease_set2
+        // Type 4 and type 6 both use the destination's X25519 static
+        // key. The current capability owns one static secret, so every
+        // supported advertised key must match it, not only the preferred one.
+        lease_set2
             .usable_x25519_key()
             .map_err(map_key_selection_error)?;
-        if ls2_key.key_type() != CryptoKeyType::X25519 {
-            return Err(LeaseSetError::UnsupportedEncryptionKeyType {
-                key_type: ls2_key.key_type().code(),
-            });
-        }
-        if ls2_key.as_bytes() != decryption_capability_static_public {
-            return Err(LeaseSetError::DecryptionKeyMismatch);
+        for key in lease_set2.encryption_keys() {
+            match key.key_type() {
+                CryptoKeyType::X25519 | CryptoKeyType::MlKem768X25519 => {
+                    if key.as_bytes() != decryption_capability_static_public {
+                        return Err(LeaseSetError::DecryptionKeyMismatch);
+                    }
+                }
+                other => {
+                    return Err(LeaseSetError::UnsupportedEncryptionKeyType {
+                        key_type: other.code(),
+                    });
+                }
+            }
         }
         // Validate against the contained destination hash.
         let expected_key = destination.id().as_netdb_key();
