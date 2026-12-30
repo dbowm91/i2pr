@@ -159,6 +159,7 @@ The scoped Proposal 170 adapter remains separately sequenced behind its canonica
 | 409 | closed | `passed-external-rust-managed-app-sdk-and-package-builder` | external interface + infrastructure + developer tooling | `plans/implementation/managed-native-app-runtime/409-external-rust-managed-app-sdk-and-package-builder.md` | `plans/closure/managed-native-app-runtime/409-status.md` |
 | 649 | active | `in-progress-managed-sdk-ordered-events` | infrastructure + invariant | `plans/implementation/managed-native-app-runtime/649-sdk-ordered-events.md` | pending |
 | 651 | active | `in-progress-managed-datagram-record-contract` | infrastructure + invariant | `plans/implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md` | pending |
+| 653 | active | `in-progress-sealed-app-protocol-version` | invariant + infrastructure | `plans/implementation/managed-native-app-runtime/653-sealed-app-protocol-version.md` | pending |
 
 
 

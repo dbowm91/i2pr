@@ -424,6 +424,8 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 
 | **651** | **active: managed datagram shared wire preparation** | [shared typed datagram record contract](implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md) | Existing private manager datagram seam and Plan 649; no new grant/version advertisement until separate end-to-end authority qualification. Exact CI pending. |
 
+| **653** | **active: seal managed app protocol version range** | [immutable package version negotiation](implementation/managed-native-app-runtime/653-sealed-app-protocol-version.md) | Plan 651 prerequisite for future managed datagram grant; signed v1.0/v1.1 and mismatch fixtures, no v1.2 grant or service. CI pending. |
+
 ## Active subsystem roadmaps
 
 - **Code quality**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 are closed. The program is complete: source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and the post-audit correction pass. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.

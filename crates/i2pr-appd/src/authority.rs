@@ -44,7 +44,8 @@ use i2pr_app_manager_proto::apphost::{
 use i2pr_app_manager_proto::{EffectiveGrant, ManagerGatewayLimits, ManagerPrincipal};
 use i2pr_app_proto::{
     AdministratorPrincipal, AppInstanceId, Capability, ContractError, EffectiveCapabilities,
-    GrantedCapability, LaunchProfile, MAX_CAPABILITIES,
+    GrantedCapability, LaunchProfile, MAX_CAPABILITIES, PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    VersionPair,
 };
 
 use crate::AppdError;
@@ -77,6 +78,8 @@ pub struct LaunchAuthority {
     principal: ManagerPrincipal,
     instance_id: AppInstanceId,
     effective: EffectiveCapabilities,
+    protocol_min: VersionPair,
+    protocol_max: VersionPair,
     launch_profile: LaunchProfile,
     root: LaunchRoot,
     data_root: AppDataRoot,
@@ -97,6 +100,38 @@ impl LaunchAuthority {
         administrator: &AdministratorPrincipal,
         request: AuthorityRequest,
     ) -> Result<Self, AppdError> {
+        Self::new_with_protocol_range(
+            administrator,
+            request,
+            VersionPair {
+                major: u16::from(PROTOCOL_MAJOR),
+                minor: 0,
+            },
+            VersionPair {
+                major: u16::from(PROTOCOL_MAJOR),
+                minor: u16::from(PROTOCOL_MINOR),
+            },
+        )
+    }
+
+    /// Seals the signed package's supported host-protocol interval.
+    pub fn new_with_protocol_range(
+        administrator: &AdministratorPrincipal,
+        request: AuthorityRequest,
+        protocol_min: VersionPair,
+        protocol_max: VersionPair,
+    ) -> Result<Self, AppdError> {
+        let host_min = VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: 0,
+        };
+        let host_max = VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: u16::from(PROTOCOL_MINOR),
+        };
+        if protocol_min > protocol_max || protocol_min > host_max || protocol_max < host_min {
+            return Err(AppdError::Authority(ContractError::UnsupportedVersion));
+        }
         let AuthorityRequest {
             principal,
             capabilities,
@@ -128,6 +163,8 @@ impl LaunchAuthority {
             principal,
             instance_id,
             effective,
+            protocol_min,
+            protocol_max,
             launch_profile,
             root,
             data_root,
@@ -163,6 +200,17 @@ impl LaunchAuthority {
     /// cheapest way to keep that true is for the owner to be unreachable.
     pub fn capabilities(&self) -> &[Capability] {
         self.effective.as_slice()
+    }
+
+    pub fn permits_protocol_version(&self, major: u8, minor: u8) -> bool {
+        let version = VersionPair {
+            major: u16::from(major),
+            minor: u16::from(minor),
+        };
+        major == PROTOCOL_MAJOR
+            && minor <= PROTOCOL_MINOR
+            && self.protocol_min <= version
+            && version <= self.protocol_max
     }
 
     pub const fn launch_profile(&self) -> LaunchProfile {
@@ -411,5 +459,37 @@ mod tests {
             authority.principal().instance_id.to_app_instance_id(),
             Ok(authority.instance_id().clone())
         );
+    }
+    #[test]
+    fn signed_version_bounds_are_immutable_and_intersect_supported_host_range() {
+        let make = || request(vec![Capability::Sam], LaunchProfile::UnsafeDirect, "app");
+        let version = |minor| VersionPair { major: 1, minor };
+        let legacy = LaunchAuthority::new_with_protocol_range(
+            &administrator(),
+            make(),
+            version(0),
+            version(0),
+        )
+        .unwrap();
+        assert!(legacy.permits_protocol_version(1, 0));
+        assert!(!legacy.permits_protocol_version(1, 1));
+        let current = LaunchAuthority::new_with_protocol_range(
+            &administrator(),
+            make(),
+            version(1),
+            version(2),
+        )
+        .unwrap();
+        assert!(!current.permits_protocol_version(1, 0));
+        assert!(current.permits_protocol_version(1, 1));
+        assert!(!current.permits_protocol_version(1, 2));
+        assert!(!current.permits_protocol_version(2, 0));
+        for (min, max) in [(version(2), version(3)), (version(1), version(0))] {
+            assert_eq!(
+                LaunchAuthority::new_with_protocol_range(&administrator(), make(), min, max)
+                    .unwrap_err(),
+                AppdError::Authority(ContractError::UnsupportedVersion)
+            );
+        }
     }
 }

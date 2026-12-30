@@ -32,3 +32,9 @@ The runtime-neutral datagram module shares the private manager's bounded
 IDG1/IDR1 record codec and incremental reply framing. It does not authorize
 any operation; the v1.1 app channel has no datagram service. An explicit
 versioned grant and guest adapter require separate end-to-end qualification.
+
+The catalog seals the verified manifest's supported host-protocol range into
+immutable launch authority. Appd verifies the greeting matches hello, then
+checks the declared version against both host and signed range. The SDK
+retains v1.1 default and offers explicit v1.0 selection for older manifests;
+there is no automatic downgrade or new datagram authority.
