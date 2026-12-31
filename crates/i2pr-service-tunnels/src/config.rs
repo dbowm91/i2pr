@@ -513,6 +513,9 @@ pub enum ServerTarget {
     LoopbackTcp(std::net::SocketAddr),
     /// Unix socket path (normalized value only).
     UnixPath(String),
+    /// Explicit operator-selected root for embedded static HTTP service.
+    #[cfg(feature = "embedded-eepsites")]
+    EmbeddedStatic(String),
 }
 
 impl ServerTarget {
@@ -538,6 +541,16 @@ impl ServerTarget {
         }
         if let Some(path) = value.strip_prefix("unix:") {
             return Self::parse_unix_path(path, value);
+        }
+        #[cfg(feature = "embedded-eepsites")]
+        if let Some(path) = value.strip_prefix("static:") {
+            if !valid_static_root(path) {
+                return Err(ServiceTunnelError::InvalidTarget {
+                    value: "static:<redacted>".to_owned(),
+                    reason: "static target requires an absolute normalized directory path",
+                });
+            }
+            return Ok(Self::EmbeddedStatic(path.to_owned()));
         }
         let socket: std::net::SocketAddr =
             value
@@ -582,6 +595,17 @@ impl ServerTarget {
         }
         Ok(Self::UnixPath(path.to_owned()))
     }
+}
+
+#[cfg(feature = "embedded-eepsites")]
+fn valid_static_root(path: &str) -> bool {
+    let root = std::path::Path::new(path);
+    path.len() <= MAX_UNIX_PATH_LEN
+        && !path.bytes().any(|byte| byte.is_ascii_control())
+        && root.is_absolute()
+        && !root
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
 }
 
 /// Central hard ceilings for service-tunnel resources.
@@ -1201,6 +1225,26 @@ impl ServiceTunnelSpec {
             });
         }
         let id = self.id.as_str().to_owned();
+        #[cfg(feature = "embedded-eepsites")]
+        let has_embedded_target = matches!(self.target, Some(ServerTarget::EmbeddedStatic(_)))
+            || self
+                .targets
+                .iter()
+                .any(|target| matches!(target, ServerTarget::EmbeddedStatic(_)));
+        #[cfg(feature = "embedded-eepsites")]
+        if has_embedded_target
+            && (!matches!(&self.target, Some(ServerTarget::EmbeddedStatic(root)) if valid_static_root(root))
+                || self.kind != ServiceTunnelKind::HttpServer
+                || !self.targets.is_empty()
+                || self.multihoming
+                || self.use_ssl
+                || self.unique_local_address)
+        {
+            return Err(ServiceTunnelError::ContradictoryOptions {
+                id,
+                reason: "embedded static target requires a single HTTP server root without TCP dial options",
+            });
+        }
         match self.kind {
             ServiceTunnelKind::GenericClient
             | ServiceTunnelKind::HttpClient

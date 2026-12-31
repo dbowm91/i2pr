@@ -84,6 +84,8 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 214 | closed | passed-m10-product-only-remote-http-and-irc-application-closure (see plans/214-status.md) | — | `plans/closure/service-tunnels/214-m10-http-irc-product-only-external-requalification-evidence-hardening-and-final-closure.md`; `plans/closure/service-tunnels/214-status.md` |
 | 215 | closed | passed-m10-hosted-plan214-tunnel-config-generation-corrective-and-exact-head-reverification (see plans/215-status.md) | `plans/implementation/service-tunnels/215-hosted-plan214-tunnel-config-generation-corrective-and-exact-head-reverification.md` | `plans/closure/service-tunnels/215-status.md` |
 
+| 650 | active | in-progress-opt-in-embedded-static-eepsite | `plans/implementation/service-tunnels/650-embedded-static-eepsite.md` | — |
+
 ## 8. Cross-cutting requirements
 
 Storage, protocol, security, concurrency, observability, and docs constraints per `GUARDRAILS.md`;

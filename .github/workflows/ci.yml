@@ -116,6 +116,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all --check
+      - name: Qualify opt-in embedded static eepsites
+        run: cargo test --locked -p i2pr-daemon --features embedded-eepsites --test service_tunnel_http_server_product embedded_static -- --test-threads=1
       - name: Check workspace
         run: cargo check --locked --workspace
       - name: Check all workspace targets
