@@ -85,6 +85,10 @@ pub enum DispatchOutcome {
         /// Validated child request.
         request: Box<crate::sam::command::SessionAddRequest>,
     },
+    RequirePrivateDatagramChild {
+        primary_id: SamSessionId,
+        child: Box<crate::sam::command::PrivateDatagramChild>,
+    },
     /// The runtime must remove a child from an existing PRIMARY.
     RequireSessionRemove {
         /// Owning PRIMARY session id.
@@ -162,7 +166,7 @@ impl DispatchOutcome {
             Self::Malformed { reply, .. } => Some(reply),
             Self::Unsupported { reply, .. } => Some(reply),
             Self::RequireSessionCreate { .. } => None,
-            Self::RequireSessionAdd { .. } => None,
+            Self::RequireSessionAdd { .. } | Self::RequirePrivateDatagramChild { .. } => None,
             Self::RequireSessionRemove { .. } => None,
             Self::RequireStreamConnect { .. } => None,
             Self::RequireStreamAccept { .. } => None,
@@ -252,6 +256,23 @@ pub fn dispatch_with_server_max(
     command: &CommandOutcome,
     server_max: crate::sam::version::SamVersion,
 ) -> DispatchOutcome {
+    dispatch_with_child_profile(state, command, server_max, false)
+}
+
+pub fn dispatch_with_private_datagram_children(
+    state: ServerConnectionState,
+    command: &CommandOutcome,
+    server_max: crate::sam::version::SamVersion,
+) -> DispatchOutcome {
+    dispatch_with_child_profile(state, command, server_max, true)
+}
+
+fn dispatch_with_child_profile(
+    state: ServerConnectionState,
+    command: &CommandOutcome,
+    server_max: crate::sam::version::SamVersion,
+    private_datagram_children: bool,
+) -> DispatchOutcome {
     if state.is_closed() {
         return DispatchOutcome::Close {
             close_reason: CloseReason::MalformedLine,
@@ -288,7 +309,9 @@ pub fn dispatch_with_server_max(
             )),
         },
         CommandOutcome::Unsupported(unsupported) => handle_unsupported(&state, unsupported),
-        CommandOutcome::Recognised(command) => handle_recognised(state, command, server_max),
+        CommandOutcome::Recognised(command) => {
+            handle_recognised(state, command, server_max, private_datagram_children)
+        }
     }
 }
 
@@ -299,12 +322,13 @@ fn handle_recognised(
     state: ServerConnectionState,
     command: &Command,
     server_max: crate::sam::version::SamVersion,
+    private_datagram_children: bool,
 ) -> DispatchOutcome {
     match command.kind() {
         CommandKind::HelloVersion => handle_hello(state, command, server_max),
         CommandKind::DestGenerate => handle_dest_generate(state),
         CommandKind::SessionCreate => handle_session_create(state, command),
-        CommandKind::SessionAdd => handle_session_add(state, command),
+        CommandKind::SessionAdd => handle_session_add(state, command, private_datagram_children),
         CommandKind::SessionRemove => handle_session_remove(state, command),
         CommandKind::StreamConnect => handle_stream_connect(state, command),
         CommandKind::StreamAccept => handle_stream_accept(command),
@@ -552,7 +576,11 @@ fn build_session_create_request(
     )
 }
 
-fn handle_session_add(state: ServerConnectionState, command: &Command) -> DispatchOutcome {
+fn handle_session_add(
+    state: ServerConnectionState,
+    command: &Command,
+    private_datagram_children: bool,
+) -> DispatchOutcome {
     let ServerConnectionState::SessionControl {
         session_id,
         version,
@@ -579,6 +607,25 @@ fn handle_session_add(state: ServerConnectionState, command: &Command) -> Dispat
                 crate::sam::reply::ReplyResult::NotImplemented,
                 Some("SESSION ADD requires SAM 3.3".to_owned()),
             )),
+        };
+    }
+    if private_datagram_children
+        && !command
+            .value("STYLE")
+            .is_some_and(|style| style.eq_ignore_ascii_case("STREAM"))
+    {
+        return match crate::sam::command::parse_private_datagram_child(command) {
+            Ok(child) => DispatchOutcome::RequirePrivateDatagramChild {
+                primary_id: session_id,
+                child: Box::new(child),
+            },
+            Err(error) => DispatchOutcome::Malformed {
+                reason: MalformedReason::InvalidQuoting,
+                reply: Reply::Session(SessionStatus::error(
+                    crate::sam::reply::ReplyResult::I2pError,
+                    Some(format!("invalid private SESSION ADD: {error:?}")),
+                )),
+            },
         };
     }
     match crate::sam::command::parse_session_add(command) {

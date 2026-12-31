@@ -428,6 +428,8 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 
 | **655** | **active: private SAM datagram child parser profile** | [no-host-endpoint child contract](implementation/managed-native-app-runtime/655-private-datagram-child-profile.md) | Plan 653 prerequisite; dormant parser/registry infrastructure, unchanged ordinary SAM, no guest grant or service enablement. Exact CI pending. |
 
+| **657** | **active: explicit managed v1.2 datagram authority** | [app-scoped negotiated datagram service](implementation/managed-native-app-runtime/657-v12-datagram-authority.md) | Plans 649/651/653/655; explicit signed manifest+offline grant, private SAM control and typed service; contained secured apphost proof pending. |
+
 ## Active subsystem roadmaps
 
 - **Code quality**: [code-quality-roadmap](subsystems/code-quality-roadmap.md); plans 562–569 are closed. The program is complete: source-comment hygiene, guard-script fail-closed repair, agent docs, skills, test-harness consolidation, daemon decomposition, library idiom/panic hygiene, and the post-audit correction pass. Baseline: [2026-12-07 code-quality audit](../docs/architecture/audit/2026-12-07-code-quality-audit.md). No capability or advertisement changes.

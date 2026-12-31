@@ -217,9 +217,9 @@ mod tests {
             "name": "managed catalog fixture",
             "description": "",
             "host_protocol_min": {"major": 1, "minor": 0},
-            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else { 1 }},
+            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { 2 } else { 1 }},
             "entrypoints": [{"target": i2pr_app_state::target_triple().unwrap(), "path": "bin/app"}],
-            "requested_capabilities": ["sam", "i2cp"],
+            "requested_capabilities": if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { vec!["sam", "i2cp", "sam_datagram"] } else { vec!["sam", "i2cp"] },
             "resources": [
                 {"name": "memory_bytes", "requested": 268435456},
                 {"name": "open_files", "requested": 32}
@@ -270,6 +270,9 @@ mod tests {
             AppId::parse(format!("catalog.{nonce}.sam")).expect("SAM fixture app id"),
             AppId::parse(format!("catalog.{nonce}.i2cp")).expect("I2CP fixture app id"),
             AppId::parse(format!("catalog.{nonce}.samv10")).expect("v1.0 SAM fixture app id"),
+            AppId::parse(format!("catalog.{nonce}.first.dg")).unwrap(),
+            AppId::parse(format!("catalog.{nonce}.second.dg")).unwrap(),
+            AppId::parse(format!("catalog.{nonce}.dgdenied")).unwrap(),
         ];
         let broken_app_id =
             AppId::parse(format!("catalog.{nonce}.bad")).expect("broken fixture app id");
@@ -306,8 +309,11 @@ mod tests {
                         publisher_id: publisher.clone(),
                         app_id: app_id.clone(),
                         selected: Some(identity.clone()),
-                        granted_capabilities: if app_id.as_str().ends_with(".sam")
+                        granted_capabilities: if app_id.as_str().ends_with(".dg") {
+                            vec![Capability::Sam, Capability::SamDatagram]
+                        } else if app_id.as_str().ends_with(".sam")
                             || app_id.as_str().ends_with(".samv10")
+                            || app_id.as_str().ends_with(".dgdenied")
                         {
                             vec![Capability::Sam]
                         } else {
@@ -804,7 +810,10 @@ mod tests {
             OwnedFd::from(to_manager_write),
         )
         .expect("daemon transport");
-        let bridge = Arc::new(AppManagerBridge::new(composition()));
+        let echo_counts = Arc::new(std::sync::Mutex::new([0; 2]));
+        let bridge = Arc::new(
+            AppManagerBridge::new(composition()).with_contained_datagram_echo(echo_counts.clone()),
+        );
         let (ready_tx, ready_rx) = oneshot::channel();
         let driver = {
             let bridge = Arc::clone(&bridge);
@@ -842,19 +851,25 @@ mod tests {
             .await
             .expect("appd stderr drain must end with the child")
             .unwrap_or_default();
-        (
-            Outcome {
-                transcript: transcripts.into_iter().flat_map(|(_, rows)| rows).collect(),
-                manager_stderr,
-                manager_status: Some(manager_status),
-                manager_exited_cleanly,
-                bridge_ready,
-                sessions,
-                streams,
-                bridge_error: handshake_error,
-            },
-            transcript_paths,
-        )
+        let outcome = Outcome {
+            transcript: transcripts.into_iter().flat_map(|(_, rows)| rows).collect(),
+            manager_stderr,
+            manager_status: Some(manager_status),
+            manager_exited_cleanly,
+            bridge_ready,
+            sessions,
+            streams,
+            bridge_error: handshake_error,
+        };
+        let echo_counts = *echo_counts.lock().unwrap();
+        eprintln!("contained owner drain and injection={echo_counts:?}");
+        outcome.assert_succeeded("persistent catalog datagram exchange");
+        assert_eq!(
+            echo_counts[0], 4,
+            "two independent signed apps each exchange two contained datagrams"
+        );
+        assert_eq!(echo_counts[1], 4, "all drained datagrams injected");
+        (outcome, transcript_paths)
     }
 
     async fn wait_for_managed_transcripts(
@@ -903,17 +918,29 @@ mod tests {
                 }
             }
             found.sort_by(|a, b| a.0.cmp(&b.0));
-            let complete = found.iter().all(|(_, rows)| {
-                rows.iter()
-                    .any(|row| row.get("step").and_then(|v| v.as_str()) == Some("complete"))
+            let terminal = found.iter().all(|(_, rows)| {
+                rows.iter().any(|row| {
+                    matches!(
+                        row.get("step").and_then(|v| v.as_str()),
+                        Some("complete") | Some("fixture-error")
+                    )
+                })
             });
-            if found.len() >= app_ids.len() && complete {
+            if found.len() >= app_ids.len() && terminal {
                 let paths = found.iter().map(|(path, _)| path.clone()).collect();
                 return (found, paths);
             }
+            let steps: Vec<Vec<&str>> = found
+                .iter()
+                .map(|(_, rows)| {
+                    rows.iter()
+                        .filter_map(|row| row.get("step").and_then(|v| v.as_str()))
+                        .collect()
+                })
+                .collect();
             assert!(
                 Instant::now() < deadline,
-                "persistent catalog did not autostart all signed apps; found transcripts={found:?}"
+                "persistent catalog did not reach terminal steps for all signed apps; found steps={steps:?}"
             );
             tokio::time::sleep(POLL_STEP).await;
         }
@@ -1412,7 +1439,7 @@ mod tests {
                     .map(str::to_owned)
             })
             .collect();
-        assert_eq!(first_instances.len(), 3, "three apps autostart once");
+        assert_eq!(first_instances.len(), 6, "six apps autostart once");
         assert_sdk_minors(&first);
 
         let (second, second_paths) = run_persistent_catalog(&root, &app_ids, &first_paths).await;
@@ -1447,8 +1474,8 @@ mod tests {
             .collect();
         assert_eq!(
             second_instances.len(),
-            3,
-            "three apps autostart after restart"
+            6,
+            "six apps autostart after restart"
         );
         assert_sdk_minors(&second);
         assert!(
@@ -1468,7 +1495,22 @@ mod tests {
             .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("sdk-minor"))
             .filter_map(|row| row.get("detail").and_then(|v| v.as_u64()))
             .collect();
-        assert_eq!(minors, BTreeSet::from([0, 1]));
+        assert_eq!(minors, BTreeSet::from([0, 1, 2]));
+        let received = outcome
+            .transcript
+            .iter()
+            .filter(|row| row.get("step").and_then(|v| v.as_str()) == Some("datagram-received"))
+            .count();
+        assert_eq!(received, 4);
+        let revoked = outcome
+            .transcript
+            .iter()
+            .filter(|row| {
+                row.get("step").and_then(|v| v.as_str()) == Some("datagram-primary-revoked")
+            })
+            .count();
+        assert_eq!(revoked, 2);
+        assert!(outcome.recorded("datagram-denied"));
     }
 
     // -- production manager does not name fixture tooling -------------------

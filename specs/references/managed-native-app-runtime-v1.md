@@ -15,7 +15,7 @@ resolver, or network broker.
 ## 1. Versions and identities
 
 The app channel handshake starts with the fixed 9-byte preamble `I2PA`,
-protocol major `1`, protocol minor `0` or `1`, role byte (`1` Application, `2`
+protocol major `1`, protocol minor `0`, `1`, or `2`, role byte (`1` Application, `2`
 Administrator), and two zero reserved bytes. Reserved bytes MUST be zero.
 Only one role is selected per connection; role changes require a new
 connection. Unsupported major versions and unknown roles are rejected before
@@ -370,3 +370,16 @@ change what this contract is, and no sandbox containment is claimed.) It does no
 or clearnet safety. Unauthorized egress containment cannot prevent an app from
 encoding identifying data in traffic it is allowed to send. Proposal 170
 binding is a successor-plan interface dependency, not a Plan 345 capability.
+
+## Managed datagram extension (v1.2 candidate)
+
+A signed manifest must include `sam` and `sam_datagram` and include v1.2 in
+its sealed range. Both grants must be explicitly authorized by offline policy.
+Only minor 2 sessions receive the `sam_datagram` grant and may open that
+logical service. Their SAM control stream permits the private-only datagram
+child profile sharing the PRIMARY; HOST, PORT, HEADER and binding options
+are rejected. Ordinary SAM grammar is unchanged. The logical service carries
+bounded IDG1/IDR1 records from the public runtime-neutral codec. A raw event
+has an explicit false authentication bit and no source identity. The grant
+never confers a host UDP endpoint, host socket, direct process or admin
+access. No public-network or release claim follows from contained fixtures.

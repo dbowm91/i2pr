@@ -387,6 +387,7 @@ pub enum ManagerService {
     I2cp,
     /// Typed private datagram operations scoped to a SAM PRIMARY/child.
     SamDatagram,
+    SamDatagramControl,
 }
 
 impl ManagerService {
@@ -397,6 +398,7 @@ impl ManagerService {
             "sam" => Ok(Self::Sam),
             "i2cp" => Ok(Self::I2cp),
             "sam_datagram" => Ok(Self::SamDatagram),
+            "sam_datagram_control" => Ok(Self::SamDatagramControl),
             "control_scoped" => Err(ManagerProtocolError::UnsupportedService),
             _ => Err(ManagerProtocolError::InvalidIdentifier),
         }
@@ -407,13 +409,15 @@ impl ManagerService {
             Self::Sam => "sam",
             Self::I2cp => "i2cp",
             Self::SamDatagram => "sam_datagram",
+            Self::SamDatagramControl => "sam_datagram_control",
         }
     }
 
     /// Capability this service requires, for the daemon's pre-allocation check.
     pub const fn required_capability(self) -> Capability {
         match self {
-            Self::Sam | Self::SamDatagram => Capability::Sam,
+            Self::Sam => Capability::Sam,
+            Self::SamDatagram | Self::SamDatagramControl => Capability::SamDatagram,
             Self::I2cp => Capability::I2cp,
         }
     }

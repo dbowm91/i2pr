@@ -159,6 +159,8 @@ pub(crate) struct AppManagerBridge {
     next_session: AtomicU64,
     next_stream: AtomicU64,
     next_local_service: AtomicU64,
+    #[cfg(test)]
+    contained_datagram_echo: Option<crate::sam::ContainedDatagramEcho>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
@@ -183,6 +185,8 @@ impl AppManagerBridge {
             next_session: AtomicU64::new(1),
             next_stream: AtomicU64::new(1),
             next_local_service: AtomicU64::new(1),
+            #[cfg(test)]
+            contained_datagram_echo: None,
         }
     }
 
@@ -594,22 +598,26 @@ impl AppManagerBridge {
 
         // One manager session maps to exactly one gateway session bound to one
         // app instance. No backend state is allocated here.
+        let gateway = AppGatewaySession::new(
+            AppGatewayAuthorization::from_trusted_composition(principal, effective),
+            limits,
+            AppGatewayComposition {
+                sam: self.composition.sam.clone(),
+                sam_max_version: i2pr_api::sam::version::MAX_SUPPORTED_VERSION,
+                i2cp: self.composition.i2cp.clone(),
+                addressbook: self.composition.addressbook.clone(),
+                children: ChildScope::child_of(
+                    &self.composition.cancellation,
+                    ChildFailurePolicy::CollectResult,
+                ),
+                cancellation: self.composition.cancellation.child_token(),
+            },
+        );
+
+        #[cfg(test)]
+        let gateway = gateway.with_contained_datagram_echo(self.contained_datagram_echo.clone());
         let state = SessionState {
-            gateway: AppGatewaySession::new(
-                AppGatewayAuthorization::from_trusted_composition(principal, effective),
-                limits,
-                AppGatewayComposition {
-                    sam: self.composition.sam.clone(),
-                    sam_max_version: i2pr_api::sam::version::MAX_SUPPORTED_VERSION,
-                    i2cp: self.composition.i2cp.clone(),
-                    addressbook: self.composition.addressbook.clone(),
-                    children: ChildScope::child_of(
-                        &self.composition.cancellation,
-                        ChildFailurePolicy::CollectResult,
-                    ),
-                    cancellation: self.composition.cancellation.child_token(),
-                },
-            ),
+            gateway,
             streams: ServiceStreamLedger::default(),
             connections: BTreeMap::new(),
             inbound: BTreeMap::new(),
@@ -959,6 +967,12 @@ impl AppManagerBridge {
             tokio::io::duplex(i2pr_app_manager_proto::MAX_DATA_FRAME_BYTES);
         let opened = match service {
             ManagerService::Sam => guard.gateway.open_sam(Box::new(backend_side)).await,
+            ManagerService::SamDatagramControl => {
+                guard
+                    .gateway
+                    .open_sam_datagram_control(Box::new(backend_side))
+                    .await
+            }
             ManagerService::SamDatagram => {
                 guard.gateway.open_datagram(Box::new(backend_side)).await
             }
@@ -1236,6 +1250,15 @@ impl AppManagerBridge {
             .cancel(i2pr_core::CancellationReason::ParentScope);
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: crate::sam::ContainedDatagramEcho,
+    ) -> Self {
+        self.contained_datagram_echo = Some(echo);
+        self
+    }
+
     /// Session and stream counts, for bounded-lifecycle evidence.
     pub(crate) async fn counts(&self) -> (usize, usize) {
         let sessions = self.sessions.lock().await;
@@ -1274,7 +1297,8 @@ fn gateway_code(error: AppGatewayError) -> ManagerErrorCode {
 
 fn app_service(service: ManagerService) -> AppService {
     match service {
-        ManagerService::Sam | ManagerService::SamDatagram => AppService::Sam,
+        ManagerService::Sam => AppService::Sam,
+        ManagerService::SamDatagram | ManagerService::SamDatagramControl => AppService::SamDatagram,
         ManagerService::I2cp => AppService::I2cp,
     }
 }
@@ -1735,7 +1759,27 @@ mod tests {
     #[tokio::test]
     async fn sam_datagram_service_is_typed_and_scoped_to_private_gateway() {
         let (_bridge, mut manager) = start_bridge().await;
-        let session = opened_session(manager.open_session(rid(1), 1, &[Capability::Sam]).await);
+        let denied = opened_session(manager.open_session(rid(20), 20, &[Capability::Sam]).await);
+        for service in [
+            ManagerService::SamDatagram,
+            ManagerService::SamDatagramControl,
+        ] {
+            assert!(matches!(
+                manager
+                    .request(ManagerToDaemonMessage::OpenService {
+                        request_id: rid(21),
+                        session: denied,
+                        service,
+                    })
+                    .await,
+                DaemonToManagerMessage::Rejected { .. }
+            ));
+        }
+        let session = opened_session(
+            manager
+                .open_session(rid(1), 1, &[Capability::Sam, Capability::SamDatagram])
+                .await,
+        );
         let stream = opened_stream(
             manager
                 .request(ManagerToDaemonMessage::OpenService {

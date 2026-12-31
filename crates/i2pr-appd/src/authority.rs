@@ -127,9 +127,16 @@ impl LaunchAuthority {
         };
         let host_max = VersionPair {
             major: u16::from(PROTOCOL_MAJOR),
-            minor: u16::from(PROTOCOL_MINOR),
+            minor: u16::from(i2pr_app_proto::MAX_PROTOCOL_MINOR),
         };
-        if protocol_min > protocol_max || protocol_min > host_max || protocol_max < host_min {
+        if protocol_min > protocol_max
+            || protocol_min > host_max
+            || protocol_max < host_min
+            || (request.capabilities.contains(&Capability::SamDatagram)
+                && (!request.capabilities.contains(&Capability::Sam)
+                    || protocol_min > (VersionPair { major: 1, minor: 2 })
+                    || protocol_max < (VersionPair { major: 1, minor: 2 })))
+        {
             return Err(AppdError::Authority(ContractError::UnsupportedVersion));
         }
         let AuthorityRequest {
@@ -208,7 +215,7 @@ impl LaunchAuthority {
             minor: u16::from(minor),
         };
         major == PROTOCOL_MAJOR
-            && minor <= PROTOCOL_MINOR
+            && minor <= i2pr_app_proto::MAX_PROTOCOL_MINOR
             && self.protocol_min <= version
             && version <= self.protocol_max
     }
@@ -482,9 +489,10 @@ mod tests {
         .unwrap();
         assert!(!current.permits_protocol_version(1, 0));
         assert!(current.permits_protocol_version(1, 1));
-        assert!(!current.permits_protocol_version(1, 2));
+        assert!(current.permits_protocol_version(1, 2));
+        assert!(!current.permits_protocol_version(1, 3));
         assert!(!current.permits_protocol_version(2, 0));
-        for (min, max) in [(version(2), version(3)), (version(1), version(0))] {
+        for (min, max) in [(version(3), version(4)), (version(1), version(0))] {
             assert_eq!(
                 LaunchAuthority::new_with_protocol_range(&administrator(), make(), min, max)
                     .unwrap_err(),

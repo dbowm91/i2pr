@@ -161,6 +161,7 @@ The scoped Proposal 170 adapter remains separately sequenced behind its canonica
 | 651 | active | `in-progress-managed-datagram-record-contract` | infrastructure + invariant | `plans/implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md` | pending |
 | 653 | active | `in-progress-sealed-app-protocol-version` | invariant + infrastructure | `plans/implementation/managed-native-app-runtime/653-sealed-app-protocol-version.md` | pending |
 | 655 | active | `in-progress-private-datagram-child-profile` | invariant + infrastructure | `plans/implementation/managed-native-app-runtime/655-private-datagram-child-profile.md` | pending |
+| 657 | active | `in-progress-v12-datagram-authority` | capability + invariant + private protocol extension | `plans/implementation/managed-native-app-runtime/657-v12-datagram-authority.md` | pending |
 
 
 
