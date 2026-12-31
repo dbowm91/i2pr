@@ -1,0 +1,44 @@
+name: SSU2 baseline physical writer witness
+
+on:
+  push:
+    branches: [work/ssu2-confirmed-writer-witness]
+  pull_request:
+    paths:
+      - '.github/workflows/ssu2-confirmed-writer-witness.yml'
+      - 'crates/i2pr-runtime/tests/fixtures/ssu2_confirmed_writer_witness.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  controlled-loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.89.0'
+      - name: Attach test fixture to exact baseline in disposable checkout
+        run: |
+          test "$(git hash-object crates/i2pr-runtime/src/ssu2_runtime.rs)" = "3d9378ebbd355b62f24b1437bc7875232005634f"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("crates/i2pr-runtime/src/ssu2_runtime.rs")
+          source = path.read_text()
+          fixture = Path("crates/i2pr-runtime/tests/fixtures/ssu2_confirmed_writer_witness.rs").read_text()
+          assert source.endswith("}\n")
+          assert "baseline_confirmed_physical_write_witness" not in source
+          path.write_text(source[:-2] + "\n" + fixture + "}\n")
+          PY
+      - name: Measure baseline defect and positive control on loopback only
+        run: |
+          set -o pipefail
+          cargo test --locked -p i2pr-runtime --lib ssu2_runtime::tests::baseline_confirmed_physical_write_witness -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/ssu2-writer-witness.log"
+          grep -F 'running 1 test' "$RUNNER_TEMP/ssu2-writer-witness.log"
+          grep -F 'CONTROL: correct-family Confirmed writes authenticated responder' "$RUNNER_TEMP/ssu2-writer-witness.log"
+          grep -F 'BASELINE: dial completed before flush; failed Confirmed write left exact active link' "$RUNNER_TEMP/ssu2-writer-witness.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/ssu2-writer-witness.log"
