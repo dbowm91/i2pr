@@ -6141,9 +6141,8 @@ impl Ssu2RuntimeService {
                     completion: Some(completion_tx),
                     generation: Arc::clone(&generation),
                     cancellation: cancellation.clone(),
-                    caller_deadline_ms: now_ms.saturating_add(
-                        timeout.as_millis().min(u128::from(u64::MAX)) as u64,
-                    ),
+                    caller_deadline_ms: now_ms
+                        .saturating_add(timeout.as_millis().min(u128::from(u64::MAX)) as u64),
                     confirmed_write: None,
                 },
             );
@@ -6234,7 +6233,9 @@ impl Ssu2RuntimeService {
 
     fn abort_dial(&self, local_conn_id: u64, generation: &Arc<()>) {
         if let Ok(mut state) = self.shared.state.lock()
-            && state.pending_outbound.get(&local_conn_id)
+            && state
+                .pending_outbound
+                .get(&local_conn_id)
                 .is_some_and(|entry| Arc::ptr_eq(&entry.generation, generation))
         {
             self.fail_outbound_locked(&mut state, local_conn_id, None);
@@ -7250,9 +7251,15 @@ impl Ssu2RuntimeService {
         );
         self.shared.backoff.clear(entry.dial_key);
         if let Some(tx) = completion {
-            if tx.send(DialCompletion::Established(link, used_cached)).is_err() {
+            if tx
+                .send(DialCompletion::Established(link, used_cached))
+                .is_err()
+            {
                 self.remove_active_locked(state, &link_id);
-                let _ = self.shared.manager.close_link(link_id, TerminationCategory::IoClosure);
+                let _ = self
+                    .shared
+                    .manager
+                    .close_link(link_id, TerminationCategory::IoClosure);
             }
         }
     }
@@ -7639,9 +7646,11 @@ impl Ssu2RuntimeService {
         let mut removed = 0;
         for queue in [&mut state.staged_v4, &mut state.staged_v6] {
             queue.retain(|item| {
-                let owned = item.trace.confirmed_write.as_ref().is_some_and(|owner| {
-                    Arc::ptr_eq(&owner.generation, generation)
-                });
+                let owned = item
+                    .trace
+                    .confirmed_write
+                    .as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(&owner.generation, generation));
                 if owned {
                     removed += item.bytes.len();
                 }
@@ -7650,9 +7659,10 @@ impl Ssu2RuntimeService {
         }
         state.staged_bytes = state.staged_bytes.saturating_sub(removed);
         if state.fault_held.as_ref().is_some_and(|item| {
-            item.trace.confirmed_write.as_ref().is_some_and(|owner| {
-                Arc::ptr_eq(&owner.generation, generation)
-            })
+            item.trace
+                .confirmed_write
+                .as_ref()
+                .is_some_and(|owner| Arc::ptr_eq(&owner.generation, generation))
         }) {
             state.fault_held = None;
         }
@@ -7672,7 +7682,10 @@ impl Ssu2RuntimeService {
         if entry.cancellation.is_cancelled()
             || self.shared.shutdown.is_cancelled()
             || self.now_ms() >= entry.backstop_ms.min(entry.caller_deadline_ms)
-            || entry.completion.as_ref().is_none_or(oneshot::Sender::is_closed)
+            || entry
+                .completion
+                .as_ref()
+                .is_none_or(oneshot::Sender::is_closed)
         {
             self.fail_outbound_locked(state, owner.key, None);
             return false;
@@ -7689,9 +7702,10 @@ impl Ssu2RuntimeService {
 
     fn permit_confirmed_write(&self, owner: Option<&ConfirmedWriteOwner>) -> bool {
         owner.is_none_or(|owner| {
-            self.shared.state.lock().is_ok_and(|mut state| {
-                self.confirmed_write_is_live(&mut state, owner)
-            })
+            self.shared
+                .state
+                .lock()
+                .is_ok_and(|mut state| self.confirmed_write_is_live(&mut state, owner))
         })
     }
 
@@ -7708,14 +7722,18 @@ impl Ssu2RuntimeService {
             self.fail_outbound_locked(state, owner.key, None);
             return;
         }
-        let complete = state.pending_outbound.get_mut(&owner.key)
+        let complete = state
+            .pending_outbound
+            .get_mut(&owner.key)
             .and_then(|entry| entry.confirmed_write.as_mut())
             .is_some_and(|batch| {
                 batch.written[owner.fragment] = true;
                 batch.written.iter().all(|written| *written)
             });
         if complete {
-            let batch = state.pending_outbound.get_mut(&owner.key)
+            let batch = state
+                .pending_outbound
+                .get_mut(&owner.key)
                 .and_then(|entry| entry.confirmed_write.take());
             if let Some(batch) = batch {
                 self.promote_outbound_locked(state, owner.key, batch.auth, batch.datagrams);
@@ -9826,10 +9844,11 @@ impl Ssu2RuntimeService {
             let (backstop, grace_due, resend_due) = match state.pending_outbound.get(&key) {
                 Some(entry) => (
                     entry.backstop_ms,
-                    entry.confirmed_write.is_none() && match entry.phase {
-                        DialPhase::CachedToken { grace_at_ms } => now_ms >= grace_at_ms,
-                        DialPhase::Tokenless => false,
-                    },
+                    entry.confirmed_write.is_none()
+                        && match entry.phase {
+                            DialPhase::CachedToken { grace_at_ms } => now_ms >= grace_at_ms,
+                            DialPhase::Tokenless => false,
+                        },
                     entry.confirmed_write.is_none() && now_ms >= entry.next_resend_ms,
                 ),
                 None => continue,
@@ -10965,7 +10984,8 @@ impl Ssu2RuntimeService {
                     continue;
                 }
                 let accepted = Self::full_datagram_write(
-                    socket.send_to(&send.bytes, send.addr).await, send.bytes.len(),
+                    socket.send_to(&send.bytes, send.addr).await,
+                    send.bytes.len(),
                 );
                 self.settle_confirmed_write(send.confirmed_write.as_ref(), accepted);
                 if accepted {
@@ -11098,7 +11118,8 @@ impl Ssu2RuntimeService {
             let accepted = admitted
                 && self.permit_confirmed_write(previous.trace.confirmed_write.as_ref())
                 && Self::full_datagram_write(
-                    socket.send_to(&previous.bytes, previous.addr).await, previous.bytes.len(),
+                    socket.send_to(&previous.bytes, previous.addr).await,
+                    previous.bytes.len(),
                 );
             self.settle_confirmed_write(previous.trace.confirmed_write.as_ref(), accepted);
             if accepted {
@@ -14644,7 +14665,13 @@ mod tests {
         assert!(state.staged_v6.is_empty());
         assert_eq!(state.staged_bytes, 0);
         drop(state);
-        assert!(service.manager().authenticated_links_for(peer).unwrap().is_empty());
+        assert!(
+            service
+                .manager()
+                .authenticated_links_for(peer)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     async fn manually_flush_writer(
@@ -14715,7 +14742,12 @@ mod tests {
         for _ in 0..4 {
             manually_flush_writer(&a, &a_socket, &b, &b_socket, &cancellation).await;
             manually_flush_writer(&b, &b_socket, &a, &a_socket, &cancellation).await;
-            if a.shared.state.lock().expect("state").pending_outbound.values()
+            if a.shared
+                .state
+                .lock()
+                .expect("state")
+                .pending_outbound
+                .values()
                 .any(|entry| entry.confirmed_write.is_some())
             {
                 break;
@@ -14733,24 +14765,50 @@ mod tests {
                 assert_eq!(&staged.bytes, expected);
                 assert_eq!(staged.addr, b_addr);
             }
-            let owner = state.staged_v4.front().unwrap().trace.confirmed_write.clone().unwrap();
+            let owner = state
+                .staged_v4
+                .front()
+                .unwrap()
+                .trace
+                .confirmed_write
+                .clone()
+                .unwrap();
             (confirmed.len(), owner)
         };
         assert_eq!(b.snapshot().active_sessions, 0);
-        assert!(a.manager().authenticated_links_for(b_keys.peer).unwrap().is_empty());
-        assert!(tokio::time::timeout(Duration::from_millis(50), &mut dial).await.is_err());
+        assert!(
+            a.manager()
+                .authenticated_links_for(b_keys.peer)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut dial)
+                .await
+                .is_err()
+        );
 
         let mut stale = owner.clone();
         stale.generation = Arc::new(());
         a.settle_confirmed_write(Some(&stale), false);
         a.settle_confirmed_write(Some(&stale), true);
-        assert_eq!(a.shared.state.lock().expect("state").pending_outbound.len(), 1);
+        assert_eq!(
+            a.shared.state.lock().expect("state").pending_outbound.len(),
+            1
+        );
         let before = a.snapshot();
 
         match case {
             WriterCase::Failure => {
-                let wrong = UdpSocket::bind("[::1]:0").await.expect("wrong-family loopback");
-                assert!(wrong.send_to(b"local family control", b_addr).await.is_err());
+                let wrong = UdpSocket::bind("[::1]:0")
+                    .await
+                    .expect("wrong-family loopback");
+                assert!(
+                    wrong
+                        .send_to(b"local family control", b_addr)
+                        .await
+                        .is_err()
+                );
                 a.flush_staged(&wrong, true, &cancellation).await;
                 assert!(matches!(dial.await, Err(Ssu2DialOutcome::Failed)));
                 let after = a.snapshot();
@@ -14758,12 +14816,29 @@ mod tests {
                 assert_eq!(after.fault_drops, before.fault_drops);
                 assert_eq!(b.snapshot().active_sessions, 0);
                 assert_eq!(after.active_sessions, 0);
-                assert!(a.manager().authenticated_links_for(b_keys.peer).unwrap().is_empty());
+                assert!(
+                    a.manager()
+                        .authenticated_links_for(b_keys.peer)
+                        .unwrap()
+                        .is_empty()
+                );
             }
             WriterCase::Short => {
-                let len = a.shared.state.lock().expect("state").staged_v4.front().unwrap().bytes.len();
+                let len = a
+                    .shared
+                    .state
+                    .lock()
+                    .expect("state")
+                    .staged_v4
+                    .front()
+                    .unwrap()
+                    .bytes
+                    .len();
                 assert!(!Ssu2RuntimeService::full_datagram_write(Ok(len - 1), len));
-                a.settle_confirmed_write(Some(&owner), Ssu2RuntimeService::full_datagram_write(Ok(len - 1), len));
+                a.settle_confirmed_write(
+                    Some(&owner),
+                    Ssu2RuntimeService::full_datagram_write(Ok(len - 1), len),
+                );
                 assert!(matches!(dial.await, Err(Ssu2DialOutcome::Failed)));
                 assert_eq!(a.snapshot().datagrams_sent, before.datagrams_sent);
                 assert_eq!(a.snapshot().active_sessions, 0);
@@ -14774,15 +14849,22 @@ mod tests {
                 let established = dial.await.expect("after actual writer acceptance");
                 let link = established.link.link_id();
                 assert_eq!(a.session_peer_links(b_keys.peer), vec![link]);
-                assert_eq!(a.snapshot().datagrams_sent - before.datagrams_sent, count as u64);
+                assert_eq!(
+                    a.snapshot().datagrams_sent - before.datagrams_sent,
+                    count as u64
+                );
                 assert_eq!(b.snapshot().active_sessions, 1);
                 assert_eq!(b.session_peer_links(a_keys.peer).len(), 1);
-                assert_eq!(a.manager().authenticated_links_for(b_keys.peer).unwrap()[0].link(), link);
+                assert_eq!(
+                    a.manager().authenticated_links_for(b_keys.peer).unwrap()[0].link(),
+                    link
+                );
             }
             WriterCase::Cancel => {
                 cancellation.cancel(CancellationReason::OperatorRequest);
                 assert!(matches!(dial.await, Err(Ssu2DialOutcome::Cancelled)));
-                a.flush_staged(&a_socket, true, &CancellationToken::new()).await;
+                a.flush_staged(&a_socket, true, &CancellationToken::new())
+                    .await;
                 assert_eq!(a.snapshot().datagrams_sent, before.datagrams_sent);
                 assert_eq!(a.snapshot().active_sessions, 0);
                 assert_eq!(b.snapshot().active_sessions, 0);
