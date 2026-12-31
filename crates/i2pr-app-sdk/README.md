@@ -36,6 +36,28 @@ publish, unpublish or close operation is cancelled after it starts, the
 session refuses further operations; drop it rather than retry an ambiguous
 host mutation. This is not a guarantee of host-side rollback.
 
+### Typed interruption
+
+The optional `tokio-adapter` also exposes `next_event_until`,
+`send_until`, `open_until`, `close_stream_until`, and local-service
+publish/unpublish variants. Supply a caller-owned future resolving to
+`StopReason::Deadline` or `StopReason::Cancelled`. The stop future is
+polled first and must arrange wakeups; these APIs do not create timers,
+threads or readiness drivers. For example, with an existing async timer
+driver, pass an async block that waits for the deadline and returns
+`StopReason::Deadline`.
+
+Match `OperationError::Stopped { reason, disposition }`:
+`NotStarted` means the requested operation did not start (previously
+staged output may remain); `Resumable` retains partial reads and output;
+`SendPending` means the new send was staged and must **not** be retried;
+`Terminal` requires dropping the session, since a host mutation may have
+begun. Ordinary protocol/I/O errors remain `OperationError::Session`.
+The stop is cooperative at poll boundaries, not an interrupt of blocking
+I/O or a guarantee of host receipt/rollback. Dropping the wrapper future
+without observing its outcome follows the same legacy cancellation rules
+above. Keep one session owner.
+
 All channel operations depend on the caller's async I/O implementation.
 A blocking pipe adapter can be driven sequentially without a runtime or
 worker thread, but a blocking poll cannot be interrupted by cancellation.

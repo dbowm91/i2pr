@@ -12,7 +12,7 @@ pub use i2pr_app_proto::datagram;
 #[cfg(feature = "tokio-adapter")]
 mod tokio_session {
     use std::collections::{BTreeSet, VecDeque};
-    use std::future::poll_fn;
+    use std::future::{Future, poll_fn};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use i2pr_app_proto::{
@@ -44,6 +44,52 @@ mod tokio_session {
         Refused,
         #[error("the host did not grant the required capability")]
         CapabilityDenied,
+    }
+
+    /// Why the caller's stop future completed.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum StopReason {
+        Deadline,
+        Cancelled,
+    }
+
+    /// The operation's state after an observed stop.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum StopDisposition {
+        /// No new operation was started.
+        NotStarted,
+        /// Reads can resume; any earlier staged output is retained.
+        Resumable,
+        /// This send was staged and may complete during the next operation.
+        SendPending,
+        /// A host mutation is ambiguous; drop the session.
+        Terminal,
+    }
+
+    #[derive(Debug, Error)]
+    pub enum OperationError {
+        #[error(transparent)]
+        Session(#[from] SdkError),
+        #[error("managed-app operation stopped: {reason:?} ({disposition:?})")]
+        Stopped {
+            reason: StopReason,
+            disposition: StopDisposition,
+        },
+    }
+
+    async fn until<T>(
+        operation: impl Future<Output = Result<T, SdkError>>,
+        stop: impl Future<Output = StopReason>,
+    ) -> Result<Result<T, SdkError>, StopReason> {
+        let mut operation = std::pin::pin!(operation);
+        let mut stop = std::pin::pin!(stop);
+        poll_fn(|cx| {
+            if let std::task::Poll::Ready(reason) = stop.as_mut().poll(cx) {
+                return std::task::Poll::Ready(Err(reason));
+            }
+            operation.as_mut().poll(cx).map(Ok)
+        })
+        .await
     }
 
     /// One decoded host event in channel order.
@@ -283,6 +329,124 @@ mod tokio_session {
             .map_err(|_| SdkError::Protocol)?;
             self.write_frame(frame).await?;
             Ok(())
+        }
+
+        /// A stop future is polled before channel work on every poll. Its
+        /// owner must provide wakeups for deadline/cancellation readiness.
+        /// Partial read and earlier output bytes are retained on stop.
+        pub async fn next_event_until(
+            &mut self,
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<AppEvent, OperationError> {
+            self.ensure_ready()?;
+            until(self.next_event(), stop)
+                .await
+                .map_err(|reason| OperationError::Stopped {
+                    reason,
+                    disposition: StopDisposition::Resumable,
+                })?
+                .map_err(Into::into)
+        }
+
+        /// Drains previous output before attempting a new send, so an observed
+        /// stop identifies whether this particular send was staged.
+        pub async fn send_until(
+            &mut self,
+            stream_id: u32,
+            bytes: &[u8],
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<(), OperationError> {
+            self.ensure_ready()?;
+            if bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
+                return Err(SdkError::FrameLimit.into());
+            }
+            if !self.streams.contains(&stream_id) {
+                return Err(SdkError::Closed.into());
+            }
+            let mut stop = std::pin::pin!(stop);
+            until(self.finish_pending_output(), stop.as_mut())
+                .await
+                .map_err(|reason| OperationError::Stopped {
+                    reason,
+                    disposition: StopDisposition::NotStarted,
+                })??;
+            match until(self.send(stream_id, bytes), stop.as_mut()).await {
+                Ok(result) => result.map_err(Into::into),
+                Err(reason) => Err(OperationError::Stopped {
+                    reason,
+                    disposition: if self.pending_write.is_some() || self.pending_flush {
+                        StopDisposition::SendPending
+                    } else {
+                        StopDisposition::NotStarted
+                    },
+                }),
+            }
+        }
+
+        /// Stops an open without replaying an ambiguous host mutation.
+        pub async fn open_until(
+            &mut self,
+            service: AppService,
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<u32, OperationError> {
+            self.ensure_ready()?;
+            let result = until(self.open(service), stop).await;
+            self.mutation_result(result)
+        }
+
+        /// Stops a publish without replaying an ambiguous host mutation.
+        pub async fn publish_local_service_until(
+            &mut self,
+            service_name: String,
+            preferred_port: Option<u16>,
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<(u32, u16), OperationError> {
+            self.ensure_ready()?;
+            let result = until(
+                self.publish_local_service(service_name, preferred_port),
+                stop,
+            )
+            .await;
+            self.mutation_result(result)
+        }
+
+        /// Stops an unpublish without replaying an ambiguous host mutation.
+        pub async fn unpublish_local_service_until(
+            &mut self,
+            service_id: u32,
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<(), OperationError> {
+            self.ensure_ready()?;
+            let result = until(self.unpublish_local_service(service_id), stop).await;
+            self.mutation_result(result)
+        }
+
+        /// Stops a close without replaying an ambiguous host mutation.
+        pub async fn close_stream_until(
+            &mut self,
+            stream_id: u32,
+            stop: impl Future<Output = StopReason>,
+        ) -> Result<(), OperationError> {
+            self.ensure_ready()?;
+            let result = until(self.close_stream(stream_id), stop).await;
+            self.mutation_result(result)
+        }
+
+        fn mutation_result<T>(
+            &self,
+            result: Result<Result<T, SdkError>, StopReason>,
+        ) -> Result<T, OperationError> {
+            match result {
+                Ok(result) => result.map_err(Into::into),
+                Err(reason) => Err(OperationError::Stopped {
+                    reason,
+                    disposition: if self.operation_in_progress {
+                        StopDisposition::Terminal
+                    } else {
+                        StopDisposition::NotStarted
+                    },
+                }),
+            }
         }
 
         /// Returns the oldest queued event, then reads one new wire frame.
@@ -875,6 +1039,99 @@ mod tokio_session {
             });
         }
 
+        fn stop_after_polls(
+            reason: StopReason,
+            mut remaining: usize,
+        ) -> impl Future<Output = StopReason> {
+            poll_fn(move |cx| {
+                if remaining != 0 {
+                    remaining -= 1;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                } else {
+                    Poll::Ready(reason)
+                }
+            })
+        }
+
+        #[test]
+        fn typed_stop_preserves_frames_and_closes_ambiguous_mutation() {
+            futures_executor::block_on(async {
+                let (reader, mut host) = tokio_app::io::duplex(4096);
+                let mut session = session(
+                    reader,
+                    PausingWriter {
+                        bytes: Vec::new(),
+                        stage: 0,
+                    },
+                );
+                assert!(matches!(
+                    session
+                        .send_until(1, b"never", std::future::ready(StopReason::Cancelled))
+                        .await,
+                    Err(OperationError::Stopped {
+                        reason: StopReason::Cancelled,
+                        disposition: StopDisposition::NotStarted,
+                    })
+                ));
+                assert!(session.writer.bytes.is_empty());
+                assert!(matches!(
+                    session
+                        .send_until(1, b"first", stop_after_polls(StopReason::Deadline, 2))
+                        .await,
+                    Err(OperationError::Stopped {
+                        reason: StopReason::Deadline,
+                        disposition: StopDisposition::SendPending,
+                    })
+                ));
+                assert_eq!(session.writer.bytes.len(), 5);
+                let encoded = data(1, b"response");
+                host.write_all(&encoded[..5]).await.unwrap();
+                assert!(matches!(
+                    session
+                        .next_event_until(stop_after_polls(StopReason::Cancelled, 1))
+                        .await,
+                    Err(OperationError::Stopped {
+                        reason: StopReason::Cancelled,
+                        disposition: StopDisposition::Resumable,
+                    })
+                ));
+                assert_eq!(session.writer.bytes, data(1, b"first"));
+                host.write_all(&encoded[5..]).await.unwrap();
+                assert!(matches!(
+                    session
+                        .next_event_until(std::future::pending())
+                        .await
+                        .unwrap(),
+                    AppEvent::Data(f) if f.payload == b"response"
+                ));
+                assert!(matches!(
+                    session
+                        .open_until(AppService::Sam, std::future::ready(StopReason::Deadline))
+                        .await,
+                    Err(OperationError::Stopped {
+                        reason: StopReason::Deadline,
+                        disposition: StopDisposition::NotStarted,
+                    })
+                ));
+                assert!(matches!(
+                    session
+                        .open_until(AppService::Sam, stop_after_polls(StopReason::Cancelled, 1))
+                        .await,
+                    Err(OperationError::Stopped {
+                        reason: StopReason::Cancelled,
+                        disposition: StopDisposition::Terminal,
+                    })
+                ));
+                let before = session.writer.bytes.len();
+                assert!(matches!(
+                    session.open(AppService::Sam).await,
+                    Err(SdkError::Closed)
+                ));
+                assert_eq!(session.writer.bytes.len(), before);
+            });
+        }
+
         #[test]
         fn queue_bounds_and_invalid_wire_are_terminal() {
             futures_executor::block_on(async {
@@ -920,7 +1177,7 @@ mod tokio_session {
 }
 
 #[cfg(feature = "tokio-adapter")]
-pub use tokio_session::{AppEvent, Error, Session};
+pub use tokio_session::{AppEvent, Error, OperationError, Session, StopDisposition, StopReason};
 
 #[cfg(all(test, feature = "tokio-adapter"))]
 mod tests {

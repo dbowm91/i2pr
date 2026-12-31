@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use i2pr_app_proto::{AppId, AppService, Capability, HostToAppMessage};
-use i2pr_app_sdk::{AppEvent, Error, Session};
+use i2pr_app_sdk::{AppEvent, Error, OperationError, Session, StopDisposition, StopReason};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, poll};
@@ -166,7 +166,10 @@ fn drive<T>(
         state.pending.set(None);
         match future.as_mut().poll(&mut cx) {
             Poll::Ready(value) => return Ok(Ok(value)),
-            Poll::Pending if state.pause() => return Ok(Err(Stop::Paused)),
+            Poll::Pending if state.pause() => match future.as_mut().poll(&mut cx) {
+                Poll::Ready(value) => return Ok(Ok(value)),
+                Poll::Pending => return Ok(Err(Stop::Paused)),
+            },
             Poll::Pending => {}
         }
         let direction = state.pending.get().ok_or("missing readiness direction")?;
@@ -183,6 +186,26 @@ fn drive<T>(
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+fn stop_on_pause(state: &State) -> impl Future<Output = StopReason> + '_ {
+    std::future::poll_fn(|_| {
+        if state.pause() {
+            Poll::Ready(StopReason::Cancelled)
+        } else {
+            Poll::Pending
+        }
+    })
+}
+
+fn stop_at(deadline: Instant) -> impl Future<Output = StopReason> {
+    std::future::poll_fn(move |_| {
+        if Instant::now() >= deadline {
+            Poll::Ready(StopReason::Deadline)
+        } else {
+            Poll::Pending
+        }
+    })
 }
 
 fn bounded<T>(
@@ -259,8 +282,15 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let before = state.waits.get();
     let mut expired = false;
     for _ in 0..4 {
-        match drive(&state, Duration::from_millis(60), session.next_event())? {
-            Err(Stop::Deadline) => {
+        match drive(
+            &state,
+            Duration::from_secs(5),
+            session.next_event_until(stop_at(Instant::now() + Duration::from_millis(60))),
+        )? {
+            Ok(Err(OperationError::Stopped {
+                reason: StopReason::Deadline,
+                disposition: StopDisposition::Resumable,
+            })) => {
                 expired = true;
                 break;
             }
@@ -277,8 +307,15 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let before = state.write_bytes.get();
     state.write_limit.set(Some(3));
     if !matches!(
-        drive(&state, Duration::from_secs(5), session.send(stream, hello))?,
-        Err(Stop::Paused)
+        drive(
+            &state,
+            Duration::from_secs(5),
+            session.send_until(stream, hello, stop_on_pause(&state)),
+        )?,
+        Ok(Err(OperationError::Stopped {
+            reason: StopReason::Cancelled,
+            disposition: StopDisposition::SendPending,
+        }))
     ) || state.write_bytes.get() - before != 3
     {
         return Err("partial write cancellation not observed".into());
@@ -289,8 +326,15 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let before = state.read_bytes.get();
     state.read_limit.set(Some(3));
     if !matches!(
-        drive(&state, Duration::from_secs(5), session.next_event())?,
-        Err(Stop::Paused)
+        drive(
+            &state,
+            Duration::from_secs(5),
+            session.next_event_until(stop_on_pause(&state)),
+        )?,
+        Ok(Err(OperationError::Stopped {
+            reason: StopReason::Cancelled,
+            disposition: StopDisposition::Resumable,
+        }))
     ) || state.read_bytes.get() - before != 3
     {
         return Err("partial read cancellation not observed".into());
@@ -336,9 +380,12 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
         drive(
             &state,
             Duration::from_secs(5),
-            session.open(AppService::Sam)
+            session.open_until(AppService::Sam, stop_on_pause(&state)),
         )?,
-        Err(Stop::Paused)
+        Ok(Err(OperationError::Stopped {
+            reason: StopReason::Cancelled,
+            disposition: StopDisposition::Terminal,
+        }))
     ) || state.write_bytes.get() - before != 3
     {
         return Err("partial correlated mutation not observed".into());

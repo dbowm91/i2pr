@@ -16,6 +16,10 @@ Active: [private SAM raw-stream ownership](implementation/managed-native-app-run
 
 Active: [inherited app-channel deadline and cancellation evidence](implementation/managed-native-app-runtime/660-inherited-channel-deadline.md). Scope: signed Secured fixture-only native readiness and cancellation/cleanup; no SDK API or sandbox changes.
 
+## Plan 663: typed SDK interruption
+
+Active: [typed SDK interruption](implementation/managed-native-app-runtime/663-sdk-typed-interruption.md). Scope: existing framed session stop-future API and signed Secured fixture extension, no runtime capability or wire changes.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
