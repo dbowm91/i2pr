@@ -17,7 +17,7 @@
 //! 4. the pool writes **no** peer profile: a local condition must never be
 //!    written into a peer's profile;
 //! 5. the pool's ceiling **refuses** a surplus candidate rather than
-//!    evicting a peer it already holds;
+//!    closing a transport session; tracking prunes only absent, non-dialling peers;
 //! 6. the pool's per-period dial budget is **bounded**, and a peer is
 //!    dialled once at a time;
 //! 7. the transport's keepalive carries **no** I2NP message: it is a
@@ -308,21 +308,46 @@ fn check_the_pool_writes_no_peer_profile(pool: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------------------
 // Rule 5: the pool's ceiling refuses a surplus candidate rather than
-// evicting a peer it already holds.
+// closing transport sessions; bounded tracking retains outstanding dials.
 // ---------------------------------------------------------------------------
 
 fn check_the_ceiling_refuses_rather_than_evicts(pool: &str) -> Result<(), String> {
     let code = code_view(pool);
     let owner = required_impl_body(&code, "impl PeerPoolOwner")?;
-    let body = required_item_body(&owner, "pub fn plan(")?;
-    if !body.contains("MAX_POOLED_PEERS") {
-        return Err("the pool's population must be bounded by its ceiling".to_owned());
+    let body = squeezed(&required_item_body(&owner, "pub fn plan(")?);
+    let selection = concat!(
+        "letselected=&admission.targets",
+        "[..admission.targets.len().min(MAX_POOLED_PEERS)];"
+    );
+    let retention = "self.peers.retain(|peer,state|state.dialing||selected.contains(peer));";
+    let surplus = concat!(
+        "ifindex>=MAX_POOLED_PEERS{",
+        "self.counters.ceiling_refused=self.counters.ceiling_refused.saturating_add(1);",
+        "continue;}"
+    );
+    let Some(selected_at) = body.find(selection) else {
+        return Err("tracked selection must be bounded by the ceiling".to_owned());
+    };
+    let Some(retained_at) = body.find(retention) else {
+        return Err("pruning must preserve selected peers and outstanding dials".to_owned());
+    };
+    let Some(refused_at) = body.find(surplus) else {
+        return Err("surplus candidates must be counted and skipped".to_owned());
+    };
+    if !(selected_at < retained_at && retained_at < refused_at)
+        || body.matches(".retain(").count() != 1
+        || body.contains(".remove(")
+        || body.contains(".clear(")
+        || body.contains(".drain(")
+        || body.contains(".split_off(")
+        || body.contains("self.peers=")
+    {
+        return Err("only bounded tracking state may be pruned before refusal".to_owned());
     }
-    if !body.contains("ceiling_refused") {
-        return Err("the ceiling's refusal must be counted under its own reason".to_owned());
-    }
-    if body.contains("remove(") || body.contains("retain(") {
-        return Err("the pool must refuse a surplus candidate, never evict a peer".to_owned());
+    if !body.contains("planned.len()>=MAX_DIALS_PER_PERIOD||outstanding>=MAX_POOLED_PEERS")
+        || !body.contains("outstanding+=1;")
+    {
+        return Err("outstanding dials must remain bounded across plans".to_owned());
     }
     Ok(())
 }
@@ -703,6 +728,39 @@ impl PeerPoolOwner {
         check_the_ceiling_refuses_rather_than_evicts(pool).is_err(),
         "a pool that evicts a peer must be reported"
     );
+}
+
+#[test]
+fn the_guard_rejects_invalid_bounded_tracking() {
+    let pool = source_of(POOL_MODULE);
+    for (original, replacement) in [
+        (
+            "state.dialing || selected.contains(peer)",
+            "selected.contains(peer)",
+        ),
+        ("state.dialing || selected.contains(peer)", "true"),
+        (
+            "admission.targets.len().min(MAX_POOLED_PEERS)",
+            "admission.targets.len()",
+        ),
+        ("index >= MAX_POOLED_PEERS", "index > MAX_POOLED_PEERS"),
+        (
+            "outstanding >= MAX_POOLED_PEERS",
+            "outstanding == usize::MAX",
+        ),
+        ("outstanding += 1;", "outstanding += 0;"),
+        (
+            "let mut planned = Vec::new();",
+            "self.peers.clear(); let mut planned = Vec::new();",
+        ),
+    ] {
+        let mutated = pool.replacen(original, replacement, 1);
+        assert_ne!(pool, mutated, "inverted probe must change source");
+        assert!(
+            check_the_ceiling_refuses_rather_than_evicts(&mutated).is_err(),
+            "guard must reject mutation of {original}"
+        );
+    }
 }
 
 #[test]
