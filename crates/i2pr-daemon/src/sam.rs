@@ -2680,7 +2680,8 @@ async fn handle_connection(
         };
         if matches!(
             origin,
-            SamConnectionOrigin::ManagedAppPrivate | SamConnectionOrigin::ManagedAppPrivateDatagrams
+            SamConnectionOrigin::ManagedAppPrivate
+                | SamConnectionOrigin::ManagedAppPrivateDatagrams
         ) {
             let raw_result = tokio::select! {
                 biased;

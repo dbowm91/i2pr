@@ -1474,7 +1474,10 @@ mod tests {
             serde_json::json!(["Sam"])
         };
         assert_eq!(outcome.detail("capabilities"), &expected);
-        assert_eq!(outcome.detail("sdk-minor"), &serde_json::json!(if v12 { 2 } else { 1 }));
+        assert_eq!(
+            outcome.detail("sdk-minor"),
+            &serde_json::json!(if v12 { 2 } else { 1 })
+        );
         assert_eq!(outcome.detail("sam-raw-wire")["pong"], true);
         assert_eq!(outcome.detail("sam-raw-wire")["closed"], 4);
     }
@@ -1504,7 +1507,8 @@ mod tests {
         let scratch = Scratch::new("persistent-catalog");
         let (root, app_ids) = prepare_persistent_catalog(&scratch.path, &fixture);
 
-        let (first, first_paths) = run_persistent_catalog(&root, &app_ids, &BTreeSet::new(), 4).await;
+        let (first, first_paths) =
+            run_persistent_catalog(&root, &app_ids, &BTreeSet::new(), 4).await;
         first.assert_succeeded("first persistent catalog start");
         assert!(
             first.recorded("sam-session"),
