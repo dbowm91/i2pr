@@ -8,6 +8,10 @@ the i2pr token in each closure record stays authoritative, `state` is the codegg
 Canonical direction remains in `GUARDRAILS.md`, `specs/CONFORMANCE.md`,
 `specs/support.toml`, and `docs/adr/`.
 
+## Plan 659: private SAM raw-stream ownership
+
+Active: [private SAM raw-stream ownership](implementation/managed-native-app-runtime/659-private-sam-raw-lifetime.md). Scope: managed-private raw-transition ownership and secured signed-app regression. No sandbox or capability changes; no network qualification.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

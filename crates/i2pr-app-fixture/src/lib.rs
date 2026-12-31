@@ -318,6 +318,8 @@ impl FixtureArgs {
             Scenario::I2cpHappyPath
         } else if app_id.ends_with(".sam")
             || app_id.ends_with(".samv10")
+            || app_id.ends_with(".samwire")
+            || app_id.ends_with(".samwirev12")
             || app_id.ends_with(".dg")
             || app_id.ends_with(".dgdenied")
         {

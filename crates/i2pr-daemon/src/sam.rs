@@ -2678,6 +2678,22 @@ async fn handle_connection(
                 None
             },
         };
+        if matches!(
+            origin,
+            SamConnectionOrigin::ManagedAppPrivate | SamConnectionOrigin::ManagedAppPrivateDatagrams
+        ) {
+            let raw_result = tokio::select! {
+                biased;
+                _ = service_cancellation.cancelled() => Ok(()),
+                _ = cancellation.cancelled() => Ok(()),
+                result = run_raw_stream(Arc::clone(&state), handoff, raw_cancellation) => result,
+            };
+            if let Err(error) = &raw_result {
+                warn!(?error, "raw stream driver ended with error");
+            }
+            state.finish_raw_stream(cleanup, raw_result.is_err());
+            return;
+        }
         // When the scope rejects the raw driver (live task
         // ceiling), unwind the just-allocated attachment through the
         // normal finish path instead of leaking it. The peer observes

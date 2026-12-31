@@ -206,6 +206,21 @@ mod tests {
     }
 
     fn signed_fixture_package(path: &Path, app_id: &AppId, application: &[u8]) -> String {
+        let capabilities: &[&str] =
+            if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") {
+                &["sam", "i2cp", "sam_datagram"]
+            } else {
+                &["sam", "i2cp"]
+            };
+        signed_fixture_package_with_capabilities(path, app_id, application, capabilities)
+    }
+
+    fn signed_fixture_package_with_capabilities(
+        path: &Path,
+        app_id: &AppId,
+        application: &[u8],
+        capabilities: &[&str],
+    ) -> String {
         let signing = SigningKey::from_bytes(&[73; 32]);
         let key = signing.verifying_key().to_bytes();
         let publisher = sha256_hex(&key);
@@ -217,9 +232,9 @@ mod tests {
             "name": "managed catalog fixture",
             "description": "",
             "host_protocol_min": {"major": 1, "minor": 0},
-            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { 2 } else { 1 }},
+            "host_protocol_max": {"major": 1, "minor": if app_id.as_str().ends_with(".samv10") { 0 } else if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") || app_id.as_str().ends_with(".samwirev12") { 2 } else { 1 }},
             "entrypoints": [{"target": i2pr_app_state::target_triple().unwrap(), "path": "bin/app"}],
-            "requested_capabilities": if app_id.as_str().ends_with(".dg") || app_id.as_str().ends_with(".dgdenied") { vec!["sam", "i2cp", "sam_datagram"] } else { vec!["sam", "i2cp"] },
+            "requested_capabilities": capabilities,
             "resources": [
                 {"name": "memory_bytes", "requested": 268435456},
                 {"name": "open_files", "requested": 32}
@@ -762,6 +777,7 @@ mod tests {
         root: &Path,
         app_ids: &[AppId],
         already_seen: &BTreeSet<PathBuf>,
+        expected_datagrams: usize,
     ) -> (Outcome, BTreeSet<PathBuf>) {
         let manager = sibling("i2pr-appd");
         let apphost = sibling(APPHOST);
@@ -811,9 +827,12 @@ mod tests {
         )
         .expect("daemon transport");
         let echo_counts = Arc::new(std::sync::Mutex::new([0; 2]));
-        let bridge = Arc::new(
-            AppManagerBridge::new(composition()).with_contained_datagram_echo(echo_counts.clone()),
-        );
+        let bridge = AppManagerBridge::new(composition());
+        let bridge = Arc::new(if expected_datagrams > 0 {
+            bridge.with_contained_datagram_echo(echo_counts.clone())
+        } else {
+            bridge
+        });
         let (ready_tx, ready_rx) = oneshot::channel();
         let driver = {
             let bridge = Arc::clone(&bridge);
@@ -865,10 +884,13 @@ mod tests {
         eprintln!("contained owner drain and injection={echo_counts:?}");
         outcome.assert_succeeded("persistent catalog datagram exchange");
         assert_eq!(
-            echo_counts[0], 4,
+            echo_counts[0], expected_datagrams,
             "two independent signed apps each exchange two contained datagrams"
         );
-        assert_eq!(echo_counts[1], 4, "all drained datagrams injected");
+        assert_eq!(
+            echo_counts[1], expected_datagrams,
+            "all drained datagrams injected"
+        );
         (outcome, transcript_paths)
     }
 
@@ -1384,6 +1406,79 @@ mod tests {
     /// The SAM session id both duplicate-id instances declare.
     const SHARED_SAM_SESSION_ID: &str = "5e6e1a2b-0000-4000-8000-000000000001";
 
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    #[tokio::test]
+    async fn signed_private_sam_raw_stream_survives_handoff() {
+        for v12 in [false, true] {
+            qualify_signed_private_sam_raw_stream(v12).await;
+        }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    async fn qualify_signed_private_sam_raw_stream(v12: bool) {
+        let fixture = sibling(FIXTURE_SECURED_APP);
+        let bytes = std::fs::read(fixture).expect("secured fixture binary");
+        let scratch = Scratch::new("private-sam-raw");
+        let root = scratch.path.join("managed-apps");
+        let store = AppStateStore::open(&root).expect("state store opens");
+        let app_id = AppId::parse(if v12 {
+            "catalog.private.samwirev12"
+        } else {
+            "catalog.private.samwire"
+        })
+        .expect("fixture identity");
+        let archive = scratch.path.join("fixture.i2prapp");
+        let (requested, grants): (&[&str], Vec<Capability>) = if v12 {
+            (
+                &["sam", "sam_datagram"],
+                vec![Capability::Sam, Capability::SamDatagram],
+            )
+        } else {
+            (&["sam"], vec![Capability::Sam])
+        };
+        let publisher =
+            signed_fixture_package_with_capabilities(&archive, &app_id, &bytes, requested);
+        let installed = store
+            .install_package(&archive)
+            .expect("signed fixture installs");
+        store
+            .mutate(|state| {
+                state.trusted_publishers.push(publisher.clone());
+                state.apps.push(AppPolicy {
+                    publisher_id: publisher.clone(),
+                    app_id: app_id.clone(),
+                    selected: Some(installed.identity.clone()),
+                    granted_capabilities: grants.clone(),
+                    launch_profile: Some(LaunchProfile::Secured),
+                    autostart: true,
+                    max_connections: 4,
+                    resource_ceilings: ResourceCeilings {
+                        memory_bytes: Some(256 * 1024 * 1024),
+                        open_files: Some(32),
+                    },
+                });
+                Ok(())
+            })
+            .expect("explicit signed SAM policy");
+        let (outcome, _) = run_persistent_catalog(&root, &[app_id], &BTreeSet::new(), 0).await;
+        outcome.assert_succeeded("secured SAM raw handoff");
+        let expected = if v12 {
+            serde_json::json!(["Sam", "SamDatagram"])
+        } else {
+            serde_json::json!(["Sam"])
+        };
+        assert_eq!(outcome.detail("capabilities"), &expected);
+        assert_eq!(outcome.detail("sdk-minor"), &serde_json::json!(if v12 { 2 } else { 1 }));
+        assert_eq!(outcome.detail("sam-raw-wire")["pong"], true);
+        assert_eq!(outcome.detail("sam-raw-wire")["closed"], 4);
+    }
+
     // -- production persistent catalog qualification ------------------------
 
     /// Plans 382–383: install signed packages into a fresh local store, persist
@@ -1409,7 +1504,7 @@ mod tests {
         let scratch = Scratch::new("persistent-catalog");
         let (root, app_ids) = prepare_persistent_catalog(&scratch.path, &fixture);
 
-        let (first, first_paths) = run_persistent_catalog(&root, &app_ids, &BTreeSet::new()).await;
+        let (first, first_paths) = run_persistent_catalog(&root, &app_ids, &BTreeSet::new(), 4).await;
         first.assert_succeeded("first persistent catalog start");
         assert!(
             first.recorded("sam-session"),
@@ -1442,7 +1537,7 @@ mod tests {
         assert_eq!(first_instances.len(), 6, "six apps autostart once");
         assert_sdk_minors(&first);
 
-        let (second, second_paths) = run_persistent_catalog(&root, &app_ids, &first_paths).await;
+        let (second, second_paths) = run_persistent_catalog(&root, &app_ids, &first_paths, 4).await;
         second.assert_succeeded("restarted persistent catalog");
         assert!(
             second.recorded("sam-session"),

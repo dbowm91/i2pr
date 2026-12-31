@@ -206,6 +206,8 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
             .map_err(|error| FixtureError::Transport(error.to_string()))?;
         let minor = if request.app_id.ends_with(".samv10") {
             0
+        } else if request.app_id.ends_with(".samwirev12") {
+            i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR
         } else {
             i2pr_app_proto::PROTOCOL_MINOR
         };
@@ -228,6 +230,27 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
             "capabilities",
             serde_json::json!(capabilities),
         )?;
+        if request.app_id.ends_with(".samwire") || request.app_id.ends_with(".samwirev12") {
+            let expected = if request.app_id.ends_with(".samwirev12") {
+                vec![Capability::Sam, Capability::SamDatagram]
+            } else {
+                vec![Capability::Sam]
+            };
+            if session.capabilities().collect::<Vec<_>>() != expected {
+                return Err(FixtureError::Transport(
+                    "unexpected private SAM grant".into(),
+                ));
+            }
+            private_sam_irc(&mut session)
+                .await
+                .map_err(|_| FixtureError::Transport("private SAM wire failed".into()))?;
+            transcript::note(
+                &request.transcript,
+                "sam-raw-wire",
+                serde_json::json!({"closed":4,"pong":true}),
+            )?;
+            return Ok(());
+        }
         let stream = session
             .open(i2pr_app_proto::AppService::Sam)
             .await
@@ -292,6 +315,181 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
         transcript::note(&request.transcript, "closed-sam", serde_json::json!({}))?;
         Ok(())
     })
+}
+
+type ProbeSession = i2pr_app_sdk::Session<BlockingStdin, BlockingStdout>;
+type ProbeError = Box<dyn std::error::Error>;
+
+#[derive(Default)]
+struct SamLines(std::collections::BTreeMap<u32, Vec<u8>>);
+
+impl SamLines {
+    async fn open(&mut self, session: &mut ProbeSession) -> Result<u32, ProbeError> {
+        if self.0.len() >= 4 {
+            return Err("SAM stream ceiling".into());
+        }
+        let stream = session.open(AppService::Sam).await?;
+        if self.0.insert(stream, Vec::new()).is_some() {
+            return Err("duplicate SAM handle".into());
+        }
+        session
+            .send(stream, b"HELLO VERSION MIN=3.3 MAX=3.3\n")
+            .await?;
+        let line = self.line(session, stream).await?;
+        if !line.starts_with("HELLO REPLY RESULT=OK") || !line.contains("VERSION=3.3") {
+            return Err("SAM greeting refused".into());
+        }
+        Ok(stream)
+    }
+
+    async fn line(
+        &mut self,
+        session: &mut ProbeSession,
+        stream: u32,
+    ) -> Result<String, ProbeError> {
+        for _ in 0..128 {
+            let pending = self.0.get_mut(&stream).ok_or("unknown SAM handle")?;
+            if let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
+                return Ok(String::from_utf8(pending.drain(..=end).collect())?);
+            }
+            match session.next_event().await? {
+                i2pr_app_sdk::AppEvent::Data(frame) => {
+                    let buffer = self
+                        .0
+                        .get_mut(&frame.stream_id)
+                        .ok_or("unexpected data handle")?;
+                    if buffer.len().saturating_add(frame.payload.len()) > 4096 {
+                        return Err("SAM read-ahead limit".into());
+                    }
+                    buffer.extend_from_slice(&frame.payload);
+                }
+                i2pr_app_sdk::AppEvent::Control(HostToAppMessage::StreamClosed { .. }) => {
+                    return Err("SAM stream closed before wire proof".into());
+                }
+                i2pr_app_sdk::AppEvent::Control(HostToAppMessage::StreamReset { .. }) => {
+                    return Err("SAM stream reset before wire proof".into());
+                }
+                i2pr_app_sdk::AppEvent::Control(_) => {}
+            }
+        }
+        Err("SAM event ceiling".into())
+    }
+}
+
+async fn private_sam_irc(session: &mut ProbeSession) -> Result<(), ProbeError> {
+    let mut lines = SamLines::default();
+    let peer = lines.open(session).await?;
+    session
+        .send(
+            peer,
+            b"SESSION CREATE STYLE=PRIMARY ID=irc-peer DESTINATION=TRANSIENT\n",
+        )
+        .await?;
+    if !lines
+        .line(session, peer)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
+        return Err("private peer primary refused".into());
+    }
+    session
+        .send(
+            peer,
+            b"SESSION ADD STYLE=STREAM ID=irc-listener FROM_PORT=6667\n",
+        )
+        .await?;
+    if !lines
+        .line(session, peer)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
+        return Err("private peer child refused".into());
+    }
+    session.send(peer, b"NAMING LOOKUP NAME=ME\n").await?;
+    let naming = lines.line(session, peer).await?;
+    if !naming.starts_with("NAMING REPLY RESULT=OK") {
+        return Err("private destination lookup refused".into());
+    }
+    let destination = naming
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("VALUE="))
+        .ok_or("private destination absent")?
+        .trim_matches('"');
+    if destination.is_empty()
+        || destination.len() > 2048
+        || !destination
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'~' | b'='))
+    {
+        return Err("invalid private destination".into());
+    }
+
+    let client = lines.open(session).await?;
+    session
+        .send(
+            client,
+            b"SESSION CREATE STYLE=PRIMARY ID=irc-client DESTINATION=TRANSIENT\n",
+        )
+        .await?;
+    if !lines
+        .line(session, client)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
+        return Err("private client primary refused".into());
+    }
+    session
+        .send(
+            client,
+            b"SESSION ADD STYLE=STREAM ID=irc-origin FROM_PORT=6668\n",
+        )
+        .await?;
+    if !lines
+        .line(session, client)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
+        return Err("private client child refused".into());
+    }
+    let accept = lines.open(session).await?;
+    session
+        .send(accept, b"STREAM ACCEPT ID=irc-listener\n")
+        .await?;
+    let connect = lines.open(session).await?;
+    let command = format!("STREAM CONNECT ID=irc-origin DESTINATION={destination} TO_PORT=6667\n");
+    session.send(connect, command.as_bytes()).await?;
+    let connected = lines.line(session, connect).await?;
+    if !connected.starts_with("STREAM STATUS RESULT=OK") {
+        return Err("private connect refused".into());
+    }
+    let accepted = lines.line(session, accept).await?;
+    if !accepted.starts_with("STREAM STATUS RESULT=OK") {
+        return Err("private accept refused".into());
+    }
+    let remote = lines.line(session, accept).await?;
+    if !remote.starts_with("DESTINATION=") {
+        return Err("private accept destination absent".into());
+    }
+    session
+        .send(connect, b"PING :private-irc-fixture\r\n")
+        .await?;
+    let line = lines.line(session, accept).await?;
+    if line.as_bytes() != b"PING :private-irc-fixture\r\n" {
+        return Err("private PING mismatch".into());
+    }
+    let expected = b":bouncer PONG bouncer :private-irc-fixture\r\n";
+    session.send(accept, expected).await?;
+    let pong = lines.line(session, connect).await?;
+    if pong.as_bytes() != expected {
+        return Err("private PONG mismatch".into());
+    }
+    if lines.0.values().any(|pending| !pending.is_empty()) {
+        return Err("unexpected trailing private data".into());
+    }
+    for stream in [connect, accept, client, peer] {
+        session.close_stream(stream).await?;
+    }
+    Ok(())
 }
 
 fn run_datagram_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
