@@ -373,6 +373,47 @@ impl From<ApphostLaunchError> for crate::LaunchFailure {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn ready_reply_leaves_coalesced_application_bytes_unread() {
+        let reply = ApphostReply::Ready {
+            instance_id: "1".to_owned(),
+            attestation: None,
+        };
+        let mut wire = i2pr_app_manager_proto::apphost::serde_json::to_vec(&reply).unwrap();
+        let greeting = [0x49, 0x32, 0x50, 0x52, 0, 1, 2, 0, 0];
+        wire.extend_from_slice(&greeting);
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        writer.write_all(&wire).await.unwrap();
+        writer.shutdown().await.unwrap();
+        assert!(matches!(
+            read_reply(&mut reader).await.unwrap(),
+            ApphostReply::Ready { .. }
+        ));
+        let mut actual = [0; 9];
+        reader.read_exact(&mut actual).await.unwrap();
+        assert_eq!(actual, greeting);
+    }
+
+    #[tokio::test]
+    async fn fragmented_ready_reply_waits_for_the_remaining_json() {
+        let reply = ApphostReply::Ready {
+            instance_id: "1".to_owned(),
+            attestation: None,
+        };
+        let wire = i2pr_app_manager_proto::apphost::serde_json::to_vec(&reply).unwrap();
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        writer.write_all(&wire[..1]).await.unwrap();
+        let mut read = Box::pin(read_reply(&mut reader));
+        tokio::select! {
+            biased;
+            result = &mut read => panic!("incomplete reply ended early: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        writer.write_all(&wire[1..]).await.unwrap();
+        writer.shutdown().await.unwrap();
+        assert!(matches!(read.await.unwrap(), ApphostReply::Ready { .. }));
+    }
+
     #[test]
     fn a_relative_apphost_path_is_refused() {
         let request = fixture_request();
