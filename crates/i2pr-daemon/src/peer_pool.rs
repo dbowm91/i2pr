@@ -431,7 +431,7 @@ impl PeerPoolOwner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_netdb::RouterInfoStoreConfig;
@@ -510,7 +510,7 @@ mod tests {
     }
 
     /// A store holding `count` eligible floodfills.
-    fn store_with(count: usize) -> RouterInfoStore {
+    pub(crate) fn store_with(count: usize) -> RouterInfoStore {
         let mut store =
             RouterInfoStore::with_config(RouterInfoStoreConfig::new(256, 16 * 1024 * 1024));
         for index in 0..count {
@@ -520,7 +520,7 @@ mod tests {
     }
 
     /// The router's own hash, excluded from the population.
-    fn local_hash() -> RouterHash {
+    pub(crate) fn local_hash() -> RouterHash {
         RouterHash::from_bytes([0x11; 32])
     }
 

@@ -78,6 +78,44 @@ fn publish_counters(
     }
 }
 
+enum PlannedDial {
+    Absent,
+    Stop,
+    Outcome(PeerPoolDialOutcome),
+}
+
+async fn drive_planned_dials<F>(
+    owner: &mut PeerPoolOwner,
+    planned: Vec<RouterHash>,
+    admission: &AtomicBool,
+    cancellation: &i2pr_runtime::CancellationToken,
+    mut dial: impl FnMut(RouterHash) -> F,
+    mut lookup: impl FnMut(RouterHash),
+) where
+    F: std::future::Future<Output = PlannedDial>,
+{
+    for peer in planned {
+        if cancellation.is_cancelled() || !admission.load(Ordering::Acquire) {
+            owner.record_dial_outcome(&peer, PeerPoolDialOutcome::Cancelled);
+            continue;
+        }
+        match dial(peer).await {
+            PlannedDial::Absent => owner.record_peer_absent(&peer),
+            PlannedDial::Stop => break,
+            PlannedDial::Outcome(outcome) => {
+                if outcome == PeerPoolDialOutcome::Established
+                    && admission.load(Ordering::Acquire)
+                    && !cancellation.is_cancelled()
+                {
+                    lookup(peer);
+                }
+                tracing::info!(outcome = ?outcome, "ssu2 peer pool dial outcome");
+                owner.record_dial_outcome(&peer, outcome);
+            }
+        }
+    }
+}
+
 /// Runs the pool's task until the cancellation arrives.
 ///
 /// The task's period is the pool's own cadence. Every outcome is counted
@@ -140,72 +178,72 @@ pub async fn run_peer_pool_task(
                     );
                     planned
                 };
-                for peer in planned {
-                    if cancellation.is_cancelled() {
-                        break;
-                    }
-                    let record = {
-                        let Ok(guard) = bootstrap.lock() else {
-                            break;
+                let handle = &handle;
+                let cancellation = &cancellation;
+                let admit_new_sessions = &admit_new_sessions;
+                drive_planned_dials(
+                    &mut owner,
+                    planned,
+                    admit_new_sessions,
+                    cancellation,
+                    |peer| async move {
+                        let record = {
+                            let Ok(guard) = bootstrap.lock() else {
+                                return PlannedDial::Stop;
+                            };
+                            guard.store().get(&peer).cloned()
                         };
-                        guard.store().get(&peer).cloned()
-                    };
-                    let Some(record) = record else {
-                        // The peer the selection named is no longer in the
-                        // store. It is refused under its own reason and
-                        // released, so it is retried on the next period.
-                        owner.record_peer_absent(&peer);
-                        continue;
-                    };
-                    let outcome = match crate::service_product::ensure_peer_session_for_record(
-                        &record,
-                        &handle,
-                        *peer.as_hash(),
-                        crate::service_product::DestinationDialPurpose::PeerPoolMaintenance,
-                        dial_timeout,
-                        qualification_profile,
-                        public_dial,
-                        &cancellation,
-                    )
-                    .await
-                    {
-                        Ok(()) => {
-                            // The session is up. Hand one RouterInfo lookup
-                            // to it on the first success when public dial
-                            // is authorized, before this arm returns.
-                            if public_dial {
-                                crate::router_i2np::hand_participant_lookup(
-                                    handle.delivery(),
-                                    bootstrap,
-                                    local_hash,
-                                    peer,
-                                    public_dial,
-                                    ntcp2_lookup_capacity,
-                                    ntcp2_enabled,
-                                );
-                            }
-                            PeerPoolDialOutcome::Established
+                        let Some(record) = record else {
+                            return PlannedDial::Absent;
+                        };
+                        if !admit_new_sessions.load(Ordering::Acquire)
+                            || cancellation.is_cancelled()
+                        {
+                            return PlannedDial::Outcome(PeerPoolDialOutcome::Cancelled);
                         }
-                        Err(error) => {
-                            if cancellation.is_cancelled() {
-                                PeerPoolDialOutcome::Cancelled
-                            } else if matches!(
-                                error,
-                                crate::service_product::ServiceProductError::ControlledProfile(_)
-                            ) {
-                                // The qualification profile refused the
-                                // target. The transport's own scope is the
-                                // authority on what may be dialled, and the
-                                // pool never widens it.
-                                PeerPoolDialOutcome::Refused
-                            } else {
-                                PeerPoolDialOutcome::Failed
+                        let outcome = match crate::service_product::ensure_peer_session_for_record(
+                            &record,
+                            handle,
+                            *peer.as_hash(),
+                            crate::service_product::DestinationDialPurpose::PeerPoolMaintenance,
+                            dial_timeout,
+                            qualification_profile,
+                            public_dial,
+                            cancellation,
+                        )
+                        .await
+                        {
+                            Ok(()) => PeerPoolDialOutcome::Established,
+                            Err(error) => {
+                                if cancellation.is_cancelled() {
+                                    PeerPoolDialOutcome::Cancelled
+                                } else if matches!(
+                                    error,
+                                    crate::service_product::ServiceProductError::ControlledProfile(_)
+                                ) {
+                                    PeerPoolDialOutcome::Refused
+                                } else {
+                                    PeerPoolDialOutcome::Failed
+                                }
                             }
+                        };
+                        PlannedDial::Outcome(outcome)
+                    },
+                    |peer| {
+                        if public_dial {
+                            crate::router_i2np::hand_participant_lookup(
+                                handle.delivery(),
+                                bootstrap,
+                                local_hash,
+                                peer,
+                                public_dial,
+                                ntcp2_lookup_capacity,
+                                ntcp2_enabled,
+                            );
                         }
-                    };
-                    tracing::info!(outcome = ?outcome, "ssu2 peer pool dial outcome");
-                    owner.record_dial_outcome(&peer, outcome);
-                }
+                    },
+                )
+                .await;
                 publish_counters(&owner, &counters_cell);
             }
         }
@@ -270,4 +308,79 @@ pub(crate) fn spawn_ssu2_peer_pool(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::peer_pool::tests::{local_hash, store_with};
+    use crate::service_lifecycle::ServiceLifecycleController;
+    use std::cell::RefCell;
+
+    #[tokio::test]
+    async fn grace_during_first_dial_releases_remaining_plan_without_lookup() {
+        let lifecycle = ServiceLifecycleController::new();
+        let gate = lifecycle.admit_new_sessions_flag();
+        let cancellation = i2pr_runtime::CancellationToken::new();
+        let mut owner = PeerPoolOwner::new(true);
+        let planned = owner.plan(&store_with(4), &local_hash(), &[]);
+        assert_eq!(planned.len(), 2);
+        let dialled = RefCell::new(Vec::new());
+        let looked_up = RefCell::new(Vec::new());
+        drive_planned_dials(
+            &mut owner,
+            planned.clone(),
+            &gate,
+            &cancellation,
+            |peer| {
+                dialled.borrow_mut().push(peer);
+                let lifecycle = &lifecycle;
+                async move {
+                    tokio::task::yield_now().await;
+                    lifecycle.request_graceful();
+                    PlannedDial::Outcome(PeerPoolDialOutcome::Established)
+                }
+            },
+            |peer| looked_up.borrow_mut().push(peer),
+        )
+        .await;
+        assert_eq!(*dialled.borrow(), vec![planned[0]]);
+        assert!(looked_up.borrow().is_empty());
+        assert_eq!(owner.counters().dials_started, 2);
+        assert_eq!(owner.counters().dials_established, 1);
+        assert_eq!(owner.counters().dials_cancelled, 1);
+        assert_eq!(owner.counters().peers_admitted, 1);
+        assert!(owner.peer_state(&planned[0]).unwrap().had_session);
+        assert!(!owner.peer_state(&planned[0]).unwrap().dialing);
+        assert!(!owner.peer_state(&planned[1]).unwrap().dialing);
+        assert!(!owner.peer_state(&planned[1]).unwrap().admitted);
+    }
+
+    #[tokio::test]
+    async fn open_admission_drives_both_planned_dials_and_lookups() {
+        let gate = AtomicBool::new(true);
+        let cancellation = i2pr_runtime::CancellationToken::new();
+        let mut owner = PeerPoolOwner::new(true);
+        let planned = owner.plan(&store_with(4), &local_hash(), &[]);
+        assert_eq!(planned.len(), 2);
+        let dialled = RefCell::new(Vec::new());
+        let looked_up = RefCell::new(Vec::new());
+        drive_planned_dials(
+            &mut owner,
+            planned.clone(),
+            &gate,
+            &cancellation,
+            |peer| {
+                dialled.borrow_mut().push(peer);
+                std::future::ready(PlannedDial::Outcome(PeerPoolDialOutcome::Established))
+            },
+            |peer| looked_up.borrow_mut().push(peer),
+        )
+        .await;
+        assert_eq!(*dialled.borrow(), planned);
+        assert_eq!(*looked_up.borrow(), planned);
+        assert_eq!(owner.counters().dials_established, 2);
+        assert_eq!(owner.counters().dials_cancelled, 0);
+        assert_eq!(owner.counters().peers_admitted, 2);
+    }
 }

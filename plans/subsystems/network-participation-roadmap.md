@@ -1261,6 +1261,8 @@ Filenames keep global i2pr numbers.
 | 643 | active | `in-progress-central-pump-fair-ingress` | `plans/implementation/network-participation/643-central-pump-fair-ingress.md` | Pending exact local/CI result | Bound central-pump scheduling turns with two ready transports and due maintenance, preserving existing owner and authority; no public claim. |
 | 646 | active | `in-progress-transport-eligible-peer-pool-fallback` | `plans/implementation/network-participation/646-transport-eligible-peer-pool-fallback.md` | `plans/diagnostics/2026-12-29-plan646-transport-eligible-fallback-status.md` (operator-selected successor; controlled tests passed, ordinary CI and inherited dependency-posture gate pending) |
 | 647 | active | `in-progress-trial-retained-garlic-queue-progress` | `plans/implementation/network-participation/647-trial-retained-garlic-queue-progress.md` | Pending exact ordinary CI | Local queue retention correction; no public trial measurement or capability promotion. |
+| 662 | active | `in-progress-peer-pool-graceful-admission` | `plans/implementation/network-participation/662-peer-pool-graceful-admission.md` | Pending exact ordinary CI | Stop not-yet-started planned dials and suppress new lookup handoff after admission closes; preserve in-flight result and counters. |
+
 ### Predecessor and dependency plans owned elsewhere
 
 These are **not** owned by this roadmap; they are the hard dependencies its
