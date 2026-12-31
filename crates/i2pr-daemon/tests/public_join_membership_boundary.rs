@@ -140,7 +140,9 @@ fn check_the_established_arm_hands_the_lookup(task: &str) -> Option<String> {
         "&&admission.load(Ordering::Acquire)&&!cancellation.is_cancelled()"
     );
     let Some(gated) = function_body(&established, condition) else {
-        return Some("the established arm must require open admission and no cancellation".to_owned());
+        return Some(
+            "the established arm must require open admission and no cancellation".to_owned(),
+        );
     };
     let prefix = format!("{{{condition}{{");
     if !established.starts_with(prefix.as_str())
