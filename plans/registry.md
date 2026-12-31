@@ -12,6 +12,10 @@ Canonical direction remains in `GUARDRAILS.md`, `specs/CONFORMANCE.md`,
 
 Active: [private SAM raw-stream ownership](implementation/managed-native-app-runtime/659-private-sam-raw-lifetime.md). Scope: managed-private raw-transition ownership and secured signed-app regression. No sandbox or capability changes; no network qualification.
 
+## Plan 660: inherited app-channel deadline evidence
+
+Active: [inherited app-channel deadline and cancellation evidence](implementation/managed-native-app-runtime/660-inherited-channel-deadline.md). Scope: signed Secured fixture-only native readiness and cancellation/cleanup; no SDK API or sandbox changes.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
