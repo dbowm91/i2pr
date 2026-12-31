@@ -1261,6 +1261,8 @@ Filenames keep global i2pr numbers.
 | 643 | active | `in-progress-central-pump-fair-ingress` | `plans/implementation/network-participation/643-central-pump-fair-ingress.md` | Pending exact local/CI result | Bound central-pump scheduling turns with two ready transports and due maintenance, preserving existing owner and authority; no public claim. |
 | 646 | active | `in-progress-transport-eligible-peer-pool-fallback` | `plans/implementation/network-participation/646-transport-eligible-peer-pool-fallback.md` | `plans/diagnostics/2026-12-29-plan646-transport-eligible-fallback-status.md` (operator-selected successor; controlled tests passed, ordinary CI and inherited dependency-posture gate pending) |
 | 647 | active | `in-progress-trial-retained-garlic-queue-progress` | `plans/implementation/network-participation/647-trial-retained-garlic-queue-progress.md` | Pending exact ordinary CI | Local queue retention correction; no public trial measurement or capability promotion. |
+| 662 | active | `in-progress-peer-pool-graceful-admission` | `plans/implementation/network-participation/662-peer-pool-graceful-admission.md` | Pending exact ordinary CI | Stop not-yet-started planned dials and suppress new lookup handoff after admission closes; preserve in-flight result and counters. |
+
 ### Predecessor and dependency plans owned elsewhere
 
 These are **not** owned by this roadmap; they are the hard dependencies its
@@ -1504,3 +1506,5 @@ that family's selection state, not an `i2pr` defect and not a pass. Plan 493
 binds to it; the model is
 `docs/operations/ssu2-private-lan-qualification.md` and it is bound from
 `specs/CONFORMANCE.md`. Plan 513 is **registered** (`registered-live-netdb-discovery-spine`): it discharges Plan 497's **M2** and **limitation 1** -- the shared routing-table consumer has no production reader, and the table is populated in a live daemon while no live lookup consults it. The router runs **only** a `LeaseSet2` lookup today; the exploratory and RouterInfo kinds have no production caller. The plan lands the RouterInfo-kind resolution first, because the exploration's answers are peer *hashes* and a peer the router cannot resolve is only a name, and then the exploratory lookup, with Plan 102's exploratory-tunnel authority honoured.
+
+Plan 664 registers bounded peer-pool tracking and explicit admission-history saturation. The existing transport-qualified selector, per-period budget and transport ownership remain unchanged; native signed local fixture evidence is required.

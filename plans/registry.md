@@ -20,6 +20,10 @@ Active: [inherited app-channel deadline and cancellation evidence](implementatio
 
 Active: [typed SDK interruption](implementation/managed-native-app-runtime/663-sdk-typed-interruption.md). Scope: existing framed session stop-future API and signed Secured fixture extension, no runtime capability or wire changes.
 
+## Plan 664: bounded peer-pool tracking
+
+Active: [bounded peer identity accounting](implementation/network-participation/664-bounded-peer-pool-history.md). Scope: bounded selection and outstanding dial state, explicit lifetime admission history saturation; no transport ownership or live qualification change.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
@@ -408,6 +412,7 @@ ADR 0049. Plan 583 passed: a public peer that also publishes SSU2 was handed the
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
 | **646** | **active: prefer transport-admitted floodfills** | [transport-eligible fallback](implementation/network-participation/646-transport-eligible-peer-pool-fallback.md) | Explicit operator selection supersedes Plan 570's pre-admission fallback rule only; bounded signed local candidate tests passed; [646-status](diagnostics/2026-12-29-plan646-transport-eligible-fallback-status.md); inherited manifest/lock gate separate, ordinary CI pending; no live claim |
+| **662** | **active: stop peer-pool admission during a planned batch** | [graceful pool admission](implementation/network-participation/662-peer-pool-graceful-admission.md) | Corrective; preserves existing session and dial counters and Plan 646 selection. Local deterministic sequence and ordinary CI pending. No public qualification. |
 
 ## Hybrid PQ interop — registered 2026-12-12
 

@@ -43,7 +43,7 @@
 //! nowhere else. A local condition must never be written into a peer's
 //! profile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use i2pr_netdb::{LookupPolicy, RouterHash, RouterInfoStore, select_version_gated_floodfills};
 
@@ -74,6 +74,10 @@ pub const POOL_PERIOD_MS: u64 = 30_000;
 /// population that is entirely unreachable cannot turn the pool into a
 /// handshake storm.
 pub const MAX_DIALS_PER_PERIOD: usize = 2;
+
+/// Maximum retained lifetime admission identities (128 KiB of raw hashes).
+/// The count freezes as a lower bound on the first new admission beyond it.
+pub const MAX_ADMITTED_HISTORY: usize = 4096;
 
 /// The pool's selection policy.
 ///
@@ -107,7 +111,7 @@ pub enum PeerPoolDialOutcome {
 /// One peer's state inside the pool.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PeerPoolPeerState {
-    /// The number of dial attempts made for this peer.
+    /// The number of dial attempts made during this peer's tracked tenure.
     pub attempts: u32,
     /// Whether a dial is in flight for this peer.
     pub dialing: bool,
@@ -115,12 +119,8 @@ pub struct PeerPoolPeerState {
     pub had_session: bool,
     /// Whether a failed dial is waiting until other candidates are offered.
     pub deferred: bool,
-    /// Whether the peer was admitted to the pool's population.
-    ///
-    /// A peer is admitted when the pool holds a session with it, whether
-    /// the pool dialled it or found the session already there. The
-    /// admission is counted **once** per peer, so a peer whose session
-    /// lapses and is re-established is still one admitted peer.
+    /// Whether this peer was admitted during its tracked tenure or is
+    /// known in the bounded lifetime admission history.
     pub admitted: bool,
 }
 
@@ -142,12 +142,14 @@ pub struct PeerPoolCounters {
     ///
     /// A peer is admitted when the pool holds a session with it, whether
     /// the pool dialled it or found the session already there. A peer is
-    /// counted **once**, however many times its session lapses and is
-    /// re-established.
+    /// counted once until the bounded history saturates. Subsequently this
+    /// value is a frozen lower bound, never an estimate or episode count.
     pub peers_admitted: u64,
+    /// True after an untracked distinct admission exceeds the history cap.
+    pub admission_history_saturated: bool,
     /// The number of peers that already held a session.
     pub sessions_reused: u64,
-    /// The number of peers whose session lapsed and were planned again.
+    /// The number of tracked peers whose session lapsed and were planned again.
     pub sessions_lapsed: u64,
     /// The number of peers refused because a dial was already in flight.
     pub dial_in_flight: u64,
@@ -184,6 +186,10 @@ impl PeerPoolCounters {
         counts.insert("candidates-refused", self.candidates_refused);
         counts.insert("ceiling-refused", self.ceiling_refused);
         counts.insert("peers-admitted", self.peers_admitted);
+        counts.insert(
+            "admission-history-saturated",
+            u64::from(self.admission_history_saturated),
+        );
         counts.insert("sessions-reused", self.sessions_reused);
         counts.insert("sessions-lapsed", self.sessions_lapsed);
         counts.insert("dial-in-flight", self.dial_in_flight);
@@ -207,8 +213,9 @@ impl PeerPoolCounters {
 pub struct PeerPoolOwner {
     enabled: bool,
     policy: LookupPolicy,
-    /// The per-peer state, keyed by the peer's router hash.
+    /// Current selected population plus outstanding dial ownership.
     peers: BTreeMap<RouterHash, PeerPoolPeerState>,
+    admitted_history: BTreeSet<RouterHash>,
     counters: PeerPoolCounters,
 }
 
@@ -222,6 +229,7 @@ impl PeerPoolOwner {
             enabled,
             policy: pool_policy(),
             peers: BTreeMap::new(),
+            admitted_history: BTreeSet::new(),
             counters: PeerPoolCounters::default(),
         }
     }
@@ -236,12 +244,13 @@ impl PeerPoolOwner {
         &self.counters
     }
 
-    /// Returns the peers the pool is holding, in router-hash order.
+    /// Returns tracked peers in router-hash order, not transport sessions.
+    /// A peer leaving the selection retains state only for an outstanding dial.
     pub fn peers(&self) -> Vec<RouterHash> {
         self.peers.keys().copied().collect()
     }
 
-    /// Returns one peer's state, if the pool knows it.
+    /// Returns current tracked state, not lifetime history.
     pub fn peer_state(&self, peer: &RouterHash) -> Option<PeerPoolPeerState> {
         self.peers.get(peer).copied()
     }
@@ -253,7 +262,8 @@ impl PeerPoolOwner {
     /// dialled again; a peer whose session lapsed is planned again.
     ///
     /// The returned peers are the ones to dial, in the selection's own
-    /// order, and never more than [`MAX_DIALS_PER_PERIOD`] of them. A peer
+    /// order, and never more than [`MAX_DIALS_PER_PERIOD`] of them. Across
+    /// overlapping calls, at most [`MAX_POOLED_PEERS`] dials remain outstanding. A peer
     /// that is planned is marked as dialling, so a second plan in the same
     /// period never starts a second dial for it.
     pub fn plan(
@@ -307,11 +317,14 @@ impl PeerPoolOwner {
             .counters
             .candidates_refused
             .saturating_add(u64::from(selection.refusals().total()));
+        let selected = &admission.targets[..admission.targets.len().min(MAX_POOLED_PEERS)];
+        self.peers
+            .retain(|peer, state| state.dialing || selected.contains(peer));
+        let mut outstanding = self.peers.values().filter(|state| state.dialing).count();
         let mut planned = Vec::new();
         for (index, peer) in admission.targets.iter().enumerate() {
             if index >= MAX_POOLED_PEERS {
-                // The pool's ceiling **refuses** the candidate; it never
-                // evicts a peer it already holds.
+                // Refuse surplus candidates without closing transport sessions.
                 self.counters.ceiling_refused = self.counters.ceiling_refused.saturating_add(1);
                 continue;
             }
@@ -323,15 +336,18 @@ impl PeerPoolOwner {
                 self.counters.dials_deferred = self.counters.dials_deferred.saturating_add(1);
                 continue;
             }
-            let state = self.peers.entry(*peer).or_default();
+            let admitted = self.admitted_history.contains(peer);
+            let state = self.peers.entry(*peer).or_insert(PeerPoolPeerState {
+                admitted,
+                ..PeerPoolPeerState::default()
+            });
             if holds_session {
                 self.counters.sessions_reused = self.counters.sessions_reused.saturating_add(1);
                 if !state.admitted {
-                    self.counters.peers_admitted = self.counters.peers_admitted.saturating_add(1);
+                    account_admission(&mut self.admitted_history, &mut self.counters, *peer);
                     state.admitted = true;
                 }
                 state.had_session = true;
-                state.dialing = false;
                 continue;
             }
             if state.had_session {
@@ -343,12 +359,13 @@ impl PeerPoolOwner {
                 self.counters.dial_in_flight = self.counters.dial_in_flight.saturating_add(1);
                 continue;
             }
-            if planned.len() >= MAX_DIALS_PER_PERIOD {
+            if planned.len() >= MAX_DIALS_PER_PERIOD || outstanding >= MAX_POOLED_PEERS {
                 self.counters.budget_refused = self.counters.budget_refused.saturating_add(1);
                 continue;
             }
             state.deferred = false;
             state.dialing = true;
+            outstanding += 1;
             state.attempts = state.attempts.saturating_add(1);
             self.counters.dials_started = self.counters.dials_started.saturating_add(1);
             planned.push(*peer);
@@ -389,6 +406,9 @@ impl PeerPoolOwner {
         let Some(state) = self.peers.get_mut(peer) else {
             return;
         };
+        if !state.dialing {
+            return;
+        }
         state.dialing = false;
         match outcome {
             PeerPoolDialOutcome::Established => {
@@ -398,7 +418,7 @@ impl PeerPoolOwner {
                 // already there.
                 state.deferred = false;
                 if !state.admitted {
-                    self.counters.peers_admitted = self.counters.peers_admitted.saturating_add(1);
+                    account_admission(&mut self.admitted_history, &mut self.counters, *peer);
                     state.admitted = true;
                 }
                 state.had_session = true;
@@ -430,8 +450,24 @@ impl PeerPoolOwner {
     }
 }
 
+fn account_admission(
+    history: &mut BTreeSet<RouterHash>,
+    counters: &mut PeerPoolCounters,
+    peer: RouterHash,
+) {
+    if history.contains(&peer) {
+        return;
+    }
+    if history.len() == MAX_ADMITTED_HISTORY {
+        counters.admission_history_saturated = true;
+    } else {
+        history.insert(peer);
+        counters.peers_admitted += 1;
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use i2pr_crypto::RouterIdentityBundle;
     use i2pr_netdb::RouterInfoStoreConfig;
@@ -510,7 +546,7 @@ mod tests {
     }
 
     /// A store holding `count` eligible floodfills.
-    fn store_with(count: usize) -> RouterInfoStore {
+    pub(crate) fn store_with(count: usize) -> RouterInfoStore {
         let mut store =
             RouterInfoStore::with_config(RouterInfoStoreConfig::new(256, 16 * 1024 * 1024));
         for index in 0..count {
@@ -520,8 +556,110 @@ mod tests {
     }
 
     /// The router's own hash, excluded from the population.
-    fn local_hash() -> RouterHash {
+    pub(crate) fn local_hash() -> RouterHash {
         RouterHash::from_bytes([0x11; 32])
+    }
+
+    #[test]
+    fn changing_selection_tracks_only_current_peers_and_outstanding_dials() {
+        let mut owner = PeerPoolOwner::new(true);
+        let first = store_with(MAX_POOLED_PEERS);
+        let planned = owner.plan(&first, &local_hash(), &[]);
+        let returning = planned[0];
+        owner.record_dial_outcome(&returning, PeerPoolDialOutcome::Established);
+        let pending = planned[1];
+        for wave in 0..4 {
+            let mut store = RouterInfoStore::default();
+            for n in 0..MAX_POOLED_PEERS {
+                store.insert(floodfill(
+                    100_000 + (wave * MAX_POOLED_PEERS + n) as u64,
+                    Some(FLOOR_VERSION),
+                ));
+            }
+            let next = owner.plan(&store, &local_hash(), &[*returning.as_hash()]);
+            assert_eq!(next.len(), MAX_DIALS_PER_PERIOD);
+            assert_eq!(owner.peers().len(), MAX_POOLED_PEERS + 1);
+            assert!(owner.peer_state(&returning).is_none());
+            assert!(owner.peer_state(&pending).expect("pending dial").dialing);
+            for peer in next {
+                owner.record_dial_outcome(&peer, PeerPoolDialOutcome::Refused);
+            }
+        }
+        owner.record_dial_outcome(&pending, PeerPoolDialOutcome::Established);
+        assert_eq!(owner.counters().peers_admitted, 2);
+        owner.plan(
+            &first,
+            &local_hash(),
+            &[*returning.as_hash(), *pending.as_hash()],
+        );
+        assert_eq!(owner.counters().peers_admitted, 2);
+        assert_eq!(owner.peers().len(), MAX_POOLED_PEERS);
+        assert_eq!(owner.counters().dials_established, 2);
+        assert_eq!(owner.counters().dials_refused, 8);
+        assert!(!owner.counters().admission_history_saturated);
+    }
+
+    #[test]
+    fn outstanding_dials_remain_bounded_across_overlapping_plans() {
+        let mut owner = PeerPoolOwner::new(true);
+        let mut outstanding = Vec::new();
+        for wave in 0..MAX_POOLED_PEERS {
+            let mut store = RouterInfoStore::default();
+            for n in 0..MAX_POOLED_PEERS {
+                store.insert(floodfill(
+                    200_000 + (wave * MAX_POOLED_PEERS + n) as u64,
+                    Some(FLOOR_VERSION),
+                ));
+            }
+            outstanding.extend(owner.plan(&store, &local_hash(), &[]));
+            assert!(owner.peers().len() <= 2 * MAX_POOLED_PEERS);
+        }
+        assert_eq!(outstanding.len(), MAX_POOLED_PEERS);
+        for peer in outstanding {
+            assert!(owner.peer_state(&peer).expect("owned dial").dialing);
+            owner.record_dial_outcome(&peer, PeerPoolDialOutcome::Cancelled);
+        }
+        owner.plan(&RouterInfoStore::default(), &local_hash(), &[]);
+        assert!(owner.peers().is_empty());
+        assert_eq!(owner.counters().dials_cancelled, MAX_POOLED_PEERS as u64);
+    }
+
+    #[test]
+    fn admission_history_is_exact_until_the_first_untracked_admission() {
+        let mut owner = PeerPoolOwner::new(true);
+        for n in 0..MAX_ADMITTED_HISTORY {
+            let mut hash = [0u8; 32];
+            hash[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            account_admission(
+                &mut owner.admitted_history,
+                &mut owner.counters,
+                RouterHash::from_bytes(hash),
+            );
+        }
+        assert!(!owner.counters().admission_history_saturated);
+        account_admission(
+            &mut owner.admitted_history,
+            &mut owner.counters,
+            RouterHash::from_bytes([0; 32]),
+        );
+        assert!(!owner.counters().admission_history_saturated);
+
+        let record = floodfill(500_000, Some(FLOOR_VERSION));
+        let peer = record.key();
+        let mut store = RouterInfoStore::default();
+        store.insert(record);
+        assert_eq!(owner.plan(&store, &local_hash(), &[]), vec![peer]);
+        owner.record_dial_outcome(&peer, PeerPoolDialOutcome::Established);
+        assert!(owner.counters().admission_history_saturated);
+        assert_eq!(owner.counters().peers_admitted, MAX_ADMITTED_HISTORY as u64);
+        owner.plan(&RouterInfoStore::default(), &local_hash(), &[]);
+        owner.plan(&store, &local_hash(), &[*peer.as_hash()]);
+        assert_eq!(owner.counters().peers_admitted, MAX_ADMITTED_HISTORY as u64);
+        assert_eq!(owner.admitted_history.len(), MAX_ADMITTED_HISTORY);
+        assert_eq!(
+            owner.counters().counts_by_reason()["admission-history-saturated"],
+            1
+        );
     }
 
     #[test]
@@ -1111,6 +1249,7 @@ mod tests {
             "candidates-refused",
             "ceiling-refused",
             "peers-admitted",
+            "admission-history-saturated",
             "sessions-reused",
             "sessions-lapsed",
             "dial-in-flight",
