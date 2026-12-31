@@ -6082,7 +6082,7 @@ impl Ssu2RuntimeService {
                 local_conn_id,
                 remote_conn_id,
                 packet_number,
-                timestamp: now_secs.min(u64::from(u32::MAX)) as u32,
+                timestamp: crate::wire_time::now_wire_timestamp(),
             };
             let (machine, actions) =
                 match Initiator::begin(config, secrets, token, padding.to_vec(), now_ms) {
@@ -7804,7 +7804,7 @@ impl Ssu2RuntimeService {
             self.fail_outbound_locked(state, key, None);
             return true;
         }
-        let now32 = now_secs.min(u64::from(u32::MAX)) as u32;
+        let now32 = crate::wire_time::now_wire_timestamp();
         let answer = (|| {
             let mut padding = [0_u8; 8];
             fill_random(&mut padding).ok()?;
@@ -8026,7 +8026,7 @@ impl Ssu2RuntimeService {
             return;
         }
         let config = self.responder_config();
-        let now32 = now_secs.min(u64::from(u32::MAX)) as u32;
+        let now32 = crate::wire_time::now_wire_timestamp();
         let Ok(local_conn_id) = random_u32_nonzero().map(u64::from) else {
             self.shared
                 .counters
@@ -8187,7 +8187,7 @@ impl Ssu2RuntimeService {
                 local_conn_id: key,
                 ephemeral_secret: ephemeral_secret().ok()?,
                 packet_number: random_u32_nonzero().ok()?,
-                timestamp: now_secs.min(u64::from(u32::MAX)) as u32,
+                timestamp: crate::wire_time::now_wire_timestamp(),
                 padding: padding.to_vec(),
             })
         })();
@@ -8303,7 +8303,7 @@ impl Ssu2RuntimeService {
             return;
         }
         let config = self.responder_config();
-        let now32 = now_secs.min(u64::from(u32::MAX)) as u32;
+        let now32 = crate::wire_time::now_wire_timestamp();
         let params = (|| {
             let mut padding = [0_u8; 8];
             let mut retry_bytes = [0_u8; 8];
@@ -8427,7 +8427,7 @@ impl Ssu2RuntimeService {
             return;
         }
         let config = self.responder_config();
-        let now32 = now_secs.min(u64::from(u32::MAX)) as u32;
+        let now32 = crate::wire_time::now_wire_timestamp();
         let mut local_conn_id = 0_u64;
         for _ in 0..8 {
             let Ok(candidate) = random_u32_nonzero().map(u64::from) else {
@@ -9661,7 +9661,6 @@ impl Ssu2RuntimeService {
             state.pending_outbound.insert(key, entry);
             return;
         }
-        let now_secs = wall_secs();
         let static_secret = X25519PrivateKey::from_bytes(self.shared.local_static);
         let rebuilt = (|| {
             let ephemeral = ephemeral_secret().ok()?;
@@ -9679,7 +9678,7 @@ impl Ssu2RuntimeService {
                 local_conn_id,
                 remote_conn_id,
                 packet_number,
-                timestamp: now_secs.min(u64::from(u32::MAX)) as u32,
+                timestamp: crate::wire_time::now_wire_timestamp(),
             };
             Initiator::begin(config, secrets, None, padding.to_vec(), now_ms).ok()
         })();

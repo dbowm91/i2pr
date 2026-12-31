@@ -200,6 +200,14 @@ fn wall_timestamp() -> u32 {
     wall_secs().min(u64::from(u32::MAX)) as u32
 }
 
+fn wall_wire_timestamp() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(crate::wire_time::nearest_second)
+        .unwrap_or(1_700_000_000)
+        .min(u64::from(u32::MAX)) as u32
+}
+
 fn i2p_b64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
     let mut output = String::new();
@@ -722,7 +730,7 @@ async fn drive_exchange(
 
     // Msg 5: Charlie's out-of-session corroboration; Alice advances.
     check_cancelled(params.cancellation).await?;
-    let timestamp = wall_timestamp();
+    let timestamp = wall_wire_timestamp();
     let msg5_signature = sign_with(
         &charlie.keys.bundle,
         5,
@@ -750,7 +758,7 @@ async fn drive_exchange(
     // Msg 6: Alice answers Charlie out-of-session; Charlie completes
     // and genuinely observes Alice's source for the verdict.
     check_cancelled(params.cancellation).await?;
-    let timestamp = wall_timestamp();
+    let timestamp = wall_wire_timestamp();
     let msg6_preimage = peer_test_preimage(
         6,
         &bob_hash,
@@ -786,7 +794,7 @@ async fn drive_exchange(
     // never a substituted endpoint. Agreement confirms; anything
     // else is an honest mismatch the driver propagates as failure.
     check_cancelled(params.cancellation).await?;
-    let timestamp = wall_timestamp();
+    let timestamp = wall_wire_timestamp();
     let msg7_signature = sign_with(
         &charlie.keys.bundle,
         7,

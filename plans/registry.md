@@ -24,6 +24,10 @@ Active: [typed SDK interruption](implementation/managed-native-app-runtime/663-s
 
 Active: [bounded peer identity accounting](implementation/network-participation/664-bounded-peer-pool-history.md). Scope: bounded selection and outstanding dial state, explicit lifetime admission history saturation; no transport ownership or live qualification change.
 
+## Plan 665: transport wire timestamp rounding
+
+Active: [nearest-second handshake timestamp conformance](implementation/network-participation/665-transport-wire-timestamp-rounding.md). Scope: NTCP2 handshake and SSU2 handshake/controlled out-of-session peer test; expiry and replay clocks unchanged. HolePunch and periodic data-phase timestamps remain separate.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
