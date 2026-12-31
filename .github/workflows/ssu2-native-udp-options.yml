@@ -1,0 +1,60 @@
+name: SSU2 native loopback UDP options
+
+on:
+  push:
+    paths:
+      - tests/integration/ssu2/native_udp_options.c
+      - .github/workflows/ssu2-native-udp-options.yml
+  pull_request:
+    paths:
+      - tests/integration/ssu2/native_udp_options.c
+      - .github/workflows/ssu2-native-udp-options.yml
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    name: Native UDP options (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+      - name: Compile and execute disposable loopback fixture
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -pedantic tests/integration/ssu2/native_udp_options.c -o "$RUNNER_TEMP/ssu2-udp-options"
+          "$RUNNER_TEMP/ssu2-udp-options"
+  windows:
+    name: Native UDP options (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+      - name: Compile and execute disposable Winsock loopback fixture
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$install) { throw 'Native MSVC tools unavailable' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'tests\integration\ssu2\native_udp_options.c'
+          $exe = Join-Path $env:RUNNER_TEMP 'ssu2-udp-options.exe'
+          $batch = Join-Path $env:RUNNER_TEMP 'ssu2-udp-options.cmd'
+          @"
+          @echo off
+          call "$vcvars" || exit /b 1
+          cl.exe /nologo /std:c11 /W4 /WX /Fe:"$exe" "$source" Ws2_32.lib || exit /b 1
+          "$exe" || exit /b 1
+          "@ | Set-Content -Path $batch -Encoding ascii
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & cmd.exe /d /c $batch
+            if ($LASTEXITCODE -ne 0) { throw 'Native UDP options fixture failed' }
+          } finally { Pop-Location }
