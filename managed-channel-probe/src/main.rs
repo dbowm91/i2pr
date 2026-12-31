@@ -68,7 +68,12 @@ impl AsyncRead for Reader {
         if buffer.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
-        let allowed = this.state.read_limit.get().unwrap_or(buffer.remaining()).min(buffer.remaining());
+        let allowed = this
+            .state
+            .read_limit
+            .get()
+            .unwrap_or(buffer.remaining())
+            .min(buffer.remaining());
         if allowed == 0 {
             this.state.pending(Direction::Read);
             return Poll::Pending;
@@ -99,7 +104,12 @@ impl AsyncWrite for Writer {
         if bytes.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let allowed = this.state.write_limit.get().unwrap_or(bytes.len()).min(bytes.len());
+        let allowed = this
+            .state
+            .write_limit
+            .get()
+            .unwrap_or(bytes.len())
+            .min(bytes.len());
         if allowed == 0 {
             this.state.pending(Direction::Write);
             return Poll::Pending;
@@ -186,7 +196,10 @@ fn bounded<T>(
 }
 
 fn note(path: &Path, step: &str, detail: serde_json::Value) -> io::Result<()> {
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     writeln!(f, "{}", serde_json::json!({"step":step,"detail":detail}))
 }
 
@@ -203,7 +216,7 @@ fn response(state: &State, session: &mut App, stream: u32, prefix: &str) -> Resu
                 line.extend_from_slice(&frame.payload);
                 if line.ends_with(b"\n") {
                     let decoded = std::str::from_utf8(&line)?;
-                    if !decoded.starts_with(prefix) || decoded.trim_end().contains(['\r','\n']) {
+                    if !decoded.starts_with(prefix) || decoded.trim_end().contains(['\r', '\n']) {
                         return Err("unexpected SAM response".into());
                     }
                     return Ok(());
@@ -225,8 +238,14 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let mut session = bounded(
         &state,
         Session::connect(
-            Reader { fd: stdin, state: Rc::clone(&state) },
-            Writer { fd: stdout, state: Rc::clone(&state) },
+            Reader {
+                fd: stdin,
+                state: Rc::clone(&state),
+            },
+            Writer {
+                fd: stdout,
+                state: Rc::clone(&state),
+            },
             app,
             instance.to_string(),
         ),
@@ -241,7 +260,10 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let mut expired = false;
     for _ in 0..4 {
         match drive(&state, Duration::from_millis(60), session.next_event())? {
-            Err(Stop::Deadline) => { expired = true; break; }
+            Err(Stop::Deadline) => {
+                expired = true;
+                break;
+            }
             Ok(Ok(AppEvent::Control(HostToAppMessage::Health { .. }))) => {}
             _ => return Err("unexpected idle event".into()),
         }
@@ -254,8 +276,11 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
     let hello = b"HELLO VERSION MIN=3.3 MAX=3.3\n";
     let before = state.write_bytes.get();
     state.write_limit.set(Some(3));
-    if !matches!(drive(&state, Duration::from_secs(5), session.send(stream, hello))?, Err(Stop::Paused))
-        || state.write_bytes.get() - before != 3 {
+    if !matches!(
+        drive(&state, Duration::from_secs(5), session.send(stream, hello))?,
+        Err(Stop::Paused)
+    ) || state.write_bytes.get() - before != 3
+    {
         return Err("partial write cancellation not observed".into());
     }
     state.write_limit.set(None);
@@ -263,33 +288,72 @@ fn exercise(app: AppId, instance: u128, transcript: &Path) -> Result<(), ProbeEr
 
     let before = state.read_bytes.get();
     state.read_limit.set(Some(3));
-    if !matches!(drive(&state, Duration::from_secs(5), session.next_event())?, Err(Stop::Paused))
-        || state.read_bytes.get() - before != 3 {
+    if !matches!(
+        drive(&state, Duration::from_secs(5), session.next_event())?,
+        Err(Stop::Paused)
+    ) || state.read_bytes.get() - before != 3
+    {
         return Err("partial read cancellation not observed".into());
     }
     state.read_limit.set(None);
-    response(&state, &mut session, stream, "HELLO REPLY RESULT=OK VERSION=3.3")?;
+    response(
+        &state,
+        &mut session,
+        stream,
+        "HELLO REPLY RESULT=OK VERSION=3.3",
+    )?;
     note(transcript, "partial-read", serde_json::json!(3))?;
 
-    bounded(&state, session.send(stream, b"SESSION CREATE STYLE=STREAM ID=deadline-fixture DESTINATION=TRANSIENT\n"))?;
+    bounded(
+        &state,
+        session.send(
+            stream,
+            b"SESSION CREATE STYLE=STREAM ID=deadline-fixture DESTINATION=TRANSIENT\n",
+        ),
+    )?;
     response(&state, &mut session, stream, "SESSION STATUS RESULT=OK")?;
-    note(transcript, "resumed", serde_json::json!({"ordered":true,"single-reply":true}))?;
+    note(
+        transcript,
+        "resumed",
+        serde_json::json!({"ordered":true,"single-reply":true}),
+    )?;
     bounded(&state, session.close_stream(stream))?;
-    if !matches!(drive(&state, Duration::from_secs(5), session.send(stream, b"denied"))?, Ok(Err(Error::Closed))) {
+    if !matches!(
+        drive(
+            &state,
+            Duration::from_secs(5),
+            session.send(stream, b"denied")
+        )?,
+        Ok(Err(Error::Closed))
+    ) {
         return Err("closed stream remained usable".into());
     }
     note(transcript, "closed", serde_json::json!(true))?;
 
     let before = state.write_bytes.get();
     state.write_limit.set(Some(3));
-    if !matches!(drive(&state, Duration::from_secs(5), session.open(AppService::Sam))?, Err(Stop::Paused))
-        || state.write_bytes.get() - before != 3 {
+    if !matches!(
+        drive(
+            &state,
+            Duration::from_secs(5),
+            session.open(AppService::Sam)
+        )?,
+        Err(Stop::Paused)
+    ) || state.write_bytes.get() - before != 3
+    {
         return Err("partial correlated mutation not observed".into());
     }
     state.write_limit.set(None);
     let before = state.write_bytes.get();
-    if !matches!(drive(&state, Duration::from_secs(5), session.open(AppService::Sam))?, Ok(Err(Error::Closed)))
-        || state.write_bytes.get() != before {
+    if !matches!(
+        drive(
+            &state,
+            Duration::from_secs(5),
+            session.open(AppService::Sam)
+        )?,
+        Ok(Err(Error::Closed))
+    ) || state.write_bytes.get() != before
+    {
         return Err("ambiguous mutation was replayed".into());
     }
     note(transcript, "mutation-terminal", serde_json::json!(true))?;
@@ -302,23 +366,47 @@ fn run() -> Result<(), ProbeError> {
     let mut instance = None;
     for arg in std::env::args().skip(1) {
         if let Some(v) = arg.strip_prefix("--i2pr-app-id=") {
-            if app.replace(AppId::parse(v.to_owned())?).is_some() { return Err("duplicate app".into()); }
+            if app.replace(AppId::parse(v.to_owned())?).is_some() {
+                return Err("duplicate app".into());
+            }
         } else if let Some(v) = arg.strip_prefix("--i2pr-app-instance=") {
-            if instance.replace(v.parse::<u128>()?).is_some() { return Err("duplicate instance".into()); }
-        } else { return Err("unknown argument".into()); }
+            if instance.replace(v.parse::<u128>()?).is_some() {
+                return Err("duplicate instance".into());
+            }
+        } else {
+            return Err("unknown argument".into());
+        }
     }
     let app = app.ok_or("missing app")?;
-    if app.as_str() != "catalog.channel.samdeadline" { return Err("unexpected app".into()); }
+    if app.as_str() != "catalog.channel.samdeadline" {
+        return Err("unexpected app".into());
+    }
     let instance = instance.filter(|id| *id != 0).ok_or("missing instance")?;
-    let data = PathBuf::from(std::env::var_os("I2PR_APP_DATA_DIR").ok_or("missing app data directory")?);
+    let data =
+        PathBuf::from(std::env::var_os("I2PR_APP_DATA_DIR").ok_or("missing app data directory")?);
     let transcript = data.join(format!("transcript-{}-{instance}.jsonl", app.as_str()));
-    note(&transcript, "start", serde_json::json!({"instance":instance.to_string()}))?;
+    note(
+        &transcript,
+        "start",
+        serde_json::json!({"instance":instance.to_string()}),
+    )?;
     let result = exercise(app, instance, &transcript);
-    if result.is_ok() { note(&transcript, "complete", serde_json::json!({}))?; }
-    else if let Err(error) = &result { note(&transcript, "fixture-error", serde_json::json!(error.to_string()))?; }
+    if result.is_ok() {
+        note(&transcript, "complete", serde_json::json!({}))?;
+    } else if let Err(error) = &result {
+        note(
+            &transcript,
+            "fixture-error",
+            serde_json::json!(error.to_string()),
+        )?;
+    }
     result
 }
 fn main() -> std::process::ExitCode {
-    if run().is_ok() { std::process::ExitCode::SUCCESS }
-    else { eprintln!("inherited deadline fixture failed"); std::process::ExitCode::FAILURE }
+    if run().is_ok() {
+        std::process::ExitCode::SUCCESS
+    } else {
+        eprintln!("inherited deadline fixture failed");
+        std::process::ExitCode::FAILURE
+    }
 }
