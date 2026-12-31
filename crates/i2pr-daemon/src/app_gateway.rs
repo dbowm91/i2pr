@@ -811,8 +811,9 @@ mod tests {
             peer_public: &str,
             port: u16,
         ) {
+            let available_before = app.available_connection_slots().await;
             let (mut accept, accept_router) = tokio::io::duplex(8192);
-            let _accept_connection = app
+            let accept_connection = app
                 .open_sam(Box::new(accept_router))
                 .await
                 .expect("open private STREAM ACCEPT");
@@ -827,7 +828,7 @@ mod tests {
                 .expect("STREAM ACCEPT");
 
             let (mut connect, connect_router) = tokio::io::duplex(8192);
-            let _connect_connection = app
+            let connect_connection = app
                 .open_sam(Box::new(connect_router))
                 .await
                 .expect("open private STREAM CONNECT");
@@ -853,6 +854,20 @@ mod tests {
                     .starts_with("STREAM STATUS RESULT=OK")
             );
             assert!(read_line(&mut accept).await.starts_with("DESTINATION="));
+            let ended_accept = accept_connection.wait_closed();
+            let ended_connect = connect_connection.wait_closed();
+            tokio::pin!(ended_accept, ended_connect);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(20), &mut ended_accept)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(20), &mut ended_connect)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(app.available_connection_slots().await + 2, available_before);
             let payload = format!("private-port-{port}").into_bytes();
             connect.write_all(&payload).await.expect("send payload");
             let mut received = vec![0_u8; payload.len()];
@@ -861,6 +876,24 @@ mod tests {
                 .await
                 .expect("receive payload");
             assert_eq!(received, payload);
+            accept.write_all(&payload).await.expect("send reverse payload");
+            connect.read_exact(&mut received).await.expect("receive reverse payload");
+            assert_eq!(received, payload);
+            drop(connect);
+            drop(accept);
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(10), &mut ended_connect)
+                    .await
+                    .expect("connect EOF releases backend"),
+                AppGatewayConnectionEnd::BackendClosed
+            );
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(10), &mut ended_accept)
+                    .await
+                    .expect("accept EOF releases backend"),
+                AppGatewayConnectionEnd::BackendClosed
+            );
+            assert_eq!(app.available_connection_slots().await, available_before);
         }
 
         exchange(&app, "mail", "pop", &peer_public, 110).await;
