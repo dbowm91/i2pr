@@ -31,3 +31,19 @@ cross-owner handle and resource-pressure qualification may be required;
 do not merge until exact ordinary and review gates hold.
 
 No merge or publication, no public network; no support inventory promotion.
+
+Reconciliation qualification (2026-12-31): the unchanged qualified tree
+`2f1ee5fa344969b078a827384fc80ef144a59e43` showed intermittent pre-hello
+failures in legacy siblings while both v1.2 apps completed all datagram
+and revocation steps. The identical reader on main consumes a 4096-byte
+chunk and discards trailing application bytes after Ready; it rejects an
+incomplete JSON object immediately. Test-only successor
+`e552dbf5f9218ac09d5e0a3f6d1ce361dbcb76d6` reproducibly failed both
+new boundary tests on native Linux, macOS and secured aarch64 in
+push 52884816690, with 22 other appd tests passing per platform.
+The reader correction retains the existing typed reply, attestation and
+authorization checks, a single bootstrap time limit and exact inclusive
+payload bound. It consumes only the complete JSON object, leaving the
+following application greeting untouched. Partial EOF or cancellation
+cannot confer readiness; launch teardown retains existing ownership.
+Requalify the entire integrated stack without changing datagram logic.

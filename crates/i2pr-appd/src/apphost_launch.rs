@@ -204,45 +204,77 @@ where
 
 /// Reads exactly one typed reply.
 ///
-/// The reply is unframed JSON, so this uses the streaming deserialiser: a value
-/// split across two reads must be told apart from a malformed one, and only the
-/// streaming form makes that distinction without deadlocking on a second read
-/// that will never come.
+/// The unframed JSON object is immediately followed by application bytes.
+/// Read only through its matching outer brace; the typed decoder still
+/// validates all JSON syntax, fields, and reply variants.
 pub async fn read_reply<R>(reader: &mut R) -> Result<ApphostReply, ApphostLaunchError>
 where
     R: AsyncRead + Unpin,
 {
-    let mut raw = Vec::new();
-    let mut chunk = vec![0_u8; 4096];
-    loop {
-        let mut stream =
-            i2pr_app_manager_proto::apphost::serde_json::Deserializer::from_slice(&raw)
-                .into_iter::<ApphostReply>();
-        match stream.next() {
-            Some(Ok(reply)) => return Ok(reply),
-            Some(Err(error)) => {
-                return Err(ApphostLaunchError::Bootstrap(format!(
-                    "malformed apphost reply: {error}"
-                )));
+    timeout(APPHOST_BOOTSTRAP_GRACE, async {
+        let mut raw = Vec::new();
+        let mut depth = 0_usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        for _ in 0..MAX_BOOTSTRAP_PAYLOAD_BYTES {
+            let byte = reader.read_u8().await.map_err(|error| {
+                if error.kind() == io::ErrorKind::UnexpectedEof {
+                    ApphostLaunchError::Bootstrap(
+                        "apphost closed without a complete reply".to_owned(),
+                    )
+                } else {
+                    ApphostLaunchError::Bootstrap(error.to_string())
+                }
+            })?;
+            raw.push(byte);
+
+            if depth == 0 {
+                if byte.is_ascii_whitespace() {
+                    continue;
+                }
+                if byte != b'{' {
+                    return Err(ApphostLaunchError::Bootstrap(
+                        "apphost reply must be a JSON object".to_owned(),
+                    ));
+                }
+                depth = 1;
+                continue;
             }
-            None => {}
+
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'"' {
+                    in_string = false;
+                }
+                continue;
+            }
+
+            match byte {
+                b'"' => in_string = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i2pr_app_manager_proto::apphost::serde_json::from_slice(&raw)
+                            .map_err(|error| {
+                                ApphostLaunchError::Bootstrap(format!(
+                                    "malformed apphost reply: {error}"
+                                ))
+                            });
+                    }
+                }
+                _ => {}
+            }
         }
-        if raw.len() > MAX_BOOTSTRAP_PAYLOAD_BYTES {
-            return Err(ApphostLaunchError::Bootstrap(
-                "apphost reply exceeded the envelope".to_owned(),
-            ));
-        }
-        let read = timeout(APPHOST_BOOTSTRAP_GRACE, reader.read(&mut chunk))
-            .await
-            .map_err(|_| ApphostLaunchError::Bootstrap("apphost reply timed out".to_owned()))?
-            .map_err(|error| ApphostLaunchError::Bootstrap(error.to_string()))?;
-        if read == 0 {
-            return Err(ApphostLaunchError::Bootstrap(
-                "apphost closed without a complete reply".to_owned(),
-            ));
-        }
-        raw.extend_from_slice(&chunk[..read]);
-    }
+        Err(ApphostLaunchError::Bootstrap(
+            "apphost reply exceeded the envelope".to_owned(),
+        ))
+    })
+    .await
+    .map_err(|_| ApphostLaunchError::Bootstrap("apphost reply timed out".to_owned()))?
 }
 
 /// Spawns the apphost, sends one bootstrap, and returns it only if it is ready.
@@ -380,7 +412,12 @@ mod tests {
             attestation: None,
         };
         let mut wire = i2pr_app_manager_proto::apphost::serde_json::to_vec(&reply).unwrap();
-        let greeting = [0x49, 0x32, 0x50, 0x52, 0, 1, 2, 0, 0];
+        let greeting = i2pr_app_proto::Handshake {
+            role: i2pr_app_proto::Role::Application,
+            major: i2pr_app_proto::PROTOCOL_MAJOR,
+            minor: i2pr_app_proto::PROTOCOL_MINOR,
+        }
+        .encode();
         wire.extend_from_slice(&greeting);
         let (mut writer, mut reader) = tokio::io::duplex(4096);
         writer.write_all(&wire).await.unwrap();
@@ -412,6 +449,66 @@ mod tests {
         writer.write_all(&wire[1..]).await.unwrap();
         writer.shutdown().await.unwrap();
         assert!(matches!(read.await.unwrap(), ApphostReply::Ready { .. }));
+    }
+
+    #[tokio::test]
+    async fn reply_boundary_handles_escaped_braces_and_preserves_the_suffix() {
+        let diagnostic = "text } { \" \\ end".to_owned();
+        let reply = ApphostReply::Failed {
+            reason: ApphostFailureReason::MalformedBootstrap,
+            diagnostic: Some(diagnostic.clone()),
+        };
+        let mut wire = i2pr_app_manager_proto::apphost::serde_json::to_vec(&reply).unwrap();
+        wire.extend_from_slice(b"tail");
+        let mut reader = wire.as_slice();
+        match read_reply(&mut reader).await.unwrap() {
+            ApphostReply::Failed {
+                reason: ApphostFailureReason::MalformedBootstrap,
+                diagnostic: Some(actual),
+            } => assert_eq!(actual, diagnostic),
+            other => panic!("unexpected reply: {other:?}"),
+        }
+        assert_eq!(reader, b"tail");
+    }
+
+    #[tokio::test]
+    async fn incomplete_malformed_and_oversized_replies_never_succeed() {
+        for wire in [
+            b"{".as_slice(),
+            b"{\"bad\":}".as_slice(),
+            b"null".as_slice(),
+        ] {
+            let mut reader = wire;
+            assert!(matches!(
+                read_reply(&mut reader).await,
+                Err(ApphostLaunchError::Bootstrap(_))
+            ));
+        }
+        let oversized = vec![b' '; MAX_BOOTSTRAP_PAYLOAD_BYTES + 1];
+        let mut reader = oversized.as_slice();
+        assert!(matches!(
+            read_reply(&mut reader).await,
+            Err(ApphostLaunchError::Bootstrap(_))
+        ));
+        assert_eq!(reader.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn canceled_partial_reply_does_not_report_readiness() {
+        let (mut writer, mut reader) = tokio::io::duplex(32);
+        writer.write_all(b"{").await.unwrap();
+        let mut read = Box::pin(read_reply(&mut reader));
+        tokio::select! {
+            biased;
+            result = &mut read => panic!("incomplete reply ended early: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        drop(read);
+        writer.shutdown().await.unwrap();
+        assert!(matches!(
+            read_reply(&mut reader).await,
+            Err(ApphostLaunchError::Bootstrap(_))
+        ));
     }
 
     #[test]
