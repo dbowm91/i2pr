@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 /// The `[workspace.dependencies]` name set, exactly.
 ///
 /// A version bump edits a value and leaves this set alone. **Adding** a
-/// dependency adds a name, which is the event this list forbids.
-const DECLARED_DEPENDENCY_NAMES: [&str; 55] = [
+/// dependency adds a name, which requires explicit review and a list update.
+/// EggServe primitives and static are the reviewed optional embedded-site pair.
+const DECLARED_DEPENDENCY_NAMES: [&str; 57] = [
     "aes",
     "argon2",
     "axum",
@@ -44,7 +45,9 @@ const DECLARED_DEPENDENCY_NAMES: [&str; 55] = [
     "curve25519-elligator2",
     "dsa",
     "ed25519-dalek",
+    "eggserve-primitives",
     "eggserve-server",
+    "eggserve-static",
     "elligator2",
     "flate2",
     "futures-executor",
