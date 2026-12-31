@@ -79,6 +79,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 633 | active | in-progress-hybrid-interop-entry-point-preparation | `plans/implementation/ssu2/633-hybrid-interop-entry-point-preparation.md` | — |
 | 635 | active | in-progress-sealed-handshake-wire-mtu-and-staging | `plans/implementation/ssu2/635-sealed-handshake-wire-mtu-and-staging.md` | — |
 | 638 | active | in-progress-isolated-daemon-handshake-mtu | `plans/implementation/ssu2/638-isolated-daemon-handshake-mtu.md` | — |
+| 661 | active | in-progress-native-loopback-udp-option-readback | `plans/implementation/ssu2/661-native-loopback-udp-options.md` | — |
 | 644 | active | in-progress-ssu2-inbound-bandwidth-timer-progress | `plans/implementation/ssu2/644-inbound-bandwidth-timer-progress.md` | `plans/diagnostics/2026-12-29-plan644-local-evidence.md` (controlled local timer/retransmission and authenticated recovery passed; ordinary CI pending) |
 
 ### Operator-authorized independently addressed SSU2 qualification — Plan 472 (2026-10-12)
