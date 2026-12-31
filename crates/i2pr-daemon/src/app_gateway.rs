@@ -84,6 +84,8 @@ pub(crate) struct AppGatewaySession {
     i2cp_config: I2cpConfig,
     addressbook: SharedAddressBook,
     sam: Mutex<Option<Arc<SamServiceState>>>,
+    #[cfg(test)]
+    contained_datagram_echo: Option<crate::sam::ContainedDatagramEcho>,
     i2cp: Mutex<Option<Arc<I2cpServiceState>>>,
     connections: Arc<Semaphore>,
     children: ChildScope,
@@ -115,6 +117,8 @@ impl AppGatewaySession {
             i2cp_config,
             addressbook: composition.addressbook,
             sam: Mutex::new(None),
+            #[cfg(test)]
+            contained_datagram_echo: None,
             i2cp: Mutex::new(None),
             connections: Arc::new(Semaphore::new(limits.max_connections)),
             children: composition.children,
@@ -131,6 +135,7 @@ impl AppGatewaySession {
     pub(crate) fn authorize(&self, service: AppService) -> Result<(), AppGatewayError> {
         let required = match service {
             AppService::Sam => Capability::Sam,
+            AppService::SamDatagram => Capability::SamDatagram,
             AppService::I2cp => Capability::I2cp,
             AppService::ControlScoped => return Err(AppGatewayError::UnsupportedService),
         };
@@ -139,6 +144,12 @@ impl AppGatewaySession {
             .effective_capabilities
             .as_slice()
             .contains(&required)
+            && (service != AppService::SamDatagram
+                || self
+                    .authorization
+                    .effective_capabilities
+                    .as_slice()
+                    .contains(&Capability::Sam))
         {
             Ok(())
         } else {
@@ -192,13 +203,58 @@ impl AppGatewaySession {
         })
     }
 
+    /// Opens SAM control with only the separately granted private child profile.
+    pub(crate) async fn open_sam_datagram_control(
+        &self,
+        stream: crate::sam::raw_stream::SamIoStream,
+    ) -> Result<AppGatewayConnection, AppGatewayError> {
+        self.authorize(AppService::SamDatagram)?;
+        let permit = self.acquire_connection()?;
+        let state = self.sam_state().await?;
+        let cancellation = CancellationToken::new();
+        let task_cancellation = cancellation.clone();
+        let (ended_sender, ended_receiver) = oneshot::channel();
+        let children = self.children.clone();
+        self.children
+            .spawn(move |service_cancellation| async move {
+                let _permit = permit;
+                let result = state
+                    .drive_private_datagram_control(
+                        stream,
+                        task_cancellation,
+                        service_cancellation,
+                        children,
+                    )
+                    .await;
+                let ended = match result {
+                    Ok(()) => AppGatewayConnectionEnd::BackendClosed,
+                    Err(PrivateConnectionAdmissionError::AtCapacity) => {
+                        AppGatewayConnectionEnd::BackendRejected
+                    }
+                };
+                drop(_permit);
+                let rejected = ended == AppGatewayConnectionEnd::BackendRejected;
+                let _ = ended_sender.send(ended);
+                if rejected {
+                    Err(ChildTaskFailure::Explicit)
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|_| AppGatewayError::ResourceLimit)?;
+        Ok(AppGatewayConnection {
+            cancellation,
+            ended: Some(ended_receiver),
+        })
+    }
+
     /// Opens a typed, bounded datagram operation stream. It is a separate
     /// manager service; the existing `sam` service remains exact-byte SAM.
     pub(crate) async fn open_datagram(
         &self,
         stream: crate::sam::raw_stream::SamIoStream,
     ) -> Result<AppGatewayConnection, AppGatewayError> {
-        self.authorize(AppService::Sam)?;
+        self.authorize(AppService::SamDatagram)?;
         let permit = self.acquire_connection()?;
         let state = self.sam_state().await?;
         let cancellation = CancellationToken::new();
@@ -276,13 +332,14 @@ impl AppGatewaySession {
         if let Some(state) = slot.as_ref() {
             return Ok(Arc::clone(state));
         }
-        let state = Arc::new(
-            SamServiceState::new_with_max_supported_version(
-                self.sam_config.clone(),
-                self.sam_max_version,
-            )
-            .map_err(map_sam_error)?,
-        );
+        let state = SamServiceState::new_with_max_supported_version(
+            self.sam_config.clone(),
+            self.sam_max_version,
+        )
+        .map_err(map_sam_error)?;
+        #[cfg(test)]
+        let state = state.with_contained_datagram_echo(self.contained_datagram_echo.clone());
+        let state = Arc::new(state);
         state.set_addressbook_handle(self.addressbook.clone());
         *slot = Some(Arc::clone(&state));
         Ok(state)
@@ -308,6 +365,15 @@ impl AppGatewaySession {
     }
 
     #[cfg(test)]
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: Option<crate::sam::ContainedDatagramEcho>,
+    ) -> Self {
+        self.contained_datagram_echo = echo;
+        self
+    }
+
+    #[cfg(test)]
     async fn available_connection_slots(&self) -> usize {
         self.connections.available_permits()
     }
@@ -315,7 +381,7 @@ impl AppGatewaySession {
     #[cfg(test)]
     async fn has_backend_state(&self, service: AppService) -> bool {
         match service {
-            AppService::Sam => self.sam.lock().await.is_some(),
+            AppService::Sam | AppService::SamDatagram => self.sam.lock().await.is_some(),
             AppService::I2cp => self.i2cp.lock().await.is_some(),
             AppService::ControlScoped => false,
         }
@@ -811,8 +877,9 @@ mod tests {
             peer_public: &str,
             port: u16,
         ) {
+            let available_before = app.available_connection_slots().await;
             let (mut accept, accept_router) = tokio::io::duplex(8192);
-            let _accept_connection = app
+            let accept_connection = app
                 .open_sam(Box::new(accept_router))
                 .await
                 .expect("open private STREAM ACCEPT");
@@ -827,7 +894,7 @@ mod tests {
                 .expect("STREAM ACCEPT");
 
             let (mut connect, connect_router) = tokio::io::duplex(8192);
-            let _connect_connection = app
+            let connect_connection = app
                 .open_sam(Box::new(connect_router))
                 .await
                 .expect("open private STREAM CONNECT");
@@ -853,6 +920,20 @@ mod tests {
                     .starts_with("STREAM STATUS RESULT=OK")
             );
             assert!(read_line(&mut accept).await.starts_with("DESTINATION="));
+            let ended_accept = accept_connection.wait_closed();
+            let ended_connect = connect_connection.wait_closed();
+            tokio::pin!(ended_accept, ended_connect);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(20), &mut ended_accept)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(20), &mut ended_connect)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(app.available_connection_slots().await + 2, available_before);
             let payload = format!("private-port-{port}").into_bytes();
             connect.write_all(&payload).await.expect("send payload");
             let mut received = vec![0_u8; payload.len()];
@@ -861,6 +942,30 @@ mod tests {
                 .await
                 .expect("receive payload");
             assert_eq!(received, payload);
+            accept
+                .write_all(&payload)
+                .await
+                .expect("send reverse payload");
+            connect
+                .read_exact(&mut received)
+                .await
+                .expect("receive reverse payload");
+            assert_eq!(received, payload);
+            drop(connect);
+            drop(accept);
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(10), &mut ended_connect)
+                    .await
+                    .expect("connect EOF releases backend"),
+                AppGatewayConnectionEnd::BackendClosed
+            );
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(10), &mut ended_accept)
+                    .await
+                    .expect("accept EOF releases backend"),
+                AppGatewayConnectionEnd::BackendClosed
+            );
+            assert_eq!(app.available_connection_slots().await, available_before);
         }
 
         exchange(&app, "mail", "pop", &peer_public, 110).await;

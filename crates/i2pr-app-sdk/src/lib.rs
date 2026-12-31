@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub use i2pr_app_proto as protocol;
+pub use i2pr_app_proto::datagram;
 
 #[cfg(feature = "tokio-adapter")]
 mod tokio_session {
@@ -76,14 +77,28 @@ mod tokio_session {
     {
         pub async fn connect(
             reader: R,
-            mut writer: W,
+            writer: W,
             app_id: AppId,
             instance_id: String,
         ) -> Result<Self, SdkError> {
+            Self::connect_with_minor(reader, writer, app_id, instance_id, PROTOCOL_MINOR).await
+        }
+
+        /// Selects the supported minor declared by the signed application package.
+        pub async fn connect_with_minor(
+            reader: R,
+            mut writer: W,
+            app_id: AppId,
+            instance_id: String,
+            minor: u8,
+        ) -> Result<Self, SdkError> {
+            if minor > i2pr_app_proto::MAX_PROTOCOL_MINOR {
+                return Err(SdkError::Protocol);
+            }
             let handshake = Handshake {
                 role: Role::Application,
                 major: PROTOCOL_MAJOR,
-                minor: PROTOCOL_MINOR,
+                minor,
             };
             writer.write_all(&handshake.encode()).await?;
             writer.flush().await?;
@@ -95,7 +110,7 @@ mod tokio_session {
                 app_id,
                 instance_id,
                 protocol_major: PROTOCOL_MAJOR,
-                protocol_minor: PROTOCOL_MINOR,
+                protocol_minor: minor,
             };
             write_control(&mut writer, &message).await?;
             let mut session = Self {
@@ -124,6 +139,11 @@ mod tokio_session {
             else {
                 return Err(SdkError::Protocol);
             };
+            if minor < i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR
+                && capabilities.contains(&Capability::SamDatagram)
+            {
+                return Err(SdkError::Protocol);
+            }
             session.capabilities = capabilities.into_iter().collect();
             Ok(session)
         }
@@ -139,6 +159,7 @@ mod tokio_session {
                 AppService::Sam => Capability::Sam,
                 AppService::I2cp => Capability::I2cp,
                 AppService::ControlScoped => Capability::ControlScoped,
+                AppService::SamDatagram => Capability::SamDatagram,
             };
             if !self.capabilities.contains(&required) {
                 return Err(SdkError::CapabilityDenied);

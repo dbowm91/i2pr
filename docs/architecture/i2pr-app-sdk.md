@@ -27,3 +27,17 @@ Partial inbound frames and one pending outbound frame are session-owned
 across cancellation. Cancelling a correlated host mutation closes the API
 to further operations, because its outcome is ambiguous. No hidden replay,
 host task, new capability, direct socket or new dependency is introduced.
+
+The runtime-neutral datagram module shares the private manager's bounded
+IDG1/IDR1 record codec and incremental reply framing. It does not by itself authorize any operation. The v1.2 candidate adds
+an explicit signed request and offline grant, checked independently by
+appd and the daemon gateway. v1.0/v1.1 clients do not receive datagram
+authority; existing SAM service stays byte-oriented. The distinct private
+manager control profile is selected only for a negotiated and granted v1.2
+session, avoiding implicit upgrades.
+
+The catalog seals the verified manifest's supported host-protocol range into
+immutable launch authority. Appd verifies the greeting matches hello, then
+checks the declared version against both host and signed range. The SDK
+retains v1.1 default and offers explicit v1.0 selection for older manifests;
+there is no automatic downgrade. v1.2 is explicit.

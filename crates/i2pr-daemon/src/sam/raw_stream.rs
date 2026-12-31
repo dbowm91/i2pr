@@ -838,6 +838,10 @@ impl SamServiceState {
             .map(|request| (request, false))
             .chain(datagram_requests.into_iter().map(|request| (request, true)))
         {
+            #[cfg(test)]
+            if is_datagram && self.qualify_private_datagram_echo(destination_id, &request) {
+                continue;
+            }
             let peer_destination_hash = request.destination_hash;
             let peer = destinations_arc
                 .lock()

@@ -8,6 +8,10 @@ the i2pr token in each closure record stays authoritative, `state` is the codegg
 Canonical direction remains in `GUARDRAILS.md`, `specs/CONFORMANCE.md`,
 `specs/support.toml`, and `docs/adr/`.
 
+## Plan 659: private SAM raw-stream ownership
+
+Active: [private SAM raw-stream ownership](implementation/managed-native-app-runtime/659-private-sam-raw-lifetime.md). Scope: managed-private raw-transition ownership and secured signed-app regression. No sandbox or capability changes; no network qualification.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
@@ -421,6 +425,14 @@ Proposal 169 hybrid FIPS 203 ML-KEM + X25519, in the order the proposal ranks it
 | **644** | **active: inbound bandwidth timer progress** | [inbound bandwidth timer progress](implementation/ssu2/644-inbound-bandwidth-timer-progress.md) | Existing SSU2 runtime and bandwidth governor; real local UDP retransmission/expiry and authenticated recovery passed; [644-status](diagnostics/2026-12-29-plan644-local-evidence.md); ordinary CI pending |
 
 | **649** | **active: managed SDK ordered events** | [ordered bounded application channel dispatch](implementation/managed-native-app-runtime/649-sdk-ordered-events.md) | Plans 408–409; one caller-owned event pump, resumable frame reads, fail-closed cancellation and private apphost fixture; exact CI pending. |
+
+| **651** | **active: managed datagram shared wire preparation** | [shared typed datagram record contract](implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md) | Existing private manager datagram seam and Plan 649; no new grant/version advertisement until separate end-to-end authority qualification. Exact CI pending. |
+
+| **653** | **active: seal managed app protocol version range** | [immutable package version negotiation](implementation/managed-native-app-runtime/653-sealed-app-protocol-version.md) | Plan 651 prerequisite for future managed datagram grant; signed v1.0/v1.1 and mismatch fixtures, no v1.2 grant or service. CI pending. |
+
+| **655** | **active: private SAM datagram child parser profile** | [no-host-endpoint child contract](implementation/managed-native-app-runtime/655-private-datagram-child-profile.md) | Plan 653 prerequisite; dormant parser/registry infrastructure, unchanged ordinary SAM, no guest grant or service enablement. Exact CI pending. |
+
+| **657** | **active: explicit managed v1.2 datagram authority** | [app-scoped negotiated datagram service](implementation/managed-native-app-runtime/657-v12-datagram-authority.md) | Plans 649/651/653/655; explicit signed manifest+offline grant, private SAM control and typed service; contained secured apphost proof pending. |
 
 ## Active subsystem roadmaps
 
@@ -866,6 +878,12 @@ Full per-plan history (000–262) lives in the subsystem roadmaps §7 tables.
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
 | 650 | active | [Embedded static eepsite](implementation/service-tunnels/650-embedded-static-eepsite.md) | Local authenticated Streaming fixture; exact registry and ordinary CI qualification pending; no public network activation |
+
+## SSU2 initial Confirmed writer ownership
+
+| Plan | State | Implementation handoff | Dependency / observable outcome |
+| --- | --- | --- | --- |
+| 658 | active | [Initial Confirmed physical writer ownership](implementation/ssu2/658-initial-confirmed-writer-ownership.md) | Exact local-dial writer acceptance and cleanup; qualification pending, no public-network or MTU change |
 
 ## Verification policy
 
