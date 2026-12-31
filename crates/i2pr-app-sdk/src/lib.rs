@@ -402,7 +402,11 @@ mod tokio_session {
             stop: impl Future<Output = StopReason>,
         ) -> Result<(u32, u16), OperationError> {
             self.ensure_ready()?;
-            let result = until(self.publish_local_service(service_name, preferred_port), stop).await;
+            let result = until(
+                self.publish_local_service(service_name, preferred_port),
+                stop,
+            )
+            .await;
             self.mutation_result(result)
         }
 
@@ -1035,7 +1039,10 @@ mod tokio_session {
             });
         }
 
-        fn stop_after_polls(reason: StopReason, mut remaining: usize) -> impl Future<Output = StopReason> {
+        fn stop_after_polls(
+            reason: StopReason,
+            mut remaining: usize,
+        ) -> impl Future<Output = StopReason> {
             poll_fn(move |cx| {
                 if remaining != 0 {
                     remaining -= 1;
