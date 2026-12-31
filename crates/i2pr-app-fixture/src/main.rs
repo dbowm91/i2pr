@@ -216,12 +216,18 @@ fn run_sam_with_public_sdk(request: &FixtureArgs) -> Result<(), FixtureError> {
         )?;
         if request.app_id.ends_with(".samwire") {
             if session.capabilities().collect::<Vec<_>>() != [Capability::Sam] {
-                return Err(FixtureError::Transport("unexpected private SAM grant".into()));
+                return Err(FixtureError::Transport(
+                    "unexpected private SAM grant".into(),
+                ));
             }
             private_sam_irc(&mut session)
                 .await
                 .map_err(|_| FixtureError::Transport("private SAM wire failed".into()))?;
-            transcript::note(&request.transcript, "sam-raw-wire", serde_json::json!({"closed":4,"pong":true}))?;
+            transcript::note(
+                &request.transcript,
+                "sam-raw-wire",
+                serde_json::json!({"closed":4,"pong":true}),
+            )?;
             return Ok(());
         }
         let stream = session
@@ -305,7 +311,9 @@ impl SamLines {
         if self.0.insert(stream, Vec::new()).is_some() {
             return Err("duplicate SAM handle".into());
         }
-        session.send(stream, b"HELLO VERSION MIN=3.3 MAX=3.3\n").await?;
+        session
+            .send(stream, b"HELLO VERSION MIN=3.3 MAX=3.3\n")
+            .await?;
         let line = self.line(session, stream).await?;
         if !line.starts_with("HELLO REPLY RESULT=OK") || !line.contains("VERSION=3.3") {
             return Err("SAM greeting refused".into());
@@ -313,7 +321,11 @@ impl SamLines {
         Ok(stream)
     }
 
-    async fn line(&mut self, session: &mut ProbeSession, stream: u32) -> Result<String, ProbeError> {
+    async fn line(
+        &mut self,
+        session: &mut ProbeSession,
+        stream: u32,
+    ) -> Result<String, ProbeError> {
         for _ in 0..128 {
             let pending = self.0.get_mut(&stream).ok_or("unknown SAM handle")?;
             if let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
@@ -321,7 +333,10 @@ impl SamLines {
             }
             match session.next_event().await? {
                 i2pr_app_sdk::AppEvent::Data(frame) => {
-                    let buffer = self.0.get_mut(&frame.stream_id).ok_or("unexpected data handle")?;
+                    let buffer = self
+                        .0
+                        .get_mut(&frame.stream_id)
+                        .ok_or("unexpected data handle")?;
                     if buffer.len().saturating_add(frame.payload.len()) > 4096 {
                         return Err("SAM read-ahead limit".into());
                     }
@@ -343,12 +358,30 @@ impl SamLines {
 async fn private_sam_irc(session: &mut ProbeSession) -> Result<(), ProbeError> {
     let mut lines = SamLines::default();
     let peer = lines.open(session).await?;
-    session.send(peer, b"SESSION CREATE STYLE=PRIMARY ID=irc-peer DESTINATION=TRANSIENT\n").await?;
-    if !lines.line(session, peer).await?.starts_with("SESSION STATUS RESULT=OK") {
+    session
+        .send(
+            peer,
+            b"SESSION CREATE STYLE=PRIMARY ID=irc-peer DESTINATION=TRANSIENT\n",
+        )
+        .await?;
+    if !lines
+        .line(session, peer)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
         return Err("private peer primary refused".into());
     }
-    session.send(peer, b"SESSION ADD STYLE=STREAM ID=irc-listener FROM_PORT=6667\n").await?;
-    if !lines.line(session, peer).await?.starts_with("SESSION STATUS RESULT=OK") {
+    session
+        .send(
+            peer,
+            b"SESSION ADD STYLE=STREAM ID=irc-listener FROM_PORT=6667\n",
+        )
+        .await?;
+    if !lines
+        .line(session, peer)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
         return Err("private peer child refused".into());
     }
     session.send(peer, b"NAMING LOOKUP NAME=ME\n").await?;
@@ -356,27 +389,51 @@ async fn private_sam_irc(session: &mut ProbeSession) -> Result<(), ProbeError> {
     if !naming.starts_with("NAMING REPLY RESULT=OK") {
         return Err("private destination lookup refused".into());
     }
-    let destination = naming.split_whitespace()
+    let destination = naming
+        .split_whitespace()
         .find_map(|field| field.strip_prefix("VALUE="))
         .ok_or("private destination absent")?
         .trim_matches('"');
-    if destination.is_empty() || destination.len() > 2048 ||
-        !destination.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'~' | b'='))
+    if destination.is_empty()
+        || destination.len() > 2048
+        || !destination
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'~' | b'='))
     {
         return Err("invalid private destination".into());
     }
 
     let client = lines.open(session).await?;
-    session.send(client, b"SESSION CREATE STYLE=PRIMARY ID=irc-client DESTINATION=TRANSIENT\n").await?;
-    if !lines.line(session, client).await?.starts_with("SESSION STATUS RESULT=OK") {
+    session
+        .send(
+            client,
+            b"SESSION CREATE STYLE=PRIMARY ID=irc-client DESTINATION=TRANSIENT\n",
+        )
+        .await?;
+    if !lines
+        .line(session, client)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
         return Err("private client primary refused".into());
     }
-    session.send(client, b"SESSION ADD STYLE=STREAM ID=irc-origin FROM_PORT=6668\n").await?;
-    if !lines.line(session, client).await?.starts_with("SESSION STATUS RESULT=OK") {
+    session
+        .send(
+            client,
+            b"SESSION ADD STYLE=STREAM ID=irc-origin FROM_PORT=6668\n",
+        )
+        .await?;
+    if !lines
+        .line(session, client)
+        .await?
+        .starts_with("SESSION STATUS RESULT=OK")
+    {
         return Err("private client child refused".into());
     }
     let accept = lines.open(session).await?;
-    session.send(accept, b"STREAM ACCEPT ID=irc-listener\n").await?;
+    session
+        .send(accept, b"STREAM ACCEPT ID=irc-listener\n")
+        .await?;
     let connect = lines.open(session).await?;
     let command = format!("STREAM CONNECT ID=irc-origin DESTINATION={destination} TO_PORT=6667\n");
     session.send(connect, command.as_bytes()).await?;
@@ -392,7 +449,9 @@ async fn private_sam_irc(session: &mut ProbeSession) -> Result<(), ProbeError> {
     if !remote.starts_with("DESTINATION=") {
         return Err("private accept destination absent".into());
     }
-    session.send(connect, b"PING :private-irc-fixture\r\n").await?;
+    session
+        .send(connect, b"PING :private-irc-fixture\r\n")
+        .await?;
     let line = lines.line(session, accept).await?;
     if line.as_bytes() != b"PING :private-irc-fixture\r\n" {
         return Err("private PING mismatch".into());

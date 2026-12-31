@@ -876,8 +876,14 @@ mod tests {
                 .await
                 .expect("receive payload");
             assert_eq!(received, payload);
-            accept.write_all(&payload).await.expect("send reverse payload");
-            connect.read_exact(&mut received).await.expect("receive reverse payload");
+            accept
+                .write_all(&payload)
+                .await
+                .expect("send reverse payload");
+            connect
+                .read_exact(&mut received)
+                .await
+                .expect("receive reverse payload");
             assert_eq!(received, payload);
             drop(connect);
             drop(accept);

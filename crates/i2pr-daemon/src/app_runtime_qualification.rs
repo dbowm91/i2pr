@@ -1363,8 +1363,10 @@ mod tests {
     /// The SAM session id both duplicate-id instances declare.
     const SHARED_SAM_SESSION_ID: &str = "5e6e1a2b-0000-4000-8000-000000000001";
 
-
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     #[tokio::test]
     async fn signed_private_sam_raw_stream_survives_handoff() {
         let fixture = sibling(FIXTURE_SECURED_APP);
@@ -1374,27 +1376,30 @@ mod tests {
         let store = AppStateStore::open(&root).expect("state store opens");
         let app_id = AppId::parse("catalog.private.samwire").expect("fixture identity");
         let archive = scratch.path.join("fixture.i2prapp");
-        let publisher = signed_fixture_package_with_capabilities(
-            &archive, &app_id, &bytes, &["sam"],
-        );
-        let installed = store.install_package(&archive).expect("signed fixture installs");
-        store.mutate(|state| {
-            state.trusted_publishers.push(publisher.clone());
-            state.apps.push(AppPolicy {
-                publisher_id: publisher.clone(),
-                app_id: app_id.clone(),
-                selected: Some(installed.identity.clone()),
-                granted_capabilities: vec![Capability::Sam],
-                launch_profile: Some(LaunchProfile::Secured),
-                autostart: true,
-                max_connections: 4,
-                resource_ceilings: ResourceCeilings {
-                    memory_bytes: Some(256 * 1024 * 1024),
-                    open_files: Some(32),
-                },
-            });
-            Ok(())
-        }).expect("explicit signed SAM-only policy");
+        let publisher =
+            signed_fixture_package_with_capabilities(&archive, &app_id, &bytes, &["sam"]);
+        let installed = store
+            .install_package(&archive)
+            .expect("signed fixture installs");
+        store
+            .mutate(|state| {
+                state.trusted_publishers.push(publisher.clone());
+                state.apps.push(AppPolicy {
+                    publisher_id: publisher.clone(),
+                    app_id: app_id.clone(),
+                    selected: Some(installed.identity.clone()),
+                    granted_capabilities: vec![Capability::Sam],
+                    launch_profile: Some(LaunchProfile::Secured),
+                    autostart: true,
+                    max_connections: 4,
+                    resource_ceilings: ResourceCeilings {
+                        memory_bytes: Some(256 * 1024 * 1024),
+                        open_files: Some(32),
+                    },
+                });
+                Ok(())
+            })
+            .expect("explicit signed SAM-only policy");
         let (outcome, _) = run_persistent_catalog(&root, &[app_id], &BTreeSet::new()).await;
         outcome.assert_succeeded("secured SAM raw handoff");
         assert_eq!(outcome.detail("capabilities"), &serde_json::json!(["Sam"]));
