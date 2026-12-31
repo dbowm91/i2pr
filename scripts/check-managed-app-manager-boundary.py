@@ -228,7 +228,15 @@ require("1-contract-source", CONTRACT_LIB.is_file(), "contract crate lib.rs is m
 contract_source = CONTRACT_LIB.read_text()
 contract_code = strip_comments(contract_source)
 bridge_source = BRIDGE.read_text()
-bridge_production = strip_comments(bridge_source.split("#[cfg(test)]", 1)[0])
+# Inline test-only fields and methods do not end the production module.
+# Exclude only the dedicated test module, and scan all earlier code.
+test_module = "#[cfg(test)]\nmod tests {"
+require(
+    "3-loopback-only",
+    bridge_source.count(test_module) == 1,
+    "the bridge must have exactly one dedicated test module boundary",
+)
+bridge_production = strip_comments(bridge_source.split(test_module, 1)[0])
 contract_manifest = (CONTRACT_DIR / "Cargo.toml").read_text()
 
 # -- rule 1: one-way dependency -------------------------------------------

@@ -372,7 +372,7 @@ fn control_scoped_is_unrepresentable_and_typed_rejected() {
     assert_eq!(ManagerService::Sam.required_capability(), Capability::Sam);
     assert_eq!(
         ManagerService::SamDatagram.required_capability(),
-        Capability::Sam
+        Capability::SamDatagram
     );
     assert_eq!(ManagerService::I2cp.required_capability(), Capability::I2cp);
 }

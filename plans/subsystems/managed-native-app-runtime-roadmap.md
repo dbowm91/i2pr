@@ -158,6 +158,10 @@ The scoped Proposal 170 adapter remains separately sequenced behind its canonica
 | 408 | closed | `passed-host-owned-loopback-local-service-ingress` | capability + security invariant + protocol extension | `plans/implementation/managed-native-app-runtime/408-host-owned-local-service-ingress.md` | `plans/closure/managed-native-app-runtime/408-status.md` |
 | 409 | closed | `passed-external-rust-managed-app-sdk-and-package-builder` | external interface + infrastructure + developer tooling | `plans/implementation/managed-native-app-runtime/409-external-rust-managed-app-sdk-and-package-builder.md` | `plans/closure/managed-native-app-runtime/409-status.md` |
 | 649 | active | `in-progress-managed-sdk-ordered-events` | infrastructure + invariant | `plans/implementation/managed-native-app-runtime/649-sdk-ordered-events.md` | pending |
+| 651 | active | `in-progress-managed-datagram-record-contract` | infrastructure + invariant | `plans/implementation/managed-native-app-runtime/651-managed-datagram-record-contract.md` | pending |
+| 653 | active | `in-progress-sealed-app-protocol-version` | invariant + infrastructure | `plans/implementation/managed-native-app-runtime/653-sealed-app-protocol-version.md` | pending |
+| 655 | active | `in-progress-private-datagram-child-profile` | invariant + infrastructure | `plans/implementation/managed-native-app-runtime/655-private-datagram-child-profile.md` | pending |
+| 657 | active | `in-progress-v12-datagram-authority` | capability + invariant + private protocol extension | `plans/implementation/managed-native-app-runtime/657-v12-datagram-authority.md` | pending |
 
 
 
