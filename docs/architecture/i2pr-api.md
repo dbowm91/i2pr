@@ -719,3 +719,15 @@ fixture escapes the manifest, and that 22 ids are present (including
 - [i2pr-addressbook.md](i2pr-addressbook.md) — the bridge behind local `NAMING LOOKUP`.
 - [i2pr-daemon.md](i2pr-daemon.md) — the sole owner of the SAM and I2CP listeners and the only projector of `I2cpAction` into runtime state.
 - [overview.md](overview.md) and [dependency-graph.md](dependency-graph.md) — crate index, data flow, and the dependency allowlist.
+
+### Private managed datagram child contract
+
+The runtime-neutral SAM API has a separate typed private datagram child
+parser. Only I2P port/protocol fields and child identifiers are permitted;
+HOST, PORT, HEADER, destination replacement, UDP binding options,
+unknown fields and duplicates are refused. Its registry adapter records
+no host endpoint and keeps existing PRIMARY destination ownership, listener
+collision and child-count bounds. The ordinary SAM parser still requires a
+host UDP PORT for datagram children. This separate contract is infrastructure,
+not a guest-facing service: the managed application runtime may not select
+it until the negotiated distinct grant and signed fixture are qualified.

@@ -209,8 +209,13 @@ fn authority_for_decision(
         },
         max_connections: decision.max_connections,
     };
-    LaunchAuthority::new(&administrator, request)
-        .map_err(|_| LaunchBuildError::Refused("manager launch authority rejected"))
+    LaunchAuthority::new_with_protocol_range(
+        &administrator,
+        request,
+        decision.package.manifest.host_protocol_min.clone(),
+        decision.package.manifest.host_protocol_max.clone(),
+    )
+    .map_err(|_| LaunchBuildError::Refused("manager launch authority rejected"))
 }
 
 fn fresh_instance_id(

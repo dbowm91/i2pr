@@ -34,6 +34,7 @@ jobs:
           cargo test --locked -p i2pr-apphost --all-targets -- --test-threads=1
           cargo test --locked -p i2pr-app-manager-proto -p i2pr-app-state -p i2pr-appd --all-targets -- --test-threads=1
           cargo test --locked -p i2pr-daemon --lib app_runtime_qualification::tests::persisted_autostarts_reach_sam_and_i2cp_again_after_manager_restart -- --exact --test-threads=1
+          cargo test --locked -p i2pr-daemon --lib app_runtime_qualification::tests::signed_private_sam_raw_stream_survives_handoff -- --exact --test-threads=1
       - name: Check secured sandbox boundary
         run: |
           python3 scripts/check-managed-app-secured-sandbox.py
@@ -115,6 +116,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all --check
+      - name: Qualify opt-in embedded static eepsites
+        run: cargo test --locked -p i2pr-daemon --features embedded-eepsites --test service_tunnel_http_server_product embedded_static -- --test-threads=1
       - name: Check workspace
         run: cargo check --locked --workspace
       - name: Check all workspace targets

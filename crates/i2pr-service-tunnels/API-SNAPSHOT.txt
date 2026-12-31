@@ -196,6 +196,7 @@ http::server:fn:admit_post
 http::server:fn:admits
 http::server:fn:classify_presentation
 http::server:fn:enabled
+http::server:fn:filter_embedded_server_request
 http::server:fn:filter_server_request
 http::server:fn:filter_server_request_with_policy
 http::server:fn:filter_server_request_with_spoofed_host

@@ -291,10 +291,15 @@ pub(crate) enum SamDestinationSignalKind {
     Established,
 }
 
+#[cfg(test)]
+pub(crate) type ContainedDatagramEcho = Arc<Mutex<[usize; 2]>>;
+
 /// The complete state the SAM service exposes to the daemon supervisor.
 #[derive(Debug)]
 pub struct SamServiceState {
     config: SamConfig,
+    #[cfg(test)]
+    contained_datagram_echo: Option<ContainedDatagramEcho>,
     /// Production SAM sessions require the router-owned network product.
     /// Local synthetic tunnel material is available only to explicit local
     /// service states used by bounded self-composition tests.
@@ -444,6 +449,8 @@ impl SamServiceState {
             outbound_notify,
             established_notify,
             destination_drivers,
+            #[cfg(test)]
+            contained_datagram_echo: None,
             delivery_counters,
             fault_profile,
             session_control_sockets,
@@ -1419,6 +1426,8 @@ impl SamServiceState {
                 bridge.datagrams_mut().send(identity.as_ref(), &request)
             })
             .map_err(ManagedDatagramError::Datagram)?;
+        #[cfg(test)]
+        eprintln!("managed datagram accepted protocol={}", request.protocol);
         self.notify_outbound_signal(destination_id);
         Ok(())
     }
@@ -1457,7 +1466,111 @@ impl SamServiceState {
             event.sender_authenticated = false;
             event.options = None;
         }
+        #[cfg(test)]
+        if event.is_some() {
+            eprintln!("managed datagram listener received protocol={protocol}");
+        }
         Ok(event)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_contained_datagram_echo(
+        mut self,
+        echo: Option<ContainedDatagramEcho>,
+    ) -> Self {
+        self.contained_datagram_echo = echo;
+        self
+    }
+
+    #[cfg(test)]
+    fn qualify_private_datagram_echo(
+        &self,
+        destination_id: DestinationId,
+        request: &i2pr_client::streaming::transport::TransportSendRequest,
+    ) -> bool {
+        use i2pr_client::datagram::{DatagramInboundRequest, DatagramManager, DatagramSendRequest};
+        let Some(counts) = &self.contained_datagram_echo else {
+            return false;
+        };
+        if request.destination_hash != [0xA5; 32] {
+            return false;
+        }
+        let primary = SamSessionId::new("grant-primary").unwrap();
+        let entry = self
+            .session_registry
+            .get(&primary)
+            .expect("fixture primary");
+        assert_eq!(entry.destination_id(), destination_id);
+        for child in ["stream", "signed", "raw"] {
+            let child = self
+                .session_registry
+                .get(&SamSessionId::new(child).unwrap())
+                .expect("fixture child");
+            assert_eq!(child.parent_session_id(), Some(&primary));
+            assert_eq!(child.destination_id(), destination_id);
+            assert_eq!(child.host_port(), None);
+            assert_eq!(child.host_address(), None);
+        }
+        counts.lock().unwrap()[0] += 1;
+        let destination_hash = *destination_id.as_hash().as_bytes();
+        let destinations = self.sam_destinations.lock().unwrap();
+        let bridge = destinations.get(destination_id).unwrap();
+        bridge.with(|bridge| {
+            let envelope =
+                i2pr_proto::streaming::decode_client_payload(&request.application_payload, 65_536)
+                    .unwrap();
+            let mut receiver = DatagramManager::new();
+            receiver
+                .process_inbound_at(DatagramInboundRequest {
+                    protocol: envelope.protocol,
+                    source_port: envelope.source_port,
+                    destination_port: envelope.destination_port,
+                    payload: &envelope.payload,
+                    transport_sender: destination_hash,
+                    recipient_hash: request.destination_hash,
+                    now_ms: 1_000,
+                    now_seconds: 1,
+                })
+                .unwrap();
+            let received = receiver
+                .pop_received_for_listener(envelope.protocol, envelope.destination_port)
+                .unwrap();
+            assert_eq!(received.sender_authenticated, envelope.protocol == 17);
+            let mut rng = i2pr_crypto::OsRng;
+            let sender = DestinationIdentity::generate(&mut rng).unwrap();
+            let mut sender_manager = DatagramManager::new();
+            let reply = sender_manager
+                .send(
+                    &sender,
+                    &DatagramSendRequest {
+                        destination_hash,
+                        source_port: envelope.destination_port,
+                        destination_port: envelope.source_port,
+                        protocol: envelope.protocol,
+                        options: None,
+                        payload: received.payload,
+                    },
+                )
+                .unwrap();
+            let incoming =
+                i2pr_proto::streaming::decode_client_payload(&reply.application_payload, 65_536)
+                    .unwrap();
+            bridge
+                .datagrams_mut()
+                .process_inbound_at(DatagramInboundRequest {
+                    protocol: incoming.protocol,
+                    source_port: incoming.source_port,
+                    destination_port: incoming.destination_port,
+                    payload: &incoming.payload,
+                    transport_sender: *sender.id().as_hash().as_bytes(),
+                    recipient_hash: destination_hash,
+                    now_ms: 2_000,
+                    now_seconds: 2,
+                })
+                .unwrap();
+        });
+        counts.lock().unwrap()[1] += 1;
+        true
     }
 
     fn handle_udp_bridge_packet(&self, bytes: &[u8], peer: SocketAddr) -> Result<(), &'static str> {
@@ -1967,6 +2080,30 @@ impl SamServiceState {
         Ok(())
     }
 
+    /// Drives a separately authorized private SAM datagram control connection.
+    pub(crate) async fn drive_private_datagram_control(
+        self: Arc<Self>,
+        stream: SamIoStream,
+        cancellation: CancellationToken,
+        service_cancellation: CancellationToken,
+        raw_children: ChildScope,
+    ) -> Result<(), PrivateConnectionAdmissionError> {
+        let permit = Arc::clone(&self.connection_permits)
+            .try_acquire_owned()
+            .map_err(|_| PrivateConnectionAdmissionError::AtCapacity)?;
+        handle_connection(
+            self,
+            stream,
+            SamConnectionOrigin::ManagedAppPrivateDatagrams,
+            permit,
+            cancellation,
+            service_cancellation,
+            raw_children,
+        )
+        .await;
+        Ok(())
+    }
+
     /// Drives the dedicated manager-protocol datagram stream. Each request is
     /// length-prefixed and bounded before allocation; no request names a host
     /// address or can create a socket.
@@ -2107,6 +2244,7 @@ pub(crate) enum PrivateConnectionAdmissionError {
 enum SamConnectionOrigin {
     Loopback { peer_ip: IpAddr },
     ManagedAppPrivate,
+    ManagedAppPrivateDatagrams,
 }
 
 fn encode_public_for(identity: &DestinationIdentity) -> String {
@@ -2540,6 +2678,23 @@ async fn handle_connection(
                 None
             },
         };
+        if matches!(
+            origin,
+            SamConnectionOrigin::ManagedAppPrivate
+                | SamConnectionOrigin::ManagedAppPrivateDatagrams
+        ) {
+            let raw_result = tokio::select! {
+                biased;
+                _ = service_cancellation.cancelled() => Ok(()),
+                _ = cancellation.cancelled() => Ok(()),
+                result = run_raw_stream(Arc::clone(&state), handoff, raw_cancellation) => result,
+            };
+            if let Err(error) = &raw_result {
+                warn!(?error, "raw stream driver ended with error");
+            }
+            state.finish_raw_stream(cleanup, raw_result.is_err());
+            return;
+        }
         // When the scope rejects the raw driver (live task
         // ceiling), unwind the just-allocated attachment through the
         // normal finish path instead of leaking it. The peer observes
@@ -2589,7 +2744,11 @@ fn apply_disposition(
     pending_raw: &mut Option<RawTransitionPayload>,
 ) -> Result<(), ConnectionFailure> {
     let prior_control = match &*connection_state {
-        ServerConnectionState::SessionControl { session_id, .. } => Some(session_id.clone()),
+        ServerConnectionState::SessionControl {
+            session_id,
+            destination_id,
+            ..
+        } => Some((session_id.clone(), *destination_id)),
         _ => None,
     };
     let outcome = match disposition {
@@ -2614,8 +2773,15 @@ fn apply_disposition(
             state.note_control_socket(session_id);
         }
         _ => {
-            if let Some(prior) = prior_control {
+            if let Some((prior, destination_id)) = prior_control {
                 state.forget_control_socket(&prior);
+                if connection_state.is_closed() {
+                    state.teardown_session(
+                        &prior,
+                        destination_id,
+                        SessionTeardownCause::ControlSocketClosed,
+                    );
+                }
             }
         }
     }
@@ -2736,7 +2902,15 @@ async fn dispatch_command(
         return Ok(ConnectionDisposition::Continue { next_state: next });
     }
 
-    let dispatch = dispatch_command_state(state_conn.clone(), outcome, state.max_supported_version);
+    let dispatch = if matches!(origin, SamConnectionOrigin::ManagedAppPrivateDatagrams) {
+        i2pr_api::sam::server_state::dispatch_with_private_datagram_children(
+            state_conn.clone(),
+            outcome,
+            state.max_supported_version,
+        )
+    } else {
+        dispatch_command_state(state_conn.clone(), outcome, state.max_supported_version)
+    };
     match dispatch {
         DispatchOutcome::Stay { reply } => {
             if let Some(reply) = reply {
@@ -2846,6 +3020,22 @@ async fn dispatch_command(
                 next_state: state_conn,
             })
         }
+        DispatchOutcome::RequirePrivateDatagramChild { primary_id, child } => {
+            let result = state
+                .session_registry
+                .add_private_datagram_subsession(&primary_id, &child);
+            let reply = match result {
+                Ok(_) => Reply::Session(SessionStatus::ok_id(child.child_id().as_str())),
+                Err(error) => Reply::Session(SessionStatus::error(
+                    ReplyResult::I2pError,
+                    Some(error.to_string()),
+                )),
+            };
+            write_reply(stream, &reply).await?;
+            Ok(ConnectionDisposition::Continue {
+                next_state: state_conn,
+            })
+        }
         DispatchOutcome::RequireSessionRemove {
             primary_id,
             child_id,
@@ -2886,6 +3076,12 @@ async fn dispatch_command(
             let request = *request;
             let session_id = SamSessionId::new(request.session_id.clone());
             let mut outcome = match origin {
+                SamConnectionOrigin::ManagedAppPrivateDatagrams => {
+                    Err(i2pr_api::sam::server_state::StreamForwardFailed {
+                        result: ReplyResult::I2pError,
+                        message: "STREAM FORWARD is unavailable on private connections".to_owned(),
+                    })
+                }
                 SamConnectionOrigin::ManagedAppPrivate => {
                     Err(i2pr_api::sam::server_state::StreamForwardFailed {
                         result: ReplyResult::I2pError,

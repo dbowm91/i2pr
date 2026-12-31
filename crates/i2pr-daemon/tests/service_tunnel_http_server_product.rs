@@ -866,3 +866,117 @@ async fn http_server_closed_jump_gate_refuses() {
         request.head
     );
 }
+
+#[cfg(feature = "embedded-eepsites")]
+#[tokio::test(flavor = "current_thread")]
+async fn embedded_static_site_authenticated_streams() {
+    let data = temp_data_dir("embedded-static-router");
+    let site = temp_data_dir("embedded-static-site");
+    std::fs::write(site.path().join("index.html"), b"hello embedded").unwrap();
+    std::fs::write(site.path().join(".secret"), b"hidden-secret").unwrap();
+    std::fs::create_dir(site.path().join("empty")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(site.path().join(".secret"), site.path().join("alias")).unwrap();
+    let mut server = http_server_spec("127.0.0.1:0".parse().unwrap());
+    server.target =
+        Some(ServerTarget::parse(&format!("static:{}", site.path().display())).unwrap());
+    let probe = build_manager(data.path(), vec![server.clone()], StaticAliasTable::new());
+    probe.prepare().await.expect("probe prepare");
+    let destination = DestinationRef::ConfiguredDestination(
+        probe
+            .service_destination_b64("alpha-web")
+            .expect("server destination"),
+    );
+    drop(probe);
+    let manager = build_manager(
+        data.path(),
+        vec![client_spec(destination), server],
+        StaticAliasTable::new(),
+    );
+    let (_scope, cancel) = start_supervisors(&manager).await;
+    assert!(manager.server_target_address("alpha-web").is_none());
+    let listener = manager.client_listener_address("alpha-client").unwrap();
+    async fn request(listener: SocketAddr, bytes: &[u8]) -> (Vec<u8>, TcpStream) {
+        let mut stream = TcpStream::connect(listener).await.unwrap();
+        stream.write_all(bytes).await.unwrap();
+        let response = read_head_bounded(&mut stream).await;
+        assert!(!response.is_empty(), "response missing");
+        let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = String::from_utf8_lossy(&response[..end]).to_ascii_lowercase();
+        for forbidden in [
+            "date:",
+            "server:",
+            "x-powered-by:",
+            "etag:",
+            "last-modified:",
+            "via:",
+            "x-http-proxy-reason:",
+        ] {
+            assert!(
+                !head.lines().any(|line| line.starts_with(forbidden)),
+                "{head}"
+            );
+        }
+        assert!(head.contains("connection: close"), "{head}");
+        (response, stream)
+    }
+    let (head, mut stream) =
+        request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+    assert!(head.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(
+        read_body_bounded(&mut stream, &head).await,
+        b"hello embedded"
+    );
+    drop(stream);
+    let (head, mut stream) = request(
+        listener,
+        b"GET /index.html HTTP/1.1\r\nHost: example.i2p\r\nRange: bytes=1-3\r\n\r\n",
+    )
+    .await;
+    assert!(head.starts_with(b"HTTP/1.1 206"));
+    assert_eq!(read_body_bounded(&mut stream, &head).await, b"ell");
+    drop(stream);
+    let (head, stream) = request(listener, b"HEAD / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+    assert!(head.starts_with(b"HTTP/1.1 200"));
+    assert!(head.ends_with(b"\r\n\r\n"));
+    drop(stream);
+    for path in ["/.secret", "/empty/", "/missing", "/../index.html"] {
+        let body = format!("GET {path} HTTP/1.1\r\nHost: example.i2p\r\n\r\n");
+        let (head, mut stream) = request(listener, body.as_bytes()).await;
+        assert!(
+            head.starts_with(b"HTTP/1.1 4"),
+            "{:?}",
+            String::from_utf8_lossy(&head)
+        );
+        let response = read_body_bounded(&mut stream, &head).await;
+        assert!(!String::from_utf8_lossy(&response).contains("hidden-secret"));
+    }
+    #[cfg(unix)]
+    {
+        let (head, _) = request(
+            listener,
+            b"GET /alias HTTP/1.1\r\nHost: example.i2p\r\n\r\n",
+        )
+        .await;
+        assert!(head.starts_with(b"HTTP/1.1 4"));
+    }
+    for bad in [
+        &b"POST / HTTP/1.1\r\nHost: example.i2p\r\nContent-Length: 0\r\n\r\n"[..],
+        &b"GET http://example.i2p/ HTTP/1.1\r\nHost: example.i2p\r\n\r\n"[..],
+        &b"GET / HTTP/1.1\r\nHost: example.i2p\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"[..],
+        &b"GET / HTTP/1.1\r\n\r\n"[..],
+    ] {
+        let (head, _) = request(listener, bad).await;
+        assert!(head.starts_with(b"HTTP/1.1 4"));
+    }
+    // A fresh exchange after the rejected requests still uses the same site.
+    let (head, mut stream) =
+        request(listener, b"GET / HTTP/1.1\r\nHost: example.i2p\r\n\r\n").await;
+    assert_eq!(
+        read_body_bounded(&mut stream, &head).await,
+        b"hello embedded"
+    );
+    assert!(manager.snapshot().server_syns_accepted_total > 0);
+    assert_eq!(manager.snapshot().server_target_dials_succeeded_total, 0);
+    cancel.cancel(i2pr_core::CancellationReason::ParentScope);
+}

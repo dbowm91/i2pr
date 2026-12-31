@@ -11,6 +11,9 @@ keywords = ["i2p", "proxy", "tunnel"]
 categories = ["network-programming"]
 publish = false
 
+[features]
+embedded-eepsites = []
+
 [dependencies]
 base64ct.workspace = true
 i2pr-proto = { path = "../i2pr-proto" }
