@@ -52,7 +52,11 @@ fn rid(value: u32) -> RequestId {
 }
 
 fn authority_with(capabilities: &[Capability]) -> LaunchAuthority {
-    LaunchAuthority::new(
+    authority_with_range(capabilities, 0, PROTOCOL_MINOR)
+}
+
+fn authority_with_range(capabilities: &[Capability], min: u8, max: u8) -> LaunchAuthority {
+    LaunchAuthority::new_with_protocol_range(
         &AdministratorPrincipal::from_authenticated_session(1).expect("administrator"),
         AuthorityRequest {
             principal: ManagerPrincipal {
@@ -73,6 +77,14 @@ fn authority_with(capabilities: &[Capability]) -> LaunchAuthority {
                 requested_open_files: 0,
             },
             max_connections: 8,
+        },
+        i2pr_app_proto::VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: u16::from(min),
+        },
+        i2pr_app_proto::VersionPair {
+            major: u16::from(PROTOCOL_MAJOR),
+            minor: u16::from(max),
         },
     )
     .expect("authority")
@@ -131,7 +143,11 @@ async fn harness(capabilities: &[Capability], policy: OpenPolicy) -> Harness {
 
     // Open the daemon session through the real link, so the route is registered
     // by the reader exactly as production registers it.
-    let authority = authority_with(capabilities);
+    let authority = if capabilities.contains(&Capability::SamDatagram) {
+        authority_with_range(capabilities, 0, i2pr_app_proto::DATAGRAM_PROTOCOL_MINOR)
+    } else {
+        authority_with(capabilities)
+    };
     let (events_tx, events_rx) = mpsc::channel(64);
     let reply = link
         .open_session(
@@ -479,7 +495,13 @@ async fn start_session(
     harness: &mut Harness,
     capabilities: &[Capability],
 ) -> (AppPeer, JoinHandle<SessionEnd>) {
-    let authority = authority_with(capabilities);
+    start_session_with_authority(harness, authority_with(capabilities)).await
+}
+
+async fn start_session_with_authority(
+    harness: &mut Harness,
+    authority: LaunchAuthority,
+) -> (AppPeer, JoinHandle<SessionEnd>) {
     let instance = authority.instance_id().clone();
     // `app_side` stays whole so the application peer can read and write it; the
     // session gets the other end split, because it reads in one task and writes
@@ -734,6 +756,43 @@ async fn a_wrong_instance_id_kills_the_launch() {
 }
 
 #[tokio::test]
+async fn matching_greeting_and_hello_outside_the_sealed_range_are_refused() {
+    let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
+    let (mut app, task) =
+        start_session_with_authority(&mut harness, authority_with_range(&[Capability::Sam], 0, 0))
+            .await;
+    app.greet().await;
+    app.send_control(&hello()).await;
+    assert_eq!(
+        end_of(task).await,
+        SessionEnd::Refused(AppdError::Contract(
+            i2pr_app_proto::ContractError::UnsupportedVersion
+        ))
+    );
+}
+
+#[tokio::test]
+async fn greeting_and_hello_cannot_disagree_on_a_supported_minor() {
+    let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
+    let (mut app, task) = start_session(&mut harness, &[Capability::Sam]).await;
+    app.greet_with(Role::Application, PROTOCOL_MAJOR, 0).await;
+    app.send_control(&AppToHostMessage::Hello {
+        request_id: rid(2),
+        app_id: AppId::parse(APP_ID).expect("app id"),
+        instance_id: AppInstanceId::new(INSTANCE).expect("instance"),
+        protocol_major: PROTOCOL_MAJOR,
+        protocol_minor: PROTOCOL_MINOR,
+    })
+    .await;
+    assert_eq!(
+        end_of(task).await,
+        SessionEnd::Refused(AppdError::Contract(
+            i2pr_app_proto::ContractError::UnsupportedVersion
+        ))
+    );
+}
+
+#[tokio::test]
 async fn an_unsupported_future_protocol_minor_kills_the_launch() {
     let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
     let (mut app, task) = start_session(&mut harness, &[Capability::Sam]).await;
@@ -958,6 +1017,81 @@ async fn an_ungranted_service_is_refused_before_the_daemon_is_told() {
             .await,
         0,
         "nothing may reach the daemon for a capability the launch does not hold"
+    );
+    drop(app);
+    let _ = end_of(task).await;
+}
+
+#[tokio::test]
+async fn legacy_minor_cannot_use_a_v12_datagram_grant() {
+    let grants = [Capability::Sam, Capability::SamDatagram];
+    let mut harness = harness(&grants, OpenPolicy::Accept).await;
+    let (mut app, task) =
+        start_session_with_authority(&mut harness, authority_with_range(&grants, 0, 2)).await;
+    app.greet().await;
+    app.send_control(&hello()).await;
+    assert!(matches!(
+        app.recv_control().await,
+        HostToAppMessage::Reply {
+            outcome: AppRequestOutcome::Succeeded,
+            ..
+        }
+    ));
+    assert_eq!(
+        app.recv_control().await,
+        HostToAppMessage::Capabilities {
+            capabilities: vec![Capability::Sam]
+        }
+    );
+    app.send_control(&AppToHostMessage::Open {
+        request_id: rid(3),
+        stream_id: 1,
+        service: AppService::SamDatagram,
+    })
+    .await;
+    assert!(
+        matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Failed(error), .. } if error.code == RequestErrorCode::PermissionDenied)
+    );
+    drop(app);
+    let _ = end_of(task).await;
+}
+
+#[tokio::test]
+async fn v12_does_not_grant_datagrams_without_explicit_authority() {
+    let mut harness = harness(&[Capability::Sam], OpenPolicy::Accept).await;
+    let (mut app, task) =
+        start_session_with_authority(&mut harness, authority_with_range(&[Capability::Sam], 2, 2))
+            .await;
+    app.greet_with(Role::Application, PROTOCOL_MAJOR, 2).await;
+    app.send_control(&AppToHostMessage::Hello {
+        request_id: rid(2),
+        app_id: AppId::parse(APP_ID).expect("app id"),
+        instance_id: AppInstanceId::new(INSTANCE).expect("instance"),
+        protocol_major: PROTOCOL_MAJOR,
+        protocol_minor: 2,
+    })
+    .await;
+    assert!(matches!(
+        app.recv_control().await,
+        HostToAppMessage::Reply {
+            outcome: AppRequestOutcome::Succeeded,
+            ..
+        }
+    ));
+    assert_eq!(
+        app.recv_control().await,
+        HostToAppMessage::Capabilities {
+            capabilities: vec![Capability::Sam]
+        }
+    );
+    app.send_control(&AppToHostMessage::Open {
+        request_id: rid(3),
+        stream_id: 1,
+        service: AppService::SamDatagram,
+    })
+    .await;
+    assert!(
+        matches!(app.recv_control().await, HostToAppMessage::Reply { outcome: AppRequestOutcome::Failed(error), .. } if error.code == RequestErrorCode::PermissionDenied)
     );
     drop(app);
     let _ = end_of(task).await;
