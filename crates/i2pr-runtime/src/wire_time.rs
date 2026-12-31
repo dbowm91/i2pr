@@ -31,7 +31,10 @@ mod tests {
         assert_eq!(nearest_second(Duration::new(42, 500_000_000)), 43);
         assert_eq!(nearest_second(Duration::new(42, 999_999_999)), 43);
         assert_eq!(nearest_second(Duration::new(0, 500_000_000)), 1);
-        assert_eq!(nearest_second(Duration::new(u64::MAX, 999_999_999)), u64::MAX);
+        assert_eq!(
+            nearest_second(Duration::new(u64::MAX, 999_999_999)),
+            u64::MAX
+        );
     }
 
     #[test]
@@ -42,7 +45,8 @@ mod tests {
 
         let ssu2 = include_str!("ssu2_runtime.rs");
         assert_eq!(
-            ssu2.matches("crate::wire_time::now_wire_timestamp()").count(),
+            ssu2.matches("crate::wire_time::now_wire_timestamp()")
+                .count(),
             7
         );
         assert!(ssu2.contains("state.token_store.expire(now_secs)"));
