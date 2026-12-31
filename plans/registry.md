@@ -16,6 +16,10 @@ Active: [private SAM raw-stream ownership](implementation/managed-native-app-run
 
 Active: [inherited app-channel deadline and cancellation evidence](implementation/managed-native-app-runtime/660-inherited-channel-deadline.md). Scope: signed Secured fixture-only native readiness and cancellation/cleanup; no SDK API or sandbox changes.
 
+## Plan 664: bounded peer-pool tracking
+
+Active: [bounded peer identity accounting](implementation/network-participation/664-bounded-peer-pool-history.md). Scope: bounded selection and outstanding dial state, explicit lifetime admission history saturation; no transport ownership or live qualification change.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

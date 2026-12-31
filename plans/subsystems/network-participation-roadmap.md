@@ -1504,3 +1504,5 @@ that family's selection state, not an `i2pr` defect and not a pass. Plan 493
 binds to it; the model is
 `docs/operations/ssu2-private-lan-qualification.md` and it is bound from
 `specs/CONFORMANCE.md`. Plan 513 is **registered** (`registered-live-netdb-discovery-spine`): it discharges Plan 497's **M2** and **limitation 1** -- the shared routing-table consumer has no production reader, and the table is populated in a live daemon while no live lookup consults it. The router runs **only** a `LeaseSet2` lookup today; the exploratory and RouterInfo kinds have no production caller. The plan lands the RouterInfo-kind resolution first, because the exploration's answers are peer *hashes* and a peer the router cannot resolve is only a name, and then the exploratory lookup, with Plan 102's exploratory-tunnel authority honoured.
+
+Plan 664 registers bounded peer-pool tracking and explicit admission-history saturation. The existing transport-qualified selector, per-period budget and transport ownership remain unchanged; native signed local fixture evidence is required.
