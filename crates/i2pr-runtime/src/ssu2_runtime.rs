@@ -7250,17 +7250,16 @@ impl Ssu2RuntimeService {
             },
         );
         self.shared.backoff.clear(entry.dial_key);
-        if let Some(tx) = completion {
-            if tx
+        if let Some(tx) = completion
+            && tx
                 .send(DialCompletion::Established(link, used_cached))
                 .is_err()
-            {
-                self.remove_active_locked(state, &link_id);
-                let _ = self
-                    .shared
-                    .manager
-                    .close_link(link_id, TerminationCategory::IoClosure);
-            }
+        {
+            self.remove_active_locked(state, &link_id);
+            let _ = self
+                .shared
+                .manager
+                .close_link(link_id, TerminationCategory::IoClosure);
         }
     }
 
