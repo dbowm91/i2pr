@@ -316,7 +316,7 @@ impl FixtureArgs {
             .map_err(|_| FixtureError::UnsupportedArgument("--i2pr-app-instance".to_owned()))?;
         let scenario = if app_id.ends_with(".i2cp") {
             Scenario::I2cpHappyPath
-        } else if app_id.ends_with(".sam") {
+        } else if app_id.ends_with(".sam") || app_id.ends_with(".samwire") {
             Scenario::SamHappyPath
         } else {
             return Err(FixtureError::UnsupportedArgument(
