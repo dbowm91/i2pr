@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "support/boundary_scan.rs"]
+mod boundary_scan;
+
 use std::path::Path;
 
 fn source(path: &str) -> String {
@@ -96,17 +99,41 @@ fn check_the_dial_uses_a_bound_family(product: &str) -> Option<String> {
 }
 
 fn check_the_pool_counts_the_skip(pool: &str) -> Option<String> {
-    let body = function_body(pool, "pub fn plan(")?;
+    let code = boundary_scan::strip_comments(pool);
+    let Some(body) = function_body(&code, "pub fn plan(") else {
+        return Some("the pool plan is absent".to_owned());
+    };
     if !body.contains("admit_ssu2_dial_targets(") || !body.contains("skipped_no_ssu2") {
         return Some("the pool must count skipped_no_ssu2 through admission".to_owned());
     }
-    if body.contains("retain(") || body.contains("remove(") {
-        return Some("the pool must not evict a peer it already holds".to_owned());
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    let bounded = concat!(
+        "letselected=&admission.targets",
+        "[..admission.targets.len().min(MAX_POOLED_PEERS)];"
+    );
+    let retention = "self.peers.retain(|peer,state|state.dialing||selected.contains(peer));";
+    let fallback = body.find("select_version_gated_peers(");
+    let admission = body.rfind("admit_ssu2_dial_targets(");
+    let selected = compact.find(bounded);
+    let pruned = compact.find(retention);
+    if !matches!((selected, pruned), (Some(selected), Some(pruned)) if selected < pruned)
+        || compact.matches(".retain(").count() != 1
+        || compact.contains(".remove(")
+        || compact.contains(".clear(")
+        || compact.contains(".drain(")
+        || compact.contains(".split_off(")
+        || compact.contains("self.peers=")
+    {
+        return Some("the pool must retain selected peers and outstanding dials".to_owned());
     }
-    let floodfill = body.find("select_version_gated_floodfills(")?;
-    let empty = body.find("targets().is_empty()")?;
-    let fallback = body.find("select_version_gated_peers(")?;
-    if !(floodfill < empty && empty < fallback) {
+    let floodfill = body.find("select_version_gated_floodfills(");
+    let empty = body.find("targets().is_empty()");
+    let ordered = matches!(
+        (floodfill, empty, fallback, admission),
+        (Some(floodfill), Some(empty), Some(fallback), Some(admission))
+            if floodfill < empty && empty < fallback && fallback < admission
+    );
+    if !ordered {
         return Some("the floodfill preference and its empty-set fallback must stay".to_owned());
     }
     None
@@ -252,6 +279,30 @@ pub fn plan() {
 }
 ";
     assert!(check_the_pool_counts_the_skip(violating).is_some());
+}
+
+#[test]
+fn the_guard_reports_a_pool_that_evicts_outstanding_dials() {
+    let pool = source("crates/i2pr-daemon/src/peer_pool.rs");
+    for replacement in ["selected.contains(peer)", "true", "false"] {
+        let mutated = pool.replacen("state.dialing || selected.contains(peer)", replacement, 1);
+        assert_ne!(pool, mutated);
+        assert!(check_the_pool_counts_the_skip(&mutated).is_some());
+    }
+    let mutated = pool.replacen(
+        "let mut planned = Vec::new();",
+        "self.peers.clear(); let mut planned = Vec::new();",
+        1,
+    );
+    assert_ne!(pool, mutated);
+    assert!(check_the_pool_counts_the_skip(&mutated).is_some());
+    let mutated = pool.replacen(
+        "admission.targets.len().min(MAX_POOLED_PEERS)",
+        "admission.targets.len()",
+        1,
+    );
+    assert_ne!(pool, mutated);
+    assert!(check_the_pool_counts_the_skip(&mutated).is_some());
 }
 
 #[test]
