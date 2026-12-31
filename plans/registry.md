@@ -24,6 +24,10 @@ Active: [typed SDK interruption](implementation/managed-native-app-runtime/663-s
 
 Active: [bounded peer identity accounting](implementation/network-participation/664-bounded-peer-pool-history.md). Scope: bounded selection and outstanding dial state, explicit lifetime admission history saturation; no transport ownership or live qualification change.
 
+## Plan 666: local clock health foundation
+
+Active: [local clock continuity assessment](implementation/workspace-foundation/666-local-clock-health.md). Scope: bounded independent wall/monotonic samples, typed stability and recovery; no router consumer, time synchronization, protocol policy, or public qualification.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

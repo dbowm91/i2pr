@@ -117,6 +117,8 @@ product-path defect that outlived them.
 | 372 | passed | invariant — provision the CI guard's own dependency; make inventory drift fail closed | plans/closure/workspace-foundation/372-status.md (`passed-ci-guard-dependencies-provisioned-and-inventory-drift-now-fails-closed`) |
 | 608 | passed | invariant — locked JSON parser clears the advisory gate | plans/closure/workspace-foundation/608-status.md (`passed-locked-json-parser-clears-the-advisory-gate`; lockfile-only `serde_json` 1.0.151 → 1.0.157, `cargo deny` advisory gate green, no exception, manifest unchanged, MSRV 1.89 green) |
 
+| 666 | active | infrastructure — local clock continuity and bounded recovery | plans/implementation/workspace-foundation/666-local-clock-health.md |
+
 **Plan 372 extends the same theme one level further up.** The Plan 365 guard was
 correct, and it still never ran on macOS: it needs PyYAML, nothing installed it, and it
 fails closed by design, so `Quality (macos-latest)` was red on `main` too. A guard's
