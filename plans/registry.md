@@ -888,6 +888,7 @@ Full per-plan history (000–262) lives in the subsystem roadmaps §7 tables.
 | Plan | State | Implementation handoff | Dependency / observable outcome |
 | --- | --- | --- | --- |
 | 658 | active | [Initial Confirmed physical writer ownership](implementation/ssu2/658-initial-confirmed-writer-ownership.md) | Exact local-dial writer acceptance and cleanup; qualification pending, no public-network or MTU change |
+| 661 | active | [Native loopback UDP option readback](implementation/ssu2/661-native-loopback-udp-options.md) | Isolated SDK fixture only; native qualification pending, production MTU remains unchanged |
 
 ## Verification policy
 

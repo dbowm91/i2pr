@@ -641,7 +641,7 @@ async fn plan169_canonical_self_composed_trajectory() {
     drop(state);
 }
 
-#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[tokio::test(flavor = "current_thread")]
 async fn plan169_repeated_lifecycle_soak() {
     // A deterministic bounded repeat test that
     // creates/destroys sessions enough times to prove the registry,
@@ -683,10 +683,26 @@ async fn plan169_repeated_lifecycle_soak() {
         write_disconnect(&mut client_b, "soak").await;
         drop(client_a);
         drop(client_b);
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
-        let snapshot = state.snapshot();
+        // TCP readiness and connection teardown are not bounded by scheduler yields.
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = state.snapshot();
+                if snapshot.connection_count == 0
+                    && snapshot.session_count == 0
+                    && snapshot.destination_count == 0
+                {
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "cycle {cycle}: teardown did not reach baseline: {:?}",
+                state.snapshot()
+            )
+        });
         assert_eq!(snapshot.connection_count, 0, "cycle {cycle}");
         assert_eq!(snapshot.session_count, 0, "cycle {cycle}");
         assert_eq!(snapshot.destination_count, 0, "cycle {cycle}");
