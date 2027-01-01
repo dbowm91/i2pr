@@ -17,6 +17,7 @@ mod app_runtime_qualification;
 mod bandwidth_eligibility;
 pub mod bootstrap;
 pub mod cli;
+mod clock_health;
 pub mod config;
 pub mod console;
 pub mod control_sources;

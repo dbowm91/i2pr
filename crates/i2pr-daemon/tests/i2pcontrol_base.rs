@@ -542,7 +542,9 @@ async fn standalone_reference_client_uses_actual_i2pcontrol_tls_listener() {
         .expect("reference client launched");
     assert!(output.status.success(), "reference client failed");
     assert_eq!(
-        String::from_utf8(output.stdout).expect("fixed witness output").trim(),
+        String::from_utf8(output.stdout)
+            .expect("fixed witness output")
+            .trim(),
         "PASS: actual I2PR API 1 authenticated TLS reference client, RouterInfo and BOB"
     );
 }

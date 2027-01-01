@@ -475,6 +475,40 @@ impl RelayTargetMaterialSource for ValidatedStoreMaterialSource<'_> {
     }
 }
 
+/// A single caller-owned target observation with separate accounting and
+/// wire DateTime domains.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelayTargetTime {
+    now_secs: u64,
+    now_ms: u64,
+    wire_datetime_secs: u64,
+}
+
+impl RelayTargetTime {
+    /// Converts a production Unix wall-clock sample. Signed responses and
+    /// token/freshness accounting retain floor seconds.
+    pub fn from_wall_millis(now_ms: u64) -> Self {
+        let now_secs = now_ms / 1_000;
+        let wire_datetime_secs = now_secs
+            .saturating_add(u64::from(now_ms % 1_000 >= 500))
+            .min(u64::from(u32::MAX));
+        Self {
+            now_secs,
+            now_ms,
+            wire_datetime_secs,
+        }
+    }
+
+    /// Preserves explicit integral inputs exactly, including the wire value.
+    pub(crate) fn from_explicit(now_secs: u64, now_ms: u64) -> Self {
+        Self {
+            now_secs,
+            now_ms,
+            wire_datetime_secs: now_secs,
+        }
+    }
+}
+
 /// Answers one relay introduction.
 ///
 /// The owner verifies the introduction through the runtime's own target
@@ -493,6 +527,27 @@ pub fn drive_relay_target(
     now_secs: u64,
     now_ms: u64,
 ) -> RelayTargetOutcome {
+    drive_relay_target_with_time(
+        owner,
+        source,
+        event,
+        RelayTargetTime::from_explicit(now_secs, now_ms),
+    )
+}
+
+/// Answers an introduction using a single observation with explicit wire
+/// DateTime and accounting domains.
+pub fn drive_relay_target_with_time(
+    owner: &mut RelayTargetOwner,
+    source: &dyn RelayTargetMaterialSource,
+    event: &i2pr_runtime::Ssu2InboundTarget,
+    time: RelayTargetTime,
+) -> RelayTargetOutcome {
+    let RelayTargetTime {
+        now_secs,
+        now_ms,
+        wire_datetime_secs,
+    } = time;
     if !owner.enabled {
         owner.refuse(RelayTargetRefusal::Disabled);
         return RelayTargetOutcome::Refused(RelayTargetRefusal::Disabled);
@@ -533,7 +588,14 @@ pub fn drive_relay_target(
         }
         Ok(true) => {
             owner.counters.intros_verified += 1;
-            answer_introduction(owner, event, &material, own_endpoint, now_secs)
+            answer_introduction(
+                owner,
+                event,
+                &material,
+                own_endpoint,
+                now_secs,
+                wire_datetime_secs,
+            )
         }
         Err(error) => {
             let reason = map_relay_error(error);
@@ -550,6 +612,7 @@ fn answer_introduction(
     material: &RequesterMaterial,
     own_endpoint: i2pr_runtime::Ssu2Endpoint,
     now_secs: u64,
+    wire_datetime_secs: u64,
 ) -> RelayTargetOutcome {
     let block = &event.block;
     let nonce = block.nonce();
@@ -624,7 +687,7 @@ fn answer_introduction(
         own_endpoint,
         block.endpoint(),
         accept,
-        now_secs,
+        wire_datetime_secs,
     ) {
         Ok(()) => {
             owner.counters.hole_punches_staged += 1;
@@ -671,5 +734,32 @@ fn map_target_error(error: i2pr_runtime::Ssu2RelayTargetError) -> RelayTargetRef
         i2pr_runtime::Ssu2RelayTargetError::EstablishmentRefused => {
             RelayTargetRefusal::EstablishmentRefused
         }
+    }
+}
+
+#[cfg(test)]
+mod wire_time_tests {
+    use super::RelayTargetTime;
+
+    #[test]
+    fn target_wire_time_keeps_accounting_and_legacy_inputs() {
+        for (millis, expected) in [(42_499, 42), (42_500, 43), (42_999, 43)] {
+            let time = RelayTargetTime::from_wall_millis(millis);
+            assert_eq!(time.now_secs, 42);
+            assert_eq!(time.now_ms, millis);
+            assert_eq!(time.wire_datetime_secs, expected);
+        }
+        let explicit = RelayTargetTime::from_explicit(7, 42_999);
+        assert_eq!(explicit.now_secs, 7);
+        assert_eq!(explicit.now_ms, 42_999);
+        assert_eq!(explicit.wire_datetime_secs, 7);
+
+        let end = u64::from(u32::MAX) * 1_000 + 999;
+        let time = RelayTargetTime::from_wall_millis(end);
+        assert_eq!(time.now_secs, u64::from(u32::MAX));
+        assert_eq!(time.wire_datetime_secs, u64::from(u32::MAX));
+        let overflow = RelayTargetTime::from_wall_millis(u64::MAX);
+        assert_eq!(overflow.now_secs, u64::MAX / 1_000);
+        assert_eq!(overflow.wire_datetime_secs, u64::from(u32::MAX));
     }
 }
