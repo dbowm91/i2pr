@@ -14678,6 +14678,97 @@ mod tests {
         assert_eq!(counters.peer_test_send_failures, 0);
     }
 
+#[tokio::test]
+    async fn peer_test_carrier_freshness_precedes_both_ingress_routes() {
+        let sender = UdpSocket::bind("127.0.0.1:0").await.expect("sender");
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.expect("receiver");
+        let source = sender.local_addr().expect("source");
+        let target = receiver.local_addr().expect("target");
+        let endpoint = Ssu2Endpoint::from_socket_addr(source).expect("body endpoint");
+        let address = Ssu2Endpoint::from_socket_addr(target).expect("carrier address");
+        let bound = i2pr_transport_ssu2::PEER_TEST_MAX_CLOCK_SKEW_SECONDS;
+        let now_secs = wall_secs();
+        let fresh = u32::try_from(now_secs).expect("Unix clock");
+        for (time, accepted) in [
+            (now_secs - bound, true),
+            (now_secs + bound, true),
+            (now_secs - bound - 1, false),
+            (now_secs + bound + 1, false),
+        ] {
+            assert_eq!(
+                i2pr_transport_ssu2::check_peer_test_freshness(
+                    u32::try_from(time).expect("wire clock"),
+                    now_secs,
+                )
+                .is_ok(),
+                accepted,
+            );
+        }
+
+        for production in [true, false] {
+            for message in 5..=7 {
+                for (carrier, accepted) in [
+                    (fresh - 60, true),
+                    (fresh + 60, true),
+                    (fresh - 180, false),
+                    (fresh + 180, false),
+                ] {
+                    let (service, keys) = if production {
+                        service_bound_to(target, true)
+                    } else {
+                        controlled_test_service(true)
+                    };
+                    let block = PeerTestBlock::new(
+                        message,
+                        0,
+                        None,
+                        constants::SSU2_VERSION,
+                        7,
+                        fresh,
+                        endpoint,
+                        Vec::new(),
+                    )
+                    .expect("body");
+                    let (dest, src) = peer_test_conn_ids(block.nonce(), message == 6);
+                    let datagram = build_out_of_session_peer_test_to_with_timestamp(
+                        &keys.intro,
+                        address,
+                        src,
+                        dest,
+                        1,
+                        carrier,
+                        block.clone(),
+                    )
+                    .expect("carrier");
+                    sender.send_to(&datagram, target).await.expect("send");
+                    let mut received = [0_u8; 1500];
+                    let (len, peer) =
+                        tokio::time::timeout(Duration::from_secs(2), receiver.recv_from(&mut received))
+                            .await
+                            .expect("bounded receive")
+                            .expect("receive");
+                    assert_eq!(peer, source);
+                    let _ = service.handle_datagram(&received[..len], peer, true, Some(target));
+                    let inbox = service.take_inbound_peer_tests();
+                    assert_eq!(inbox.len(), usize::from(production && accepted));
+                    if let Some(entry) = inbox.first() {
+                        assert_eq!(entry.ingress, PeerTestIngressKind::OutOfSession);
+                        assert_eq!(entry.block, block);
+                        assert_eq!(entry.source, source);
+                        assert_eq!(entry.address, Some(address));
+                    }
+                    assert_eq!(service.snapshot().cheap_drops, u64::from(!accepted));
+                    let counters = &service.shared.counters;
+                    assert_eq!(
+                        counters.controlled_drops.load(Ordering::Relaxed),
+                        u64::from(!production && accepted),
+                    );
+                    assert_eq!(service.snapshot().datagrams_sent, 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn peer_test_out_of_session_refuses_after_shutdown() {
         let bind = SocketAddr::from(([127, 0, 0, 1], 43_000));
