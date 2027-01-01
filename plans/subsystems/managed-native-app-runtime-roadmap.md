@@ -283,6 +283,11 @@ Plan 660 qualifies a signed Secured single-owner inherited-channel readiness and
 
 Plan 663 builds on Plan 660 with typed cooperative interruption for existing framed SDK operations. The caller retains readiness, timer and cancellation ownership; no new sandbox grant, socket, task or wire behavior is introduced.
 
+Plan 668 develops a candidate versioned ML-DSA managed-app signature envelope,
+required algorithm/publisher binding and bounded transcript. No package admission,
+key/trust migration, shared-provider verification or Secured sandbox change is
+claimed; see [the candidate contract](../../docs/architecture/managed-app-signature-v2.md).
+
 Plan 674 stages a scoped DurableStore offline contract for IRC/Mail references.
 The candidate gate and in-memory host ownership model do not add a live grant,
 manager service, SDK/runtime wire path, persistent storage or sandbox change.

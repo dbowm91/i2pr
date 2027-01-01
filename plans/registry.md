@@ -36,6 +36,10 @@ Active: [local clock continuity assessment](implementation/workspace-foundation/
 
 Active: [bounded daemon clock observation](implementation/workspace-foundation/667-ssu2-owner-clock-observation.md). Scope: existing SSU2 group tick, rate-bounded paired sampling and typed in-process health; no signing, readiness, protocol, clock adjustment, or public qualification changes.
 
+## Plan 668: managed-app signature V2 framing foundation
+
+Active: [candidate ML-DSA envelope and trust profile](implementation/managed-native-app-runtime/668-managed-app-signature-v2-foundation.md). Scope: bounded candidate framing, version/domain/algorithm/key-bound transcript and explicit caller pin; no cryptographic verifier, product admission, trust migration or live qualification.
+
 ## Plan 669: controlled Java ELS2 requester readiness
 
 Active: [controlled Java ELS2 requester readiness](implementation/i2pcontrol-proposal-170/669-java-els2-controlled-readiness.md). Scope: synthetic SAM STREAM helper lifecycle/deadline/integrity corrective; Plan 479 controlled candidate evidence is not Plan 437 closure. No Java ELS2 row executed.
@@ -59,6 +63,10 @@ Active: [production PeerTest carrier timestamp](implementation/network-participa
 ## Plan 674: scoped DurableStore candidate
 
 Active: [scoped DurableStore offline contract](implementation/managed-native-app-runtime/674-durable-store-candidate.md). Scope: versioned offline protocol and test-only host ownership/capacity model; no live grant, host storage, SDK, sandbox or network activation.
+
+## Plan 675: PeerTest carrier receive freshness
+
+Active: [PeerTest carrier receive freshness](implementation/network-participation/675-peer-test-carrier-receive-freshness.md). Scope: validate the parsed out-of-session carrier before either runtime ingress handoff using the existing ±120-second window; preserve independent body freshness and existing replay/role/auth gates.
 
 ## Status vocabulary projection
 
