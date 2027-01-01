@@ -1319,8 +1319,14 @@ mod tests {
 
         let store = PackageStore::open(tmp.path().join("store")).unwrap();
         for path in [&mixed, &candidate] {
-            assert!(matches!(verify_file(path), Err(PackageError::InvalidArchive)));
-            assert!(matches!(store.install(path), Err(PackageError::InvalidArchive)));
+            assert!(matches!(
+                verify_file(path),
+                Err(PackageError::InvalidArchive)
+            ));
+            assert!(matches!(
+                store.install(path),
+                Err(PackageError::InvalidArchive)
+            ));
             assert!(store.list().unwrap().is_empty());
         }
         let legacy = tmp.path().join("legacy.i2prapp");

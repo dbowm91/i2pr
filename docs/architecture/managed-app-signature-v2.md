@@ -71,6 +71,73 @@ The reviewed shared signature provider must verify pure ML-DSA over these
 exact message and context bytes; do not swap in prehash mode or a local
 implementation, or claim FIPS validation merely from an algorithm label.
 
+## Shared-provider compatibility gate
+
+The unpublished [eggnet-sign foundation at 2e126d26](https://github.com/eggstack/eggserve/tree/2e126d265e925126f35dbd4187ea263acf4814ee/crates/eggnet-sign)
+is not a byte-compatible V2 verifier. Its explicit algorithm policy and final
+raw key/signature lengths match these profiles, but its `Context::frame`
+prepends the `eggnet-sign\0` frame schema, algorithm, application version,
+domain and message length, and signs that message using pure ML-DSA with an
+**empty FIPS 204 provider context**. The current candidate instead requires
+the exact transcript above and the **nonempty FIPS 204 context**
+`I2PR-APP-PACKAGE-V2`. Passing the candidate transcript as an eggnet-sign
+application message changes both inputs. Matching key and signature sizes
+does not make the two constructions interchangeable.
+
+The size contracts also differ. eggnet-sign caps its application message at
+1 MiB; the current V2 transcript may be 1,116,804 bytes for ML-DSA-87
+(65,536-byte manifest plus 1,048,576-byte inventory and framing/key/pin).
+Do not silently shrink either candidate bound or truncate the message.
+The legacy eggnet-sign Ed25519 migration policy verifies only its own framed
+records, not existing raw V1 package transcripts.
+
+The preferred V2 adapter is an explicitly supported, bounded pure ML-DSA
+nonempty-context operation in the shared provider, without extra framing,
+using the exact validated algorithm, expected pin, transcript bytes and
+context. Its message bound must accommodate the existing maximum transcript.
+The pinned aws-lc-rs 1.19.0 public
+[`PqdsaKeyPair::sign`](https://docs.rs/crate/aws-lc-rs/1.19.0/source/src/pqdsa/key_pair.rs)
+and [verification interface](https://docs.rs/crate/aws-lc-rs/1.19.0/source/src/pqdsa/signature.rs)
+do not expose a context parameter; the implementation passes
+`No_EVP_PKEY_CTX_consumer`. Its digest verification explicitly rejects the
+ML-DSA case. Await a reviewed upstream-supported operation and qualification;
+neither locally emulating FIPS 204 context/prehash nor using a raw digest
+as a substitute is a migration path.
+
+Before any admitted or published format is frozen, separately review the
+common-contract alternative. Since this V2 candidate is unaccepted and has
+no external consumers, explicitly revising its candidate contract and golden
+fixtures is possible, rather than preserving an incompatible provisional
+choice solely for its own sake. The reviewed replacement must be the only
+accepted transcript construction for its version, and must never implicitly
+accept provisional V2 signatures. If either format is published or admitted
+before replacement, use a distinct admitted version, publisher namespace
+and policy. Two constructions must not share a version and pin policy.
+
+One candidate would use the exact existing shared application frame, with an
+assigned package-specific context/domain/version, over the full canonical
+record after a reviewed provider-bound increase. Another could use an
+explicitly typed, domain-bound SHA-512 digest of the entire length-framed
+canonical package record as the shared-frame application message, provided
+the digest algorithm and canonical encoding are committed by the version
+and domain. This fits the existing message bound. Such a construction is
+pure ML-DSA signing an application digest in an explicit frame, not the
+FIPS 204 HashML-DSA algorithm or the V2 contextual operation specified
+above. Neither alternative is selected or implemented in this lane. Compare
+exact independent vectors for the two provider contracts, digest/canonical
+record tampering, bounds and cross-construction rejection before choosing
+the common contract. Preserve the existing raw V1 verifier.
+
+The next isolated provider rehearsal must use a released, pinned shared
+provider with independent nonempty-context ML-DSA-65 and -87 vectors and
+positive and negative controls for empty/wrong context, wrong algorithm,
+wrong pin, changed header/key/manifest/inventory/signature, and exact
+maximum-size metadata. It must also prove rejection of the alternate
+eggnet-sign application-framed message, and no fallback to V1/Ed25519.
+The rehearsal remains separate from production package admission and trust.
+No current shared-provider capability, signature validity or installation
+claim follows from this format qualification.
+
 ## Migration and rollback gates
 
 Before enabling V2 admission, coordinate the shared signature provider and

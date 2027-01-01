@@ -227,7 +227,9 @@ mod tests {
     use super::*;
 
     fn fixture(profile: Profile) -> (Vec<u8>, Vec<u8>, RequiredPublisher) {
-        let key: Vec<u8> = (0..profile.public_key_bytes()).map(|i| (i % 251) as u8).collect();
+        let key: Vec<u8> = (0..profile.public_key_bytes())
+            .map(|i| (i % 251) as u8)
+            .collect();
         let signature = vec![0xa5; profile.signature_bytes()];
         let required = RequiredPublisher {
             profile,
@@ -259,7 +261,10 @@ mod tests {
             assert_eq!(crate::hex(required.fingerprint.as_bytes()), fingerprint);
             let manifest = br#"{"schema_version":2,"app_id":"golden.app"}"#;
             let transcript = parsed.transcript(manifest, b"[]").unwrap();
-            assert_eq!(transcript, signing_transcript(profile, &key, manifest, b"[]").unwrap());
+            assert_eq!(
+                transcript,
+                signing_transcript(profile, &key, manifest, b"[]").unwrap()
+            );
             assert_eq!(crate::hex(&Sha384::digest(&transcript)), transcript_hash);
         }
     }
@@ -269,16 +274,28 @@ mod tests {
         let (key, signature, required) = fixture(Profile::MlDsa87);
         let encoded = encode_unverified(required.profile, &key, &signature).unwrap();
         let (_, _, weaker) = fixture(Profile::MlDsa65);
-        assert_eq!(decode_unverified(&encoded, weaker).err(), Some(FormatError::ProfileMismatch));
+        assert_eq!(
+            decode_unverified(&encoded, weaker).err(),
+            Some(FormatError::ProfileMismatch)
+        );
         let mut changed_key = encoded.clone();
         changed_key[HEADER_BYTES] ^= 1;
-        assert_eq!(decode_unverified(&changed_key, required).err(), Some(FormatError::PublisherMismatch));
+        assert_eq!(
+            decode_unverified(&changed_key, required).err(),
+            Some(FormatError::PublisherMismatch)
+        );
         let mut bad_version = encoded.clone();
         bad_version[13] = 1;
-        assert_eq!(decode_unverified(&bad_version, required).err(), Some(FormatError::UnsupportedVersion));
+        assert_eq!(
+            decode_unverified(&bad_version, required).err(),
+            Some(FormatError::UnsupportedVersion)
+        );
         let mut unknown_alg = encoded.clone();
         unknown_alg[15] = 255;
-        assert_eq!(decode_unverified(&unknown_alg, required).err(), Some(FormatError::ProfileMismatch));
+        assert_eq!(
+            decode_unverified(&unknown_alg, required).err(),
+            Some(FormatError::ProfileMismatch)
+        );
         assert!(decode_unverified(&[0; 96], required).is_err());
         let mut changed_signature = encoded.clone();
         *changed_signature.last_mut().unwrap() ^= 1;
@@ -303,8 +320,14 @@ mod tests {
             let mut extra = encoded.clone();
             extra.push(0);
             assert!(decode_unverified(&extra, required).is_err());
-            assert_eq!(encode_unverified(profile, &key[..key.len()-1], &signature), Err(FormatError::InvalidKeyLength));
-            assert_eq!(encode_unverified(profile, &key, &signature[..signature.len()-1]), Err(FormatError::InvalidSignatureLength));
+            assert_eq!(
+                encode_unverified(profile, &key[..key.len() - 1], &signature),
+                Err(FormatError::InvalidKeyLength)
+            );
+            assert_eq!(
+                encode_unverified(profile, &key, &signature[..signature.len() - 1]),
+                Err(FormatError::InvalidSignatureLength)
+            );
         }
     }
 
@@ -313,14 +336,40 @@ mod tests {
         let profile = Profile::MlDsa87;
         let (key, _, _) = fixture(profile);
         let transcript = signing_transcript(profile, &key, b"abc", b"d").unwrap();
-        assert_ne!(transcript, signing_transcript(profile, &key, b"ab", b"cd").unwrap());
-        assert_ne!(transcript, signing_transcript(profile, &key, b"abc", b"e").unwrap());
+        assert_ne!(
+            transcript,
+            signing_transcript(profile, &key, b"ab", b"cd").unwrap()
+        );
+        assert_ne!(
+            transcript,
+            signing_transcript(profile, &key, b"abc", b"e").unwrap()
+        );
         let mut changed_key = key.clone();
         changed_key[0] ^= 1;
-        assert_ne!(transcript, signing_transcript(profile, &changed_key, b"abc", b"d").unwrap());
-        assert_eq!(signing_transcript(profile, &key, &vec![0; MAX_MANIFEST_BYTES + 1], b"[]"), Err(FormatError::MetadataBounds));
-        assert_eq!(signing_transcript(profile, &key, b"{}", &vec![0; MAX_INVENTORY_BYTES + 1]), Err(FormatError::MetadataBounds));
-        assert_eq!(signing_transcript(profile, &key, b"", b"[]"), Err(FormatError::MetadataBounds));
-        assert!(signing_transcript(profile, &key, &vec![0; MAX_MANIFEST_BYTES], &vec![0; MAX_INVENTORY_BYTES]).is_ok());
+        assert_ne!(
+            transcript,
+            signing_transcript(profile, &changed_key, b"abc", b"d").unwrap()
+        );
+        assert_eq!(
+            signing_transcript(profile, &key, &vec![0; MAX_MANIFEST_BYTES + 1], b"[]"),
+            Err(FormatError::MetadataBounds)
+        );
+        assert_eq!(
+            signing_transcript(profile, &key, b"{}", &vec![0; MAX_INVENTORY_BYTES + 1]),
+            Err(FormatError::MetadataBounds)
+        );
+        assert_eq!(
+            signing_transcript(profile, &key, b"", b"[]"),
+            Err(FormatError::MetadataBounds)
+        );
+        assert!(
+            signing_transcript(
+                profile,
+                &key,
+                &vec![0; MAX_MANIFEST_BYTES],
+                &vec![0; MAX_INVENTORY_BYTES]
+            )
+            .is_ok()
+        );
     }
 }
