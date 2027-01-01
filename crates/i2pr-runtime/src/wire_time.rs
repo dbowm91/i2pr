@@ -43,12 +43,26 @@ mod tests {
         assert!(ntcp2.contains("HandshakeInput::Timestamp(config.clock.wire_now())"));
         assert!(ntcp2.contains("replay_decision(replay, token, config.clock.now(), retention)"));
 
-        let ssu2 = include_str!("ssu2_runtime.rs");
+        let ssu2 = include_str!("ssu2_runtime.rs")
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("production runtime");
         assert_eq!(
             ssu2.matches("crate::wire_time::now_wire_timestamp()")
                 .count(),
-            7
+            8
         );
+        let send = ssu2
+            .split("pub fn send_peer_test_out_of_session(")
+            .nth(1)
+            .expect("production peer test send");
+        let (sample, staging) = send
+            .split_once("fn send_peer_test_out_of_session_with_timestamp(")
+            .expect("explicit carrier timestamp seam");
+        assert!(sample.contains("crate::wire_time::now_wire_timestamp()"));
+        assert!(staging.contains("build_out_of_session_peer_test_to_with_timestamp("));
+        assert!(staging.contains("outer_timestamp,\n            block,"));
+
         assert!(ssu2.contains("state.token_store.expire(now_secs)"));
         assert!(ssu2.contains("machine.on_retry(datagram.clone(), answer, now_ms, now_secs)"));
     }

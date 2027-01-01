@@ -483,7 +483,8 @@ impl OutOfSessionPeerTest {
 /// supplied PeerTest block. No 1280-byte padding is added; stock
 /// peers accept the smaller form. `packet_number` is random/ignored
 /// per spec and supplied by the caller (production: OS randomness via
-/// the runtime).
+/// the runtime). The compatibility entry point copies the body timestamp;
+/// use the explicit timestamp constructor for a fresh carrier sample.
 #[allow(clippy::too_many_arguments)]
 pub fn build_out_of_session_peer_test_to(
     receiver_intro: &crate::crypto::IntroKey,
@@ -493,6 +494,34 @@ pub fn build_out_of_session_peer_test_to(
     packet_number: u32,
     block: PeerTestBlock,
 ) -> Result<Vec<u8>, PeerTestError> {
+    let timestamp = block.timestamp();
+    build_out_of_session_peer_test_to_with_timestamp(
+        receiver_intro,
+        address,
+        src_conn_id,
+        dst_conn_id,
+        packet_number,
+        timestamp,
+        block,
+    )
+}
+
+/// Builds an out-of-session PeerTest with a separately sampled DateTime.
+///
+/// The caller supplies the nearest-second outer carrier timestamp; the
+/// PeerTest body (including its potentially forwarded signature) is unchanged.
+/// Address, connection IDs, token, packet protection and bounds are the same
+/// as in [`build_out_of_session_peer_test_to`].
+#[allow(clippy::too_many_arguments)]
+pub fn build_out_of_session_peer_test_to_with_timestamp(
+    receiver_intro: &crate::crypto::IntroKey,
+    address: Ssu2Endpoint,
+    src_conn_id: u64,
+    dst_conn_id: u64,
+    packet_number: u32,
+    outer_timestamp: u32,
+    block: PeerTestBlock,
+) -> Result<Vec<u8>, PeerTestError> {
     if src_conn_id == dst_conn_id {
         return Err(PeerTestError::WrongRole);
     }
@@ -500,7 +529,7 @@ pub fn build_out_of_session_peer_test_to(
         return Err(PeerTestError::WrongRole);
     }
     let payload = crate::block::encode_blocks(vec![
-        crate::block::Block::Timestamp(crate::block::TimestampBlock::new(block.timestamp())),
+        crate::block::Block::Timestamp(crate::block::TimestampBlock::new(outer_timestamp)),
         crate::block::Block::Address(crate::block::AddressBlock::new(address)),
         crate::block::Block::PeerTest(block),
     ])
@@ -2303,6 +2332,7 @@ mod tests {
         )
         .expect("msg6");
         let parsed6 = parse_out_of_session_peer_test_datagram(&mut d6, &intro).expect("msg6 parse");
+        assert_eq!(parsed6.timestamp(), m6.timestamp());
         assert_eq!(parsed6.address(), Some(charlie_endpoint));
         assert_eq!(parsed6.block().endpoint(), alice_endpoint);
         assert_eq!(parsed6.block(), &m6);
@@ -2326,6 +2356,54 @@ mod tests {
         // A wrong intro key fails closed.
         let mut wrong = d5.clone();
         assert!(parse_out_of_session_peer_test_datagram(&mut wrong, &intro_key(0xAF)).is_err());
+    }
+
+    #[test]
+    fn explicit_carrier_timestamp_preserves_legacy_body_and_header() {
+        let intro = intro_key(0xA1);
+        let endpoint = endpoint(10, 40000);
+        let message = msg5(902, 1001, endpoint, true);
+        let (dest, src) = peer_test_conn_ids(902, false);
+        let packet_number = 0x0102_0304;
+        let mut legacy =
+            build_out_of_session_peer_test(&intro, src, dest, packet_number, message.clone())
+                .expect("legacy builder");
+        let mut explicit = build_out_of_session_peer_test_to_with_timestamp(
+            &intro,
+            endpoint,
+            src,
+            dest,
+            packet_number + 1,
+            1006,
+            message.clone(),
+        )
+        .expect("explicit carrier");
+        assert_eq!(legacy.len(), explicit.len());
+        let legacy = parse_out_of_session_peer_test_datagram(&mut legacy, &intro).expect("legacy");
+        let explicit =
+            parse_out_of_session_peer_test_datagram(&mut explicit, &intro).expect("explicit");
+        assert_eq!(legacy.timestamp(), 1001);
+        assert_eq!(explicit.timestamp(), 1006);
+        assert_eq!(legacy.block(), &message);
+        assert_eq!(explicit.block(), &message);
+        assert_eq!(
+            legacy.header().src_conn_id(),
+            explicit.header().src_conn_id()
+        );
+        assert_eq!(
+            legacy.header().dst_conn_id(),
+            explicit.header().dst_conn_id()
+        );
+        assert_eq!(legacy.header().token(), explicit.header().token());
+        assert_eq!(
+            legacy.header().message_type(),
+            explicit.header().message_type()
+        );
+        assert_eq!(
+            legacy.header().wire_version(),
+            explicit.header().wire_version()
+        );
+        assert_eq!(legacy.address(), explicit.address());
     }
 
     #[test]
