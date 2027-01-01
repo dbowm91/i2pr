@@ -1,0 +1,99 @@
+name: Isolated existing SSU2 product owner
+on:
+  push:
+    paths:
+      - crates/i2pr-daemon/src/router_i2np.rs
+      - crates/i2pr-daemon/src/service_product.rs
+      - .github/workflows/ssu2-existing-product-owner.yml
+  pull_request:
+    paths:
+      - crates/i2pr-daemon/src/router_i2np.rs
+      - crates/i2pr-daemon/src/service_product.rs
+      - .github/workflows/ssu2-existing-product-owner.yml
+permissions:
+  contents: read
+jobs:
+  internal-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact candidate source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: '1.95.0'
+      - name: Build exact test executable only, no public router
+        env:
+          CARGO_BUILD_JOBS: '2'
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD 'HEAD^{tree}'
+          cargo test --locked -p i2pr-daemon --lib --no-run --message-format=json > "$RUNNER_TEMP/product-owner-build.jsonl"
+          python3 - <<'PY'
+          import json, os, pathlib, shutil
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          found=[]
+          for line in (temp/'product-owner-build.jsonl').read_text().splitlines():
+              v=json.loads(line)
+              if v.get('reason')=='compiler-artifact' and v.get('profile',{}).get('test') and v.get('target',{}).get('name')=='i2pr_daemon' and v.get('executable'):
+                  found.append(pathlib.Path(v['executable']))
+          assert len(found)==1, 'must find exactly one daemon lib test executable'
+          dst=temp/'isolated-product-owner-test'
+          shutil.copyfile(found[0],dst)
+          dst.chmod(0o555)
+          PY
+          sha256sum "$RUNNER_TEMP/isolated-product-owner-test"
+      - name: Exact contained fixture, no external route or credentials
+        run: |
+          set -euo pipefail
+          IMAGE='ubuntu@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a'
+          docker pull "$IMAGE"
+          net="i2pr-owner-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          box="${net}-fixture"
+          netid=''; cid=''
+          cleanup() {
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi
+            if [[ -n "$netid" ]]; then docker network rm "$netid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          netid=$(docker network create --driver bridge --internal --subnet 172.29.254.0/24 "$net")
+          test "$(docker network inspect --format '{{.Internal}}' "$netid")" = true
+          cid=$(docker create --name "$box" --network "$net" --ip 172.29.254.2 \
+            --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+            --pids-limit 64 --memory 768m --cpus 2 \
+            --mount "type=bind,src=$RUNNER_TEMP/isolated-product-owner-test,dst=/owner-test,readonly" \
+            --env I2PR_ISOLATED_PRODUCT_OWNER=internal-container --env HOME=/tmp \
+            "$IMAGE" /bin/sleep 120)
+          docker start "$cid" >/dev/null
+          docker network inspect "$netid" > "$RUNNER_TEMP/isolated-product-network.json"
+          docker inspect "$cid" > "$RUNNER_TEMP/isolated-product-container.json"
+          CID="$cid" NET="$net" NETID="$netid" python3 - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          n,=json.loads((p/'isolated-product-network.json').read_text())
+          c,=json.loads((p/'isolated-product-container.json').read_text())
+          assert n['Internal'] and n['Id']==os.environ['NETID'] and n['Driver']=='bridge'
+          assert set(n['Containers'])=={os.environ['CID']} and n['Containers'][os.environ['CID']]['IPv4Address']=='172.29.254.2/24'
+          h=c['HostConfig']; assert not h['Privileged'] and h['ReadonlyRootfs'] and not h['PortBindings']
+          assert h['NetworkMode']==os.environ['NET'] and h['CapDrop']==['ALL']
+          assert c['Config']['User']=='65534:65534' and 'no-new-privileges' in h['SecurityOpt']
+          assert not c['NetworkSettings']['Ports'] and len(c['NetworkSettings']['Networks'])==1
+          mounts=[m for m in c['Mounts'] if m['Type']=='bind']
+          assert len(mounts)==1 and mounts[0]['Destination']=='/owner-test' and not mounts[0]['RW']
+          assert all(x.split('=',1)[0] in {'PATH','HOME','I2PR_ISOLATED_PRODUCT_OWNER'} for x in c['Config']['Env'])
+          print('verified: internal-only one-container fixture, private address, no host ports, nonroot, no bind credentials')
+          PY
+          timeout 60s docker exec "$cid" /owner-test service_product::normal_daemon_owner_tests::normal_owner_starts_over_authorized_operator_bind --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/isolated-product-owner-result.txt"
+          grep -Fq "test result: ok. 1 passed; 0 failed; 0 ignored" "$RUNNER_TEMP/isolated-product-owner-result.txt"
+          docker rm -f "$cid" >/dev/null
+          cid=''
+          docker network rm "$netid" >/dev/null
+          netid=''
+          echo 'isolated fixture container and network removed'

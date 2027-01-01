@@ -76,6 +76,10 @@ Active: [standalone control client endpoint and API 1 state](implementation/i2pc
 
 Active: [offline DurableStore persistence worker fixture](implementation/managed-native-app-runtime/677-durable-store-persistence-fixture.md). Scope: test-only Linux/macOS bounded worker and synthetic atomic snapshot/restart/uncertainty qualification; no live grant, app service, SDK, production storage, encryption or sandbox changes.
 
+## Plan 678: existing SSU2 product owner bind authority
+
+Active: [existing-daemon SSU2 product bind authority](implementation/service-tunnels/678-existing-ssu2-product-owner-authority.md). Scope: exact existing owner endpoint and normalized bind/profile/dial authority, with isolated real nonloopback and loopback refusal/release witnesses; no standalone gate, service listeners, public roles, support or live network qualification change.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

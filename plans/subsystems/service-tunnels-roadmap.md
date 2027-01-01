@@ -86,6 +86,8 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 
 | 650 | active | in-progress-opt-in-embedded-static-eepsite | `plans/implementation/service-tunnels/650-embedded-static-eepsite.md` | — |
 
+| 678 | active | in-progress-existing-ssu2-product-owner-authority | `plans/implementation/service-tunnels/678-existing-ssu2-product-owner-authority.md` | — |
+
 ## 8. Cross-cutting requirements
 
 Storage, protocol, security, concurrency, observability, and docs constraints per `GUARDRAILS.md`;
