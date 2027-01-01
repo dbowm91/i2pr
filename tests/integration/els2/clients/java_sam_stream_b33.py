@@ -129,7 +129,7 @@ def main() -> int:
         deadline = time.monotonic() + 300
         stream.settimeout(remaining(deadline))
         stream.sendall(
-            f"STREAM CONNECT ID={session_id} DESTINATION={destination} PORT={destination_port}\n".encode("ascii")
+            f"STREAM CONNECT ID={session_id} DESTINATION={destination} TO_PORT={destination_port}\n".encode("ascii")
         )
         connect = read_line(stream, deadline)
         if not ok(connect, "STREAM", "STATUS"):
@@ -191,7 +191,7 @@ def self_test() -> None:
     hello = b"HELLO REPLY RESULT=OK VERSION=3.1\n"
     create = b"SESSION STATUS RESULT=OK DESTINATION=fixture-private\n"
 
-    def run_case(payload: bytes, status: bytes, expected_exit: int) -> None:
+    def run_case(payload: bytes, status: bytes, expected_exit: int, port: int = 80) -> None:
         with contextlib.ExitStack() as stack:
             client, server = socket.socketpair()
             data, peer = socket.socketpair()
@@ -212,7 +212,7 @@ def self_test() -> None:
                 return data
 
             output = io.StringIO()
-            with patch.dict(os.environ, environment, clear=True), \
+            with patch.dict(os.environ, {**environment, "I2PR_JAVA_SAM_DESTINATION_PORT": str(port)}, clear=True), \
                     patch.object(socket, "create_connection", open_connection), \
                     contextlib.redirect_stdout(output):
                 assert main() == expected_exit
@@ -232,7 +232,15 @@ def self_test() -> None:
             assert b"SESSION CREATE STYLE=STREAM ID=test-id " in control_bytes
             assert b"sam.udp" not in control_bytes
             stream_bytes = drain(peer)
-            assert b"STREAM CONNECT ID=test-id " in stream_bytes
+            # Stock Java SAMv3StreamSession.connect uses TO_PORT (not PORT).
+            expected_wire = (
+                b"HELLO VERSION MIN=3.1 MAX=3.1\n"
+                b"STREAM CONNECT ID=test-id DESTINATION=" + b"a" * 56 +
+                b".b32.i2p TO_PORT=" + str(port).encode("ascii") + b"\n"
+            )
+            if ok(status.decode("ascii"), "STREAM", "STATUS"):
+                expected_wire += REQUEST
+            assert stream_bytes == expected_wire
             receipt = json.loads(output.getvalue())
             assert receipt["schema"] == "i2pr-java-els2-noauth-requester-v2"
             assert receipt["request_sha256"] == hashlib.sha256(REQUEST).hexdigest()
@@ -243,6 +251,7 @@ def self_test() -> None:
 
     success = b"STREAM STATUS RESULT=OK"
     run_case(b"fixture-response", success, 0)
+    run_case(b"fixture-response", success, 0, port=54321)
     run_case(b"prefix-fixture-response", success, 3)
     run_case(b"fixture-response-extra", success, 3)
     run_case(b"", b'STREAM STATUS RESULT=I2P_ERROR MESSAGE="RESULT=OK"', 2)
