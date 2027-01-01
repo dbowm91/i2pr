@@ -127,29 +127,104 @@ def top_level_check_scripts(root: Path) -> list[str]:
     return [p for p in tracked_check_scripts(root) if p.count("/") == 1]
 
 
-def ci_checker_invocations(ci: str) -> int:
-    """Checker-running steps in `ci.yml`.
+def _ci_named_run_commands(ci: str) -> list[list[str]]:
+    """Direct run-command lines of named CI steps, not YAML metadata.
 
-    Counted as steps, matching the "checker invocations" column: one `- name:`
-    block whose body runs a checker or a planning/harness unittest discovery.
-    A step running two commands is one invocation, because it is one job step
-    that fails as a unit.
+    The workflow uses named steps with inline run scalars or literal run
+    blocks. Keep the step boundary structural so blank lines cannot erase
+    an invocation or attach the next step's commands to this one. Comments
+    and other step fields are not commands.
     """
-    count = 0
-    for body in re.findall(
-        r"- name: [^\n]+\n((?:[ \t]+[^\n]*\n)+?)(?=[ \t]*- name:|[ \t]*- uses:|\Z)",
-        ci,
-    ):
-        if "scripts/check-" in body or "unittest discover" in body:
-            count += 1
-    return count
+    lines = ci.splitlines()
+    steps: list[list[str]] = []
+    step_indent: int | None = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if step_indent is not None and indent < step_indent:
+            step_indent = None
+        if step_indent is None and re.fullmatch(r"steps:\s*(?:#.*)?", stripped):
+            step_indent = indent + 2
+            continue
+        if step_indent != indent or not re.match(r"^ *- name:[ \t]+\S", line):
+            continue
+        commands: list[str] = []
+        j = i + 1
+        while j < len(lines):
+            body = lines[j]
+            stripped = body.strip()
+            if not stripped or stripped.startswith("#"):
+                j += 1
+                continue
+            indent = len(body) - len(body.lstrip(" "))
+            if indent <= step_indent:
+                break
+            if indent != step_indent + 2 or not stripped.startswith("run:"):
+                j += 1
+                continue
+            value = stripped.removeprefix("run:").strip()
+            if re.fullmatch(r"\|[+-]?(?:\s+#.*)?", value):
+                j += 1
+                while j < len(lines):
+                    child = lines[j]
+                    command = child.strip()
+                    if not command or command.startswith("#"):
+                        j += 1
+                        continue
+                    if len(child) - len(child.lstrip(" ")) <= indent:
+                        break
+                    commands.append(command)
+                    j += 1
+                continue
+            if value and not value.startswith("#"):
+                if value[0] in "'\"" and value[-1] == value[0]:
+                    value = value[1:-1]
+                commands.append(value)
+            j += 1
+        steps.append(commands)
+    return steps
+
+
+def _ci_checker_steps(ci: str) -> list[tuple[set[str], bool]]:
+    """One row for each direct checker/discovery-running named step."""
+    checker = re.compile(
+        r"^(?:(?:bash|python3)(?:[ \t]+-[A-Za-z0-9]+)*[ \t]+)?"
+        r"(?:\./)?scripts/(check-[A-Za-z0-9._-]+)(?:[ \t]|$)"
+    )
+    discovery = re.compile(
+        r"^python3(?:[ \t]+-[A-Za-z0-9]+)*[ \t]+-m[ \t]+unittest[ \t]+"
+        r"discover(?:[ \t]|$)"
+    )
+    result: list[tuple[set[str], bool]] = []
+    for commands in _ci_named_run_commands(ci):
+        paths: set[str] = set()
+        has_discovery = False
+        for command in commands:
+            match = checker.match(command)
+            if match:
+                paths.add(match.group(1))
+            if discovery.match(command):
+                has_discovery = True
+        if paths or has_discovery:
+            result.append((paths, has_discovery))
+    return result
+
+
+def ci_checker_invocations(ci: str) -> int:
+    """Named steps executing a direct checker or unittest discovery command.
+
+    Two commands in the same run block remain one invocation because
+    the step fails as a unit. Other fixture steps are separate from this
+    checker/discovery count.
+    """
+    return len(_ci_checker_steps(ci))
 
 
 def ci_distinct_checkers(ci: str) -> int:
-    """Distinct checker paths named anywhere in `ci.yml`."""
-    return len(
-        set(re.findall(r"scripts/(check-[A-Za-z0-9._-]+)", ci)),
-    )
+    """Distinct checker paths actually invoked by the named run steps."""
+    return len({path for paths, _ in _ci_checker_steps(ci) for path in paths})
 
 
 def workspace_members(root: Path) -> list[str]:

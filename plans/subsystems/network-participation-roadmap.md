@@ -1512,3 +1512,5 @@ Plan 664 registers bounded peer-pool tracking and explicit admission-history sat
 Plan 665 registers nearest-second NTCP2/SSU2 handshake wire timestamp conformance and controlled out-of-session PeerTest DateTime sampling. Expiry, replay and monotonic clocks remain unchanged; HolePunch and periodic data-phase timestamps are separate follow-ups. Native qualification pending.
 
 Plan 673 registers production out-of-session PeerTest Msg 5–7 carrier DateTime rounding, separate from the signed body, existing codec compatibility and receive-side freshness; native qualification pending.
+
+Plan 675 registers the independent receive-side PeerTest carrier freshness correction using the existing skew helper before production and controlled handoff; test-only baseline failed on both native platforms, corrective qualification pending.

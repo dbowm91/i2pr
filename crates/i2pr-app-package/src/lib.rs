@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod signature_v2;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -1279,6 +1281,58 @@ mod tests {
                 .verify_strict(&transcript, &Signature::from_bytes(&signature))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn candidate_v2_metadata_cannot_be_admitted_by_legacy_package_store() {
+        use signature_v2::{ENVELOPE_PATH, Profile, encode_unverified};
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = Profile::MlDsa87;
+        let envelope = encode_unverified(
+            profile,
+            &vec![0; profile.public_key_bytes()],
+            &vec![0; profile.signature_bytes()],
+        )
+        .unwrap();
+
+        let mixed = tmp.path().join("mixed.i2prapp");
+        package_profile(
+            &mixed,
+            b"hello",
+            "1.0",
+            CompressionMethod::Stored,
+            &[(ENVELOPE_PATH, &envelope)],
+            false,
+        );
+        let candidate = tmp.path().join("v2-only.i2prapp");
+        let mut zip = ZipWriter::new(File::create(&candidate).unwrap());
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for (name, bytes) in [
+            ("manifest.json", br#"{"schema_version":2}"#.as_slice()),
+            ("inventory.json", b"[]".as_slice()),
+            (ENVELOPE_PATH, envelope.as_slice()),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let store = PackageStore::open(tmp.path().join("store")).unwrap();
+        for path in [&mixed, &candidate] {
+            assert!(matches!(
+                verify_file(path),
+                Err(PackageError::InvalidArchive)
+            ));
+            assert!(matches!(
+                store.install(path),
+                Err(PackageError::InvalidArchive)
+            ));
+            assert!(store.list().unwrap().is_empty());
+        }
+        let legacy = tmp.path().join("legacy.i2prapp");
+        package(&legacy, b"hello", "1.0");
+        let installed = store.install(&legacy).unwrap();
+        store.verify_installed(&installed.path).unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The console's read-only Proposal-170 boundary.
 //!
 //! The console never speaks the control wire and never names a control
-//! method. It depends on [`ControlClient`], a two-method trait whose
+//! method. It depends on [`ControlClient`], a closed read-only trait whose
 //! implementations are supplied by the daemon and hold the local console
 //! principal. Because the trait surface is closed, a browser request
 //! cannot reach a method the trait does not expose, whatever it sends.
@@ -14,6 +14,8 @@
 use std::fmt;
 
 use serde_json::Value;
+
+use crate::inspection::{AddressBook, TunnelName};
 
 /// Maximum number of rows the overview may carry.
 pub const MAX_OVERVIEW_ROWS: usize = 64;
@@ -79,6 +81,15 @@ impl ControlReply {
             availability: Availability::Unavailable,
             value: Value::Object(serde_json::Map::new()),
             detail: Some(truncate(detail.into())),
+        }
+    }
+
+    /// Builds an unsupported reply with no value.
+    pub fn unsupported() -> Self {
+        Self {
+            availability: Availability::Unsupported,
+            value: Value::Object(serde_json::Map::new()),
+            detail: None,
         }
     }
 
@@ -209,6 +220,21 @@ pub trait ControlClient: Send + Sync + fmt::Debug {
 
     /// Returns the canonical `ClientServicesInfo` rows for the overview.
     fn client_services(&self) -> ControlReply;
+
+    /// Canonical RouterInfo service-tunnel summaries (TUNNEL_INVENTORY_SELECTOR).
+    fn tunnel_inventory(&self) -> ControlReply {
+        ControlReply::unsupported()
+    }
+
+    /// Canonical TunnelManager named get (`Action=get`, `Name=<validated name>`).
+    fn tunnel_detail(&self, _name: &TunnelName) -> ControlReply {
+        ControlReply::unsupported()
+    }
+
+    /// One canonical RouterInfo address-book selector.
+    fn address_book(&self, _book: AddressBook) -> ControlReply {
+        ControlReply::unsupported()
+    }
 }
 
 /// A console with no control client installed.
@@ -225,6 +251,18 @@ impl ControlClient for UnavailableControlClient {
     }
 
     fn client_services(&self) -> ControlReply {
+        ControlReply::unavailable("control sources are not composed")
+    }
+
+    fn tunnel_inventory(&self) -> ControlReply {
+        ControlReply::unavailable("control sources are not composed")
+    }
+
+    fn tunnel_detail(&self, _name: &TunnelName) -> ControlReply {
+        ControlReply::unavailable("control sources are not composed")
+    }
+
+    fn address_book(&self, _book: AddressBook) -> ControlReply {
         ControlReply::unavailable("control sources are not composed")
     }
 }
