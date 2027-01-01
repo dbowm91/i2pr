@@ -1291,6 +1291,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "i2pr-i2pcontrol-client"
+version = "0.1.0"
+dependencies = [
+ "i2pr-i2pcontrol",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "i2pr-interop"
 version = "0.1.0"
 dependencies = [

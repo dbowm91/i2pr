@@ -118,6 +118,7 @@ expected = {
         "i2pr-client", "i2pr-crypto", "i2pr-proto", "i2pr-tunnel"
     },
     "i2pr-i2pcontrol": set(),
+    "i2pr-i2pcontrol-client": {"i2pr-i2pcontrol"},
     "i2pr-addressbook": {"i2pr-proto"},
     # Plan 356: the browser console owns only its own application surface.
     # It has no workspace dependencies at all, which keeps it from becoming

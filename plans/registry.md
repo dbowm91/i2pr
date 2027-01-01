@@ -48,6 +48,10 @@ Active: [production PeerTest carrier timestamp](implementation/network-participa
 
 Active: [scoped DurableStore offline contract](implementation/managed-native-app-runtime/674-durable-store-candidate.md). Scope: versioned offline protocol and test-only host ownership/capacity model; no live grant, host storage, SDK, sandbox or network activation.
 
+## Plan 676: standalone control client offline foundation
+
+Active: [standalone control client endpoint and API 1 state](implementation/i2pcontrol-proposal-170/676-standalone-control-client-offline.md). Scope: bounded offline endpoint intent, read-only JSON-RPC/auth state and synthetic tests; no transport, frontend, router changes or support claim.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
