@@ -46,9 +46,11 @@ use i2pr_daemon::config::ReseedConfig;
 use i2pr_daemon::relay_requester::LocalIdentitySigner;
 use i2pr_daemon::relay_target::{
     RelayTargetMaterialSource, RelayTargetOutcome, RelayTargetOwner, RelayTargetRefusal,
-    RelayTargetSigner, ValidatedStoreMaterialSource, drive_relay_target,
+    RelayTargetSigner, RelayTargetTime, ValidatedStoreMaterialSource, drive_relay_target,
 };
-use i2pr_daemon::ssu2_relay_drain::{TargetEventSource, drain_target_events};
+use i2pr_daemon::ssu2_relay_drain::{
+    TargetEventSource, drain_target_events, drain_target_events_with_time,
+};
 use i2pr_netdb::{RouterHash, RouterInfoStoreConfig, ValidatedRouterInfo, ValidationContext};
 use i2pr_proto::{Date, Hash, Mapping, RouterAddress, SigningPublicKey};
 use i2pr_runtime::{
@@ -497,7 +499,18 @@ impl Wired {
 /// Wires the three routers and establishes the target's session with the
 /// introducer, so the accept can be put on the introducer's session.
 async fn wire() -> Wired {
-    let alice = Fixture::start(Ssu2RuntimeConfig::default(), RouterKeys::new()).await;
+    wire_with_requester(false).await
+}
+
+async fn wire_with_requester(relay_requester: bool) -> Wired {
+    let alice = Fixture::start(
+        Ssu2RuntimeConfig {
+            relay_requester,
+            ..Ssu2RuntimeConfig::default()
+        },
+        RouterKeys::new(),
+    )
+    .await;
     let bob = Fixture::start(Ssu2RuntimeConfig::default(), RouterKeys::new()).await;
     let charlie = Fixture::start(
         Ssu2RuntimeConfig {
@@ -914,5 +927,73 @@ async fn every_refusal_is_typed_and_counted_and_writes_nothing() {
         );
     }
 
+    wired.shutdown().await;
+}
+
+#[tokio::test]
+async fn target_wire_datetime_rounds_without_changing_the_signed_response() {
+    let mut wired = wire_with_requester(true).await;
+    let signer = Arc::new(LocalIdentitySigner::new(Arc::clone(
+        &wired.charlie.keys.bundle,
+    )));
+    let mut owner = wired.owner(signer);
+    let source = ValidatedStoreMaterialSource::new(Some(&wired.netdb));
+    let now_secs = wall_secs();
+    let signed_timestamp = u32::try_from(now_secs).expect("fixture timestamp");
+
+    for (nonce, millis, legacy, expected_wire) in [
+        (0x00C0_A001, 499, false, signed_timestamp),
+        (0x00C0_A002, 500, false, signed_timestamp + 1),
+        (0x00C0_A003, 999, true, signed_timestamp),
+    ] {
+        let mut events = SingleTarget {
+            events: vec![wired.event(nonce)],
+        };
+        let now_ms = now_secs * 1_000 + millis;
+        let outcome = if legacy {
+            drain_target_events(&mut events, &mut owner, &source, now_secs, now_ms)
+        } else {
+            drain_target_events_with_time(
+                &mut events,
+                &mut owner,
+                &source,
+                RelayTargetTime::from_wall_millis(now_ms),
+            )
+        };
+        assert_eq!(outcome.answered, 1);
+        assert_eq!(outcome.refused, 0);
+        let deadline = tokio::time::Instant::now() + WAIT_TIMEOUT;
+        let inbound = loop {
+            if let Some(i2pr_runtime::Ssu2InboundRequesterEvent::HolePunch(inbound)) =
+                wired.alice.handle.try_next_requester_event()
+            {
+                break inbound;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "authenticated hole punch was not received"
+            );
+            tokio::time::sleep(POLL_INTERVAL).await;
+        };
+        assert_eq!(inbound.source, wired.charlie.bound());
+        assert_eq!(inbound.message.timestamp, expected_wire);
+        let response = inbound.message.response;
+        assert_eq!(response.nonce(), nonce);
+        assert_eq!(response.timestamp(), signed_timestamp);
+        assert!(response.token().is_some());
+        let preimage = i2pr_runtime::relay_response_preimage(
+            wired.bob.keys.hash.as_bytes(),
+            nonce,
+            response.timestamp(),
+            response.version(),
+            response.endpoint(),
+        );
+        let key = &wired.charlie.keys.signing_public;
+        let signature =
+            i2pr_proto::SignatureValue::new(key.key_type(), response.signature().to_vec())
+                .expect("typed signature");
+        assert!(i2pr_crypto::verify_signature(key, &preimage, &signature).is_ok());
+    }
+    assert_eq!(owner.counters().hole_punches_staged, 3);
     wired.shutdown().await;
 }

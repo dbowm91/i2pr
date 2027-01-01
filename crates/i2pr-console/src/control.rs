@@ -226,7 +226,7 @@ pub trait ControlClient: Send + Sync + fmt::Debug {
         ControlReply::unsupported()
     }
 
-    /// Canonical TunnelManager named get (Action=get, Name=<validated name>).
+    /// Canonical TunnelManager named get (`Action=get`, `Name=<validated name>`).
     fn tunnel_detail(&self, _name: &TunnelName) -> ControlReply {
         ControlReply::unsupported()
     }

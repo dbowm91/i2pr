@@ -40,6 +40,10 @@ Active: [bounded daemon clock observation](implementation/workspace-foundation/6
 
 Active: [typed tunnel and address-book pages](implementation/router-console/671-read-only-tunnel-addressbook-pages.md). Scope: bounded injected read-only inspection views and browser guards; existing local principal, router owners and wire transport unchanged.
 
+## Plan 672: relay HolePunch wire DateTime
+
+Active: [relay target wire DateTime rounding](implementation/network-participation/672-relay-holepunch-wire-datetime.md). Scope: production target relay wall sample and explicit integral compatibility wrappers; existing signed RelayResponse, token, freshness, replay, queue, and periodic established data path unchanged.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
