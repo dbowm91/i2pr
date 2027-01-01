@@ -333,3 +333,31 @@ async fn console_serves_real_control_data_to_the_browser() {
 
     cancellation.cancel(i2pr_core::CancellationReason::TestHarnessTeardown);
 }
+
+#[tokio::test]
+async fn new_inspection_pages_preserve_the_local_control_scope_over_eggserve() {
+    let (address, cancellation) = start_console().await;
+    for path in [
+        "/tunnels",
+        "/tunnels/detail?name=fixture",
+        "/address-book?book=local",
+        "/address-book?book=private",
+    ] {
+        let response = tokio::time::timeout(
+            Duration::from_secs(10),
+            probe_loopback_get(address, path),
+        )
+        .await
+        .expect("bounded loopback request")
+        .expect("loopback inspection GET");
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("data-availability=\"unsupported\""));
+        assert!(response.to_ascii_lowercase().contains("cache-control: no-store"));
+        assert!(!response.contains("No entries were returned."));
+    }
+    let response = probe_loopback_get(address, "/tunnels/detail?name=%2fprivate")
+        .await
+        .expect("malformed selection response");
+    assert!(response.starts_with("HTTP/1.1 400"));
+    cancellation.cancel(i2pr_core::CancellationReason::TestHarnessTeardown);
+}

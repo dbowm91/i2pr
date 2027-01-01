@@ -427,6 +427,7 @@ pub fn owns_path(path: &str) -> bool {
         || path == "/login"
         || path == "/logout"
         || path == "/theme.css"
+        || matches!(path, "/tunnels" | "/tunnels/detail" | "/address-book")
         || is_asset_path(path)
         || path.starts_with("/api/")
 }
@@ -710,7 +711,14 @@ mod tests {
     #[test]
     fn requirement_mapping_protects_the_api_surface_only() {
         let policy = locked_policy();
-        for path in ["/api/overview", "/api/fixture/mark", "/logout/extra"] {
+        for path in [
+            "/api/overview",
+            "/api/fixture/mark",
+            "/logout/extra",
+            "/tunnels",
+            "/tunnels/detail",
+            "/address-book",
+        ] {
             assert_eq!(
                 SecurityPolicy::requirement_for(&policy, path),
                 SessionRequirement::Required,
@@ -738,6 +746,10 @@ mod tests {
         assert!(owns_path("/login"));
         assert!(owns_path("/assets/console.css"));
         assert!(owns_path("/api/overview"));
+        assert!(owns_path("/tunnels"));
+        assert!(owns_path("/tunnels/detail"));
+        assert!(owns_path("/address-book"));
+        assert!(!owns_path("/tunnels/other"));
         // A non-console path is not claimed by the console, which is what
         // stops a future eepsite listener from inheriting console cookies.
         assert!(!owns_path("/index.html"));

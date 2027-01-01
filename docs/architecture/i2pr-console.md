@@ -51,6 +51,8 @@ and never acquires an async runtime.
 | `secret.rs` | Redacted, zeroizing, non-`Clone` credential holder. |
 | `security/` | Authority, headers, password, session, and the guard stack. |
 | `control.rs` | `ControlClient`, `Availability`, `Overview`. |
+| `inspection.rs` | Validated tunnel names, fixed book selectors, bounded read-only projections. |
+| `inspection_routes.rs` | Server-rendered tunnel inventory/detail and address-book pages. |
 
 ## 3. Themes
 
@@ -149,12 +151,15 @@ no-referrer`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
 ## 5. Read-only control boundary
 
 The console never speaks the control wire and never names a method. It
-depends on a two-method trait:
+depends on a closed typed trait:
 
 ```rust
 pub trait ControlClient: Send + Sync + Debug {
     fn router_info(&self) -> ControlReply;
     fn client_services(&self) -> ControlReply;
+    fn tunnel_inventory(&self) -> ControlReply;
+    fn tunnel_detail(&self, name: &TunnelName) -> ControlReply;
+    fn address_book(&self, book: AddressBook) -> ControlReply;
 }
 ```
 
@@ -178,6 +183,35 @@ never empty. `requestable_overview_selectors` withholds selectors the
 canonical source matrix does not mark `Available`, because requesting a
 publish-gated row fails the *entire* request and would blank a truthful
 page. That decision is derived from the contract, not hand-maintained.
+
+### Read-only tunnel and address-book views
+
+Navigate to **Tunnels** from the console overview to inspect the tunnel
+inventory, then select a tunnel for a fresh, named read. **Address book**
+offers four fixed book tabs (private, local, router and published). These
+views work with scripting disabled and share the existing loopback-only
+browser authority, optional session, response policy and theme.
+
+A supplied control adapter implements only the typed read operations:
+`TunnelManager` with `Action=get, All=true`, or `Action=get, Name=<validated
+name>`; and `RouterInfo` with the one canonical selector returned by
+`AddressBook::selector()`. A non-i2pr adapter may normalize an actually
+supported result to the documented inventory/row shape. It must report
+unsupported or unavailable if the remote router cannot answer, not fabricate
+empty results. The browser sees no control transport, credentials, arbitrary
+method name or mutation form. The built-in local adapter still has the original
+two-method principal and deliberately reports the new pages as unsupported
+until their read authorization is separately reviewed. No router internals or
+external control bind are needed to render the pages.
+
+Each page presents at most 64 rows, with an explicit cutoff notice. Malformed
+or mismatched result shapes fail rather than appearing as empty inventories.
+Tunnel names, type, ownership and reported status/boolean/count fields are
+projected; options, bindings, destination material, credentials and raw
+error text are never sent to the browser. Book entries show validated hostnames
+and whether destination material is present, not the material itself. The
+private book is still sensitive: only an adapter authorized for that book
+may return its entries.
 
 ## 6. Testing
 

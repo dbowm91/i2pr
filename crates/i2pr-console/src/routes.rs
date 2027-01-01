@@ -52,6 +52,18 @@ pub fn bare(state: Arc<ConsoleState>) -> AppRouter {
         .route("/assets/{name}", get(asset))
         .route("/theme.css", get(theme_css))
         .route("/api/overview", get(overview_json))
+        .route(
+            "/tunnels",
+            get(crate::inspection_routes::tunnels).fallback(crate::inspection_routes::not_allowed),
+        )
+        .route(
+            "/tunnels/detail",
+            get(crate::inspection_routes::tunnel).fallback(crate::inspection_routes::not_allowed),
+        )
+        .route(
+            "/address-book",
+            get(crate::inspection_routes::book).fallback(crate::inspection_routes::not_allowed),
+        )
         .route("/api/fixture/mark", post(fixture_mark))
         .fallback(not_found)
         .with_state(state)
@@ -66,7 +78,7 @@ pub fn bare(state: Arc<ConsoleState>) -> AppRouter {
 /// Status and headers are assigned directly rather than through a fallible
 /// builder, so no handler can panic on its own output, and the security
 /// policy is applied on the single path every response takes.
-fn respond(status: StatusCode, content_type: &'static str, body: String) -> Response<Body> {
+pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: String) -> Response<Body> {
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = status;
     apply_policy(&mut response, content_type, CachePolicy::NoStore);
@@ -507,7 +519,7 @@ pub async fn fixture_mark(State(state): State<Arc<ConsoleState>>) -> Response<Bo
 }
 
 /// Returns the CSRF token of the caller's valid session, if any.
-fn session_csrf(state: &Arc<ConsoleState>, headers: &HeaderMap) -> Option<String> {
+pub(crate) fn session_csrf(state: &Arc<ConsoleState>, headers: &HeaderMap) -> Option<String> {
     let cookies = read_cookies(headers.get(header::COOKIE).and_then(|v| v.to_str().ok()));
     let session = cookies.get(SESSION_COOKIE_NAME)?;
     state
@@ -568,55 +580,23 @@ pub fn session_cookie_name() -> HeaderName {
 
 /// Renders the console shell document.
 ///
-/// This renders a structurally complete shell with clearly marked
-/// placeholder content and no router state. A later view replaces the
-/// placeholder rows with Proposal-170-sourced values.
+/// Renders the overview with truthful availability for its control sources.
 pub fn render_shell(
     theme: &ThemePalette,
     title: &str,
     csrf: Option<&str>,
     overview: &Overview,
 ) -> String {
-    let theme_name = Text::new(&theme.name);
-    let title = Text::new(title);
-    let mut html = String::with_capacity(8192);
-    html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"");
-    html.push_str(&theme_name.to_string());
-    html.push_str("\">\n<head>\n");
-    html.push_str("<meta charset=\"utf-8\">\n");
-    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    html.push_str("<meta name=\"referrer\" content=\"no-referrer\">\n");
-    html.push_str("<title>");
-    html.push_str(&title.to_string());
-    html.push_str("</title>\n");
-    html.push_str("<link rel=\"stylesheet\" href=\"/assets/console.css\">\n");
-    html.push_str("<link rel=\"stylesheet\" href=\"/theme.css\">\n");
-    html.push_str("<script src=\"/assets/console.js\" defer></script>\n");
-    html.push_str("</head>\n<body>\n");
-    html.push_str("<a class=\"skip-link\" href=\"#main\">Skip to content</a>\n");
-
-    html.push_str("<header class=\"topbar\">\n");
-    html.push_str("<span class=\"brand\"><img src=\"/assets/logo.svg\" alt=\"\">");
-    html.push_str("<span>i2pr</span></span>\n");
-    html.push_str("<span class=\"status\"><span class=\"chip status-info\" data-console-source=\"routerinfo\">");
-    html.push_str(&Text::new(overview.router_info_availability.as_str()).to_string());
-    html.push_str("</span></span>\n");
-    html.push_str("</header>\n");
-
-    html.push_str("<nav class=\"nav\" aria-label=\"Sections\">\n");
-    html.push_str("<a href=\"/\" aria-current=\"page\">Overview</a>\n");
-    html.push_str("<form method=\"post\" action=\"/logout\" class=\"logout-form\">");
-    if let Some(token) = csrf {
-        html.push_str("<input type=\"hidden\" name=\"csrf\" value=\"");
-        html.push_str(&Text::new(token).to_string());
-        html.push_str("\">");
-    }
-    html.push_str("<button type=\"submit\">Sign out</button></form>\n");
-    html.push_str("</nav>\n");
-
+    let mut html = render_page_start(
+        theme,
+        title,
+        csrf,
+        "/",
+        overview.router_info_availability,
+    );
     html.push_str("<main id=\"main\" class=\"layout\">\n");
     html.push_str("<aside class=\"panel\">\n<h2>Router</h2>\n");
-    html.push_str("<p class=\"placeholder\">Router state is not attached in this milestone.</p>\n");
+    html.push_str("<p class=\"placeholder\">Read-only control views. Select a section.</p>\n");
     html.push_str("</aside>\n");
 
     html.push_str("<section class=\"panel\">\n<h2>Overview</h2>\n");
@@ -670,6 +650,73 @@ pub fn render_shell(
 
     html.push_str("<footer>i2pr \u{2014} experimental router \u{2014} loopback console</footer>\n");
     html.push_str("</body>\n</html>\n");
+    html
+}
+
+pub(crate) fn render_page_start(
+    theme: &ThemePalette,
+    title: &str,
+    csrf: Option<&str>,
+    active: &str,
+    availability: crate::control::Availability,
+) -> String {
+    let theme_name = Text::new(&theme.name);
+    let title = Text::new(title);
+    let mut html = String::with_capacity(8192);
+    html.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"");
+    html.push_str(&theme_name.to_string());
+    html.push_str("\">\n<head>\n");
+    html.push_str("<meta charset=\"utf-8\">\n");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    html.push_str("<meta name=\"referrer\" content=\"no-referrer\">\n");
+    html.push_str("<title>");
+    html.push_str(&title.to_string());
+    html.push_str("</title>\n");
+    html.push_str("<link rel=\"stylesheet\" href=\"/assets/console.css\">\n");
+    html.push_str("<link rel=\"stylesheet\" href=\"/theme.css\">\n");
+    html.push_str("<script src=\"/assets/console.js\" defer></script>\n");
+    html.push_str("</head>\n<body>\n");
+    html.push_str("<a class=\"skip-link\" href=\"#main\">Skip to content</a>\n");
+
+    html.push_str("<header class=\"topbar\">\n");
+    html.push_str("<span class=\"brand\"><img src=\"/assets/logo.svg\" alt=\"\">");
+    html.push_str("<span>i2pr</span></span>\n");
+    html.push_str("<span class=\"status\"><span class=\"chip status-info\" data-console-source=\"");
+    html.push_str(match active {
+        "/tunnels" => "tunnelmanager",
+        "/address-book" => "addressbook",
+        _ => "routerinfo",
+    });
+    html.push_str("\">");
+    html.push_str(&Text::new(availability.as_str()).to_string());
+    html.push_str("</span></span>\n");
+    html.push_str("</header>\n");
+
+    html.push_str("<nav class=\"nav\" aria-label=\"Sections\">\n");
+    for (path, label) in [
+        ("/", "Overview"),
+        ("/tunnels", "Tunnels"),
+        ("/address-book", "Address book"),
+    ] {
+        html.push_str("<a href=\"");
+        html.push_str(path);
+        html.push('"');
+        if active == path {
+            html.push_str(" aria-current=\"page\"");
+        }
+        html.push('>');
+        html.push_str(label);
+        html.push_str("</a>\n");
+    }
+    html.push_str("<form method=\"post\" action=\"/logout\" class=\"logout-form\">");
+    if let Some(token) = csrf {
+        html.push_str("<input type=\"hidden\" name=\"csrf\" value=\"");
+        html.push_str(&Text::new(token).to_string());
+        html.push_str("\">");
+    }
+    html.push_str("<button type=\"submit\">Sign out</button></form>\n");
+    html.push_str("</nav>\n");
+
     html
 }
 
