@@ -7,7 +7,9 @@
 
 #![forbid(unsafe_code)]
 
-use i2pr_proto::{EncryptedServiceAddress, is_encrypted_service_address};
+use base64ct::{Base64, Encoding as _};
+use i2pr_proto::{Destination, EncryptedServiceAddress, is_encrypted_service_address};
+use zeroize::Zeroizing;
 
 use crate::errors::ServiceTunnelError;
 
@@ -299,7 +301,12 @@ fn parse_configured_destination(value: &str) -> Result<DestinationRef, ServiceTu
             "IP literals are rejected for I2P destination references",
         ));
     }
-    if value.to_ascii_lowercase().contains("priv") {
+    if value
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b"priv"))
+        && !is_exact_public_destination(value)
+    {
         return Err(rejected(
             "configured destinations must not carry private destination material",
         ));
@@ -312,6 +319,30 @@ fn parse_configured_destination(value: &str) -> Result<DestinationRef, ServiceTu
         return Err(rejected("configured destinations must be printable ASCII"));
     }
     Ok(DestinationRef::ConfiguredDestination(value.to_owned()))
+}
+
+// A bare I2P Base64 public Destination can spell "priv" by chance. Only
+// exempt a complete public frame, never a token or a frame with trailing keys.
+fn is_exact_public_destination(value: &str) -> bool {
+    if !value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'~' | b'='))
+    {
+        return false;
+    }
+    let mut standard = Zeroizing::new([0u8; MAX_CONFIGURED_DESTINATION_LEN]);
+    for (dest, src) in standard.iter_mut().zip(value.bytes()) {
+        *dest = match src {
+            b'-' => b'+',
+            b'~' => b'/',
+            byte => byte,
+        };
+    }
+    let mut decoded = Zeroizing::new([0u8; MAX_CONFIGURED_DESTINATION_LEN]);
+    let Ok(public_frame) = Base64::decode(&standard[..value.len()], &mut decoded[..]) else {
+        return false;
+    };
+    Destination::decode(public_frame, MAX_CONFIGURED_DESTINATION_LEN).is_ok()
 }
 
 pub(crate) fn decode_base32_label(label: &str) -> Option<[u8; 32]> {
@@ -551,5 +582,34 @@ mod tests {
             .insert("overflow.i2p", target)
             .expect_err("ceiling must hold");
         assert!(matches!(err, ServiceTunnelError::ExceedsCeiling { .. }));
+    }
+}
+
+#[cfg(test)]
+mod configured_public_regression {
+    use super::*;
+
+    #[test]
+    fn public_destination_with_priv_text_requires_an_exact_public_frame() {
+        // Synthetic public fields and a null certificate, with a first
+        // base64 quartet that happens to spell "priv". No private keys.
+        let mut public = vec![0; 387];
+        public[..3].copy_from_slice(&Base64::decode_vec("priv").unwrap());
+        let encode = |bytes: &[u8]| {
+            Base64::encode_string(bytes)
+                .replace('+', "-")
+                .replace('/', "~")
+        };
+        let encoded = encode(&public);
+        assert!(encoded.starts_with("priv"));
+        assert_eq!(
+            DestinationRef::parse(&encoded).unwrap(),
+            DestinationRef::ConfiguredDestination(encoded.clone()),
+        );
+
+        assert!(DestinationRef::parse(&encoded[..encoded.len() - 4]).is_err());
+        public.extend_from_slice(&[0; 32]);
+        assert!(DestinationRef::parse(&encode(&public)).is_err());
+        assert!(DestinationRef::parse("config:private-key").is_err());
     }
 }
