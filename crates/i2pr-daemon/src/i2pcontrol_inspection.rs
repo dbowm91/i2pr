@@ -457,7 +457,10 @@ impl InspectionHandles {
         }
     }
 
-    pub(crate) fn publish_local_clock_health(&self, reader: crate::clock_health::ClockHealthReader) {
+    pub(crate) fn publish_local_clock_health(
+        &self,
+        reader: crate::clock_health::ClockHealthReader,
+    ) {
         if let Ok(mut current) = self.local_clock_health.lock() {
             *current = Some(reader);
         }

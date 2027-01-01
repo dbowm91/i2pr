@@ -194,7 +194,10 @@ mod tests {
         assert_eq!(reader.status(), ClockHealth::Healthy);
         clock.set(200, 8);
         owner.on_group_tick();
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::Discontinuity));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::Discontinuity)
+        );
         stabilize(&mut owner, &clock, 202, 10);
     }
 
@@ -212,10 +215,16 @@ mod tests {
         stabilize(&mut owner, &clock, 139, 39);
         clock.set(185, 85);
         owner.on_group_tick();
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::ObservationGap));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::ObservationGap)
+        );
         stabilize(&mut owner, &clock, 187, 87);
         drop(owner);
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::Unavailable));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::Unavailable)
+        );
     }
 
     #[test]
@@ -226,7 +235,10 @@ mod tests {
         stabilize(&mut owner, &clock, 100, 0);
         clock.set(106, 5);
         owner.on_group_tick();
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::MonotonicRegressed));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::MonotonicRegressed)
+        );
         stabilize(&mut owner, &clock, 110, 10);
         {
             let mut state = clock.state.lock().unwrap();
@@ -234,11 +246,17 @@ mod tests {
             state.sample = Err(ClockFault::BeforeEpoch);
         }
         owner.on_group_tick();
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::BeforeEpoch));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::BeforeEpoch)
+        );
         stabilize(&mut owner, &clock, 120, 20);
         clock.state.lock().unwrap().now = Err(ClockFault::Unavailable);
         owner.on_group_tick();
-        assert_eq!(reader.status(), ClockHealth::Degraded(ClockFault::Unavailable));
+        assert_eq!(
+            reader.status(),
+            ClockHealth::Degraded(ClockFault::Unavailable)
+        );
     }
 
     #[tokio::test]
@@ -267,11 +285,18 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-        }).await;
+        })
+        .await;
         handle.shutdown(i2pr_runtime::ShutdownReason::Test);
         let outcome = tokio::time::timeout(Duration::from_secs(20), runner).await;
         assert!(matches!(outcome, Ok(Ok(Ok(_)))), "shutdown: {outcome:?}");
-        assert!(observation.is_ok(), "the actual SSU2 owner must produce a stable local sample");
-        assert_eq!(inspection.local_clock_health(), ClockHealth::Degraded(ClockFault::Unavailable));
+        assert!(
+            observation.is_ok(),
+            "the actual SSU2 owner must produce a stable local sample"
+        );
+        assert_eq!(
+            inspection.local_clock_health(),
+            ClockHealth::Degraded(ClockFault::Unavailable)
+        );
     }
 }
