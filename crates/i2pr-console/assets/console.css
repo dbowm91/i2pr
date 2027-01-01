@@ -290,3 +290,32 @@ footer {
   color: var(--console-text-muted);
   font-size: 0.8rem;
 }
+.inspection-layout {
+  max-width: 78rem;
+  padding: 1rem;
+  margin: 0 auto;
+}
+
+.inspection-table {
+  overflow-x: auto;
+}
+
+.inspection-table td {
+  overflow-wrap: anywhere;
+}
+
+.book-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.book-tabs a[aria-current="page"] {
+  font-weight: 600;
+  text-decoration-thickness: 2px;
+}
+
+.nav {
+  flex-wrap: wrap;
+}

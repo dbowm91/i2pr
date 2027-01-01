@@ -17,6 +17,8 @@ pub mod assets;
 pub mod color;
 pub mod control;
 pub mod html;
+pub mod inspection;
+mod inspection_routes;
 pub mod routes;
 pub mod secret;
 pub mod security;
