@@ -40,6 +40,10 @@ Active: [bounded daemon clock observation](implementation/workspace-foundation/6
 
 Active: [relay target wire DateTime rounding](implementation/network-participation/672-relay-holepunch-wire-datetime.md). Scope: production target relay wall sample and explicit integral compatibility wrappers; existing signed RelayResponse, token, freshness, replay, queue, and periodic established data path unchanged.
 
+## Plan 674: scoped DurableStore candidate
+
+Active: [scoped DurableStore offline contract](implementation/managed-native-app-runtime/674-durable-store-candidate.md). Scope: versioned offline protocol and test-only host ownership/capacity model; no live grant, host storage, SDK, sandbox or network activation.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
