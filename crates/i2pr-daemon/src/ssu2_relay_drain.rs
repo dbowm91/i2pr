@@ -297,18 +297,32 @@ pub fn drain_target_events(
     now_secs: u64,
     now_ms: u64,
 ) -> TargetDrainOutcome {
+    drain_target_events_with_time(
+        source,
+        owner,
+        material_source,
+        crate::relay_target::RelayTargetTime::from_explicit(now_secs, now_ms),
+    )
+}
+
+/// Drains the same bounded target handoff with a caller-owned observation.
+pub fn drain_target_events_with_time(
+    source: &mut dyn TargetEventSource,
+    owner: &mut crate::relay_target::RelayTargetOwner,
+    material_source: &dyn crate::relay_target::RelayTargetMaterialSource,
+    time: crate::relay_target::RelayTargetTime,
+) -> TargetDrainOutcome {
     let mut outcome = TargetDrainOutcome::default();
     for _ in 0..MAX_RELAY_DRAIN_PER_PASS {
         let Some(event) = source.try_next_target_event() else {
             break;
         };
         outcome.drained = outcome.drained.saturating_add(1);
-        match crate::relay_target::drive_relay_target(
+        match crate::relay_target::drive_relay_target_with_time(
             owner,
             material_source,
             &event,
-            now_secs,
-            now_ms,
+            time,
         ) {
             crate::relay_target::RelayTargetOutcome::Answered => {
                 outcome.answered = outcome.answered.saturating_add(1);
