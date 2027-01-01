@@ -1195,7 +1195,7 @@ pub(crate) async fn run_ssu2_central_pump(
                             duration.as_millis().min(u128::from(u64::MAX)) as u64
                         })
                         .unwrap_or(0);
-                    let now_secs = now_ms / 1_000;
+                    let time = crate::relay_target::RelayTargetTime::from_wall_millis(now_ms);
                     // The drain is never skipped.
                     //
                     // The material is read under the
@@ -1211,12 +1211,11 @@ pub(crate) async fn run_ssu2_central_pump(
                         crate::relay_target::ValidatedStoreMaterialSource::new(
                             bootstrap.as_ref(),
                         );
-                    let drained = crate::ssu2_relay_drain::drain_target_events(
+                    let drained = crate::ssu2_relay_drain::drain_target_events_with_time(
                         &mut owner,
                         target,
                         &material_source,
-                        now_secs,
-                        now_ms,
+                        time,
                     );
                     if drained.drained > 0 {
                         // Counts only: the refusal keys are

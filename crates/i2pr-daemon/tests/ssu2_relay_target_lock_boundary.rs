@@ -60,7 +60,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 532's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "e973246308c356db0799b3ad7c330a0729a1f6437003bb1889249c0fd57b2f37";
+    "01d59d2d0aa3bf8bba69a9a2925f185046a3615fb432b843f0dcb4455c012828";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -418,7 +418,7 @@ fn rule_the_target_drain_is_not_gated_on_the_bootstrap(sources: &Sources) -> Opt
         return Some("the daemon's relay tick is absent".to_owned());
     };
     let Some(statement) =
-        enclosing_statement(&tick, "crate::ssu2_relay_drain::drain_target_events(")
+        enclosing_statement(&tick, "crate::ssu2_relay_drain::drain_target_events_with_time(")
     else {
         return Some("the target's drain is absent from the relay tick".to_owned());
     };
@@ -462,14 +462,14 @@ fn rule_the_source_releases_the_lock_before_the_answer(sources: &Sources) -> Opt
 
     // The answer is produced **through the source**, not through a store the
     // answer holds.
-    let Some(drive) = item_text(&code, "pub fn drive_relay_target") else {
+    let Some(drive) = item_text(&code, "pub fn drive_relay_target_with_time(") else {
         return Some("the target's drive step is absent".to_owned());
     };
     if !squeeze(&drive).contains("source: &dyn RelayTargetMaterialSource") {
         return Some("the target must read through the material source".to_owned());
     }
 
-    let Some(body) = item_body(&code, "pub fn drive_relay_target") else {
+    let Some(body) = item_body(&code, "pub fn drive_relay_target_with_time(") else {
         return Some("the target's drive step is absent".to_owned());
     };
     let body = compact(&body);
@@ -628,7 +628,7 @@ fn rule_the_missing_store_is_a_typed_and_counted_refusal(sources: &Sources) -> O
 fn rule_the_target_roles_machinery_is_untouched(sources: &Sources) -> Option<String> {
     let code = code_view(&sources.daemon_target);
 
-    let Some(drive) = item_body(&code, "pub fn drive_relay_target") else {
+    let Some(drive) = item_body(&code, "pub fn drive_relay_target_with_time(") else {
         return Some("the target's drive step is absent".to_owned());
     };
     let drive = compact(&drive);
@@ -748,14 +748,17 @@ fn rule_no_new_surface_and_the_drain_rides_the_existing_tick(sources: &Sources) 
     let Some(tick) = item_body(&composition, "_ = relay_tick.tick() =>") else {
         return Some("the daemon's relay tick is absent".to_owned());
     };
-    if !squeeze(&tick).contains("crate::ssu2_relay_drain::drain_target_events(") {
+    if !squeeze(&tick).contains("crate::ssu2_relay_drain::drain_target_events_with_time(") {
         return Some("the existing tick must drain the target's inbound handoff".to_owned());
     }
     // Exactly **one** drain call site for the target: a second one would be
     // a second timer.
     let drains = composition
-        .matches("crate::ssu2_relay_drain::drain_target_events(")
-        .count();
+        .matches("crate::ssu2_relay_drain::drain_target_events_with_time(")
+        .count()
+        + composition
+            .matches("crate::ssu2_relay_drain::drain_target_events(")
+            .count();
     if drains != 1 {
         return Some(format!(
             "the target must have exactly one drain call site, so no second timer exists: {drains}"
@@ -767,7 +770,8 @@ fn rule_no_new_surface_and_the_drain_rides_the_existing_tick(sources: &Sources) 
 // ---- 8. the predecessor's evidence is untouched --------------------------
 
 fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<String> {
-    // The predecessor's two files are byte for byte what they were.
+    // The predecessor's behavioral lane is byte-identical; Plan 672
+    // advances the source guard to follow the explicit time-aware owner.
     let lane = sha256_hex(sources.predecessor_lane.as_bytes());
     if lane != PREDECESSOR_LANE_SHA256 {
         return Some(format!(
@@ -777,25 +781,26 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
     let guard = sha256_hex(sources.predecessor_guard.as_bytes());
     if guard != PREDECESSOR_GUARD_SHA256 {
         return Some(format!(
-            "Plan 532's guard must stay byte-identical: {guard} instead of {PREDECESSOR_GUARD_SHA256}"
+            "Plan 532's Plan 672 successor guard must stay byte-identical: {guard} instead of {PREDECESSOR_GUARD_SHA256}"
         ));
     }
 
-    // The predecessor's guard still looks for the strings it looked for.
+    // The successor guard retains the predecessor's actual ownership
+    // checks and follows the single time-aware owner.
     let predecessor = &sources.predecessor_guard;
     for needle in [
         "read_requester_material(",
         "owner.runtime.on_target_relay_intro(",
         "store.get(",
         "i2pr_runtime::Ssu2RouterAddress::parse(",
-        "crate::relay_target::drive_relay_target(",
+        "crate::relay_target::drive_relay_target_with_time(",
         "for_in0..MAX_RELAY_DRAIN_PER_PASS{",
         "pub fn on_intro(",
         "check_relay_freshness(",
         "verify_relay_request(",
         "self.seen.contains(&key)",
         "MAX_RELAY_REQUESTS_GLOBAL",
-        "crate::ssu2_relay_drain::drain_target_events(",
+        "crate::ssu2_relay_drain::drain_target_events_with_time(",
         "pub fn try_next_target_event(",
         "pub fn stage_relay_hole_punch(",
         "is_dial_profile_address(",
@@ -807,10 +812,19 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
         }
     }
 
-    // And the tree still satisfies those strings, so the predecessor's
-    // guard would still pass against it.
+    // Both explicit legacy entry points still delegate to the single owner.
+    // The actual owner also retains every predecessor ownership check.
     let target = code_view(&sources.daemon_target);
-    let Some(drive) = item_body(&target, "pub fn drive_relay_target") else {
+    let Some(legacy) = item_body(&target, "pub fn drive_relay_target(") else {
+        return Some("the legacy target drive is absent".to_owned());
+    };
+    let legacy = compact(&legacy);
+    if !legacy.contains("drive_relay_target_with_time(")
+        || !legacy.contains("RelayTargetTime::from_explicit(now_secs,now_ms)")
+    {
+        return Some("the legacy target drive must preserve explicit time".to_owned());
+    }
+    let Some(drive) = item_body(&target, "pub fn drive_relay_target_with_time(") else {
         return Some("the target's drive step is absent".to_owned());
     };
     let drive = compact(&drive);
@@ -836,12 +850,21 @@ fn rule_the_predecessors_evidence_is_untouched(sources: &Sources) -> Option<Stri
         }
     }
     let drain = code_view(&sources.daemon_drain);
-    let Some(drainer) = item_body(&drain, "pub fn drain_target_events") else {
+    let Some(legacy) = item_body(&drain, "pub fn drain_target_events(") else {
+        return Some("the legacy target drain is absent".to_owned());
+    };
+    let legacy = compact(&legacy);
+    if !legacy.contains("drain_target_events_with_time(")
+        || !legacy.contains("RelayTargetTime::from_explicit(now_secs,now_ms)")
+    {
+        return Some("the legacy target drain must preserve explicit time".to_owned());
+    }
+    let Some(drainer) = item_body(&drain, "pub fn drain_target_events_with_time(") else {
         return Some("the target's drain is absent".to_owned());
     };
     let drainer = compact(&drainer);
     for needle in [
-        "crate::relay_target::drive_relay_target(",
+        "crate::relay_target::drive_relay_target_with_time(",
         "for_in0..MAX_RELAY_DRAIN_PER_PASS{",
     ] {
         if !drainer.contains(needle) {
@@ -1096,7 +1119,7 @@ fn the_guard_reports_a_changed_predecessor_lane() {
 fn the_guard_fails_closed_when_the_target_drain_is_absent() {
     let mut sources = Sources::from_tree();
     sources.daemon_composition = sources.daemon_composition.replace(
-        "crate::ssu2_relay_drain::drain_target_events(",
+        "crate::ssu2_relay_drain::drain_target_events_with_time(",
         "crate::ssu2_relay_drain::unused_drain(",
     );
     let reason = rule_the_target_drain_is_not_gated_on_the_bootstrap(&sources);

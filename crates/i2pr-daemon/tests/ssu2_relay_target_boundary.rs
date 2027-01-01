@@ -407,7 +407,16 @@ fn rule_the_owner_is_the_daemons_and_the_mechanics_the_runtimes(
         return Some("the daemon must keep no second introduction table".to_owned());
     }
 
-    let Some(drive) = item_body(&owner_code, "pub fn drive_relay_target(") else {
+    let Some(legacy) = item_body(&owner_code, "pub fn drive_relay_target(") else {
+        return Some("the legacy target drive is absent".to_owned());
+    };
+    let legacy = compact(&legacy);
+    if !legacy.contains("drive_relay_target_with_time(")
+        || !legacy.contains("RelayTargetTime::from_explicit(now_secs,now_ms)")
+    {
+        return Some("the legacy drive must preserve explicit integral time".to_owned());
+    }
+    let Some(drive) = item_body(&owner_code, "pub fn drive_relay_target_with_time(") else {
         return Some("the owner's drive step is absent".to_owned());
     };
     let drive = compact(&drive);
@@ -524,6 +533,14 @@ fn rule_the_answer_is_produced_only_from_validated_material(sources: &Sources) -
     // The hole punch is sealed under the **requester's** introduction key.
     if !answer.contains("&material.intro_key,") {
         return Some("the hole punch must be sealed under the requester's key".to_owned());
+    }
+
+    if !answer.contains("u32::try_from(now_secs)")
+        || !answer
+            .contains("issue_relay_establishment_token(requester_endpoint.socket_addr(),now_secs)")
+        || !answer.contains("accept,wire_datetime_secs,")
+    {
+        return Some("wire DateTime must not replace signed or accounting time".to_owned());
     }
 
     // One implementation of the router's own signing: the target's accept
@@ -755,16 +772,37 @@ fn rule_the_owner_is_wired_to_the_existing_tick(sources: &Sources) -> Option<Str
         return Some("the daemon's relay tick is absent".to_owned());
     };
     let tick = squeeze(&tick);
-    if !tick.contains("crate::ssu2_relay_drain::drain_target_events(") {
+    if !tick.contains("crate::ssu2_relay_drain::drain_target_events_with_time(") {
         return Some("the existing tick must drain the target's inbound handoff".to_owned());
     }
 
     let drain_code = code_view(&sources.daemon_drain);
-    let Some(drainer) = item_body(&drain_code, "pub fn drain_target_events(") else {
+    if !tick.contains("RelayTargetTime::from_wall_millis(now_ms)")
+        || !compact(&tick).contains(
+            "drain_target_events_with_time(&mutowner,target,&material_source,time,)",
+        )
+    {
+        return Some("the production tick must derive wire time from its wall sample".to_owned());
+    }
+    if tick.contains("crate::ssu2_relay_drain::drain_target_events(") {
+        return Some("the production tick must not use legacy integral wire time".to_owned());
+    }
+    let Some(legacy) = item_body(&drain_code, "pub fn drain_target_events(") else {
+        return Some("the legacy target drain is absent".to_owned());
+    };
+    let legacy = compact(&legacy);
+    if !legacy.contains("drain_target_events_with_time(")
+        || !legacy.contains("RelayTargetTime::from_explicit(now_secs,now_ms)")
+    {
+        return Some("the legacy drain must preserve explicit integral time".to_owned());
+    }
+    let Some(drainer) = item_body(&drain_code, "pub fn drain_target_events_with_time(") else {
         return Some("the target's drain is absent".to_owned());
     };
     let drainer = compact(&drainer);
-    if !drainer.contains("crate::relay_target::drive_relay_target(") {
+    if !drainer.contains(
+        "crate::relay_target::drive_relay_target_with_time(owner,material_source,&event,time",
+    ) {
         return Some("the drain must hand the introduction to the target owner".to_owned());
     }
     if !drainer.contains("for_in0..MAX_RELAY_DRAIN_PER_PASS{") {
@@ -1153,7 +1191,7 @@ fn the_guard_reports_an_owner_that_is_never_constructed() {
 fn the_guard_reports_an_owner_that_is_never_driven() {
     let mut sources = Sources::from_tree();
     sources.daemon_composition = sources.daemon_composition.replace(
-        "crate::ssu2_relay_drain::drain_target_events(",
+        "crate::ssu2_relay_drain::drain_target_events_with_time(",
         "crate::ssu2_relay_drain::unused_drain(",
     );
     let reason = rule_the_owner_is_wired_to_the_existing_tick(&sources);
@@ -1269,4 +1307,37 @@ fn the_guard_fails_closed_when_the_drain_is_absent() {
     );
     let reason = rule_the_owner_is_wired_to_the_existing_tick(&sources);
     assert!(reason.is_some(), "an absent drain must fail the rule");
+}
+
+#[test]
+fn the_guard_rejects_production_legacy_wire_time() {
+    let mut sources = Sources::from_tree();
+    sources.daemon_composition = sources.daemon_composition.replace(
+        "crate::ssu2_relay_drain::drain_target_events_with_time(",
+        "crate::ssu2_relay_drain::drain_target_events(",
+    );
+    let reason = rule_the_owner_is_wired_to_the_existing_tick(&sources);
+    assert!(reason.is_some(), "legacy integral production time must fail");
+}
+
+#[test]
+fn the_guard_rejects_wire_time_replacing_token_accounting() {
+    let mut sources = Sources::from_tree();
+    sources.daemon_target = sources.daemon_target.replace(
+        "issue_relay_establishment_token(requester_endpoint.socket_addr(), now_secs)",
+        "issue_relay_establishment_token(requester_endpoint.socket_addr(), wire_datetime_secs)",
+    );
+    assert!(rule_the_answer_is_produced_only_from_validated_material(&sources).is_some());
+}
+
+#[test]
+fn the_guard_rejects_floor_only_hole_punch() {
+    let mut sources = Sources::from_tree();
+    let modified = sources.daemon_target.replace(
+        "accept,\n        wire_datetime_secs,",
+        "accept,\n        now_secs,",
+    );
+    assert_ne!(modified, sources.daemon_target);
+    sources.daemon_target = modified;
+    assert!(rule_the_answer_is_produced_only_from_validated_material(&sources).is_some());
 }
