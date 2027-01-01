@@ -118,6 +118,7 @@ product-path defect that outlived them.
 | 608 | passed | invariant — locked JSON parser clears the advisory gate | plans/closure/workspace-foundation/608-status.md (`passed-locked-json-parser-clears-the-advisory-gate`; lockfile-only `serde_json` 1.0.151 → 1.0.157, `cargo deny` advisory gate green, no exception, manifest unchanged, MSRV 1.89 green) |
 
 | 666 | active | infrastructure — local clock continuity and bounded recovery | plans/implementation/workspace-foundation/666-local-clock-health.md |
+| 667 | active | infrastructure — bounded SSU2 owner clock observation | plans/implementation/workspace-foundation/667-ssu2-owner-clock-observation.md |
 
 **Plan 372 extends the same theme one level further up.** The Plan 365 guard was
 correct, and it still never ran on macOS: it needs PyYAML, nothing installed it, and it

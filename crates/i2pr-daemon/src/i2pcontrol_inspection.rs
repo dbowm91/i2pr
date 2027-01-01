@@ -292,6 +292,7 @@ pub struct InspectionHandles {
     /// the service is registered; session and error rows
     /// read its cheap snapshot accessors per request.
     ssu2_live: Mutex<Option<Ssu2RuntimeService>>,
+    local_clock_health: Mutex<Option<crate::clock_health::ClockHealthReader>>,
     /// Authenticated router NEWS owner, published by the daemon worker.
     news_live: Mutex<Option<Arc<crate::news::NewsManager>>>,
     /// Transit participation posture, published by the composition root.
@@ -375,6 +376,7 @@ impl InspectionHandles {
             log_live: Mutex::new(None),
             metrics_live: Mutex::new(None),
             ssu2_live: Mutex::new(None),
+            local_clock_health: Mutex::new(None),
             news_live: Mutex::new(None),
             transit_live: Mutex::new(None),
             version_live: Mutex::new(None),
@@ -453,6 +455,25 @@ impl InspectionHandles {
             "i2p.router.netdb.ssu.limit" => snapshots.ssu2_connection_limit,
             _ => None,
         }
+    }
+
+    pub(crate) fn publish_local_clock_health(
+        &self,
+        reader: crate::clock_health::ClockHealthReader,
+    ) {
+        if let Ok(mut current) = self.local_clock_health.lock() {
+            *current = Some(reader);
+        }
+    }
+
+    /// In-process local continuity assessment. No external UTC or skew claim.
+    pub fn local_clock_health(&self) -> i2pr_core::clock_health::ClockHealth {
+        use i2pr_core::clock_health::{ClockFault, ClockHealth};
+        let reader = match self.local_clock_health.lock() {
+            Ok(current) => current.clone(),
+            Err(_) => return ClockHealth::Degraded(ClockFault::Unavailable),
+        };
+        reader.map_or(ClockHealth::Unknown, |reader| reader.status())
     }
 
     /// Validated network id.

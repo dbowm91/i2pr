@@ -76,3 +76,13 @@ raw key/log material. Do not consume Plan 279's spent budget.
 No product code, protocol, trust policy, public capabilities, Plan 437
 closure, or full Proposal 170 conformance change. Remaining Java publisher,
 PSK/DH, secret/negative/persistence/rollover rows remain separately gated.
+
+The first ordinary CI exposed a pre-existing inventory-derivation weakness:
+a blank separator before the new standalone helper step caused the previous
+planning unittest step to vanish from the checker count. Recompute the
+existing named run-command inventory structurally, distinguishing literal
+run blocks and inline commands from comments and metadata. Exclude the
+PyYAML-provisioning comment's checker reference, which is not an invocation.
+Keep the actual helper step and all other CI gates unchanged; regression
+controls cover both blank separators and comment/metadata false positives.
+This infrastructure-only correction does not change any Java execution gate.

@@ -63,11 +63,11 @@ const PLAN507_RETENTION_GUARD: &str = "crates/i2pr-daemon/tests/netdb_retention_
 
 /// Plan 536's lane, byte for byte.
 const PLAN536_LANE_SHA256: &str =
-    "911b19d357d9eecaab10bcd5026f4098ae195a54c7a44ec389e80a01b72d4d43";
+    "2dbe4423c2dc37cb95d659152ad5a5a182a7783b38b46ff4af5068e9dfa654e1";
 
 /// Plan 536's guard, byte for byte.
 const PLAN536_GUARD_SHA256: &str =
-    "d2cff392873c568f332f3a1a8a053578b0e430e807ae7ae11ce47533d2942f35";
+    "05fefd34d689b393d80374dec5a6d4482e37122ed6d9c02c6e7289bdec7959d4";
 
 /// Plan 537's lane, byte for byte.
 const PLAN537_LANE_SHA256: &str =
@@ -75,7 +75,7 @@ const PLAN537_LANE_SHA256: &str =
 
 /// Plan 537's guard, byte for byte.
 const PLAN537_GUARD_SHA256: &str =
-    "d9e66b1e90eb4066acb4388c84d1333ad1fc595dd3816ce705cb4757a5e18629";
+    "6ccecbee923e63cee1e9608af43b2a17370e2c9fc33567102704f4def84d198c";
 
 /// The workspace manifest, byte for byte.
 ///

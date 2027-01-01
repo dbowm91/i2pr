@@ -28,10 +28,18 @@ a consistently wrong UTC or slow drift, and a platform where neither clock revea
 a change cannot be ruled out. Health starts unknown, and healthy means only recent
 locally consistent evidence, not a verified external time source.
 
-No runtime or readiness consumer is connected yet. A future supervised runtime
-sampler must own its cadence and cancellation, refresh at sensitive operations
-and explicitly decide whether degraded or unknown time should defer
-freshness-sensitive signing/publication. Existing deadlines remain monotonic;
+The enabled SSU2 daemon's existing group maintenance tick now owns a local
+observer. It takes at most one paired sample per two seconds of monotonic time,
+without adding a task, timer, listener, or network dependency. The in-process
+`InspectionHandles::local_clock_health` accessor reports typed local stability
+from the same clock origin, invalidates stale evidence, and reports unavailable
+when the owner has stopped. Before the owner starts, or with SSU2 disabled
+(including NTCP2-only mode), the result is unknown; this is not yet a
+transport-independent daemon clock owner. There is no RPC/Prop 170 projection.
+
+No signing, publication, readiness, or protocol policy consumes this result.
+A later reviewed policy must explicitly decide whether degraded or unknown
+time should defer freshness-sensitive operations. Existing deadlines remain monotonic;
 transport replay/freshness windows and the Prop 170 clock-skew field remain
 unchanged. Do not treat a local continuity result as an estimate of clock skew.
 Authenticated peer observations, if later needed, require a separate reviewed

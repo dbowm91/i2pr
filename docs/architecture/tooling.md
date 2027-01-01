@@ -24,7 +24,7 @@ fails. The two rows that can be inflated by build artifacts — the
 | Top-level `scripts/` files | 93 | 88 `check-*`, `fuzz-smoke.sh`, `plan449-ssu2-preflight.py`, `plan495-peer-eligibility.py`, `run-java-source-lock-tests.sh`, `trace-java-sam-source.py` |
 | `scripts/interop/` files | 69 | 30 top level, 33 `multipass/`, plus `anonymity/`, `lib/`, `ubuntu/` |
 | `check-*` on disk (all classes) | 91 | 88 top level + 3 under `scripts/interop/` |
-| Checker invocations in `ci.yml` | 47 | 44 distinct `check-*` + 3 `python3` unittest discovery steps (4 discovery commands) |
+| Checker invocations in `ci.yml` | 48 | 45 checker-running steps (43 distinct paths) + 3 unittest discovery steps (4 discovery commands) |
 | Integration lane directories | 10 | under `tests/integration/` |
 | Fixture corpora | 4 | `tests/fixtures/{i2np,ntcp2,ssu2,i2cp}` |
 | Fuzz targets | 25 | `[[bin]]` entries in `fuzz/Cargo.toml` (+1 shared `support.rs`) |
@@ -209,7 +209,7 @@ evidence key.
 | `scripts/check-java-source-lock-gating.sh` | Verifies the Plan 246 Java source-lock test set in `crates/i2pr-daemon/tests/java_tunnel_external.rs`, its driver `scripts/run-java-source-lock-tests.sh`, and the `ci.yml` wiring. Requires bash 4 `mapfile`. | **no** | yes |
 | `scripts/check-global-plan-number-uniqueness.py` | Global plan-number ownership across `plans/` — no duplicate plan numbers across the planning tree. | yes | yes |
 | `scripts/check-adr-number-uniqueness.py` | **Plan 361.** Fails closed on duplicate ADR numbers under `docs/adr/`, with an explicit, ledger-linked tolerated set for the three known duplicate pairs (`0030`, `0032`, `0033`). **No ADR was renumbered.** It was added to the floor because a merge once produced an unparseable workflow file, so unguarded CI-adjacent structure had no automated check at all. | yes | yes |
-| `scripts/check-workflow-validity.py` | **Plan 365.** Parses `.github/workflows/*.yml` as YAML and fails closed on an invalid file, so a bad indentation cannot silently disable the `quality`, `msrv`, and `dependency-policy` jobs. Not hypothetical: merge `0d50319` de-indented a step line in `ci.yml` at `2416c30` and the whole file stopped parsing, so those jobs never ran. | yes | yes |
+| `scripts/check-workflow-validity.py` | **Plan 365.** Parses `.github/workflows/*.yml` as YAML and fails closed on an invalid file, so a bad indentation cannot silently disable the `quality`, `msrv`, and `dependency-policy` jobs. Not hypothetical: merge `0d50319` de-indented a step line in `ci.yml` at `2416c30` and the whole file stopped parsing, so those jobs never ran. | yes | **no** |
 | `tests/planning/test_global_plan_number_uniqueness.py` | unittest coverage for the plan-number checker; run via `python3 -m unittest discover -s tests/planning -p 'test_*.py'`. | yes | yes |
 | `tests/planning/test_adr_number_uniqueness.py` | unittest coverage for the Plan 361 ADR-number checker, including the tolerated-duplicate set; same `unittest discover` invocation. | yes | yes |
 | `tests/planning/test_workflow_validity.py` | unittest coverage for the Plan 365 workflow-validity checker; same `unittest discover` invocation. | yes | yes |
@@ -299,7 +299,15 @@ questions. Both are stated here so the numbers can be recomputed rather
 than trusted.
 
 **Method A — "invocation": what the floor and CI actually execute.**
-Counted from the command text, not from the tables below.
+Counted from the command text, not from the tables below. For CI this is
+the direct run-command syntax in named steps: inline run scalars and literal
+run blocks, including steps separated by blank lines. A step with multiple
+checker/discovery commands counts once. Comments, environment/with metadata
+and stand-alone fixture commands are not checker invocations. Plan 669
+corrects the previous undercount across blank lines and stops counting the
+PyYAML-provisioning comment as execution of the workflow-validity checker.
+The standalone Java SAM STREAM helper self-test runs in ordinary Quality
+CI but is outside the checker/discovery count; it opens no stock router.
 
 ```sh
 # floor steps in the AGENTS.md routine-floor block that invoke a checker
@@ -325,7 +333,7 @@ registry-drift guard, to the floor and to `ci.yml`):
 | --- | ---: | ---: |
 | Floor steps invoking a checker | 62 | 57 rows marked `Floor: yes` |
 | Total routine-floor steps | 74 | — |
-| Checkers executed by `ci.yml` | 44 | 47 rows marked `CI: yes` |
+| Checkers executed by `ci.yml` | 43 | 46 rows marked `CI: yes` |
 | `check-*` files on disk | 88 (91 with `scripts/interop/`) | 82 checker rows |
 
 Method B counts the `tests/planning/` rows too, because those are floor
@@ -808,15 +816,16 @@ Ten workflows exist. One is the ordinary gate; the other nine are
 | Job | OS | Steps |
 | --- | --- | --- |
 | **Secured apphost (Linux aarch64)** | ubuntu-24.04-arm | Native static-Rust apphost sandbox probes and the signed managed SAM/I2CP restart qualification; verifies all guards also on aarch64. |
-| **Quality** | ubuntu-latest + macos-latest (matrix, `fail-fast: false`) | Checkout → ripgrep install (Linux only) → Rust 1.95.0 + rustfmt + clippy → Cargo cache → `cargo fmt --all --check` → `cargo check --locked --workspace` → `cargo check --locked --workspace --all-targets` → tests → `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` → `cargo doc --locked --workspace --no-deps` (with `RUSTDOCFLAGS: -D warnings`) → 25 checker invocations |
+| **Quality** | ubuntu-latest + macos-latest (matrix, `fail-fast: false`) | Checkout → ripgrep install (Linux only) → Rust 1.95.0 + rustfmt + clippy → Cargo cache → `cargo fmt --all --check` → `cargo check --locked --workspace` → `cargo check --locked --workspace --all-targets` → tests → `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` → `cargo doc --locked --workspace --no-deps` (with `RUSTDOCFLAGS: -D warnings`) → checker/discovery and standalone synthetic fixture steps (see current inventory above) |
 | **MSRV** | ubuntu-latest | Rust **1.89.0** → `cargo check --locked --workspace --all-targets` |
 | **Dependency policy** | ubuntu-latest | `cargo deny check advisories bans sources` (via `EmbarkStudios/cargo-deny-action@v2`) |
 
 Triggers: `on: push`, `on: pull_request` (all branches).
 `permissions: contents: read`.
 
-**The 25 checker invocations, exactly** (all bare `if: runner.os ==
-'Linux'` unless noted):
+**Retained historical example of 25 checker steps** (all bare `if: runner.os ==
+'Linux'` unless noted): this older list is not the current derived count.
+Use the inventory above and the actual workflow for current steps.
 
 1. `bash scripts/check-dependency-direction.sh` (both OS)
 2. `python3 scripts/check-global-plan-number-uniqueness.py` (both OS)

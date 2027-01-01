@@ -32,9 +32,17 @@ Active: [nearest-second handshake timestamp conformance](implementation/network-
 
 Active: [local clock continuity assessment](implementation/workspace-foundation/666-local-clock-health.md). Scope: bounded independent wall/monotonic samples, typed stability and recovery; no router consumer, time synchronization, protocol policy, or public qualification.
 
+## Plan 667: SSU2 owner local clock observations
+
+Active: [bounded daemon clock observation](implementation/workspace-foundation/667-ssu2-owner-clock-observation.md). Scope: existing SSU2 group tick, rate-bounded paired sampling and typed in-process health; no signing, readiness, protocol, clock adjustment, or public qualification changes.
+
 ## Plan 669: controlled Java ELS2 requester readiness
 
 Active: [controlled Java ELS2 requester readiness](implementation/i2pcontrol-proposal-170/669-java-els2-controlled-readiness.md). Scope: synthetic SAM STREAM helper lifecycle/deadline/integrity corrective; Plan 479 controlled candidate evidence is not Plan 437 closure. No Java ELS2 row executed.
+
+## Plan 672: relay HolePunch wire DateTime
+
+Active: [relay target wire DateTime rounding](implementation/network-participation/672-relay-holepunch-wire-datetime.md). Scope: production target relay wall sample and explicit integral compatibility wrappers; existing signed RelayResponse, token, freshness, replay, queue, and periodic established data path unchanged.
 
 ## Status vocabulary projection
 
