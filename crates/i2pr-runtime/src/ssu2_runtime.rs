@@ -90,7 +90,8 @@ use i2pr_transport_ssu2::{
     PeerTestBlock, PeerTestOutcome, PeerTestRole, PeerTestState, Responder, ResponderConfig,
     ResponderParams, RetryAnswer, SessionAction, SessionConfig, SessionEvent, Ssu2AddressClass,
     Ssu2Endpoint, Ssu2PublicKey, Ssu2RouterAddress, TerminateReason, TokenStore,
-    build_out_of_session_peer_test, build_out_of_session_peer_test_to, constants, parse_hole_punch,
+    build_out_of_session_peer_test, build_out_of_session_peer_test_to,
+    build_out_of_session_peer_test_to_with_timestamp, constants, parse_hole_punch,
     parse_out_of_session_peer_test_datagram, parse_session_request, parse_token_request,
     peer_test_conn_ids, retry_response_budget, verify_peer_test_signature,
 };
@@ -10567,6 +10568,21 @@ impl Ssu2RuntimeService {
         receiver_intro: &i2pr_transport_ssu2::IntroKey,
         block: PeerTestBlock,
     ) -> Result<(), ProductionPeerTestError> {
+        self.send_peer_test_out_of_session_with_timestamp(
+            target,
+            receiver_intro,
+            block,
+            crate::wire_time::now_wire_timestamp(),
+        )
+    }
+
+    fn send_peer_test_out_of_session_with_timestamp(
+        &self,
+        target: SocketAddr,
+        receiver_intro: &i2pr_transport_ssu2::IntroKey,
+        block: PeerTestBlock,
+        outer_timestamp: u32,
+    ) -> Result<(), ProductionPeerTestError> {
         if !self.shared.config.peer_test {
             return Err(ProductionPeerTestError::NotPermitted);
         }
@@ -10606,20 +10622,21 @@ impl Ssu2RuntimeService {
         // the runtime call that is the send target. Msgs 5/7 use the
         // block endpoint (Msg 7's fresh body carries the observed
         // source endpoint).
-        let datagram = if message == 6 {
-            let address = Ssu2Endpoint::from_socket_addr(target)
-                .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
-            build_out_of_session_peer_test_to(
-                receiver_intro,
-                address,
-                src,
-                dest,
-                packet_number,
-                block,
-            )
+        let address = if message == 6 {
+            Ssu2Endpoint::from_socket_addr(target)
+                .map_err(|_| ProductionPeerTestError::InvalidTarget)?
         } else {
-            build_out_of_session_peer_test(receiver_intro, src, dest, packet_number, block)
-        }
+            block.endpoint()
+        };
+        let datagram = build_out_of_session_peer_test_to_with_timestamp(
+            receiver_intro,
+            address,
+            src,
+            dest,
+            packet_number,
+            outer_timestamp,
+            block,
+        )
         .map_err(|_| ProductionPeerTestError::InvalidTarget)?;
         if !stage_peer_test_locked(
             &mut state,
@@ -14532,10 +14549,13 @@ mod tests {
         own_peer_test_nonce(&service, block.nonce());
         let target: SocketAddr = "127.0.0.1:43001".parse().expect("v4 target");
         let intro = IntroKey::new([0x55; 32]);
+        let expected = block.clone();
+        let before = crate::wire_time::now_wire_timestamp();
         assert_eq!(
             service.send_peer_test_out_of_session(target, &intro, block),
             Ok(())
         );
+        let after = crate::wire_time::now_wire_timestamp();
         let state = service.shared.state.lock().expect("state");
         assert_eq!(state.staged_v4.len(), 1);
         assert!(state.staged_v6.is_empty());
@@ -14543,10 +14563,121 @@ mod tests {
         assert_eq!(staged.addr, target);
         assert_eq!(staged.trace.peer_test_message, Some(5));
         assert_eq!(state.staged_bytes, staged.bytes.len());
+        let mut datagram = staged.bytes.clone();
+        let parsed = parse_out_of_session_peer_test_datagram(&mut datagram, &intro)
+            .expect("staged peer test");
+        assert_eq!(parsed.block(), &expected);
+        assert!((before.min(after)..=before.max(after)).contains(&parsed.timestamp()));
         drop(state);
         let snapshot = service.snapshot();
         assert_eq!(snapshot.peer_test_send_failures, 0);
         assert_eq!(snapshot.datagrams_sent, 0);
+    }
+
+    #[tokio::test]
+    async fn production_peer_test_wire_datetime_is_independent_of_signed_body() {
+        let sender = UdpSocket::bind("127.0.0.1:0").await.expect("sender");
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.expect("receiver");
+        let bind = sender.local_addr().expect("sender address");
+        let target = receiver.local_addr().expect("receiver address");
+        let (service, keys) = service_bound_to(bind, true);
+        let intro = IntroKey::new([0x54; 32]);
+        let alice_endpoint = Ssu2Endpoint::from_socket_addr(target).expect("alice");
+        let sender_endpoint = Ssu2Endpoint::from_socket_addr(bind).expect("sender endpoint");
+        let nonce = 7;
+        let body_time = 1_700_000_000;
+        let alice_hash = [0x11; 32];
+        let bob_hash = [0x22; 32];
+        let preimage = i2pr_transport_ssu2::peer_test_preimage(
+            3,
+            &bob_hash,
+            Some(&alice_hash),
+            constants::SSU2_VERSION,
+            nonce,
+            body_time,
+            alice_endpoint,
+        );
+        let signature = keys
+            .bundle
+            .signing_key()
+            .sign(&preimage)
+            .expect("signature");
+        let signer = keys.bundle.signing_key().public_key().expect("signer");
+        own_peer_test_nonce(&service, nonce);
+        let cancellation = CancellationToken::new();
+        for (message, nanos, expected_wire) in [
+            (5, 499_999_999, body_time + 5),
+            (5, 500_000_000, body_time + 6),
+            (6, 500_000_000, body_time + 6),
+            (7, 499_999_999, body_time + 5),
+        ] {
+            let claimed = if message == 6 {
+                sender_endpoint
+            } else {
+                alice_endpoint
+            };
+            let block = PeerTestBlock::new(
+                message,
+                0,
+                None,
+                constants::SSU2_VERSION,
+                nonce,
+                body_time,
+                claimed,
+                if message == 5 {
+                    signature.as_bytes().to_vec()
+                } else {
+                    Vec::new()
+                },
+            )
+            .expect("peer test block");
+            let wire = u32::try_from(crate::wire_time::nearest_second(Duration::new(
+                u64::from(body_time + 5),
+                nanos,
+            )))
+            .expect("wire timestamp");
+            assert_eq!(wire, expected_wire);
+            service
+                .send_peer_test_out_of_session_with_timestamp(target, &intro, block.clone(), wire)
+                .expect("stage");
+            service.flush_staged(&sender, true, &cancellation).await;
+            let mut received = [0_u8; 1500];
+            let (len, source) = tokio::time::timeout(
+                Duration::from_secs(2),
+                receiver.recv_from(&mut received),
+            )
+            .await
+            .expect("bounded receive")
+            .expect("receive");
+            assert_eq!(source, bind);
+            assert!(len <= constants::udp_payload_limit(1500, false));
+            let parsed = parse_out_of_session_peer_test_datagram(&mut received[..len], &intro)
+                .expect("datagram");
+            assert_eq!(parsed.timestamp(), expected_wire);
+            assert_eq!(parsed.block(), &block);
+            assert_eq!(parsed.address(), Some(alice_endpoint));
+            let (dest, src) = peer_test_conn_ids(nonce, message == 6);
+            assert_eq!(parsed.header().dst_conn_id(), dest);
+            assert_eq!(parsed.header().src_conn_id(), src);
+            assert_eq!(parsed.header().token(), 0);
+            if message == 5 {
+                verify_peer_test_signature(
+                    parsed.block(),
+                    &bob_hash,
+                    Some(&alice_hash),
+                    &signer,
+                    signature.as_bytes(),
+                )
+                .expect("forwarded Msg 3 signature");
+            }
+        }
+        let state = service.shared.state.lock().expect("state");
+        assert!(state.staged_v4.is_empty());
+        assert_eq!(state.staged_bytes, 0);
+        drop(state);
+        let counters = service.snapshot();
+        assert_eq!(counters.datagrams_sent, 4);
+        assert_eq!(counters.peer_test_send_failures, 0);
     }
 
     #[test]
