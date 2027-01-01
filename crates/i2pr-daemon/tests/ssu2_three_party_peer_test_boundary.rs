@@ -1318,10 +1318,24 @@ fn rule_r17_pump_peer_test_failure(sources: &Sources) -> Option<String> {
     if !stage.contains("peer_test_message: Some(message),") {
         return violation("R17", "the peer-test stager must mark the staged datagram");
     }
-    let Some(send) = function_body(runtime, "send_peer_test_out_of_session") else {
+    let Some(entry) = function_body(runtime, "send_peer_test_out_of_session") else {
         return violation("R17", "send_peer_test_out_of_session must remain explicit");
     };
-    let Some(family) = send.find("if self.bound_peer_test_endpoint(family).is_none() {") else {
+    let entry = entry.split_whitespace().collect::<String>();
+    if entry
+        != "self.send_peer_test_out_of_session_with_timestamp(target,receiver_intro,block,crate::wire_time::now_wire_timestamp(),)"
+    {
+        return violation(
+            "R17",
+            "the public sender must delegate the rounded timestamp to the single checked seam",
+        );
+    }
+    let Some(send) = function_body(runtime, "send_peer_test_out_of_session_with_timestamp") else {
+        return violation("R17", "the timestamp-aware checked sender must remain explicit");
+    };
+    let Some(family) = send.find(
+        "if self.bound_peer_test_endpoint(family).is_none() {\n            return Err(ProductionPeerTestError::InvalidTarget);\n        }",
+    ) else {
         return violation("R17", "the out-of-session send must require a bound family");
     };
     let Some(stage_at) = send.find("if !stage_peer_test_locked(") else {
@@ -1732,6 +1746,48 @@ fn r17_probe_catches_a_silent_peer_test_send_failure() {
     assert!(
         rule_r17_pump_peer_test_failure(&sources).is_some(),
         "R17: a silent failed peer-test send must be reported"
+    );
+}
+
+#[test]
+fn r17_probe_catches_the_unchecked_timestamp_sender() {
+    let mut sources = current();
+    assert!(rule_r17_pump_peer_test_failure(&sources).is_none());
+    let entry = "self.send_peer_test_out_of_session_with_timestamp(\n            target,\n            receiver_intro,\n            block,\n            crate::wire_time::now_wire_timestamp(),\n        )";
+    assert_eq!(count(&sources.runtime, entry), 1);
+    sources.runtime = sources.runtime.replace(entry, "Ok(())");
+    assert!(
+        rule_r17_pump_peer_test_failure(&sources).is_some(),
+        "R17: the public sender must not skip the checked seam"
+    );
+}
+
+#[test]
+fn r17_probe_catches_unbound_family_bypass() {
+    let mut sources = current();
+    assert!(rule_r17_pump_peer_test_failure(&sources).is_none());
+    let family = "if self.bound_peer_test_endpoint(family).is_none() {\n            return Err(ProductionPeerTestError::InvalidTarget);\n        }";
+    assert_eq!(count(&sources.runtime, family), 1);
+    sources.runtime = sources.runtime.replace(
+        family,
+        "if false {\n            return Err(ProductionPeerTestError::InvalidTarget);\n        }",
+    );
+    assert!(
+        rule_r17_pump_peer_test_failure(&sources).is_some(),
+        "R17: the new seam must still reject an unbound family"
+    );
+}
+
+#[test]
+fn r17_probe_catches_unmarked_timestamp_staging() {
+    let mut sources = current();
+    assert!(rule_r17_pump_peer_test_failure(&sources).is_none());
+    let staged = "if !stage_peer_test_locked(";
+    assert_eq!(count(&sources.runtime, staged), 1);
+    sources.runtime = sources.runtime.replace(staged, "if !stage_one_locked(");
+    assert!(
+        rule_r17_pump_peer_test_failure(&sources).is_some(),
+        "R17: the timestamp-aware sender must still stage through the marked path"
     );
 }
 

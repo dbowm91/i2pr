@@ -49,3 +49,11 @@ planning gates execute successfully.
 Verification: `cargo test --locked -p i2pr-transport-ssu2 --all-targets`,
 `cargo test --locked -p i2pr-runtime --all-targets -- --test-threads=1`,
 and the routine pinned Rust/quality/architecture/planning floor in AGENTS.md.
+
+Initial native source guard R17 found the old single-function locator no
+longer followed the public timestamp wrapper. The successor guard verifies
+exact delegation to the single timestamp-aware sender, its bound-family
+refusal before marked staging, and retains all existing failed-send and
+message-ID assertions. Separate inverse mutations cover delegation bypass,
+unbound-family bypass and unmarked staging, each starting from a passing
+R17 source. No production or predecessor assertion change.
