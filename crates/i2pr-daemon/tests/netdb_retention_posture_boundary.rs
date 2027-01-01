@@ -80,25 +80,25 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "a9f121cbacad9f3dcc5bb992aad38c0b6b3106b3757c723d149ac1b879e08581";
+    "b22045362aeef3eecd914b142340390a0701e73800ea9377f0e98d67f15da0b2";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "f783c8f8663dfa9b8f652b5932240a80ec2e20154c7222e6b1bf552d49d42e3c";
+    "2376ca04765b2e12a7a8faef6c006ad6303094f82212e3554e71a054deaf574e";
 /// PLAN540_LANE, byte for byte.
 const PLAN540_LANE_SHA256: &str =
     "369a69a0ce776fbb44f3a0bfec164a7296755e19ccea01f3f0fd7ca6a6739468";
 /// PLAN540_GUARD, byte for byte.
 const PLAN540_GUARD_SHA256: &str =
-    "b6b0d287d16bfbded4fa220008944ca12f1ca7e5fff4ae0d2d09f8bf8049823f";
+    "686da0b2b72fd4bc90f64c7a23b81b435f9100e28d276a7ca0005c4fd5772183";
 /// PLAN541_LANE, byte for byte.
 const PLAN541_LANE_SHA256: &str =
     "85190546dd7e371ae140cc4e9b964caa32100a3ca44c830986034593b7cfeb41";
 /// PLAN541_GUARD, byte for byte.
 const PLAN541_GUARD_SHA256: &str =
-    "567235259876f7eaf3613d30eca8cb0aa033a443c9526680f7ee8144e37bf068";
+    "96293eaaf61c44a1c465f3d95d4c7815ce72754134fa478fec6378c4b38186bf";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";

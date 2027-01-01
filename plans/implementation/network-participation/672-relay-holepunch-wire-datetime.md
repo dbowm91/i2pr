@@ -54,3 +54,34 @@ the actual DateTime, signed RelayResponse timestamp and signature, token
 presence and correlation. Existing source/lock/replay/establishment and
 behavioral tests still run. All exact native gates required before any
 review-ready claim.
+
+## Declared successor evidence closure
+
+Plan 672 adds the new authenticated wire witness to the existing Plan 536
+lane and extends the Plan 532/536 source guards as described above. The
+original Plan 532 behavioral lane is unchanged. Consequently the exact
+Plan 536 lane and guard hashes change intentionally. The subsequent
+predecessor guards form a directed chain of fixed byte digests; every
+path-specific reference to the changed files must pin the new exact bytes.
+The following dependency table declares the complete transitive update.
+Only SHA-256 literals for these references change in the downstream guards;
+all other bytes, assertions, mutation probes, lane code and unrelated
+predecessor pins are identical to the prior tree. Each replacement was
+checked by reversing it and comparing the complete prior file, and the
+original Plan 536 hashes were verified against the baseline. Native tests
+must still execute all original checks, including their inverted probes.
+
+| Guard file | Exact predecessor references renewed |
+| --- | --- |
+| `floodfill_statistic_accounting_boundary.rs` | `ssu2_relay_target_lock.rs`, `ssu2_relay_target_lock_boundary.rs`, `ssu2_relay_requester_lock_boundary.rs` |
+| `netdb_retention_posture_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`, `netdb_prune_walk_boundary.rs`, `routing_table_population_lock_boundary.rs`, `floodfill_selection_visibility_boundary.rs` |
+| `netdb_prune_walk_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`, `routing_table_population_lock_boundary.rs` |
+| `peer_pool_fallback_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`, `netdb_retention_posture_boundary.rs`, `netdb_prune_walk_boundary.rs`, `participation_release_boundary.rs`, `router_info_export_boundary.rs`, `routing_table_population_lock_boundary.rs`, `floodfill_selection_visibility_boundary.rs` |
+| `participation_release_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`, `netdb_retention_posture_boundary.rs`, `netdb_prune_walk_boundary.rs`, `routing_table_population_lock_boundary.rs`, `floodfill_selection_visibility_boundary.rs` |
+| `publication_bound_address_boundary.rs` | `peer_pool_fallback_boundary.rs`, `router_info_export_boundary.rs` |
+| `router_info_export_boundary.rs` | `netdb_retention_posture_boundary.rs`, `participation_release_boundary.rs` |
+| `routing_table_population_lock_boundary.rs` | `ssu2_relay_target_lock.rs`, `ssu2_relay_target_lock_boundary.rs`, `floodfill_statistic_accounting_boundary.rs`, `ssu2_relay_requester_lock_boundary.rs` |
+| `ssu2_only_reachability_boundary.rs` | `peer_pool_fallback_boundary.rs`, `publication_bound_address_boundary.rs`, `router_info_export_boundary.rs` |
+| `ssu2_relay_requester_lock_boundary.rs` | `ssu2_relay_target_lock.rs`, `ssu2_relay_target_lock_boundary.rs` |
+| `floodfill_selection_visibility_boundary.rs` | `floodfill_statistic_accounting_boundary.rs`, `netdb_prune_walk_boundary.rs`, `routing_table_population_lock_boundary.rs` |
+| `lab_store_exchange_boundary.rs` | `publication_bound_address_boundary.rs` |
