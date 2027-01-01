@@ -36,6 +36,18 @@ Active: [local clock continuity assessment](implementation/workspace-foundation/
 
 Active: [bounded daemon clock observation](implementation/workspace-foundation/667-ssu2-owner-clock-observation.md). Scope: existing SSU2 group tick, rate-bounded paired sampling and typed in-process health; no signing, readiness, protocol, clock adjustment, or public qualification changes.
 
+## Plan 669: controlled Java ELS2 requester readiness
+
+Active: [controlled Java ELS2 requester readiness](implementation/i2pcontrol-proposal-170/669-java-els2-controlled-readiness.md). Scope: synthetic SAM STREAM helper lifecycle/deadline/integrity corrective; Plan 479 controlled candidate evidence is not Plan 437 closure. No Java ELS2 row executed.
+
+## Plan 670: independent authenticated I2PControl reference client
+
+Active: [standalone read-only I2PControl reference client](implementation/router-console/670-standalone-i2pcontrol-reference-client.md). Scope: explicit certificate-verified HTTPS wire client, controlled loopback and actual isolated I2PR listener fixture, no embedded console or production dependency change.
+
+## Plan 671: read-only console inspection views
+
+Active: [typed tunnel and address-book pages](implementation/router-console/671-read-only-tunnel-addressbook-pages.md). Scope: bounded injected read-only inspection views and browser guards; existing local principal, router owners and wire transport unchanged.
+
 ## Plan 672: relay HolePunch wire DateTime
 
 Active: [relay target wire DateTime rounding](implementation/network-participation/672-relay-holepunch-wire-datetime.md). Scope: production target relay wall sample and explicit integral compatibility wrappers; existing signed RelayResponse, token, freshness, replay, queue, and periodic established data path unchanged.

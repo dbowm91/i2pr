@@ -206,6 +206,7 @@ If implementation demonstrates that generic capability discovery is required, re
 | 356 | passed | `passed-eggserve-axum-self-contained-console-foundation` | infrastructure + invariant | `plans/implementation/router-console/356-eggserve-axum-self-contained-console-foundation.md` | `plans/closure/router-console/356-status.md` (implementation `73506b38`) |
 | 357 | passed | `passed-loopback-browser-security-and-optional-authentication` | invariant + infrastructure | `plans/implementation/router-console/357-loopback-browser-security-and-optional-authentication.md` | `plans/closure/router-console/357-status.md` (implementation `73506b38`) |
 | 358 | passed | `passed-prop170-control-client-and-read-only-overview` | capability + infrastructure | `plans/implementation/router-console/358-prop170-control-client-and-read-only-overview.md` | `plans/closure/router-console/358-status.md` (implementation `73506b38`) |
+| 670 | active | `in-progress-standalone-i2pcontrol-reference-client` | qualification + infrastructure | `plans/implementation/router-console/670-standalone-i2pcontrol-reference-client.md` | Pending executed exact-head evidence |
 
 Later functional pages remain unnumbered. The first vertical slice has now
 proved the browser/control boundary; the control-gap matrix in

@@ -117,6 +117,45 @@ class DerivationTest(unittest.TestCase):
         self.assertEqual(GUARD.ci_checker_invocations(ci), 2)
         self.assertEqual(GUARD.ci_distinct_checkers(ci), 2)
 
+    def test_ci_invocations_ignore_metadata_and_preserve_blank_separators(self) -> None:
+        """Only actual checker/discovery run commands count, once per step."""
+        ci = (
+            "jobs:\n  q:\n    steps:\n"
+            "      - name: preparation only\n"
+            "        # scripts/check-phantom.py is mentioned, not run.\n"
+            "        env:\n          run: python3 scripts/check-metadata.py\n"
+            "        run: echo 'bash scripts/check-echo.sh'\n"
+            "      - name: real checker block\n"
+            "        run: |\n"
+            "          bash scripts/check-alpha.sh\n"
+            "\n"
+            "          # python3 scripts/check-comment.py\n"
+            "          python3 scripts/check-beta.py --self-test\n"
+            "\n"
+            "      - name: discovery before blank separator\n"
+            "        run: python3 -B -m unittest discover -s tests/planning\n"
+            "\n"
+            "      - name: stand-alone requester fixture\n"
+            "        run: python3 tests/integration/els2/clients/java_sam_stream_b33.py --self-test\n"
+            "      - name: repeated checker\n"
+            "        run: bash scripts/check-alpha.sh\n"
+            "\n"
+            "  other:\n    steps:\n"
+            "      - name: final metadata only\n"
+            "        uses: example/action@v1\n"
+            "        with:\n          run: python3 scripts/check-nested.py\n"
+        )
+        self.assertEqual(GUARD.ci_checker_invocations(ci), 3)
+        self.assertEqual(GUARD.ci_distinct_checkers(ci), 2)
+
+        # Removing a real run command must reduce the step count, not be
+        # hidden by blank lines, references in comments or another step.
+        changed = ci.replace("run: python3 -B -m unittest discover -s tests/planning",
+                             "run: echo unrelated", 1)
+        self.assertNotEqual(ci, changed)
+        self.assertEqual(GUARD.ci_checker_invocations(changed), 2)
+        self.assertEqual(GUARD.ci_distinct_checkers(changed), 2)
+
     def test_fuzz_targets_come_from_the_manifest(self) -> None:
         """`fuzz/fuzz_targets/` also holds a shared `support.rs`.
 
