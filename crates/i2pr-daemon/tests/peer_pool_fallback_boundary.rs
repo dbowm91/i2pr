@@ -85,7 +85,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN538_GUARD,
-        "b22045362aeef3eecd914b142340390a0701e73800ea9377f0e98d67f15da0b2",
+        "0f5ce3529b9c4a933d657d58b9b6e18aa0bdd1d4bf90232bad47fa9e21bc2ea3",
     ),
     (
         PLAN539_LANE,
@@ -93,7 +93,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN539_GUARD,
-        "2376ca04765b2e12a7a8faef6c006ad6303094f82212e3554e71a054deaf574e",
+        "edc1d1d0618442be76b97a13221e10208edb5c1300476fa20a11b40b58658457",
     ),
     (
         PLAN540_LANE,
@@ -101,7 +101,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN540_GUARD,
-        "686da0b2b72fd4bc90f64c7a23b81b435f9100e28d276a7ca0005c4fd5772183",
+        "98007acb7de4d3e8ad689e6f5efb346ba6d5a455b8921bc2ebb01cfc672b4dd4",
     ),
     (
         PLAN541_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "96293eaaf61c44a1c465f3d95d4c7815ce72754134fa478fec6378c4b38186bf",
+        "53c21c2cb3a1f3ef4d76a1bd16d9d84ed1d95344d1827a388d8e13226bb799ed",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "33dd48ea2f7ae4b69f6de83e477ec76c721256cf00838265faf7ed097cb91870",
+        "ca542fc9ea901b4425245b0b57037c1e0c3bfc64b374516008a1b84063d848f3",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "1a91ee75c1723cb21f53d53f6d4ef12ca2d67dd027506ff1d6660d1279cd46db",
+        "b73607116b7e7e8be963cd1a78eec4cafd44842256ba2b2dfacb8182bd256609",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "3cb838d8814cb4fbac04a74479d575e116cf35723a9109e89fd73b34120dabf1",
+        "6d231f20a037124cd2eae9566de23f7ab3e48c9c89082b305de206c04255c99b",
     ),
     (
         PLAN503_GUARD,
@@ -142,10 +142,10 @@ const PINNED: &[(&str, &str)] = &[
 ];
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -602,10 +602,16 @@ fn rule_nothing_new_and_nothing_advertised(sources: &Sources) -> Option<String> 
         }
     }
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.toml must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.lock must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     let local = code_view(&sources.netdb_local);
     if !local.contains("pub const CONTROLLED_ROUTER_VERSION: &str = \"0.9.62\";") {

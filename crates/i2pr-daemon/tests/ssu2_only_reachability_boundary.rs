@@ -64,25 +64,25 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "3cb838d8814cb4fbac04a74479d575e116cf35723a9109e89fd73b34120dabf1";
+    "6d231f20a037124cd2eae9566de23f7ab3e48c9c89082b305de206c04255c99b";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "a8e69dac7d3205e99e1af62ec0f572972e88ce219ba72af2658b211fa53ba205";
+    "85914b63adea99426f79522b235a35707b48afcc0a7dfc274a5ef45c4d25fb6d";
 /// PLAN546_LANE, byte for byte.
 const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "0bcce84d3f10869c397d72b9043fc20bacfeca0bcadded58fb9c8c5bfb5d6b30";
+    "91ef0f4b20f71b5a541c2ec6d8772eceda5b72ae87f00bc68d9978ad74f9c000";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
 
 /// The inventory surface this lane owns.
 const PLAN547_SURFACE: &str = "ssu2.ssu2-only-reachability";
@@ -490,10 +490,16 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
         ));
     }
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.toml must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.lock must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     None
 }
