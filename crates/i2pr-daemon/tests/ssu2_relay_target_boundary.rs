@@ -778,9 +778,8 @@ fn rule_the_owner_is_wired_to_the_existing_tick(sources: &Sources) -> Option<Str
 
     let drain_code = code_view(&sources.daemon_drain);
     if !tick.contains("RelayTargetTime::from_wall_millis(now_ms)")
-        || !compact(&tick).contains(
-            "drain_target_events_with_time(&mutowner,target,&material_source,time,)",
-        )
+        || !compact(&tick)
+            .contains("drain_target_events_with_time(&mutowner,target,&material_source,time,)")
     {
         return Some("the production tick must derive wire time from its wall sample".to_owned());
     }
@@ -1317,7 +1316,10 @@ fn the_guard_rejects_production_legacy_wire_time() {
         "crate::ssu2_relay_drain::drain_target_events(",
     );
     let reason = rule_the_owner_is_wired_to_the_existing_tick(&sources);
-    assert!(reason.is_some(), "legacy integral production time must fail");
+    assert!(
+        reason.is_some(),
+        "legacy integral production time must fail"
+    );
 }
 
 #[test]

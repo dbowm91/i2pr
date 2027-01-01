@@ -60,7 +60,7 @@ const PREDECESSOR_LANE_SHA256: &str =
 
 /// Plan 532's guard, byte for byte.
 const PREDECESSOR_GUARD_SHA256: &str =
-    "01d59d2d0aa3bf8bba69a9a2925f185046a3615fb432b843f0dcb4455c012828";
+    "486fd1e2bbf895c5c61da297a2bde9214d7e19e322389dbf4da28521cd619cd4";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -417,9 +417,10 @@ fn rule_the_target_drain_is_not_gated_on_the_bootstrap(sources: &Sources) -> Opt
     let Some(tick) = item_body(&code, "_ = relay_tick.tick() =>") else {
         return Some("the daemon's relay tick is absent".to_owned());
     };
-    let Some(statement) =
-        enclosing_statement(&tick, "crate::ssu2_relay_drain::drain_target_events_with_time(")
-    else {
+    let Some(statement) = enclosing_statement(
+        &tick,
+        "crate::ssu2_relay_drain::drain_target_events_with_time(",
+    ) else {
         return Some("the target's drain is absent from the relay tick".to_owned());
     };
     let Some(open) = statement.find('{') else {

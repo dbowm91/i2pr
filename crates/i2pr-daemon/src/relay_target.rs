@@ -588,7 +588,14 @@ pub fn drive_relay_target_with_time(
         }
         Ok(true) => {
             owner.counters.intros_verified += 1;
-            answer_introduction(owner, event, &material, own_endpoint, now_secs, wire_datetime_secs)
+            answer_introduction(
+                owner,
+                event,
+                &material,
+                own_endpoint,
+                now_secs,
+                wire_datetime_secs,
+            )
         }
         Err(error) => {
             let reason = map_relay_error(error);
