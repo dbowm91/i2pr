@@ -434,3 +434,158 @@ fn the_probe_fires_when_the_std_feature_is_selected() {
         "a feature that does not exist must fail the rule"
     );
 }
+
+// Removing exactly the approved local member and lock stanza must
+// reconstruct the predecessor workspace and lockfile byte for byte.
+const PLAN555_MANIFEST_SHA256: &str =
+    "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+const PLAN555_LOCK_SHA256: &str =
+    "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const PLAN676_CLIENT_MANIFEST_SHA256: &str =
+    "295dd2683e6e78c3d0c7651dd8ad5b1de1f2671d95f32fd014bf7c99959d830d";
+const PLAN676_MEMBER: &str = "    \"crates/i2pr-i2pcontrol-client\",\n";
+const PLAN676_MEMBER_WITH_PREDECESSOR: &str =
+    "    \"crates/i2pr-i2pcontrol\",\n    \"crates/i2pr-i2pcontrol-client\",\n";
+const PLAN676_LOCK_STANZA: &str = concat!(
+    "[[package]]\n",
+    "name = \"i2pr-i2pcontrol-client\"\n",
+    "version = \"0.1.0\"\n",
+    "dependencies = [\n",
+    " \"i2pr-i2pcontrol\",\n",
+    " \"serde\",\n",
+    " \"serde_json\",\n",
+    " \"thiserror\",\n",
+    " \"zeroize\",\n",
+    "]\n\n",
+);
+
+fn plan676_sha256(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn rule_plan676_local_member_only(
+    manifest: &str,
+    lock: &str,
+    client_manifest: &str,
+) -> Option<&'static str> {
+    if manifest.matches(PLAN676_MEMBER).count() != 1
+        || manifest.matches(PLAN676_MEMBER_WITH_PREDECESSOR).count() != 1
+        || plan676_sha256(&manifest.replacen(PLAN676_MEMBER, "", 1)) != PLAN555_MANIFEST_SHA256
+    {
+        return Some("workspace manifest differs beyond the approved Plan 676 member");
+    }
+    if lock.matches(PLAN676_LOCK_STANZA).count() != 1
+        || !lock.contains(&format!(
+            "{PLAN676_LOCK_STANZA}[[package]]\nname = \"i2pr-interop\"\n"
+        ))
+        || plan676_sha256(&lock.replacen(PLAN676_LOCK_STANZA, "", 1)) != PLAN555_LOCK_SHA256
+    {
+        return Some("workspace lock differs beyond the approved Plan 676 package");
+    }
+    if plan676_sha256(client_manifest) != PLAN676_CLIENT_MANIFEST_SHA256 {
+        return Some("the approved offline client's local-only manifest changed");
+    }
+    None
+}
+
+#[test]
+fn plan676_local_member_preserves_the_exact_predecessor_posture() {
+    let sources = Sources::from_tree();
+    let client = source_of("crates/i2pr-i2pcontrol-client/Cargo.toml");
+    assert_eq!(
+        rule_plan676_local_member_only(&sources.manifest, &sources.lock, &client),
+        None
+    );
+}
+
+#[test]
+fn plan676_posture_refuses_other_manifest_edits() {
+    let sources = Sources::from_tree();
+    let client = source_of("crates/i2pr-i2pcontrol-client/Cargo.toml");
+    for mutation in [
+        sources.manifest.replace(
+            "[workspace.dependencies]",
+            "[workspace.dependencies]\nextra = \"1\"",
+        ),
+        sources
+            .manifest
+            .replace("version = \"1.48\"", "version = \"1.49\""),
+        sources.manifest.replace(
+            "features = [\"alloc\", \"zeroize\", \"signature\"]",
+            "features = [\"alloc\", \"zeroize\"]",
+        ),
+        sources.manifest.replacen(PLAN676_MEMBER, "", 1),
+        sources.manifest.replacen(
+            PLAN676_MEMBER,
+            &format!("{PLAN676_MEMBER}{PLAN676_MEMBER}"),
+            1,
+        ),
+    ] {
+        assert_ne!(
+            mutation, sources.manifest,
+            "the mutation must actually fire"
+        );
+        assert_eq!(
+            rule_plan676_local_member_only(&mutation, &sources.lock, &client),
+            Some("workspace manifest differs beyond the approved Plan 676 member")
+        );
+    }
+}
+
+#[test]
+fn plan676_posture_refuses_other_lock_edits() {
+    let sources = Sources::from_tree();
+    let client = source_of("crates/i2pr-i2pcontrol-client/Cargo.toml");
+    for mutation in [
+        format!(
+            "{}\n[[package]]\nname = \"hidden-shim\"\nversion = \"1.0.0\"\n",
+            sources.lock
+        ),
+        sources.lock.replace(
+            "name = \"sad-rsa\"\nversion = \"0.10.6\"",
+            "name = \"sad-rsa\"\nversion = \"0.10.5\"",
+        ),
+        sources.lock.replacen(PLAN676_LOCK_STANZA, "", 1),
+        sources.lock.replacen(
+            PLAN676_LOCK_STANZA,
+            &format!("{PLAN676_LOCK_STANZA}{PLAN676_LOCK_STANZA}"),
+            1,
+        ),
+        sources.lock.replacen(
+            PLAN676_LOCK_STANZA,
+            &PLAN676_LOCK_STANZA.replace(" \"zeroize\",", " \"tokio\","),
+            1,
+        ),
+    ] {
+        assert_ne!(mutation, sources.lock, "the mutation must actually fire");
+        assert_eq!(
+            rule_plan676_local_member_only(&sources.manifest, &mutation, &client),
+            Some("workspace lock differs beyond the approved Plan 676 package")
+        );
+    }
+}
+
+#[test]
+fn plan676_posture_refuses_other_client_dependencies_or_activation() {
+    let sources = Sources::from_tree();
+    let client = source_of("crates/i2pr-i2pcontrol-client/Cargo.toml");
+    for mutation in [
+        client.replace("publish = false", "publish = true"),
+        client.replace("[dependencies]", "[dependencies]\ntokio.workspace = true"),
+        client.replace(
+            "features = [\"alloc\"]",
+            "features = [\"alloc\", \"derive\"]",
+        ),
+        client.replace("serde.workspace = true", "serde = \"1\""),
+    ] {
+        assert_ne!(mutation, client, "the mutation must actually fire");
+        assert_eq!(
+            rule_plan676_local_member_only(&sources.manifest, &sources.lock, &mutation),
+            Some("the approved offline client's local-only manifest changed")
+        );
+    }
+}

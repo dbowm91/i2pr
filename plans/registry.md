@@ -68,6 +68,10 @@ Active: [scoped DurableStore offline contract](implementation/managed-native-app
 
 Active: [PeerTest carrier receive freshness](implementation/network-participation/675-peer-test-carrier-receive-freshness.md). Scope: validate the parsed out-of-session carrier before either runtime ingress handoff using the existing ±120-second window; preserve independent body freshness and existing replay/role/auth gates.
 
+## Plan 676: standalone control client offline foundation
+
+Active: [standalone control client endpoint and API 1 state](implementation/i2pcontrol-proposal-170/676-standalone-control-client-offline.md). Scope: bounded offline endpoint intent, read-only JSON-RPC/auth state and synthetic tests; no transport, frontend, router changes or support claim.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
