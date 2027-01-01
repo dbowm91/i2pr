@@ -1757,6 +1757,33 @@ pub enum Ssu2PublicationUnavailable {
     StaleIntroducerRole,
 }
 
+#[derive(Clone, Copy)]
+enum LocalNtcp2Install {
+    Absent,
+    Bound(SocketAddr),
+    Unpublished {
+        expected_owner: Hash,
+        expected_static: [u8; 32],
+        expected_generation: u64,
+    },
+}
+
+fn static_only_ntcp2_matches(address: &RouterAddress, expected_static: &[u8; 32]) -> bool {
+    if address.transport_style() != "NTCP2"
+        || address.cost() != 14
+        || address.options().entries().len() != 2
+        || address.options().get("v") != Some("2")
+    {
+        return false;
+    }
+    let Ok(parsed) = i2pr_transport_ntcp2::Ntcp2RouterAddress::parse(address) else {
+        return false;
+    };
+    parsed.endpoint().is_none()
+        && parsed.obfuscation_iv().is_none()
+        && parsed.static_public_key().as_bytes() == expected_static
+}
+
 /// Test-only deterministic pre-send datagram fault policy.
 ///
 /// Never constructed by production composition: the daemon has no
@@ -5529,7 +5556,7 @@ impl Ssu2RuntimeService {
         encoded: Vec<u8>,
         wall_now_ms: u64,
     ) -> Result<(), Ssu2PublicationUnavailable> {
-        self.install_local_router_info_inner(encoded, wall_now_ms, None)
+        self.install_local_router_info_inner(encoded, wall_now_ms, LocalNtcp2Install::Absent)
     }
 
     /// Installs the controlled dual-transport RouterInfo form after verifying
@@ -5573,14 +5600,45 @@ impl Ssu2RuntimeService {
         {
             return Err(Ssu2PublicationUnavailable::InvalidPublication);
         }
-        self.install_local_router_info_inner(encoded, wall_now_ms, Some(ntcp2_endpoint))
+        self.install_local_router_info_inner(
+            encoded,
+            wall_now_ms,
+            LocalNtcp2Install::Bound(ntcp2_endpoint),
+        )
+    }
+
+    /// Installs a signed candidate preserving the currently installed SSU2
+    /// record and carrying exactly one independently pinned static-only NTCP2
+    /// address. The trusted composition owner must supply the independently
+    /// loaded router identity and NTCP2 private static key, never a key parsed
+    /// from the candidate. A stale generation cannot replace the record.
+    ///
+    /// This is a separate install authority; it confers no listener, dial,
+    /// publication, or reachability grant.
+    pub fn install_unpublished_ntcp2_router_info(
+        &self,
+        encoded: Vec<u8>,
+        wall_now_ms: u64,
+        expected_owner: Hash,
+        own_ntcp2_static: &X25519PrivateKey,
+        expected_generation: u64,
+    ) -> Result<(), Ssu2PublicationUnavailable> {
+        self.install_local_router_info_inner(
+            encoded,
+            wall_now_ms,
+            LocalNtcp2Install::Unpublished {
+                expected_owner,
+                expected_static: own_ntcp2_static.public_bytes(),
+                expected_generation,
+            },
+        )
     }
 
     fn install_local_router_info_inner(
         &self,
         encoded: Vec<u8>,
         wall_now_ms: u64,
-        controlled_ntcp2_endpoint: Option<SocketAddr>,
+        ntcp2_install: LocalNtcp2Install,
     ) -> Result<(), Ssu2PublicationUnavailable> {
         if self.shared.shutdown.is_cancelled() {
             return Err(Ssu2PublicationUnavailable::Closed);
@@ -5624,8 +5682,8 @@ impl Ssu2RuntimeService {
             .filter(|address| address.transport_style() == "NTCP2")
             .collect();
         let declared_external = self.shared.config.external_ipv4;
-        let ntcp2_matches = match controlled_ntcp2_endpoint {
-            Some(endpoint) => {
+        let ntcp2_matches = match ntcp2_install {
+            LocalNtcp2Install::Bound(endpoint) => {
                 ntcp2_addresses.len() == 1
                     && ntcp2_addresses.first().is_some_and(|address| {
                         let structural = address.options().get("v") == Some("2")
@@ -5660,7 +5718,45 @@ impl Ssu2RuntimeService {
                             })
                     })
             }
-            None => ntcp2_addresses.is_empty(),
+            LocalNtcp2Install::Absent => ntcp2_addresses.is_empty(),
+            LocalNtcp2Install::Unpublished {
+                expected_owner,
+                expected_static,
+                expected_generation,
+            } => {
+                // A static-only transition may add or re-date exactly one
+                // pinned address; it never replaces an advertised one or
+                // changes the independent SSU2 owner's record or capabilities.
+                let current_ssu2: Vec<_> = current
+                    .addresses()
+                    .iter()
+                    .filter(|a| a.transport_style() == "SSU2")
+                    .collect();
+                let current_ntcp2: Vec<_> = current
+                    .addresses()
+                    .iter()
+                    .filter(|a| a.transport_style() == "NTCP2")
+                    .collect();
+                expected_owner == self.shared.local_peer.hash()
+                    && expected_static
+                        != X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes()
+                    && info.published().as_millis() >= current.published().as_millis()
+                    && self.local_router_info_generation() == expected_generation
+                    && current_ssu2.len() == 1
+                    && current_ntcp2.len() <= 1
+                    && current.addresses().len() == current_ssu2.len() + current_ntcp2.len()
+                    && current_ntcp2
+                        .iter()
+                        .all(|a| static_only_ntcp2_matches(a, &expected_static))
+                    && ssu2_count == 1
+                    && info.addresses().len() == 2
+                    && info.addresses().first() == current_ssu2.first().copied()
+                    && info.addresses()[1].transport_style() == "NTCP2"
+                    && info.options() == current.options()
+                    && info.peers() == current.peers()
+                    && ntcp2_addresses.len() == 1
+                    && static_only_ntcp2_matches(ntcp2_addresses[0], &expected_static)
+            }
         };
         if info.options().get("netId") != current.options().get("netId")
             || ssu2_count > 1
@@ -5838,6 +5934,16 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
+        if let LocalNtcp2Install::Unpublished {
+            expected_generation,
+            ..
+        } = ntcp2_install
+            && (self.local_router_info_generation() != expected_generation
+                || *current != current_bytes
+                || expected_generation == u64::MAX)
+        {
+            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        }
         *current = encoded;
         self.shared
             .local_router_info_generation

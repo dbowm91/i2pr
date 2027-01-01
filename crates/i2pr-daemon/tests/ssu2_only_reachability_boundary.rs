@@ -372,8 +372,8 @@ fn rule_the_install_gate_keeps_its_meaning(sources: &Sources) -> Option<String> 
         return Some("the runtime's install gate is absent".to_owned());
     };
     for needle in [
-        "ntcp2_addresses.is_empty()",
-        "Some(endpoint) =>",
+        "LocalNtcp2Install::Absent => ntcp2_addresses.is_empty(),",
+        "LocalNtcp2Install::Bound(endpoint) =>",
         ".get(\"host\")",
         ".get(\"port\")",
         ".get(\"v\") == Some(\"2\")",
@@ -660,9 +660,10 @@ fn the_probe_fires_when_the_endpoint_is_inferred_from_the_record() {
 #[test]
 fn the_probe_fires_when_the_plain_install_stops_requiring_no_ntcp2_address() {
     let mut sources = Sources::from_tree();
-    sources.runtime = sources
-        .runtime
-        .replace("None => ntcp2_addresses.is_empty(),", "None => true,");
+    sources.runtime = sources.runtime.replace(
+        "LocalNtcp2Install::Absent => ntcp2_addresses.is_empty(),",
+        "LocalNtcp2Install::Absent => true,",
+    );
     assert!(
         rule_the_install_gate_keeps_its_meaning(&sources).is_some(),
         "a plain install that admits an NTCP2 address must be reported"

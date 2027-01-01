@@ -264,6 +264,11 @@ impl RouterInfo {
         &self.addresses
     }
 
+    /// Returns the ordered legacy peer hashes retained in the signed record.
+    pub fn peers(&self) -> &[Hash] {
+        &self.peers
+    }
+
     /// Returns the optional bounded protocol version.
     pub fn protocol_version(&self) -> Result<Option<ProtocolVersion>, CodecError> {
         self.options
