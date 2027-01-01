@@ -101,8 +101,13 @@ either application store.
 
 ## Plan 677: offline synthetic persistence witness
 
-A separate Linux/macOS-only test module owns a newly created private fixture
-directory and one exclusive owner lock. It is not connected to AppHost or
+A separate Linux/macOS-only host test fixture in
+`crates/i2pr-app-proto/tests/fixtures/durable_store_persistence.rs` owns a newly
+created private fixture directory and one exclusive owner lock. It is included
+only in the unit-test build as a child of the private, already test-only
+model to exercise its actual internal snapshot state without making that
+state public. The neutral crate's source tree contains no filesystem or
+thread implementation, and non-test builds cannot compile the fixture. It is not connected to AppHost or
 the SDK. The worker accepts only typed internal model operations carrying the
 existing candidate grant, with four pending jobs plus one active operation,
 and no guest-facing filesystem selector. Its one-shot tickets distinguish

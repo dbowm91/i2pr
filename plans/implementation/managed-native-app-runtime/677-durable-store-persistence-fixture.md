@@ -9,7 +9,10 @@ docs/architecture/durable-store-candidate.md.
 Scope: extend the existing test-only HostModel with a Linux/macOS private
 directory owner, bounded single blocking worker queue, typed internal
 commands, exact candidate grant scope and fence, logical quotas and bounded
-canonical snapshots. Keep terminal receipts and committed revisions across
+canonical snapshots. Place the OS-dependent fixture under the crate's
+`tests/fixtures`, attached only to the private cfg(test) model through an
+explicit test-and-platform gate. Preserve the runtime-neutral source boundary
+and the exact existing test-only dependency edge. Keep terminal receipts and committed revisions across
 explicit reopen; record only the staged operation ID for restart rollback.
 Queued cancellation prevents mutation; interrupted or lost started replies
 are Unknown, never automatic replay. Fail closed on invalid/unsafe state,
