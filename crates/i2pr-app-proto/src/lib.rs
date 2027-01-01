@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod datagram;
+pub mod durable_store;
 
 use std::net::{IpAddr, Ipv4Addr};
 
