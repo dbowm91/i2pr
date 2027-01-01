@@ -40,6 +40,10 @@ Active: [bounded daemon clock observation](implementation/workspace-foundation/6
 
 Active: [candidate ML-DSA envelope and trust profile](implementation/managed-native-app-runtime/668-managed-app-signature-v2-foundation.md). Scope: bounded candidate framing, version/domain/algorithm/key-bound transcript and explicit caller pin; no cryptographic verifier, product admission, trust migration or live qualification.
 
+## Plan 672: relay HolePunch wire DateTime
+
+Active: [relay target wire DateTime rounding](implementation/network-participation/672-relay-holepunch-wire-datetime.md). Scope: production target relay wall sample and explicit integral compatibility wrappers; existing signed RelayResponse, token, freshness, replay, queue, and periodic established data path unchanged.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
