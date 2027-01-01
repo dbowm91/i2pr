@@ -282,3 +282,8 @@ Future app implementation must preserve the existing router ownership boundaries
 Plan 660 qualifies a signed Secured single-owner inherited-channel readiness and cancellation fixture on native Linux x86_64 and aarch64 before any shared deadline adapter is considered. No syscall, shipping dependency or SDK API changes.
 
 Plan 663 builds on Plan 660 with typed cooperative interruption for existing framed SDK operations. The caller retains readiness, timer and cancellation ownership; no new sandbox grant, socket, task or wire behavior is introduced.
+
+Plan 674 stages a scoped DurableStore offline contract for IRC/Mail references.
+The candidate gate and in-memory host ownership model do not add a live grant,
+manager service, SDK/runtime wire path, persistent storage or sandbox change.
+See [candidate architecture](../../docs/architecture/durable-store-candidate.md).
