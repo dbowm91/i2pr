@@ -4141,9 +4141,16 @@ pub fn verify_reference_router_info(
 /// profile-permitted UDP sockets under the caller-owned [`ChildScope`]. The handle is
 /// the only runtime owner in counted tests: no hidden standalone
 /// runtime coexists with it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Ssu2DaemonService {
     service: Ssu2RuntimeService,
+    configured: Ssu2Config,
+}
+
+impl std::fmt::Debug for Ssu2DaemonService {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Ssu2DaemonService(..)")
+    }
 }
 
 impl Ssu2DaemonService {
@@ -4229,7 +4236,10 @@ impl Ssu2DaemonService {
             Ssu2RuntimeService::new_with_bandwidth(runtime, identity, bandwidth)
         }
         .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-        Ok(Self { service })
+        Ok(Self {
+            service,
+            configured: config.clone(),
+        })
     }
 
     /// Returns the owned runtime for dial/send/snapshot calls.
@@ -4283,7 +4293,38 @@ impl Ssu2DaemonService {
             service: self.service.clone(),
             handle,
             delivery: self.delivery(),
+            product_authority: (&self.configured == config).then(|| config.clone()),
         })
+    }
+}
+
+fn product_endpoint_authorized(
+    config: &Ssu2Config,
+    endpoint: SocketAddr,
+    profile: crate::config::Ssu2QualificationProfile,
+    public_dial: bool,
+) -> bool {
+    use crate::config::Ssu2QualificationProfile::{ControlledLoopback, PrivateLan};
+    if !config.enabled
+        || config.qualification_profile != profile
+        || config.public_dial != public_dial
+        || endpoint.port() == 0
+        || (config.port != 0 && config.port != endpoint.port())
+        || config.bind_ipv4.or(config.bind_ipv6) != Some(endpoint.ip())
+        || ssu2_socket_config_from(config).is_err()
+    {
+        return false;
+    }
+    match profile {
+        ControlledLoopback => {
+            if config.public_bind && config.port < 1024 {
+                return false;
+            }
+            endpoint.ip().is_loopback()
+                || (config.public_bind
+                    && crate::ntcp2_activation::operator_bind_address_permitted(endpoint.ip()))
+        }
+        PrivateLan => !config.public_bind && !config.public_dial && private_lan_bind_valid(config),
     }
 }
 
@@ -4293,6 +4334,7 @@ pub struct Ssu2DaemonHandle {
     service: Ssu2RuntimeService,
     handle: Ssu2ServiceHandle,
     delivery: RouterDeliveryService,
+    product_authority: Option<Ssu2Config>,
 }
 
 impl std::fmt::Debug for Ssu2DaemonHandle {
@@ -4364,6 +4406,18 @@ impl Ssu2DaemonHandle {
     /// Returns the bound IPv6 socket address, if any.
     pub const fn local_v6(&self) -> Option<SocketAddr> {
         self.handle.local_v6()
+    }
+
+    pub(crate) fn authorizes_product_endpoint(
+        &self,
+        endpoint: SocketAddr,
+        profile: crate::config::Ssu2QualificationProfile,
+        public_dial: bool,
+    ) -> bool {
+        self.local_v4().or_else(|| self.local_v6()) == Some(endpoint)
+            && self.product_authority.as_ref().is_some_and(|config| {
+                product_endpoint_authorized(config, endpoint, profile, public_dial)
+            })
     }
 
     /// Receives the next authenticated inbound I2NP message, or `None`
@@ -4593,6 +4647,64 @@ mod tests {
     use i2pr_transport::PeerId;
 
     const NOW_MS: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn existing_product_endpoint_requires_exact_normalized_bind_authority() {
+        let lan = "192.168.10.25:44123".parse::<SocketAddr>().unwrap();
+        let config = crate::config::Config::parse(
+            "schema_version = 1\n[router]\ndata_dir = \"./state\"\n[ssu2]\nenabled = true\nbind_ipv4 = \"192.168.10.25\"\nbind_ipv6 = \"\"\nport = 44123\npublic_bind = true\n",
+        ).unwrap().ssu2;
+        let profile = Ssu2QualificationProfile::ControlledLoopback;
+        assert!(product_endpoint_authorized(&config, lan, profile, false));
+        assert!(!product_endpoint_authorized(&config, lan, profile, true));
+        assert!(!product_endpoint_authorized(
+            &config,
+            "192.168.10.25:44124".parse().unwrap(),
+            profile,
+            false
+        ));
+        assert!(!product_endpoint_authorized(
+            &config,
+            "192.168.10.26:44123".parse().unwrap(),
+            profile,
+            false
+        ));
+        assert!(!product_endpoint_authorized(
+            &config,
+            "192.168.10.25:0".parse().unwrap(),
+            profile,
+            false
+        ));
+        let mut withheld = config.clone();
+        withheld.public_bind = false;
+        withheld.public_dial = true;
+        assert!(!product_endpoint_authorized(&withheld, lan, profile, true));
+        let mut wrong_profile = config.clone();
+        wrong_profile.qualification_profile = Ssu2QualificationProfile::PrivateLan;
+        assert!(!product_endpoint_authorized(
+            &wrong_profile,
+            lan,
+            Ssu2QualificationProfile::PrivateLan,
+            false
+        ));
+        let mut invalid = config.clone();
+        invalid.bind_ipv4 = Some("0.0.0.0".parse().unwrap());
+        assert!(!product_endpoint_authorized(
+            &invalid,
+            "0.0.0.0:44123".parse().unwrap(),
+            profile,
+            false
+        ));
+        let mut private = config.clone();
+        private.public_bind = false;
+        private.qualification_profile = Ssu2QualificationProfile::PrivateLan;
+        assert!(product_endpoint_authorized(
+            &private,
+            lan,
+            Ssu2QualificationProfile::PrivateLan,
+            false
+        ));
+    }
 
     #[test]
     fn daemon_dial_target_requires_explicit_private_lan_profile() {
