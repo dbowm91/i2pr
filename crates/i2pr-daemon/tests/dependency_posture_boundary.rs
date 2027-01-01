@@ -435,10 +435,8 @@ fn the_probe_fires_when_the_std_feature_is_selected() {
     );
 }
 
-// Plan 676: an independently reviewed local-only member extends the raw
-// workspace pins. Removing exactly this adjacent member and lock stanza
-// must reconstruct the Plan 555 dependency posture byte for byte. The raw
-// predecessor digests still reject every other byte change.
+// Removing exactly the approved local member and lock stanza must
+// reconstruct the predecessor workspace and lockfile byte for byte.
 const PLAN555_MANIFEST_SHA256: &str =
     "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 const PLAN555_LOCK_SHA256: &str =
