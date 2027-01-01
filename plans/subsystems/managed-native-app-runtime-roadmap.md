@@ -282,3 +282,8 @@ Future app implementation must preserve the existing router ownership boundaries
 Plan 660 qualifies a signed Secured single-owner inherited-channel readiness and cancellation fixture on native Linux x86_64 and aarch64 before any shared deadline adapter is considered. No syscall, shipping dependency or SDK API changes.
 
 Plan 663 builds on Plan 660 with typed cooperative interruption for existing framed SDK operations. The caller retains readiness, timer and cancellation ownership; no new sandbox grant, socket, task or wire behavior is introduced.
+
+Plan 668 develops a candidate versioned ML-DSA managed-app signature envelope,
+required algorithm/publisher binding and bounded transcript. No package admission,
+key/trust migration, shared-provider verification or Secured sandbox change is
+claimed; see [the candidate contract](../../docs/architecture/managed-app-signature-v2.md).

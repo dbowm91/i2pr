@@ -32,6 +32,10 @@ Active: [nearest-second handshake timestamp conformance](implementation/network-
 
 Active: [local clock continuity assessment](implementation/workspace-foundation/666-local-clock-health.md). Scope: bounded independent wall/monotonic samples, typed stability and recovery; no router consumer, time synchronization, protocol policy, or public qualification.
 
+## Plan 668: managed-app signature V2 framing foundation
+
+Active: [candidate ML-DSA envelope and trust profile](implementation/managed-native-app-runtime/668-managed-app-signature-v2-foundation.md). Scope: bounded candidate framing, version/domain/algorithm/key-bound transcript and explicit caller pin; no cryptographic verifier, product admission, trust migration or live qualification.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
