@@ -14678,7 +14678,7 @@ mod tests {
         assert_eq!(counters.peer_test_send_failures, 0);
     }
 
-#[tokio::test]
+    #[tokio::test]
     async fn peer_test_carrier_freshness_precedes_both_ingress_routes() {
         let sender = UdpSocket::bind("127.0.0.1:0").await.expect("sender");
         let receiver = UdpSocket::bind("127.0.0.1:0").await.expect("receiver");
@@ -14742,11 +14742,13 @@ mod tests {
                     .expect("carrier");
                     sender.send_to(&datagram, target).await.expect("send");
                     let mut received = [0_u8; 1500];
-                    let (len, peer) =
-                        tokio::time::timeout(Duration::from_secs(2), receiver.recv_from(&mut received))
-                            .await
-                            .expect("bounded receive")
-                            .expect("receive");
+                    let (len, peer) = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        receiver.recv_from(&mut received),
+                    )
+                    .await
+                    .expect("bounded receive")
+                    .expect("receive");
                     assert_eq!(peer, source);
                     let _ = service.handle_datagram(&received[..len], peer, true, Some(target));
                     let inbox = service.take_inbound_peer_tests();
