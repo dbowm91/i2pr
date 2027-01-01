@@ -98,3 +98,46 @@ either application store.
    restarts/atomic failure/wrong key, bounded admin backup/restore/delete.
    No live/public network, generic filesystem, app code installation on
    host, or sandbox change.
+
+## Plan 677: offline synthetic persistence witness
+
+A separate Linux/macOS-only test module owns a newly created private fixture
+directory and one exclusive owner lock. It is not connected to AppHost or
+the SDK. The worker accepts only typed internal model operations carrying the
+existing candidate grant, with four pending jobs plus one active operation,
+and no guest-facing filesystem selector. Its one-shot tickets distinguish
+canceled before start from uncertain started/lost mutation outcomes. Stop
+cancels waiting jobs; active disk work is not forcibly interrupted.
+
+A canonical bounded snapshot stores the publisher/AppId scope, owner epoch,
+policy generation, record revisions and terminal operation receipts. At most
+2 MiB per snapshot, plus at most one equally bounded temporary snapshot.
+Staged payload bytes remain memory-only; their operation ID is recorded so
+restart rolls it back. Restore validates the single snapshot, never silently
+initializes missing or malformed state, retains committed receipts, resets
+the monotonic clock, and leaves all sessions inactive until a strictly newer
+epoch activates them. The existing model enforces logical scope/global byte
+and receipt caps; this is not a generic database or production disk quota.
+The worker deliberately snapshots each operation in this small fixture, not
+a proposed high-throughput application backend.
+
+The directory and files are mode 0700/0600, same directory UID, regular
+single-link files, explicit no-follow and nonblocking open flags, and exact
+named-object/owned-handle checks. The stable host-created parent is trusted;
+no guarantee against a same-UID attacker rewriting the directory, untrusted
+ancestor traversal, ACLs or an adversarial filesystem is implied. Snapshot
+creation uses exclusive temporary file, file sync, atomic rename and parent
+directory sync. A failed persistence operation seals the owner; a leftover
+temporary snapshot is never promoted or deleted automatically. A deterministic
+post-rename interruption witness reports Unknown, then a later explicit
+reopen reconciles the observed committed receipt. That is not a simulated
+power-loss guarantee. No encryption or authenticated snapshot integrity is
+implemented. Windows durable semantics are not implemented.
+
+The current app-state owner still uses `app-data` for guest-writable data,
+AppHost injects that directory into guest environment, and the app daemon
+fixes effective capabilities for the launch. None changes here. Real broker
+storage must remain outside that directory, with separately reviewed
+confidentiality, key management, atomic database transactions, lifecycle
+integration, independent SAM/control pump and actual signed Secured-app
+qualification before any privilege is granted.

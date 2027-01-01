@@ -16,3 +16,6 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+libc.workspace = true

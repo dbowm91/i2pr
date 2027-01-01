@@ -48,6 +48,10 @@ Active: [production PeerTest carrier timestamp](implementation/network-participa
 
 Active: [scoped DurableStore offline contract](implementation/managed-native-app-runtime/674-durable-store-candidate.md). Scope: versioned offline protocol and test-only host ownership/capacity model; no live grant, host storage, SDK, sandbox or network activation.
 
+## Plan 677: offline DurableStore persistence fixture
+
+Active: [offline DurableStore persistence worker fixture](implementation/managed-native-app-runtime/677-durable-store-persistence-fixture.md). Scope: test-only Linux/macOS bounded worker and synthetic atomic snapshot/restart/uncertainty qualification; no live grant, app service, SDK, production storage, encryption or sandbox changes.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

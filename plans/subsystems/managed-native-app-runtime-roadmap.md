@@ -287,3 +287,9 @@ Plan 674 stages a scoped DurableStore offline contract for IRC/Mail references.
 The candidate gate and in-memory host ownership model do not add a live grant,
 manager service, SDK/runtime wire path, persistent storage or sandbox change.
 See [candidate architecture](../../docs/architecture/durable-store-candidate.md).
+
+Plan 677 follows Plan 674 with a Linux/macOS-only synthetic test worker,
+bounded queue, private atomic snapshot and restart/receipt uncertainty
+qualification. The in-memory candidate scope and grants remain unchanged;
+no live storage authority, real app data, encryption, Windows durability,
+daemon/SDK integration or sandbox changes.
