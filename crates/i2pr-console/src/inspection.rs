@@ -6,6 +6,7 @@ use crate::control::{Availability, ControlReply};
 
 pub const MAX_INSPECTION_ROWS: usize = 64;
 pub const MAX_TUNNEL_NAME_BYTES: usize = 64;
+pub const TUNNEL_INVENTORY_SELECTOR: &str = "i2p.router.net.tunnels.i2ptunnel";
 const MAX_HOSTNAME_BYTES: usize = 255;
 
 /// A validated Proposal-170 tunnel name.
@@ -99,104 +100,117 @@ impl<T> InspectionRows<T> {
 pub struct TunnelRow {
     pub name: TunnelName,
     pub kind: Option<String>,
-    pub owner: Option<&'static str>,
+    pub side: Option<&'static str>,
     pub status: Option<String>,
     pub enabled: Option<bool>,
     pub running: Option<bool>,
-    pub active_connections: Option<u64>,
+    pub start_on_load: Option<bool>,
 }
 
-impl TunnelRow {
-    fn parse(name: &TunnelName, value: &Value, owner: Option<&'static str>) -> Option<Self> {
-        if !value.is_object() || value.get("name")?.as_str()? != name.as_str() {
-            return None;
-        }
-        let kind = value
-            .get("type")
-            .or_else(|| value.get("kind"))
-            .and_then(Value::as_str)
-            .filter(|kind| {
-                matches!(
-                    *kind,
-                    "client" | "server" | "httpclient" | "socks" | "ircclient" | "ircserver"
-                        | "connectclient" | "socksirc" | "httpserver" | "httpbidirserver"
-                        | "streamrclient" | "streamrserver" | "http-client" | "socks-client"
-                        | "irc-client" | "irc-server" | "http-server" | "connect-client"
-                        | "streamr-client" | "streamr-server"
-                )
-            })
-            .map(str::to_owned);
-        let status = value
-            .get("status")
-            .and_then(Value::as_str)
-            .filter(|status| {
-                matches!(
-                    *status,
-                    "unsupported" | "stopped" | "starting" | "running" | "stopping" | "failed"
-                )
-            })
-            .map(str::to_owned);
-        let provenance = match value.get("provenance").and_then(Value::as_str) {
-            Some("startup") => Some("startup"),
-            Some("control") => Some("control"),
-            _ => None,
-        };
-        if owner.is_some() && provenance.is_some() && owner != provenance {
-            return None;
-        }
-        Some(Self {
-            name: name.clone(),
-            kind,
-            owner: owner.or(provenance),
-            status,
-            enabled: value.get("enabled").and_then(Value::as_bool),
-            running: value.get("running").and_then(Value::as_bool),
-            active_connections: value.get("active_connections").and_then(Value::as_u64),
+fn tunnel_kind(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|kind| {
+            matches!(
+                *kind,
+                "client" | "server" | "httpclient" | "socks" | "ircclient" | "ircserver"
+                    | "connectclient" | "socksirc" | "httpserver" | "httpbidirserver"
+                    | "streamrclient" | "streamrserver" | "http-client" | "socks-client"
+                    | "irc-client" | "irc-server" | "http-server" | "connect-client"
+                    | "streamr-client" | "streamr-server"
+            )
         })
-    }
+        .map(str::to_owned)
 }
 
-/// Inventory from the canonical get-all result. The adapter may normalize
-/// another router's supported result shape into these two maps.
+fn tunnel_status(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|status| {
+            matches!(
+                *status,
+                "unsupported" | "stopped" | "starting" | "running" | "stopping" | "failed"
+            )
+        })
+        .map(str::to_owned)
+}
+
+/// Proposal-170 RouterInfo service-tunnel summary object list. The summary
+/// is not a claim that every persisted definition was published.
 pub fn tunnel_inventory(reply: &ControlReply) -> InspectionRows<TunnelRow> {
     if !reply.availability.has_value() {
         return InspectionRows::absent(reply.availability);
     }
+    let Some(items) = reply
+        .value
+        .get(TUNNEL_INVENTORY_SELECTOR)
+        .and_then(Value::as_array)
+    else {
+        return InspectionRows::absent(Availability::Failed);
+    };
     let mut result = InspectionRows::returned();
-    for (group, owner) in [("startup", "startup"), ("control", "control")] {
-        let Some(items) = reply.value.get(group).and_then(Value::as_object) else {
+    for value in items.iter().take(MAX_INSPECTION_ROWS) {
+        let Some(name) = value.get("name").and_then(Value::as_str).and_then(TunnelName::parse) else {
             return InspectionRows::absent(Availability::Failed);
         };
-        for (raw_name, value) in items {
-            if result.rows.len() == MAX_INSPECTION_ROWS {
-                result.limited = true;
-                break;
-            }
-            let Some(name) = TunnelName::parse(raw_name) else {
-                return InspectionRows::absent(Availability::Failed);
-            };
-            if result.rows.iter().any(|row: &TunnelRow| row.name == name) {
-                return InspectionRows::absent(Availability::Failed);
-            }
-            let Some(row) = TunnelRow::parse(&name, value, Some(owner)) else {
-                return InspectionRows::absent(Availability::Failed);
-            };
-            result.push(row);
+        if result.rows.iter().any(|row: &TunnelRow| row.name == name) {
+            return InspectionRows::absent(Availability::Failed);
         }
+        let side = match value.get("side").and_then(Value::as_str) {
+            Some("client") => Some("client"),
+            Some("server") => Some("server"),
+            _ => None,
+        };
+        result.push(TunnelRow {
+            name,
+            kind: tunnel_kind(value.get("kind")),
+            side,
+            status: tunnel_status(value.get("status")),
+            enabled: value.get("enabled").and_then(Value::as_bool),
+            running: value.get("running").and_then(Value::as_bool),
+            start_on_load: None,
+        });
     }
+    result.limited = items.len() > MAX_INSPECTION_ROWS;
     result
 }
 
-/// One named get result; a mismatched name cannot be shown as that request.
+/// Named TunnelManager get result. Read only specific, non-secret fields
+/// from `info` and `rawConfig`; never render those objects or raw status text.
 pub fn tunnel_detail(name: &TunnelName, reply: &ControlReply) -> InspectionRows<TunnelRow> {
     if !reply.availability.has_value() {
         return InspectionRows::absent(reply.availability);
     }
-    let Some(row) = TunnelRow::parse(name, &reply.value, None) else {
+    let succeeded = reply.value.get("status").and_then(Value::as_str).is_some_and(|status| {
+        status == "success" || status.starts_with("success - ")
+    });
+    if !succeeded {
+        return InspectionRows::absent(Availability::Failed);
+    }
+    let Some(info) = reply.value.get("info") else {
         return InspectionRows::absent(Availability::Failed);
     };
+    let Some(config) = info.get("rawConfig") else {
+        return InspectionRows::absent(Availability::Failed);
+    };
+    if config.get("name").and_then(Value::as_str) != Some(name.as_str()) {
+        return InspectionRows::absent(Availability::Failed);
+    }
+    let side = match info.get("client").and_then(Value::as_bool) {
+        Some(true) => Some("client"),
+        Some(false) => Some("server"),
+        None => None,
+    };
     let mut result = InspectionRows::returned();
-    result.push(row);
+    result.push(TunnelRow {
+        name: name.clone(),
+        kind: tunnel_kind(config.get("type")),
+        side,
+        status: tunnel_status(info.get("status")),
+        enabled: None,
+        running: None,
+        start_on_load: config.get("startOnLoad").and_then(Value::as_bool),
+    });
     result
 }
 

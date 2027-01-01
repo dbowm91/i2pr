@@ -361,3 +361,31 @@ async fn new_inspection_pages_preserve_the_local_control_scope_over_eggserve() {
     assert!(response.starts_with("HTTP/1.1 400"));
     cancellation.cancel(i2pr_core::CancellationReason::TestHarnessTeardown);
 }
+
+#[test]
+fn inspection_reads_match_the_canonical_proposal_wire_contract() {
+    use i2pr_console::inspection::{AddressBook, TUNNEL_INVENTORY_SELECTOR, TunnelName};
+    use i2pr_i2pcontrol::{ProposalValueType, TunnelAction, decode_tunnel_request};
+
+    for selector in std::iter::once(TUNNEL_INVENTORY_SELECTOR)
+        .chain(AddressBook::ALL.into_iter().map(AddressBook::selector))
+    {
+        let field = i2pr_i2pcontrol::router_info_field(selector).expect("canonical selector");
+        assert_eq!(field.value_type, ProposalValueType::ObjectList);
+    }
+
+    let name = TunnelName::parse("fixture").expect("validated name");
+    let named = serde_json::json!({"Action":"get","Name":name.as_str()});
+    let request = decode_tunnel_request(named.as_object().unwrap()).expect("named read");
+    assert_eq!(request.action, TunnelAction::Get);
+    assert_eq!(request.name.as_deref(), Some(name.as_str()));
+    assert!(!request.all);
+    assert!(request.options.is_empty());
+
+    for invalid in [
+        serde_json::json!({"Action":"get","All":true}),
+        serde_json::json!({"Action":"get"}),
+    ] {
+        assert!(decode_tunnel_request(invalid.as_object().unwrap()).is_err());
+    }
+}

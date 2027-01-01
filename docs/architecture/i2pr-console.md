@@ -193,20 +193,21 @@ views work with scripting disabled and share the existing loopback-only
 browser authority, optional session, response policy and theme.
 
 A supplied control adapter implements only the typed read operations:
-`TunnelManager` with `Action=get, All=true`, or `Action=get, Name=<validated
-name>`; and `RouterInfo` with the one canonical selector returned by
-`AddressBook::selector()`. A non-i2pr adapter may normalize an actually
-supported result to the documented inventory/row shape. It must report
+`RouterInfo` with `i2p.router.net.tunnels.i2ptunnel` for the reported
+service-tunnel summary list; `TunnelManager` with `Action=get,
+Name=<validated name>` for detail; and `RouterInfo` with the one canonical
+selector returned by `AddressBook::selector()` for a book. It must report
 unsupported or unavailable if the remote router cannot answer, not fabricate
 empty results. The browser sees no control transport, credentials, arbitrary
 method name or mutation form. The built-in local adapter still has the original
 two-method principal and deliberately reports the new pages as unsupported
 until their read authorization is separately reviewed. No router internals or
-external control bind are needed to render the pages.
+external control bind are needed to render the pages. An inventory is a
+reported service-tunnel snapshot, not proof every persisted definition exists.
 
 Each page presents at most 64 rows, with an explicit cutoff notice. Malformed
 or mismatched result shapes fail rather than appearing as empty inventories.
-Tunnel names, type, ownership and reported status/boolean/count fields are
+Tunnel names, type, side and reported status/boolean fields are
 projected; options, bindings, destination material, credentials and raw
 error text are never sent to the browser. Book entries show validated hostnames
 and whether destination material is present, not the material itself. The

@@ -221,7 +221,7 @@ pub trait ControlClient: Send + Sync + fmt::Debug {
     /// Returns the canonical `ClientServicesInfo` rows for the overview.
     fn client_services(&self) -> ControlReply;
 
-    /// Canonical TunnelManager get-all (Action=get, All=true).
+    /// Canonical RouterInfo service-tunnel summaries (TUNNEL_INVENTORY_SELECTOR).
     fn tunnel_inventory(&self) -> ControlReply {
         ControlReply::unsupported()
     }

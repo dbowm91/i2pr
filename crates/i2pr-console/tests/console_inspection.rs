@@ -28,16 +28,13 @@ impl ControlClient for Fixture {
     }
 
     fn tunnel_inventory(&self) -> ControlReply {
-        self.calls.lock().unwrap().push("get-all".to_owned());
+        self.calls.lock().unwrap().push("i2p.router.net.tunnels.i2ptunnel".to_owned());
         ControlReply::returned(json!({
-            "startup": {
-                "web": {"name":"web","kind":"http-client","enabled":false,"listener":"PRIVATE_BIND"}
-            },
-            "control": {
-                "x<svg>": {"name":"x<svg>","type":"client","status":"running",
-                    "running":true,"active_connections":0,"provenance":"control",
-                    "options":{"ProxyPassword":"SECRET_PASSWORD"},"destination":"SECRET_DESTINATION"}
-            }
+            "i2p.router.net.tunnels.i2ptunnel": [
+                {"name":"web","side":"client","kind":"http-client","enabled":false,"bind":"PRIVATE_BIND"},
+                {"name":"x<svg>","side":"client","kind":"client","running":true,
+                 "options":{"ProxyPassword":"SECRET_PASSWORD"},"destination":"SECRET_DESTINATION"}
+            ]
         }))
     }
 
@@ -45,10 +42,17 @@ impl ControlClient for Fixture {
         self.calls.lock().unwrap().push(format!("get:{}", name.as_str()));
         match name.as_str() {
             "x<svg>" => ControlReply::returned(json!({
-                "name":"x<svg>","type":"client","status":"stopped","running":false,
-                "provenance":"control","encrypted_address":"SECRET_ADDRESS"
+                "status":"success - options for x<svg>",
+                "info":{"client":true,"status":"stopped","encryptedAddress":"SECRET_ADDRESS",
+                    "rawConfig":{"name":"x<svg>","type":"client","startOnLoad":false,
+                        "proxyPassword":"SECRET_PASSWORD"}}
             })),
-            "wrong" => ControlReply::returned(json!({"name":"another"})),
+            "error" => ControlReply::returned(json!({
+                "status":"error - SECRET_ERROR", "info":{"rawConfig":{"name":"error"}}
+            })),
+            "wrong" => ControlReply::returned(json!({
+                "status":"success", "info":{"rawConfig":{"name":"another"}}
+            })),
             _ => ControlReply::failed("SECRET_ERROR"),
         }
     }
@@ -130,8 +134,8 @@ fn read_only_pages_render_data_and_issue_only_typed_requests() {
         assert!(html.contains("web"));
         assert!(html.contains("x&lt;svg&gt;"));
         assert!(!html.contains("<svg>"));
-        assert!(html.contains("running"));
-        assert!(html.contains("<td>0</td>"));
+        assert!(html.contains("<td>Yes</td>"));
+        assert!(html.contains("<td>No</td>"));
         assert!(html.contains("action=\"/tunnels/detail\" method=\"get\""));
 
         let (_, detail) = request(app.clone(), "GET", "/tunnels/detail?name=x%3Csvg%3E", HOST).await;
@@ -140,6 +144,8 @@ fn read_only_pages_render_data_and_issue_only_typed_requests() {
         let (_, mismatch) = request(app.clone(), "GET", "/tunnels/detail?name=wrong", HOST).await;
         assert!(mismatch.contains("data-availability=\"failed\""));
         assert!(!mismatch.contains("another"));
+        let (_, refused) = request(app.clone(), "GET", "/tunnels/detail?name=error", HOST).await;
+        assert!(refused.contains("data-availability=\"failed\""));
 
         let (_, book) = request(app.clone(), "GET", "/address-book?book=local", HOST).await;
         assert!(book.contains("example.i2p"));
@@ -151,7 +157,7 @@ fn read_only_pages_render_data_and_issue_only_typed_requests() {
         let (_, published) = request(app, "GET", "/address-book?book=published", HOST).await;
         assert!(published.contains("data-availability=\"unsupported\""));
         assert_eq!(*fixture.calls.lock().unwrap(), [
-            "get-all", "get:x<svg>", "get:wrong", "i2p.router.addressbook.local.list",
+            "i2p.router.net.tunnels.i2ptunnel", "get:x<svg>", "get:wrong", "get:error", "i2p.router.addressbook.local.list",
             "i2p.router.addressbook.private.list", "i2p.router.addressbook.router.list",
             "i2p.router.addressbook.published.list",
         ]);
@@ -212,8 +218,7 @@ fn bounded_rows_and_malformed_shapes_are_truthful() {
     let missing = inspection::tunnel_inventory(&ControlReply::returned(json!({})));
     assert_eq!(missing.availability, Availability::Failed);
     let duplicate = inspection::tunnel_inventory(&ControlReply::returned(json!({
-        "startup": {"same":{"name":"same"}},
-        "control": {"same":{"name":"same"}}
+        "i2p.router.net.tunnels.i2ptunnel": [{"name":"same"},{"name":"same"}]
     })));
     assert_eq!(duplicate.availability, Availability::Failed);
 }

@@ -104,7 +104,7 @@ fn tunnel_table(html: &mut String, rows: &[TunnelRow], link: bool) {
     if rows.is_empty() {
         return;
     }
-    html.push_str("<div class=\"inspection-table\"><table><thead><tr><th>Name</th><th>Type</th><th>Owner</th><th>Status</th><th>Enabled</th><th>Running</th><th>Connections</th></tr></thead><tbody>");
+    html.push_str("<div class=\"inspection-table\"><table><thead><tr><th>Name</th><th>Type</th><th>Side</th><th>Status</th><th>Enabled</th><th>Running</th><th>Start on load</th></tr></thead><tbody>");
     for row in rows {
         html.push_str("<tr>");
         if link {
@@ -117,12 +117,11 @@ fn tunnel_table(html: &mut String, rows: &[TunnelRow], link: bool) {
             cell(html, Some(row.name.as_str()));
         }
         cell(html, row.kind.as_deref());
-        cell(html, row.owner);
+        cell(html, row.side);
         cell(html, row.status.as_deref());
         cell(html, bool_value(row.enabled));
         cell(html, bool_value(row.running));
-        let connections = row.active_connections.map(|value| value.to_string());
-        cell(html, connections.as_deref());
+        cell(html, bool_value(row.start_on_load));
         html.push_str("</tr>");
     }
     html.push_str("</tbody></table></div><p class=\"empty\">A dash means the field was not provided. Network addresses, destinations and tunnel options are hidden.</p>");
@@ -138,7 +137,7 @@ pub(crate) async fn tunnels(
     }
     let rows = inspection::tunnel_inventory(&state.control().tunnel_inventory());
     let mut html = page(&state, &headers, "/tunnels", rows.availability);
-    html.push_str("<h1>Tunnels</h1>");
+    html.push_str("<h1>Tunnels</h1><p>Service tunnels reported by the connected router.</p>");
     availability(&mut html, &rows);
     tunnel_table(&mut html, &rows.rows, true);
     finish(html)
