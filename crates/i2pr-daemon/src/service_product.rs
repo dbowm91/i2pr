@@ -581,19 +581,53 @@ mod normal_daemon_owner_tests {
 
     use crate::router_i2np::Ssu2DaemonService;
 
-    #[tokio::test]
-    async fn normal_owner_starts_without_configured_destination_groups() {
+    async fn existing_owner(
+        operator_bind: Option<SocketAddr>,
+    ) -> (
+        tempfile::TempDir,
+        crate::config::Config,
+        ServiceProductSpec,
+        Ssu2DaemonHandle,
+        ChildScope,
+        CancellationToken,
+    ) {
         let directory = tempfile::tempdir().expect("temporary data directory");
-        let config_text = format!(
-            "schema_version = 1\n[router]\ndata_dir = {:?}\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 0\n",
+        let mut config_text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[ssu2]\nenabled = true\n",
             directory.path().to_string_lossy(),
         );
+        if let Some(endpoint) = operator_bind {
+            config_text.push_str(&format!(
+                "bind_ipv4 = \"{}\"\nbind_ipv6 = \"\"\nport = {}\npublic_bind = true\n",
+                endpoint.ip(),
+                endpoint.port()
+            ));
+        } else {
+            config_text.push_str("bind_ipv4 = \"127.0.0.1\"\nport = 0\n");
+        }
         let config = crate::config::Config::parse(&config_text).expect("valid empty-group config");
         let mut rng = ChaCha8Rng::seed_from_u64(0x458);
         let bundle = Arc::new(RouterIdentityBundle::generate(&mut rng).expect("router identity"));
-        let identity =
+        let identity = if let Some(endpoint) = operator_bind {
+            let hash = *bundle.identity().hash().expect("router hash").as_bytes();
+            let transport = i2pr_storage::Ssu2TransportIdentityMaterial::generate(hash, &mut rng)
+                .expect("transport");
+            crate::router_i2np::generate_operator_bind_identity_with_keys(
+                &bundle,
+                &endpoint.ip().to_string(),
+                endpoint.port(),
+                &transport,
+                crate::router_i2np::OperatorBindSessionParams {
+                    external_ipv4: None,
+                    declared_external_suppressed: false,
+                    capabilities: i2pr_runtime::Ssu2LiveCapabilities::NONE,
+                },
+            )
+            .expect("authorized operator identity")
+        } else {
             crate::router_i2np::generate_controlled_identity(&bundle, "127.0.0.1", 44_001)
-                .expect("controlled identity");
+                .expect("controlled identity")
+        };
         let daemon_service =
             Ssu2DaemonService::new(&config.ssu2, identity).expect("strict controlled SSU2 service");
         let token = CancellationToken::new();
@@ -602,7 +636,10 @@ mod normal_daemon_owner_tests {
             .start(&scope, &config.ssu2)
             .await
             .expect("existing SSU2 owner");
-        let endpoint = handle.local_v4().expect("bound loopback endpoint");
+        let endpoint = handle.local_v4().expect("bound endpoint");
+        if let Some(expected) = operator_bind {
+            assert_eq!(endpoint, expected);
+        }
         let spec = ServiceProductSpec {
             data_dir: directory.path().to_path_buf(),
             ssu2_bind: endpoint,
@@ -639,6 +676,12 @@ mod normal_daemon_owner_tests {
             // the discovery step is inert and counted.
             discovery: None,
         };
+        (directory, config, spec, handle, scope, token)
+    }
+
+    #[tokio::test]
+    async fn normal_owner_starts_without_configured_destination_groups() {
+        let (_directory, config, spec, handle, scope, token) = existing_owner(None).await;
         let product = ServiceProduct::start_over_existing_daemon(
             spec,
             handle,
@@ -660,6 +703,102 @@ mod normal_daemon_owner_tests {
         assert!(product.inner.deferred_destination_ids.is_empty());
         assert!(product.manager.runtime_spec_ids().is_empty());
         product.shutdown().await.expect("clean product shutdown");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires the designated isolated internal-only CI container"]
+    async fn normal_owner_starts_over_authorized_operator_bind() {
+        // This fixture may not run on an operator's real interface.
+        let endpoint = "172.29.254.2:44123".parse::<SocketAddr>().unwrap();
+        assert_eq!(
+            std::env::var("I2PR_ISOLATED_PRODUCT_OWNER").as_deref(),
+            Ok("internal-container")
+        );
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap();
+        assert!(
+            !routes
+                .lines()
+                .skip(1)
+                .any(|line| line.split_whitespace().nth(1) == Some("00000000")),
+            "unexpected IPv4 default route"
+        );
+        let routes6 = std::fs::read_to_string("/proc/net/ipv6_route").unwrap();
+        assert!(
+            !routes6.lines().any(|line| {
+                let parts: Vec<_> = line.split_whitespace().collect();
+                parts.first() == Some(&"00000000000000000000000000000000")
+                    && parts.get(1) == Some(&"00")
+                    && parts.last() != Some(&"lo")
+            }),
+            "unexpected IPv6 default route"
+        );
+        let (_directory, config, spec, handle, scope, token) = existing_owner(Some(endpoint)).await;
+        assert!(
+            !config.ssu2.public_dial
+                && !config.ssu2.advertise
+                && !config.ssu2.publish_bound_address
+        );
+        let product = ServiceProduct::start_over_existing_daemon(
+            spec,
+            handle,
+            scope,
+            token,
+            Vec::new(),
+            RouterInfoStoreConfig::new(config.netdb.max_records, config.netdb.max_encoded_bytes),
+            crate::service_lifecycle::ServiceLifecycleController::new(),
+        )
+        .await
+        .expect("authorized real nonloopback owner with no configured groups");
+        assert_eq!(
+            product.readiness(),
+            ServiceProductReadiness::RouterReadyWithoutConfiguredGroups
+        );
+        assert!(product.manager.runtime_spec_ids().is_empty());
+        product.shutdown().await.expect("clean product shutdown");
+        let rebound = tokio::net::UdpSocket::bind(endpoint)
+            .await
+            .expect("owner released actual nonloopback socket");
+        drop(rebound);
+    }
+
+    #[tokio::test]
+    async fn normal_owner_rejects_mismatched_endpoint_or_dial_authority() {
+        for wrong_endpoint in [true, false] {
+            let (_directory, config, mut spec, handle, scope, token) = existing_owner(None).await;
+            let endpoint = spec.ssu2_bind;
+            if wrong_endpoint {
+                let port = if endpoint.port() == 65535 {
+                    65534
+                } else {
+                    endpoint.port() + 1
+                };
+                spec.ssu2_bind.set_port(port);
+            } else {
+                spec.options.ssu2_public_dial = true;
+            }
+            let result = ServiceProduct::start_over_existing_daemon(
+                spec,
+                handle,
+                scope,
+                token,
+                Vec::new(),
+                RouterInfoStoreConfig::new(
+                    config.netdb.max_records,
+                    config.netdb.max_encoded_bytes,
+                ),
+                crate::service_lifecycle::ServiceLifecycleController::new(),
+            )
+            .await;
+            assert!(matches!(
+                result,
+                Err(ServiceProductError::ControlledProfile(_))
+            ));
+            let rebound = tokio::net::UdpSocket::bind(endpoint)
+                .await
+                .expect("refusal releases original owner socket");
+            drop(rebound);
+        }
     }
 
     #[tokio::test]
@@ -2931,12 +3070,17 @@ impl ServiceProduct {
         store_config: RouterInfoStoreConfig,
         lifecycle: crate::service_lifecycle::ServiceLifecycleController,
     ) -> Result<Self, ServiceProductError> {
-        if !spec.ssu2_bind.ip().is_loopback() || spec.ssu2_bind.port() == 0 {
+        if !ssu2_handle.authorizes_product_endpoint(
+            spec.ssu2_bind,
+            spec.options.ssu2_qualification_profile,
+            spec.options.ssu2_public_dial,
+        ) {
             token.cancel(i2pr_core::CancellationReason::OperatorRequest);
             ssu2_handle.shutdown();
             let _ = tokio::time::timeout(Duration::from_secs(10), scope.shutdown()).await;
             return Err(ServiceProductError::ControlledProfile(
-                "existing SSU2 owner must have a nonzero loopback endpoint".to_owned(),
+                "existing SSU2 owner endpoint or profile does not match its bind authority"
+                    .to_owned(),
             ));
         }
         let local_router_hash = match spec.router_bundle.identity().hash() {
