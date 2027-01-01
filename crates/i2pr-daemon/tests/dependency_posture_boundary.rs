@@ -434,3 +434,66 @@ fn the_probe_fires_when_the_std_feature_is_selected() {
         "a feature that does not exist must fail the rule"
     );
 }
+
+// The test-only OS edge must be exactly reversible to the preceding graph.
+const PREVIOUS_LOCK: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const PREVIOUS_APP_MANIFEST: &str =
+    "b67d979c0ba90fb5ad0d1dc962874d798dc5e57c63503afef5e160da1bb56266";
+const APP_DEV_EDGE: &str = "\n[target.'cfg(any(target_os = \"linux\", target_os = \"macos\"))'.dev-dependencies]\nlibc.workspace = true\n";
+const APP_LOCK_PREFIX: &str =
+    "[[package]]\nname = \"i2pr-app-proto\"\nversion = \"0.1.0\"\ndependencies = [\n";
+const APP_LOCK_EDGE: &str = " \"libc\",\n";
+
+fn posture_sha256(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn rule_only_app_dev_edge(lock: &str, app_manifest: &str) -> bool {
+    let with_edge = format!("{APP_LOCK_PREFIX}{APP_LOCK_EDGE}");
+    lock.matches(&with_edge).count() == 1
+        && posture_sha256(&lock.replacen(&with_edge, APP_LOCK_PREFIX, 1)) == PREVIOUS_LOCK
+        && app_manifest.matches(APP_DEV_EDGE).count() == 1
+        && app_manifest.ends_with(APP_DEV_EDGE)
+        && posture_sha256(&app_manifest.replacen(APP_DEV_EDGE, "", 1)) == PREVIOUS_APP_MANIFEST
+}
+
+#[test]
+fn durable_fixture_dependency_is_only_the_existing_test_edge() {
+    let lock = source_of("Cargo.lock");
+    let app = source_of("crates/i2pr-app-proto/Cargo.toml");
+    assert!(rule_only_app_dev_edge(&lock, &app));
+}
+
+#[test]
+fn durable_fixture_dependency_rejects_unrelated_graph_changes() {
+    let lock = source_of("Cargo.lock");
+    let app = source_of("crates/i2pr-app-proto/Cargo.toml");
+    let with_edge = format!("{APP_LOCK_PREFIX}{APP_LOCK_EDGE}");
+    for mutated in [
+        lock.replacen(&with_edge, APP_LOCK_PREFIX, 1),
+        lock.replacen(&with_edge, &format!("{with_edge}{APP_LOCK_EDGE}"), 1),
+        lock.replacen(&with_edge, &format!("{APP_LOCK_PREFIX} \"tokio\",\n"), 1),
+        format!("{lock}\n[[package]]\nname = \"hidden-shim\"\nversion = \"1.0.0\"\n"),
+        lock.replace(
+            "name = \"sad-rsa\"\nversion = \"0.10.6\"",
+            "name = \"sad-rsa\"\nversion = \"0.10.5\"",
+        ),
+    ] {
+        assert_ne!(mutated, lock);
+        assert!(!rule_only_app_dev_edge(&mutated, &app));
+    }
+    for mutated in [
+        app.replace(APP_DEV_EDGE, ""),
+        app.replace(APP_DEV_EDGE, &format!("{APP_DEV_EDGE}{APP_DEV_EDGE}")),
+        app.replace("[dependencies]", "[dependencies]\nlibc.workspace = true"),
+        app.replace("target_os = \"macos\"", "target_os = \"windows\""),
+        app.replace("libc.workspace = true", "libc = \"0.2\""),
+    ] {
+        assert_ne!(mutated, app);
+        assert!(!rule_only_app_dev_edge(&lock, &mutated));
+    }
+}

@@ -64,25 +64,25 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "3cb838d8814cb4fbac04a74479d575e116cf35723a9109e89fd73b34120dabf1";
+    "48971c02df71a90d6de1f61addb3737d7cc29a365158c0242e100d748406a0c9";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "a8e69dac7d3205e99e1af62ec0f572972e88ce219ba72af2658b211fa53ba205";
+    "e39dc2c382f0282bc6308adc313acd919b24bcd7d6be14402267f58d9327ad89";
 /// PLAN546_LANE, byte for byte.
 const PLAN546_LANE_SHA256: &str =
     "9c0b6ccba53bb04924f1009d7c3af22203f49aec889fc487c71a9bdaead127e4";
 /// PLAN546_GUARD, byte for byte.
 const PLAN546_GUARD_SHA256: &str =
-    "0bcce84d3f10869c397d72b9043fc20bacfeca0bcadded58fb9c8c5bfb5d6b30";
+    "b6e2a78db50ed9e7f5e5491857b35ae891139896586b9a395ad07c3b05173ae1";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "4fb683fbfb68fc2b3076a81b52748c112368ba49e6563a2bd54e358d35d52834";
 
 /// The inventory surface this lane owns.
 const PLAN547_SURFACE: &str = "ssu2.ssu2-only-reachability";

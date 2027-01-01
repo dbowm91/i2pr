@@ -85,7 +85,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN538_GUARD,
-        "b22045362aeef3eecd914b142340390a0701e73800ea9377f0e98d67f15da0b2",
+        "43000d5afee0be2e05cfa840e256909921aea5dc5611c362f9d2b722195d18f0",
     ),
     (
         PLAN539_LANE,
@@ -93,7 +93,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN539_GUARD,
-        "2376ca04765b2e12a7a8faef6c006ad6303094f82212e3554e71a054deaf574e",
+        "51297ef2127786d2e2253bdcd05b58ffbec37f173ca5b451603ea3cef2e91efd",
     ),
     (
         PLAN540_LANE,
@@ -101,7 +101,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN540_GUARD,
-        "686da0b2b72fd4bc90f64c7a23b81b435f9100e28d276a7ca0005c4fd5772183",
+        "624043a8b8fc8f8edf25843969cb118a6492250c85fbd1bb860e0dc0735d9c94",
     ),
     (
         PLAN541_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "96293eaaf61c44a1c465f3d95d4c7815ce72754134fa478fec6378c4b38186bf",
+        "c9011af84dd9d8ad8e61da70cd89580c87d3739c789af5fd423474f7248e0660",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "33dd48ea2f7ae4b69f6de83e477ec76c721256cf00838265faf7ed097cb91870",
+        "f6fc43492024e8d31474f6d3eb32b43708a083c5ef0c10ab16ea673ba35d6fef",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "1a91ee75c1723cb21f53d53f6d4ef12ca2d67dd027506ff1d6660d1279cd46db",
+        "8d3418887b62646a568be7ce7fc75f783311eeecd7aab72c14c39df26c689232",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "3cb838d8814cb4fbac04a74479d575e116cf35723a9109e89fd73b34120dabf1",
+        "48971c02df71a90d6de1f61addb3737d7cc29a365158c0242e100d748406a0c9",
     ),
     (
         PLAN503_GUARD,
@@ -145,7 +145,7 @@ const PINNED: &[(&str, &str)] = &[
 const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "4fb683fbfb68fc2b3076a81b52748c112368ba49e6563a2bd54e358d35d52834";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }

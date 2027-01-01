@@ -58,10 +58,10 @@ const SUPPORT_TOML_SHA256: &str =
 /// The workspace manifest, byte for byte: no dependency was added.
 const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "4fb683fbfb68fc2b3076a81b52748c112368ba49e6563a2bd54e358d35d52834";
 /// The predecessor's guard, byte for byte: the publication interlock is unchanged.
 const PLAN546_GUARD_SHA256: &str =
-    "0bcce84d3f10869c397d72b9043fc20bacfeca0bcadded58fb9c8c5bfb5d6b30";
+    "b6e2a78db50ed9e7f5e5491857b35ae891139896586b9a395ad07c3b05173ae1";
 /// The predecessor's guard, byte for byte: the capability gate is unchanged.
 const PLAN560_GUARD_SHA256: &str =
     "740433fc75f8e2e25d878b6eac0dd05470610340e8aa4f9723ac05d6a1337aff";

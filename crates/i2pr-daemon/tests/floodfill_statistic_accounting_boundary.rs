@@ -95,7 +95,7 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 /// no dependency is added -- and the rule below pins the version as well as
 /// the digest, so the reason cannot be quietly lost.
 const WORKSPACE_LOCK_SHA256: &str =
-    "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+    "4fb683fbfb68fc2b3076a81b52748c112368ba49e6563a2bd54e358d35d52834";
 
 /// Plan 507's retention boundary guard, byte for byte.
 ///
