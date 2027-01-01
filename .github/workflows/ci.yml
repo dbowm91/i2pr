@@ -207,6 +207,9 @@ jobs:
         run: python3 scripts/check-global-plan-number-uniqueness.py
       - name: Test planning checkers
         run: python3 -m unittest discover -s tests/planning -p 'test_*.py'
+
+      - name: Test controlled Java SAM STREAM requester helper
+        run: python3 tests/integration/els2/clients/java_sam_stream_b33.py --self-test
       - name: Check runtime boundaries
         if: runner.os == 'Linux'
         run: bash scripts/check-runtime-boundaries.sh
