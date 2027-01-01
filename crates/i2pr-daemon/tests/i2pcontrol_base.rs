@@ -506,3 +506,43 @@ async fn managed_tls_reused_without_filesystem_mutation() {
         0
     );
 }
+
+#[cfg(not(target_os = "windows"))]
+#[tokio::test]
+async fn standalone_reference_client_uses_actual_i2pcontrol_tls_listener() {
+    let directory = tempfile::tempdir().expect("temporary certificate directory");
+    let certificate = directory.path().join("reference-cert.pem");
+    let private_key = directory.path().join("reference-key.pem");
+    let identity =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("fixture TLS");
+    std::fs::write(&certificate, identity.cert.pem()).expect("fixture certificate");
+    std::fs::write(&private_key, identity.key_pair.serialize_pem()).expect("fixture key");
+    let mut config = Config::parse(&config_text("standalone-reference-client-fixture"))
+        .expect("config parses")
+        .i2pcontrol;
+    config.certificate = Some(certificate.clone());
+    config.private_key = Some(private_key);
+    let (_state, address, _scope, parent) = start_service(config).await;
+
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/i2pcontrol-client");
+    let mut command = tokio::process::Command::new("python3");
+    command
+        .current_dir(fixture)
+        .arg("-B")
+        .arg("router_witness.py")
+        .arg(address.port().to_string())
+        .arg(certificate)
+        .env_remove("PYTHONPATH")
+        .kill_on_drop(true);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(15), command.output()).await;
+    let _ = parent.cancel(i2pr_core::CancellationReason::ParentScope);
+    let output = outcome
+        .expect("reference client deadline")
+        .expect("reference client launched");
+    assert!(output.status.success(), "reference client failed");
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("fixed witness output").trim(),
+        "PASS: actual I2PR API 1 authenticated TLS reference client, RouterInfo and BOB"
+    );
+}

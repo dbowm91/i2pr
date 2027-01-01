@@ -207,6 +207,9 @@ jobs:
         run: python3 scripts/check-global-plan-number-uniqueness.py
       - name: Test planning checkers
         run: python3 -m unittest discover -s tests/planning -p 'test_*.py'
+      - name: Test standalone I2PControl reference client
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s tools/i2pcontrol-client -p 'test_*.py' -v
       - name: Check runtime boundaries
         if: runner.os == 'Linux'
         run: bash scripts/check-runtime-boundaries.sh

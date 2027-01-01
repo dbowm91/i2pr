@@ -32,6 +32,10 @@ Active: [nearest-second handshake timestamp conformance](implementation/network-
 
 Active: [local clock continuity assessment](implementation/workspace-foundation/666-local-clock-health.md). Scope: bounded independent wall/monotonic samples, typed stability and recovery; no router consumer, time synchronization, protocol policy, or public qualification.
 
+## Plan 670: independent authenticated I2PControl reference client
+
+Active: [standalone read-only I2PControl reference client](implementation/router-console/670-standalone-i2pcontrol-reference-client.md). Scope: explicit certificate-verified HTTPS wire client, controlled loopback and actual isolated I2PR listener fixture, no embedded console or production dependency change.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
