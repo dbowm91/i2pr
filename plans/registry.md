@@ -44,6 +44,10 @@ Active: [relay target wire DateTime rounding](implementation/network-participati
 
 Active: [production PeerTest carrier timestamp](implementation/network-participation/673-production-peer-test-wire-datetime.md). Scope: rounded out-of-session Msg 5–7 carrier independently of signed body; legacy codec, queue, token, route, role, receive freshness and expiry unchanged.
 
+## Plan 675: PeerTest carrier receive freshness
+
+Active: [PeerTest carrier receive freshness](implementation/network-participation/675-peer-test-carrier-receive-freshness.md). Scope: validate the parsed out-of-session carrier before either runtime ingress handoff using the existing ±120-second window; preserve independent body freshness and existing replay/role/auth gates.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |

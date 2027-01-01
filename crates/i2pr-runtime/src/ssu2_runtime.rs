@@ -9624,6 +9624,15 @@ impl Ssu2RuntimeService {
             if let Ok(parsed) =
                 parse_out_of_session_peer_test_datagram(&mut peer_probe, &self.shared.local_intro)
             {
+                if i2pr_transport_ssu2::check_peer_test_freshness(parsed.timestamp(), now_secs)
+                    .is_err()
+                {
+                    self.shared
+                        .counters
+                        .cheap_drops
+                        .fetch_add(1, Ordering::Relaxed);
+                    return batch;
+                }
                 let address = parsed.address();
                 let block = parsed.block().clone();
                 if self.shared.config.peer_test {
@@ -14766,6 +14775,10 @@ mod tests {
                         u64::from(!production && accepted),
                     );
                     assert_eq!(service.snapshot().datagrams_sent, 0);
+                    let state = service.shared.state.lock().expect("state");
+                    assert!(state.staged_v4.is_empty());
+                    assert!(state.staged_v6.is_empty());
+                    assert_eq!(state.staged_bytes, 0);
                 }
             }
         }
