@@ -1331,7 +1331,10 @@ fn rule_r17_pump_peer_test_failure(sources: &Sources) -> Option<String> {
         );
     }
     let Some(send) = function_body(runtime, "send_peer_test_out_of_session_with_timestamp") else {
-        return violation("R17", "the timestamp-aware checked sender must remain explicit");
+        return violation(
+            "R17",
+            "the timestamp-aware checked sender must remain explicit",
+        );
     };
     let Some(family) = send.find(
         "if self.bound_peer_test_endpoint(family).is_none() {\n            return Err(ProductionPeerTestError::InvalidTarget);\n        }",
