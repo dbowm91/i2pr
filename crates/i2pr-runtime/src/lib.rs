@@ -27,6 +27,7 @@ mod ssu2_peer_relay;
 mod ssu2_qualification_observer;
 mod ssu2_runtime;
 mod supervisor;
+mod wire_time;
 
 pub use bandwidth::{
     BandwidthAcquireError, BandwidthDirection, BandwidthEnforcementPermit, BandwidthGovernor,

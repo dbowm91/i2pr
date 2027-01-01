@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clock_health;
 pub mod router_readiness;
 
 use std::borrow::Borrow;
