@@ -78,7 +78,11 @@ pub fn bare(state: Arc<ConsoleState>) -> AppRouter {
 /// Status and headers are assigned directly rather than through a fallible
 /// builder, so no handler can panic on its own output, and the security
 /// policy is applied on the single path every response takes.
-pub(crate) fn respond(status: StatusCode, content_type: &'static str, body: String) -> Response<Body> {
+pub(crate) fn respond(
+    status: StatusCode,
+    content_type: &'static str,
+    body: String,
+) -> Response<Body> {
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = status;
     apply_policy(&mut response, content_type, CachePolicy::NoStore);
@@ -587,13 +591,7 @@ pub fn render_shell(
     csrf: Option<&str>,
     overview: &Overview,
 ) -> String {
-    let mut html = render_page_start(
-        theme,
-        title,
-        csrf,
-        "/",
-        overview.router_info_availability,
-    );
+    let mut html = render_page_start(theme, title, csrf, "/", overview.router_info_availability);
     html.push_str("<main id=\"main\" class=\"layout\">\n");
     html.push_str("<aside class=\"panel\">\n<h2>Router</h2>\n");
     html.push_str("<p class=\"placeholder\">Read-only control views. Select a section.</p>\n");

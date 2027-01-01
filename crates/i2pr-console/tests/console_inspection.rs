@@ -28,7 +28,10 @@ impl ControlClient for Fixture {
     }
 
     fn tunnel_inventory(&self) -> ControlReply {
-        self.calls.lock().unwrap().push("i2p.router.net.tunnels.i2ptunnel".to_owned());
+        self.calls
+            .lock()
+            .unwrap()
+            .push("i2p.router.net.tunnels.i2ptunnel".to_owned());
         ControlReply::returned(json!({
             "i2p.router.net.tunnels.i2ptunnel": [
                 {"name":"web","side":"client","kind":"http-client","enabled":false,"bind":"PRIVATE_BIND"},
@@ -39,7 +42,10 @@ impl ControlClient for Fixture {
     }
 
     fn tunnel_detail(&self, name: &TunnelName) -> ControlReply {
-        self.calls.lock().unwrap().push(format!("get:{}", name.as_str()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("get:{}", name.as_str()));
         match name.as_str() {
             "x<svg>" => ControlReply::returned(json!({
                 "status":"success - options for x<svg>",
@@ -95,12 +101,7 @@ fn service(fixture: Arc<Fixture>, locked: bool) -> axum::Router {
     )))
 }
 
-async fn request(
-    app: axum::Router,
-    method: &str,
-    path: &str,
-    host: &str,
-) -> (StatusCode, String) {
+async fn request(app: axum::Router, method: &str, path: &str, host: &str) -> (StatusCode, String) {
     let response = app
         .oneshot(
             Request::builder()
@@ -114,7 +115,11 @@ async fn request(
         .unwrap();
     let status = response.status();
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    assert!(response.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+    assert!(
+        response
+            .headers()
+            .contains_key(header::CONTENT_SECURITY_POLICY)
+    );
     let bytes = axum::body::to_bytes(response.into_body(), 128 * 1024)
         .await
         .unwrap();
@@ -138,7 +143,8 @@ fn read_only_pages_render_data_and_issue_only_typed_requests() {
         assert!(html.contains("<td>No</td>"));
         assert!(html.contains("action=\"/tunnels/detail\" method=\"get\""));
 
-        let (_, detail) = request(app.clone(), "GET", "/tunnels/detail?name=x%3Csvg%3E", HOST).await;
+        let (_, detail) =
+            request(app.clone(), "GET", "/tunnels/detail?name=x%3Csvg%3E", HOST).await;
         assert!(detail.contains("stopped"));
         assert!(detail.contains("x&lt;svg&gt;"));
         let (_, mismatch) = request(app.clone(), "GET", "/tunnels/detail?name=wrong", HOST).await;
@@ -156,11 +162,19 @@ fn read_only_pages_render_data_and_issue_only_typed_requests() {
         assert!(router.contains("No entries were returned."));
         let (_, published) = request(app, "GET", "/address-book?book=published", HOST).await;
         assert!(published.contains("data-availability=\"unsupported\""));
-        assert_eq!(*fixture.calls.lock().unwrap(), [
-            "i2p.router.net.tunnels.i2ptunnel", "get:x<svg>", "get:wrong", "get:error", "i2p.router.addressbook.local.list",
-            "i2p.router.addressbook.private.list", "i2p.router.addressbook.router.list",
-            "i2p.router.addressbook.published.list",
-        ]);
+        assert_eq!(
+            *fixture.calls.lock().unwrap(),
+            [
+                "i2p.router.net.tunnels.i2ptunnel",
+                "get:x<svg>",
+                "get:wrong",
+                "get:error",
+                "i2p.router.addressbook.local.list",
+                "i2p.router.addressbook.private.list",
+                "i2p.router.addressbook.router.list",
+                "i2p.router.addressbook.published.list",
+            ]
+        );
     });
 }
 
@@ -243,10 +257,7 @@ fn authenticated_read_requires_session_but_not_a_mutation_token() {
             .await
             .unwrap();
         assert_eq!(login.status(), StatusCode::SEE_OTHER);
-        let session_prefix = format!(
-            "{}=",
-            i2pr_console::security::headers::SESSION_COOKIE_NAME
-        );
+        let session_prefix = format!("{}=", i2pr_console::security::headers::SESSION_COOKIE_NAME);
         let session = login
             .headers()
             .get_all(header::SET_COOKIE)

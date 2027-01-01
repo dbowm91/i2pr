@@ -32,6 +32,10 @@ Active: [nearest-second handshake timestamp conformance](implementation/network-
 
 Active: [local clock continuity assessment](implementation/workspace-foundation/666-local-clock-health.md). Scope: bounded independent wall/monotonic samples, typed stability and recovery; no router consumer, time synchronization, protocol policy, or public qualification.
 
+## Plan 667: SSU2 owner local clock observations
+
+Active: [bounded daemon clock observation](implementation/workspace-foundation/667-ssu2-owner-clock-observation.md). Scope: existing SSU2 group tick, rate-bounded paired sampling and typed in-process health; no signing, readiness, protocol, clock adjustment, or public qualification changes.
+
 ## Plan 671: read-only console inspection views
 
 Active: [typed tunnel and address-book pages](implementation/router-console/671-read-only-tunnel-addressbook-pages.md). Scope: bounded injected read-only inspection views and browser guards; existing local principal, router owners and wire transport unchanged.

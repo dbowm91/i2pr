@@ -17,7 +17,9 @@ impl TunnelName {
     pub fn parse(name: &str) -> Option<Self> {
         if name.is_empty()
             || name.len() > MAX_TUNNEL_NAME_BYTES
-            || name.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
+            || name
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
         {
             return None;
         }
@@ -113,11 +115,26 @@ fn tunnel_kind(value: Option<&Value>) -> Option<String> {
         .filter(|kind| {
             matches!(
                 *kind,
-                "client" | "server" | "httpclient" | "socks" | "ircclient" | "ircserver"
-                    | "connectclient" | "socksirc" | "httpserver" | "httpbidirserver"
-                    | "streamrclient" | "streamrserver" | "http-client" | "socks-client"
-                    | "irc-client" | "irc-server" | "http-server" | "connect-client"
-                    | "streamr-client" | "streamr-server"
+                "client"
+                    | "server"
+                    | "httpclient"
+                    | "socks"
+                    | "ircclient"
+                    | "ircserver"
+                    | "connectclient"
+                    | "socksirc"
+                    | "httpserver"
+                    | "httpbidirserver"
+                    | "streamrclient"
+                    | "streamrserver"
+                    | "http-client"
+                    | "socks-client"
+                    | "irc-client"
+                    | "irc-server"
+                    | "http-server"
+                    | "connect-client"
+                    | "streamr-client"
+                    | "streamr-server"
             )
         })
         .map(str::to_owned)
@@ -150,7 +167,11 @@ pub fn tunnel_inventory(reply: &ControlReply) -> InspectionRows<TunnelRow> {
     };
     let mut result = InspectionRows::returned();
     for value in items.iter().take(MAX_INSPECTION_ROWS) {
-        let Some(name) = value.get("name").and_then(Value::as_str).and_then(TunnelName::parse) else {
+        let Some(name) = value
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(TunnelName::parse)
+        else {
             return InspectionRows::absent(Availability::Failed);
         };
         if result.rows.iter().any(|row: &TunnelRow| row.name == name) {
@@ -181,9 +202,11 @@ pub fn tunnel_detail(name: &TunnelName, reply: &ControlReply) -> InspectionRows<
     if !reply.availability.has_value() {
         return InspectionRows::absent(reply.availability);
     }
-    let succeeded = reply.value.get("status").and_then(Value::as_str).is_some_and(|status| {
-        status == "success" || status.starts_with("success - ")
-    });
+    let succeeded = reply
+        .value
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|status| status == "success" || status.starts_with("success - "));
     if !succeeded {
         return InspectionRows::absent(Availability::Failed);
     }
