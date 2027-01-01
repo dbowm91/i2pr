@@ -14642,13 +14642,11 @@ mod tests {
                 .expect("stage");
             service.flush_staged(&sender, true, &cancellation).await;
             let mut received = [0_u8; 1500];
-            let (len, source) = tokio::time::timeout(
-                Duration::from_secs(2),
-                receiver.recv_from(&mut received),
-            )
-            .await
-            .expect("bounded receive")
-            .expect("receive");
+            let (len, source) =
+                tokio::time::timeout(Duration::from_secs(2), receiver.recv_from(&mut received))
+                    .await
+                    .expect("bounded receive")
+                    .expect("receive");
             assert_eq!(source, bind);
             assert!(len <= constants::udp_payload_limit(1500, false));
             let parsed = parse_out_of_session_peer_test_datagram(&mut received[..len], &intro)

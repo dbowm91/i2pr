@@ -2365,14 +2365,9 @@ mod tests {
         let message = msg5(902, 1001, endpoint, true);
         let (dest, src) = peer_test_conn_ids(902, false);
         let packet_number = 0x0102_0304;
-        let mut legacy = build_out_of_session_peer_test(
-            &intro,
-            src,
-            dest,
-            packet_number,
-            message.clone(),
-        )
-        .expect("legacy builder");
+        let mut legacy =
+            build_out_of_session_peer_test(&intro, src, dest, packet_number, message.clone())
+                .expect("legacy builder");
         let mut explicit = build_out_of_session_peer_test_to_with_timestamp(
             &intro,
             endpoint,
@@ -2385,17 +2380,29 @@ mod tests {
         .expect("explicit carrier");
         assert_eq!(legacy.len(), explicit.len());
         let legacy = parse_out_of_session_peer_test_datagram(&mut legacy, &intro).expect("legacy");
-        let explicit = parse_out_of_session_peer_test_datagram(&mut explicit, &intro)
-            .expect("explicit");
+        let explicit =
+            parse_out_of_session_peer_test_datagram(&mut explicit, &intro).expect("explicit");
         assert_eq!(legacy.timestamp(), 1001);
         assert_eq!(explicit.timestamp(), 1006);
         assert_eq!(legacy.block(), &message);
         assert_eq!(explicit.block(), &message);
-        assert_eq!(legacy.header().src_conn_id(), explicit.header().src_conn_id());
-        assert_eq!(legacy.header().dst_conn_id(), explicit.header().dst_conn_id());
+        assert_eq!(
+            legacy.header().src_conn_id(),
+            explicit.header().src_conn_id()
+        );
+        assert_eq!(
+            legacy.header().dst_conn_id(),
+            explicit.header().dst_conn_id()
+        );
         assert_eq!(legacy.header().token(), explicit.header().token());
-        assert_eq!(legacy.header().message_type(), explicit.header().message_type());
-        assert_eq!(legacy.header().wire_version(), explicit.header().wire_version());
+        assert_eq!(
+            legacy.header().message_type(),
+            explicit.header().message_type()
+        );
+        assert_eq!(
+            legacy.header().wire_version(),
+            explicit.header().wire_version()
+        );
         assert_eq!(legacy.address(), explicit.address());
     }
 
