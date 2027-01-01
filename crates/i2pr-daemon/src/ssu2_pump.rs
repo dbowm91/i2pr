@@ -306,6 +306,8 @@ pub(crate) async fn run_ssu2_central_pump(
             ntcp2_max_active_links,
         );
     }
+    let mut clock_health = crate::clock_health::ClockHealthOwner::new();
+    inspection.publish_local_clock_health(clock_health.reader());
     let mut turns = PumpTurns::default();
     loop {
         select_pump_turn! { turns;
@@ -912,6 +914,7 @@ pub(crate) async fn run_ssu2_central_pump(
                 }
             }
             _ = group_tick.tick() => {
+                clock_health.on_group_tick();
                 group_lifecycle.note_transport_sessions(
                     owner.handle().service().snapshot().active_sessions,
                 );
