@@ -22,6 +22,7 @@ members = [
     "crates/i2pr-core",
     "crates/i2pr-daemon",
     "crates/i2pr-i2pcontrol",
+    "crates/i2pr-i2pcontrol-client",
     "crates/i2pr-netdb",
     "crates/i2pr-netdb-persist",
     "crates/i2pr-runtime",

@@ -44,19 +44,19 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "3cb838d8814cb4fbac04a74479d575e116cf35723a9109e89fd73b34120dabf1";
+    "77508341b5fbcadc84c534b6b1cfd8a5d55380e30909d6ea89f956edef9526b7";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "a8e69dac7d3205e99e1af62ec0f572972e88ce219ba72af2658b211fa53ba205";
+    "440948b9532f91a055948edd2f9ed69590dadae3603de038a1c68f6a5c483364";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -538,10 +538,15 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
         return Some("the inventory must advertise nothing".to_owned());
     }
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.toml must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.lock must match the approved offline member and fixture dev edge".to_owned(),
+        );
     }
     None
 }

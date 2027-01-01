@@ -971,7 +971,7 @@ source of truth for harness detail.
 
 ## Top-level `Cargo.toml` — workspace configuration
 
-### Members (30 crates + 1 non-production binary = 31)
+### Members (31 crates + 1 non-production binary = 32)
 
 Recomputed from `cargo metadata --no-deps`; the roster includes the managed-app
 SDK and deterministic package builder as public application-side crates.
@@ -980,6 +980,7 @@ SDK and deterministic package builder as public application-side crates.
 crates/i2pr-addressbook, crates/i2pr-api, crates/i2pr-crypto,
 crates/i2pr-proto, crates/i2pr-client, crates/i2pr-console,
 crates/i2pr-core, crates/i2pr-daemon, crates/i2pr-i2pcontrol,
+crates/i2pr-i2pcontrol-client,
 crates/i2pr-netdb, crates/i2pr-netdb-persist, crates/i2pr-runtime,
 crates/i2pr-service-tunnels, crates/i2pr-storage, crates/i2pr-su3,
 crates/i2pr-testkit, crates/i2pr-transport,

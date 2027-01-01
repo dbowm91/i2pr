@@ -125,6 +125,8 @@ Plans 288, 289, and 294 may execute concurrently once Plan 287 is closed. Plans 
 | Proposal 170/296 | passed | evidence/closure | plans/implementation/i2pcontrol-proposal-170/296-tunnel-pool-shaping-and-bundling-residuals.md | plans/closure/i2pcontrol-proposal-170/296-status.md (`passed-prop170-pool-shaping-and-bundling-residuals`) |
 | Proposal 170/297 | passed | evidence/closure | plans/implementation/i2pcontrol-proposal-170/297-local-tls-identity-for-use-ssl.md | plans/closure/i2pcontrol-proposal-170/297-status.md (`passed-prop170-local-tls-identity-for-use-ssl`) |
 
+| 676 | active | infrastructure/invariant | plans/implementation/i2pcontrol-proposal-170/676-standalone-control-client-offline.md | pending offline evidence; transport qualification separate |
+
 ## 8. Cross-cutting requirements
 
 - I2PControl is disabled by default and loopback-only by default.

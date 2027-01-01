@@ -41,6 +41,7 @@ checker filters `kind in (None, "normal")` — and are listed separately in
 | `i2pr-core` | (none) | none | (none) |
 | `i2pr-su3` | (none) | none | `sad-rsa`, `sha2`, `thiserror`, `x509-parser` |
 | `i2pr-i2pcontrol` (Plan 286) | (none) | none | `serde`, `serde_json`, `thiserror` |
+| `i2pr-i2pcontrol-client` (Plan 676; offline candidate) | `i2pr-i2pcontrol` | same | `serde`, `serde_json`, `thiserror`, `zeroize` |
 | `i2pr-app-proto` (Plan 345) | (none) | none | `serde`, `serde_json`, `thiserror` |
 | `i2pr-app-sdk` (Plan 409) | `i2pr-app-proto` | same | `thiserror`; optional `tokio` adapter |
 | `i2pr-app-package-build` (Plan 409) | `i2pr-app-proto` | same | `ed25519-dalek`, `serde`, `serde_json`, `sha2`, `thiserror`, `zip` |
@@ -363,7 +364,7 @@ that makes each one non-obvious.
 ## Coverage gaps
 
 `check-dependency-direction.sh` now has one `expected` key per workspace
-member: 31 keys for 31 members (30 crates under `crates/` plus
+member: 32 keys for 32 members (31 crates under `crates/` plus
 `tools/i2pr-interop`). There is no longer a crate whose production edges
 escape comparison.
 

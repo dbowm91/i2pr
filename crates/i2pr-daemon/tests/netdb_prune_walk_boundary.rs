@@ -66,19 +66,19 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "b22045362aeef3eecd914b142340390a0701e73800ea9377f0e98d67f15da0b2";
+    "8a2e0b2613d06c94dbd1cbadeedbf9299a431a7e71a5f51d73b50c0c30feb14f";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "2376ca04765b2e12a7a8faef6c006ad6303094f82212e3554e71a054deaf574e";
+    "d457692c4ff2442b4f3b90b04e61226e0beec0cf9c09ab937c0a12eeed2588b3";
 
 /// The workspace manifest, byte for byte.
-const CARGO_TOML_SHA256: &str = "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const CARGO_LOCK_SHA256: &str = "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -600,17 +600,21 @@ fn rule_no_new_key_and_nothing_is_advertised(sources: &Sources) -> Option<String
         }
     }
 
-    // The manifest and the lock match the digests Plan 555 re-pinned, and
-    // **no** dependency is added: its `[workspace.dependencies]` name set is
-    // unchanged. The bytes moved only for the advisory-driven version bumps
+    // The raw pins include the sole local-only member and existing dev edge.
+    // The `[workspace.dependencies]` name set is unchanged. Historical version bumps
     // (RUSTSEC-2026-0583/-0620/-0621/-0622; see
     // `plans/closure/workspace-foundation/555-status.md`), so the pin below is a
     // tripwire on a reviewed change rather than on an untouched file.
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
-        return Some("Cargo.toml must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.toml must match Plan 555's dependency posture plus Plan 676's offline member"
+                .to_owned(),
+        );
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
-        return Some("Cargo.lock must match Plan 555's re-pinned dependency posture".to_owned());
+        return Some(
+            "Cargo.lock must match the approved offline member and fixture dev edge".to_owned(),
+        );
     }
 
     // And nothing is advertised.

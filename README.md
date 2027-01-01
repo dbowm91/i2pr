@@ -137,8 +137,8 @@ fixtures, evidence lanes, and CI. Architecture decisions are in
 
 ## Repository layout
 
-30 crates under `crates/` plus the non-production `tools/i2pr-interop` launcher
-— 31 workspace members, a figure derived by
+31 crates under `crates/` plus the non-production `tools/i2pr-interop` launcher
+— 32 workspace members, a figure derived by
 `scripts/check-tooling-inventory.py` rather than counted by hand.
 `i2pr-testkit` holds deterministic fixtures and no production crate may depend
 on it. `i2pr-runtime` is the sole runtime owner for the router's own services;

@@ -82,7 +82,7 @@ const PLAN537_GUARD_SHA256: &str =
 /// Plan 538 adds no dependency and no feature, so the manifest and the lock
 /// are what the tree already had.
 const WORKSPACE_MANIFEST_SHA256: &str =
-    "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
+    "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
 /// The workspace lock, byte for byte, after the declared transitive
@@ -95,7 +95,7 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 /// no dependency is added -- and the rule below pins the version as well as
 /// the digest, so the reason cannot be quietly lost.
 const WORKSPACE_LOCK_SHA256: &str =
-    "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+    "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 
 /// Plan 507's retention boundary guard, byte for byte.
 ///
@@ -712,10 +712,9 @@ fn rule_no_new_surface_and_the_manifest_is_unchanged(sources: &Sources) -> Optio
         );
     }
 
-    // The manifest is byte for byte what it was: no dependency, no feature, no
-    // version. The lock differs from the pre-plan lock by **exactly** the
-    // transitive security update the plan of record's section 5.5 declares,
-    // and the digest below is the tripwire for that declaration.
+    // The sole offline workspace member and existing fixture dev edge renew
+    // the raw pins; all other dependencies, features and versions remain locked.
+    // The dependency-posture guard independently reverses both deltas.
     for (label, source, expected) in [
         (
             "Cargo.toml",
