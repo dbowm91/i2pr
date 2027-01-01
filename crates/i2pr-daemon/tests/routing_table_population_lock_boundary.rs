@@ -79,7 +79,7 @@ const PLAN538_LANE_SHA256: &str =
 
 /// Plan 538's guard, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "b22045362aeef3eecd914b142340390a0701e73800ea9377f0e98d67f15da0b2";
+    "8a2e0b2613d06c94dbd1cbadeedbf9299a431a7e71a5f51d73b50c0c30feb14f";
 
 /// The controlled router version the tree declares.
 const CONTROLLED_ROUTER_VERSION: &str = "0.9.62";

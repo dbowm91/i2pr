@@ -1088,6 +1088,7 @@ dependencies = [
 name = "i2pr-app-proto"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror",
@@ -1288,6 +1289,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "i2pr-i2pcontrol-client"
+version = "0.1.0"
+dependencies = [
+ "i2pr-i2pcontrol",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]

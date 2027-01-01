@@ -743,3 +743,7 @@ fn reservations_charge_scope_and_global_caps_and_history_never_evicts() {
         outcome(OperationState::RolledBack)
     );
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "../../tests/fixtures/durable_store_persistence.rs"]
+mod persistence;

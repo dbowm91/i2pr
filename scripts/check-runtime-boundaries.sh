@@ -1083,6 +1083,7 @@ scanned_targets = []
 for label, target, rule_set in (
     ("i2pr-app-manager-proto", root / "crates/i2pr-app-manager-proto/src", patterns),
     ("i2pr-i2pcontrol", root / "crates/i2pr-i2pcontrol/src", i2pcontrol_patterns),
+    ("i2pr-i2pcontrol-client", root / "crates/i2pr-i2pcontrol-client/src", netdb_patterns),
     ("i2pr-service-tunnels", root / "crates/i2pr-service-tunnels/src", service_tunnel_patterns),
     ("i2pr-api", root / "crates/i2pr-api/src", i2pr_api_patterns),
     ("i2pr-netdb", root / "crates/i2pr-netdb/src", netdb_patterns),
@@ -1100,6 +1101,7 @@ for label, target, rule_set in (
 # STRUCTURALLY -- from the set of targets actually scanned -- rather than from
 # a text anchor, which an anchor list can satisfy by naming itself.
 for _required_target in (
+    "i2pr-i2pcontrol-client",
     "i2pr-transport",
     "i2pr-transport-ntcp2",
     "i2pr-transport-ssu2",

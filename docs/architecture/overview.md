@@ -35,7 +35,7 @@ support claim.
 
 `i2pr` is an experimental I2P router written in Rust, organized as a
 **modular monolith**: one daemon process, one crate per subsystem, a
-strictly enforced dependency DAG. 30 workspace crates plus one
+strictly enforced dependency DAG. 31 workspace crates plus one
 non-production launcher tool.
 
 Five conceptual planes cut across the crates:
@@ -101,6 +101,7 @@ crates/
   i2pr-service-tunnels/     Runtime-neutral tunnel config/policy (no sockets)
   i2pr-addressbook/         Canonical `.i2p` naming owner (no I/O)
   i2pr-i2pcontrol/          Proposal 170 wire/domain contract (no I/O)
+  i2pr-i2pcontrol-client/   Offline standalone client state machine (no I/O)
   i2pr-console/             Loopback browser console (no sockets, no workspace deps)
   i2pr-appd/                Trusted application manager process (separate trust zone)
   i2pr-apphost/             Direct-exec application supervisor (the only app exec site)
@@ -186,6 +187,7 @@ Flattened allowlist (the exact set the checker enforces per crate):
 | `i2pr-proto` | — (dev-only on `i2pr-crypto`) |
 | `i2pr-su3` | — |
 | `i2pr-i2pcontrol` | — |
+| `i2pr-i2pcontrol-client` | `i2pr-i2pcontrol` |
 | `i2pr-app-proto` | — |
 | `i2pr-app-sdk` | `i2pr-app-proto` |
 | `i2pr-app-manager-proto` | — |
@@ -238,6 +240,7 @@ design choices. Every workspace crate appears exactly once.
 | 14 | `i2pr-service-tunnels` | Service policy | Runtime-neutral kinds, destination refs, ceilings, HTTP/SOCKS5/IRC parser + policy surfaces. Daemon owns listeners. | [i2pr-service-tunnels.md](i2pr-service-tunnels.md) |
 | 15 | `i2pr-addressbook` | Naming owner | Canonical `.i2p` books, precedence resolver, subscriptions, versioned generations. No I/O. | [i2pr-addressbook.md](i2pr-addressbook.md) |
 | 16 | `i2pr-i2pcontrol` | Control contract | Proposal 170 JSON-RPC 2.0 contract: envelope, auth vocabulary, method/type/selector inventories, tunnel option metadata, wire ceilings. No I/O. | [i2pr-i2pcontrol.md](i2pr-i2pcontrol.md) |
+| 34 | `i2pr-i2pcontrol-client` | Offline client candidate | Fixed endpoint intent, read-only API 1 authentication and strict bounded reply state; no transport or frontend activation. | [i2pr-i2pcontrol-client.md](i2pr-i2pcontrol-client.md) |
 | 17 | `i2pr-runtime` | Runtime owner | Only production Tokio owner: `ServiceGraph`, supervised `JoinSet`, NTCP2 link service, SSU2 UDP service, peer/relay coordinator, bounded channels/timers. | [i2pr-runtime.md](i2pr-runtime.md) |
 | 18 | `i2pr-daemon` | Composition root | CLI, TOML config, identity lifecycle, NetDB/bootstrap, SSU2 router, SAM/I2CP/I2PControl listeners, service-tunnel executors, `ServiceProduct::start`. | [i2pr-daemon.md](i2pr-daemon.md) |
 | 19 | `i2pr-testkit` | Test simulation | `ManualClock`, `NetworkScheduler`, virtual links, `FaultScript`, deterministic RNG, streaming fingerprint. Test-only. | [i2pr-testkit.md](i2pr-testkit.md) |
