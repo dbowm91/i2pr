@@ -95,7 +95,7 @@ const WORKSPACE_MANIFEST_SHA256: &str =
 /// no dependency is added -- and the rule below pins the version as well as
 /// the digest, so the reason cannot be quietly lost.
 const WORKSPACE_LOCK_SHA256: &str =
-    "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
+    "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 
 /// Plan 507's retention boundary guard, byte for byte.
 ///
@@ -712,10 +712,9 @@ fn rule_no_new_surface_and_the_manifest_is_unchanged(sources: &Sources) -> Optio
         );
     }
 
-    // Plan 676 renews the exact manifest/lock digests for its sole offline
-    // workspace member. The predecessor dependency set, features and versions
-    // remain locked; dependency_posture_boundary independently proves that
-    // removing the approved member and lock stanza recovers the Plan 555 pins.
+    // The sole offline workspace member and existing fixture dev edge renew
+    // the raw pins; all other dependencies, features and versions remain locked.
+    // The dependency-posture guard independently reverses both deltas.
     for (label, source, expected) in [
         (
             "Cargo.toml",

@@ -85,7 +85,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN538_GUARD,
-        "0f5ce3529b9c4a933d657d58b9b6e18aa0bdd1d4bf90232bad47fa9e21bc2ea3",
+        "8a2e0b2613d06c94dbd1cbadeedbf9299a431a7e71a5f51d73b50c0c30feb14f",
     ),
     (
         PLAN539_LANE,
@@ -93,7 +93,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN539_GUARD,
-        "edc1d1d0618442be76b97a13221e10208edb5c1300476fa20a11b40b58658457",
+        "d457692c4ff2442b4f3b90b04e61226e0beec0cf9c09ab937c0a12eeed2588b3",
     ),
     (
         PLAN540_LANE,
@@ -101,7 +101,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN540_GUARD,
-        "98007acb7de4d3e8ad689e6f5efb346ba6d5a455b8921bc2ebb01cfc672b4dd4",
+        "3a4751d52a8fbc6bf8e160cc1b1e566c68a5e2708643e34ebaec66b5d384ff12",
     ),
     (
         PLAN541_LANE,
@@ -109,7 +109,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN541_GUARD,
-        "53c21c2cb3a1f3ef4d76a1bd16d9d84ed1d95344d1827a388d8e13226bb799ed",
+        "c3e445c60f7c2b3f3e20fd840ca19b61af9829b235a0c400573ec3477265ac37",
     ),
     (
         PLAN542_LANE,
@@ -117,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN542_GUARD,
-        "ca542fc9ea901b4425245b0b57037c1e0c3bfc64b374516008a1b84063d848f3",
+        "98e2fe500c876da0cd924185458ec9b2bc456cc951fd6c5e24afa403e397f180",
     ),
     (
         PLAN543_LANE,
@@ -125,7 +125,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN543_GUARD,
-        "b73607116b7e7e8be963cd1a78eec4cafd44842256ba2b2dfacb8182bd256609",
+        "9909dbf72dfbaab28484d94b4520d542d3975d7b28289846050798db82994c50",
     ),
     (
         PLAN544_LANE,
@@ -133,7 +133,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         PLAN544_GUARD,
-        "6d231f20a037124cd2eae9566de23f7ab3e48c9c89082b305de206c04255c99b",
+        "77508341b5fbcadc84c534b6b1cfd8a5d55380e30909d6ea89f956edef9526b7",
     ),
     (
         PLAN503_GUARD,
@@ -145,7 +145,7 @@ const PINNED: &[(&str, &str)] = &[
 const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
+const CARGO_LOCK_SHA256: &str = "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -609,8 +609,7 @@ fn rule_nothing_new_and_nothing_advertised(sources: &Sources) -> Option<String> 
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
         return Some(
-            "Cargo.lock must match Plan 555's dependency posture plus Plan 676's offline member"
-                .to_owned(),
+            "Cargo.lock must match the approved offline member and fixture dev edge".to_owned(),
         );
     }
     let local = code_view(&sources.netdb_local);

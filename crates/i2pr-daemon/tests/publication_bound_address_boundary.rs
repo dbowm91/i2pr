@@ -44,19 +44,19 @@ const PLAN544_LANE_SHA256: &str =
     "29900152190e12d387298683b2e50e5158e9514103e3c575885ca2226a11fe5c";
 /// PLAN544_GUARD, byte for byte.
 const PLAN544_GUARD_SHA256: &str =
-    "6d231f20a037124cd2eae9566de23f7ab3e48c9c89082b305de206c04255c99b";
+    "77508341b5fbcadc84c534b6b1cfd8a5d55380e30909d6ea89f956edef9526b7";
 /// PLAN545_LANE, byte for byte.
 const PLAN545_LANE_SHA256: &str =
     "98d51bf2d2cc8deddb90de49c6907ec5b3c09f510cdb64463ce4d83391ff5909";
 /// PLAN545_GUARD, byte for byte.
 const PLAN545_GUARD_SHA256: &str =
-    "85914b63adea99426f79522b235a35707b48afcc0a7dfc274a5ef45c4d25fb6d";
+    "440948b9532f91a055948edd2f9ed69590dadae3603de038a1c68f6a5c483364";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
+const CARGO_LOCK_SHA256: &str = "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -545,8 +545,7 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
         return Some(
-            "Cargo.lock must match Plan 555's dependency posture plus Plan 676's offline member"
-                .to_owned(),
+            "Cargo.lock must match the approved offline member and fixture dev edge".to_owned(),
         );
     }
     None

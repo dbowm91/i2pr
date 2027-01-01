@@ -80,31 +80,31 @@ const PLAN538_LANE_SHA256: &str =
     "d1ce001d1e7562ca84b33cd9b4b0bca04325565b7cfef2c7504645825c8bc613";
 /// PLAN538_GUARD, byte for byte.
 const PLAN538_GUARD_SHA256: &str =
-    "0f5ce3529b9c4a933d657d58b9b6e18aa0bdd1d4bf90232bad47fa9e21bc2ea3";
+    "8a2e0b2613d06c94dbd1cbadeedbf9299a431a7e71a5f51d73b50c0c30feb14f";
 /// PLAN539_LANE, byte for byte.
 const PLAN539_LANE_SHA256: &str =
     "068410ef125b2122b1acf56866abff78010f6fe20dc4ef933d80a7c4e6d99103";
 /// PLAN539_GUARD, byte for byte.
 const PLAN539_GUARD_SHA256: &str =
-    "edc1d1d0618442be76b97a13221e10208edb5c1300476fa20a11b40b58658457";
+    "d457692c4ff2442b4f3b90b04e61226e0beec0cf9c09ab937c0a12eeed2588b3";
 /// PLAN540_LANE, byte for byte.
 const PLAN540_LANE_SHA256: &str =
     "369a69a0ce776fbb44f3a0bfec164a7296755e19ccea01f3f0fd7ca6a6739468";
 /// PLAN540_GUARD, byte for byte.
 const PLAN540_GUARD_SHA256: &str =
-    "98007acb7de4d3e8ad689e6f5efb346ba6d5a455b8921bc2ebb01cfc672b4dd4";
+    "3a4751d52a8fbc6bf8e160cc1b1e566c68a5e2708643e34ebaec66b5d384ff12";
 /// PLAN541_LANE, byte for byte.
 const PLAN541_LANE_SHA256: &str =
     "85190546dd7e371ae140cc4e9b964caa32100a3ca44c830986034593b7cfeb41";
 /// PLAN541_GUARD, byte for byte.
 const PLAN541_GUARD_SHA256: &str =
-    "53c21c2cb3a1f3ef4d76a1bd16d9d84ed1d95344d1827a388d8e13226bb799ed";
+    "c3e445c60f7c2b3f3e20fd840ca19b61af9829b235a0c400573ec3477265ac37";
 
 /// The workspace manifest, byte for byte.
 const CARGO_TOML_SHA256: &str = "09af48f7fa4528740a2e635ca54b762ff5a67f566008fc3d502de87741faf8a2";
 
 /// The workspace lock, byte for byte.
-const CARGO_LOCK_SHA256: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
+const CARGO_LOCK_SHA256: &str = "c2a723e325d46d937e36f46285d0cf7dc8f6490333c92a1709b19dedc7c9788e";
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -645,9 +645,8 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
         }
     }
 
-    // The raw pins now include Plan 676's sole local-only member;
-    // **no** dependency is added: its `[workspace.dependencies]` name set is
-    // unchanged. The bytes moved only for the advisory-driven version bumps
+    // The raw pins include the sole local-only member and existing dev edge.
+    // The `[workspace.dependencies]` name set is unchanged. Historical version bumps
     // (RUSTSEC-2026-0583/-0620/-0621/-0622; see
     // `plans/closure/workspace-foundation/555-status.md`).
     if sources.manifest_sha256 != CARGO_TOML_SHA256 {
@@ -658,8 +657,7 @@ fn rule_nothing_new_runs_and_nothing_is_advertised(sources: &Sources) -> Option<
     }
     if sources.lock_sha256 != CARGO_LOCK_SHA256 {
         return Some(
-            "Cargo.lock must match Plan 555's dependency posture plus Plan 676's offline member"
-                .to_owned(),
+            "Cargo.lock must match the approved offline member and fixture dev edge".to_owned(),
         );
     }
 

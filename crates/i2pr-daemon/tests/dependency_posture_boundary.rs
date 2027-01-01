@@ -435,8 +435,8 @@ fn the_probe_fires_when_the_std_feature_is_selected() {
     );
 }
 
-// Removing exactly the approved local member and lock stanza must
-// reconstruct the predecessor workspace and lockfile byte for byte.
+// Removing the two independently scoped graph changes must reconstruct
+// the predecessor workspace and lockfile byte for byte.
 const PLAN555_MANIFEST_SHA256: &str =
     "9117920e67e406588c46dead6c90df56ca2d0956593fe86fac3179bc93d2932d";
 const PLAN555_LOCK_SHA256: &str =
@@ -482,7 +482,7 @@ fn rule_plan676_local_member_only(
         || !lock.contains(&format!(
             "{PLAN676_LOCK_STANZA}[[package]]\nname = \"i2pr-interop\"\n"
         ))
-        || plan676_sha256(&lock.replacen(PLAN676_LOCK_STANZA, "", 1)) != PLAN555_LOCK_SHA256
+        || !rule_integrated_lock_posture(lock)
     {
         return Some("workspace lock differs beyond the approved Plan 676 package");
     }
@@ -587,5 +587,114 @@ fn plan676_posture_refuses_other_client_dependencies_or_activation() {
             rule_plan676_local_member_only(&sources.manifest, &sources.lock, &mutation),
             Some("the approved offline client's local-only manifest changed")
         );
+    }
+}
+
+// The test-only OS edge must be exactly reversible to the preceding graph.
+const PREVIOUS_LOCK: &str = "8c578475d037da8c5b01d27a9aa813225a83a592ec4c7af61363cd96df25df59";
+const PREVIOUS_APP_MANIFEST: &str =
+    "b67d979c0ba90fb5ad0d1dc962874d798dc5e57c63503afef5e160da1bb56266";
+const APP_DEV_EDGE: &str = "\n[target.'cfg(any(target_os = \"linux\", target_os = \"macos\"))'.dev-dependencies]\nlibc.workspace = true\n";
+const APP_LOCK_PREFIX: &str =
+    "[[package]]\nname = \"i2pr-app-proto\"\nversion = \"0.1.0\"\ndependencies = [\n";
+const APP_LOCK_EDGE: &str = " \"libc\",\n";
+
+fn posture_sha256(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+// Independent pins for both original qualification trees; both reductions must
+// also reconstruct the exact original lock.
+const CLIENT_ONLY_LOCK: &str = "abb9e3d625d668ed2be41b8c89ebb7222bf065b70ce8a7aa466d68182cb2b896";
+const APP_EDGE_ONLY_LOCK: &str = "4fb683fbfb68fc2b3076a81b52748c112368ba49e6563a2bd54e358d35d52834";
+
+fn rule_integrated_lock_posture(lock: &str) -> bool {
+    let with_edge = format!("{APP_LOCK_PREFIX}{APP_LOCK_EDGE}");
+    if lock.matches(&with_edge).count() != 1 || lock.matches(PLAN676_LOCK_STANZA).count() != 1 {
+        return false;
+    }
+    let without_edge = lock.replacen(&with_edge, APP_LOCK_PREFIX, 1);
+    let without_client = lock.replacen(PLAN676_LOCK_STANZA, "", 1);
+    let original_from_client = without_edge.replacen(PLAN676_LOCK_STANZA, "", 1);
+    let original_from_edge = without_client.replacen(&with_edge, APP_LOCK_PREFIX, 1);
+    posture_sha256(&without_edge) == CLIENT_ONLY_LOCK
+        && posture_sha256(&without_client) == APP_EDGE_ONLY_LOCK
+        && posture_sha256(&original_from_client) == PREVIOUS_LOCK
+        && plan676_sha256(&original_from_edge) == PLAN555_LOCK_SHA256
+        && original_from_client == original_from_edge
+}
+
+fn rule_only_app_dev_edge(lock: &str, app_manifest: &str) -> bool {
+    rule_integrated_lock_posture(lock)
+        && app_manifest.matches(APP_DEV_EDGE).count() == 1
+        && app_manifest.ends_with(APP_DEV_EDGE)
+        && posture_sha256(&app_manifest.replacen(APP_DEV_EDGE, "", 1)) == PREVIOUS_APP_MANIFEST
+}
+
+#[test]
+fn durable_fixture_dependency_is_only_the_existing_test_edge() {
+    let lock = source_of("Cargo.lock");
+    let app = source_of("crates/i2pr-app-proto/Cargo.toml");
+    assert!(rule_only_app_dev_edge(&lock, &app));
+}
+
+#[test]
+fn durable_fixture_dependency_rejects_unrelated_graph_changes() {
+    let lock = source_of("Cargo.lock");
+    let app = source_of("crates/i2pr-app-proto/Cargo.toml");
+    let with_edge = format!("{APP_LOCK_PREFIX}{APP_LOCK_EDGE}");
+    for mutated in [
+        lock.replacen(&with_edge, APP_LOCK_PREFIX, 1),
+        lock.replacen(&with_edge, &format!("{with_edge}{APP_LOCK_EDGE}"), 1),
+        lock.replacen(&with_edge, &format!("{APP_LOCK_PREFIX} \"tokio\",\n"), 1),
+        format!("{lock}\n[[package]]\nname = \"hidden-shim\"\nversion = \"1.0.0\"\n"),
+        lock.replace(
+            "name = \"sad-rsa\"\nversion = \"0.10.6\"",
+            "name = \"sad-rsa\"\nversion = \"0.10.5\"",
+        ),
+    ] {
+        assert_ne!(mutated, lock);
+        assert!(!rule_only_app_dev_edge(&mutated, &app));
+    }
+    for mutated in [
+        app.replace(APP_DEV_EDGE, ""),
+        app.replace(APP_DEV_EDGE, &format!("{APP_DEV_EDGE}{APP_DEV_EDGE}")),
+        app.replace("[dependencies]", "[dependencies]\nlibc.workspace = true"),
+        app.replace("target_os = \"macos\"", "target_os = \"windows\""),
+        app.replace("libc.workspace = true", "libc = \"0.2\""),
+    ] {
+        assert_ne!(mutated, app);
+        assert!(!rule_only_app_dev_edge(&lock, &mutated));
+    }
+}
+
+#[test]
+fn integrated_posture_refuses_a_missing_or_duplicated_other_approved_delta() {
+    let sources = Sources::from_tree();
+    let client = source_of("crates/i2pr-i2pcontrol-client/Cargo.toml");
+    let app = source_of("crates/i2pr-app-proto/Cargo.toml");
+    let with_edge = format!("{APP_LOCK_PREFIX}{APP_LOCK_EDGE}");
+    for mutation in [
+        sources.lock.replacen(&with_edge, APP_LOCK_PREFIX, 1),
+        sources
+            .lock
+            .replacen(&with_edge, &format!("{with_edge}{APP_LOCK_EDGE}"), 1),
+        sources.lock.replacen(PLAN676_LOCK_STANZA, "", 1),
+        sources.lock.replacen(
+            PLAN676_LOCK_STANZA,
+            &format!("{PLAN676_LOCK_STANZA}{PLAN676_LOCK_STANZA}"),
+            1,
+        ),
+    ] {
+        assert_ne!(mutation, sources.lock);
+        assert_eq!(
+            rule_plan676_local_member_only(&sources.manifest, &mutation, &client),
+            Some("workspace lock differs beyond the approved Plan 676 package")
+        );
+        assert!(!rule_only_app_dev_edge(&mutation, &app));
     }
 }

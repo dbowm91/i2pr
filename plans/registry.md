@@ -72,6 +72,10 @@ Active: [PeerTest carrier receive freshness](implementation/network-participatio
 
 Active: [standalone control client endpoint and API 1 state](implementation/i2pcontrol-proposal-170/676-standalone-control-client-offline.md). Scope: bounded offline endpoint intent, read-only JSON-RPC/auth state and synthetic tests; no transport, frontend, router changes or support claim.
 
+## Plan 677: offline DurableStore persistence fixture
+
+Active: [offline DurableStore persistence worker fixture](implementation/managed-native-app-runtime/677-durable-store-persistence-fixture.md). Scope: test-only Linux/macOS bounded worker and synthetic atomic snapshot/restart/uncertainty qualification; no live grant, app service, SDK, production storage, encryption or sandbox changes.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
