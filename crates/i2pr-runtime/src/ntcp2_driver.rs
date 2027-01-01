@@ -45,6 +45,13 @@ impl HandshakeClock {
             Self::Fixed(value) => value,
         }
     }
+
+    fn wire_now(self) -> u64 {
+        match self {
+            Self::System => crate::wire_time::now_nearest_second(),
+            Self::Fixed(value) => value,
+        }
+    }
 }
 
 /// A bounded padding selection for handshake messages.
@@ -776,7 +783,7 @@ where
                 HandshakeAction::RequestTimestamp { .. } => {
                     next_state = Some(
                         state
-                            .transition(HandshakeInput::Timestamp(config.clock.now()))
+                            .transition(HandshakeInput::Timestamp(config.clock.wire_now()))
                             .map_err(HandshakeDriverError::Protocol),
                     );
                     break;
@@ -1094,6 +1101,7 @@ mod tests {
     #[test]
     fn fixed_clock_is_deterministic() {
         assert_eq!(HandshakeClock::Fixed(99).now(), 99);
+        assert_eq!(HandshakeClock::Fixed(99).wire_now(), 99);
     }
 
     #[tokio::test(start_paused = true)]
