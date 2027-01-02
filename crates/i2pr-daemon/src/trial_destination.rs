@@ -427,14 +427,19 @@ impl TrialDestinationRunner {
         })
     }
 
-    pub(crate) async fn advance_tick(&mut self, handle: &Ssu2DaemonHandle) {
+    pub(crate) async fn advance_tick(
+        &mut self,
+        handle: &Ssu2DaemonHandle,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         let now_ms = wall_ms();
-        self.advance_gateway_probe(handle.delivery());
+        self.advance_gateway_probe_for_lifecycle(handle.delivery(), lifecycle);
         let expired = {
             let mut coord = self.destination_coordinator.lock().await;
             coord.advance_time(now_ms);
             if let Some(lookup_id) = self.probe_lookup_id
                 && !self.probe_lookup_completed
+                && lifecycle.admission_open()
                 && coord.lookup_deadline_reached(lookup_id)
                 && coord.defer_lookup_deadline(lookup_id)
             {
@@ -455,21 +460,23 @@ impl TrialDestinationRunner {
         for outcome in self.build_coordinator.expire_pending() {
             self.apply_build_outcome(outcome);
         }
-        if matches!(self.phase, TrialPhase::Failed | TrialPhase::Completed) {
+        if !lifecycle.admission_open()
+            || matches!(self.phase, TrialPhase::Failed | TrialPhase::Completed)
+        {
             return;
         }
         match self.phase {
-            TrialPhase::WaitingForNetwork => self.try_begin_builds(handle).await,
+            TrialPhase::WaitingForNetwork => self.try_begin_builds(handle, lifecycle).await,
             TrialPhase::BuildingTunnels => {
                 if !self.outbound_build_submitted || !self.inbound_build_submitted {
-                    self.try_begin_builds(handle).await;
+                    self.try_begin_builds(handle, lifecycle).await;
                 }
             }
-            TrialPhase::Publishing => self.try_publish(handle, now_ms).await,
+            TrialPhase::Publishing => self.try_publish(handle, now_ms, lifecycle).await,
             TrialPhase::LookingUp { lookup_id }
                 if lookup_id == u64::MAX || expired.contains(&lookup_id) =>
             {
-                self.retry_distinct_lookup(handle, now_ms).await;
+                self.retry_distinct_lookup(handle, now_ms, lifecycle).await;
             }
             TrialPhase::LookingUp { .. } | TrialPhase::Completed | TrialPhase::Failed => {}
         }
@@ -594,7 +601,11 @@ impl TrialDestinationRunner {
         wire
     }
 
-    async fn try_begin_builds(&mut self, handle: &Ssu2DaemonHandle) {
+    async fn try_begin_builds(
+        &mut self,
+        handle: &Ssu2DaemonHandle,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         let now_ms = wall_ms();
         if now_ms < self.build_retry_after_ms {
             return;
@@ -655,6 +666,9 @@ impl TrialDestinationRunner {
                     now_ms,
                 )
             };
+            if !lifecycle.admission_open() {
+                return;
+            }
             match decision {
                 BuildPeerDecision::Submit(peer) => {
                     self.dial_wait = None;
@@ -708,6 +722,9 @@ impl TrialDestinationRunner {
         // link. A missing link queues one dial and waits; it never lets
         // the build fall through to the SSU2 service.
         let build_peer_id = PeerId::from_hash(Hash::from_bytes(*build_peer.as_bytes()));
+        if !lifecycle.admission_open() {
+            return;
+        }
         if delivery.ntcp2_peer_link(build_peer_id).is_none() {
             let requested = delivery.request_outbound_dial(build_peer_id);
             if self.ntcp2_link_wait != Some(build_peer) {
@@ -739,7 +756,7 @@ impl TrialDestinationRunner {
         let bridge = ShortBuildI2npBridge::new();
         let cancellation = self.cancellation.clone();
         let mut rejected = false;
-        if !self.outbound_build_submitted {
+        if lifecycle.admission_open() && !self.outbound_build_submitted {
             let wire = self.wire_ids(BuildDirection::Outbound);
             match submit_trial_build(
                 &mut self.build_coordinator,
@@ -760,7 +777,7 @@ impl TrialDestinationRunner {
                 }
             }
         }
-        if !self.inbound_build_submitted {
+        if lifecycle.admission_open() && !self.inbound_build_submitted {
             let wire = self.wire_ids(BuildDirection::Inbound);
             match submit_trial_build(
                 &mut self.build_coordinator,
@@ -796,7 +813,12 @@ impl TrialDestinationRunner {
         }
     }
 
-    async fn try_publish(&mut self, handle: &Ssu2DaemonHandle, now_ms: u64) {
+    async fn try_publish(
+        &mut self,
+        handle: &Ssu2DaemonHandle,
+        now_ms: u64,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         if now_ms < self.build_retry_after_ms {
             return;
         }
@@ -854,6 +876,9 @@ impl TrialDestinationRunner {
         };
         let publication_id = {
             let mut coord = self.destination_coordinator.lock().await;
+            if !lifecycle.admission_open() {
+                return;
+            }
             match coord.begin_ls2_publication(store_message, store_ff) {
                 Ok(id) => id,
                 Err(error) => {
@@ -904,8 +929,10 @@ impl TrialDestinationRunner {
         };
         let delivery = handle.delivery().clone();
         let cancellation = self.cancellation.clone();
-        let Some(first_transport) =
-            deliver_dispatch_with_ticket(&delivery, &dispatch, &cancellation)
+        let Some(first_transport) = lifecycle
+            .admission_open()
+            .then(|| deliver_dispatch_with_ticket(&delivery, &dispatch, &cancellation))
+            .flatten()
         else {
             let mut coord = self.destination_coordinator.lock().await;
             let _ = coord.cancel_ls2_publication(publication_id);
@@ -918,7 +945,7 @@ impl TrialDestinationRunner {
             coord.observe_leaseset_store_via_tunnel(first_transport.as_str(), &proof);
         }
         let lookup = self
-            .begin_distinct_lookup(handle, local_receive, &outbound_role, now_ms)
+            .begin_distinct_lookup(handle, local_receive, &outbound_role, now_ms, lifecycle)
             .await;
         self.outbound_role = Some(outbound_role);
         if let Err(error) = lookup {
@@ -943,7 +970,12 @@ impl TrialDestinationRunner {
         }
     }
 
-    async fn retry_distinct_lookup(&mut self, handle: &Ssu2DaemonHandle, now_ms: u64) {
+    async fn retry_distinct_lookup(
+        &mut self,
+        handle: &Ssu2DaemonHandle,
+        now_ms: u64,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         if now_ms < self.build_retry_after_ms {
             return;
         }
@@ -955,7 +987,7 @@ impl TrialDestinationRunner {
         };
         self.rotate_fetch_floodfill().await;
         let lookup = self
-            .begin_distinct_lookup(handle, local_receive, &outbound_role, now_ms)
+            .begin_distinct_lookup(handle, local_receive, &outbound_role, now_ms, lifecycle)
             .await;
         self.outbound_role = Some(outbound_role);
         if lookup.is_ok()
@@ -986,6 +1018,7 @@ impl TrialDestinationRunner {
         local_receive: TunnelId,
         outbound_role: &OutboundGatewayRole,
         now_ms: u64,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
     ) -> Result<(), DestinationTunnelError> {
         let Some(fetch_ff) = self.fetch_floodfill else {
             return Err(DestinationTunnelError::NoEligibleCandidates);
@@ -1001,6 +1034,9 @@ impl TrialDestinationRunner {
                 .map_err(|_| DestinationTunnelError::InvalidReplyPath)?;
         let (lookup_id, action) = {
             let mut coord = self.destination_coordinator.lock().await;
+            if !lifecycle.admission_open() {
+                return Err(DestinationTunnelError::Cancelled);
+            }
             let (lookup_id, action) = coord.begin_lease_lookup(
                 self.destination_hash,
                 &router_hash_from_destination(self.destination_hash),
@@ -1031,6 +1067,11 @@ impl TrialDestinationRunner {
         };
         let delivery = handle.delivery().clone();
         let cancellation = self.cancellation.clone();
+        if !lifecycle.admission_open() {
+            let mut coord = self.destination_coordinator.lock().await;
+            let _ = coord.cancel_lookup(lookup_id);
+            return Err(DestinationTunnelError::Cancelled);
+        }
         if deliver_dispatch_with_ticket(&delivery, &dispatch, &cancellation).is_none() {
             return Err(DestinationTunnelError::Outbound(
                 "lookup delivery rejected".to_owned(),
@@ -1661,6 +1702,18 @@ impl TrialDestinationRunner {
     /// link wait, one delivery with a typed outcome, a bounded set of reply
     /// waits with a 180-second deadline, and one echo attempt. No step
     /// retries after its deadline.
+    fn advance_gateway_probe_for_lifecycle(
+        &mut self,
+        delivery: &RouterDeliveryService,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
+        if lifecycle.admission_open() {
+            self.advance_gateway_probe(delivery);
+        } else {
+            self.finalize_gateway_probe_on_shutdown();
+        }
+    }
+
     fn advance_gateway_probe(&mut self, delivery: &RouterDeliveryService) {
         if self.cancellation.is_cancelled() {
             self.finalize_gateway_probe_on_shutdown();
@@ -4703,16 +4756,16 @@ mod tests {
             gateway_sample(second_gateway),
         ];
         runner.enqueue_gateway_probe_samples(&mut samples);
-        runner.advance_gateway_probe(&delivery);
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        runner.advance_gateway_probe_for_lifecycle(&delivery, &lifecycle);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.probe_attempts, 1);
         assert_eq!(snapshot.probe.gateway_dial_requested, 1);
         assert_eq!(snapshot.probe.terminal_total(), 0);
         assert_eq!(runner.gateway_probe_queue.len(), 1);
-        runner
-            .cancellation
-            .cancel(i2pr_runtime::CancellationReason::OperatorRequest);
-        runner.advance_gateway_probe(&delivery);
+        lifecycle.request_graceful();
+        assert!(!runner.cancellation.is_cancelled());
+        runner.advance_gateway_probe_for_lifecycle(&delivery, &lifecycle);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.probe_attempts, 1);
         assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
@@ -4727,7 +4780,7 @@ mod tests {
             classify_gateway_boundary(&snapshot),
             GatewayBoundaryOutcome::Unresolved
         );
-        runner.advance_gateway_probe(&delivery);
+        runner.advance_gateway_probe_for_lifecycle(&delivery, &lifecycle);
         let snapshot = runner.gateway_boundary.snapshot();
         assert_eq!(snapshot.probe.gateway_probe_unresolved, 1);
         assert_eq!(

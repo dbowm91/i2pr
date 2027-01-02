@@ -1010,7 +1010,7 @@ pub(crate) async fn run_ssu2_central_pump(
                         }
                     }
                 }
-                if let Err(error) = owner.advance_groups().await {
+                if let Err(error) = owner.advance_groups(&group_lifecycle).await {
                     tracing::warn!(
                         reason = %error,
                         transition = "destination_group_pool_advancement_failed",

@@ -1005,6 +1005,45 @@ mod normal_daemon_owner_tests {
                 .deferred_destination_ids
                 .contains(&destination_id)
         );
+
+        let manager = Arc::clone(&product.manager);
+        let cancellation = CancellationToken::new();
+        let waiter_manager = Arc::clone(&manager);
+        let queued = tokio::spawn(async move {
+            waiter_manager
+                .ensure_destination_active("delay-open-client", &cancellation, 5_000)
+                .await
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(product.inner.deferred_activation_requests.len(), 1);
+        let sam_identity = Arc::new(
+            i2pr_client::DestinationIdentity::generate(&mut rng).expect("controlled SAM identity"),
+        );
+        let sam_id = manager
+            .register_router_network_sam_destination(sam_identity)
+            .expect("provisional SAM registration");
+        assert!(manager.request_router_network_sam_retirement(sam_id));
+        assert_eq!(product.inner.deferred_activation_requests.len(), 2);
+
+        product.inner.lifecycle.request_graceful();
+        product
+            .advance_destination_pools_at(wall_ms())
+            .await
+            .unwrap();
+        assert!(matches!(
+            queued.await.expect("queued activation receipt"),
+            Err(crate::service_tunnels::ServiceTunnelError::InvalidConfig(reason))
+                if reason == RouterNetworkSamProvisioningFailure::ActivationCancelled.label()
+        ));
+        assert!(product.inner.destination_ids.is_empty());
+        assert!(manager.router_network_sam_runtime(sam_id).is_some());
+        product
+            .advance_destination_pools_at(wall_ms())
+            .await
+            .unwrap();
+        assert!(manager.router_network_sam_runtime(sam_id).is_none());
+        assert!(product.inner.deferred_activation_requests.is_empty());
+
         product
             .shutdown()
             .await
@@ -3646,6 +3685,14 @@ impl ServiceProduct {
         if request.completion.is_closed() {
             return;
         }
+        if !self.inner.lifecycle.admission_open() {
+            // The provisional registration still belongs to the SAM caller,
+            // which rolls it back on this typed refusal.
+            let _ = request.completion.send(Err(
+                RouterNetworkSamProvisioningFailure::ActivationCancelled,
+            ));
+            return;
+        }
         if !self
             .inner
             .deferred_destination_ids
@@ -4461,6 +4508,9 @@ impl ServiceProduct {
     /// When the operator has not enabled the `[exploratory]` posture the
     /// product owns no driver at all and this step is inert.
     fn drive_exploratory_builds(&mut self, now_ms: u64) {
+        if !self.inner.lifecycle.admission_open() {
+            return;
+        }
         // The default posture owns no driver at all, so the tick's
         // exploratory step costs nothing when the operator has not opted in.
         let Some(driver) = self.inner.exploratory_driver.as_ref() else {
@@ -4600,6 +4650,10 @@ impl ServiceProduct {
             .map(|peer| i2pr_netdb::RouterHash::from_hash(peer.hash()))
             .collect();
         spine.set_direct_live_sessions(&live_sessions);
+        if !self.inner.lifecycle.admission_open() {
+            let _ = spine.take_dispatch();
+            return;
+        }
         let Some(dispatch) = spine.take_dispatch() else {
             return;
         };
@@ -5028,6 +5082,9 @@ impl ServiceProduct {
                     | crate::service_lifecycle::RetirementState::HardCapReached
                     | crate::service_lifecycle::RetirementState::HardStopped
             ) {
+                if retirement == crate::service_lifecycle::RetirementState::Drained {
+                    self.process_deferred_activation_request().await;
+                }
                 return Ok(());
             }
         }
@@ -5262,9 +5319,11 @@ impl ServiceProduct {
                     // tunnels are still replaced while its lease refresh
                     // is failing. The publication of the refreshed lease
                     // set follows the next successful refresh.
-                    if let Err(replenish_error) = self
-                        .replenish_group_destination(destination_id, now_seconds)
-                        .await
+                    if !retiring
+                        && self.inner.lifecycle.admission_open()
+                        && let Err(replenish_error) = self
+                            .replenish_group_destination(destination_id, now_seconds)
+                            .await
                     {
                         tracing::warn!(
                             reason = %replenish_error,

@@ -219,6 +219,11 @@ impl ServiceLifecycleController {
         (count != usize::MAX).then_some(count)
     }
 
+    /// Whether the shared admission cutoff has not been requested.
+    pub(crate) fn admission_open(&self) -> bool {
+        self.admit_new_sessions.load(Ordering::Acquire)
+    }
+
     /// Shared flag the dialing tasks read. Graceful and hard shutdown clear it
     /// so a new session is not opened while existing ones are closing.
     pub(crate) fn admit_new_sessions_flag(&self) -> Arc<AtomicBool> {
