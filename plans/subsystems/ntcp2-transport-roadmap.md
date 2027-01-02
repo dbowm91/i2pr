@@ -199,6 +199,7 @@ conflict); `state` is the codegg-registry projection. Filenames keep global i2pr
 | 641 | active | in-progress-controlled-dual-ntcp2-hybrid-router-info | `plans/implementation/ntcp2-transport/641-controlled-dual-ntcp2-hybrid-router-info.md` | — |
 | 645 | active | in-progress-exclusive-controlled-ntcp2-lookup-ownership | `plans/implementation/ntcp2-transport/645-controlled-ntcp2-lookup-owner.md` | — |
 | 679 | active | in-progress-static-only-ntcp2-canonical-ri-install | `plans/implementation/ntcp2-transport/679-static-only-ntcp2-canonical-ri-install.md` | — |
+| 681 | active | in-progress-committed-router-info-redate | `plans/implementation/ntcp2-transport/681-committed-router-info-redate.md` | — |
 
 ### Plans 459–461: actual daemon NTCP2 product dispatch first (updated 2026-10-12)
 

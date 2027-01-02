@@ -146,3 +146,38 @@ storage must remain outside that directory, with separately reviewed
 confidentiality, key management, atomic database transactions, lifecycle
 integration, independent SAM/control pump and actual signed Secured-app
 qualification before any privilege is granted.
+
+## Host-only descriptor read prerequisite
+
+The Unix host policy crate `i2pr-app-state::durable_read` exposes a
+blocking, bounded read lease over an already opened immutable regular file.
+It accepts no locator or guest protocol message. The trusted caller must
+supply the descriptor and expected encoded-object length and digest from
+a separately resolved typed catalog, and the current nonserializable
+publisher/AppId, instance, policy-generation/owner-epoch, record identity
+and revision binding on every read. This binding is bookkeeping, not a
+live grant or authentication decision. Candidate grants cannot authorize
+a descriptor. The actual AppHost and manager grant lists and negotiation
+ceilings are unchanged.
+
+The primitive verifies up to 25 MiB once with a 2 KiB hash buffer and uses
+positioned reads from that same descriptor. Each contiguous chunk is at
+most 2 KiB. Exact private file mode, link count, size and descriptor
+metadata are checked; the final delivered stream digest is checked at
+EOF. The receiver may not regard partial bytes as an authenticated
+complete object. Wrong revision or scope, cancellation, invalid offset,
+corruption or expiry closes the descriptor. The absolute 30-second maximum
+lifetime is cooperative around synchronous filesystem calls, not a hard
+I/O timeout. The owner must reap idle leases and close on revocation or
+record removal before GC.
+
+This is compiled host library code, not an activated DurableStore service.
+It never opens paths or creates storage, and does not implement
+encryption/decryption, OS containment, a persistent index, aggregate
+worker admission, key custody or traffic. The owner must still verify
+private host path and immutable object ownership before transferring a
+descriptor, use an encrypted authenticated storage design, and enforce
+per-account/scope/global quotas and bounded scheduling. Descriptor
+metadata is not a defense against an adversarial filesystem or same-UID
+host process. Windows durable semantics and the signed managed-guest
+service remain unimplemented; no sandbox or granted capability changes.

@@ -400,8 +400,15 @@ impl HttpsTransport {
     }
 }
 impl Transport for HttpsTransport {
-    fn exchange<'a>(&'a mut self, request: &'a WireRequest) -> Exchange<'a> {
+    fn exchange<'a>(
+        &'a mut self,
+        endpoint: &'a EndpointIntent,
+        request: &'a WireRequest,
+    ) -> Exchange<'a> {
         Box::pin(async move {
+            if *endpoint != self.endpoint {
+                return Err(TransportError);
+            }
             self.exchange_once(request)
                 .await
                 .map_err(|_| TransportError)

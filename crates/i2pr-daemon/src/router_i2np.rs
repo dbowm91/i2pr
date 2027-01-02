@@ -2891,9 +2891,9 @@ pub(crate) fn reinstall_operator_session_router_info_after_declared_host_suppres
 /// record the router hands out in `SessionConfirmed` carries the fresh date
 /// too.
 ///
-/// When the record cannot be re-dated, the installed record is returned
-/// unchanged: the publication's staleness rule then refuses it and counts
-/// the refusal, so the fault is visible rather than silent.
+/// A refused signing or installation produces no publication candidate.
+/// The previous installed record is not returned as a substitute, and the
+/// caller must not expose bytes that the runtime did not admit.
 pub fn refresh_local_router_info_record(
     bundle: &RouterIdentityBundle,
     handle: &Ssu2PublicationHandle,
@@ -2925,17 +2925,20 @@ pub fn refresh_local_router_info_record(
                     .service()
                     .install_local_router_info(fresh.clone(), now_ms),
             };
-            if let Err(error) = outcome {
-                tracing::warn!(
-                    reason = ?error,
-                    "the re-dated RouterInfo was not installed"
-                );
+            match outcome {
+                Ok(()) => Some(fresh),
+                Err(error) => {
+                    tracing::warn!(
+                        reason = ?error,
+                        "the re-dated RouterInfo was not installed"
+                    );
+                    None
+                }
             }
-            Some(fresh)
         }
         Err(error) => {
             tracing::warn!(reason = %error, "the local RouterInfo could not be re-dated");
-            Some(installed)
+            None
         }
     }
 }
@@ -5814,6 +5817,23 @@ mod tests {
         assert_eq!(
             install(candidate_bytes.clone(), owner_hash, &own_static, generation),
             invalid
+        );
+        assert_eq!(service.local_router_info_generation(), generation + 1);
+
+        assert_eq!(
+            refresh_local_router_info_record(
+                &bundle_a,
+                &ssu_handle.publication_handle(),
+                now_ms + 1_000,
+                None,
+                i2pr_runtime::Ntcp2DialScope::Loopback,
+            ),
+            None,
+            "no endpoint-based redate authority may expose an uninstalled static-only candidate",
+        );
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(candidate_bytes.clone())
         );
         assert_eq!(service.local_router_info_generation(), generation + 1);
 
