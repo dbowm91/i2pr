@@ -84,6 +84,10 @@ Active: [existing-daemon SSU2 product bind authority](implementation/service-tun
 
 Active: [static-only NTCP2 canonical RouterInfo install](implementation/ntcp2-transport/679-static-only-ntcp2-canonical-ri-install.md). Scope: unactivated explicit key-and-generation-pinned installation authority and actual controlled local dual-transport I2NP proof; no daemon caller, config, listener, default, publication, advertisement, support or live qualification change.
 
+## Plan 681: committed RouterInfo re-date
+
+Active: [return only admitted RouterInfo re-dates](implementation/ntcp2-transport/681-committed-router-info-redate.md). Scope: fail-closed signing/installation refusal with actual existing controlled fixtures, no new profile, daemon activation, address publication, support or live qualification.
+
 ## Status vocabulary projection
 
 | i2pr token shape | Codegg state | Meaning |
