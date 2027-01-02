@@ -87,6 +87,10 @@ impl RouterField {
 #[derive(Clone, Eq, PartialEq)]
 pub struct TunnelName(String);
 impl TunnelName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub fn parse(name: &str) -> Result<Self, ClientError> {
         if name.is_empty()
             || name.len() > MAX_TUNNEL_NAME_LEN

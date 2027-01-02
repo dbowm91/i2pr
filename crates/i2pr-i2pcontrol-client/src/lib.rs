@@ -4,10 +4,16 @@
 
 mod endpoint;
 mod overview;
+mod read;
+mod tunnels;
 mod wire;
 
 pub use endpoint::{EndpointIntent, SecurityIntent};
 pub use overview::{OverviewField, OverviewRead, OverviewResult, OverviewStep, OverviewValue};
+pub use tunnels::{
+    TunnelDetail, TunnelDetailRead, TunnelDetailResult, TunnelDetailStep, TunnelInventoryRead,
+    TunnelInventoryResult, TunnelInventoryStep, TunnelSide, TunnelSummary,
+};
 pub use wire::{
     Client, ClientError, Next, ReadIntent, ReadReply, RouterField, TunnelName, WireRequest,
 };
