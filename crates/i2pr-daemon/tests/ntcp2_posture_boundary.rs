@@ -542,9 +542,23 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
     let Some(install) = item_body(&ssu2_runtime, "fn install_local_router_info_inner(") else {
         return Some("the local RouterInfo install gate is absent".to_owned());
     };
-    if !install.contains("None => ntcp2_addresses.is_empty(),") {
+    if !install.contains("LocalNtcp2Install::Absent => ntcp2_addresses.is_empty(),") {
         return Some(
             "the plain install form must refuse a record that names an NTCP2 address".to_owned(),
+        );
+    }
+    if [
+        &sources.composition,
+        &sources.router_i2np,
+        &sources.self_publication,
+        &sources.router_publication,
+        &sources.floodfill,
+    ]
+    .iter()
+    .any(|source| code_view(source).contains("install_unpublished_ntcp2_router_info"))
+    {
+        return Some(
+            "the unactivated static-only install authority must have no daemon owner".to_owned(),
         );
     }
     // The controlled dual-transport record is a local publication: it enters
@@ -783,13 +797,44 @@ fn the_probe_fires_when_the_owner_drops_the_authority_gate() {
 #[test]
 fn the_probe_fires_when_the_plain_install_admits_an_ntcp2_address() {
     let mut sources = Sources::from_tree();
-    sources.ssu2_runtime = sources
-        .ssu2_runtime
-        .replace("None => ntcp2_addresses.is_empty(),", "None => true,");
+    sources.ssu2_runtime = sources.ssu2_runtime.replace(
+        "LocalNtcp2Install::Absent => ntcp2_addresses.is_empty(),",
+        "LocalNtcp2Install::Absent => true,",
+    );
     assert!(
         rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some(),
         "a plain install that admits an NTCP2 address must be reported"
     );
+}
+
+#[test]
+fn the_probe_fires_when_the_unactivated_owner_gains_a_daemon_caller() {
+    let mut sources = Sources::from_tree();
+    sources.composition.push_str(
+        "\nfn accidental_activation() { owner.install_unpublished_ntcp2_router_info(); }\n",
+    );
+    assert!(rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some());
+}
+
+#[test]
+fn no_daemon_source_activates_static_only_install_authority() {
+    fn scan(path: &Path) {
+        for file in fs::read_dir(path).expect("daemon source directory") {
+            let file = file.expect("source entry");
+            let path = file.path();
+            if file.file_type().expect("source file type").is_dir() {
+                scan(&path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let source = fs::read_to_string(&path).expect("source file");
+                assert!(
+                    !code_view(&source).contains("install_unpublished_ntcp2_router_info"),
+                    "unactivated authority unexpectedly used in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+    scan(&workspace_root().join("crates/i2pr-daemon/src"));
 }
 
 #[test]
