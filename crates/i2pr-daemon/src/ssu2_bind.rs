@@ -457,6 +457,19 @@ mod tests {
                     b.handle.service().session_handshake_version(inbound),
                     Some(version)
                 );
+                for snapshot in [a.handle.service().snapshot(), b.handle.service().snapshot()] {
+                    assert_eq!(snapshot.sessions_established, 1);
+                    assert_eq!(snapshot.sessions_established_classical, 0);
+                    assert_eq!(
+                        snapshot.sessions_established_mlkem512,
+                        u64::from(version == 3)
+                    );
+                    assert_eq!(
+                        snapshot.sessions_established_mlkem768,
+                        u64::from(version == 4)
+                    );
+                    assert_eq!(snapshot.sessions_established_unknown, 0);
+                }
                 assert_eq!(
                     b.handle
                         .service()
