@@ -3240,6 +3240,15 @@ impl Ssu2RuntimeService {
         })
     }
 
+    /// Counts authenticated sessions for retirement; unavailable state is not empty.
+    pub fn active_session_count(&self) -> Option<usize> {
+        self.shared
+            .state
+            .lock()
+            .ok()
+            .map(|state| state.active.len())
+    }
+
     /// Returns privacy-safe aggregate counters plus table gauges.
     pub fn snapshot(&self) -> Ssu2Snapshot {
         let counters = &self.shared.counters;
@@ -12021,6 +12030,13 @@ mod tests {
         .expect("service");
         assert!(service.active_peer_hashes().is_empty());
         assert_eq!(service.snapshot().active_sessions, 0);
+        assert_eq!(service.active_session_count(), Some(0));
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = service.shared.state.lock().unwrap();
+            panic!("synthetic SSU2 state poison");
+        }));
+        assert!(poisoned.is_err());
+        assert_eq!(service.active_session_count(), None);
     }
 
     #[test]
@@ -12576,6 +12592,61 @@ mod tests {
         fixture.service.shutdown();
         let report = fixture.scope.shutdown().await;
         assert!(report.joined() >= 1, "loop task joined");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn unanswered_keepalive_does_not_block_runtime_timers() {
+        let mut config = Ssu2RuntimeConfig::default();
+        config.deadlines.keepalive = Some(Duration::from_secs(1));
+        let a = start_path_fixture_with_config(config, make_path_keys()).await;
+        let b = start_path_fixture(make_path_keys()).await;
+        path_dial(&a, &b.keys, b.addr()).await;
+        wait_for_snapshot(&b.service, |s| s.active_sessions == 1, "b active").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        b.service.set_test_faults(Some(Ssu2TestFaults {
+            drop_transmit: (0..64).collect(),
+            ..Default::default()
+        }));
+        let started = tokio::time::Instant::now();
+        loop {
+            let sent = a
+                .service
+                .shared
+                .state
+                .lock()
+                .unwrap()
+                .active
+                .values()
+                .any(|r| r.session.counters().keepalives_sent > 0);
+            if sent {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "first keepalive"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let first = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let elapsed = first.elapsed();
+        let active = a.service.active_session_count();
+        let drops = b.service.snapshot().fault_drops;
+        shutdown_path_fixture(a).await;
+        shutdown_path_fixture(b).await;
+        assert!(
+            drops > 0,
+            "peer emitted a reply that the fault policy dropped"
+        );
+        assert!(
+            elapsed < Duration::from_millis(2000),
+            "reactor timer delayed: {elapsed:?}"
+        );
+        assert_eq!(
+            active,
+            Some(1),
+            "first keepalive timeout remains three intervals"
+        );
     }
 
     #[tokio::test]
