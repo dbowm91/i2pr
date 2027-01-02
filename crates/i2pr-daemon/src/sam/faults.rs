@@ -48,6 +48,7 @@
 
 #![forbid(unsafe_code)]
 
+use i2pr_client::DestinationId;
 use i2pr_client::streaming::transport::TransportSendRequest;
 
 /// Packet class used to scope fault actions. Derived by decoding the
@@ -154,7 +155,7 @@ pub struct SamDeliveryFaultProfile {
     /// through untouched. Lets lifecycle tests observe wire control
     /// flow without altering it.
     control_observe: bool,
-    held: Option<TransportSendRequest>,
+    held: Option<(DestinationId, TransportSendRequest)>,
     counters: SamDeliveryFaultCounters,
 }
 
@@ -263,33 +264,11 @@ impl SamDeliveryFaultProfile {
     /// are replaced by a deterministically mutated copy.
     pub fn apply_to_sweep(
         &mut self,
-        mut requests: Vec<TransportSendRequest>,
+        owner: DestinationId,
+        requests: Vec<TransportSendRequest>,
     ) -> Vec<TransportSendRequest> {
         if self.is_inert() {
             return requests;
-        }
-        // Clean reorder: when armed with nothing held and the sweep
-        // carries at least two DATA packets, swap the first two in
-        // place so the receiver observes a genuine wire reorder
-        // inside one sweep.
-        if self.reorder_one && self.held.is_none() {
-            let mut first: Option<usize> = None;
-            let mut second: Option<usize> = None;
-            for (index, request) in requests.iter().enumerate() {
-                if classify_delivery_request(request) == FaultPacketClass::Data {
-                    if first.is_none() {
-                        first = Some(index);
-                    } else {
-                        second = Some(index);
-                        break;
-                    }
-                }
-            }
-            if let (Some(first), Some(second)) = (first, second) {
-                requests.swap(first, second);
-                self.reorder_one = false;
-                self.counters.reordered = self.counters.reordered.saturating_add(1);
-            }
         }
         let mut out: Vec<TransportSendRequest> = Vec::with_capacity(requests.len() + 1);
         for request in requests {
@@ -300,6 +279,12 @@ impl SamDeliveryFaultProfile {
                     out.push(request);
                 }
                 FaultPacketClass::CloseReset => {
+                    if self.held.as_ref().is_some_and(|(held_owner, held)| {
+                        *held_owner == owner && same_stream(held, &request)
+                    }) {
+                        self.held = None;
+                        self.reorder_one = false;
+                    }
                     self.counters.close_reset_passthrough =
                         self.counters.close_reset_passthrough.saturating_add(1);
                     out.push(request);
@@ -329,23 +314,27 @@ impl SamDeliveryFaultProfile {
                         self.counters.dropped_data = self.counters.dropped_data.saturating_add(1);
                         continue;
                     }
-                    // Reorder release: a previously held packet goes
-                    // out after this newer packet.
-                    if let Some(held) = self.held.take() {
+                    // Only a later packet from the same destination and stream can
+                    // release the held request through this owner's delivery sweep.
+                    if self.held.as_ref().is_some_and(|(held_owner, held)| {
+                        *held_owner == owner
+                            && same_stream(held, &request)
+                            && request.sequence >= held.sequence
+                    }) {
+                        let (_, held) = self.held.take().expect("matching held request");
                         self.reorder_one = false;
-                        self.counters.reordered = self.counters.reordered.saturating_add(1);
-                        out.push(request);
-                        out.push(held);
+                        if request.sequence > held.sequence {
+                            self.counters.reordered = self.counters.reordered.saturating_add(1);
+                            out.push(request);
+                            out.push(held);
+                        } else {
+                            // A retransmission with no successor still makes progress.
+                            out.push(request);
+                        }
                         continue;
                     }
-                    // Reorder arm with at least this packet in hand:
-                    // hold this first DATA packet back for the next
-                    // sweep. The sender's retransmit tracking keeps
-                    // the packet alive, so a missing successor still
-                    // converges through retransmission rather than
-                    // wedging the stream.
-                    if self.reorder_one {
-                        self.held = Some(request);
+                    if self.reorder_one && self.held.is_none() {
+                        self.held = Some((owner, request));
                         continue;
                     }
                     if self.corrupt_skip > 0 {
@@ -374,6 +363,14 @@ impl SamDeliveryFaultProfile {
     }
 }
 
+fn same_stream(a: &TransportSendRequest, b: &TransportSendRequest) -> bool {
+    a.destination_hash == b.destination_hash
+        && a.source_port == b.source_port
+        && a.destination_port == b.destination_port
+        && a.send_stream_id == b.send_stream_id
+        && a.receive_stream_id == b.receive_stream_id
+}
+
 /// Returns a copy of `request` with one application-payload byte
 /// deterministically flipped. The flip lands inside the gzip body of
 /// the protocol-6 envelope, so the peer's CRC verification rejects
@@ -390,6 +387,10 @@ fn corrupt_request_payload(request: &TransportSendRequest) -> TransportSendReque
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn owner(value: u8) -> DestinationId {
+        DestinationId::from_hash(i2pr_proto::Hash::from_bytes([value; 32]))
+    }
 
     fn data_request(payload: Vec<u8>) -> TransportSendRequest {
         TransportSendRequest {
@@ -418,7 +419,7 @@ mod tests {
             data_request(classified_envelope()),
             data_request(classified_envelope()),
         ];
-        let out = profile.apply_to_sweep(requests);
+        let out = profile.apply_to_sweep(owner(1), requests);
         assert_eq!(out.len(), 2);
         assert!(profile.is_inert());
         assert_eq!(profile.counters(), SamDeliveryFaultCounters::default());
@@ -430,7 +431,7 @@ mod tests {
         profile.arm_drop_data(5);
         profile.arm_drop_ack(5);
         let request = data_request(classified_envelope());
-        let out = profile.apply_to_sweep(vec![request]);
+        let out = profile.apply_to_sweep(owner(1), vec![request]);
         assert_eq!(out.len(), 1);
         assert_eq!(profile.counters().dropped_data, 0);
         assert_eq!(profile.counters().dropped_ack, 0);
@@ -452,14 +453,78 @@ mod tests {
     }
 
     #[test]
-    fn reorder_arm_holds_first_data_and_releases_after_next() {
+    fn reorder_arm_holds_only_matching_owner_and_stream() {
+        use i2pr_proto::streaming::{
+            ClientPayload, STREAMING_PROTOCOL_NUMBER, StreamingFlags, StreamingPacketBuilder,
+            StreamingSendLimit, encode_client_payload, encode_streaming_packet,
+        };
+        let request = |sequence, stream| {
+            let wire = encode_streaming_packet(
+                &StreamingPacketBuilder {
+                    send_stream_id: stream,
+                    receive_stream_id: 13,
+                    sequence_num: sequence,
+                    ack_through: 0,
+                    nacks: Vec::new(),
+                    resend_delay: 0,
+                    flags: StreamingFlags::empty(),
+                    option_bytes: Vec::new(),
+                    payload: vec![1],
+                },
+                StreamingSendLimit::default(),
+            )
+            .unwrap();
+            let mut request = data_request(
+                encode_client_payload(&ClientPayload {
+                    protocol: STREAMING_PROTOCOL_NUMBER,
+                    source_port: 1,
+                    destination_port: 2,
+                    payload: wire,
+                })
+                .unwrap(),
+            );
+            request.sequence = sequence;
+            request.send_stream_id = stream;
+            assert_eq!(classify_delivery_request(&request), FaultPacketClass::Data);
+            request
+        };
+        let first = request(1, 11);
+        let next = request(2, 11);
+        let sibling = request(2, 12);
         let mut profile = SamDeliveryFaultProfile::default();
         profile.arm_reorder_one();
-        assert!(!profile.is_inert());
-        // Unclassifiable requests are not DATA, so the arm does not
-        // fire on them; use Data-shaped requests through the real
-        // classifier instead (covered by the integration suite).
-        let out = profile.apply_to_sweep(vec![data_request(classified_envelope())]);
-        assert_eq!(out.len(), 1);
+        assert!(
+            profile
+                .apply_to_sweep(owner(1), vec![first.clone()])
+                .is_empty()
+        );
+        assert_eq!(
+            profile.apply_to_sweep(owner(2), vec![next.clone()]),
+            vec![next.clone()]
+        );
+        assert_eq!(
+            profile.apply_to_sweep(owner(1), vec![sibling.clone()]),
+            vec![sibling]
+        );
+        assert_eq!(profile.counters().reordered, 0);
+        assert_eq!(
+            profile.apply_to_sweep(owner(1), vec![next.clone()]),
+            vec![next, first.clone()]
+        );
+        assert_eq!(profile.counters().reordered, 1);
+        assert!(profile.is_inert());
+
+        profile.arm_reorder_one();
+        assert!(
+            profile
+                .apply_to_sweep(owner(1), vec![first.clone()])
+                .is_empty()
+        );
+        assert_eq!(
+            profile.apply_to_sweep(owner(1), vec![first.clone()]),
+            vec![first]
+        );
+        assert_eq!(profile.counters().reordered, 1);
+        assert!(profile.is_inert());
     }
 }

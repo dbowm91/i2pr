@@ -735,7 +735,7 @@ fn plan131_fresh_ecies_reseal_is_deduplicated_by_streaming() {
         .streaming
         .process_inbound_packet(
             &streaming_bytes,
-            &remote_b.destination_hash,
+            side_a.identity.id().as_hash().as_bytes(),
             &side_b.identity,
             PORT_A,
             PORT_B,
@@ -747,7 +747,7 @@ fn plan131_fresh_ecies_reseal_is_deduplicated_by_streaming() {
         .streaming
         .process_inbound_packet(
             &streaming_bytes,
-            &remote_b.destination_hash,
+            side_a.identity.id().as_hash().as_bytes(),
             &side_b.identity,
             PORT_A,
             PORT_B,

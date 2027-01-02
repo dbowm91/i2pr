@@ -744,13 +744,14 @@ impl SamServiceState {
     /// production delivery counters or connection state.
     fn apply_test_fault_profile(
         &self,
+        owner: DestinationId,
         requests: Vec<i2pr_client::streaming::transport::TransportSendRequest>,
     ) -> Vec<i2pr_client::streaming::transport::TransportSendRequest> {
         let handle = self.fault_profile_handle();
         let Ok(mut profile) = handle.lock() else {
             return requests;
         };
-        profile.apply_to_sweep(requests)
+        profile.apply_to_sweep(owner, requests)
     }
 
     /// Drains every queued `TransportSendRequest` from both the
@@ -795,7 +796,7 @@ impl SamServiceState {
         // drops hold no production counters and never terminate the
         // connection; the sender's Streaming retransmit state owns
         // recovery. Handshake and CLOSE/RESET control always pass.
-        let stream_requests = self.apply_test_fault_profile(stream_requests);
+        let stream_requests = self.apply_test_fault_profile(destination_id, stream_requests);
         let request_count = stream_requests
             .len()
             .saturating_add(datagram_requests.len());

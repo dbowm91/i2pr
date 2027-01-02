@@ -1342,10 +1342,10 @@ async fn plan151_fault_reorder_delivers_in_order() {
     let (state, address, scope, parent) = start_listener(sam_config(), Some(profile)).await;
     let (mut a_raw, mut b_raw) = establish_pair(address).await;
 
-    // 8 KiB spans several Streaming packets, so the reordered pair
-    // is guaranteed to exist on the wire.
+    // Both directions span several Streaming packets, so whichever
+    // owner reaches the fault first has a same-stream successor.
     let payload = test_pattern(8192, 0x90);
-    let reply = test_pattern(1024, 0x91);
+    let reply = test_pattern(8192, 0x91);
     exchange_exact(&mut a_raw, &mut b_raw, &payload, &reply).await;
     let counters = state.fault_counters();
     assert_eq!(
