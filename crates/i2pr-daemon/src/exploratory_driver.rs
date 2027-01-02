@@ -1819,6 +1819,22 @@ mod exploratory_driver_tests {
             Arc::new(ProfileStorePeerResolver::new(profiles.clone()));
         let resolver_for_assert = Arc::clone(&resolver);
 
+        // The same real eligible peer cannot trigger a new owner build
+        // once the router has started graceful retirement.
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        lifecycle.request_graceful();
+        let mut retiring = crate::ssu2_supervision::RouterExploratory::new(
+            profiles.clone(),
+            Arc::clone(&resolver),
+            None,
+            keys_a.hash,
+            None,
+            None,
+            CancellationToken::new(),
+        );
+        retiring.advance(handle_a.delivery(), &lifecycle);
+        assert_eq!(retiring.creator_correlation(), (Vec::new(), Vec::new()));
+
         // The driver under test.
         let mut driver = ExploratoryDriver::new(true, profiles.clone(), resolver);
 

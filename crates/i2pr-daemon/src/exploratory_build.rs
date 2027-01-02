@@ -4213,81 +4213,82 @@ mod tests {
         ));
     }
 
+    pub(super) fn pending_destination_fixture(
+        destination_id: DestinationId,
+        direction: BuildDirection,
+        attempt_raw: u64,
+        deadline_ms: u64,
+    ) -> PendingBuild {
+        let peers = (0..3)
+            .map(|index| PeerBuildMaterial {
+                router_hash: Hash::from_bytes([0x40 + index; 32]),
+                static_encryption_key: [0x50 + index; 32],
+                receive_tunnel: TunnelId::new(0x7400 + index as u32).expect("receive"),
+                next_tunnel: TunnelId::new(0x7500 + index as u32).expect("next"),
+                role: match (direction, index) {
+                    (BuildDirection::Outbound, 2) => HopRole::OutboundEndpoint,
+                    (BuildDirection::Inbound, 0) => HopRole::InboundGateway,
+                    _ => HopRole::Participant,
+                },
+            })
+            .collect::<Vec<_>>();
+        let request = DestinationBuildRequest {
+            destination_id,
+            direction,
+            peers,
+            creator_tunnel_id: TunnelId::new(0x7600 + attempt_raw as u32).expect("creator"),
+            message_id: 0x7700 + attempt_raw as u32,
+            outbound_reply_router: (direction == BuildDirection::Outbound)
+                .then_some(Hash::from_bytes([0x78; 32])),
+            originator_hash: (direction == BuildDirection::Inbound)
+                .then_some(Hash::from_bytes([0x79; 32])),
+        };
+        let path_request = BuildPathRequest::from(request);
+        let mut reserved_tunnel_ids = vec![path_request.creator_tunnel_id.get()];
+        for peer in &path_request.peers {
+            reserved_tunnel_ids.push(peer.receive_tunnel.get());
+            reserved_tunnel_ids.push(peer.next_tunnel.get());
+        }
+        let attempt_id = BuildAttemptId::new(attempt_raw);
+        let path = short_build_path(&path_request, attempt_id, 1_000);
+        let target_peer = PeerId::from_hash(path.hops[0].router_hash());
+        let message_id = path.next_message_id;
+        PendingBuild {
+            attempt_id,
+            direction,
+            destination_id: Some(destination_id),
+            target_peer,
+            deadline_ms,
+            message_id,
+            outer_message_id: 0x7800 + attempt_raw as u32,
+            reserved_tunnel_ids,
+            next_tunnel: TunnelId::new(0x7A00 + attempt_raw as u32).expect("next tunnel"),
+            garlic_key: None,
+            garlic_tag: None,
+            inbound_observation: InboundBuildObservation::default(),
+            delivery_set: BuildDeliverySet::default(),
+            emission_transport: None,
+            first_hop_hash: path.hops[0].router_hash(),
+            state: ShortBuildStateMachine::new(path, deadline_ms),
+        }
+    }
+
     #[test]
     fn destination_pending_builds_are_counted_by_direction_and_cancelled_by_owner() {
-        fn pending(
-            destination_id: DestinationId,
-            direction: BuildDirection,
-            attempt_raw: u64,
-        ) -> PendingBuild {
-            let peers = (0..3)
-                .map(|index| PeerBuildMaterial {
-                    router_hash: Hash::from_bytes([0x40 + index; 32]),
-                    static_encryption_key: [0x50 + index; 32],
-                    receive_tunnel: TunnelId::new(0x7400 + index as u32).expect("receive"),
-                    next_tunnel: TunnelId::new(0x7500 + index as u32).expect("next"),
-                    role: match (direction, index) {
-                        (BuildDirection::Outbound, 2) => HopRole::OutboundEndpoint,
-                        (BuildDirection::Inbound, 0) => HopRole::InboundGateway,
-                        _ => HopRole::Participant,
-                    },
-                })
-                .collect::<Vec<_>>();
-            let request = DestinationBuildRequest {
-                destination_id,
-                direction,
-                peers,
-                creator_tunnel_id: TunnelId::new(0x7600 + attempt_raw as u32).expect("creator"),
-                message_id: 0x7700 + attempt_raw as u32,
-                outbound_reply_router: (direction == BuildDirection::Outbound)
-                    .then_some(Hash::from_bytes([0x78; 32])),
-                originator_hash: (direction == BuildDirection::Inbound)
-                    .then_some(Hash::from_bytes([0x79; 32])),
-            };
-            let path_request = BuildPathRequest::from(request);
-            let mut reserved_tunnel_ids = vec![path_request.creator_tunnel_id.get()];
-            for peer in &path_request.peers {
-                reserved_tunnel_ids.push(peer.receive_tunnel.get());
-                reserved_tunnel_ids.push(peer.next_tunnel.get());
-            }
-            let attempt_id = BuildAttemptId::new(attempt_raw);
-            let path = short_build_path(&path_request, attempt_id, 1_000);
-            let target_peer = PeerId::from_hash(path.hops[0].router_hash());
-            let message_id = path.next_message_id;
-            PendingBuild {
-                attempt_id,
-                direction,
-                destination_id: Some(destination_id),
-                target_peer,
-                deadline_ms: 60_000,
-                message_id,
-                outer_message_id: 0x7800 + attempt_raw as u32,
-                reserved_tunnel_ids,
-                next_tunnel: TunnelId::new(0x7A00 + attempt_raw as u32).expect("next tunnel"),
-                garlic_key: None,
-                garlic_tag: None,
-                inbound_observation: InboundBuildObservation::default(),
-                delivery_set: BuildDeliverySet::default(),
-                emission_transport: None,
-                first_hop_hash: path.hops[0].router_hash(),
-                state: ShortBuildStateMachine::new(path, 60_000),
-            }
-        }
-
         let group_a = DestinationId::from_hash(Hash::from_bytes([0x31; 32]));
         let group_b = DestinationId::from_hash(Hash::from_bytes([0x32; 32]));
         let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
         coordinator.pending.insert(
             BuildAttemptId::new(1),
-            pending(group_a, BuildDirection::Inbound, 1),
+            pending_destination_fixture(group_a, BuildDirection::Inbound, 1, 60_000),
         );
         coordinator.pending.insert(
             BuildAttemptId::new(2),
-            pending(group_a, BuildDirection::Outbound, 2),
+            pending_destination_fixture(group_a, BuildDirection::Outbound, 2, 60_000),
         );
         coordinator.pending.insert(
             BuildAttemptId::new(3),
-            pending(group_b, BuildDirection::Inbound, 3),
+            pending_destination_fixture(group_b, BuildDirection::Inbound, 3, 60_000),
         );
 
         assert_eq!(coordinator.pending_destination_len(group_a), 2);
@@ -4660,6 +4661,27 @@ mod tests {
 }
 
 #[cfg(test)]
+pub(crate) fn install_drain_ageing_fixture(
+    coordinator: &mut ExploratoryBuildCoordinator,
+    destination_id: DestinationId,
+) -> u64 {
+    let now_ms = plan_504_tests::NOW_MS;
+    coordinator.advance_time(now_ms);
+    plan_504_tests::install_pair(coordinator);
+    let attempt_raw = 0x90;
+    coordinator.pending.insert(
+        BuildAttemptId::new(attempt_raw),
+        tests::pending_destination_fixture(
+            destination_id,
+            BuildDirection::Outbound,
+            attempt_raw,
+            now_ms + 1_000,
+        ),
+    );
+    now_ms
+}
+
+#[cfg(test)]
 mod plan_504_tests {
     //! The live-tunnel-liveness feasibility artefact.
     //!
@@ -4711,7 +4733,7 @@ mod plan_504_tests {
     use i2pr_tunnel::TunnelId;
     use i2pr_tunnel::short::ShortBuildOutcome;
 
-    const NOW_MS: u64 = 1_700_000_000_000;
+    pub(super) const NOW_MS: u64 = 1_700_000_000_000;
 
     fn peer(value: u8) -> TunnelPeer {
         TunnelPeer::from_hash(i2pr_proto::Hash::from_bytes([value; 32]))
@@ -4801,7 +4823,7 @@ mod plan_504_tests {
 
     /// Installs one exploratory pair into the coordinator's own pool
     /// and registry, exactly as a completed build would.
-    fn install_pair(
+    pub(super) fn install_pair(
         coordinator: &mut ExploratoryBuildCoordinator,
     ) -> (i2pr_tunnel::pool::TunnelSlot, i2pr_tunnel::pool::TunnelSlot) {
         let outbound_slot = match coordinator

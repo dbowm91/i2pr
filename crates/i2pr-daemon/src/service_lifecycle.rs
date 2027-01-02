@@ -8,8 +8,8 @@
 //! tasks — read it so a graceful shutdown stops new admission at the signal
 //! while established work drains by the existing retirement semantics.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use i2pr_runtime::CancellationToken;
@@ -97,12 +97,20 @@ impl LifecycleStatus {
 
 /// Shared command/status handles between daemon shutdown and the SSU2 group
 /// owner. The watch channels retain only their latest bounded state.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct ServiceLifecycleController {
     command: watch::Sender<LifecycleCommand>,
     status: watch::Sender<LifecycleStatus>,
-    transport_sessions: Arc<AtomicUsize>,
+    ssu2_sessions: Arc<AtomicUsize>,
+    transit_registrations: Arc<AtomicUsize>,
+    ntcp2_routes: Arc<OnceLock<crate::router_i2np::Ntcp2RouterDeliveryRegistry>>,
     admit_new_sessions: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for ServiceLifecycleController {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ServiceLifecycleController(..)")
+    }
 }
 
 impl ServiceLifecycleController {
@@ -112,7 +120,9 @@ impl ServiceLifecycleController {
         Self {
             command,
             status,
-            transport_sessions: Arc::new(AtomicUsize::new(0)),
+            ssu2_sessions: Arc::new(AtomicUsize::new(0)),
+            transit_registrations: Arc::new(AtomicUsize::new(0)),
+            ntcp2_routes: Arc::new(OnceLock::new()),
             admit_new_sessions: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -153,14 +163,65 @@ impl ServiceLifecycleController {
         self.set_status(LifecycleStatus::HardStopped);
     }
 
-    /// Records the live transport-session count the shutdown path reads.
-    pub(crate) fn note_transport_sessions(&self, count: usize) {
-        self.transport_sessions.store(count, Ordering::Release);
+    /// Enabled SSU2 has no current observation until the pump samples it.
+    pub(crate) fn expect_ssu2_sessions(&self) {
+        self.ssu2_sessions.store(usize::MAX, Ordering::Release);
     }
 
-    /// Live transport sessions observed by the SSU2 pump.
-    pub(crate) fn transport_sessions(&self) -> usize {
-        self.transport_sessions.load(Ordering::Acquire)
+    pub(crate) fn attach_ntcp2_routes(
+        &self,
+        routes: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
+    ) -> bool {
+        self.ntcp2_routes.set(routes).is_ok()
+    }
+
+    /// Records the existing live SSU2 session count; the disabled family is zero.
+    pub(crate) fn note_ssu2_sessions(&self, count: Option<usize>) {
+        self.ssu2_sessions
+            .store(count.unwrap_or(usize::MAX), Ordering::Release);
+    }
+
+    /// Current authenticated route generations plus the SSU2 pump's latest
+    /// sample. Unavailable is distinct from a confirmed empty population.
+    pub(crate) fn transport_sessions(&self) -> Option<usize> {
+        let (ntcp2, ssu2) = self.transport_family_sessions();
+        ntcp2?.checked_add(ssu2?)
+    }
+
+    fn transport_family_sessions(&self) -> (Option<usize>, Option<usize>) {
+        let ssu2 = self.ssu2_sessions.load(Ordering::Acquire);
+        let ntcp2 = match self.ntcp2_routes.get() {
+            Some(routes) => routes.live_route_count(),
+            None => Some(0),
+        };
+        (ntcp2, (ssu2 != usize::MAX).then_some(ssu2))
+    }
+
+    /// Optional coarse observations at the existing transport owner's cadence.
+    pub(crate) fn log_transport_sessions(&self) {
+        let (ntcp2, ssu2) = self.transport_family_sessions();
+        tracing::debug!(
+            target: "i2pr_daemon::transport_retirement",
+            ntcp2_routes = ?ntcp2,
+            ssu2_sessions = ?ssu2,
+            "transport retirement session sample"
+        );
+    }
+
+    /// Participating registrations are distinct from authenticated links.
+    pub(crate) fn note_transit_registrations(&self, count: Option<usize>) {
+        self.transit_registrations
+            .store(count.unwrap_or(usize::MAX), Ordering::Release);
+    }
+
+    pub(crate) fn transit_registrations(&self) -> Option<usize> {
+        let count = self.transit_registrations.load(Ordering::Acquire);
+        (count != usize::MAX).then_some(count)
+    }
+
+    /// Whether the shared admission cutoff has not been requested.
+    pub(crate) fn admission_open(&self) -> bool {
+        self.admit_new_sessions.load(Ordering::Acquire)
     }
 
     /// Shared flag the dialing tasks read. Graceful and hard shutdown clear it
@@ -294,7 +355,8 @@ pub(crate) const fn groups_settled(status: LifecycleStatus) -> bool {
 /// retiring keeps the router up until it drains or the eleven-minute cap.
 pub(crate) fn graceful_shutdown_complete(
     status: LifecycleStatus,
-    transport_sessions: usize,
+    transport_sessions: Option<usize>,
+    transit_registrations: Option<usize>,
     elapsed: Duration,
 ) -> bool {
     if elapsed >= SERVICE_RETIREMENT_HARD_CAP {
@@ -303,7 +365,8 @@ pub(crate) fn graceful_shutdown_complete(
     if !groups_settled(status) {
         return false;
     }
-    transport_sessions == 0 || elapsed >= SERVICE_RETIREMENT_TARGET
+    (transport_sessions == Some(0) && transit_registrations == Some(0))
+        || elapsed >= SERVICE_RETIREMENT_TARGET
 }
 
 /// Waits one bounded inbound-first startup interval and remains promptly
@@ -348,40 +411,79 @@ mod tests {
     fn graceful_shutdown_lets_open_sessions_close_for_ten_minutes() {
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
-            0,
+            Some(0),
+            Some(0),
             Duration::ZERO
         ));
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
-            2,
+            Some(2),
+            Some(0),
             Duration::from_secs(599)
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
-            2,
+            Some(2),
+            Some(0),
             SERVICE_RETIREMENT_TARGET
         ));
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::Active,
-            0,
+            Some(0),
+            Some(0),
             Duration::ZERO
         ));
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::Retiring {
                 remaining: super::RemainingBucket::OverFiveMinutes,
             },
-            0,
+            Some(0),
+            Some(0),
             SERVICE_RETIREMENT_TARGET
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::Active,
-            3,
+            Some(3),
+            Some(0),
             SERVICE_RETIREMENT_HARD_CAP
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::Drained,
-            0,
+            Some(0),
+            Some(0),
             Duration::ZERO
+        ));
+
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            None,
+            Some(0),
+            Duration::ZERO,
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            None,
+            Some(0),
+            SERVICE_RETIREMENT_TARGET,
+        ));
+
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            Some(1),
+            Duration::from_secs(599),
+        ));
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            None,
+            Duration::ZERO,
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            None,
+            SERVICE_RETIREMENT_TARGET,
         ));
     }
 
@@ -403,8 +505,15 @@ mod tests {
                 .admit_new_sessions_flag()
                 .load(std::sync::atomic::Ordering::Acquire)
         );
-        lifecycle.note_transport_sessions(4);
-        assert_eq!(lifecycle.transport_sessions(), 4);
+        assert_eq!(lifecycle.transport_sessions(), Some(0));
+        assert_eq!(lifecycle.transport_family_sessions(), (Some(0), Some(0)));
+        lifecycle.expect_ssu2_sessions();
+        assert_eq!(lifecycle.transport_sessions(), None);
+        assert_eq!(lifecycle.transport_family_sessions(), (Some(0), None));
+        lifecycle.note_ssu2_sessions(Some(4));
+        assert_eq!(lifecycle.transport_sessions(), Some(4));
+        lifecycle.note_ssu2_sessions(None);
+        assert_eq!(lifecycle.transport_sessions(), None);
         lifecycle.request_graceful();
         assert!(
             !lifecycle

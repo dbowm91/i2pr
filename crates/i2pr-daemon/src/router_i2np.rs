@@ -1847,6 +1847,18 @@ impl Ntcp2RouterDeliveryRegistry {
             .max_by_key(|link_id| link_id.value())
     }
 
+    /// Active delivery generations, including multiple links to one peer.
+    /// A poisoned registry is unavailable, not evidence of an empty owner.
+    pub(crate) fn live_route_count(&self) -> Option<usize> {
+        let links = self.links.lock().ok()?;
+        Some(
+            links
+                .values()
+                .filter(|route| !route.sender.is_closed())
+                .count(),
+        )
+    }
+
     /// Peers that currently have a live authenticated link, either direction.
     ///
     /// Closed senders are dropped first. The result is capped so a caller
@@ -4943,6 +4955,9 @@ mod tests {
         let stale = LinkId::new(12).expect("stale link");
         let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.register(peer, active, sender));
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        assert!(lifecycle.attach_ntcp2_routes(registry.clone()));
+        assert_eq!(lifecycle.transport_sessions(), Some(1));
         assert!(registry.is_current(peer, active));
         assert!(!registry.is_current(peer, stale));
         let lookup_key = Hash::from_bytes([0x61; 32]);
@@ -4976,6 +4991,7 @@ mod tests {
         assert!(registry.register_lookup(peer, active, lookup_key, NOW_MS, NOW_MS + 10_000, 1,));
         let (duplicate_sender, mut duplicate_receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.register(peer, stale, duplicate_sender));
+        assert_eq!(lifecycle.transport_sessions(), Some(2));
         assert!(registry.is_current(peer, stale));
         assert_eq!(
             registry.deliver_with_link(peer, vec![0]),
@@ -4983,6 +4999,8 @@ mod tests {
             "the newest authenticated generation is selected deterministically"
         );
         assert_eq!(duplicate_receiver.recv().await.unwrap().bytes, vec![0]);
+        drop(duplicate_receiver);
+        assert_eq!(lifecycle.transport_sessions(), Some(1));
         registry.remove(peer, stale);
         assert!(registry.is_current(peer, active));
 
@@ -5002,6 +5020,7 @@ mod tests {
             "a stale close must not remove a newer authenticated generation"
         );
         registry.remove(peer, active);
+        assert_eq!(lifecycle.transport_sessions(), Some(0));
         assert!(!registry.is_current(peer, active));
         assert_eq!(
             registry.correlate_lookup_response(peer, active, lookup_key, NOW_MS + 3,),
@@ -5011,6 +5030,14 @@ mod tests {
             registry.deliver_with_link(peer, vec![4]).0,
             RouterDeliveryOutcome::NoActiveSession
         );
+
+        // Corrupt ownership is unknown, not an observation of zero sessions.
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = registry.links.lock().unwrap();
+            panic!("synthetic registry poison");
+        }));
+        assert!(poisoned.is_err());
+        assert_eq!(lifecycle.transport_sessions(), None);
     }
 
     #[test]
