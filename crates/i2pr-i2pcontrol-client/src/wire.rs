@@ -290,7 +290,11 @@ impl Client {
     }
 
     fn complete_pending(&mut self, pending: Pending, body: &[u8]) -> Result<Next, ClientError> {
-        let result = decode(body, pending.id);
+        let unavailable = match (&pending.phase, &pending.read) {
+            (Phase::Read, ReadIntent::RouterInfo(field)) => crate::books::owner_gap(*field),
+            _ => None,
+        };
+        let result = decode(body, pending.id, unavailable);
         match pending.phase {
             Phase::Authenticate => {
                 let mut result = result?;
@@ -346,7 +350,11 @@ fn reflects(value: &Value, secret: &str) -> bool {
     }
 }
 
-fn decode(body: &[u8], id: u64) -> Result<Map<String, Value>, ClientError> {
+fn decode(
+    body: &[u8],
+    id: u64,
+    unavailable: Option<&str>,
+) -> Result<Map<String, Value>, ClientError> {
     if body.len() > MAX_HTTP_BODY_BYTES {
         return Err(ClientError::BodyLimit);
     }
@@ -391,7 +399,10 @@ fn decode(body: &[u8], id: u64) -> Result<Map<String, Value>, ClientError> {
         -32006 => ClientError::UnsupportedApi,
         -32601 => ClientError::UnsupportedMethod,
         -32602 => ClientError::InvalidParams,
-        -32603 if message == "RouterInfo selector source is unavailable" => {
+        -32603
+            if message == "RouterInfo selector source is unavailable"
+                || unavailable == Some(message) =>
+        {
             ClientError::Unavailable
         }
         _ => ClientError::RemoteFailure,
@@ -705,6 +716,20 @@ mod tests {
         let r = authenticate(&mut c);
         assert!(matches!(
             c.complete(&error(r.id(), -32603, "something unavailable")),
+            Err(ClientError::RemoteFailure)
+        ));
+        let exact = crate::books::owner_gap(RouterField::LocalBook).unwrap();
+        let body = error(1, -32603, exact);
+        assert!(matches!(
+            decode(&body, 1, Some(exact)),
+            Err(ClientError::Unavailable)
+        ));
+        assert!(matches!(
+            decode(&body, 1, crate::books::owner_gap(RouterField::PrivateBook)),
+            Err(ClientError::RemoteFailure)
+        ));
+        assert!(matches!(
+            decode(&body, 1, None),
             Err(ClientError::RemoteFailure)
         ));
     }
