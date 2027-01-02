@@ -3140,6 +3140,12 @@ mod router_network_bridge_tests {
             panic!("SYN")
         };
         let syn = a_stream.drain_outbound().pop().unwrap();
+        let mismatch = deliver(&mut bridge, &peer_b, &syn, &mut rng);
+        assert_eq!(
+            mismatch.streaming_packets_accepted, 0,
+            "SYN transport/FROM mismatch"
+        );
+        assert_eq!(bridge.receiver_streaming().listener_backlog(0), 0);
         assert_eq!(
             deliver(&mut bridge, &peer_a, &syn, &mut rng).streaming_packets_accepted,
             1
@@ -3227,6 +3233,90 @@ mod router_network_bridge_tests {
                 .drain_delivered_for(local_id)[0]
                 .bytes,
             b"synthetic data"
+        );
+
+        let ConnectOutcome::SynSent { connection_id, .. } = bridge
+            .streaming_mut()
+            .connect(
+                &local,
+                &a_ref,
+                0,
+                0,
+                DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                now_ms,
+                &mut rng,
+            )
+            .unwrap()
+        else {
+            panic!("outbound SYN")
+        };
+        let syn = bridge.streaming_mut().drain_outbound().pop().unwrap();
+        let envelope = decode_client_payload(
+            &syn.application_payload,
+            i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+        )
+        .unwrap();
+        let response = |signer: &DestinationIdentity, rng: &mut ChaCha8Rng| {
+            let mut responder = StreamingManager::new(StreamingConfig::balanced());
+            responder.listen(0).unwrap();
+            responder
+                .process_inbound_packet(
+                    &envelope.payload,
+                    local.id().as_hash().as_bytes(),
+                    &peer_a,
+                    0,
+                    0,
+                    now_ms,
+                )
+                .unwrap();
+            let id = responder.accept(0, now_ms).unwrap();
+            responder
+                .accept_inbound_syn(
+                    signer,
+                    &local_ref,
+                    id,
+                    0,
+                    0,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    now_ms,
+                    rng,
+                )
+                .unwrap()
+        };
+        let valid = response(&peer_a, &mut rng);
+        let other_from = response(&peer_b, &mut rng);
+        let tracked = bridge.streaming().tracked_retransmit_count();
+        for (authenticated, packet) in [
+            (&peer_b, &valid),
+            (peer_a.as_ref(), &other_from),
+            (&peer_b, &other_from),
+        ] {
+            let mismatch = deliver(&mut bridge, authenticated, packet, &mut rng);
+            assert_eq!(
+                mismatch.streaming_packets_accepted, 0,
+                "SYNACK identity mismatch"
+            );
+            assert_eq!(
+                bridge
+                    .streaming()
+                    .get_connection(connection_id)
+                    .unwrap()
+                    .remote_stream_id(),
+                0
+            );
+            assert_eq!(bridge.streaming().tracked_retransmit_count(), tracked);
+        }
+        assert_eq!(
+            deliver(&mut bridge, &peer_a, &valid, &mut rng).streaming_packets_accepted,
+            1
+        );
+        assert_eq!(
+            bridge
+                .streaming()
+                .get_connection(connection_id)
+                .unwrap()
+                .remote_stream_id(),
+            valid.receive_stream_id
         );
     }
 
@@ -4217,8 +4307,13 @@ mod router_network_bridge_tests {
         let syn =
             plan486_stock_shaped_syn(&mut sender, &originator, &recipient_remote, 0x4870_0002);
         // The waiter is parked: the SYN reaches the mirror.
-        let outcome =
-            bridge.receive_dequeued_payload(&syn, &[0x22_u8; 32], PLAN486_NOW_MS, false, true);
+        let outcome = bridge.receive_dequeued_payload(
+            &syn,
+            originator.id().as_hash().as_bytes(),
+            PLAN486_NOW_MS,
+            false,
+            true,
+        );
         assert!(matches!(outcome, DequeuedPayloadOutcome::StreamingAccepted));
         // The application accepts the connection; the waiter is now
         // satisfied and no longer parked.
@@ -4253,8 +4348,13 @@ mod router_network_bridge_tests {
             plan487_inner_i2np_data_bytes(local_receive_stream_id, remote_stream_id, b"payload");
         let before_mirror = bridge.receiver_streaming().data_packet_ingress();
         let before_canonical = bridge.streaming().data_packet_ingress();
-        let outcome =
-            bridge.receive_dequeued_payload(&data, &[0x22_u8; 32], PLAN486_NOW_MS, false, false);
+        let outcome = bridge.receive_dequeued_payload(
+            &data,
+            originator.id().as_hash().as_bytes(),
+            PLAN486_NOW_MS,
+            false,
+            false,
+        );
         assert!(matches!(outcome, DequeuedPayloadOutcome::StreamingAccepted));
         let after_mirror = bridge.receiver_streaming().data_packet_ingress();
         let after_canonical = bridge.streaming().data_packet_ingress();
@@ -4331,8 +4431,13 @@ mod router_network_bridge_tests {
         let _ = plan486_stock_shaped_syn(&mut sender, &originator, &recipient_remote, 0x4870_000c);
         let syn =
             plan486_stock_shaped_syn(&mut sender, &originator, &recipient_remote, 0x4870_000d);
-        let outcome =
-            bridge.receive_dequeued_payload(&syn, &[0x22_u8; 32], PLAN486_NOW_MS, false, true);
+        let outcome = bridge.receive_dequeued_payload(
+            &syn,
+            originator.id().as_hash().as_bytes(),
+            PLAN486_NOW_MS,
+            false,
+            true,
+        );
         assert!(matches!(outcome, DequeuedPayloadOutcome::StreamingAccepted));
         let connection_id = bridge
             .receiver_streaming_mut()
@@ -4390,10 +4495,15 @@ mod router_network_bridge_tests {
         // The data phase delivered: nothing was stalled, so no receipt
         // may be emitted even though the application has not drained
         // the bytes yet.
-        let (mut bridge, _connection_id, local, remote) = plan487_established_bridge();
+        let (mut bridge, connection_id, local, remote) = plan487_established_bridge();
+        let peer_hash = *bridge
+            .receiver_streaming()
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         let data = plan487_inner_i2np_data_bytes(local, remote, b"payload");
         let outcome =
-            bridge.receive_dequeued_payload(&data, &[0x22_u8; 32], PLAN486_NOW_MS, false, false);
+            bridge.receive_dequeued_payload(&data, &peer_hash, PLAN486_NOW_MS, false, false);
         assert!(matches!(outcome, DequeuedPayloadOutcome::StreamingAccepted));
         assert!(
             bridge

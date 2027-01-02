@@ -1388,6 +1388,18 @@ impl StreamingManager {
             ));
         }
 
+        let signed_peer_hash = match destination.hash().map_err(StreamingManagerError::I2npCodec) {
+            Ok(hash) => hash,
+            Err(error) => {
+                self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+                return Err(error);
+            }
+        };
+        if signed_peer_hash.as_bytes() != from_destination_hash {
+            self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
+
         // Allocate a new inbound connection. The originator's
         // `receiveStreamId` is the id they want us to use in our
         // `sendStreamId`; from our perspective that's their
@@ -1572,7 +1584,6 @@ impl StreamingManager {
         Ok(request)
     }
 
-    #[allow(unused_variables)]
     fn handle_inbound_syn_response(
         &mut self,
         packet: &StreamingPacket,
@@ -1618,11 +1629,19 @@ impl StreamingManager {
         verify_signature(destination.signing_key(), &preimage, &signature_value)
             .map_err(|_| StreamingManagerError::Codec(StreamingPacketError::SignatureInvalid))?;
 
+        let signed_peer_hash = destination
+            .hash()
+            .map_err(StreamingManagerError::I2npCodec)?;
         let remote_max = packet.options.max_payload_size;
         let conn = self
             .connections
             .get_mut(&connection_id)
             .ok_or(StreamingManagerError::UnknownConnection)?;
+        if signed_peer_hash.as_bytes() != from_destination_hash
+            || conn.peer_destination_hash() != from_destination_hash
+        {
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
         if let Some(max) = remote_max {
             conn.set_remote_advertised_max_payload(max);
         }
