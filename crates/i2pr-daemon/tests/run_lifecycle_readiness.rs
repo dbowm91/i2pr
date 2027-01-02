@@ -1025,6 +1025,7 @@ fn ntcp2_only_live_session_retires_after_second_signal_without_ssu2() {
         std::thread::sleep(POLL_INTERVAL);
     }
     controlled_ntcp2_client_session_with(&router, address, 2, || {
+        std::thread::sleep(Duration::from_secs(16));
         child.interrupt();
         std::thread::sleep(Duration::from_secs(2));
         assert!(
@@ -1052,6 +1053,13 @@ fn ntcp2_only_live_session_retires_after_second_signal_without_ssu2() {
     assert!(output.contains("graceful shutdown: existing connections"));
     assert!(output.contains("hard shutdown requested"));
     assert!(output.contains("router shutdown cleanly"));
+    assert!(output.lines().any(|line| {
+        line.contains("transport retirement session sample")
+            && line
+                .split_once("ntcp2_routes")
+                .and_then(|(_, counts)| counts.split_once("ssu2_sessions"))
+                .is_some_and(|(ntcp2, ssu2)| ntcp2.contains("Some(1)") && ssu2.contains("Some(0)"))
+    }));
     assert!(
         TcpListener::bind(address).is_ok(),
         "no owned listener remains"

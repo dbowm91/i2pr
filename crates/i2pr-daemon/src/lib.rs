@@ -1196,7 +1196,7 @@ fn build_daemon_graph_inner(
                 bandwidth: bandwidth.clone(),
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
-                admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
+                lifecycle: group_lifecycle.clone(),
                 local_router_info: local_router_info_tx.clone(),
                 committed_owner: committed_owner_rx,
                 initiator_offer: initiator_offer_tx,
@@ -3330,7 +3330,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
-    admit_new_sessions: Arc<std::sync::atomic::AtomicBool>,
+    lifecycle: crate::service_lifecycle::ServiceLifecycleController,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     committed_owner: ntcp2_committed::CommittedOwnerSlot,
     initiator_offer: ntcp2_initiator::InitiatorOfferSender,
@@ -3352,7 +3352,7 @@ fn register_ntcp2_service(
         bandwidth,
         bootstrap,
         ingress,
-        admit_new_sessions,
+        lifecycle,
         local_router_info,
         committed_owner,
         initiator_offer,
@@ -3427,7 +3427,7 @@ fn register_ntcp2_service(
             let children = ctx.children();
             let readiness = ctx.readiness();
             let outbound_dial_rx = Arc::clone(&outbound_dial_rx);
-            let admit_new_sessions = Arc::clone(&admit_new_sessions);
+            let lifecycle = lifecycle.clone();
             Box::pin(async move {
                 // The blanket "controlled-loopback only"
                 // refusal is replaced by a profile-aware gate. Every
@@ -3702,7 +3702,9 @@ fn register_ntcp2_service(
                     let outbound_ingress = router_ingress.clone();
                     let outbound_ingress_budget = router_ingress_budget.clone();
                     let outbound_delivery = ntcp2_delivery.clone();
-                    let outbound_admission = Arc::clone(&admit_new_sessions);
+                    let outbound_admission = lifecycle.admit_new_sessions_flag();
+                    let outbound_lifecycle = lifecycle.clone();
+                    let ssu2_enabled = ssu2_config.enabled;
                     let outbound_send_timeout = ntcp2_send_timeout;
                     let outbound_public_dial = config.public_dial;
                     let outbound_controlled_qualification = config.qualification_profile
@@ -3726,7 +3728,12 @@ fn register_ntcp2_service(
                                 peer = async {
                                     outbound_dial_rx.lock().await.recv().await
                                 } => peer,
-                                _ = health_tick.tick() => None,
+                                _ = health_tick.tick() => {
+                                    if !ssu2_enabled {
+                                        outbound_lifecycle.log_transport_sessions();
+                                    }
+                                    None
+                                },
                             };
                             if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
                                 if let Some(peer) = requested_peer {

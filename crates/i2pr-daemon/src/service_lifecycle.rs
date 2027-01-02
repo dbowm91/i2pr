@@ -182,15 +182,28 @@ impl ServiceLifecycleController {
     /// Current authenticated route generations plus the SSU2 pump's latest
     /// sample. Unavailable is distinct from a confirmed empty population.
     pub(crate) fn transport_sessions(&self) -> Option<usize> {
+        let (ntcp2, ssu2) = self.transport_family_sessions();
+        ntcp2?.checked_add(ssu2?)
+    }
+
+    fn transport_family_sessions(&self) -> (Option<usize>, Option<usize>) {
         let ssu2 = self.ssu2_sessions.load(Ordering::Acquire);
-        if ssu2 == usize::MAX {
-            return None;
-        }
         let ntcp2 = match self.ntcp2_routes.get() {
-            Some(routes) => routes.live_route_count()?,
-            None => 0,
+            Some(routes) => routes.live_route_count(),
+            None => Some(0),
         };
-        ssu2.checked_add(ntcp2)
+        (ntcp2, (ssu2 != usize::MAX).then_some(ssu2))
+    }
+
+    /// Optional coarse observations at the existing transport owner's cadence.
+    pub(crate) fn log_transport_sessions(&self) {
+        let (ntcp2, ssu2) = self.transport_family_sessions();
+        tracing::debug!(
+            target: "i2pr_daemon::transport_retirement",
+            ntcp2_routes = ?ntcp2,
+            ssu2_sessions = ?ssu2,
+            "transport retirement session sample"
+        );
     }
 
     /// Shared flag the dialing tasks read. Graceful and hard shutdown clear it
@@ -445,8 +458,10 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Acquire)
         );
         assert_eq!(lifecycle.transport_sessions(), Some(0));
+        assert_eq!(lifecycle.transport_family_sessions(), (Some(0), Some(0)));
         lifecycle.expect_ssu2_sessions();
         assert_eq!(lifecycle.transport_sessions(), None);
+        assert_eq!(lifecycle.transport_family_sessions(), (Some(0), None));
         lifecycle.note_ssu2_sessions(Some(4));
         assert_eq!(lifecycle.transport_sessions(), Some(4));
         lifecycle.note_ssu2_sessions(None);

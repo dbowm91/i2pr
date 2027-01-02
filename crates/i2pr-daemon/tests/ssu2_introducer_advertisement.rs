@@ -1384,7 +1384,7 @@ async fn initiator_only_process_second_signal_retires_live_ssu2_session() {
     let endpoint = reservation.local_addr().unwrap();
     let config_path = directory.path().join("router.toml");
     let config = format!(
-        "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nbind_ipv6 = \"\"\nport = {}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"initiator_only\"\n",
+        "schema_version = 1\n[router]\ndata_dir = {:?}\n[logging]\nfilter = \"info,i2pr_daemon::transport_retirement=debug\"\n[reseed]\nenabled = false\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nbind_ipv6 = \"\"\nport = {}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"initiator_only\"\n",
         data_dir.to_string_lossy(),
         endpoint.port()
     );
@@ -1441,6 +1441,19 @@ async fn initiator_only_process_second_signal_retires_live_ssu2_session() {
     assert!(output.contains("graceful shutdown: existing connections"));
     assert!(output.contains("hard shutdown requested"));
     assert!(output.contains("router shutdown cleanly"));
+    let samples: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("transport retirement session sample"))
+        .collect();
+    assert!(samples.iter().any(|line| {
+        line.split_once("ssu2_sessions")
+            .is_some_and(|(_, tail)| tail.contains("Some(0)"))
+    }));
+    assert!(samples.iter().any(|line| {
+        line.split_once("ssu2_sessions")
+            .is_some_and(|(_, tail)| tail.contains("Some(1)"))
+    }));
+
     assert!(
         std::net::UdpSocket::bind(endpoint).is_ok(),
         "no owned listener remains"

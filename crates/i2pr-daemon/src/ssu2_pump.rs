@@ -919,6 +919,7 @@ pub(crate) async fn run_ssu2_central_pump(
                 group_lifecycle.note_ssu2_sessions(
                     owner.handle().service().active_session_count(),
                 );
+                group_lifecycle.log_transport_sessions();
                 // The router's own peer test
                 // rides this tick, in **every** posture.
                 //
