@@ -456,8 +456,8 @@ fn the_guard_reports_a_recorder_that_runs_before_the_bind() {
         "            self.note_bound_endpoints_as_explicit_bind();\n            if bound_v4.is_some() {\n                guard.v4 = bound_v4",
     );
     runtime = runtime.replace(
-        "        self.note_bound_endpoints_as_explicit_bind();\n        Ok(Ssu2ServiceHandle {",
-        "        Ok(Ssu2ServiceHandle {",
+        "        self.note_bound_endpoints_as_explicit_bind();\n        if self.shared.shutdown.is_cancelled() {",
+        "        if self.shared.shutdown.is_cancelled() {",
     );
     let reason = check_the_recorder_lives_in_the_runtime(&runtime);
     assert!(

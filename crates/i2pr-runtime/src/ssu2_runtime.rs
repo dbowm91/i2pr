@@ -2162,7 +2162,7 @@ fn subnet_down(map: &mut HashMap<SubnetKey, usize>, key: &SubnetKey) {
 }
 
 struct InstalledLocalRouterInfo {
-    encoded: Vec<u8>,
+    encoded: Option<Vec<u8>>,
     pinned_unpublished_ntcp2: bool,
 }
 
@@ -2183,6 +2183,7 @@ struct Shared {
     peer_relay: Ssu2PeerRelayService,
     notify: Notify,
     shutdown: CancellationToken,
+    start_claimed: AtomicBool,
     started_at: tokio::time::Instant,
     faults: Mutex<Option<Ssu2TestFaults>>,
     sockets: Mutex<ServiceSockets>,
@@ -2348,6 +2349,24 @@ impl fmt::Debug for Ssu2RuntimeService {
     }
 }
 
+/// A failed/cancelled start or a dead loop retires this exact one-shot
+/// service instance, including if a queued task is dropped before polling.
+struct Ssu2BindingGuard(Option<Ssu2RuntimeService>);
+
+impl Ssu2BindingGuard {
+    fn disarm(mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for Ssu2BindingGuard {
+    fn drop(&mut self) {
+        if let Some(service) = self.0.take() {
+            service.retire_binding();
+        }
+    }
+}
+
 /// Socket bind selection for [`Ssu2RuntimeService::start`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ssu2SocketConfig {
@@ -2429,6 +2448,9 @@ impl Ssu2ServiceHandle {
         expected_generation: u64,
         expected_previous: &[u8],
     ) -> Result<(), Ssu2PublicationUnavailable> {
+        if self.service.shared.shutdown.is_cancelled() {
+            return Err(Ssu2PublicationUnavailable::Closed);
+        }
         if self.inbound.is_closed() || (self.local_v4.is_none() && self.local_v6.is_none()) {
             return Err(Ssu2PublicationUnavailable::NoBoundSocket);
         }
@@ -2500,12 +2522,12 @@ impl Ssu2ServiceHandle {
         self.target.try_recv().ok()
     }
 
-    /// Returns the bound IPv4 socket address, if any.
+    /// Returns the IPv4 bind snapshot captured on start, not a liveness grant.
     pub const fn local_v4(&self) -> Option<SocketAddr> {
         self.local_v4
     }
 
-    /// Returns the bound IPv6 socket address, if any.
+    /// Returns the IPv6 bind snapshot captured on start, not a liveness grant.
     pub const fn local_v6(&self) -> Option<SocketAddr> {
         self.local_v6
     }
@@ -2719,7 +2741,7 @@ impl Ssu2RuntimeService {
                 local_static: identity.static_secret_bytes,
                 local_intro: identity.intro_key,
                 local_router_info: Mutex::new(InstalledLocalRouterInfo {
-                    encoded: identity.router_info,
+                    encoded: Some(identity.router_info),
                     pinned_unpublished_ntcp2: false,
                 }),
                 local_router_info_generation: AtomicU64::new(0),
@@ -2763,6 +2785,7 @@ impl Ssu2RuntimeService {
                 peer_relay,
                 notify: Notify::new(),
                 shutdown: CancellationToken::new(),
+                start_claimed: AtomicBool::new(false),
                 started_at: tokio::time::Instant::now(),
                 faults: Mutex::new(None),
                 sockets: Mutex::new(ServiceSockets::default()),
@@ -2902,7 +2925,9 @@ impl Ssu2RuntimeService {
     }
 
     /// Binds the configured sockets and starts one supervised loop
-    /// task per bound family under the caller-owned scope.
+    /// task per bound family under the caller-owned scope. One valid
+    /// start attempt consumes this instance; retry or restart requires fresh
+    /// construction and the previous owner's scope to be joined.
     pub async fn start(
         &self,
         scope: &ChildScope,
@@ -2921,9 +2946,19 @@ impl Ssu2RuntimeService {
         {
             return Err(Ssu2BindError::Bind);
         }
-        // Record the requested families before binding, so a partial or failed
-        // bind still reports which families the composition asked for.
-        if let Ok(mut guard) = self.shared.sockets.lock() {
+        if self.shared.shutdown.is_cancelled()
+            || self.shared.start_claimed.swap(true, Ordering::AcqRel)
+        {
+            return Err(Ssu2BindError::State);
+        }
+        let start_guard = Ssu2BindingGuard(Some(self.clone()));
+        // Keep the configured-vs-bound distinction even on bind failure.
+        {
+            let mut guard = self
+                .shared
+                .sockets
+                .lock()
+                .map_err(|_| Ssu2BindError::State)?;
             guard.requested_v4 = sockets.ipv4.is_some();
             guard.requested_v6 = sockets.ipv6.is_some();
         }
@@ -2962,6 +2997,9 @@ impl Ssu2RuntimeService {
                 .sockets
                 .lock()
                 .map_err(|_| Ssu2BindError::State)?;
+            if self.shared.shutdown.is_cancelled() {
+                return Err(Ssu2BindError::State);
+            }
             if bound_v4.is_some() {
                 guard.v4 = bound_v4
                     .as_ref()
@@ -2991,8 +3029,10 @@ impl Ssu2RuntimeService {
             let relay_tx = relay_tx.clone();
             let requester_tx = requester_tx.clone();
             let target_tx = target_tx.clone();
+            let binding_guard = Ssu2BindingGuard(Some(self.clone()));
             scope
                 .spawn(move |child| async move {
+                    let _binding_guard = binding_guard;
                     service
                         .run_loop(
                             child,
@@ -3011,8 +3051,10 @@ impl Ssu2RuntimeService {
             let service = self.clone();
             let requester_tx = requester_tx.clone();
             let target_tx = target_tx.clone();
+            let binding_guard = Ssu2BindingGuard(Some(self.clone()));
             scope
                 .spawn(move |child| async move {
+                    let _binding_guard = binding_guard;
                     service
                         .run_loop(
                             child,
@@ -3027,6 +3069,9 @@ impl Ssu2RuntimeService {
                 })
                 .map_err(|_| Ssu2BindError::Scope)?;
         }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(Ssu2BindError::State);
+        }
         // The original senders are held by the loop tasks; dropping the
         // local clone here would close the channel only after loops exit.
         if let Some(observer) = &self.shared.qualification_observer {
@@ -3040,6 +3085,10 @@ impl Ssu2RuntimeService {
         // succeeds. The recorder lives in the runtime because the runtime owns
         // both the tracker and the sockets.
         self.note_bound_endpoints_as_explicit_bind();
+        if self.shared.shutdown.is_cancelled() {
+            return Err(Ssu2BindError::State);
+        }
+        start_guard.disarm();
         Ok(Ssu2ServiceHandle {
             service: self.clone(),
             inbound: inbound_rx,
@@ -3060,10 +3109,27 @@ impl Ssu2RuntimeService {
                 crate::ssu2_qualification_observer::Ssu2QualificationEventKind::RouterShutdown,
             );
         }
+        self.retire_binding();
+    }
+
+    fn retire_binding(&self) {
         let _ = self
             .shared
             .shutdown
             .cancel(CancellationReason::OperatorRequest);
+        if let Ok(mut sockets) = self.shared.sockets.lock() {
+            sockets.v4 = None;
+            sockets.v6 = None;
+        }
+        if let Ok(mut current) = self.shared.local_router_info.lock()
+            && current.encoded.take().is_some()
+        {
+            let _ = self.shared.local_router_info_generation.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |generation| generation.checked_add(1),
+            );
+        }
         self.shared.notify.notify_waiters();
     }
 
@@ -3119,16 +3185,25 @@ impl Ssu2RuntimeService {
             state.reachability.poll_expiry(now);
             state.reachability.snapshot(now)
         };
+        let closed = self.shared.shutdown.is_cancelled();
         Some(Ssu2NetworkCondition {
             v4: FamilyNetworkCondition {
                 configured: requested_v4,
-                bound: bound_v4,
-                reachability: effective_reachability(Some(&snapshot), AddressFamily::Ipv4, now),
+                bound: bound_v4 && !closed,
+                reachability: if closed {
+                    ReachabilityState::Unknown
+                } else {
+                    effective_reachability(Some(&snapshot), AddressFamily::Ipv4, now)
+                },
             },
             v6: FamilyNetworkCondition {
                 configured: requested_v6,
-                bound: bound_v6,
-                reachability: effective_reachability(Some(&snapshot), AddressFamily::Ipv6, now),
+                bound: bound_v6 && !closed,
+                reachability: if closed {
+                    ReachabilityState::Unknown
+                } else {
+                    effective_reachability(Some(&snapshot), AddressFamily::Ipv6, now)
+                },
             },
         })
     }
@@ -5619,14 +5694,15 @@ impl Ssu2RuntimeService {
     ///
     /// Diagnostics and controlled-activation rollback use only: the bytes
     /// are public material (the same bytes future handshakes emit), never
-    /// key material. Returns `None` only when the installation lock is
-    /// unavailable.
+    /// key material. Returns `None` after owner retirement or when the
+    /// installation lock is unavailable. Before the first start, this is the
+    /// constructor's diagnostic record, not proof of a bound owner.
     pub fn installed_local_router_info(&self) -> Option<Vec<u8>> {
-        self.shared
-            .local_router_info
-            .lock()
-            .map(|installed| installed.encoded.clone())
-            .ok()
+        let current = self.shared.local_router_info.lock().ok()?;
+        if self.shared.shutdown.is_cancelled() {
+            return None;
+        }
+        current.encoded.clone()
     }
 
     /// Atomically installs a locally signed RouterInfo for future SessionConfirmed handshakes.
@@ -5758,7 +5834,8 @@ impl Ssu2RuntimeService {
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?
             .encoded
-            .clone();
+            .clone()
+            .ok_or(Ssu2PublicationUnavailable::Closed)?;
         let current = RouterInfo::decode(
             &current_bytes,
             constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
@@ -6063,14 +6140,19 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
+        if self.shared.shutdown.is_cancelled() || current.encoded.is_none() {
+            return Err(Ssu2PublicationUnavailable::Closed);
+        }
+        if self.local_router_info_generation() == u64::MAX {
+            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        }
         match ntcp2_install {
             LocalNtcp2Install::Unpublished {
                 expected_generation,
                 ..
             } => {
                 if self.local_router_info_generation() != expected_generation
-                    || current.encoded != current_bytes
-                    || expected_generation == u64::MAX
+                    || current.encoded.as_deref() != Some(current_bytes.as_slice())
                 {
                     return Err(Ssu2PublicationUnavailable::InvalidPublication);
                 }
@@ -6081,14 +6163,10 @@ impl Ssu2RuntimeService {
                 expected_previous,
                 ..
             } => {
-                if self.shared.shutdown.is_cancelled() {
-                    return Err(Ssu2PublicationUnavailable::Closed);
-                }
                 if !current.pinned_unpublished_ntcp2
                     || self.local_router_info_generation() != expected_generation
-                    || current.encoded != current_bytes
-                    || current.encoded != expected_previous
-                    || expected_generation == u64::MAX
+                    || current.encoded.as_deref() != Some(current_bytes.as_slice())
+                    || current.encoded.as_deref() != Some(expected_previous)
                 {
                     return Err(Ssu2PublicationUnavailable::InvalidPublication);
                 }
@@ -6099,7 +6177,7 @@ impl Ssu2RuntimeService {
                 }
             }
         }
-        current.encoded = encoded;
+        current.encoded = Some(encoded);
         self.shared
             .local_router_info_generation
             .fetch_add(1, Ordering::Relaxed);
@@ -8131,9 +8209,8 @@ impl Ssu2RuntimeService {
         } else {
             Vec::new()
         };
-        let router_info = match self.shared.local_router_info.lock() {
-            Ok(installed) => installed.encoded.clone(),
-            Err(_) => return false,
+        let Some(router_info) = self.installed_local_router_info() else {
+            return false;
         };
         let confirmed_params = ConfirmedParams {
             router_info,
@@ -12792,7 +12869,7 @@ mod tests {
                 .lock()
                 .expect("local RouterInfo")
                 .encoded,
-            replacement
+            Some(replacement)
         );
         shutdown_path_fixture(fixture).await;
     }
@@ -13259,7 +13336,7 @@ mod tests {
                 .lock()
                 .expect("local RouterInfo")
                 .encoded,
-            second
+            Some(second)
         );
         shutdown_path_fixture(fixture).await;
     }
@@ -13321,28 +13398,41 @@ mod tests {
     #[tokio::test]
     async fn network_condition_reports_configured_and_bound_per_family() {
         let keys = make_path_keys();
-        let service = Ssu2RuntimeService::new(
-            Ssu2RuntimeConfig::default(),
-            Ssu2IdentityMaterial {
-                router_hash: keys.hash,
-                static_secret_bytes: keys.static_bytes,
-                intro_key: keys.intro,
-                router_info: keys.router_info.clone(),
-            },
-        )
-        .expect("valid runtime");
-        let token = CancellationToken::new();
-        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
-        let handle = service
-            .start(
-                &scope,
-                Ssu2SocketConfig {
-                    ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
-                    ipv6: None,
+        let construct = || {
+            Ssu2RuntimeService::new(
+                Ssu2RuntimeConfig::default(),
+                Ssu2IdentityMaterial {
+                    router_hash: keys.hash,
+                    static_secret_bytes: keys.static_bytes,
+                    intro_key: keys.intro,
+                    router_info: keys.router_info.clone(),
                 },
             )
-            .await
-            .expect("bind");
+            .expect("valid runtime")
+        };
+        let service = construct();
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(keys.router_info.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), 0);
+        let token = CancellationToken::new();
+        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+        let requested = Ssu2SocketConfig {
+            ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
+            ipv6: None,
+        };
+        let duplicate = service.clone();
+        let (one, two) = tokio::join!(
+            service.start(&scope, requested),
+            duplicate.start(&scope, requested)
+        );
+        let handle = match (one, two) {
+            (Ok(handle), Err(Ssu2BindError::State)) | (Err(Ssu2BindError::State), Ok(handle)) => {
+                handle
+            }
+            other => panic!("one binding owner required: {other:?}"),
+        };
         let condition = service.network_condition().expect("state is readable");
 
         assert!(condition.v4.configured, "IPv4 was requested");
@@ -13385,10 +13475,84 @@ mod tests {
             "an unclassified family yields the inert condition"
         );
 
+        let bound = handle.local_v4().expect("real bind");
+        let now_ms = path_wall_secs() * 1000;
+        let signed = sign_bound_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            bound,
+            now_ms,
+        );
+        service
+            .install_local_router_info(signed.clone(), now_ms)
+            .unwrap();
+        assert_eq!(service.installed_local_router_info(), Some(signed.clone()));
+        assert_eq!(service.local_router_info_generation(), 1);
+
+        // An occupied real port must retire the failed instance, not the
+        // existing owner of that socket.
+        let fixed = Ssu2SocketConfig {
+            ipv4: Some(bound),
+            ipv6: None,
+        };
+        let failed = construct();
+        assert!(matches!(
+            failed.start(&scope, fixed).await,
+            Err(Ssu2BindError::Bind)
+        ));
+        assert_eq!(failed.installed_local_router_info(), None);
+        assert_eq!(failed.local_router_info_generation(), 1);
+        assert!(matches!(
+            failed.start(&scope, requested).await,
+            Err(Ssu2BindError::State)
+        ));
+        assert_eq!(service.installed_local_router_info(), Some(signed.clone()));
+
+        // Actual child cancellation/join, without calling service.shutdown(),
+        // invalidates the old record and prevents late installs/restarts.
+        let report = scope.shutdown().await;
+        assert_eq!(report.joined(), 1, "one loop task joined");
+        assert_eq!(service.installed_local_router_info(), None);
+        assert_eq!(service.local_router_info_generation(), 2);
+        assert_eq!(service.local_bound_endpoint(), None);
+        let retired = service.network_condition().unwrap();
+        assert!(retired.v4.configured && !retired.v4.bound);
+        assert_eq!(retired.v4.reachability, ReachabilityState::Unknown);
+        assert_eq!(
+            service.install_local_router_info(signed.clone(), now_ms),
+            Err(Ssu2PublicationUnavailable::Closed)
+        );
+
+        let next_token = CancellationToken::new();
+        let next_scope = ChildScope::for_test(&next_token, ChildFailurePolicy::FailParent);
+        assert!(matches!(
+            service.start(&next_scope, fixed).await,
+            Err(Ssu2BindError::State)
+        ));
+        let fresh = construct();
+        let fresh_handle = fresh
+            .start(&next_scope, fixed)
+            .await
+            .expect("new instance, same real socket port");
+        assert_eq!(fresh_handle.local_v4(), Some(bound));
+        fresh
+            .install_local_router_info(signed.clone(), now_ms)
+            .unwrap();
         drop(handle);
         service.shutdown();
-        let report = scope.shutdown().await;
-        assert!(report.joined() >= 1, "loop task joined");
+        assert_eq!(
+            service.local_router_info_generation(),
+            2,
+            "retirement is idempotent"
+        );
+        assert_eq!(fresh.installed_local_router_info(), Some(signed));
+        assert_eq!(fresh.local_router_info_generation(), 1);
+        assert_eq!(fresh_handle.local_v4(), Some(bound));
+        fresh.shutdown();
+        assert_eq!(fresh.installed_local_router_info(), None);
+        assert_eq!(fresh.local_router_info_generation(), 2);
+        assert_eq!(next_scope.shutdown().await.joined(), 1);
     }
 
     /// An unstarted service reports neither family as configured,

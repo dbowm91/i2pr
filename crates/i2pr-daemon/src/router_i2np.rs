@@ -6153,7 +6153,10 @@ mod tests {
             service.install_local_router_info(before.clone(), now_ms),
             invalid
         );
-        assert_eq!(service.installed_local_router_info(), Some(hostless));
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(hostless.clone())
+        );
         assert_eq!(service.local_router_info_generation(), unchanged + 1);
 
         outbound.close();
@@ -6169,6 +6172,20 @@ mod tests {
         ssu_handle.shutdown();
         ssu_token.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
         ssu_scope.shutdown().await;
+        assert_eq!(service.installed_local_router_info(), None);
+        assert_eq!(service.local_router_info_generation(), unchanged + 2);
+        assert_eq!(
+            ssu_handle.handle.suppress_ssu2_host_in_pinned_router_info(
+                hostless.clone(),
+                now_ms + 1_000,
+                owner_hash,
+                &own_static,
+                unchanged + 1,
+                &hostless,
+            ),
+            Err(Ssu2PublicationUnavailable::Closed)
+        );
+        assert_eq!(service.local_router_info_generation(), unchanged + 2);
     }
 
     #[tokio::test]
